@@ -165,6 +165,8 @@ export default {
           \`time_created\` integer NOT NULL,
           \`time_updated\` integer NOT NULL,
           \`data\` text NOT NULL,
+          \`pending_command_event\` text,
+          \`student_admission\` integer,
           CONSTRAINT \`fk_message_session_id_session_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session\`(\`id\`) ON DELETE CASCADE
         );
       `)
@@ -186,6 +188,15 @@ export default {
           \`snapshot\` text NOT NULL,
           \`baseline_seq\` integer NOT NULL,
           CONSTRAINT \`fk_session_context_epoch_session_id_session_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`session_egress\` (
+          \`session_id\` text PRIMARY KEY,
+          \`first\` integer,
+          \`seen\` integer DEFAULT 0 NOT NULL,
+          \`closed\` integer DEFAULT -1 NOT NULL,
+          CONSTRAINT \`fk_session_egress_session_id_session_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session\`(\`id\`) ON DELETE CASCADE
         );
       `)
       yield* tx.run(`
@@ -244,6 +255,14 @@ export default {
           \`time_compacting\` integer,
           \`time_archived\` integer,
           CONSTRAINT \`fk_session_project_id_project_id_fk\` FOREIGN KEY (\`project_id\`) REFERENCES \`project\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`student_admission\` (
+          \`seq\` integer PRIMARY KEY AUTOINCREMENT,
+          \`message_id\` text NOT NULL UNIQUE,
+          \`origin_id\` text NOT NULL,
+          CONSTRAINT \`fk_student_admission_message_id_message_id_fk\` FOREIGN KEY (\`message_id\`) REFERENCES \`message\`(\`id\`) ON DELETE CASCADE
         );
       `)
       yield* tx.run(`

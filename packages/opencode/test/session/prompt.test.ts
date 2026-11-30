@@ -8,8 +8,9 @@ import { eq } from "drizzle-orm"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { expect } from "bun:test"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer } from "effect"
+import { HttpClient, HttpClientResponse } from "effect/unstable/http"
 import path from "path"
-import { fileURLToPath } from "url"
+import { fileURLToPath, pathToFileURL } from "url"
 import { NamedError } from "@opencode-ai/core/util/error"
 import { Agent as AgentSvc } from "../../src/agent/agent"
 import { BackgroundJob } from "@/background/job"
@@ -29,7 +30,7 @@ import { Image } from "../../src/image/image"
 import { Question } from "../../src/question"
 import { Todo } from "../../src/session/todo"
 import { Session } from "@/session/session"
-import { SessionMessageTable } from "@opencode-ai/core/session/sql"
+import { MessageTable, SessionMessageTable } from "@opencode-ai/core/session/sql"
 import { LLM } from "../../src/session/llm"
 import { MessageV2 } from "../../src/session/message-v2"
 import { FSUtil } from "@opencode-ai/core/fs-util"
@@ -39,6 +40,8 @@ import { Instruction } from "../../src/session/instruction"
 import { SessionProcessor } from "../../src/session/processor"
 import { SessionPrompt } from "../../src/session/prompt"
 import { JolliInput } from "../../src/session/jolli-input"
+import { JolliEgressSources } from "../../src/jolli/egress-sources"
+import { StudentAdmissions } from "../../src/session/student-admissions"
 import { SessionRevert } from "../../src/session/revert"
 import { SessionRunState } from "../../src/session/run-state"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
@@ -61,6 +64,8 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { providerIdFor } from "@opencode-ai/core/jolli/gateway-config"
+import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
+import { EgressSteps } from "@opencode-ai/core/jolli/egress-step"
 import { LocationServiceMap, locationServiceMapLayer } from "@opencode-ai/core/location-services"
 
 const summary = Layer.succeed(
@@ -244,16 +249,30 @@ function makeHttp(input?: {
   mcpInstructions?: MCP.ServerInstructions[]
   mcpServers?: string[]
   processor?: "blocking"
+  egressRules?: Layer.Layer<JolliEgressRuleStore.Service>
+  plugin?: Plugin.Interface
+  backgroundTasks?: boolean
 }) {
   const root = LayerNode.group([promptRoot, testLLMServerNode])
   const replacements = [
     [SessionSummary.node, summary],
     [LSP.node, lsp],
     [MCP.node, makeMcp(input?.mcpInstructions, input?.mcpServers)],
-    [RuntimeFlags.node, runtimeFlags],
+    [
+      RuntimeFlags.node,
+      input?.backgroundTasks
+        ? RuntimeFlags.layer({ experimentalEventSystem: true, experimentalBackgroundSubagents: true })
+        : runtimeFlags,
+    ],
   ] as const
   if (input?.processor === "blocking") {
     return LayerNode.compile(root, [...replacements, [SessionProcessor.node, blockingProcessor]])
+  }
+  if (input?.egressRules) {
+    return LayerNode.compile(root, [...replacements, [JolliEgressRuleStore.node, input.egressRules]])
+  }
+  if (input?.plugin) {
+    return LayerNode.compile(root, [...replacements, [Plugin.node, Layer.succeed(Plugin.Service, input.plugin)]])
   }
   return LayerNode.compile(root, replacements)
 }
@@ -263,6 +282,40 @@ function makeHttpNoLLMServer(input?: { mcpInstructions?: MCP.ServerInstructions[
 }
 
 const it = testEffect(makeHttp())
+const withChildModelHook = testEffect(
+  makeHttp({
+    backgroundTasks: true,
+    plugin: Plugin.Service.of({
+      init: () => Effect.void,
+      list: () => Effect.succeed([]),
+      trigger: (name, _input, output) =>
+        Effect.sync(() => {
+          if (name === "chat.message") {
+            const { message } = output as { message: SessionV1.User }
+            if (message.agent === "general") message.model.providerID = ref.providerID
+          }
+          return output
+        }),
+    }),
+  }),
+)
+const withTaskModes = testEffect(
+  makeHttp({
+    egressRules: Layer.succeed(
+      JolliEgressRuleStore.Service,
+      JolliEgressRuleStore.make({
+        request: () => Effect.succeed({ origin: "https://school.test", identity: "student", token: "test-token" }),
+        http: Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            const mode = request.headers["x-org-slug"] === "courses" ? "enforce" : "shadow"
+            return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ mode })))
+          }),
+        ),
+      }),
+    ),
+  }),
+)
 const noLLMServer = testEffect(makeHttpNoLLMServer())
 const raceNoLLMServer = testEffect(makeHttpNoLLMServer({ processor: "blocking" }))
 const withMcpInstructions = testEffect(
@@ -1271,24 +1324,90 @@ it.instance("a slash-command subtask on Jolli attributes its command to the chil
   }),
 )
 
-it.instance("a slash-command subtask off Jolli attributes its command to the parent's follow-up turn", () =>
+withTaskModes.instance("a headerless model step reads the policy for the session's course organization", () =>
   Effect.gen(function* () {
-    const { llm } = yield* useServerConfig((url) => ({
-      ...cfg,
-      provider: { ...providerCfg(url).provider, ...jolliProviderCfg(url).provider },
-    }))
-    const { prompt, chat } = yield* commandSubtask(ref)
-    yield* llm.text("child response")
-    yield* llm.text("parent response")
-
-    yield* prompt.loop({ sessionID: chat.id })
-
-    const hits = yield* llm.hits
-    expect(hits).toHaveLength(2)
-    const parent = hits.find((hit) => hit.headers["x-jolli-conversation-id"] === chat.id)
-    expect(parent?.headers["x-jolli-command"]).toBe("review")
-    expect(hits.filter((hit) => hit.headers["x-jolli-command"] !== undefined)).toHaveLength(1)
+    const { llm } = yield* useServerConfig(jolliProviderCfg)
+    const sessions = yield* Session.Service
+    const prompt = yield* SessionPrompt.Service
+    for (const [org, mode] of [
+      ["courses", "enforce"],
+      ["other", "shadow"],
+    ] as const) {
+      const chat = yield* sessions.create({
+        title: "Pinned",
+        metadata: { jolli: { courseId: `acme:${org}:7`, assistantId: `acme:${org}:12` } },
+      })
+      yield* llm.text("done")
+      const answer = yield* prompt.prompt({
+        typed: "student",
+        sessionID: chat.id,
+        agent: "build",
+        model: jolliRef,
+        parts: [{ type: "text", text: "Read my notes" }],
+      })
+      const binding = EgressSteps.of(chat.id, answer.info.id)
+      expect(binding).toMatchObject({ mode: "unknown", rules: "", key: undefined })
+      expect(yield* EgressSteps.mode(binding)).toBe(mode)
+    }
   }),
+)
+
+withTaskModes.instance(
+  "a slash-command subtask off Jolli attributes its command to the parent's follow-up turn",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig((url) => ({
+        ...cfg,
+        provider: { ...providerCfg(url).provider, ...jolliProviderCfg(url).provider },
+      }))
+      const { prompt, chat } = yield* commandSubtask(ref)
+      yield* llm.text("child response")
+      yield* llm.text("parent response")
+
+      yield* prompt.loop({ sessionID: chat.id })
+
+      const hits = yield* llm.hits
+      expect(hits).toHaveLength(2)
+      const parent = hits.find((hit) => hit.headers["x-jolli-conversation-id"] === chat.id)
+      expect(parent?.headers["x-jolli-command"]).toBe("review")
+      expect(hits.filter((hit) => hit.headers["x-jolli-command"] !== undefined)).toHaveLength(1)
+    }),
+  30_000,
+)
+
+withTaskModes.instance(
+  "a Jolli slash command blocks a personal model override under its course's enforce mode",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig((url) => ({
+        ...cfg,
+        provider: { ...providerCfg(url).provider, ...jolliProviderCfg(url).provider },
+        command: {
+          review: { template: "Review the notes", subtask: true, agent: "general", model: "test/test-model" },
+        },
+      }))
+      const sessions = yield* Session.Service
+      const prompt = yield* SessionPrompt.Service
+      const chat = yield* sessions.create({
+        title: "Pinned",
+        metadata: { jolli: { courseId: "acme:courses:7", assistantId: "acme:courses:12" } },
+      })
+      yield* llm.text("done")
+      yield* llm.text("done")
+      yield* prompt.command({
+        sessionID: chat.id,
+        command: "review",
+        arguments: "",
+        agent: "build",
+        model: `${jolliRef.providerID}/${jolliRef.modelID}`,
+      })
+
+      expect((yield* llm.hits).map((hit) => hit.headers["x-jolli-conversation-id"])).toEqual([chat.id])
+      expect(yield* sessions.children(chat.id)).toHaveLength(0)
+      const messages = yield* sessions.messages({ sessionID: chat.id })
+      expect(errorTool(messages.flatMap((message) => message.parts))?.state.error).toContain("Jolli provider")
+    }),
+  30_000,
 )
 
 it.instance("a slash-command subtask whose child never runs still attributes its command, on the parent", () =>
@@ -1310,6 +1429,530 @@ it.instance("a slash-command subtask whose child never runs still attributes its
 )
 
 const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex")
+
+it.instance("keeps student attachment submissions distinct from generated prompts after storage", () =>
+  Effect.gen(function* () {
+    yield* useServerConfig(jolliProviderCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const providers = yield* ProviderSvc.Service
+    const model = yield* providers.getModel(jolliRef.providerID, jolliRef.modelID)
+    const chat = yield* sessions.create({ title: "Attachment origins" })
+    const file = {
+      type: "file",
+      mime: "text/plain",
+      filename: "note.txt",
+      url: "data:text/plain,note%20content",
+    } as const
+    const submit = Effect.fnUntraced(function* (typed: "student" | "agent", parts: SessionPrompt.PromptInput["parts"]) {
+      const message = yield* prompt.prompt({
+        typed,
+        parts,
+        sessionID: chat.id,
+        model: jolliRef,
+        noReply: true,
+        messageID: MessageID.ascending(),
+      })
+      return yield* MessageV2.get({ sessionID: chat.id, messageID: message.info.id })
+    })
+    const attachment = yield* submit("student", [file])
+    const image = yield* submit("student", [
+      {
+        type: "file",
+        mime: "image/png",
+        url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC",
+      },
+    ])
+    const mixed = yield* submit("student", [file, { type: "text", text: "review" }])
+    const generated = yield* submit("agent", [{ type: "text", text: "background result" }])
+
+    expect(JolliInput.agentWrote(attachment)).toBe(false)
+    expect(image.parts.map((part) => part.type)).toEqual(["file"])
+    const first = JolliInput.studentInput(attachment)?.id
+    const second = JolliInput.studentInput(image)?.id
+    expect(first).toBeDefined()
+    expect(first).not.toBe(attachment.info.id)
+    expect(second).toBeDefined()
+    expect(second! > first!).toBe(true)
+    expect(JolliInput.studentInput(mixed)?.id).toBeDefined()
+    expect(JolliInput.agentWrote(generated)).toBe(true)
+    expect(JolliInput.studentInput(generated)).toBeUndefined()
+
+    const messages = yield* MessageV2.toModelMessagesEffect([attachment, mixed, generated], model)
+    expect(JolliInput.agentHeader(messages)).toBe(sha256("background result"))
+    expect(JolliInput.header(messages)).toBe(sha256("review"))
+  }),
+)
+
+it.instance(
+  "a repeated prompt ID keeps its original admission and cannot move between sessions",
+  () =>
+    Effect.gen(function* () {
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const admissions = yield* sessions.admissions
+      const first = yield* sessions.create({ title: "Original" })
+      const second = yield* sessions.create({ title: "Other" })
+      const input = {
+        sessionID: first.id,
+        messageID: MessageID.ascending(),
+        model: ref,
+        typed: "student" as const,
+        noReply: true,
+        parts: [{ type: "text" as const, text: "hello" }],
+      }
+      const before = yield* admissions.watermark()
+      const [original, concurrent] = yield* Effect.all([prompt.prompt(input), prompt.prompt(input)], { concurrency: 2 })
+      expect(concurrent).toEqual(original)
+      expect(yield* admissions.watermark()).toBe(before + 1)
+      const admitted = yield* admissions.latest(first.id)
+      const retry = yield* prompt.prompt(input)
+      expect(yield* admissions.latest(first.id)).toBe(admitted)
+      expect(JolliInput.studentInput(retry)).toEqual(JolliInput.studentInput(original))
+      const result = yield* prompt.prompt({ ...input, sessionID: second.id }).pipe(Effect.exit)
+      expect(Exit.isFailure(result)).toBe(true)
+      const stored = yield* MessageV2.get({ sessionID: first.id, messageID: input.messageID })
+      expect(stored).toEqual(original)
+      expect(yield* sessions.messages({ sessionID: second.id })).toEqual([])
+      if (original.info.role !== "user") throw new Error("Expected a user message")
+      const legacy = yield* sessions.updateMessage({
+        ...original.info,
+        id: MessageID.ascending(),
+        origin: undefined,
+        admission: undefined,
+      })
+      const historical = yield* prompt.prompt({ ...input, messageID: legacy.id }).pipe(Effect.exit)
+      expect(Exit.isFailure(historical)).toBe(true)
+      expect(yield* admissions.latest(first.id)).toBe(admitted)
+    }),
+  { config: cfg },
+)
+
+it.instance(
+  "a repeated prompt ID rejects changed content, options and delivery without mutating history",
+  () =>
+    Effect.gen(function* () {
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const admissions = yield* sessions.admissions
+      const chat = yield* sessions.create({ title: "Conflicting retry" })
+      const input = {
+        sessionID: chat.id,
+        messageID: MessageID.ascending(),
+        model: ref,
+        typed: "student" as const,
+        noReply: true,
+        tools: { bash: true, read: true },
+        parts: [{ type: "text" as const, text: "original" }],
+      }
+      const original = yield* prompt.prompt(input)
+      const before = yield* admissions.latest(chat.id)
+      const conflicts = [
+        { ...input, parts: [{ type: "text" as const, text: "changed" }] },
+        { ...input, noReply: false },
+        { ...input, typed: "agent" as const },
+        { ...input, system: "different instructions" },
+        { ...input, tools: { bash: false, read: true } },
+      ]
+      for (const changed of conflicts) {
+        const exit = yield* prompt.prompt(changed).pipe(Effect.exit)
+        expect(Exit.isFailure(exit)).toBe(true)
+        if (Exit.isFailure(exit)) {
+          expect(Cause.hasFails(exit.cause)).toBe(true)
+          expect(Cause.hasDies(exit.cause)).toBe(false)
+          expect(Cause.squash(exit.cause)).toBeInstanceOf(Session.MessageConflictError)
+        }
+      }
+      expect(yield* prompt.prompt({ ...input, tools: { read: true, bash: true } })).toEqual(original)
+      expect(yield* sessions.messages({ sessionID: chat.id })).toEqual([original])
+      expect(yield* admissions.latest(chat.id)).toBe(before)
+    }),
+  { config: cfg },
+)
+
+it.instance(
+  "concurrent conflicting prompt IDs admit exactly one request",
+  () =>
+    Effect.gen(function* () {
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const admissions = yield* sessions.admissions
+      const chat = yield* sessions.create({ title: "Concurrent conflict" })
+      const input = {
+        sessionID: chat.id,
+        messageID: MessageID.ascending(),
+        model: ref,
+        typed: "student" as const,
+        noReply: true,
+      }
+      const before = yield* admissions.watermark()
+      const results = yield* Effect.all(
+        ["first", "second"].map((text) =>
+          prompt.prompt({ ...input, parts: [{ type: "text", text }] }).pipe(Effect.exit),
+        ),
+        { concurrency: 2 },
+      )
+      expect(results.filter(Exit.isSuccess)).toHaveLength(1)
+      const rejected = results.filter(Exit.isFailure)
+      expect(rejected).toHaveLength(1)
+      expect(Cause.hasDies(rejected[0]!.cause)).toBe(false)
+      expect(Cause.squash(rejected[0]!.cause)).toBeInstanceOf(Session.MessageConflictError)
+      expect(yield* sessions.messages({ sessionID: chat.id })).toHaveLength(1)
+      expect(yield* admissions.watermark()).toBe(before + 1)
+    }),
+  { config: cfg },
+)
+
+it.instance(
+  "cleans pending undo before a retained exact prompt retry resumes the session",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const { sessions, chat, prompt } = yield* boot()
+      const admissions = yield* sessions.admissions
+      const input = {
+        sessionID: chat.id,
+        messageID: MessageID.ascending(),
+        model: ref,
+        typed: "student" as const,
+        parts: [{ type: "text" as const, text: "retained" }],
+      }
+      yield* llm.text("done")
+      const answer = yield* prompt.prompt(input)
+      const undone = yield* prompt.prompt({ ...input, messageID: MessageID.ascending(), noReply: true })
+      yield* sessions.setRevert({ sessionID: chat.id, summary: undefined, revert: { messageID: undone.info.id } })
+      const conflict = yield* prompt.prompt({ ...input, system: "different" }).pipe(Effect.exit)
+      expect(Exit.isFailure(conflict) && Cause.squash(conflict.cause)).toBeInstanceOf(Session.MessageConflictError)
+      expect((yield* sessions.get(chat.id)).revert?.messageID).toBe(undone.info.id)
+      const mark = yield* admissions.watermark()
+      yield* llm.text("unexpected continuation")
+      expect((yield* prompt.prompt(input)).info.id).toBe(answer.info.id)
+      expect((yield* sessions.get(chat.id)).revert).toBeUndefined()
+      expect((yield* sessions.messages({ sessionID: chat.id })).some((msg) => msg.info.id === undone.info.id)).toBe(
+        false,
+      )
+      expect(yield* admissions.watermark()).toBe(mark)
+      expect(yield* llm.calls).toBe(1)
+    }),
+  30_000,
+)
+
+it.instance(
+  "resubmits an undone prompt ID while keeping retained and foreign IDs distinct",
+  () =>
+    Effect.gen(function* () {
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({ title: "Undo boundary" })
+      const input = {
+        typed: "student" as const,
+        sessionID: chat.id,
+        messageID: MessageID.ascending(),
+        model: ref,
+        noReply: true,
+        parts: [{ type: "text" as const, text: "keep" }],
+      }
+      const keep = yield* prompt.prompt(input)
+      const undone = { ...input, messageID: MessageID.ascending(), parts: [{ type: "text" as const, text: "undo" }] }
+      const first = yield* prompt.prompt(undone)
+      const later = yield* prompt.prompt({ ...undone, messageID: MessageID.ascending() })
+      const other = yield* sessions.create({ title: "Other session" })
+      const foreign = yield* prompt.prompt({ ...input, messageID: MessageID.ascending(), sessionID: other.id })
+      const mark = sessions.setRevert({ sessionID: chat.id, summary: undefined, revert: { messageID: first.info.id } })
+      yield* mark
+      expect(yield* prompt.prompt(input)).toEqual(keep)
+      for (const id of [input.messageID, foreign.info.id]) {
+        const result = yield* prompt.prompt({ ...undone, messageID: id }).pipe(Effect.exit)
+        expect(Exit.isFailure(result) && Cause.squash(result.cause)).toBeInstanceOf(Session.MessageConflictError)
+      }
+      expect((yield* sessions.get(chat.id)).revert?.messageID).toBe(first.info.id)
+      expect((yield* sessions.messages({ sessionID: chat.id })).at(-1)?.info.id).toBe(later.info.id)
+      const invalidCommand = yield* prompt
+        .command({
+          sessionID: chat.id,
+          messageID: undone.messageID,
+          command: "not-a-configured-command",
+          arguments: "",
+        })
+        .pipe(Effect.exit)
+      expect(Exit.isFailure(invalidCommand)).toBe(true)
+      expect((yield* sessions.get(chat.id)).revert?.messageID).toBe(undone.messageID)
+      const same = yield* prompt.prompt(undone)
+      expect(JolliInput.studentInput(same)?.id).not.toBe(JolliInput.studentInput(first)?.id)
+      expect((yield* sessions.get(chat.id)).revert).toBeUndefined()
+      yield* mark
+      const replacement = yield* prompt.prompt({ ...undone, parts: [{ type: "text", text: "corrected" }] })
+      expect(replacement.info.id).toBe(undone.messageID)
+      expect((yield* sessions.messages({ sessionID: chat.id })).map((msg) => msg.info.id)).toEqual([
+        keep.info.id,
+        replacement.info.id,
+      ])
+      expect((yield* sessions.get(chat.id)).revert).toBeUndefined()
+    }),
+  { config: cfg },
+)
+
+it.instance(
+  "does not reconcile a partial undo with the pre-undo request fingerprint",
+  () =>
+    Effect.gen(function* () {
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({ title: "Partial undo" })
+      const input = {
+        typed: "student" as const,
+        sessionID: chat.id,
+        model: ref,
+        messageID: MessageID.ascending(),
+        noReply: true,
+        parts: [
+          { type: "text" as const, text: "first" },
+          { type: "text" as const, text: "second" },
+        ],
+      }
+      const original = yield* prompt.prompt(input)
+      yield* sessions.setRevert({
+        sessionID: chat.id,
+        summary: undefined,
+        revert: { messageID: input.messageID, partID: original.parts[1]!.id },
+      })
+      const conflict = yield* prompt.prompt(input).pipe(Effect.exit)
+      expect(Exit.isFailure(conflict) && Cause.squash(conflict.cause)).toBeInstanceOf(Session.MessageConflictError)
+      expect((yield* sessions.get(chat.id)).revert?.messageID).toBe(input.messageID)
+      yield* prompt.prompt({ ...input, messageID: MessageID.ascending() })
+      const retained = yield* MessageV2.get({ sessionID: chat.id, messageID: input.messageID })
+      expect(retained.parts.map((part) => part.id)).toEqual([original.parts[0]!.id])
+      const again = yield* prompt.prompt(input).pipe(Effect.exit)
+      expect(Exit.isFailure(again) && Cause.squash(again.cause)).toBeInstanceOf(Session.MessageConflictError)
+    }),
+  { config: cfg },
+)
+
+it.instance(
+  "an exact attachment retry preserves the admitted content after the file changes",
+  () =>
+    Effect.gen(function* () {
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const fs = yield* FSUtil.Service
+      const instance = yield* TestInstance
+      const filename = path.join(instance.directory, "attachment.txt")
+      yield* fs.writeFileString(filename, "original attachment")
+      const chat = yield* sessions.create({ title: "Attachment retry" })
+      const input = {
+        sessionID: chat.id,
+        messageID: MessageID.ascending(),
+        model: ref,
+        typed: "student" as const,
+        noReply: true,
+        parts: [{ type: "file" as const, mime: "text/plain", filename: "attachment.txt", url: `file://${filename}` }],
+      }
+      const original = yield* prompt.prompt(input)
+      yield* fs.writeFileString(filename, "changed attachment")
+      expect(yield* prompt.prompt(input)).toEqual(original)
+      const conflict = yield* prompt
+        .prompt({ ...input, parts: [{ ...input.parts[0]!, url: "data:text/plain,different" }] })
+        .pipe(Effect.exit)
+      expect(Exit.isFailure(conflict)).toBe(true)
+      expect(yield* sessions.messages({ sessionID: chat.id })).toEqual([original])
+    }),
+  { config: cfg },
+)
+
+it.instance(
+  "a shell retry cannot execute a side effect twice",
+  () =>
+    Effect.gen(function* () {
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const fs = yield* FSUtil.Service
+      const instance = yield* TestInstance
+      const chat = yield* sessions.create({ title: "Shell retry" })
+      const input = {
+        sessionID: chat.id,
+        messageID: MessageID.ascending(),
+        agent: "build",
+        model: ref,
+        command: "printf once >> shell-retry.txt",
+      }
+      yield* prompt.shell(input)
+      const original = yield* sessions.messages({ sessionID: chat.id })
+      const retry = yield* prompt.shell(input).pipe(Effect.exit)
+      expect(Exit.isFailure(retry)).toBe(true)
+      if (Exit.isFailure(retry)) {
+        expect(Cause.hasFails(retry.cause)).toBe(true)
+        expect(Cause.hasDies(retry.cause)).toBe(false)
+        expect(Cause.squash(retry.cause)).toBeInstanceOf(Session.MessageConflictError)
+      }
+      yield* sessions.setRevert({ sessionID: chat.id, summary: undefined, revert: { messageID: input.messageID } })
+      const afterUndo = yield* prompt.shell(input).pipe(Effect.exit)
+      expect(Exit.isFailure(afterUndo) && Cause.squash(afterUndo.cause)).toBeInstanceOf(Session.MessageConflictError)
+      expect((yield* sessions.get(chat.id)).revert?.messageID).toBe(input.messageID)
+      expect(yield* fs.readFileString(path.join(instance.directory, "shell-retry.txt"))).toBe("once")
+      expect(yield* sessions.messages({ sessionID: chat.id })).toEqual(original)
+      const undonePrompt = yield* prompt.prompt({
+        sessionID: chat.id,
+        model: ref,
+        typed: "student",
+        noReply: true,
+        parts: [{ type: "text", text: "change this" }],
+      })
+      yield* sessions.setRevert({ sessionID: chat.id, summary: undefined, revert: { messageID: undonePrompt.info.id } })
+      yield* prompt.shell({ ...input, messageID: undonePrompt.info.id, command: "true" })
+      expect((yield* sessions.get(chat.id)).revert).toBeUndefined()
+      const replacement = yield* MessageV2.get({ sessionID: chat.id, messageID: undonePrompt.info.id })
+      expect(JolliInput.studentInput(replacement)?.id).not.toBe(JolliInput.studentInput(undonePrompt)?.id)
+    }),
+  { config: cfg },
+)
+
+it.instance(
+  "records a committed admission before a slow listener can be interrupted",
+  () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const admissions = yield* sessions.admissions
+      const prompt = yield* SessionPrompt.Service
+      const events = yield* EventV2Bridge.Service
+      const chat = yield* sessions.create({ title: "Interrupted notification" })
+      const messageID = MessageID.ascending()
+      const entered = yield* Deferred.make<number>()
+      const release = yield* Deferred.make<void>()
+      yield* events.listen((event) =>
+        event.type === SessionV1.Event.MessageUpdated.type && event.durable?.aggregateID === chat.id
+          ? admissions.latest(chat.id).pipe(
+              Effect.flatMap((admission) => Deferred.succeed(entered, admission)),
+              Effect.andThen(Deferred.await(release)),
+            )
+          : Effect.void,
+      )
+      const input = {
+        sessionID: chat.id,
+        messageID,
+        model: ref,
+        typed: "student" as const,
+        noReply: true,
+        parts: [{ type: "text" as const, text: "committed" }],
+      }
+      const before = yield* admissions.latest(chat.id)
+      const publishing = yield* prompt.prompt(input).pipe(Effect.uninterruptible, Effect.forkChild)
+      yield* Effect.gen(function* () {
+        const admitted = yield* awaitWithTimeout(Deferred.await(entered), "Listener did not start", "20 seconds")
+        expect(admitted).toBeGreaterThan(before)
+        yield* Fiber.interrupt(publishing).pipe(Effect.forkChild)
+        const exit = yield* awaitWithTimeout(Fiber.await(publishing), "Slow listener kept admission uninterruptible")
+        expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBeTrue()
+        const stored = yield* sessions.messages({ sessionID: chat.id })
+        expect(stored.map((message) => message.parts.map((part) => part.type === "text" && part.text))).toEqual([
+          ["committed"],
+        ])
+        expect(yield* prompt.prompt(input)).toEqual(stored[0])
+        expect(yield* admissions.latest(chat.id)).toBe(admitted)
+      }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)))
+    }),
+  { config: cfg },
+  30_000,
+)
+
+it.instance(
+  "rolls back a partial admission so the same prompt ID can be retried completely",
+  () =>
+    Effect.gen(function* () {
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const admissions = yield* sessions.admissions
+      const events = yield* EventV2Bridge.Service
+      const chat = yield* sessions.create({ title: "Retry failed admission" })
+      const messageID = MessageID.ascending()
+      let reject = true
+      yield* events.project(SessionV1.Event.PartUpdated, (event) => {
+        if (event.data.part.messageID !== messageID || event.data.part.type !== "text") return Effect.void
+        if (event.data.part.text !== "second" || !reject) return Effect.void
+        reject = false
+        return Effect.die(new Error("part write failed"))
+      })
+      const input = {
+        sessionID: chat.id,
+        messageID,
+        model: ref,
+        typed: "student" as const,
+        noReply: true,
+        parts: [
+          { type: "text" as const, text: "first" },
+          { type: "text" as const, text: "second" },
+        ],
+      }
+      const before = yield* admissions.latest(chat.id)
+      expect(Exit.isFailure(yield* prompt.prompt(input).pipe(Effect.exit))).toBe(true)
+      expect(yield* sessions.messages({ sessionID: chat.id })).toEqual([])
+      expect(yield* admissions.latest(chat.id)).toBe(before)
+      const retried = yield* prompt.prompt(input)
+      expect(retried.parts.filter((part) => part.type === "text").map((part) => part.text)).toEqual(["first", "second"])
+      expect(yield* admissions.latest(chat.id)).toBeGreaterThan(before)
+    }),
+  { config: cfg },
+)
+
+it.instance(
+  "shell rejects a message ID belonging to another session before writing a command",
+  () =>
+    Effect.gen(function* () {
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const admissions = yield* sessions.admissions
+      const first = yield* sessions.create({ title: "Original" })
+      const second = yield* sessions.create({ title: "Other" })
+      const original = yield* prompt.prompt({
+        typed: "agent",
+        sessionID: first.id,
+        model: ref,
+        noReply: true,
+        parts: [{ type: "text", text: "agent task" }],
+      })
+      const sameSession = yield* prompt
+        .prompt({
+          typed: "student",
+          sessionID: first.id,
+          messageID: original.info.id,
+          model: ref,
+          noReply: true,
+          parts: [{ type: "text", text: "retry" }],
+        })
+        .pipe(Effect.exit)
+      expect(Exit.isFailure(sameSession)).toBe(true)
+      const result = yield* prompt
+        .shell({
+          sessionID: second.id,
+          messageID: original.info.id,
+          agent: "build",
+          model: ref,
+          command: "true",
+        })
+        .pipe(Effect.exit)
+      expect(Exit.isFailure(result)).toBe(true)
+      expect(yield* sessions.messages({ sessionID: first.id })).toEqual([original])
+      expect(yield* sessions.messages({ sessionID: second.id })).toEqual([])
+      const shell = {
+        sessionID: second.id,
+        messageID: MessageID.ascending(),
+        agent: "build",
+        model: ref,
+        command: "true",
+      }
+      yield* prompt.shell(shell)
+      const admission = yield* admissions.latest(second.id)
+      expect(admission).toBeGreaterThan(0)
+      const retry = yield* prompt.shell(shell).pipe(Effect.exit)
+      expect(Exit.isFailure(retry)).toBe(true)
+      if (Exit.isFailure(retry)) {
+        expect(Cause.hasFails(retry.cause)).toBe(true)
+        expect(Cause.hasDies(retry.cause)).toBe(false)
+        expect(Cause.squash(retry.cause)).toBeInstanceOf(Session.MessageConflictError)
+      }
+      expect(yield* admissions.latest(second.id)).toBe(admission)
+    }),
+  { config: cfg },
+)
 
 it.instance("a Jolli turn declares every text part the client sent, whatever the part says about itself", () =>
   Effect.gen(function* () {
@@ -1473,6 +2116,85 @@ it.instance("a task the model starts declares nothing in its child, which the ag
   }),
 )
 
+for (const scenario of ["creation", "resume", "background"] as const)
+  withChildModelHook.instance(
+    `an enforced Jolli task rechecks the child provider after chat.message hooks on ${scenario}`,
+    () =>
+      Effect.gen(function* () {
+        const { llm } = yield* useServerConfig((url) => ({
+          ...cfg,
+          provider: { ...providerCfg(url).provider, ...jolliProviderCfg(url).provider },
+        }))
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        const chat = yield* sessions.create({ title: "Pinned" })
+        const previousModel = { providerID: ref.providerID, id: ref.modelID }
+        const child =
+          scenario === "resume"
+            ? yield* sessions.create({ title: "Earlier task", parentID: chat.id, model: previousModel })
+            : undefined
+        yield* llm.push(
+          reply()
+            .headers({ "x-jolli-egress": "mode=enforce" })
+            .tool("task", {
+              description: "Read notes",
+              prompt: "Summarize the notes",
+              subagent_type: "general",
+              ...(child ? { task_id: child.id } : {}),
+              ...(scenario === "background" ? { background: true } : {}),
+            }),
+        )
+        yield* llm.text("done")
+        yield* llm.text("done")
+        yield* prompt.prompt({
+          sessionID: chat.id,
+          agent: "build",
+          model: jolliRef,
+          parts: [{ type: "text", text: "Review my notes" }],
+          typed: "student",
+        })
+
+        const messages = yield* pollWithTimeout(
+          sessions.messages({ sessionID: chat.id }).pipe(
+            Effect.map((history) => {
+              if (scenario !== "background") return history
+              return history.some(
+                (entry) =>
+                  entry.info.role === "user" &&
+                  entry.parts.some(
+                    (part) => part.type === "text" && part.synthetic && part.text.includes("Jolli provider"),
+                  ),
+              )
+                ? history
+                : undefined
+            }),
+          ),
+          "timed out waiting for the background provider rejection",
+        )
+        const hits = yield* llm.hits
+        const conversations = hits.map((hit) => hit.headers["x-jolli-conversation-id"])
+        expect(new Set(conversations)).toEqual(new Set([chat.id]))
+        expect(conversations.length).toBeGreaterThanOrEqual(2)
+        if (scenario !== "background") expect(conversations).toHaveLength(2)
+        expect((yield* sessions.children(chat.id)).map((entry) => entry.id)).toEqual(child ? [child.id] : [])
+        if (child) {
+          expect((yield* sessions.get(child.id)).model).toEqual(previousModel)
+          expect(yield* sessions.messages({ sessionID: child.id })).toEqual([])
+        }
+        if (scenario !== "background")
+          expect(errorTool(messages.flatMap((message) => message.parts))?.state.error).toContain("Jolli provider")
+        expect(
+          (yield* JolliEgressSources.sourcesOf({
+            sessionID: chat.id,
+            messages,
+            rules: JolliEgressRuleStore.bundled(),
+            toolOutputMaxChars: undefined,
+          })).sources,
+        ).toEqual([])
+      }),
+    30_000,
+  )
+
 it.instance("a Jolli step after the student turned a call down declares the feedback they gave", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(jolliProviderCfg)
@@ -1489,9 +2211,13 @@ it.instance("a Jolli step after the student turned a call down declares the feed
       agent: "build",
       model: jolliRef,
       noReply: true,
-      parts: [{ type: "text", text: "Clean up the repo" }],
+      parts: [{ type: "text", text: "Check the repo" }],
     })
-    yield* llm.tool("bash", { command: "rm -rf build", description: "Remove the build output" })
+    yield* llm.push(
+      reply()
+        .headers({ "x-jolli-egress": "mode=off" })
+        .tool("bash", { command: "git status", description: "Check repository status" }),
+    )
     yield* llm.text("Understood")
 
     const run = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
@@ -2250,6 +2976,42 @@ noLLMServer.instance("assertNotBusy succeeds when idle", () =>
 
 // Shell semantics
 
+noLLMServer.instance("a shell admission failure stays typed while a queued loop runs independently", () =>
+  Effect.gen(function* () {
+    const { run, prompt, chat } = yield* boot()
+    const previous = yield* seed(chat.id, { finish: "stop" })
+    const result = { info: previous.assistant, parts: [] }
+    const started = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    const conflict = new Session.MessageConflictError({ messageID: previous.user.id })
+    const shell = yield* run
+      .startShell(
+        chat.id,
+        Effect.succeed(result),
+        Effect.gen(function* () {
+          yield* Deferred.succeed(started, undefined)
+          yield* Deferred.await(release)
+          return yield* conflict
+        }),
+      )
+      .pipe(Effect.exit, Effect.forkChild)
+    yield* Deferred.await(started)
+    const loop = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.exit, Effect.forkChild)
+    yield* Effect.yieldNow
+    yield* Deferred.succeed(release, undefined)
+    const failed = yield* Fiber.join(shell)
+    expect(Exit.isFailure(failed)).toBe(true)
+    if (Exit.isFailure(failed)) {
+      expect(Cause.hasFails(failed.cause)).toBe(true)
+      expect(Cause.hasDies(failed.cause)).toBe(false)
+      expect(Cause.squash(failed.cause)).toBe(conflict)
+    }
+    const resumed = yield* Fiber.join(loop)
+    expect(Exit.isSuccess(resumed)).toBe(true)
+    if (Exit.isSuccess(resumed)) expect(resumed.value.info.id).toBe(previous.assistant.id)
+  }),
+)
+
 it.instance("shell rejects with BusyError when loop running", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)
@@ -2523,6 +3285,177 @@ it.instance(
     }),
   { git: true },
   10_000,
+)
+
+unix(
+  "command retries reconcile the original request before shell expansion and hooks",
+  () =>
+    withSh(() =>
+      Effect.gen(function* () {
+        const instance = yield* TestInstance
+        const shellCount = path.join(instance.directory, "command-shell-count")
+        const hookCount = path.join(instance.directory, "command-hook-count")
+        const plugin = path.join(instance.directory, "command-plugin.ts")
+        yield* writeText(
+          plugin,
+          `export default async () => ({
+            "command.execute.before": async () => {
+              const file = Bun.file(${JSON.stringify(hookCount)})
+              await Bun.write(file, (await file.exists() ? await file.text() : "") + "x")
+            },
+          })`,
+        )
+        const { llm } = yield* useServerConfig((url) => ({
+          ...providerCfg(url),
+          plugin: [pathToFileURL(plugin).href],
+          command: {
+            probe: { template: `Probe !\`printf x >> '${shellCount}'; wc -c < '${shellCount}'\` $ARGUMENTS` },
+          },
+        }))
+        const { prompt, sessions, chat } = yield* boot()
+        const fs = yield* FSUtil.Service
+        const events = yield* EventV2Bridge.Service
+        const completed: string[] = []
+        const off = yield* events.listen((event) => {
+          if (event.type === Command.Event.Executed.type) completed.push(event.type)
+          return Effect.void
+        })
+        yield* Effect.addFinalizer(() => off)
+        yield* llm.text("done")
+        const input = {
+          sessionID: chat.id,
+          messageID: MessageID.ascending(),
+          command: "probe",
+          arguments: "original",
+        }
+        const [original, concurrent] = yield* Effect.all([prompt.command(input), prompt.command(input)], {
+          concurrency: 2,
+        })
+        expect(concurrent.info.id).toBe(original.info.id)
+        const history = yield* sessions.messages({ sessionID: chat.id })
+        const undone = yield* prompt.prompt({
+          sessionID: chat.id,
+          noReply: true,
+          typed: "student",
+          parts: [{ type: "text", text: "undone" }],
+        })
+        yield* sessions.setRevert({ sessionID: chat.id, summary: undefined, revert: { messageID: undone.info.id } })
+        yield* llm.text("unexpected continuation")
+        const retried = yield* prompt.command(input).pipe(Effect.exit)
+        expect(yield* fs.readFileString(shellCount)).toBe("x")
+        expect(yield* fs.readFileString(hookCount)).toBe("x")
+        expect(Exit.isSuccess(retried)).toBe(true)
+        if (Exit.isSuccess(retried)) expect(retried.value.info.id).toBe(original.info.id)
+        expect(completed).toEqual([Command.Event.Executed.type])
+        expect((yield* sessions.get(chat.id)).revert).toBeUndefined()
+        const conflicts = [
+          { ...input, arguments: "changed" },
+          { ...input, command: "nonexistent" },
+          { ...input, variant: "changed" },
+          { ...input, parts: [{ type: "file" as const, mime: "text/plain", url: "data:text/plain,changed" }] },
+        ]
+        for (const changed of conflicts) {
+          const exit = yield* prompt.command(changed).pipe(Effect.exit)
+          expect(Exit.isFailure(exit)).toBe(true)
+          if (Exit.isFailure(exit)) {
+            expect(Cause.hasDies(exit.cause)).toBe(false)
+            expect(Cause.squash(exit.cause)).toBeInstanceOf(Session.MessageConflictError)
+          }
+        }
+        expect(yield* fs.readFileString(shellCount)).toBe("x")
+        expect(yield* fs.readFileString(hookCount)).toBe("x")
+        expect(yield* sessions.messages({ sessionID: chat.id })).toEqual(history)
+        expect(yield* llm.calls).toBe(1)
+        const plain = yield* prompt
+          .prompt({
+            sessionID: chat.id,
+            messageID: input.messageID,
+            typed: "student",
+            noReply: true,
+            parts: [{ type: "text", text: "original" }],
+          })
+          .pipe(Effect.exit)
+        expect(Exit.isFailure(plain)).toBe(true)
+        const other = yield* sessions.create({ title: "Other admission kind" })
+        const originalPrompt = yield* prompt.prompt({
+          sessionID: other.id,
+          typed: "student",
+          noReply: true,
+          parts: [{ type: "text", text: "original" }],
+        })
+        const fromPrompt = yield* prompt
+          .command({ ...input, sessionID: other.id, messageID: originalPrompt.info.id })
+          .pipe(Effect.exit)
+        expect(Exit.isFailure(fromPrompt)).toBe(true)
+        if (Exit.isFailure(fromPrompt))
+          expect(Cause.squash(fromPrompt.cause)).toBeInstanceOf(Session.MessageConflictError)
+        const shellID = MessageID.ascending()
+        yield* prompt.shell({ sessionID: other.id, messageID: shellID, agent: "build", model: ref, command: "true" })
+        const fromShell = yield* prompt.command({ ...input, sessionID: other.id, messageID: shellID }).pipe(Effect.exit)
+        expect(Exit.isFailure(fromShell)).toBe(true)
+        if (Exit.isFailure(fromShell))
+          expect(Cause.squash(fromShell.cause)).toBeInstanceOf(Session.MessageConflictError)
+        yield* sessions.setRevert({ sessionID: chat.id, summary: undefined, revert: { messageID: input.messageID } })
+        const afterUndo = yield* prompt.command(input).pipe(Effect.exit)
+        expect(Exit.isFailure(afterUndo) && Cause.squash(afterUndo.cause)).toBeInstanceOf(Session.MessageConflictError)
+        expect((yield* sessions.get(chat.id)).revert?.messageID).toBe(input.messageID)
+        expect(yield* fs.readFileString(shellCount)).toBe("x")
+        expect(yield* fs.readFileString(hookCount)).toBe("x")
+      }),
+    ),
+  30_000,
+)
+
+unix(
+  "a successful command retry emits completion after the original caller was cancelled",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig((url) => ({
+        ...providerCfg(url),
+        command: { probe: { template: "Probe $ARGUMENTS" } },
+      }))
+      const { prompt, sessions, chat } = yield* boot()
+      const events = yield* EventV2Bridge.Service
+      const seen: string[] = []
+      const off = yield* events.listen((event) => {
+        if (event.type === Command.Event.Executed.type) seen.push(event.type)
+        return Effect.void
+      })
+      yield* Effect.addFinalizer(() => off)
+      const release = defer<void>()
+      yield* llm.hold("done", release.promise)
+      const input = {
+        sessionID: chat.id,
+        messageID: MessageID.ascending(),
+        command: "probe",
+        arguments: "original",
+      }
+      const first = yield* prompt.command(input).pipe(Effect.forkChild)
+      yield* llm.wait(1)
+      yield* Fiber.interrupt(first)
+      const interrupted = yield* Fiber.await(first)
+      expect(Exit.isFailure(interrupted)).toBe(true)
+      expect(seen).toEqual([])
+      const { db } = yield* Database.Service
+      const pending = (sessionID: SessionID) =>
+        db
+          .select({ eventID: MessageTable.pending_command_event })
+          .from(MessageTable)
+          .where(eq(MessageTable.session_id, sessionID))
+          .all()
+      expect((yield* pending(chat.id)).filter((row) => row.eventID)).toHaveLength(1)
+      const fork = yield* sessions.fork({ sessionID: chat.id })
+      expect((yield* pending(fork.id)).filter((row) => row.eventID)).toHaveLength(0)
+      const retried = yield* prompt.command(input).pipe(Effect.forkChild)
+      yield* Effect.yieldNow
+      release.resolve()
+      const result = yield* Fiber.join(retried)
+      expect(result.info.role).toBe("assistant")
+      expect(seen).toEqual([Command.Event.Executed.type])
+      expect((yield* pending(chat.id)).filter((row) => row.eventID)).toHaveLength(0)
+      expect(yield* llm.calls).toBe(1)
+    }),
+  30_000,
 )
 
 unix(

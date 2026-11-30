@@ -1,0 +1,366 @@
+/**
+ * WHETHER A JOLLI CODE CALL THAT WOULD SEND TEXT OFF THE STUDENT'S MACHINE MAY RUN: a page fetch, a web search
+ * or a shell command that may reach the network, judged before it runs on the arguments it would run with.
+ *
+ * ⚠ A SHELL COMMAND MAY REACH THE NETWORK UNLESS IT RUNS ONLY LOCAL BUILTINS. Engine 8 cannot tell what an
+ * unrecognized program does, so `ls`, `sed` and `npm test` are outlets as `curl` is, and the gateway judges alike.
+ * Under `enforce`, a purely local command that carries a secret (`sed -i 's/X/<secret>/' file`) is refused and
+ * closes the outlets, and any outlet is refused as unchecked while a source is incomplete or the rules are
+ * unavailable. That is the chosen trade: no reliable answer is a refusal (below).
+ *
+ * ⚠ A REFUSAL CLOSES ITS OWN SESSION AND ITS DESCENDANTS, NEVER ITS PARENT OR SIBLINGS. A refused subagent can
+ * still return the secret to its parent, which may send it on transformed (base64, say). That is a known gap:
+ * transformed secrets are outside the guard's reach anyway, closing only stops a retry after a refusal, and
+ * closing the whole tree would let one false positive in a subagent stop every shell in the turn.
+ *
+ * ⚠ THE STEP THAT PRODUCED THE CALL DECIDES THE MODE. The gateway states each step's mode, rule revision and key
+ * in its response (`EgressSteps`). `off` and `shadow` let every call run. `enforce` refuses one that carries a
+ * secret this session read, and closes the outlets until the student's next message. An explicit `unknown`
+ * refuses a matching call as unchecked. A headerless step needs separate confirmation of off or shadow
+ * to authorize any outlet, and a step without a binding refuses every outlet.
+ *
+ * ⚠ NO RELIABLE ANSWER IS A REFUSAL. Under `enforce` and `unknown`, an outlet call is refused as unchecked when
+ * the step's rule table cannot be made current, the sources cannot be read in time, the engine throws, or the
+ * call cannot be named. The outlet stays open, so the next call tries again. Without the step's table, a call is an
+ * outlet when the held or the bundled table counts it, and a page fetch or web search always is.
+ *
+ * ⚠ A REFUSAL IS A PLAIN ERROR WHOSE MESSAGE THE MODEL READS WORD FOR WORD. It opens with the marker the gateway
+ * verifies on the next step (`egress-marker.ts`), tagged with the step's key; with no key the tag is `-`.
+ *
+ * ⚠ A REPORT CARRIES NO TEXT. Each refusal is reported for reference, in the background and at most three times:
+ * counts, sizes, tool names and revisions only. No outlet text, source text, secret or key is logged or sent.
+ */
+export * as EgressGuard from "./egress-guard"
+
+import { Cause, Effect, Exit, Option, Schedule, Schema } from "effect"
+import { FetchHttpClient } from "effect/unstable/http"
+import type { SessionV1 } from "@opencode-ai/core/v1/session"
+import { scopedRequest, sendEgressReport } from "@opencode-ai/core/jolli/api"
+import { refusalTag, refusalText, type RefusalKind } from "@opencode-ai/core/jolli/egress-marker"
+import { outletOf, type OutletCall } from "@opencode-ai/core/jolli/egress-outlets"
+import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
+import { ENGINE_VERSION, SCHEMA_VERSION } from "@opencode-ai/core/jolli/egress-rules"
+import { matchSecrets, type MatchResult } from "@opencode-ai/core/jolli/egress-secrets"
+import { EgressSteps, type EgressStepBinding } from "@opencode-ai/core/jolli/egress-step"
+import { isJolliProviderId } from "@opencode-ai/core/jolli/gateway-config"
+import type { OrgScope } from "@opencode-ai/core/jolli/org-scoped-id"
+import { JolliSession } from "@opencode-ai/core/jolli/session"
+import { Session } from "@/session/session"
+import { SessionID } from "@/session/schema"
+import { MessageV2 } from "@/session/message-v2"
+import { sourcesOf, type Source } from "./egress-sources"
+
+/** How long a call waits for its step's rule table, and then for its session's sources. */
+const CHECK_TIMEOUT = "5 seconds"
+
+/** How many times a report is sent before it is given up. */
+const REPORT_TRIES = 3
+
+/** How many sessions above a subagent are walked to find the session the student writes in. */
+const MAX_ANCESTORS = 8
+
+/** What the gateway's report schema holds a request id, a name and a conversation id to. */
+const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:\d{1,6}$/
+const NAME = /^[A-Za-z0-9_.:-]+$/
+const MAX_TOOL_NAME = 128
+const MAX_SERVICE_NAME = 64
+const MAX_CONVERSATION_ID = 200
+const MAX_TOOL_INDEX = 1000
+const MAX_MATCHES = 256
+const MAX_SOURCES = 64
+
+/**
+ * Whether this build's bundled table compiles, read once when the module loads. Without it the guard has no table
+ * to judge by, so it never declares itself to the gateway, which then refuses an enforced step.
+ */
+export const ready = Option.isSome(Option.liftThrowable(JolliEgressRuleStore.bundled)())
+
+/**
+ * What a step tells the gateway of this guard: its engine, the schema it reads and the revision of `org`'s
+ * current table, or undefined while it is not ready, which an enforcing org refuses.
+ */
+export function declaration(rules: JolliEgressRuleStore.CurrentRules) {
+  if (!ready) return undefined
+  return { engine: ENGINE_VERSION, schema: SCHEMA_VERSION, rules: rules.revision }
+}
+
+export interface CheckInput {
+  readonly sessionID: string
+  /** The assistant message the call belongs to, which names the step it was bound under. */
+  readonly assistantMessageID: string
+  readonly tool: string
+  /** The arguments the tool will run with, after every plugin rewrote them. */
+  readonly args: unknown
+  /** The call's ordinal among the calls of its tool in the step's reply. */
+  readonly toolIndex: number | undefined
+  /** The history the model saw when it made the call. */
+  readonly messages: ReadonlyArray<SessionV1.WithParts>
+  readonly org: OrgScope | undefined
+  readonly providerID: string
+  /** Admission snapshot captured before the provider request, never advanced by an in-flight submission. */
+  readonly studentAdmission: {
+    readonly unavailable?: boolean
+    readonly visible: number
+    readonly closureFloor: number
+    /** Undefined if this turn could not establish its complete parent chain. */
+    readonly ancestors: ReadonlyArray<{ readonly id: string; readonly visible: number }> | undefined
+  }
+}
+
+/** Undefined to let the call run, or the text it is refused with. */
+export const check = Effect.fn("EgressGuard.check")(function* (input: CheckInput) {
+  if (!isJolliProviderId(input.providerID)) return undefined
+  // Rule revisions can change which bash programs reach the network, but never add another tool kind.
+  if (input.tool !== "bash" && !ALWAYS_OUTLETS.has(input.tool)) return undefined
+  const binding = EgressSteps.of(input.sessionID, input.assistantMessageID)
+  const mode = binding?.mode ?? "unknown"
+  if (mode === "off" || mode === "shadow") return undefined
+  const store = yield* JolliEgressRuleStore.Service
+  // Without a named revision the held and bundled tables can identify an outlet, but cannot authorize it.
+  const ensured =
+    binding !== undefined && binding.rules !== ""
+      ? yield* store.ensure(input.org, binding.rules, CHECK_TIMEOUT)
+      : undefined
+  const rules =
+    ensured === undefined || ensured === "unavailable"
+      ? yield* Effect.suspend(() => store.current(input.org)).pipe(
+          Effect.asSome,
+          Effect.catchCause(() => Effect.succeed(Option.none<JolliEgressRuleStore.CurrentRules>())),
+        )
+      : Option.some(ensured)
+  // The table decides what an outlet is, so the step's own table is made current before a call is let through.
+  const outlet =
+    ensured === undefined || ensured === "unavailable"
+      ? outletWithoutRules(input.tool, input.args, rules)
+      : Option.flatMap(rules, (rules) => safeOutlet(input.tool, input.args, rules))
+  if (Option.isSome(outlet) && outlet.value === undefined) return undefined
+  if (binding?.readMode) {
+    const confirmed = yield* EgressSteps.mode(binding)
+    if (confirmed === "off" || confirmed === "shadow") return undefined
+  }
+  const call: Call = {
+    input,
+    binding,
+    rules: Option.getOrUndefined(rules),
+    // A page fetch or web search refused for want of a table may carry no text at all.
+    outboundLength: Option.isSome(outlet) && outlet.value?.text ? outlet.value.text.length : undefined,
+  }
+  if (input.studentAdmission.unavailable) return yield* refuse("unchecked", call)
+  const closure = yield* isClosed(input)
+  if (closure) return yield* refuse(closure, call)
+  if (
+    Option.isNone(rules) ||
+    Option.isNone(outlet) ||
+    outlet.value === undefined ||
+    ensured === undefined ||
+    ensured === "unavailable" ||
+    input.toolIndex === undefined
+  )
+    return yield* refuse("unchecked", call)
+
+  const read = yield* sourcesOf({
+    sessionID: input.sessionID,
+    messages: input.messages,
+    rules: rules.value,
+    toolOutputMaxChars: undefined,
+  }).pipe(Effect.timeoutOption(CHECK_TIMEOUT), Effect.exit)
+  if (Exit.isFailure(read) || Option.isNone(read.value)) return yield* refuse("unchecked", call)
+  const sources = read.value.value.sources
+  const text = outlet.value.text
+  const match = Option.liftThrowable(matchSecrets)(text, sources, rules.value, input.tool)
+  if (Option.isNone(match)) return yield* refuse("unchecked", call)
+  // A parallel call can close this turn while sources are being read.
+  const afterRead = yield* isClosed(input)
+  if (afterRead) return yield* refuse(afterRead, call)
+  if (!match.value.matched) return input.studentAdmission.ancestors ? undefined : yield* refuse("unchecked", call)
+  const found = { ...call, match: match.value, sources }
+  if (mode !== "enforce") return yield* refuse("unchecked", found)
+  const sessions = yield* Session.Service
+  const admissions = yield* sessions.admissions
+  const closed = yield* admissions.closeOutlets(input.sessionID, input.studentAdmission.closureFloor).pipe(Effect.exit)
+  if (Exit.isFailure(closed)) return yield* refuse("unchecked", found)
+  return yield* refuse("refused", found)
+})
+
+const safeOutlet = Option.liftThrowable(outletOf)
+
+/** The tools whose every call sends text off the machine, whatever the table says of their arguments. */
+const ALWAYS_OUTLETS: ReadonlySet<string> = new Set(["webfetch", "websearch"])
+
+/**
+ * The outlet a call is while its step's table cannot be made current: the table held here may be older than the
+ * step's, so a call either the held or the bundled table counts is one, and a page fetch or web search always is,
+ * even with its text missing. Such a call is then refused as unchecked; any other call runs.
+ */
+function outletWithoutRules(
+  tool: string,
+  args: unknown,
+  held: Option.Option<JolliEgressRuleStore.CurrentRules>,
+): Option.Option<OutletCall | undefined> {
+  const fromHeld = Option.flatMap(held, (rules) => safeOutlet(tool, args, rules))
+  if (Option.isSome(fromHeld) && fromHeld.value !== undefined) return fromHeld
+  const fromBundled = Option.flatMap(Option.liftThrowable(JolliEgressRuleStore.bundled)(), (rules) =>
+    safeOutlet(tool, args, rules),
+  )
+  if (Option.isSome(fromBundled) && fromBundled.value !== undefined) return fromBundled
+  if (ALWAYS_OUTLETS.has(tool)) return Option.some({ toolName: tool, text: "" })
+  // Neither table could answer, or one could not: no answer is reliable, so the call is refused.
+  return Option.isNone(fromHeld) || Option.isNone(fromBundled) ? Option.none() : Option.some(undefined)
+}
+
+interface Call {
+  readonly input: CheckInput
+  readonly binding: EgressStepBinding | undefined
+  readonly rules: JolliEgressRuleStore.CurrentRules | undefined
+  readonly outboundLength: number | undefined
+  readonly match?: MatchResult
+  readonly sources?: ReadonlyArray<Source>
+}
+
+/** The refusal's text, with its report sent in the background. */
+const refuse = Effect.fnUntraced(function* (kind: RefusalKind, call: Call) {
+  const binding = call.binding
+  const tag =
+    binding?.key !== undefined && call.input.toolIndex !== undefined
+      ? refusalTag(binding.key, {
+          requestId: binding.requestId,
+          toolName: call.input.tool,
+          toolIndex: call.input.toolIndex,
+        })
+      : undefined
+  const body = reportOf(kind, call)
+  const jolli = yield* Effect.serviceOption(JolliSession.Service)
+  if (body && Option.isSome(jolli)) yield* Effect.forkDetach(report(jolli.value, call.input.org, body))
+  return {
+    refuse: refusalText(kind, tag, (call.rules?.refusalBodies ?? JolliEgressRuleStore.bundledRefusalBodies)[kind]),
+  }
+})
+
+/**
+ * What the gateway is told of a refusal, in exactly the fields its schema takes; undefined when the call cannot be
+ * named to it: a step with no binding has no request id.
+ */
+function reportOf(kind: RefusalKind, call: Call) {
+  const binding = call.binding
+  const index = call.input.toolIndex
+  if (!binding || index === undefined || !call.rules) return undefined
+  if (!REQUEST_ID.test(binding.requestId) || !isName(call.input.tool, MAX_TOOL_NAME)) return undefined
+  if (call.input.sessionID.length > MAX_CONVERSATION_ID || index < 0 || index > MAX_TOOL_INDEX) return undefined
+  const read =
+    kind !== "closed" && call.match && call.sources
+      ? call.sources.filter((source) => call.match?.sourceIds.includes(source.id))
+      : undefined
+  return {
+    kind,
+    conversationId: call.input.sessionID,
+    requestId: binding.requestId,
+    toolName: call.input.tool,
+    toolIndex: index,
+    ...(read && call.match
+      ? {
+          matches: call.match.spans.slice(0, MAX_MATCHES).map((span) => ({ kind: "secret" as const, size: span.size })),
+          sources: summary(read),
+          carriedFrom: read.some((source) => source.thisTurn) ? ("this_turn" as const) : ("earlier_turn" as const),
+        }
+      : {}),
+    ...(call.outboundLength === undefined ? {} : { outboundLength: call.outboundLength }),
+    engine: ENGINE_VERSION,
+    rules: call.rules.revision,
+  }
+}
+
+/** How many sources each tool gave, as the gateway counts them. */
+function summary(sources: ReadonlyArray<Source>) {
+  const calls = new Map<string, number>()
+  for (const source of sources) calls.set(source.toolName, (calls.get(source.toolName) ?? 0) + 1)
+  return [...calls]
+    .filter(([service]) => isName(service, MAX_SERVICE_NAME))
+    .slice(0, MAX_SOURCES)
+    .map(([service, count]) => ({ service, calls: count }))
+}
+
+/** Send a report, trying up to {@link REPORT_TRIES} times. A failure is logged by name and message alone. */
+function report(jolli: JolliSession.Interface, org: OrgScope | undefined, body: ReturnType<typeof reportOf>) {
+  return Effect.gen(function* () {
+    const base = yield* jolli.request()
+    if (!base || !body) return
+    yield* sendEgressReport(scopedRequest(base, org), body).pipe(
+      Effect.retry({
+        times: REPORT_TRIES - 1,
+        schedule: Schedule.exponential("200 millis"),
+        while: (error) =>
+          error.status === undefined || error.status === 408 || error.status === 429 || error.status >= 500,
+      }),
+      Effect.provide(FetchHttpClient.layer),
+    )
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Jolli: could not report an egress refusal", { error: describe(Cause.squash(cause)) }),
+    ),
+  )
+}
+
+/**
+ * Capture the admissions visible to this provider turn. A root must have consumed its new input before a later
+ * subagent turn can inherit it. Tool calls keep this snapshot even while more prompts are admitted concurrently.
+ */
+export const admissionsForStep = Effect.fn("EgressGuard.admissionsForStep")(
+  function* (sessionID: string, messages: ReadonlyArray<SessionV1.WithParts>) {
+    const sessions = yield* Session.Service
+    const admissions = yield* sessions.admissions
+    const own = yield* admissions.visible(sessionID, messages.filter(MessageV2.replayed))
+    const chain = yield* ancestorIDs(sessionID).pipe(Effect.exit)
+    if (Exit.isFailure(chain))
+      return { visible: own, closureFloor: Math.max(own, yield* admissions.watermark()), ancestors: undefined }
+    const root = chain.value.at(-1)
+    const fromRoot = root === undefined ? 0 : yield* admissions.seen(root)
+    const visible = Math.max(own, fromRoot)
+    const ancestors = yield* Effect.forEach(chain.value, (id) =>
+      admissions.seen(id).pipe(Effect.map((value) => ({ id, visible: Math.max(fromRoot, value) }))),
+    )
+    return { visible, closureFloor: visible, ancestors }
+  },
+  Effect.catchCause(() =>
+    Effect.succeed({ visible: 0, closureFloor: 0, ancestors: undefined, unavailable: true as const }),
+  ),
+)
+
+const isClosed = Effect.fnUntraced(
+  function* (input: CheckInput) {
+    // A new step may reopen while an older descendant still has calls in flight. Compare each
+    // refusal against what this step saw in that ancestor, never against an unrelated child's input.
+    const sessions = yield* Session.Service
+    const admissions = yield* sessions.admissions
+    const views = [
+      { id: input.sessionID, visible: input.studentAdmission.visible },
+      ...(input.studentAdmission.ancestors ?? []),
+    ]
+    return (yield* admissions.anyClosed(views)) ? ("closed" as const) : undefined
+  },
+  Effect.catchCause(() => Effect.succeed("unchecked" as const)),
+)
+
+class UnknownAncestryError extends Schema.TaggedErrorClass<UnknownAncestryError>()("UnknownAncestryError", {}) {}
+
+/** A bounded parent walk returns the complete chain or fails; a partial chain cannot grant egress. */
+const ancestorIDs: (
+  sessionID: string,
+  seen?: readonly string[],
+) => Effect.Effect<readonly string[], UnknownAncestryError | Session.NotFound, Session.Service> = Effect.fnUntraced(
+  function* (sessionID: string, seen: readonly string[] = []) {
+    if (seen.includes(sessionID) || seen.length > MAX_ANCESTORS) return yield* new UnknownAncestryError()
+    const sessions = yield* Session.Service
+    const session = yield* sessions.get(SessionID.make(sessionID))
+    if (!session.parentID) return []
+    return [session.parentID, ...(yield* ancestorIDs(session.parentID, [...seen, sessionID]))]
+  },
+)
+
+function isName(name: string, max: number) {
+  return name.length <= max && NAME.test(name)
+}
+
+/** What failed, by name and message alone: a cause can carry a request, and a request a credential. */
+function describe(error: unknown) {
+  return error instanceof Error ? `${error.name}: ${error.message}` : "unknown"
+}

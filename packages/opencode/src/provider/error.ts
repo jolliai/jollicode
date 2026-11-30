@@ -4,7 +4,8 @@ import { iife } from "@/util/iife"
 import type { ProviderV2 } from "@opencode-ai/core/provider"
 import { isContextOverflow } from "@opencode-ai/llm"
 import { Brand } from "@opencode-ai/core/brand"
-import { isJolliProviderId } from "@opencode-ai/core/jolli/gateway-config"
+import { EGRESS_HEADER } from "@opencode-ai/core/jolli/egress-step"
+import { isJolliAuthOrProviderId, isJolliProviderId } from "@opencode-ai/core/jolli/gateway-config"
 import { assignmentRefusalOf, refusalCodeOf, turnRefusalMessage } from "@opencode-ai/core/jolli/refusal"
 
 export class HeaderTimeoutError extends Error {
@@ -21,6 +22,93 @@ export class ResponseStreamError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options)
   }
+}
+
+// SDK messages and causes can contain entire request bodies and response headers. Only emit
+// diagnostics from a closed vocabulary, including for providers using their own credentials.
+const streamReasons = new Map([
+  ["ENOTFOUND", "DNS lookup failed"],
+  ["EAI_AGAIN", "DNS lookup temporarily failed"],
+  ["ECONNREFUSED", "Provider refused the connection"],
+  ["ECONNRESET", "Provider reset the connection"],
+  ["ETIMEDOUT", "Provider connection timed out"],
+  ["UND_ERR_CONNECT_TIMEOUT", "Provider connection timed out"],
+  ["CERT_HAS_EXPIRED", "Provider TLS certificate expired"],
+  ["context_length_exceeded", "Input exceeds the model context window"],
+  ["insufficient_quota", "Provider quota exhausted"],
+  ["invalid_api_key", "Provider rejected the API key"],
+  ["model_not_found", "Provider could not find the requested model"],
+  ["rate_limit_exceeded", "Provider rate limit exceeded"],
+  ["overloaded_error", "Provider is overloaded"],
+  ["invalid_request_error", "Provider rejected the request format"],
+  ["authentication_error", "Provider authentication failed"],
+  ["permission_error", "Provider denied access to the requested resource"],
+  ["rate_limit_error", "Provider rate limit exceeded"],
+])
+
+function knownReason(value: unknown) {
+  if (typeof value !== "object" || !value) return undefined
+  const code = "code" in value && typeof value.code === "string" ? streamReasons.get(value.code) : undefined
+  return code ?? ("type" in value && typeof value.type === "string" ? streamReasons.get(value.type) : undefined)
+}
+
+// A one-line SDK message can still quote the entire request or a credential. Only known complete
+// messages are safe verbatim. SDK classes identify other failures without logging their input.
+const providerMessages = new Set([
+  "No content generated.",
+  "No output generated.",
+  "The model is temporarily unavailable.",
+  "The server is overloaded or not ready yet.",
+  "Connection closed.",
+  "fetch failed",
+])
+
+const sdkReasons = new Map([
+  ["AI_EmptyResponseBodyError", "Provider returned an empty response body"],
+  ["AI_InvalidPromptError", "The SDK could not process the model prompt"],
+  ["AI_InvalidResponseDataError", "Provider returned invalid response data"],
+  ["AI_InvalidStreamPartError", "Provider returned an invalid stream part"],
+  ["AI_InvalidToolInputError", "Tool arguments failed validation"],
+  ["AI_MissingToolResultsError", "Tool calls are missing their results"],
+  ["AI_NoSuchModelError", "Provider could not find the requested model"],
+  ["AI_TypeValidationError", "Provider response failed schema validation"],
+  ["AI_UnsupportedFunctionalityError", "Provider does not support the requested operation"],
+  ["AI_UnsupportedModelVersionError", "The SDK does not support this model version"],
+])
+
+export function streamDiagnostic(error: unknown, providerID: ProviderV2.ID) {
+  const external = !isJolliAuthOrProviderId(providerID)
+  const message = external && error instanceof Error ? error.message : undefined
+  const detail = message && providerMessages.has(message) ? message : undefined
+  if (APICallError.isInstance(error)) {
+    const body =
+      typeof error.data === "object" && error.data !== null && "error" in error.data ? error.data.error : error.data
+    return {
+      errorType: "APICallError",
+      statusCode: error.statusCode,
+      retryable: error.isRetryable,
+      reason:
+        knownReason(body) ??
+        knownReason(error.cause) ??
+        detail ??
+        STATUS_CODES[error.statusCode ?? 0] ??
+        "Provider request failed",
+    }
+  }
+  const reason = knownReason(error) ?? (error instanceof Error ? knownReason(error.cause) : undefined)
+  if (reason) return { errorType: "TransportError", reason }
+  if (error instanceof HeaderTimeoutError)
+    return { errorType: "TimeoutError", reason: "Timed out waiting for provider headers" }
+  if (error instanceof Error && error.name === "AbortError")
+    return { errorType: "AbortError", reason: "Provider request aborted" }
+  if (error instanceof SyntaxError) return { errorType: "SyntaxError", reason: "Invalid provider response syntax" }
+  if (detail) return { errorType: "StreamError", reason: detail }
+  if (external && error instanceof Error) {
+    const name = error.name
+    const sdkReason = sdkReasons.get(name)
+    if (sdkReason) return { errorType: name, reason: sdkReason }
+  }
+  return { errorType: "StreamError", reason: "Provider stream failed without a recognized error code" }
 }
 
 function isOpenAiErrorRetryable(e: APICallError) {
@@ -212,10 +300,20 @@ export function parseAPICallError(input: { providerID: ProviderV2.ID; error: API
       : input.providerID.startsWith("openai")
         ? isOpenAiErrorRetryable(input.error)
         : input.error.isRetryable,
-    responseHeaders: input.error.responseHeaders,
+    responseHeaders: withoutEgressKey(input.error.responseHeaders),
     responseBody: input.error.responseBody,
     metadata,
   }
+}
+
+/**
+ * ⚠ THE STEP'S EGRESS KEY NEVER REACHES A STORED ERROR. These headers are persisted with the message,
+ * and an agent can read session files, so the header that carries the key is dropped here, whatever
+ * its case.
+ */
+function withoutEgressKey(headers: Record<string, string> | undefined) {
+  if (!headers) return headers
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase() !== EGRESS_HEADER))
 }
 
 export * as ProviderError from "./error"

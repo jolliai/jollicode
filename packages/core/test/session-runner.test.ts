@@ -715,6 +715,21 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
+  it.effect("declares no egress guard on a V2 step, since the V2 runner runs none", () =>
+    Effect.gen(function* () {
+      yield* setup
+      currentModel = Model.make({ id: "course-model", provider: providerIdFor("openai"), route: OpenAIChat.route })
+      const session = yield* SessionV2.Service
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Fetch the page" }), resume: false })
+      yield* session.resume(sessionID)
+      const headers = requests.at(-1)?.http?.headers
+      expect(headers?.["x-jolli-turn-id"]).toBeDefined()
+      // An enforcing org refuses such a step and asks for an update, rather than letting it through unguarded.
+      expect(headers).not.toHaveProperty("x-jolli-egress-guard")
+      expect(headers).not.toHaveProperty("x-jolli-agent-text")
+    }),
+  )
+
   it.effect("keeps one attempt across provider steps and uses a new attempt on explicit resume", () =>
     Effect.gen(function* () {
       yield* setup

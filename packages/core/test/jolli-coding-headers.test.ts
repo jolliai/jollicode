@@ -3,6 +3,7 @@ import {
   jolliCodingAgentHeaders,
   jolliInputTextHeader,
   JOLLI_CODE_PARTICIPATION_HEADER,
+  JOLLI_EGRESS_GUARD_HEADER,
   JOLLI_CODE_PARTICIPATION_VERSION,
   overrideHeaders,
 } from "../src/jolli/coding-headers"
@@ -160,4 +161,28 @@ test("declares only nonblank root student text without putting its contents in a
   expect(jolliInputTextHeader(["hello", "", "  ", "hello", "world"])).toBe(
     "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824,486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7",
   )
+})
+
+const egressGuard = { engine: 1, schema: 1, rules: "0123456789abcdef" }
+
+test("adds x-jolli-egress-guard to a step when the guard is ready", () => {
+  const value = jolliCodingAgentHeaders({ ...turn, egressGuard })[JOLLI_EGRESS_GUARD_HEADER]
+  expect(JOLLI_EGRESS_GUARD_HEADER).toBe("x-jolli-egress-guard")
+  expect(value).toBe("engine=1; schema=1; rules=0123456789abcdef")
+  // The gateway voids a value past 256 characters, or a field it cannot read.
+  expect(value.length).toBeLessThanOrEqual(256)
+  expect(value).toMatch(/^engine=\d{1,9}; schema=\d{1,9}; rules=[A-Za-z0-9._-]{1,64}$/)
+})
+
+test("never adds x-jolli-egress-guard to a helper request", () => {
+  for (const requestKind of ["compaction", "title", "course_sources"] as const)
+    expect(
+      // @ts-expect-error A request that names a kind is no step of a turn and declares no guard.
+      jolliCodingAgentHeaders({ providerID: turn.providerID, sessionID: "ses_test", requestKind, egressGuard }),
+    ).not.toHaveProperty(JOLLI_EGRESS_GUARD_HEADER)
+})
+
+test("omits x-jolli-egress-guard when the guard is not ready", () => {
+  expect(jolliCodingAgentHeaders(turn)).not.toHaveProperty(JOLLI_EGRESS_GUARD_HEADER)
+  expect(jolliCodingAgentHeaders({ ...turn, providerID: "anthropic", egressGuard })).toEqual({})
 })

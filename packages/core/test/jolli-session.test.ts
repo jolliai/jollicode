@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import path from "node:path"
-import { Effect, Layer } from "effect"
+import { Effect, Fiber, Layer } from "effect"
 import { Global } from "@opencode-ai/core/global"
 import { Database } from "@opencode-ai/core/database/database"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
@@ -169,6 +169,46 @@ describe("JolliSession", () => {
     expect(seen.at(0)?.url).toBe("https://auth.jolli.ai/api/auth/cli-refresh")
     expect(row).toMatchObject({ access_token: "access-2", refresh_token: "refresh-2" })
     expect(row?.token_expiry).toBeGreaterThan(Date.now() + 7 * 60 * MINUTE)
+  })
+
+  test("a request cannot outlive a login switch while its access token is renewed", async () => {
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    stubRefresh(async () => {
+      started.resolve()
+      await release.promise
+      return Response.json({ access_token: "renewed-a", expires_in: 3600 })
+    })
+    const result = await run(
+      Effect.gen(function* () {
+        const store = yield* JolliStore.Service
+        const session = yield* JolliSession.Service
+        yield* signedIn(store, Date.now() + MINUTE)
+        const pending = yield* Effect.forkChild(session.request())
+        yield* Effect.promise(() => started.promise)
+        yield* store.persist({ subject: "second", accessToken: "second-token", baseUrl: TENANT })
+        release.resolve()
+        return yield* Fiber.join(pending)
+      }),
+    )
+    expect(result).toBeUndefined()
+  })
+
+  test("a request carries the newest token when another process renews the same sign-in meanwhile", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const store = yield* JolliStore.Service
+        const session = yield* JolliSession.Service
+        const row = yield* signedIn(store, Date.now() + MINUTE)
+        // This process cannot reach Jolli and keeps its still-valid token, while another one renewed the row.
+        stubRefresh(async () => {
+          await Effect.runPromise(store.persistToken({ id: row.id, accessToken: "renewed-elsewhere" }))
+          throw new TypeError("fetch failed")
+        })
+        return yield* session.request()
+      }),
+    )
+    expect(result).toMatchObject({ token: "renewed-elsewhere" })
   })
 
   test("keeps the refresh token it already had when the backend does not rotate", async () => {

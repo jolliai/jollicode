@@ -14,7 +14,7 @@ import { Truncate } from "@/tool/truncate"
 
 import { Plugin } from "@/plugin"
 import type { TaskPromptOps } from "@/tool/task"
-import { type Tool as AITool, tool, jsonSchema, type ToolExecutionOptions, asSchema } from "ai"
+import { type Tool as AITool, tool, jsonSchema, asSchema } from "ai"
 import { Effect } from "effect"
 import { Session } from "./session"
 import { SessionProcessor } from "./processor"
@@ -28,6 +28,10 @@ import { HAND_IN_PERMISSIONS, SUBMIT_TASK_PERMISSION, taskBindingOf } from "@ope
 import { JolliTaskMode } from "@opencode-ai/core/jolli/task-mode"
 import { bindingOrg } from "@opencode-ai/core/jolli/org-scoped-id"
 import { JolliMcpCall } from "@/mcp/jolli-call"
+import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
+import type { IndexedToolOptions } from "./llm/tool-call-ordinals"
+import { EgressGuard } from "@/jolli/egress-guard"
+import { isJolliProviderId } from "@opencode-ai/core/jolli/gateway-config"
 
 const MCP_RESOURCE_TOOLS = {
   list: "list_mcp_resources",
@@ -77,32 +81,51 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   const truncate = yield* Truncate.Service
   const flags = yield* RuntimeFlags.Service
   const sessions = yield* Session.Service
+  const egressRules = yield* JolliEgressRuleStore.Service
   // The org this session's course lives in: every MCP call it makes — tools and resources alike —
   // is made there, so a course server answers about this course and not the home org's namesake.
   const org = bindingOrg(input.session)
   const turnID = input.messages.findLast((m) => m.info.role === "user")?.info.id
+  // Only a Jolli step is checked or admitted, so another provider skips the admission reads.
+  const studentAdmission = isJolliProviderId(input.model.providerID)
+    ? yield* EgressGuard.admissionsForStep(input.session.id, input.messages)
+    : { visible: 0, closureFloor: 0, ancestors: undefined }
+  const onEgressAdmitted = () =>
+    sessions.admissions.pipe(
+      Effect.flatMap((admissions) => admissions.markSeen(input.session.id, studentAdmission.visible)),
+      Effect.catchCause(() => Effect.void),
+    )
 
-  const toolIndices = new Map<string, number>()
-  // Ordinals count calls within one provider response. A retried stream reuses these tools, but the
-  // AI SDK hands each stream step a fresh `messages` array, so counting per array restarts them.
-  const toolCounts = new WeakMap<object, Map<string, number>>()
-  const preparedTools = () => {
-    for (const [name, definition] of Object.entries(tools)) {
-      const onInputStart = definition.onInputStart
-      definition.onInputStart = async (options) => {
-        if (!toolIndices.has(options.toolCallId)) {
-          const counts = toolCounts.get(options.messages) ?? new Map<string, number>()
-          const index = counts.get(name) ?? 0
-          counts.set(name, index + 1)
-          toolCounts.set(options.messages, counts)
-          toolIndices.set(options.toolCallId, index)
-        }
-        await onInputStart?.(options)
-      }
-    }
-    return { tools, mcpToolServers }
-  }
-  const context = (args: Record<string, unknown>, options: ToolExecutionOptions): Tool.Context => ({
+  /**
+   * ⚠ JUDGED AFTER EVERY PLUGIN REWROTE THE ARGUMENTS, ON THE OBJECT THE TOOL IS ABOUT TO RUN WITH, and before
+   * the tool asks for any permission. A refusal is a plain error: the model reads its message, marker first,
+   * as the call's result, and the loop carries on.
+   */
+  const guardEgress = Effect.fnUntraced(function* (
+    tool: string,
+    args: unknown,
+    sessionID: string,
+    options: IndexedToolOptions,
+  ) {
+    const verdict = yield* EgressGuard.check({
+      sessionID,
+      assistantMessageID: input.processor.message.id,
+      studentAdmission,
+      tool,
+      args,
+      // The ordinal the context hands the tool as `codingToolIndex`, counted as the gateway counts it.
+      toolIndex: options.codingToolIndex,
+      messages: input.messages,
+      org,
+      providerID: input.model.providerID,
+    }).pipe(
+      Effect.provideService(JolliEgressRuleStore.Service, egressRules),
+      Effect.provideService(Session.Service, sessions),
+    )
+    if (verdict) return yield* Effect.die(new Error(verdict.refuse))
+  })
+
+  const context = (args: Record<string, unknown>, options: IndexedToolOptions): Tool.Context => ({
     sessionID: input.session.id,
     abort: options.abortSignal!,
     messageID: input.processor.message.id,
@@ -111,7 +134,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       model: input.model,
       bypassAgentCheck: input.bypassAgentCheck,
       promptOps: input.promptOps,
-      codingToolIndex: toolIndices.get(options.toolCallId),
+      codingToolIndex: options.codingToolIndex,
     },
     agent: input.agent.name,
     messages: input.messages,
@@ -184,6 +207,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID },
               { args },
             )
+            yield* guardEgress(item.id, args, ctx.sessionID, options)
             const result = yield* item.execute(args, ctx)
             const output = {
               ...result,
@@ -470,7 +494,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
    * model never runs a script would describe a stale catalog for as long as the connection lives.
    */
   const mcpTools = yield* listMcpTools(mcp, withheld)
-  if (flags.experimentalCodeMode) return preparedTools()
+  if (flags.experimentalCodeMode) return { tools, mcpToolServers, onEgressAdmitted }
 
   const visible = Permission.visibleTools(
     mcpTools,
@@ -503,6 +527,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             { tool: key, sessionID: ctx.sessionID, callID: opts.toolCallId, parameters: entry.def.inputSchema },
             { args },
           )
+          // Only bash, webfetch and websearch are supported outlet kinds; MCP calls pass through here.
+          yield* guardEgress(key, args, ctx.sessionID, opts)
           const result: Awaited<ReturnType<NonNullable<typeof execute>>> = yield* Effect.gen(function* () {
             yield* ctx.ask({ permission: key, metadata: {}, patterns: ["*"], always: ["*"] })
             return yield* Effect.promise(() => JolliMcpCall.run({ org }, () => execute(args, opts)))
@@ -589,7 +615,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     mcpToolServers.set(key, McpCatalog.sanitize(entry.server))
   }
 
-  return preparedTools()
+  return { tools, mcpToolServers, onEgressAdmitted }
 })
 
 function toRecord(value: unknown) {

@@ -27,8 +27,10 @@ import { lt } from "drizzle-orm"
 import { or } from "drizzle-orm"
 import type { SQL } from "drizzle-orm"
 import { PartTable, SessionTable } from "@opencode-ai/core/session/sql"
+import { EventSequenceTable } from "@opencode-ai/core/event/sql"
 import { ProjectTable } from "@opencode-ai/core/project/sql"
 import { MessageV2 } from "./message-v2"
+import { StudentAdmissions } from "./student-admissions"
 import type { InstanceContext } from "../project/instance-context"
 import { InstanceState } from "@/effect/instance-state"
 import { Snapshot } from "@/snapshot"
@@ -399,6 +401,12 @@ export const getUsage = (input: { model: Provider.Model; usage: Usage; metadata?
   }
 }
 
+export class MessageConflictError extends Schema.TaggedErrorClass<MessageConflictError>()("MessageConflictError", {
+  messageID: MessageID,
+}) {
+  override readonly message = "This message ID already exists and cannot be verified as an exact retry."
+}
+
 export class BusyError extends Schema.TaggedErrorClass<BusyError>()("SessionBusyError", {
   sessionID: SessionID,
 }) {}
@@ -406,6 +414,7 @@ export class BusyError extends Schema.TaggedErrorClass<BusyError>()("SessionBusy
 export type NotFound = NotFoundError
 
 export interface Interface {
+  readonly admissions: Effect.Effect<ReturnType<typeof StudentAdmissions.make>>
   readonly list: (input?: ListInput) => Effect.Effect<Info[]>
   readonly listGlobal: (input?: GlobalListInput) => Effect.Effect<GlobalInfo[]>
   readonly create: (input?: {
@@ -450,6 +459,8 @@ export interface Interface {
   readonly hasMessages: (input: { sessionID: SessionID }) => Effect.Effect<boolean>
   readonly children: (parentID: SessionID) => Effect.Effect<Info[]>
   readonly remove: (sessionID: SessionID) => Effect.Effect<void, NotFound>
+  /** Unlink and discard a newly created task session atomically while it holds only its creation event. */
+  readonly discardUnusedChild: (child: Info, unlink?: Effect.Effect<void>) => Effect.Effect<boolean>
   readonly updateMessage: <T extends SessionV1.Info>(msg: T) => Effect.Effect<T>
   readonly mutateMessage: <T extends SessionV1.Info>(input: {
     sessionID: SessionID
@@ -498,6 +509,7 @@ const layer: Layer.Layer<
   Service,
   Effect.gen(function* () {
     const { db } = yield* Database.Service
+    const admissions = Effect.succeed(StudentAdmissions.make(db))
     const database = yield* Database.Service
     const background = yield* BackgroundJob.Service
     const events = yield* EventV2Bridge.Service
@@ -614,6 +626,38 @@ const layer: Layer.Layer<
       return rows.map(fromRow)
     })
 
+    const removeRecord = Effect.fnUntraced(function* (session: Info) {
+      yield* events.publish(SessionV1.Event.Deleted, { sessionID: session.id, info: session })
+      yield* events.remove(session.id)
+    })
+
+    // The task ID may already be visible to another caller. Check the creation identity, all later writes,
+    // ownership and descendants in the same transaction as deletion. Never recursively remove a rejected task.
+    const discardUnusedChild: Interface["discardUnusedChild"] = (child, unlink = Effect.void) =>
+      events.batch(
+        Effect.gen(function* () {
+          if (!child.parentID) return false
+          const initial = yield* db
+            .select({ id: SessionTable.id })
+            .from(SessionTable)
+            .innerJoin(EventSequenceTable, eq(EventSequenceTable.aggregate_id, SessionTable.id))
+            .where(
+              and(
+                eq(SessionTable.id, child.id),
+                eq(SessionTable.slug, child.slug),
+                eq(EventSequenceTable.seq, 0),
+                isNull(EventSequenceTable.owner_id),
+              ),
+            )
+            .get()
+            .pipe(Effect.orDie)
+          if (!initial || (yield* children(child.id)).length > 0) return false
+          yield* unlink
+          yield* removeRecord(child)
+          return true
+        }),
+      )
+
     const remove: Interface["remove"] = Effect.fnUntraced(function* (sessionID: SessionID) {
       const session = yield* get(sessionID)
       try {
@@ -630,8 +674,7 @@ const layer: Layer.Layer<
           yield* remove(child.id)
         }
 
-        yield* events.publish(SessionV1.Event.Deleted, { sessionID, info: session })
-        yield* events.remove(sessionID)
+        yield* removeRecord(session)
       } catch (error) {
         yield* Effect.logError("failed to remove session", { sessionID, error })
       }
@@ -913,10 +956,7 @@ const layer: Layer.Layer<
       sessionID: SessionID
       messageID: MessageID
     }) {
-      yield* events.publish(SessionV1.Event.MessageRemoved, {
-        sessionID: input.sessionID,
-        messageID: input.messageID,
-      })
+      yield* events.publish(SessionV1.Event.MessageRemoved, { sessionID: input.sessionID, messageID: input.messageID })
       return input.messageID
     })
 
@@ -963,6 +1003,7 @@ const layer: Layer.Layer<
     })
 
     return Service.of({
+      admissions,
       list,
       listGlobal,
       create,
@@ -984,6 +1025,7 @@ const layer: Layer.Layer<
       hasMessages,
       children,
       remove,
+      discardUnusedChild,
       updateMessage,
       mutateMessage,
       removeMessage,

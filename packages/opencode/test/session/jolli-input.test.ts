@@ -177,6 +177,69 @@ describe("JolliInput.keepStamps", () => {
   })
 })
 
+describe("JolliInput.agentWrote", () => {
+  const message = (parts: SessionV1.Part[], role: "user" | "assistant" = "user") =>
+    ({ info: { id: MessageID.ascending(), role }, parts }) as unknown as SessionV1.WithParts
+
+  test("identifies the student in legacy history only when a text part carries a stamp", () => {
+    const legacy = message([stampedPart("the original request")])
+    expect(JolliInput.studentInput(legacy)).toEqual({ id: legacy.info.id })
+    expect(JolliInput.studentInput(message([textPart("unattributed")]))).toBeUndefined()
+  })
+
+  test("an old user message is treated as the agent's when none of its text parts carries the student's stamp", () => {
+    expect(JolliInput.agentWrote(message([textPart("Run the tests in packages/core")]))).toBe(true)
+    expect(JolliInput.agentWrote(message([stampedPart("fix it"), textPart("<file the server read>")]))).toBe(false)
+    expect(JolliInput.agentWrote(message([textPart("answer")], "assistant"))).toBe(false)
+  })
+})
+
+describe("JolliInput.agentHeader", () => {
+  const agent = { [JolliInput.OPTIONS_KEY]: { agent: true } }
+
+  test("hashes every agent block of the history, once each at its latest place, newest last", () => {
+    const value = JolliInput.agentHeader([
+      { role: "system", content: "You are a coding agent." },
+      { role: "user", content: [{ type: "text", text: "task prompt", providerOptions: agent }] },
+      { role: "assistant", content: [{ type: "text", text: "done", providerOptions: agent }] },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "task result", providerOptions: agent },
+          { type: "text", text: "task prompt", providerOptions: agent },
+          { type: "text", text: "the student's words", providerOptions: declared() },
+        ],
+      },
+    ])
+    expect(value).toBe(`${sha256("task result")},${sha256("task prompt")}`)
+  })
+
+  test("sends none when the history holds no agent block", () => {
+    expect(
+      JolliInput.agentHeader([{ role: "user", content: [{ type: "text", text: "hi", providerOptions: declared() }] }]),
+    ).toBe("none")
+    expect(JolliInput.agentHeader([{ role: "user", content: "hi" }])).toBe("none")
+  })
+
+  test("declares every block past the legacy limit within a bounded header", () => {
+    const texts = Array.from({ length: 70 }, (_, index) => `task ${index}`)
+    const value = JolliInput.agentHeader(
+      texts.map((text) => ({ role: "user", content: [{ type: "text", text, providerOptions: agent }] })),
+    )
+    expect(value).toBe(
+      `v2.${sha256(texts.map(sha256).join(""))}.${Buffer.from([255, 255, 255, 255, 255, 255, 255, 255, 63]).toString("base64url")}`,
+    )
+  })
+
+  test("distinguishes a student's copy of the same text", () => {
+    const value = JolliInput.agentHeader([
+      { role: "user", content: "same" },
+      { role: "user", content: [{ type: "text", text: "same", providerOptions: agent }] },
+    ])
+    expect(value).toBe(`v2.${sha256(sha256("same").repeat(2))}.Ag`)
+  })
+})
+
 describe("JolliInput.marker", () => {
   test("declares a part the server stamped, synthetic or not, and nothing it did not", () => {
     expect(markOf(stampedPart("fix the login page"))).toEqual({ input: true })

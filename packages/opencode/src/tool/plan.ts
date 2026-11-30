@@ -51,6 +51,7 @@ export const PlanExitTool = Tool.define(
             lastUser?.info.role === "user" && lastUser.info.model ? lastUser.info.model : yield* provider.defaultModel()
 
           const msg: SessionV1.User = {
+            origin: { type: "agent" },
             id: MessageID.ascending(),
             sessionID: ctx.sessionID,
             role: "user",

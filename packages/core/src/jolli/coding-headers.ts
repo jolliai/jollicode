@@ -11,6 +11,18 @@ export const JOLLI_INPUT_TEXT_HEADER = "x-jolli-input-text"
 /** The header's value for a request carrying nothing the student wrote that no request has carried yet. */
 export const JOLLI_INPUT_TEXT_NONE = "none"
 
+/**
+ * Names the device's egress guard on a step, once it is ready: its engine, the rule table schema it reads and
+ * the revision it has loaded. An org that enforces refuses a step without it, or with an engine too old.
+ */
+export const JOLLI_EGRESS_GUARD_HEADER = "x-jolli-egress-guard"
+
+/**
+ * Identifies the user text blocks of a step's history the agent wrote — a subagent's task prompt, a
+ * background task's result — so the gateway reads them as sources rather than as the student's words.
+ */
+export const JOLLI_AGENT_TEXT_HEADER = "x-jolli-agent-text"
+
 export function jolliInputTextHash(text: string) {
   return createHash("sha256").update(text, "utf8").digest("hex")
 }
@@ -46,6 +58,9 @@ export function overrideHeaders(
  */
 export type JolliRequestKind = "compaction" | "title" | "course_sources"
 
+/** What a step declares of the device's ready egress guard; see {@link JOLLI_EGRESS_GUARD_HEADER}. */
+export type JolliEgressGuard = { readonly engine: number; readonly schema: number; readonly rules: string }
+
 type JolliTurnFields = {
   readonly parentSessionID?: string
   readonly turnID?: string
@@ -60,6 +75,8 @@ type JolliTurnFields = {
   readonly mcpToolOverrides?: ReadonlyArray<readonly [tool: string, server: string]>
   readonly toolErrors?: ReadonlyArray<string>
   readonly skillMessageIds?: ReadonlyArray<number>
+  /** The device's egress guard, given only while it is ready; see {@link JOLLI_EGRESS_GUARD_HEADER}. */
+  readonly egressGuard?: JolliEgressGuard
 }
 
 type JolliRequestTarget = {
@@ -111,6 +128,11 @@ export function jolliCodingAgentHeaders(input: JolliHelperRequest | JolliTurnReq
     "x-jolli-step-index": String(input.stepIndex),
     ...(input.assistantMessageID ? { "x-jolli-assistant-message-id": input.assistantMessageID } : {}),
     ...(input.skillMessageIds?.length ? { "x-jolli-skill-message-ids": input.skillMessageIds.join(",") } : {}),
+    ...(input.egressGuard
+      ? {
+          [JOLLI_EGRESS_GUARD_HEADER]: `engine=${input.egressGuard.engine}; schema=${input.egressGuard.schema}; rules=${input.egressGuard.rules}`,
+        }
+      : {}),
     ...(scope
       ? { "x-jolli-space-id": String(scope.courseId), "x-jolli-assistant-id": String(scope.assistantId) }
       : /**

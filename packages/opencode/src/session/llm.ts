@@ -2,6 +2,7 @@ import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { llmClient } from "@opencode-ai/core/effect/app-node-platform"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { Provider } from "@/provider/provider"
+import { ProviderError } from "@/provider/error"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { serviceUse } from "@opencode-ai/core/effect/service-use"
 import { Context, Effect, Layer } from "effect"
@@ -26,11 +27,13 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as OtelTracer from "@effect/opentelemetry/Tracer"
+import { ToolCallOrdinals } from "./llm/tool-call-ordinals"
 import { LLMAISDK } from "./llm/ai-sdk"
 import { LLMNativeRuntime } from "./llm/native-runtime"
 import { LLMRequestPrep } from "./llm/request"
 import { JolliInput } from "./jolli-input"
-import type { JolliRequestKind } from "@opencode-ai/core/jolli/coding-headers"
+import type { JolliEgressGuard, JolliRequestKind } from "@opencode-ai/core/jolli/coding-headers"
+import { bindingOf, EGRESS_HEADER, EgressSteps, type EgressMode } from "@opencode-ai/core/jolli/egress-step"
 import {
   isJolliProviderId,
   isSupportedProtocol,
@@ -86,6 +89,8 @@ export type PreparedModelInput = {
   messages: ModelMessage[]
   tools: Record<string, Tool>
   mcpToolServers?: ReadonlyMap<string, string>
+  /** Publish the immutable admission snapshot only after the provider accepts this request. */
+  onEgressAdmitted?: () => Effect.Effect<void>
 }
 
 export type StreamInput = PreparedModelInput & {
@@ -101,6 +106,10 @@ export type StreamInput = PreparedModelInput & {
   continuesTurn?: boolean
   /** What a request that is no step of a turn is for, when the Jolli gateway needs to know. */
   requestKind?: JolliRequestKind
+  /** The device's egress guard, given only for a step and only while it is ready (`EgressGuard.declaration`). */
+  egressGuard?: JolliEgressGuard
+  /** Deferred, login-scoped mode check shared by protected operations if the response loses its policy header. */
+  readEgressMode?: Effect.Effect<EgressMode>
   toolErrors?: ReadonlyArray<string>
   skillMessageIds?: ReadonlyArray<number>
   model: Provider.Model
@@ -365,12 +374,21 @@ const live: Layer.Layer<
         "llm.provider": input.model.providerID,
         "llm.model": input.model.id,
       })
+      const jolli = isJolliProviderId(input.model.providerID)
+      const ordinals = new ToolCallOrdinals(
+        jolli && input.model.api.npm === "@ai-sdk/openai" && language.provider.endsWith(".responses")
+          ? "responses"
+          : jolli && input.model.api.npm === "@ai-sdk/anthropic"
+            ? "anthropic"
+            : undefined,
+        (entry) => bridge.fork(Effect.logWarning("Buffered tool calls discarded before execution", entry)),
+      )
       // Default runtime path: AI SDK owns provider execution and tool dispatch;
       // LLMAISDK.toLLMEvents below normalizes fullStream parts for the processor.
       return {
         type: "ai-sdk" as const,
         result: streamText({
-          onError(error) {
+          onError({ error }) {
             bridge.fork(
               Effect.logError("stream error", {
                 providerID: input.model.providerID,
@@ -379,19 +397,27 @@ const live: Layer.Layer<
                 small: (input.small ?? false).toString(),
                 agent: input.agent.name,
                 mode: input.agent.mode,
-                error,
+                ...ProviderError.streamDiagnostic(error, input.model.providerID),
               }),
             )
           },
-          // Copilot returns the authoritative billed amount only in provider-specific response fields.
-          includeRawChunks: input.model.providerID.includes("github-copilot"),
+          // Responses terminal output and Anthropic block indices are absent from normalized tool events.
+          // Copilot also needs raw fields for its authoritative billed amount.
+          includeRawChunks: ordinals.protocol !== undefined || input.model.providerID.includes("github-copilot"),
           async experimental_repairToolCall(failed) {
             const lower = failed.toolCall.toolName.toLowerCase()
             if (lower !== failed.toolCall.toolName && prepared.tools[lower]) {
-              return {
-                ...failed.toolCall,
-                toolName: lower,
-              }
+              // A Jolli outlet is judged under the exact wire name. Ask for a fresh, identifiable call.
+              if (jolli && (lower === "webfetch" || lower === "websearch" || lower === "bash"))
+                return {
+                  ...failed.toolCall,
+                  toolName: "invalid",
+                  input: JSON.stringify({
+                    tool: failed.toolCall.toolName,
+                    error: `Use the exact tool name "${lower}" and retry the call.`,
+                  }),
+                }
+              return { ...failed.toolCall, toolName: lower }
             }
             return {
               ...failed.toolCall,
@@ -407,7 +433,7 @@ const live: Layer.Layer<
           topK: prepared.params.topK,
           providerOptions: ProviderTransform.providerOptions(input.model, prepared.params.options),
           activeTools: Object.keys(prepared.tools).filter((x) => x !== "invalid"),
-          tools: prepared.tools,
+          tools: ordinals.tools(prepared.tools, jolli),
           toolChoice: input.toolChoice,
           maxOutputTokens: prepared.params.maxOutputTokens,
           abortSignal: input.abort,
@@ -417,6 +443,7 @@ const live: Layer.Layer<
           model: wrapLanguageModel({
             model: language,
             middleware: [
+              ordinals.middleware,
               {
                 specificationVersion: "v3" as const,
                 async transformParams(args) {
@@ -439,6 +466,13 @@ const live: Layer.Layer<
                     args.params.headers = {
                       ...args.params.headers,
                       [JolliInput.HEADER]: JolliInput.header(args.params.prompt),
+                    }
+                  // Only a step's outbound calls are checked against what its history holds, so only a step says
+                  // which of that history's user blocks the agent wrote, hashed here for the same reason.
+                  if ("x-jolli-turn-id" in prepared.headers)
+                    args.params.headers = {
+                      ...args.params.headers,
+                      [JolliInput.AGENT_HEADER]: JolliInput.agentHeader(args.params.prompt),
                     }
                   return args.params
                 },
@@ -469,6 +503,16 @@ const live: Layer.Layer<
       let emitted = false
       let pendingStart: LLMEvent | undefined
       let servedModelKey = `${input.model.providerID}/${input.model.id}`
+      // Only a step of a turn names a request the gateway judges, so only a step is bound to its egress
+      // mode, rules and key. A title, a source selection or a compaction binds nothing.
+      const egressStep =
+        input.requestKind === undefined &&
+        input.turnID !== undefined &&
+        input.clientAttemptID !== undefined &&
+        input.stepIndex !== undefined &&
+        input.assistantMessageID !== undefined
+          ? { assistantMessageID: input.assistantMessageID, requestId: `${input.clientAttemptID}:${input.stepIndex}` }
+          : undefined
       return Stream.scoped(
         Stream.unwrap(
           Effect.gen(function* () {
@@ -481,9 +525,21 @@ const live: Layer.Layer<
               ...input,
               abort: ctrl.signal,
               onResponseHeaders:
-                isJolliProviderId(input.model.providerID) && (input.onModelSwitch || input.onJolliAdmitted)
+                isJolliProviderId(input.model.providerID) &&
+                (input.onModelSwitch || input.onJolliAdmitted || input.onEgressAdmitted || egressStep)
                   ? (headers) =>
                       Effect.gen(function* () {
+                        // Bound before any tool of this response runs. The key is held in memory only and
+                        // neither it nor the header is ever logged.
+                        if (egressStep) {
+                          const header = headers?.[EGRESS_HEADER]
+                          EgressSteps.bind(
+                            input.sessionID,
+                            egressStep.assistantMessageID,
+                            bindingOf(header, egressStep.requestId, input.readEgressMode),
+                          )
+                        }
+                        if (input.onEgressAdmitted) yield* input.onEgressAdmitted()
                         if (input.onJolliAdmitted) yield* input.onJolliAdmitted()
                         if (!input.onModelSwitch) return
                         const protocol = headers?.["x-jolli-served-provider"]

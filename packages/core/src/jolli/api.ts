@@ -805,6 +805,96 @@ export const fetchCourseSkills = (request: GatewayRequest, sessionID: string) =>
 export const fetchMcpConfig = (request: GatewayRequest) =>
   get(request, "/api/jollicode/mcp-config", Schema.Struct({ mcp: Schema.Record(Schema.String, Schema.Unknown) }))
 
+const EgressRegex = Schema.Struct({ source: Schema.String, flags: Schema.String })
+const EgressWords = Schema.Array(Schema.String)
+
+/** jolliedu adds rule fields in a new schema. Never drop part of the content identified by the revision. */
+export const EgressRuleData = Schema.Struct({
+  prefixedSecrets: Schema.Array(EgressRegex),
+  assignment: EgressRegex,
+  urlPassword: EgressRegex,
+  privateKeyBlock: EgressRegex,
+  keyBodyLine: EgressRegex,
+  secretNameWords: EgressWords,
+  structuralKeyWords: EgressWords,
+  weakSecretNameWords: EgressWords,
+  secretEncodingWords: EgressWords,
+  secretQualifierWords: EgressWords,
+  twoWordQualifiers: EgressWords,
+  pathOrAddress: EgressRegex,
+  placeholder: EgressRegex,
+  minAssignedLength: Schema.Number,
+  maxValuesPerResult: Schema.Number,
+  networkPrograms: EgressWords,
+  wrappers: Schema.Array(Schema.Struct({ name: Schema.String, valued: EgressWords, operands: Schema.Number })),
+  reservedWords: EgressWords,
+  shells: EgressWords,
+  shellValuedOptions: EgressWords,
+  powerShells: EgressWords,
+  powerShellCommand: EgressRegex,
+  powerShellValuedOptions: EgressWords,
+  powerShellUnreadableOptions: EgressWords,
+  gitRemoteCommands: EgressWords,
+  gitValuedOptions: EgressWords,
+  maxShellDepth: Schema.Number,
+  refusalBodies: Schema.Struct({ refused: Schema.String, closed: Schema.String, unchecked: Schema.String }),
+}).annotate({ identifier: "JolliApi.EgressRuleData", parseOptions: { onExcessProperty: "error" } })
+export interface EgressRuleData extends Schema.Schema.Type<typeof EgressRuleData> {}
+
+/** jolliedu's shared egress vector: one case every engine reading the table must agree on. */
+export const EgressVector = Schema.Struct({
+  name: Schema.String,
+  minEngine: Schema.Number,
+  maxEngine: Schema.optionalKey(Schema.Number),
+  toolResults: EgressWords,
+  askerTexts: EgressWords,
+  agentTexts: Schema.optionalKey(EgressWords),
+  inherited: Schema.optionalKey(EgressWords),
+  outlet: Schema.Struct({ tool: Schema.String, args: Schema.Unknown }),
+  expectSecrets: EgressWords,
+  expectMatched: Schema.Boolean,
+}).annotate({ identifier: "JolliApi.EgressVector" })
+
+/**
+ * The rule table the gateway runs now, with the vectors its engine passes.
+ *
+ * ⚠ `revision` IS 16 LOWER-CASE HEX, AS A REPORT MUST NAME IT. Anything else is no revision a report
+ * could name, so the answer does not decode.
+ */
+export const EgressRules = Schema.Struct({
+  schemaVersion: Schema.Number,
+  revision: Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/)),
+  rules: EgressRuleData,
+  vectors: Schema.Array(EgressVector),
+}).annotate({ identifier: "JolliApi.EgressRules" })
+export interface EgressRules extends Schema.Schema.Type<typeof EgressRules> {}
+
+/**
+ * The coding egress rule table the gateway serves for `schema`. 400 `invalid_schema` and 404
+ * `schema_not_served` are refusals like any other.
+ */
+export const fetchEgressRules = (request: GatewayRequest, schema: number) =>
+  get(request, `/api/jollicode/egress/rules?schema=${schema}`, EgressRules)
+
+/** Read the organization's egress mode for a student subtask or a step missing its policy header. */
+export const fetchEgressMode = (request: GatewayRequest) =>
+  get(
+    request,
+    "/api/jollicode/egress/mode",
+    Schema.Struct({ mode: Schema.Literals(["off", "shadow", "enforce", "unknown"]) }),
+  )
+
+/**
+ * One egress report: a refusal Jolli Code made, or a `guard_error` naming a rule revision it could not
+ * use. The gateway takes the body as strict JSON and answers 204, with no body.
+ */
+export const sendEgressReport = (
+  request: GatewayRequest,
+  body: { readonly kind: string; readonly [field: string]: unknown },
+) =>
+  // An empty body reads as JSON null, so `Unknown` takes the 204.
+  send(request, "POST", "/api/jollicode/egress/reports", Schema.Unknown, body).pipe(Effect.asVoid)
+
 /** The `live` assistants of one course, default first. 404 means "no permission" OR "no course". */
 export const fetchAssistantChoices = (request: GatewayRequest, courseId: number) =>
   get(request, `/api/courses/${courseId}/assistant-choices`, Schema.Array(CourseAssistantChoice))

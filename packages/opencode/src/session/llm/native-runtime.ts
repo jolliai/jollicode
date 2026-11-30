@@ -17,6 +17,7 @@ import {
   type LLMEvent,
 } from "@opencode-ai/llm"
 import type { LLMClientShape } from "@opencode-ai/llm/route"
+import { ToolCallOrdinals } from "./tool-call-ordinals"
 import { LLMNative } from "./native-request"
 
 export type RuntimeStatus =
@@ -86,7 +87,6 @@ export function stream(input: StreamInput): StreamResult {
   // OpenAI's official wire field names, so this is identity, not translation
   // — if a field ever needs to differ between the two surfaces, the
   // translation belongs here, not split across both packages.
-  const tools = nativeTools(input.tools, input)
   const request = LLMNative.request({
     model: input.model,
     apiKey: current.apiKey,
@@ -103,6 +103,8 @@ export function stream(input: StreamInput): StreamResult {
   const stream = Stream.scoped(
     Stream.unwrap(
       Effect.gen(function* () {
+        const ordinals = new ToolCallOrdinals()
+        const tools = nativeTools(ordinals.tools(input.tools, false), input)
         const settlements = yield* FiberSet.make<void>()
         const results = yield* Queue.unbounded<LLMEvent, Cause.Done>()
         const provider = input.llmClient
@@ -112,8 +114,10 @@ export function stream(input: StreamInput): StreamResult {
             }),
           )
           .pipe(
-            Stream.flatMap((event) =>
-              event.type !== "tool-call" || event.providerExecuted
+            Stream.flatMap((event) => {
+              if (event.type === "tool-input-start" || event.type === "tool-call")
+                ordinals.observe(event.id, event.name)
+              return event.type !== "tool-call" || event.providerExecuted
                 ? Stream.make(event)
                 : Stream.make(event).pipe(
                     Stream.concat(
@@ -126,8 +130,8 @@ export function stream(input: StreamInput): StreamResult {
                         ),
                       ),
                     ),
-                  ),
-            ),
+                  )
+            }),
             Stream.concat(
               Stream.fromEffectDrain(
                 FiberSet.awaitEmpty(settlements).pipe(Effect.andThen(Queue.end(results)), Effect.asVoid),

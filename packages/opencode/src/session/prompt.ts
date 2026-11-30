@@ -42,6 +42,7 @@ import { LLMRequestPrep } from "./llm/request"
 import { Shell } from "@opencode-ai/core/shell"
 import { ShellID } from "@/tool/shell/id"
 import { FSUtil } from "@opencode-ai/core/fs-util"
+import { Hash } from "@opencode-ai/core/util/hash"
 import { Truncate } from "@/tool/truncate"
 import { Image } from "@/image/image"
 import { decodeDataUrl } from "@/util/data-url"
@@ -52,11 +53,13 @@ import { TaskTool, type TaskPromptOps } from "@/tool/task"
 import { SessionRunState } from "./run-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
+import { EventV2 } from "@opencode-ai/core/event"
 import { Database } from "@opencode-ai/core/database/database"
+import { KeyedMutex } from "@opencode-ai/core/effect/keyed-mutex"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { ProviderV2 } from "@opencode-ai/core/provider"
-import { eq } from "drizzle-orm"
-import { SessionTable } from "@opencode-ai/core/session/sql"
+import { and, eq } from "drizzle-orm"
+import { MessageTable, SessionTable } from "@opencode-ai/core/session/sql"
 import { SessionReminders } from "./reminders"
 import { SessionTools } from "./tools"
 import { LLMEvent } from "@opencode-ai/llm"
@@ -67,6 +70,8 @@ import { CourseServer } from "./course-server"
 import { CourseSources } from "./course-sources"
 import { isJolliProviderId } from "@opencode-ai/core/jolli/gateway-config"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
+import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
+import { EgressGuard } from "@/jolli/egress-guard"
 import { syncTitle } from "@opencode-ai/core/jolli/title"
 import { FetchHttpClient } from "effect/unstable/http"
 import { randomUUID } from "node:crypto"
@@ -76,6 +81,8 @@ globalThis.AI_SDK_LOG_WARNINGS = false
 
 const decodeMessageInfo = Schema.decodeUnknownExit(SessionV1.Info)
 const decodeMessagePart = Schema.decodeUnknownExit(SessionV1.Part)
+const admissionMutex = KeyedMutex.makeUnsafe<MessageID>()
+const cleanupMutex = KeyedMutex.makeUnsafe<SessionID>()
 const MAX_MCP_RESOURCE_BLOB_BYTES = 10 * 1024 * 1024
 const SUPPORTED_MCP_RESOURCE_ATTACHMENT_MIMES = new Set([
   "application/pdf",
@@ -113,6 +120,43 @@ function isOrphanedInterruptedTool(part: SessionV1.ToolPart) {
   return part.state.status === "error" && part.state.metadata?.interrupted === true
 }
 
+function admissionHash(input: PromptRequest | CommandInput) {
+  // Persist the request's identity before plugins, attachment reads and default selection can change it.
+  // Transport part IDs and object key order do not change what was admitted.
+  return Hash.sha256(
+    JSON.stringify(
+      "arguments" in input
+        ? {
+            kind: "command",
+            command: input.command,
+            arguments: input.arguments,
+            agent: input.agent,
+            model: input.model,
+            variant: input.variant,
+            parts: input.parts?.map((part) => ({ ...part, id: undefined })) ?? [],
+          }
+        : {
+            kind: "prompt",
+            model: input.model,
+            agent: input.agent,
+            noReply: input.noReply === true,
+            tools: input.tools,
+            format: input.format,
+            system: input.system,
+            variant: input.variant,
+            command: input.command,
+            persistModelSelection: input.persistModelSelection !== false,
+            typed: input.typed ?? "student",
+            parts: input.parts.map((part) => ({ ...part, id: undefined })),
+          },
+      (_key, value: unknown) => {
+        if (value === null || typeof value !== "object" || Array.isArray(value)) return value
+        return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      },
+    ),
+  )
+}
+
 /**
  * Whether a turn's user message is the one auto-compaction writes to carry on with the turn it
  * compacted, rather than anything the student wrote.
@@ -127,10 +171,16 @@ export function continuesTurn(messages: readonly SessionV1.WithParts[], userID: 
 
 export interface Interface {
   readonly cancel: (sessionID: SessionID) => Effect.Effect<void>
-  readonly prompt: (input: PromptRequest) => Effect.Effect<SessionV1.WithParts, Image.Error>
+  readonly prompt: (
+    input: PromptRequest,
+  ) => Effect.Effect<SessionV1.WithParts, Image.Error | Session.MessageConflictError>
   readonly loop: (input: LoopInput) => Effect.Effect<SessionV1.WithParts>
-  readonly shell: (input: ShellInput) => Effect.Effect<SessionV1.WithParts, Session.BusyError>
-  readonly command: (input: CommandInput) => Effect.Effect<SessionV1.WithParts, Image.Error>
+  readonly shell: (
+    input: ShellInput,
+  ) => Effect.Effect<SessionV1.WithParts, Session.BusyError | Session.MessageConflictError>
+  readonly command: (
+    input: CommandInput,
+  ) => Effect.Effect<SessionV1.WithParts, Image.Error | Session.MessageConflictError>
   readonly resolvePromptParts: (template: string) => Effect.Effect<PromptInput["parts"]>
 }
 
@@ -167,6 +217,7 @@ const layer = Layer.effect(
     const flags = yield* RuntimeFlags.Service
     const database = yield* Database.Service
     const jolli = yield* JolliSession.Service
+    const egressRules = yield* JolliEgressRuleStore.Service
     const { db } = database
     const ops = Effect.fn("SessionPrompt.ops")(function* () {
       return {
@@ -409,8 +460,16 @@ const layer = Layer.effect(
       // TaskTool can fail before the child admits its prompt (creating the session, a missing assistant
       // message), so the child counts as carrying the command only once its prompt went through.
       let childCarried = false
+      const policy =
+        isJolliProviderId(model.providerID) && EgressGuard.ready
+          ? yield* egressRules.prepare(bindingOrg(session))
+          : undefined
       const childOps: TaskPromptOps = {
         ...promptOps,
+        commandParent: {
+          providerID: model.providerID,
+          mode: policy?.readMode ?? Effect.succeed("unknown"),
+        },
         prompt: (request) =>
           promptOps
             .prompt(
@@ -545,6 +604,7 @@ const layer = Layer.effect(
       if (!task.command) return
 
       const summaryUserMsg: SessionV1.User = {
+        origin: { type: "agent" },
         id: MessageID.ascending(),
         sessionID,
         role: "user",
@@ -564,6 +624,105 @@ const layer = Layer.effect(
       } satisfies SessionV1.TextPart)
     })
 
+    const storedInput = Effect.fnUntraced(function* (sessionID: SessionID, messageID: MessageID) {
+      const row = yield* db
+        .select({ sessionID: MessageTable.session_id, eventID: MessageTable.pending_command_event })
+        .from(MessageTable)
+        .where(eq(MessageTable.id, messageID))
+        .get()
+        .pipe(Effect.orDie)
+      if (!row) return
+      if (row.sessionID !== sessionID) return yield* new Session.MessageConflictError({ messageID })
+      const message = yield* MessageV2.get({ sessionID, messageID }).pipe(
+        Effect.provideService(Database.Service, database),
+        Effect.orDie,
+      )
+      return { message, eventID: row.eventID }
+    })
+
+    const existingAdmission = Effect.fnUntraced(
+      function* (
+        sessionID: SessionID,
+        messageID: MessageID,
+        kind: "prompt" | "command" | "shell",
+        admission?: string,
+        resumes = true,
+      ) {
+        const stored = yield* storedInput(sessionID, messageID)
+        if (!stored) return
+        const previous = stored.message
+        if (previous.info.role !== "user") return yield* new Session.MessageConflictError({ messageID })
+        const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
+        if (session.revert) {
+          const history = yield* sessions.messages({ sessionID }).pipe(Effect.orDie)
+          const range = SessionRevert.range(history, session.revert)
+          if (range.remove.some((message) => message.info.id === messageID)) {
+            // Replaying a shell request or command template can repeat effects already performed before undo.
+            if (
+              (kind === "shell" && previous.info.admission === undefined) ||
+              (kind === "command" && previous.info.admission === admission)
+            )
+              return yield* new Session.MessageConflictError({ messageID })
+            return
+          }
+          if (
+            session.revert.messageID === messageID &&
+            previous.parts.some((part) => part.id === session.revert?.partID)
+          )
+            return yield* new Session.MessageConflictError({ messageID })
+        }
+        if (admission === undefined || previous.info.admission !== admission)
+          return yield* new Session.MessageConflictError({ messageID })
+        // A retained retry may resume the model. Remove the undone suffix before it reads history.
+        if (session.revert && resumes) yield* revert.cleanup(session)
+        return stored
+      },
+      (effect, sessionID) => cleanupMutex.withLock(sessionID)(effect),
+    )
+
+    // Different message IDs can commit the same pending undo. Re-read it under the lock before removing anything.
+    const cleanupRevert = Effect.fnUntraced(
+      function* (sessionID: SessionID) {
+        const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
+        yield* revert.cleanup(session)
+      },
+      (effect, sessionID) => cleanupMutex.withLock(sessionID)(effect),
+    )
+
+    const saveUser = Effect.fnUntraced(function* (
+      info: SessionV1.User,
+      parts: SessionV1.Part[],
+      student: boolean,
+      eventID?: EventV2.ID,
+    ) {
+      // Commit all durable parts before notifying listeners. Listeners can reenter through another
+      // Effect runtime, so they must never run while admission holds SQLite.
+      if (yield* storedInput(info.sessionID, info.id))
+        return yield* new Session.MessageConflictError({ messageID: info.id })
+      info.origin = student ? { type: "student", id: MessageID.ascending() } : { type: "agent" }
+      // Shell setup masks interruption. Protect the write and its admission mark, then allow slow listeners to cancel.
+      yield* events
+        .batch(
+          Effect.gen(function* () {
+            yield* sessions.updateMessage(info)
+            if (info.origin?.type === "student") {
+              const admissions = yield* sessions.admissions
+              yield* admissions.record(info.sessionID, info.id, info.origin.id)
+            }
+            if (eventID)
+              yield* db
+                .update(MessageTable)
+                .set({ pending_command_event: eventID })
+                .where(eq(MessageTable.id, info.id))
+                .run()
+                .pipe(Effect.orDie)
+            yield* Effect.forEach(parts, (part) => sessions.updatePart(part), { discard: true })
+          }).pipe(Effect.uninterruptible),
+        )
+        .pipe(Effect.interruptible)
+      return { info, parts }
+    }, Effect.uninterruptible)
+
     const shellImpl = Effect.fn("SessionPrompt.shellImpl")(function* (input: ShellInput, ready?: Latch.Latch) {
       // The command is the student's own: a call recorded in their name, whose argument they wrote.
       const studentCommand = JolliInput.studentCall({ command: { length: input.command.length } })
@@ -572,10 +731,9 @@ const layer = Layer.effect(
           const markReady = ready ? ready.open.pipe(Effect.asVoid) : Effect.void
           const { msg, part, cwd } = yield* Effect.gen(function* () {
             const ctx = yield* InstanceState.context
-            const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
-            if (session.revert) {
-              yield* revert.cleanup(session)
-            }
+            const messageID = input.messageID ?? MessageID.ascending()
+            yield* admissionMutex.withLock(messageID)(existingAdmission(input.sessionID, messageID, "shell"))
+            yield* cleanupRevert(input.sessionID)
             const agent = yield* agents.get(input.agent)
             if (!agent) {
               const available = (yield* agents.list()).filter((a) => !a.hidden).map((a) => a.name)
@@ -586,14 +744,13 @@ const layer = Layer.effect(
             }
             const model = input.model ?? agent.model ?? (yield* currentModel(input.sessionID))
             const userMsg: SessionV1.User = {
-              id: input.messageID ?? MessageID.ascending(),
+              id: messageID,
               sessionID: input.sessionID,
               time: { created: Date.now() },
               role: "user",
               agent: input.agent,
               model: { providerID: model.providerID, modelID: model.modelID },
             }
-            yield* sessions.updateMessage(userMsg)
             const userPart: SessionV1.Part = {
               type: "text",
               id: PartID.ascending(),
@@ -602,7 +759,7 @@ const layer = Layer.effect(
               text: "The following tool was executed by the user",
               synthetic: true,
             }
-            yield* sessions.updatePart(userPart)
+            yield* admissionMutex.withLock(userMsg.id)(saveUser(userMsg, [userPart], true))
 
             const msg: SessionV1.Assistant = {
               id: MessageID.ascending(),
@@ -752,7 +909,12 @@ const layer = Layer.effect(
       return yield* provider.defaultModel().pipe(Effect.orDie)
     })
 
-    const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(function* (input: PromptRequest) {
+    const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(function* (
+      input: PromptRequest,
+      admission: string,
+      pendingCommandEvent?: EventV2.ID,
+    ) {
+      yield* cleanupRevert(input.sessionID)
       const agentName = input.agent
       const ag = agentName ? yield* agents.get(agentName) : yield* agents.defaultInfo()
       if (!ag) {
@@ -776,6 +938,7 @@ const layer = Layer.effect(
       const info: SessionV1.User = {
         id: input.messageID ?? MessageID.ascending(),
         role: "user",
+        admission,
         sessionID: input.sessionID,
         time: { created: Date.now() },
         tools: input.tools,
@@ -799,23 +962,23 @@ const layer = Layer.effect(
               variant: current.model.variant === "default" ? undefined : current.model.variant,
             }
           : info.model
-      if (
+      const updateSelection =
         current.agent !== info.agent ||
         current.model?.providerID !== selectionModel.providerID ||
         current.model?.id !== selectionModel.modelID ||
         (current.model?.variant === "default" ? undefined : current.model?.variant) !== selectionModel.variant
-      ) {
-        yield* sessions.setAgentModel({
-          sessionID: input.sessionID,
-          agent: info.agent,
-          model: {
-            id: selectionModel.modelID,
-            providerID: selectionModel.providerID,
-            variant: selectionModel.variant ?? "default",
-          },
-          time: info.time.created,
-        })
-      }
+          ? sessions.setAgentModel({
+              sessionID: input.sessionID,
+              agent: info.agent,
+              model: {
+                id: selectionModel.modelID,
+                providerID: selectionModel.providerID,
+                variant: selectionModel.variant ?? "default",
+              },
+              time: info.time.created,
+            })
+          : Effect.void
+      if (!input.checkTaskProvider) yield* updateSelection
 
       yield* Effect.addFinalizer(() => instruction.clear(info.id))
 
@@ -1154,6 +1317,10 @@ const layer = Layer.effect(
         },
         { message: info, parts: resolvedParts },
       )
+      if (input.checkTaskProvider) {
+        yield* input.checkTaskProvider(info.model.providerID)
+        yield* updateSelection
+      }
 
       const parts = yield* Effect.forEach(resolvedParts, (part) =>
         part.type === "file" && part.mime.startsWith("image/")
@@ -1190,18 +1357,23 @@ const layer = Layer.effect(
         })
       }
 
-      yield* sessions.updateMessage(info)
-      for (const part of parts) yield* sessions.updatePart(part)
-
-      return { info, parts }
+      return yield* saveUser(info, parts, input.typed !== "agent", pendingCommandEvent)
     }, Effect.scoped)
 
-    const prompt: (input: PromptRequest) => Effect.Effect<SessionV1.WithParts, Image.Error> = Effect.fn(
+    const prompt: (
+      input: PromptRequest,
+    ) => Effect.Effect<SessionV1.WithParts, Image.Error | Session.MessageConflictError> = Effect.fn(
       "SessionPrompt.prompt",
     )(function* (input: PromptRequest) {
       const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
-      yield* revert.cleanup(session)
-      const message = yield* createUserMessage(input)
+      const admission = admissionHash(input)
+      const messageID = input.messageID ?? MessageID.ascending()
+      const message = yield* admissionMutex.withLock(messageID)(
+        Effect.gen(function* () {
+          const previous = yield* existingAdmission(input.sessionID, messageID, "prompt", admission, !input.noReply)
+          return previous?.message ?? (yield* createUserMessage({ ...input, messageID }, admission))
+        }),
+      )
       yield* sessions.touch(input.sessionID)
 
       const permissions: PermissionV1.Rule[] = []
@@ -1414,6 +1586,7 @@ const layer = Layer.effect(
                     promptOps,
                   }).pipe(
                     Effect.provideService(JolliSession.Service, jolli),
+                    Effect.provideService(JolliEgressRuleStore.Service, egressRules),
                     Effect.provideService(Session.Service, sessions),
                     Effect.provideService(Plugin.Service, plugin),
                     Effect.provideService(Permission.Service, permission),
@@ -1453,9 +1626,14 @@ const layer = Layer.effect(
                   ],
                   tools: resolved.tools,
                   mcpToolServers: resolved.mcpToolServers,
+                  onEgressAdmitted: resolved.onEgressAdmitted,
                 }
               })
             const prepared = yield* prepareForModel(model)
+            const egress =
+              isJolliProviderId(model.providerID) && EgressGuard.ready
+                ? yield* egressRules.prepare(bindingOrg(session))
+                : undefined
             const result = yield* handle.process({
               ...prepared,
               agent,
@@ -1467,6 +1645,9 @@ const layer = Layer.effect(
               stepIndex: providerStepIndex,
               courseID: courseBinding?.courseId,
               courseAssistantID: courseBinding?.assistantId,
+              // The org whose table the guard judges this session's calls by, as its tools are judged.
+              egressGuard: egress && EgressGuard.declaration(egress.rules),
+              readEgressMode: egress?.readMode,
               continuesTurn: continuesTurn(msgs, lastUser.id),
               toolErrors: LLMRequestPrep.jolliToolErrors(msgs),
               skillMessageIds: SessionCompaction.courseSkillReferences(msgs).map((reference) => reference.messageId),
@@ -1580,14 +1761,20 @@ const layer = Layer.effect(
       )
     })
 
-    const shell: (input: ShellInput) => Effect.Effect<SessionV1.WithParts, Session.BusyError> = Effect.fn(
+    const shell: (
+      input: ShellInput,
+    ) => Effect.Effect<SessionV1.WithParts, Session.BusyError | Session.MessageConflictError> = Effect.fn(
       "SessionPrompt.shell",
     )(function* (input: ShellInput) {
       const ready = yield* Latch.make()
       return yield* state.startShell(input.sessionID, lastAssistant(input.sessionID), shellImpl(input, ready), ready)
     })
 
-    const command = Effect.fn("SessionPrompt.command")(function* (input: CommandInput) {
+    const createCommandMessage = Effect.fnUntraced(function* (
+      input: CommandInput & { messageID: MessageID },
+      admission: string,
+      eventID: EventV2.ID,
+    ) {
       yield* Effect.logInfo("command", {
         "session.id": input.sessionID,
         command: input.command,
@@ -1688,30 +1875,82 @@ const layer = Layer.effect(
       // ranges its arguments landed in — in the message, or in the prompt a subtask's child runs.
       if (isSubtask)
         subtaskInput.set(subtaskID, { sessionID: input.sessionID, text: template, ranges: expanded.ranges })
-      const result = yield* prompt({
-        sessionID: input.sessionID,
-        messageID: input.messageID,
-        model: userModel,
-        agent: userAgent,
-        parts,
-        variant: input.variant,
-        command: input.command,
-        persistModelSelection: !cmd.model && !(cmd.agent && agent.model),
-        typed: { text: template, ranges: expanded.ranges },
-      }).pipe(
+      yield* createUserMessage(
+        {
+          sessionID: input.sessionID,
+          messageID: input.messageID,
+          model: userModel,
+          agent: userAgent,
+          parts,
+          variant: input.variant,
+          command: input.command,
+          persistModelSelection: !cmd.model && !(cmd.agent && agent.model),
+          typed: { text: template, ranges: expanded.ranges },
+        },
+        admission,
+        eventID,
+      ).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
+            ? Effect.sync(() => subtaskInput.delete(subtaskID))
+            : Effect.void,
+        ),
+      )
+      return subtaskID
+    })
+
+    const command = Effect.fn("SessionPrompt.command")(function* (input: CommandInput) {
+      const messageID = input.messageID ?? MessageID.ascending()
+      const admission = admissionHash(input)
+      const { subtaskID, eventID } = yield* admissionMutex.withLock(messageID)(
+        Effect.gen(function* () {
+          const previous = yield* existingAdmission(input.sessionID, messageID, "command", admission)
+          if (previous) return { subtaskID: undefined, eventID: previous.eventID }
+          const eventID = EventV2.ID.create()
+          const subtaskID = yield* createCommandMessage({ ...input, messageID }, admission, eventID)
+          return { subtaskID, eventID }
+        }),
+      )
+      yield* sessions.touch(input.sessionID)
+      const result = yield* loop({ sessionID: input.sessionID }).pipe(
         // Kept when only this caller went away: the subtask still runs on the session's runner and takes it.
         Effect.onExit((exit) =>
-          Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+          subtaskID === undefined || (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
             ? Effect.void
             : Effect.sync(() => subtaskInput.delete(subtaskID)),
         ),
       )
-      yield* events.publish(Command.Event.Executed, {
-        name: input.command,
-        sessionID: input.sessionID,
-        arguments: input.arguments,
-        messageID: result.info.id,
-      })
+      if (eventID) {
+        // Both the claim and the notification belong to this admission, even if undo reuses the message ID.
+        yield* events.batch(
+          Effect.gen(function* () {
+            const claimed = yield* db
+              .update(MessageTable)
+              .set({ pending_command_event: null })
+              .where(
+                and(
+                  eq(MessageTable.session_id, input.sessionID),
+                  eq(MessageTable.id, messageID),
+                  eq(MessageTable.pending_command_event, eventID),
+                ),
+              )
+              .returning({ data: MessageTable.data })
+              .get()
+              .pipe(Effect.orDie)
+            if (!claimed || !("admission" in claimed.data) || claimed.data.admission !== admission) return
+            yield* events.publish(
+              Command.Event.Executed,
+              {
+                name: input.command,
+                sessionID: input.sessionID,
+                arguments: input.arguments,
+                messageID: result.info.id,
+              },
+              { id: eventID },
+            )
+          }),
+        )
+      }
       return result
     })
 
@@ -1768,6 +2007,8 @@ export type PromptInput = Schema.Schema.Type<typeof PromptInput>
 export type PromptRequest = PromptInput & {
   readonly command?: string
   readonly persistModelSelection?: boolean
+  /** Recheck a delegated model after hooks select the provider the child will actually call. */
+  readonly checkTaskProvider?: (providerID: string) => Effect.Effect<void>
   readonly typed:
     | "student"
     | "agent"
@@ -1875,6 +2116,7 @@ export const node = LayerNode.make({
     RuntimeFlags.node,
     Database.node,
     JolliSession.node,
+    JolliEgressRuleStore.node,
   ],
 })
 

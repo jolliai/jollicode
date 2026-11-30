@@ -1,5 +1,6 @@
 import type { SessionV1 } from "@opencode-ai/core/v1/session"
 import {
+  JOLLI_AGENT_TEXT_HEADER,
   JOLLI_INPUT_TEXT_HEADER,
   JOLLI_INPUT_TEXT_NONE,
   jolliInputTextHash,
@@ -75,6 +76,17 @@ export const OPTIONS_KEY = "jolliPii"
 export const FILLER_OPTIONS = { [OPTIONS_KEY]: { filler: true } }
 
 export const HEADER = JOLLI_INPUT_TEXT_HEADER
+
+export const AGENT_HEADER = JOLLI_AGENT_TEXT_HEADER
+
+/** Hash lists are the original wire format. Use a bitmap within the same byte budget for longer histories. */
+const MAX_AGENT_BLOCKS = 64
+
+/**
+ * Marks text in a user message the agent submitted as a source for outbound checks. A later student edit
+ * can also carry an input declaration for the gateway's personal-data check.
+ */
+export const AGENT_DECLARATION = { agent: true } as const
 
 /** The whole of a text is the student's, or only the ranges their words landed in. */
 export type Stamp = { readonly length: number; readonly ranges?: ReadonlyArray<TypedText.Range> }
@@ -239,6 +251,60 @@ export function recordedForStudent(message: SessionV1.WithParts) {
         part.state.metadata?.[RECORDED_METADATA_KEY] === true,
     )
   )
+}
+
+/**
+ * Identify a student submission even when it consisted only of attachments. Older servers stamped
+ * student text without recording an admission ID. Their message ID identifies the historical message,
+ * but could have been supplied by a client and cannot establish when the server admitted it.
+ */
+export function studentInput(message: SessionV1.WithParts) {
+  if (message.info.role !== "user") return undefined
+  const origin = message.info.origin
+  if (origin) return origin.type === "student" ? { id: origin.id } : undefined
+  if (message.parts.some((part) => part.type === "text" && storedStamp(part.metadata))) return { id: message.info.id }
+  return undefined
+}
+
+/** Old unstamped messages have no recoverable author, so keep treating their text as a possible agent source. */
+export function agentWrote(message: SessionV1.WithParts) {
+  return message.info.role === "user" && studentInput(message) === undefined
+}
+
+/** Declare every agent-authored user block, including distinct occurrences of otherwise identical text. */
+export function agentHeader(
+  prompt: ReadonlyArray<{ readonly role: string; readonly content: unknown; readonly providerOptions?: unknown }>,
+): string {
+  const blocks = prompt
+    .filter((message) => message.role === "user")
+    .flatMap((message) => {
+      if (typeof message.content === "string") return [{ text: message.content, agent: false }]
+      if (!Array.isArray(message.content)) return []
+      return message.content.flatMap((part) =>
+        isRecord(part) && part.type === "text" && typeof part.text === "string"
+          ? [{ text: part.text, agent: declared(part)?.agent === true }]
+          : [],
+      )
+    })
+  if (!blocks.some((block) => block.agent)) return JOLLI_INPUT_TEXT_NONE
+  const hashes = blocks.map((block) => jolliInputTextHash(block.text))
+  const agents = new Set<string>()
+  blocks.forEach((block, index) => {
+    if (!block.agent) return
+    agents.delete(hashes[index])
+    agents.add(hashes[index])
+  })
+  if (agents.size <= MAX_AGENT_BLOCKS && !blocks.some((block, index) => !block.agent && agents.has(hashes[index]))) {
+    return Array.from(agents).join(",")
+  }
+  // The digest binds positions to the wire text. An adapter can reorder or merge blocks.
+  // If the bitmap won't fit, the receiver conservatively considers all user text a possible source.
+  if (blocks.length > 24_000) return "unknown"
+  const bits = Buffer.alloc(Math.ceil(blocks.length / 8))
+  blocks.forEach((block, index) => {
+    if (block.agent) bits[index >> 3] |= 1 << index % 8
+  })
+  return `v2.${jolliInputTextHash(hashes.join(""))}.${bits.toString("base64url")}`
 }
 
 /**

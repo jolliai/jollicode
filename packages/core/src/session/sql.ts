@@ -14,6 +14,7 @@ import { Timestamps } from "../database/schema.sql"
 import type { SystemContext } from "../system-context/index"
 import { AgentV2 } from "../agent"
 import type { Revert } from "@opencode-ai/schema/revert"
+import type { Event } from "@opencode-ai/schema/event"
 
 type SessionMessageData = Omit<(typeof SessionMessage.Message)["Encoded"], "type" | "id">
 type V1MessageData = Omit<SessionV1.Info, "id" | "sessionID">
@@ -75,9 +76,34 @@ export const MessageTable = sqliteTable(
       .references(() => SessionTable.id, { onDelete: "cascade" }),
     ...Timestamps,
     data: text({ mode: "json" }).notNull().$type<V1MessageData>(),
+    // A locally admitted command reserves one completion notification, independent of imported message data.
+    pending_command_event: text().$type<Event.ID>(),
+    // Only local admission or compaction can connect a projection to a trusted student submission.
+    student_admission: integer(),
   },
   (table) => [index("message_session_time_created_id_idx").on(table.session_id, table.time_created, table.id)],
 )
+
+// AUTOINCREMENT keeps admission order monotonic across deletion, process restarts and clock changes.
+export const StudentAdmissionTable = sqliteTable("student_admission", {
+  seq: integer().primaryKey({ autoIncrement: true }),
+  message_id: text()
+    .$type<MessageID>()
+    .notNull()
+    .unique()
+    .references(() => MessageTable.id, { onDelete: "cascade" }),
+  origin_id: text().$type<MessageID>().notNull(),
+})
+
+export const SessionEgressTable = sqliteTable("session_egress", {
+  session_id: text()
+    .$type<SessionSchema.ID>()
+    .primaryKey()
+    .references(() => SessionTable.id, { onDelete: "cascade" }),
+  first: integer(),
+  seen: integer().notNull().default(0),
+  closed: integer().notNull().default(-1),
+})
 
 export const PartTable = sqliteTable(
   "part",
