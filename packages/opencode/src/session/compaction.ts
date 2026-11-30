@@ -587,31 +587,40 @@ const layer = Layer.effect(
 
       if (result === "continue" && input.auto) {
         if (replay) {
-          const original = replay.info
-          const replayMsg = yield* session.updateMessage({
-            id: MessageID.ascending(),
-            role: "user",
-            sessionID: input.sessionID,
-            time: { created: Date.now() },
-            agent: original.agent,
-            model: original.model,
-            format: original.format,
-            tools: original.tools,
-            system: original.system,
-          })
-          for (const part of replay.parts) {
-            if (part.type === "compaction") continue
-            const replayPart =
-              part.type === "file" && MessageV2.isMedia(part.mime)
-                ? { type: "text" as const, text: `[Attached ${part.mime}: ${part.filename ?? "file"}]` }
-                : part
-            yield* session.updatePart({
-              ...replayPart,
-              id: PartID.ascending(),
-              messageID: replayMsg.id,
-              sessionID: input.sessionID,
-            })
-          }
+          const source = replay
+          const replayID = MessageID.ascending()
+          yield* events.batch(
+            Effect.gen(function* () {
+              yield* session.updateMessage({
+                // Replays never count as a new admission, even when a legacy message has only part stamps.
+                origin: source.info.origin,
+                id: replayID,
+                role: "user",
+                sessionID: input.sessionID,
+                time: { created: Date.now() },
+                agent: source.info.agent,
+                model: source.info.model,
+                format: source.info.format,
+                tools: source.info.tools,
+                system: source.info.system,
+              })
+              for (const part of source.parts) {
+                if (part.type === "compaction") continue
+                const replayPart =
+                  part.type === "file" && MessageV2.isMedia(part.mime)
+                    ? { type: "text" as const, text: `[Attached ${part.mime}: ${part.filename ?? "file"}]` }
+                    : part
+                yield* session.updatePart({
+                  ...replayPart,
+                  id: PartID.ascending(),
+                  messageID: replayID,
+                  sessionID: input.sessionID,
+                })
+              }
+              const admissions = yield* session.admissions
+              yield* admissions.replay(source.info, replayID)
+            }),
+          )
         }
 
         if (!replay) {
@@ -637,6 +646,7 @@ const layer = Layer.effect(
             )).enabled
           ) {
             const continueMsg = yield* session.updateMessage({
+              origin: { type: "agent" },
               id: MessageID.ascending(),
               role: "user",
               sessionID: input.sessionID,
@@ -683,6 +693,7 @@ const layer = Layer.effect(
       overflow?: boolean
     }) {
       const msg = yield* session.updateMessage({
+        origin: { type: "agent" },
         id: MessageID.ascending(),
         role: "user",
         model: input.model,

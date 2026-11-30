@@ -246,6 +246,15 @@ export type UserMessage = {
   id: string
   sessionID: string
   role: "user"
+  origin?:
+    | {
+        type: "student"
+        id: string
+      }
+    | {
+        type: "agent"
+      }
+  admission?: string
   time: {
     created: number
   }

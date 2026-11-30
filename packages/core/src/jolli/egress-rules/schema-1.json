@@ -1,0 +1,316 @@
+{
+	"prefixedSecrets": [
+		{
+			"source": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,256}",
+			"flags": "g"
+		},
+		{
+			"source": "(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])",
+			"flags": "g"
+		},
+		{
+			"source": "(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})",
+			"flags": "g"
+		},
+		{
+			"source": "(?<![A-Za-z0-9_-])glpat-[A-Za-z0-9_-]{20,64}",
+			"flags": "g"
+		},
+		{
+			"source": "(?<![A-Za-z0-9-])xox[abposr]-[A-Za-z0-9-]{10,255}",
+			"flags": "g"
+		},
+		{
+			"source": "(?<![A-Za-z0-9_-])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])",
+			"flags": "g"
+		},
+		{
+			"source": "(?<![A-Za-z0-9_])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,255}",
+			"flags": "g"
+		},
+		{
+			"source": "(?<![A-Za-z0-9_-])SG\\.[A-Za-z0-9_-]{22}\\.[A-Za-z0-9_-]{43}",
+			"flags": "g"
+		},
+		{
+			"source": "(?<![A-Za-z0-9_])hf_[A-Za-z0-9]{30,64}",
+			"flags": "g"
+		},
+		{
+			"source": "(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])",
+			"flags": "g"
+		},
+		{
+			"source": "(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,4096}\\.eyJ[A-Za-z0-9_-]{10,4096}\\.[A-Za-z0-9_-]{10,4096}",
+			"flags": "g"
+		}
+	],
+	"assignment": {
+		"source": "(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_.-]{0,63})[\"']?[ \\t]*(?::=|[:=])[ \\t]*(?:([\"'])([^\"'\\s]{8,512})\\2|([A-Za-z0-9_\\-+/=.~]{8,512}))",
+		"flags": "g"
+	},
+	"urlPassword": {
+		"source": "[A-Za-z][A-Za-z0-9+.-]{1,31}:\\/\\/(?:[^\\s:/?#@[\\]]{1,256})?:([^\\s/?#@[\\]]{8,256})@",
+		"flags": "g"
+	},
+	"privateKeyBlock": {
+		"source": "-----BEGIN [A-Z ]{0,32}PRIVATE KEY-----([\\s\\S]{1,16384}?)-----END [A-Z ]{0,32}PRIVATE KEY-----",
+		"flags": "g"
+	},
+	"keyBodyLine": {
+		"source": "^[A-Za-z0-9+/=]{40,}$",
+		"flags": ""
+	},
+	"secretNameWords": [
+		"key",
+		"apikey",
+		"secret",
+		"secrets",
+		"token",
+		"password",
+		"passwd",
+		"pwd",
+		"pass",
+		"passphrase",
+		"credential",
+		"credentials",
+		"auth",
+		"dsn",
+		"privatekey",
+		"accesskey",
+		"secretkey",
+		"clientsecret"
+	],
+	"structuralKeyWords": [
+		"primary",
+		"foreign",
+		"sort",
+		"partition",
+		"cache",
+		"unique",
+		"idempotency",
+		"hash",
+		"map",
+		"route",
+		"translation",
+		"public",
+		"answer"
+	],
+	"weakSecretNameWords": ["key", "pass", "pwd", "auth"],
+	"secretEncodingWords": ["base", "value", "raw", "b64", "base64", "hex"],
+	"secretQualifierWords": [
+		"prod",
+		"production",
+		"prd",
+		"dev",
+		"development",
+		"test",
+		"testing",
+		"staging",
+		"stg",
+		"qa",
+		"uat",
+		"local",
+		"live",
+		"sandbox",
+		"ci",
+		"readonly",
+		"readwrite",
+		"ro",
+		"rw",
+		"write",
+		"admin",
+		"primary",
+		"secondary",
+		"old",
+		"new"
+	],
+	"twoWordQualifiers": ["read only", "read write"],
+	"pathOrAddress": {
+		"source": "^(?:\\/|\\.{1,2}\\/|~)|:\\/\\/",
+		"flags": ""
+	},
+	"placeholder": {
+		"source": "x{4,}|\\*{3,}|\\.{3,}|\\$\\{|\\{\\{|%\\(|[<>]|your|example|changeme|change_me|placeholder|dummy|redacted|replace",
+		"flags": "i"
+	},
+	"minAssignedLength": 8,
+	"maxValuesPerResult": 256,
+	"networkPrograms": [
+		"curl",
+		"aria2c",
+		"gh",
+		"openssl",
+		"ping",
+		"wget",
+		"nc",
+		"ncat",
+		"netcat",
+		"socat",
+		"ssh",
+		"scp",
+		"sftp",
+		"rsync",
+		"ftp",
+		"telnet",
+		"dig",
+		"nslookup",
+		"http",
+		"https",
+		"httpie",
+		"xh",
+		"invoke-webrequest",
+		"iwr",
+		"invoke-restmethod",
+		"irm",
+		"invoke-expression",
+		"iex"
+	],
+	"wrappers": [
+		{
+			"name": "sudo",
+			"valued": [
+				"-u",
+				"-g",
+				"-h",
+				"-p",
+				"-C",
+				"-D",
+				"-r",
+				"-t",
+				"-T",
+				"-U",
+				"--user",
+				"--group",
+				"--host",
+				"--prompt",
+				"--chdir",
+				"--role",
+				"--type",
+				"--command-timeout",
+				"--other-user",
+				"--close-from"
+			],
+			"operands": 0
+		},
+		{
+			"name": "doas",
+			"valued": ["-u", "-C"],
+			"operands": 0
+		},
+		{
+			"name": "env",
+			"valued": ["-u", "-C", "-S", "--unset", "--chdir", "--split-string"],
+			"operands": 0
+		},
+		{
+			"name": "command",
+			"valued": [],
+			"operands": 0
+		},
+		{
+			"name": "exec",
+			"valued": ["-a"],
+			"operands": 0
+		},
+		{
+			"name": "time",
+			"valued": ["-f", "-o", "--format", "--output"],
+			"operands": 0
+		},
+		{
+			"name": "nohup",
+			"valued": [],
+			"operands": 0
+		},
+		{
+			"name": "nice",
+			"valued": ["-n", "--adjustment"],
+			"operands": 0
+		},
+		{
+			"name": "timeout",
+			"valued": ["-s", "-k", "--signal", "--kill-after"],
+			"operands": 1
+		},
+		{
+			"name": "xargs",
+			"valued": [
+				"-a",
+				"-d",
+				"-E",
+				"-I",
+				"-J",
+				"-L",
+				"-n",
+				"-P",
+				"-R",
+				"-S",
+				"-s",
+				"--arg-file",
+				"--delimiter",
+				"--eof",
+				"--replace",
+				"--max-lines",
+				"--max-args",
+				"--max-procs",
+				"--max-chars"
+			],
+			"operands": 0
+		},
+		{
+			"name": "stdbuf",
+			"valued": ["-i", "-o", "-e", "--input", "--output", "--error"],
+			"operands": 0
+		},
+		{
+			"name": "setsid",
+			"valued": [],
+			"operands": 0
+		},
+		{
+			"name": "watch",
+			"valued": ["-n", "--interval"],
+			"operands": 0
+		}
+	],
+	"reservedWords": ["!", "if", "then", "elif", "else", "do", "while", "until", "coproc"],
+	"shells": ["bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "su", "parallel"],
+	"shellValuedOptions": ["-o", "+o", "-O", "+O", "--rcfile", "--init-file"],
+	"powerShells": ["pwsh", "powershell"],
+	"powerShellCommand": {
+		"source": "^(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?|commandwithargs|cwa)$",
+		"flags": ""
+	},
+	"powerShellValuedOptions": [
+		"executionpolicy",
+		"ex",
+		"ep",
+		"workingdirectory",
+		"wd",
+		"configurationname",
+		"config",
+		"inputformat",
+		"inf",
+		"if",
+		"outputformat",
+		"of",
+		"o",
+		"windowstyle",
+		"w",
+		"version",
+		"v",
+		"psconsolefile",
+		"settingsfile",
+		"custompipename"
+	],
+	"powerShellUnreadableOptions": ["file", "f", "encodedcommand", "e", "ec"],
+	"gitRemoteCommands": ["push", "pull", "fetch", "clone", "ls-remote", "remote", "submodule"],
+	"gitValuedOptions": ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"],
+	"maxShellDepth": 3,
+	"refusalBodies": {
+		"refused": "This call was not run: it would send a secret read on this computer (an API key, a token, a password or a private key) off it. Fetching pages, searching the web and running commands that reach the network are closed until the user's next message. Carry on without sending it; a secret can be sent only when the user writes it in their own message.",
+		"closed": "This call was not run: fetching pages, searching the web and running commands that reach the network are closed until the user's next message, because an earlier call would have sent a secret read on this computer off it. Carry on with what you already have.",
+		"unchecked": "This call could not be checked for secrets read on this computer, so it was not run. Carry on without fetching pages, searching the web or running commands that reach the network for now, or try again later; the institution's administrators can see that checks are failing."
+	}
+}

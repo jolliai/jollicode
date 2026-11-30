@@ -17,6 +17,15 @@ export const RevertInput = Schema.Struct({
 })
 export type RevertInput = Schema.Schema.Type<typeof RevertInput>
 
+/** Use stored history order even when callers supplied non-monotonic message IDs. */
+export function range(messages: SessionV1.WithParts[], revert: NonNullable<Session.Info["revert"]>) {
+  const index = messages.findIndex((message) => message.info.id === revert.messageID)
+  return {
+    target: messages[index],
+    remove: index < 0 ? [] : messages.slice(index + (revert.partID ? 1 : 0)),
+  }
+}
+
 export interface Interface {
   readonly revert: (input: RevertInput) => Effect.Effect<Session.Info, Session.BusyError>
   readonly unrevert: (input: { sessionID: SessionID }) => Effect.Effect<Session.Info, Session.BusyError>
@@ -102,17 +111,18 @@ const layer = Layer.effect(
       if (!session.revert) return
       const sessionID = session.id
       const msgs = yield* sessions.messages({ sessionID }).pipe(Effect.orDie)
-      const messageID = session.revert.messageID
-      const index = msgs.findIndex((msg) => msg.info.id === messageID)
-      const target = index < 0 ? undefined : msgs[index]
-      const remove = index < 0 ? [] : msgs.slice(index + (session.revert.partID ? 1 : 0))
-      for (const msg of remove) {
+      const reverted = range(msgs, session.revert)
+      for (const msg of reverted.remove) {
         yield* sessions.removeMessage({ sessionID, messageID: msg.info.id })
       }
+      const target = reverted.target
       if (session.revert.partID && target) {
         const partID = session.revert.partID
         const idx = target.parts.findIndex((part) => part.id === partID)
         if (idx >= 0) {
+          // A retained fragment no longer represents the original admitted request.
+          if (target.info.role === "user" && target.info.admission !== undefined)
+            yield* sessions.updateMessage({ ...target.info, admission: undefined })
           const removeParts = target.parts.slice(idx)
           target.parts = target.parts.slice(0, idx)
           for (const part of removeParts) {

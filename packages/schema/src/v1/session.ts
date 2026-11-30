@@ -334,6 +334,15 @@ const messageBase = {
 export const User = Schema.Struct({
   ...messageBase,
   role: Schema.Literal("user"),
+  /** Set on admission. Replaying a student submission preserves its original server-generated ID. */
+  origin: optional(
+    Schema.Union([
+      Schema.Struct({ type: Schema.Literal("student"), id: MessageID }),
+      Schema.Struct({ type: Schema.Literal("agent") }),
+    ]),
+  ),
+  /** Hash of the original admitted request, used to reconcile exact retries without rereading attachments. */
+  admission: optional(Schema.String),
   time: Schema.Struct({
     created: Timestamp,
   }),

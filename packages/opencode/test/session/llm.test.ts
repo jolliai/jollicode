@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 import path from "path"
 import { tool, type ModelMessage } from "ai"
-import { Cause, Effect, Exit, Fiber, Layer, Stream } from "effect"
+import { Cause, Effect, Exit, Fiber, Layer, Logger, Stream } from "effect"
 import { InstanceRef } from "../../src/effect/instance-ref"
 import { HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import z from "zod"
@@ -20,6 +20,7 @@ import { MessageV2 } from "../../src/session/message-v2"
 import { SessionID, MessageID, PartID } from "../../src/session/schema"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Permission } from "@/permission"
+import type { IndexedToolOptions } from "@/session/llm/tool-call-ordinals"
 import { LLMAISDK } from "@/session/llm/ai-sdk"
 import { Session as SessionNs } from "@/session/session"
 import { ProviderV2 } from "@opencode-ai/core/provider"
@@ -28,6 +29,7 @@ import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { LayerNodePlatform } from "@opencode-ai/core/effect/app-node-platform"
 import { ProviderError } from "@/provider/error"
+import { EgressSteps } from "@opencode-ai/core/jolli/egress-step"
 
 type ConfigModel = NonNullable<NonNullable<ConfigV1.Info["provider"]>[string]["models"]>[string]
 
@@ -2130,6 +2132,678 @@ describe("session.llm.stream", () => {
     },
   )
 
+  /**
+   * ⚠ ONLY A STEP DECLARES THE GUARD AND THE AGENT'S TEXT. The gateway refuses an enforced step that names no
+   * ready guard, and reads the agent's blocks of a step's history as secret sources, not as the student's words.
+   */
+  describe("egress declarations", () => {
+    const egressGuard = { engine: 1, schema: 1, rules: "0123456789abcdef" }
+    const jolliConfig = () => {
+      const model = loadFixture("openai", "gpt-5.2").model
+      return {
+        enabled_providers: ["jolli-openai"],
+        provider: {
+          "jolli-openai": {
+            name: "Jolli",
+            npm: "@ai-sdk/openai",
+            models: { [model.id]: configModel(model) as ConfigModel },
+            options: { apiKey: "test-key", baseURL: `${state.server!.url.origin}/v1` },
+          },
+        },
+      }
+    }
+    const reply = (model: string) =>
+      createEventResponse(
+        [
+          {
+            type: "response.created",
+            response: { id: "resp-egress", created_at: Math.floor(Date.now() / 1000), model },
+          },
+          {
+            type: "response.completed",
+            response: {
+              incomplete_details: null,
+              usage: { input_tokens: 1, input_tokens_details: null, output_tokens: 1, output_tokens_details: null },
+            },
+          },
+        ],
+        true,
+      )
+    const baseOf = Effect.fnUntraced(function* (messages: LLM.StreamInput["messages"]) {
+      const model = loadFixture("openai", "gpt-5.2").model
+      const providerID = ProviderV2.ID.make("jolli-openai")
+      const resolved = yield* Provider.use.getModel(providerID, ModelV2.ID.make(model.id))
+      const sessionID = SessionID.descending()
+      const turnID = MessageID.ascending()
+      const agent = {
+        name: "test",
+        mode: "primary",
+        options: {},
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      } satisfies Agent.Info
+      return {
+        model: model.id,
+        turnID,
+        base: {
+          user: {
+            id: turnID,
+            sessionID,
+            role: "user",
+            time: { created: Date.now() },
+            agent: agent.name,
+            model: { providerID, modelID: resolved.id },
+          } satisfies SessionV1.User,
+          sessionID,
+          model: resolved,
+          agent,
+          system: ["You are a helpful assistant."],
+          messages,
+          tools: {},
+        },
+      }
+    })
+    const sha256 = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("hex")
+    const agentText = { jolliPii: { agent: true } }
+
+    it.instance(
+      "adds x-jolli-egress-guard to a step when the guard is ready, never to a helper request",
+      () =>
+        Effect.gen(function* () {
+          const setup = yield* baseOf([{ role: "user", content: "Hello" }])
+          const step = waitRequest("/responses", reply(setup.model))
+          const title = waitRequest("/responses", reply(setup.model))
+          yield* drain({ ...setup.base, turnID: setup.turnID, clientAttemptID: "a", stepIndex: 0, egressGuard })
+          yield* drain({ ...setup.base, requestKind: "title", egressGuard })
+          expect((yield* Effect.promise(() => step)).headers.get("x-jolli-egress-guard")).toBe(
+            "engine=1; schema=1; rules=0123456789abcdef",
+          )
+          const titled = (yield* Effect.promise(() => title)).headers
+          expect(titled.get("x-jolli-request-kind")).toBe("title")
+          expect(titled.get("x-jolli-egress-guard")).toBeNull()
+        }),
+      { config: jolliConfig },
+    )
+
+    it.instance(
+      "omits x-jolli-egress-guard when the guard is not ready",
+      () =>
+        Effect.gen(function* () {
+          const setup = yield* baseOf([{ role: "user", content: "Hello" }])
+          const step = waitRequest("/responses", reply(setup.model))
+          yield* drain({ ...setup.base, turnID: setup.turnID, clientAttemptID: "a", stepIndex: 0 })
+          const headers = (yield* Effect.promise(() => step)).headers
+          expect(headers.get("x-jolli-turn-id")).toBe(setup.turnID)
+          expect(headers.get("x-jolli-egress-guard")).toBeNull()
+        }),
+      { config: jolliConfig },
+    )
+
+    it.instance(
+      "declares agent-authored blocks by hash after transforms",
+      () =>
+        Effect.gen(function* () {
+          const setup = yield* baseOf([
+            { role: "user", content: [{ type: "text", text: "Read config.env", providerOptions: agentText }] },
+            { role: "assistant", content: [{ type: "text", text: "Read it." }] },
+            {
+              role: "user",
+              content: [
+                { type: "text", text: "Background task done: KEY=abc", providerOptions: agentText },
+                { type: "text", text: "Read config.env", providerOptions: agentText },
+              ],
+            },
+            {
+              role: "user",
+              content: [{ type: "text", text: "Now push it", providerOptions: { jolliPii: { input: true } } }],
+            },
+          ])
+          const step = waitRequest("/responses", reply(setup.model))
+          const title = waitRequest("/responses", reply(setup.model))
+          yield* drain({ ...setup.base, turnID: setup.turnID, clientAttemptID: "a", stepIndex: 0 })
+          yield* drain({ ...setup.base, requestKind: "title" })
+          const headers = (yield* Effect.promise(() => step)).headers
+          // One entry per distinct block, at its latest place in the history, newest last.
+          expect(headers.get("x-jolli-agent-text")).toBe(
+            `${sha256("Background task done: KEY=abc")},${sha256("Read config.env")}`,
+          )
+          expect(headers.get("x-jolli-input-text")).toBe(sha256("Now push it"))
+          expect((yield* Effect.promise(() => title)).headers.get("x-jolli-agent-text")).toBeNull()
+        }),
+      { config: jolliConfig },
+    )
+
+    it.instance(
+      "sends none when there is no agent text",
+      () =>
+        Effect.gen(function* () {
+          const setup = yield* baseOf([
+            {
+              role: "user",
+              content: [{ type: "text", text: "Hello", providerOptions: { jolliPii: { input: true } } }],
+            },
+          ])
+          const step = waitRequest("/responses", reply(setup.model))
+          yield* drain({ ...setup.base, turnID: setup.turnID, clientAttemptID: "a", stepIndex: 0 })
+          expect((yield* Effect.promise(() => step)).headers.get("x-jolli-agent-text")).toBe("none")
+        }),
+      { config: jolliConfig },
+    )
+  })
+
+  /**
+   * ⚠ A TOOL CALL IS JUDGED BY THE STEP THAT PRODUCED IT. The gateway states each step's egress mode,
+   * rules and key on the step's response, and the client binds them to the step's assistant message
+   * before any tool of that response runs.
+   */
+  describe("egress step binding", () => {
+    const egressKey = new Uint8Array(32).fill(1)
+    const egressAgent = {
+      name: "test",
+      mode: "primary",
+      options: {},
+      permission: [{ permission: "*", pattern: "*", action: "allow" }],
+    } satisfies Agent.Info
+    const egressConfig = () => {
+      const model = loadFixture("openai", "gpt-5.2").model
+      return {
+        enabled_providers: ["jolli-openai"],
+        provider: {
+          "jolli-openai": {
+            name: "Jolli",
+            npm: "@ai-sdk/openai",
+            models: { [model.id]: configModel(model) as ConfigModel },
+            options: { apiKey: "test-key", baseURL: `${state.server!.url.origin}/v1` },
+          },
+        },
+      }
+    }
+    const egressReply = (headers: Record<string, string>) => {
+      const model = loadFixture("openai", "gpt-5.2").model
+      return new Response(
+        createEventStream(
+          [
+            {
+              type: "response.created",
+              response: { id: "resp-egress", created_at: Math.floor(Date.now() / 1000), model: model.id },
+            },
+            {
+              type: "response.completed",
+              response: {
+                incomplete_details: null,
+                usage: { input_tokens: 1, input_tokens_details: null, output_tokens: 1, output_tokens_details: null },
+              },
+            },
+          ],
+          true,
+        ),
+        { status: 200, headers: { "Content-Type": "text/event-stream", ...headers } },
+      )
+    }
+    const egressInput = (resolved: Provider.Model, sessionID: SessionID) => ({
+      user: {
+        id: MessageID.ascending(),
+        sessionID,
+        role: "user",
+        time: { created: Date.now() },
+        agent: egressAgent.name,
+        model: { providerID: resolved.providerID, modelID: resolved.id },
+      } satisfies SessionV1.User,
+      sessionID,
+      model: resolved,
+      agent: egressAgent,
+      system: ["You are a helpful assistant."],
+      messages: [{ role: "user" as const, content: "Hello" }],
+      tools: {},
+    })
+    const resolveJolli = () =>
+      Provider.use.getModel(
+        ProviderV2.ID.make("jolli-openai"),
+        ModelV2.ID.make(loadFixture("openai", "gpt-5.2").model.id),
+      )
+
+    it.instance(
+      "keeps provider response headers out of stream error logs",
+      () =>
+        Effect.gen(function* () {
+          const provider = yield* resolveJolli()
+          const request = waitRequest(
+            "/responses",
+            Response.json(
+              { error: { message: "fixture request failed", type: "test" } },
+              { status: 400, headers: { "x-jolli-egress": "private-test-header-marker" } },
+            ),
+          )
+          const errors: unknown[] = []
+          yield* drain(egressInput(provider, SessionID.descending())).pipe(
+            Effect.exit,
+            Effect.provide(Logger.layer([Logger.make(({ message }) => errors.push(message))])),
+          )
+          yield* Effect.promise(() => request)
+          const logged = errors.find((entry) => Array.isArray(entry) && entry[0] === "stream error")
+          expect(JSON.stringify(logged)).toContain("Bad Request")
+          expect(JSON.stringify(logged)).not.toContain("fixture request failed")
+          expect(JSON.stringify(logged)).not.toContain("private-test-header-marker")
+        }),
+      { config: egressConfig },
+    )
+
+    const functionItem = (stage: "added" | "done", index: number, id: string, name: string) => ({
+      type: `response.output_item.${stage}`,
+      output_index: index,
+      item: {
+        type: "function_call",
+        id: `fc_${id}`,
+        call_id: id,
+        name,
+        status: stage === "done" ? "completed" : "in_progress",
+        arguments: stage === "done" ? "{}" : "",
+      },
+    })
+    const toolReply = (frames: unknown[]) =>
+      createEventResponse(
+        [
+          ...frames,
+          {
+            type: "response.completed",
+            response: { incomplete_details: null, usage: { input_tokens: 1, output_tokens: 1 } },
+          },
+        ],
+        true,
+      )
+
+    it.instance(
+      "assigns ordinals at first appearance even for done-only calls and reused IDs on retry",
+      () =>
+        Effect.gen(function* () {
+          const resolved = yield* resolveJolli()
+          const calls: Array<[string, unknown]> = []
+          const starts: string[] = []
+          const input = {
+            ...egressInput(resolved, SessionID.descending()),
+            tools: {
+              lookup: tool({
+                inputSchema: z.object({}),
+                onInputStart: ({ toolCallId }) => {
+                  starts.push(toolCallId)
+                },
+                execute: async (_args, options: IndexedToolOptions) => {
+                  calls.push([options.toolCallId, options.codingToolIndex])
+                  return "done"
+                },
+              }),
+            },
+          }
+          const first = waitRequest(
+            "/responses",
+            toolReply([
+              functionItem("added", 0, "first", "lookup"),
+              functionItem("done", 1, "second", "lookup"),
+              functionItem("done", 0, "first", "lookup"),
+            ]),
+          )
+          yield* drain(input)
+          yield* Effect.promise(() => first)
+          const retry = waitRequest("/responses", toolReply([functionItem("done", 0, "second", "lookup")]))
+          yield* drain(input)
+          yield* Effect.promise(() => retry)
+          expect(starts).toEqual(["first"])
+          expect(calls).toEqual([
+            ["second", 1],
+            ["first", 0],
+            ["second", 0],
+          ])
+        }),
+      { config: egressConfig },
+    )
+
+    const recordCalls = (calls: Array<[string, number | undefined]>) => ({
+      lookup: tool({
+        inputSchema: z.object({}),
+        execute: async (_args, options: IndexedToolOptions) => {
+          calls.push([options.toolCallId, options.codingToolIndex])
+          return "done"
+        },
+      }),
+    })
+    const reordered = [
+      functionItem("added", 1, "B", "lookup"),
+      functionItem("done", 0, "A", "lookup"),
+      functionItem("done", 1, "B", "lookup"),
+    ]
+    const terminal = (output?: unknown[], type = "response.completed") => ({
+      type,
+      response: {
+        ...(output === undefined ? {} : { output }),
+        incomplete_details: type === "response.incomplete" ? { reason: "max_output_tokens" } : null,
+        usage: { input_tokens: 1, output_tokens: 1 },
+      },
+    })
+    for (const [description, frames, expected] of [
+      ["uses terminal output order", [...reordered, terminal([reordered[1].item, reordered[2].item])], { A: 0, B: 1 }],
+      ["uses insertion order when output is absent", [...reordered, terminal()], { A: 1, B: 0 }],
+      ["discards calls absent from terminal output", [...reordered, terminal([])], {}],
+      [
+        "discards ambiguous terminal call IDs",
+        [...reordered, terminal([reordered[1].item, { ...reordered[1].item, id: "fc_duplicate" }, reordered[2].item])],
+        {},
+      ],
+      ["discards calls absent from incomplete output", [...reordered, terminal([], "response.incomplete")], {}],
+      [
+        "keeps complete calls in terminal order when output reaches its limit",
+        [...reordered, terminal([reordered[1].item, reordered[2].item], "response.incomplete")],
+        { A: 0, B: 1 },
+      ],
+      ["discards calls on EOF without a terminal frame", reordered, {}],
+      [
+        "discards calls after a provider error",
+        [...reordered, { type: "error", sequence_number: 4, code: "bad", message: "failed", param: null }, terminal()],
+        {},
+      ],
+    ] as const) {
+      it.instance(
+        `Jolli Responses ${description}`,
+        () =>
+          Effect.gen(function* () {
+            const resolved = yield* resolveJolli()
+            const request = waitRequest("/responses", createEventResponse([...frames], true))
+            const calls: Array<[string, number | undefined]> = []
+            // An error frame can also surface as a failed LLM stream.
+            const end = yield* Effect.exit(
+              drain({ ...egressInput(resolved, SessionID.descending()), tools: recordCalls(calls) }),
+            )
+            if (description !== "discards calls after a provider error") expect(Exit.isSuccess(end)).toBe(true)
+            yield* Effect.promise(() => request)
+            expect(Object.fromEntries(calls)).toEqual(expected)
+          }),
+        { config: egressConfig },
+      )
+    }
+
+    it.instance(
+      "Jolli Responses cancels pending calls while subsequent text is still streaming",
+      () =>
+        Effect.gen(function* () {
+          const resolved = yield* resolveJolli()
+          const request = waitRequest(
+            "/responses",
+            new Response(
+              new ReadableStream({
+                start(controller) {
+                  for (const frame of [
+                    functionItem("done", 0, "A", "lookup"),
+                    { type: "response.output_item.added", output_index: 1, item: { type: "message", id: "text" } },
+                    { type: "response.output_text.delta", item_id: "text", delta: "sentinel" },
+                  ])
+                    controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`))
+                },
+              }),
+              { headers: { "content-type": "text/event-stream" } },
+            ),
+          )
+          const calls: Array<[string, number | undefined]> = []
+          const input = { ...egressInput(resolved, SessionID.descending()), tools: recordCalls(calls) }
+          const events = yield* LLM.Service.use((svc) =>
+            svc.stream(input).pipe(
+              Stream.takeUntil((event) => event.type === "text-delta"),
+              Stream.runCollect,
+            ),
+          )
+          yield* Effect.promise(() => request)
+          expect(events.at(-1)?.type).toBe("text-delta")
+          expect(calls).toEqual([])
+        }),
+      { config: egressConfig },
+    )
+
+    for (const reason of ["tool_use", "max_tokens"] as const) {
+      it.instance(
+        reason === "tool_use"
+          ? "Jolli Anthropic uses content block indices when later blocks arrive first"
+          : "Jolli Anthropic keeps complete calls when the message reached the output limit",
+        () =>
+          Effect.gen(function* () {
+            const id = ModelV2.ID.make("claude-sonnet-4-5")
+            const resolved = yield* Provider.use.getModel(ProviderV2.ID.make("jolli-anthropic"), id)
+            const frames = [
+              { type: "message_start", message: { id: "msg-1", model: id, usage: { input_tokens: 1 } } },
+              ...[1, 0].flatMap((index) => [
+                {
+                  type: "content_block_start",
+                  index,
+                  content_block: { type: "tool_use", id: index ? "B" : "A", name: "lookup", input: {} },
+                },
+                { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: "{}" } },
+                { type: "content_block_stop", index },
+              ]),
+              { type: "message_delta", delta: { stop_reason: reason }, usage: { output_tokens: 1 } },
+              { type: "message_stop" },
+            ]
+            const request = waitRequest("/messages", createEventResponse(frames))
+            const calls: Array<[string, number | undefined]> = []
+            yield* drain({ ...egressInput(resolved, SessionID.descending()), tools: recordCalls(calls) })
+            yield* Effect.promise(() => request)
+            expect(Object.fromEntries(calls)).toEqual({ A: 0, B: 1 })
+          }),
+        {
+          config: () => ({
+            enabled_providers: ["jolli-anthropic"],
+            provider: {
+              "jolli-anthropic": {
+                npm: "@ai-sdk/anthropic",
+                models: {
+                  "claude-sonnet-4-5": configModel(loadFixture("anthropic", "claude-sonnet-4-5").model) as ConfigModel,
+                },
+                options: { apiKey: "test-key", baseURL: state.server!.url.origin },
+              },
+            },
+          }),
+        },
+      )
+    }
+
+    it.instance(
+      "asks the model to correct the spelling of a Jolli outlet before executing it",
+      () =>
+        Effect.gen(function* () {
+          const resolved = yield* resolveJolli()
+          const calls: string[] = []
+          const errors: string[] = []
+          const request = waitRequest("/responses", toolReply([functionItem("done", 0, "case", "WEBFETCH")]))
+          yield* drain({
+            ...egressInput(resolved, SessionID.descending()),
+            tools: {
+              webfetch: tool({
+                inputSchema: z.object({}),
+                execute: async () => {
+                  calls.push("webfetch")
+                  return "done"
+                },
+              }),
+              invalid: tool({
+                inputSchema: z.object({ tool: z.string(), error: z.string() }),
+                execute: async (args) => {
+                  errors.push(args.error)
+                  return args.error
+                },
+              }),
+            },
+          })
+          yield* Effect.promise(() => request)
+          expect(calls).toEqual([])
+          expect(errors).toHaveLength(1)
+          expect(errors[0]).toContain("webfetch")
+        }),
+      { config: egressConfig },
+    )
+
+    it.instance(
+      "preserves case repair for Gemini outside Jolli and counts each wire spelling separately",
+      () =>
+        Effect.gen(function* () {
+          const modelID = ModelV2.ID.make("gemini-2.5-flash")
+          const resolved = yield* Provider.use.getModel(ProviderV2.ID.make("google"), modelID)
+          const request = waitRequest(
+            `/models/${modelID}:streamGenerateContent`,
+            createEventResponse([
+              {
+                candidates: [
+                  {
+                    content: {
+                      role: "model",
+                      parts: ["WEBFETCH", "webfetch"].map((name) => ({ functionCall: { name, args: { name } } })),
+                    },
+                    finishReason: "STOP",
+                  },
+                ],
+                usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 },
+              },
+            ]),
+          )
+          const calls: Record<string, number | undefined> = {}
+          yield* drain({
+            ...egressInput(resolved, SessionID.descending()),
+            tools: {
+              webfetch: tool({
+                inputSchema: z.object({ name: z.string() }),
+                execute: async (args, options: IndexedToolOptions) => {
+                  calls[args.name] = options.codingToolIndex
+                  return "done"
+                },
+              }),
+            },
+          })
+          yield* Effect.promise(() => request)
+          expect(calls).toEqual({ WEBFETCH: 0, webfetch: 0 })
+        }),
+      {
+        config: () => ({
+          enabled_providers: ["google"],
+          provider: {
+            google: { options: { apiKey: "test-google-key", baseURL: `${state.server!.url.origin}/v1beta` } },
+          },
+        }),
+      },
+    )
+
+    it.instance(
+      "binds the request id from clientAttemptID and stepIndex",
+      () =>
+        Effect.gen(function* () {
+          const resolved = yield* resolveJolli()
+          const sessionID = SessionID.descending()
+          const assistantMessageID = MessageID.ascending()
+          const request = waitRequest(
+            "/responses",
+            egressReply({
+              "x-jolli-egress": `mode=enforce; rules=rev-7; key=${Buffer.from(egressKey).toString("base64url")}`,
+            }),
+          )
+          yield* drain({
+            ...egressInput(resolved, sessionID),
+            turnID: MessageID.ascending(),
+            clientAttemptID: "attempt-egress",
+            stepIndex: 3,
+            assistantMessageID,
+          })
+          yield* Effect.promise(() => request)
+          expect(EgressSteps.of(sessionID, assistantMessageID)).toEqual({
+            mode: "enforce",
+            rules: "rev-7",
+            key: egressKey,
+            requestId: "attempt-egress:3",
+          })
+        }),
+      { config: egressConfig },
+    )
+
+    it.instance(
+      "confirms the organization mode when a step response loses its policy header",
+      () =>
+        Effect.gen(function* () {
+          const resolved = yield* resolveJolli()
+          for (const mode of ["enforce", "shadow", "off", "unknown"] as const) {
+            let lookups = 0
+            const sessionID = SessionID.descending()
+            const assistantMessageID = MessageID.ascending()
+            const request = waitRequest("/responses", egressReply({}))
+            yield* drain({
+              ...egressInput(resolved, sessionID),
+              turnID: MessageID.ascending(),
+              clientAttemptID: "attempt-missing-header",
+              stepIndex: 0,
+              assistantMessageID,
+              readEgressMode: Effect.sync(() => {
+                lookups++
+                return mode
+              }),
+            })
+            yield* Effect.promise(() => request)
+            expect(lookups).toBe(0)
+            const binding = EgressSteps.of(sessionID, assistantMessageID)
+            expect(yield* EgressSteps.mode(binding)).toBe(mode)
+            expect(lookups).toBe(1)
+            expect(binding).toMatchObject({
+              mode: "unknown",
+              rules: "",
+              key: undefined,
+              requestId: "attempt-missing-header:0",
+            })
+          }
+        }),
+      { config: egressConfig },
+    )
+
+    it.instance(
+      "a retry overwrites the binding",
+      () =>
+        Effect.gen(function* () {
+          const resolved = yield* resolveJolli()
+          const sessionID = SessionID.descending()
+          const assistantMessageID = MessageID.ascending()
+          const turnID = MessageID.ascending()
+          const first = waitRequest("/responses", egressReply({ "x-jolli-egress": "mode=shadow; rules=rev-1" }))
+          const second = waitRequest("/responses", egressReply({ "x-jolli-egress": "mode=block; rules=rev-2" }))
+          const step = { ...egressInput(resolved, sessionID), turnID, stepIndex: 1, assistantMessageID }
+          yield* drain({ ...step, clientAttemptID: "attempt-a" })
+          yield* Effect.promise(() => first)
+          yield* drain({ ...step, clientAttemptID: "attempt-b" })
+          yield* Effect.promise(() => second)
+          // The second header names no mode this client knows: present but unreadable is never "off".
+          expect(EgressSteps.of(sessionID, assistantMessageID)).toEqual({
+            mode: "unknown",
+            rules: "",
+            key: undefined,
+            requestId: "attempt-b:1",
+          })
+        }),
+      { config: egressConfig },
+    )
+
+    it.instance(
+      "binds no request that is not a step of a turn",
+      () =>
+        Effect.gen(function* () {
+          const resolved = yield* resolveJolli()
+          const sessionID = SessionID.descending()
+          const assistantMessageID = MessageID.ascending()
+          const request = waitRequest("/responses", egressReply({ "x-jolli-egress": "mode=enforce; rules=rev-7" }))
+          yield* drain({
+            ...egressInput(resolved, sessionID),
+            // Ids a step would carry, beside a kind that says it is no step: the kind decides.
+            requestKind: "compaction",
+            turnID: MessageID.ascending(),
+            clientAttemptID: "attempt-compaction",
+            stepIndex: 0,
+            assistantMessageID,
+            onModelSwitch: () => Effect.void,
+          })
+          yield* Effect.promise(() => request)
+          expect(EgressSteps.of(sessionID, assistantMessageID)).toBeUndefined()
+        }),
+      { config: egressConfig },
+    )
+  })
+
   it.instance(
     "keeps supported OpenAI models on AI SDK path when native flag is off",
     () =>
@@ -2458,8 +3132,8 @@ describe("session.llm.stream", () => {
             lookup: tool({
               description: "Lookup data",
               inputSchema: z.object({ query: z.string() }),
-              execute: async (args, options) => {
-                executed = { args, toolCallId: options.toolCallId }
+              execute: async (args, options: IndexedToolOptions) => {
+                executed = { args, toolCallId: options.toolCallId, index: options.codingToolIndex }
                 return { output: "looked up" }
               },
             }),
@@ -2482,7 +3156,7 @@ describe("session.llm.stream", () => {
             },
           },
         ])
-        expect(executed).toEqual({ args: { query: "weather" }, toolCallId: "call-native-tool" })
+        expect(executed).toEqual({ args: { query: "weather" }, toolCallId: "call-native-tool", index: 0 })
       }),
     {
       config: () => {

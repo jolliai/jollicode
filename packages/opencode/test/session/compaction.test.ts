@@ -33,6 +33,7 @@ import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { providerIdFor } from "@opencode-ai/core/jolli/gateway-config"
 import { JolliInput } from "../../src/session/jolli-input"
+import { StudentAdmissions } from "../../src/session/student-admissions"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 
@@ -1140,9 +1141,14 @@ describe("session.compaction.process", () => {
     "replays the prior user turn on overflow when earlier context exists",
     Effect.gen(function* () {
       const ssn = yield* SessionNs.Service
+      const admissions = yield* ssn.admissions
       const session = yield* ssn.create({})
       yield* createUserMessage(session.id, "root")
       const replay = yield* createUserMessage(session.id, "image")
+      const admission = MessageID.ascending()
+      yield* ssn.updateMessage({ ...replay, origin: { type: "student", id: admission } })
+      yield* admissions.record(session.id, replay.id, admission)
+      const originalWatermark = yield* admissions.latest(session.id)
       yield* ssn.updatePart({
         id: PartID.ascending(),
         messageID: replay.id,
@@ -1163,14 +1169,25 @@ describe("session.compaction.process", () => {
         overflow: true,
       })
 
-      const last = (yield* ssn.messages({ sessionID: session.id })).at(-1)
+      const last = (yield* ssn.messages({ sessionID: session.id })).at(-1)!
 
       expect(result).toBe("continue")
-      expect(last?.info.role).toBe("user")
-      expect(last?.parts.some((part) => part.type === "file")).toBe(false)
-      expect(
-        last?.parts.some((part) => part.type === "text" && part.text.includes("Attached image/png: cat.png")),
-      ).toBe(true)
+      expect(last.info.role).toBe("user")
+      expect(last.info).toMatchObject({ origin: { type: "student", id: admission } })
+      expect(last.info.id).not.toBe(replay.id)
+      expect(yield* admissions.visible(session.id, [last])).toBe(originalWatermark)
+      expect(yield* admissions.latest(session.id)).toBe(originalWatermark)
+      expect(last.parts.some((part) => part.type === "file")).toBe(false)
+      expect(last.parts.some((part) => part.type === "text" && part.text.includes("Attached image/png: cat.png"))).toBe(
+        true,
+      )
+      const events = yield* EventV2Bridge.Service
+      const remove = ssn.removeMessage({ sessionID: session.id, messageID: replay.id })
+      const aborted = yield* events.batch(remove.pipe(Effect.andThen(Effect.die("rollback")))).pipe(Effect.exit)
+      expect(Exit.isFailure(aborted)).toBe(true)
+      expect(yield* admissions.visible(session.id, [last])).toBe(originalWatermark)
+      yield* remove
+      expect(yield* admissions.visible(session.id, [last])).toBe(0)
     }),
   )
 

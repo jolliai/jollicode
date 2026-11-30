@@ -20,7 +20,8 @@
  */
 import { readdir, rename, rm, stat, readFile, mkdir, utimes, writeFile } from "node:fs/promises"
 import path from "path"
-import { Duration, Effect, Exit, Fiber } from "effect"
+import { randomUUID } from "node:crypto"
+import { Duration, Effect, Exit, Fiber, Option, Schema } from "effect"
 import { FetchHttpClient } from "effect/unstable/http"
 import { Global } from "../global"
 import { Flock } from "../util/flock"
@@ -32,6 +33,7 @@ import {
   fetchMyCourses,
   type CatalogModel,
   type CourseAssistantChoice,
+  EgressRules,
   JolliApiError,
   type GatewayRequest,
   type OrgRef,
@@ -518,7 +520,7 @@ const touch = (file: string) =>
 /** Write through a sibling and a rename, so no reader meets half a file. Answers the failure, if any. */
 const writeAtomically = (file: string, contents: string) =>
   Effect.promise(async () => {
-    const temp = `${file}.${process.pid}.${Date.now()}.tmp`
+    const temp = `${file}.${process.pid}.${randomUUID()}.tmp`
     try {
       await mkdir(path.dirname(file), { recursive: true })
       await writeFile(temp, contents)
@@ -579,6 +581,63 @@ export const writeMcpConfigCache = Effect.fn("Jolli.writeMcpConfigCache")(functi
 /** Forget this identity's answer, for when the backend says there is no MCP server to discover. */
 export const dropMcpConfigCache = Effect.fn("Jolli.dropMcpConfigCache")(function* (request: GatewayRequest) {
   yield* Effect.promise(() => rm(mcpConfigCachePath(request), { force: true }).catch(() => {}))
+})
+
+/**
+ * THE LAST CODING EGRESS RULE TABLE THAT PASSED ITS SELF-CHECK, FOR ONE CREDENTIAL IN ONE ORG.
+ *
+ * ⚠ ONLY A CHECKED TABLE IS EVER WRITTEN HERE. A table the engine could not run, or that failed a
+ * vector, is remembered as rejected in memory and never reaches the disk, so a restart cannot start
+ * from it.
+ *
+ * ⚠ SAME PREFIX AS THE CATALOGUE, so sign-out and the orphan sweep take it with the rest. Keyed by
+ * origin, tenant, identity and the org the request is scoped to.
+ */
+const EGRESS_RULES_CACHE_SCHEMA = 1
+
+const EgressRulesCache = Schema.Struct({
+  schema: Schema.Literal(EGRESS_RULES_CACHE_SCHEMA),
+  ...EgressRules.fields,
+  // Older files kept the table without its gateway-supplied self-check.
+  vectors: Schema.optionalKey(EgressRules.fields.vectors),
+})
+
+export const egressRulesCachePath = (request: GatewayRequest) =>
+  path.join(
+    Global.Path.cache,
+    `${PREFIX}egress-${Hash.fast(
+      `${request.origin}|${request.tenantSlug ?? ""}|${request.identity}|${request.scope?.tenantSlug ?? ""}:${request.scope?.orgSlug ?? ""}`,
+    )}.json`,
+  )
+
+/** Record use of an accepted table so the catalogue's orphan sweep retains it. */
+export const touchEgressRulesCache = (request: GatewayRequest) => touch(egressRulesCachePath(request))
+
+/** The table last kept for this credential and org, or undefined when none is, or it no longer reads. */
+export const readEgressRulesCache = Effect.fn("Jolli.readEgressRulesCache")(function* (request: GatewayRequest) {
+  const text = yield* Effect.promise(() => readFile(egressRulesCachePath(request), "utf8").catch(() => ""))
+  return Option.getOrUndefined(Schema.decodeUnknownOption(Schema.fromJsonString(EgressRulesCache))(text))
+})
+
+/** Keep a table that passed its self-check. A failed write is only logged: the table in memory still serves. */
+export const writeEgressRulesCache = Effect.fn("Jolli.writeEgressRulesCache")(function* (
+  request: GatewayRequest,
+  table: EgressRules,
+) {
+  const written = yield* writeAtomically(
+    egressRulesCachePath(request),
+    JSON.stringify({
+      schema: EGRESS_RULES_CACHE_SCHEMA,
+      schemaVersion: table.schemaVersion,
+      revision: table.revision,
+      rules: table.rules,
+      vectors: table.vectors,
+    }),
+  )
+  if (written)
+    yield* Effect.logWarning("Jolli: could not write the egress rule table", {
+      error: written instanceof Error ? `${written.name}: ${written.message}` : "unknown",
+    })
 })
 
 /**

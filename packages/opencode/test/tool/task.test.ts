@@ -3,6 +3,8 @@ import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { Database } from "@opencode-ai/core/database/database"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { SessionProjector } from "@opencode-ai/core/session/projector"
+import { bindingOf, EgressSteps, type EgressMode } from "@opencode-ai/core/jolli/egress-step"
+import { providerIdFor } from "@opencode-ai/core/jolli/gateway-config"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import { Agent } from "../../src/agent/agent"
 import { BackgroundJob } from "@/background/job"
@@ -67,7 +69,7 @@ function defer<T>() {
   return { promise, resolve }
 }
 
-const seed = Effect.fn("TaskToolTest.seed")(function* (title = "Pinned") {
+const seed = Effect.fn("TaskToolTest.seed")(function* (title = "Pinned", model = ref) {
   const session = yield* Session.Service
   const chat = yield* session.create({ title })
   const user = yield* session.updateMessage({
@@ -75,7 +77,7 @@ const seed = Effect.fn("TaskToolTest.seed")(function* (title = "Pinned") {
     role: "user",
     sessionID: chat.id,
     agent: "build",
-    model: ref,
+    model,
     time: { created: Date.now() },
   })
   const assistant: SessionV1.Assistant = {
@@ -88,8 +90,8 @@ const seed = Effect.fn("TaskToolTest.seed")(function* (title = "Pinned") {
     cost: 0,
     path: { cwd: "/tmp", root: "/tmp" },
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-    modelID: ref.modelID,
-    providerID: ref.providerID,
+    modelID: model.modelID,
+    providerID: model.providerID,
     variant: "xhigh",
     time: { created: Date.now() },
   }
@@ -167,6 +169,114 @@ function reply(
     ],
   }
 }
+
+describe("Jolli task delegation", () => {
+  const model = { ...ref, providerID: ProviderV2.ID.make(providerIdFor("openai")) }
+  const config = { subagent_depth: 2, agent: { external: { mode: "subagent", model: "openai/personal" } } } as const
+
+  const delegate = Effect.fnUntraced(function* (
+    assistant: SessionV1.Assistant,
+    mode: EgressMode | undefined,
+    agent: string,
+    prompts: SessionPrompt.PromptInput[],
+    options?: { task_id: string; background: boolean },
+  ) {
+    if (mode) {
+      EgressSteps.bind(assistant.sessionID, assistant.id, { mode, requestId: "task-step", rules: "", key: undefined })
+    }
+    const task = yield* TaskTool
+    const tool = yield* task.init()
+    return yield* tool.execute(
+      { description: "Read notes", prompt: "Summarize the notes", subagent_type: agent, ...options },
+      {
+        sessionID: assistant.sessionID,
+        messageID: assistant.id,
+        agent: assistant.agent,
+        abort: new AbortController().signal,
+        extra: { promptOps: stubOps({ onPrompt: (input) => prompts.push(input) }) },
+        messages: [],
+        metadata: () => Effect.void,
+        ask: () => Effect.void,
+      },
+    )
+  })
+
+  const restrictive = ["enforce", "unknown", undefined] as const
+  restrictive.forEach((mode) => {
+    it.instance(
+      `refuses a personal provider before creating or prompting a child when the originating step is ${mode ?? "unbound"}`,
+      () =>
+        Effect.gen(function* () {
+          const sessions = yield* Session.Service
+          const { chat, assistant } = yield* seed("Parent", model)
+          const prompts: SessionPrompt.PromptInput[] = []
+          const exit = yield* delegate(assistant, mode, "external", prompts).pipe(Effect.exit)
+          expect(prompts).toEqual([])
+          expect(yield* sessions.children(chat.id)).toHaveLength(0)
+          if (Exit.isSuccess(exit)) throw new Error("Expected task delegation to be refused")
+          expect(Cause.pretty(exit.cause)).toContain("Jolli")
+        }),
+      { config },
+    )
+  })
+
+  it.instance(
+    "uses the originating headerless step's policy before personal-model delegation",
+    () =>
+      Effect.gen(function* () {
+        for (const mode of ["shadow", "enforce", "unknown"] as const) {
+          const { chat, assistant } = yield* seed("Parent", model)
+          const prompts: SessionPrompt.PromptInput[] = []
+          EgressSteps.bind(chat.id, assistant.id, bindingOf(undefined, "headerless-task", Effect.succeed(mode)))
+          const result = yield* delegate(assistant, undefined, "external", prompts).pipe(Effect.exit)
+          expect(Exit.isSuccess(result)).toBe(mode === "shadow")
+          expect(prompts).toHaveLength(mode === "shadow" ? 1 : 0)
+        }
+      }),
+    { config },
+  )
+
+  const allowed = [
+    ["enforce", "general", model.providerID],
+    ["shadow", "external", ProviderV2.ID.make("openai")],
+    ["off", "external", ProviderV2.ID.make("openai")],
+  ] as const
+  allowed.forEach(([mode, agent, expected]) => {
+    it.instance(
+      `forwards the task to ${expected} in ${mode} mode`,
+      () =>
+        Effect.gen(function* () {
+          const { assistant } = yield* seed("Parent", model)
+          const prompts: SessionPrompt.PromptInput[] = []
+          yield* delegate(assistant, mode, agent, prompts)
+          expect(prompts.map((prompt) => prompt.model?.providerID)).toEqual([expected])
+        }),
+      { config },
+    )
+  })
+
+  background.instance(
+    "refuses a nested background resume before delegating to a personal provider",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const { chat, assistant } = yield* seed("Parent", model)
+        const child = yield* sessions.create({ parentID: chat.id, title: "Nested caller" })
+        const nested: SessionV1.Assistant = { ...assistant, sessionID: child.id, id: MessageID.ascending() }
+        yield* sessions.updateMessage(nested)
+        const previous = yield* sessions.create({ parentID: child.id, title: "Existing task" })
+        const prompts: SessionPrompt.PromptInput[] = []
+        const exit = yield* delegate(nested, "enforce", "external", prompts, {
+          task_id: previous.id,
+          background: true,
+        }).pipe(Effect.exit)
+        if (Exit.isSuccess(exit)) throw new Error("Expected resuming the external task to be refused")
+        expect(Cause.pretty(exit.cause)).toContain("Jolli")
+        expect(prompts).toEqual([])
+      }),
+    { config },
+  )
+})
 
 describe("tool.task", () => {
   it.instance(

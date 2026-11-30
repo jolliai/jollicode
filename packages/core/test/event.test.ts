@@ -12,7 +12,7 @@ import { EventSequenceTable, EventTable } from "@opencode-ai/core/event/sql"
 import { Location } from "@opencode-ai/core/location"
 import { AbsolutePath } from "@opencode-ai/core/schema"
 import { WorkspaceV2 } from "@opencode-ai/core/workspace"
-import { eq } from "drizzle-orm"
+import { asc, eq, sql } from "drizzle-orm"
 import { location } from "./fixture/location"
 import { testEffect } from "./lib/effect"
 
@@ -317,6 +317,305 @@ describe("EventV2", () => {
       if (!event.durable) throw new Error("Expected durable event metadata")
 
       expect(observed).toEqual([{ id: event.id, seq: event.durable.seq }])
+    }),
+  )
+
+  it.effect("notifies batch listeners after every journal and projection write commits", () =>
+    Effect.gen(function* () {
+      const events = yield* EventV2.Service
+      const { db } = yield* Database.Service
+      const aggregateID = EventV2.ID.create()
+      yield* db.run("CREATE TABLE event_batch_probe (value text NOT NULL)")
+      yield* events.project(SyncMessage, (event) =>
+        db
+          .run(sql`INSERT INTO event_batch_probe (value) VALUES (${event.data.text})`)
+          .pipe(Effect.orDie, Effect.asVoid),
+      )
+      const read = Effect.all({
+        journal: db
+          .select({ seq: EventTable.seq })
+          .from(EventTable)
+          .where(eq(EventTable.aggregate_id, aggregateID))
+          .orderBy(asc(EventTable.seq))
+          .all(),
+        projected: db.all<{ value: string }>("SELECT value FROM event_batch_probe ORDER BY rowid"),
+      })
+      const observed = new Array<Effect.Success<typeof read>>()
+      yield* events.listen((event) =>
+        event.durable?.seq === 0
+          ? Effect.promise((signal) => Effect.runPromise(read.pipe(Effect.timeout("1 second")), { signal })).pipe(
+              Effect.tap((value) => Effect.sync(() => observed.push(value))),
+              Effect.asVoid,
+            )
+          : Effect.void,
+      )
+
+      yield* events.batch(
+        Effect.gen(function* () {
+          yield* events.publish(SyncMessage, { id: aggregateID, text: "first" })
+          yield* events.publish(SyncMessage, { id: aggregateID, text: "second" })
+        }),
+      )
+
+      expect(observed).toEqual([
+        { journal: [{ seq: 0 }, { seq: 1 }], projected: [{ value: "first" }, { value: "second" }] },
+      ])
+    }),
+  )
+
+  it.effect("delivers later batch events after a live notification fails", () =>
+    Effect.gen(function* () {
+      const events = yield* EventV2.Service
+      const first = EventV2.ID.create()
+      const interrupted = EventV2.ID.create()
+      const second = EventV2.ID.create()
+      const observed: EventV2.ID[] = []
+      yield* events.listen((event) => {
+        if (event.id === first) return Effect.die(new Error("failed live notification"))
+        if (event.id === interrupted) return Effect.interrupt
+        return Effect.sync(() => observed.push(event.id))
+      })
+      yield* events.batch(
+        Effect.gen(function* () {
+          yield* events.publish(Message, { text: "first" }, { id: first })
+          yield* events.publish(Message, { text: "interrupted" }, { id: interrupted })
+          yield* events.publish(Message, { text: "second" }, { id: second })
+        }),
+      )
+      expect(observed).toEqual([second])
+    }),
+  )
+
+  it.effect("allows interruption while waiting for a committed batch listener", () =>
+    Effect.gen(function* () {
+      const events = yield* EventV2.Service
+      const entered = yield* Deferred.make<void>()
+      yield* events.listen(() => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)))
+      const publishing = yield* events.batch(events.publish(Message, { text: "slow" })).pipe(Effect.forkChild)
+      yield* Deferred.await(entered)
+      yield* Fiber.interrupt(publishing)
+      const exit = yield* Fiber.await(publishing)
+      expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBeTrue()
+    }),
+  )
+
+  it.effect("finishes delivering a committed batch after its publishing request is cancelled", () =>
+    Effect.gen(function* () {
+      const events = yield* EventV2.Service
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const delivered = yield* Deferred.make<void>()
+      const first = EventV2.ID.create()
+      yield* events.listen((event) =>
+        event.id === first
+          ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)))
+          : Deferred.succeed(delivered, undefined).pipe(Effect.asVoid),
+      )
+      const publishing = yield* events
+        .batch(
+          Effect.gen(function* () {
+            yield* events.publish(Message, { text: "slow" }, { id: first })
+            yield* events.publish(Message, { text: "next" })
+          }),
+        )
+        .pipe(Effect.forkChild)
+      yield* Deferred.await(entered)
+      yield* Fiber.interrupt(publishing)
+      yield* Deferred.succeed(release, undefined)
+      yield* Deferred.await(delivered).pipe(Effect.timeout("1 second"))
+    }),
+  )
+
+  it.effect("runs the commit callback of an inherited batch finishing after its outer commit", () =>
+    Effect.gen(function* () {
+      const events = yield* EventV2.Service
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const committed: string[] = []
+      const late = yield* events.batch(
+        Effect.gen(function* () {
+          const fiber = yield* events
+            .batch(Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))), () =>
+              committed.push("inner"),
+            )
+            .pipe(Effect.forkScoped)
+          yield* Deferred.await(entered)
+          return fiber
+        }),
+        () => committed.push("outer"),
+      )
+      expect(committed).toEqual(["outer"])
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(late)
+      expect(committed).toEqual(["outer", "inner"])
+    }),
+  )
+
+  it.effect("rolls back the batch and suppresses listeners when a later projector fails", () =>
+    Effect.gen(function* () {
+      const events = yield* EventV2.Service
+      const { db } = yield* Database.Service
+      const aggregateID = EventV2.ID.create()
+      const observed = new Array<EventV2.ID>()
+      const committed: string[] = []
+      yield* db.run("CREATE TABLE event_batch_rollback_probe (value text NOT NULL)")
+      yield* events.project(SyncMessage, (event) =>
+        db
+          .run(sql`INSERT INTO event_batch_rollback_probe (value) VALUES (${event.data.text})`)
+          .pipe(
+            Effect.orDie,
+            Effect.andThen(event.data.text === "second" ? Effect.die("projector failed") : Effect.void),
+          ),
+      )
+      yield* events.listen((event) => Effect.sync(() => observed.push(event.id)))
+
+      const exit = yield* events
+        .batch(
+          Effect.gen(function* () {
+            yield* events.batch(events.publish(SyncMessage, { id: aggregateID, text: "first" }), () =>
+              committed.push("inner"),
+            )
+            yield* events.publish(SyncMessage, { id: aggregateID, text: "second" })
+          }),
+          () => committed.push("outer"),
+        )
+        .pipe(Effect.exit)
+
+      expect(String(exit)).toContain("projector failed")
+      expect(committed).toEqual([])
+      expect(observed).toEqual([])
+      expect(yield* db.all("SELECT value FROM event_batch_rollback_probe")).toEqual([])
+      expect(yield* db.select().from(EventTable).where(eq(EventTable.aggregate_id, aggregateID)).all()).toEqual([])
+      expect(yield* EventV2.latestSequence(db, aggregateID)).toBe(-1)
+    }),
+  )
+
+  it.effect("delivers events from nested batches in publication order after the outer commit", () =>
+    Effect.gen(function* () {
+      const events = yield* EventV2.Service
+      const aggregateID = Session.ID.create()
+      const observed = new Array<EventV2.ID>()
+      const committed: string[] = []
+      yield* events.listen((event) =>
+        Effect.sync(() => {
+          expect(committed).toEqual(["inner", "outer"])
+          observed.push(event.id)
+        }),
+      )
+      const typed = yield* events.subscribe(DurableMessage).pipe(Stream.take(3), Stream.runCollect, Effect.forkScoped)
+      const wildcard = yield* events.all().pipe(Stream.take(3), Stream.runCollect, Effect.forkScoped)
+      const durable = yield* events.durable({ aggregateID }).pipe(Stream.take(3), Stream.runCollect, Effect.forkScoped)
+      yield* Effect.yieldNow
+
+      const published = yield* events.batch(
+        Effect.gen(function* () {
+          const first = yield* events.publish(DurableMessage, durableData(aggregateID, "first"))
+          const second = yield* events.batch(events.publish(DurableMessage, durableData(aggregateID, "second")), () =>
+            committed.push("inner"),
+          )
+          const third = yield* events.publish(DurableMessage, durableData(aggregateID, "third"))
+          expect(committed).toEqual([])
+          expect(observed).toEqual([])
+          return [first, second, third]
+        }),
+        () => committed.push("outer"),
+      )
+
+      expect(observed).toEqual(published.map((event) => event.id))
+      expect(Array.from(yield* Fiber.join(typed))).toEqual(published)
+      expect(Array.from(yield* Fiber.join(wildcard))).toEqual(published)
+      expect(Array.from(yield* Fiber.join(durable)).map((event) => event.id)).toEqual(observed)
+    }),
+  )
+
+  it.effect("delivers a committed batch before a later commit that waited for the database", () =>
+    Effect.gen(function* () {
+      const events = yield* EventV2.Service
+      const aggregateID = EventV2.ID.create()
+      const gate = yield* Deferred.make<void>()
+      const observed = new Array<number | undefined>()
+      yield* events.listen((event) => Effect.sync(() => observed.push(event.durable?.seq)))
+      // Not inherited from the batch: it queues for the database lock the batch holds.
+      const later = yield* Deferred.await(gate).pipe(
+        Effect.andThen(events.publish(SyncMessage, { id: aggregateID, text: "later" })),
+        Effect.forkScoped,
+      )
+      yield* events.batch(
+        Effect.gen(function* () {
+          yield* events.publish(SyncMessage, { id: aggregateID, text: "first" })
+          yield* events.publish(SyncMessage, { id: aggregateID, text: "second" })
+          yield* Deferred.succeed(gate, undefined)
+          yield* Effect.yieldNow
+        }),
+      )
+      yield* Fiber.join(later)
+
+      expect(observed).toEqual([0, 1, 2])
+    }),
+  )
+
+  it.effect("delivers events published by inherited fibers after their batch commits", () =>
+    Effect.gen(function* () {
+      const events = yield* EventV2.Service
+      const aggregateID = Session.ID.create()
+      const release = yield* Deferred.make<void>()
+      const observed = new Array<EventV2.ID>()
+      yield* events.listen((event) => Effect.sync(() => observed.push(event.id)))
+      const typed = yield* events.subscribe(DurableMessage).pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped)
+      const wildcard = yield* events.all().pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped)
+      yield* Effect.yieldNow
+
+      const published = yield* events.batch(
+        Effect.gen(function* () {
+          const first = yield* events.publish(DurableMessage, durableData(aggregateID, "committed"))
+          const late = yield* Deferred.await(release).pipe(
+            Effect.andThen(events.publish(DurableMessage, durableData(aggregateID, "late"))),
+            Effect.forkScoped,
+          )
+          return { first, late }
+        }),
+      )
+      yield* Deferred.succeed(release, undefined)
+      const late = yield* Fiber.join(published.late)
+
+      expect(observed).toEqual([published.first.id, late.id])
+      expect(Array.from(yield* Fiber.join(typed))).toEqual([published.first, late])
+      expect(Array.from(yield* Fiber.join(wildcard))).toEqual([published.first, late])
+    }),
+  )
+
+  it.effect("opens a fresh batch in an inherited fiber after the original batch rolls back", () =>
+    Effect.gen(function* () {
+      const events = yield* EventV2.Service
+      const { db } = yield* Database.Service
+      const aggregateID = EventV2.ID.create()
+      const release = yield* Deferred.make<void>()
+      const forked = yield* Deferred.make<Fiber.Fiber<EventV2.Payload<typeof SyncMessage>>>()
+      const observed = new Array<EventV2.ID>()
+      yield* events.listen((event) => Effect.sync(() => observed.push(event.id)))
+
+      const exit = yield* events
+        .batch(
+          Effect.gen(function* () {
+            yield* events.publish(SyncMessage, { id: aggregateID, text: "rolled back" })
+            const late = yield* Deferred.await(release).pipe(
+              Effect.andThen(events.batch(events.publish(SyncMessage, { id: aggregateID, text: "late" }))),
+              Effect.forkScoped,
+            )
+            yield* Deferred.succeed(forked, late)
+            return yield* Effect.die("rollback")
+          }),
+        )
+        .pipe(Effect.exit)
+      expect(String(exit)).toContain("rollback")
+      expect(observed).toEqual([])
+      yield* Deferred.succeed(release, undefined)
+      const late = yield* Fiber.join(yield* Deferred.await(forked))
+
+      expect(observed).toEqual([late.id])
+      expect(
+        yield* db.select({ id: EventTable.id }).from(EventTable).where(eq(EventTable.aggregate_id, aggregateID)).all(),
+      ).toEqual([{ id: late.id }])
     }),
   )
 

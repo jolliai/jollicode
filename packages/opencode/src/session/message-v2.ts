@@ -48,7 +48,8 @@ interface FetchDecompressionError extends Error {
 export const SYNTHETIC_ATTACHMENT_PROMPT = "Attached media from tool result:"
 export { isMedia }
 
-function truncateToolOutput(text: string, maxChars?: number) {
+/** What a tool's output is sent to the model as; the egress guard reads the output as the model was sent it. */
+export function truncateToolOutput(text: string, maxChars?: number) {
   if (!maxChars || text.length <= maxChars) return text
   const omitted = text.length - maxChars
   return `${text.slice(0, maxChars)}\n[Tool output truncated for compaction: omitted ${omitted} chars]`
@@ -183,7 +184,14 @@ function toolCallMetadata(part: SessionV1.ToolPart, differentModel: boolean, dec
  */
 export function replayed(message: WithParts) {
   if (message.parts.length === 0) return false
-  if (message.info.role !== "assistant") return true
+  if (message.info.role === "user")
+    return message.parts.some(
+      (part) =>
+        (part.type === "text" && !part.ignored && part.text !== "") ||
+        (part.type === "file" && part.mime !== "text/plain" && part.mime !== "application/x-directory") ||
+        part.type === "compaction" ||
+        part.type === "subtask",
+    )
   if (
     message.info.error &&
     !(
@@ -275,10 +283,13 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
         role: "user",
         parts: [],
       }
+      // A client may subsequently edit a block; its input stamp still applies to that block alone.
+      const agentWrote = declaresInput && JolliInput.agentWrote(msg)
       for (const part of msg.parts) {
         // User message parts should never be empty
         if (part.type === "text" && !part.ignored && part.text !== "") {
-          const declared = declaresInput ? JolliInput.marker(part.text, part.metadata) : undefined
+          const student = declaresInput ? JolliInput.marker(part.text, part.metadata) : undefined
+          const declared = agentWrote ? { ...student, ...JolliInput.AGENT_DECLARATION } : student
           userMessage.parts.push({
             type: "text",
             text: part.text,

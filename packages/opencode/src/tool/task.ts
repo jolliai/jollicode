@@ -14,8 +14,12 @@ import { Effect, Exit, Schema, Scope } from "effect"
 import { EffectBridge } from "@/effect/bridge"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Database } from "@opencode-ai/core/database/database"
+import { EgressSteps, type EgressMode } from "@opencode-ai/core/jolli/egress-step"
+import { isJolliProviderId } from "@opencode-ai/core/jolli/gateway-config"
 
 export interface TaskPromptOps {
+  /** A slash subtask has a parent model but no provider response to supply its policy. */
+  readonly commandParent?: { readonly providerID: string; readonly mode: Effect.Effect<EgressMode> }
   cancel(sessionID: SessionID): Effect.Effect<void>
   resolvePromptParts(template: string): Effect.Effect<SessionPrompt.PromptInput["parts"]>
   prompt(input: SessionPrompt.PromptRequest): Effect.Effect<SessionV1.WithParts>
@@ -62,14 +66,14 @@ export const Parameters = Schema.Struct({
 })
 
 function renderOutput(input: {
-  sessionID: SessionID
+  sessionID?: SessionID
   state: "running" | "completed" | "error"
   summary?: string
   text: string
 }) {
   const tag = input.state === "error" ? "task_error" : "task_result"
   return [
-    `<task id="${input.sessionID}" state="${input.state}">`,
+    input.sessionID ? `<task id="${input.sessionID}" state="${input.state}">` : `<task state="${input.state}">`,
     ...(input.summary ? [`<summary>${input.summary}</summary>`] : []),
     `<${tag}>`,
     input.text,
@@ -133,6 +137,29 @@ export const TaskTool = Tool.define(
         return yield* Effect.fail(new Error(`Unknown agent type: ${params.subagent_type} is not a valid agent type`))
       }
 
+      const msg = yield* MessageV2.get({ sessionID: ctx.sessionID, messageID: ctx.messageID }).pipe(
+        Effect.provideService(Database.Service, database),
+        Effect.orDie,
+      )
+      if (msg.info.role !== "assistant") return yield* Effect.fail(new Error("Not an assistant message"))
+      const variant = msg.info.variant
+      const model = next.model ?? { modelID: msg.info.modelID, providerID: msg.info.providerID }
+      const ops = ctx.extra?.promptOps as TaskPromptOps | undefined
+      if (!ops) return yield* Effect.fail(new Error("TaskTool requires promptOps in ctx.extra"))
+
+      const mode = ops.commandParent?.mode ?? EgressSteps.mode(EgressSteps.of(ctx.sessionID, ctx.messageID))
+      const jolliParent = isJolliProviderId(ops.commandParent?.providerID ?? msg.info.providerID)
+      const checkTaskProvider = Effect.fnUntraced(function* (providerID: string) {
+        if (!jolliParent || isJolliProviderId(providerID)) return
+        const policy = yield* mode
+        if (policy === "off" || policy === "shadow") return
+        return yield* Effect.fail(
+          new Error("This Jolli session can only delegate tasks to a subagent using a Jolli provider."),
+        )
+      })
+      // Also checked at child admission if a chat.message hook changes the selected provider.
+      yield* checkTaskProvider(model.providerID)
+
       const session = params.task_id
         ? yield* sessions.get(SessionID.make(params.task_id)).pipe(Effect.catchCause(() => Effect.succeed(undefined)))
         : undefined
@@ -172,31 +199,18 @@ export const TaskTool = Tool.define(
           ],
         }))
 
-      const msg = yield* MessageV2.get({ sessionID: ctx.sessionID, messageID: ctx.messageID }).pipe(
-        Effect.provideService(Database.Service, database),
-        Effect.orDie,
-      )
-      if (msg.info.role !== "assistant") return yield* Effect.fail(new Error("Not an assistant message"))
-      const variant = msg.info.variant
-
-      const model = next.model ?? {
-        modelID: msg.info.modelID,
-        providerID: msg.info.providerID,
-      }
-      const metadata = {
+      const parentMetadata = {
         parentSessionId: ctx.sessionID,
-        sessionId: nextSession.id,
         model,
         ...(runInBackground ? { background: true } : {}),
       }
+      const metadata = { ...parentMetadata, sessionId: nextSession.id }
+      let discardedBeforeAdmission = false
 
       yield* ctx.metadata({
         title: params.description,
         metadata,
       })
-
-      const ops = ctx.extra?.promptOps as TaskPromptOps
-      if (!ops) return yield* Effect.fail(new Error("TaskTool requires promptOps in ctx.extra"))
 
       const runTask = Effect.fn("TaskTool.runTask")(function* () {
         const parts = yield* ops.resolvePromptParts(params.prompt)
@@ -210,6 +224,19 @@ export const TaskTool = Tool.define(
           variant: next.model ? undefined : variant,
           agent: next.name,
           parts,
+          checkTaskProvider: (providerID) =>
+            checkTaskProvider(providerID).pipe(
+              Effect.tapError(() =>
+                Effect.gen(function* () {
+                  if (session) return
+                  discardedBeforeAdmission = yield* sessions.discardUnusedChild(
+                    nextSession,
+                    ctx.metadata({ title: params.description, metadata: parentMetadata }),
+                  )
+                }).pipe(Effect.uninterruptible),
+              ),
+              Effect.orDie,
+            ),
           // Set by SessionPrompt for a command subtask, never from params.command, which the model can fill.
           command: typeof ctx.extra?.command === "string" ? ctx.extra.command : undefined,
           // The model wrote this prompt. A subtask the student asked for says otherwise in SessionPrompt.
@@ -245,7 +272,8 @@ export const TaskTool = Tool.define(
                 type: "text",
                 synthetic: true,
                 text: renderOutput({
-                  sessionID: nextSession.id,
+                  // A provider refusal can discard the empty child. Its notice carries no child output.
+                  sessionID: state === "error" && discardedBeforeAdmission ? undefined : nextSession.id,
                   state,
                   summary:
                     state === "completed"

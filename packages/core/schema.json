@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "3b4b009b-f4b7-4c0c-bfb4-2972e90b0bf3",
+  "id": "968cfb92-3534-41bb-9b40-475d38a961de",
   "prevIds": [
-    "d8e527ce-628e-42a4-a79f-020a1cb1aaa4"
+    "3b4b009b-f4b7-4c0c-bfb4-2972e90b0bf3"
   ],
   "ddl": [
     {
@@ -75,6 +75,10 @@
       "entityType": "tables"
     },
     {
+      "name": "session_egress",
+      "entityType": "tables"
+    },
+    {
       "name": "session_input",
       "entityType": "tables"
     },
@@ -84,6 +88,10 @@
     },
     {
       "name": "session",
+      "entityType": "tables"
+    },
+    {
+      "name": "student_admission",
       "entityType": "tables"
     },
     {
@@ -1040,6 +1048,26 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
+      "name": "pending_command_event",
+      "entityType": "columns",
+      "table": "message"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "student_admission",
+      "entityType": "columns",
+      "table": "message"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
       "name": "id",
       "entityType": "columns",
       "table": "part"
@@ -1133,6 +1161,46 @@
       "name": "baseline_seq",
       "entityType": "columns",
       "table": "session_context_epoch"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "session_egress"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "first",
+      "entityType": "columns",
+      "table": "session_egress"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "seen",
+      "entityType": "columns",
+      "table": "session_egress"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "-1",
+      "generated": null,
+      "name": "closed",
+      "entityType": "columns",
+      "table": "session_egress"
     },
     {
       "type": "text",
@@ -1565,6 +1633,36 @@
       "table": "session"
     },
     {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": true,
+      "default": null,
+      "generated": null,
+      "name": "seq",
+      "entityType": "columns",
+      "table": "student_admission"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "message_id",
+      "entityType": "columns",
+      "table": "student_admission"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "origin_id",
+      "entityType": "columns",
+      "table": "student_admission"
+    },
+    {
       "type": "text",
       "notNull": true,
       "autoincrement": false,
@@ -1840,6 +1938,21 @@
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
+      "name": "fk_session_egress_session_id_session_id_fk",
+      "entityType": "fks",
+      "table": "session_egress"
+    },
+    {
+      "columns": [
+        "session_id"
+      ],
+      "tableTo": "session",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
       "name": "fk_session_input_session_id_session_id_fk",
       "entityType": "fks",
       "table": "session_input"
@@ -1873,6 +1986,21 @@
       "name": "fk_session_project_id_project_id_fk",
       "entityType": "fks",
       "table": "session"
+    },
+    {
+      "columns": [
+        "message_id"
+      ],
+      "tableTo": "message",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_student_admission_message_id_message_id_fk",
+      "entityType": "fks",
+      "table": "student_admission"
     },
     {
       "columns": [
@@ -2072,6 +2200,15 @@
     },
     {
       "columns": [
+        "session_id"
+      ],
+      "nameExplicit": false,
+      "name": "session_egress_pk",
+      "table": "session_egress",
+      "entityType": "pks"
+    },
+    {
+      "columns": [
         "id"
       ],
       "nameExplicit": false,
@@ -2095,6 +2232,15 @@
       "nameExplicit": false,
       "name": "session_pk",
       "table": "session",
+      "entityType": "pks"
+    },
+    {
+      "columns": [
+        "seq"
+      ],
+      "nameExplicit": false,
+      "name": "student_admission_pk",
+      "table": "student_admission",
       "entityType": "pks"
     },
     {
@@ -2415,6 +2561,15 @@
       "name": "todo_session_idx",
       "entityType": "indexes",
       "table": "todo"
+    },
+    {
+      "columns": [
+        "message_id"
+      ],
+      "nameExplicit": false,
+      "name": "student_admission_message_id_unique",
+      "entityType": "uniques",
+      "table": "student_admission"
     }
   ],
   "renames": []

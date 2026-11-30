@@ -10,8 +10,15 @@ import { Session } from "../src/session"
 import { SessionEvent } from "../src/session-event"
 import { SessionTodo } from "../src/session-todo"
 import { optional } from "../src/schema"
+import { SessionV1 } from "../src/v1/session"
 
 describe("contract hygiene", () => {
+  test("omits the admission fingerprint when encoding an older user message", () => {
+    const admission = Schema.Struct({ admission: SessionV1.User.fields.admission })
+    expect(Schema.encodeSync(admission)({ admission: undefined })).not.toHaveProperty("admission")
+    expect(Schema.encodeSync(admission)({ admission: "digest" })).toEqual({ admission: "digest" })
+  })
+
   test("optional properties preserve transformations and omit undefined while encoding", () => {
     const Value = Schema.Struct({ value: optional(Schema.FiniteFromString) })
     expect(Schema.decodeUnknownSync(Value)({ value: "1" })).toEqual({ value: 1 })

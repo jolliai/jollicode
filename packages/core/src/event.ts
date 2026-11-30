@@ -1,6 +1,6 @@
 export * as EventV2 from "./event"
 
-import { Cause, Context, Effect, Layer, Option, PubSub, Queue, Schema, Stream } from "effect"
+import { Cause, Context, Effect, Exit, Fiber, Layer, Option, PubSub, Queue, Schema, Scope, Stream } from "effect"
 import { Event } from "@opencode-ai/schema/event"
 import type { Data, Definition, Payload } from "@opencode-ai/schema/event"
 import { and, asc, eq, gt, inArray } from "drizzle-orm"
@@ -124,6 +124,12 @@ export interface PublishOptions {
 }
 
 export interface Interface {
+  /**
+   * Run sequential, local event writes in one SQLite transaction. Nested batches share the transaction.
+   * After the outer commit, run synchronous onCommit bookkeeping before notifying listeners.
+   * Keep external I/O outside the batch.
+   */
+  readonly batch: <A, R>(effect: Effect.Effect<A, never, R>, onCommit?: () => void) => Effect.Effect<A, never, R>
   readonly publish: <D extends Definition>(
     definition: D,
     data: Data<D>,
@@ -149,6 +155,17 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Event") {}
 
+type Batch = {
+  state: "pending" | "committed" | "rolledBack"
+  readonly callbacks: Array<() => void>
+  readonly notifications: Array<Effect.Effect<void>>
+}
+
+const CurrentBatch = Context.Reference<ReadonlyMap<Database.Interface["db"], Batch> | undefined>(
+  "@opencode/Event/CurrentBatch",
+  { defaultValue: () => undefined },
+)
+
 export const allBounded = (events: Interface, capacity: number) =>
   Effect.gen(function* () {
     const queue = yield* Queue.dropping<Payload, SubscriberOverflowError>(capacity)
@@ -171,6 +188,7 @@ export const layerWith = (options?: LayerOptions) =>
   Layer.effect(
     Service,
     Effect.gen(function* () {
+      const scope = yield* Scope.Scope
       const pubsub = {
         all: yield* PubSub.unbounded<Payload>(),
         durable: new Map<string, Set<PubSub.PubSub<void>>>(),
@@ -201,6 +219,77 @@ export const layerWith = (options?: LayerOptions) =>
           yield* Effect.forEach(pubsub.typed.values(), PubSub.shutdown, { discard: true })
         }),
       )
+
+      function batch<A, R>(effect: Effect.Effect<A, never, R>, onCommit?: () => void) {
+        return Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            const current = yield* CurrentBatch
+            const parent = current?.get(db)
+            const write = (batch: Batch) =>
+              Effect.gen(function* () {
+                const result = yield* restore(effect)
+                if (onCommit && batch.state === "pending") batch.callbacks.push(onCommit)
+                // An inherited fiber can finish its nested batch after the outer transaction has committed.
+                if (onCommit && batch.state === "committed") onCommit()
+                return result
+              })
+            if (parent?.state === "pending") return yield* write(parent)
+            const batch: Batch = { state: "pending", callbacks: [], notifications: [] }
+            const result = yield* db
+              .transaction(
+                () => write(batch).pipe(Effect.provideService(CurrentBatch, new Map(current).set(db, batch))),
+                { behavior: "immediate" },
+              )
+              .pipe(
+                Effect.onExit((exit) =>
+                  Effect.sync(() => {
+                    // Forked fibers inherit this context, but their later writes belong to no pending batch.
+                    batch.state = Exit.isSuccess(exit) ? "committed" : "rolledBack"
+                    const callbacks = batch.callbacks.splice(0)
+                    if (batch.state === "committed") callbacks.forEach((callback) => callback())
+                    if (batch.state === "rolledBack") batch.notifications.length = 0
+                  }),
+                ),
+                Effect.orDie,
+              )
+            // Start delivery in the service scope before the request can be interrupted. A caller can stop waiting
+            // on a slow listener while the rest of its already-committed batch is still delivered in order.
+            /**
+             * ⚠ DELIVERY STARTS IMMEDIATELY, BEFORE THIS FIBER YIELDS. Releasing the database lock lets a waiting
+             * commit take the next sequence; if the batch yielded first, that inline notification would reach
+             * listeners before this batch's earlier ones, and a sequence-checking consumer (workspace sync replay)
+             * would drop it. Synchronous listeners therefore see the batch first, as with an inline publish.
+             */
+            const delivery = yield* Effect.forEach(
+              batch.notifications.splice(0),
+              (notification) =>
+                Effect.gen(function* () {
+                  // A listener can interrupt its own notification. Keep that exit local to this child.
+                  const fiber = yield* Effect.forkChild(notification, { startImmediately: true })
+                  const exit = yield* Fiber.await(fiber)
+                  if (Exit.isFailure(exit))
+                    yield* Effect.logWarning("Post-commit event notification failed", {
+                      interrupted: Cause.hasInterruptsOnly(exit.cause),
+                    })
+                }),
+              { discard: true },
+            ).pipe(Effect.interruptible, Effect.forkIn(scope, { startImmediately: true }))
+            yield* restore(Fiber.join(delivery))
+            return result
+          }),
+        )
+      }
+
+      function afterCommit(effect: Effect.Effect<void>) {
+        return Effect.gen(function* () {
+          const batch = (yield* CurrentBatch)?.get(db)
+          if (batch?.state === "pending") {
+            batch.notifications.push(effect)
+            return
+          }
+          yield* effect
+        })
+      }
 
       function commitDurableEvent(
         definition: Definition,
@@ -352,10 +441,14 @@ export const layerWith = (options?: LayerOptions) =>
                     )
                     .pipe(Effect.orDie)
                   if (committed) {
-                    yield* Effect.forEach(
-                      pubsub.durable.get(committed.aggregateID) ?? [],
-                      (wake) => PubSub.publish(wake, undefined),
-                      { discard: true },
+                    yield* afterCommit(
+                      Effect.suspend(() =>
+                        Effect.forEach(
+                          pubsub.durable.get(committed.aggregateID) ?? [],
+                          (wake) => PubSub.publish(wake, undefined),
+                          { discard: true },
+                        ),
+                      ),
                     )
                   }
                   return committed
@@ -404,16 +497,18 @@ export const layerWith = (options?: LayerOptions) =>
         )
 
       function notify(event: Payload, isolateListeners: boolean) {
-        return Effect.gen(function* () {
-          yield* Effect.forEach(
-            listeners,
-            (listener) => (isolateListeners ? observe(event, listener) : listener(event)),
-            { discard: true },
-          )
-          const typed = pubsub.typed.get(event.type)
-          if (typed) yield* PubSub.publish(typed, event)
-          yield* PubSub.publish(pubsub.all, event)
-        })
+        return afterCommit(
+          Effect.gen(function* () {
+            yield* Effect.forEach(
+              listeners,
+              (listener) => (isolateListeners ? observe(event, listener) : listener(event)),
+              { discard: true },
+            )
+            const typed = pubsub.typed.get(event.type)
+            if (typed) yield* PubSub.publish(typed, event)
+            yield* PubSub.publish(pubsub.all, event)
+          }),
+        )
       }
 
       function publish<D extends Definition>(definition: D, data: Data<D>, options?: PublishOptions) {
@@ -620,6 +715,7 @@ export const layerWith = (options?: LayerOptions) =>
         })
 
       return Service.of({
+        batch,
         publish,
         subscribe,
         all: streamAll,

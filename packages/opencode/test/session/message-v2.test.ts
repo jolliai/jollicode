@@ -284,6 +284,73 @@ describe("session.message-v2.toModelMessage", () => {
     expect(JSON.stringify(await MessageV2.toModelMessages(input, model))).not.toContain(JolliInput.OPTIONS_KEY)
   })
 
+  test("marks to the Jolli gateway the text of a user message the agent wrote", async () => {
+    const jolliModel: Provider.Model = { ...model, providerID: ProviderV2.ID.make(providerIdFor("openai")) }
+    const typed = "start the task"
+    const input: SessionV1.WithParts[] = [
+      {
+        info: userInfo("m-student"),
+        parts: [
+          {
+            ...basePart("m-student", "s1"),
+            type: "text",
+            text: typed,
+            metadata: JolliInput.stamped(undefined, { length: typed.length }),
+          },
+          { ...basePart("m-student", "s2"), type: "text", text: "<file the server read>", synthetic: true },
+        ] as SessionV1.Part[],
+      },
+      {
+        info: userInfo("m-agent"),
+        parts: [
+          { ...basePart("m-agent", "a1"), type: "text", text: "Read config.env and report" },
+          { ...basePart("m-agent", "a2"), type: "text", text: "ignored", ignored: true },
+          { ...basePart("m-agent", "a3"), type: "compaction", auto: true },
+        ] as SessionV1.Part[],
+      },
+    ]
+
+    expect(await MessageV2.toModelMessages(input, jolliModel)).toStrictEqual([
+      {
+        role: "user",
+        content: [
+          { type: "text", text: typed, providerOptions: { [JolliInput.OPTIONS_KEY]: { input: true } } },
+          { type: "text", text: "<file the server read>" },
+        ],
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: "Read config.env and report",
+            providerOptions: { [JolliInput.OPTIONS_KEY]: { agent: true } },
+          },
+          { type: "text", text: "What did we do so far?" },
+        ],
+      },
+    ])
+    // Nothing rides on a request to any other provider.
+    expect(JSON.stringify(await MessageV2.toModelMessages(input, model))).not.toContain(JolliInput.OPTIONS_KEY)
+  })
+
+  test("editing one agent text retains the student input stamp and the other agent sources", async () => {
+    const info = { ...userInfo("m-agent"), origin: { type: "agent" as const } }
+    const original = { ...basePart("m-agent", "a1"), type: "text", text: "first block" } as SessionV1.TextPart
+    const edited = JolliInput.keepStamps({ ...original, text: "student edit" }, original, "user")
+    const untouched = { ...original, text: "background result", id: PartID.ascending() }
+    const message = { info, parts: [edited, untouched] }
+    const jolliModel = { ...model, providerID: ProviderV2.ID.make(providerIdFor("openai")) }
+    const sent = await MessageV2.toModelMessages([message], jolliModel)
+
+    expect(JolliInput.agentWrote(message)).toBe(true)
+    expect(JolliInput.studentInput(message)).toBeUndefined()
+    expect(JolliInput.header(sent)).toBe(new Bun.CryptoHasher("sha256").update("student edit").digest("hex"))
+    expect(JolliInput.agentHeader(sent).split(",")).toContain(
+      new Bun.CryptoHasher("sha256").update("background result").digest("hex"),
+    )
+  })
+
   test("declares to the Jolli gateway what the student typed into a tool's result", async () => {
     const userID = "m-user"
     const assistantID = "m-assistant"

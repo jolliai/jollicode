@@ -42,5 +42,6 @@ export const migrations = (
     import("./migration/20260622202450_simplify_session_input"),
     import("./migration/20260922032558_jolli_credential"),
     import("./migration/20261110100530_jolli_group_chat_cache"),
+    import("./migration/20261130091403_local_admission"),
   ])
 ).map((module) => module.default) satisfies DatabaseMigration.Migration[]

@@ -364,7 +364,12 @@ const layer = Layer.effect(
          * orphaning the student's cache on every renewal while still keeping two students on one
          * machine apart. See `cache.ts`.
          */
-        return gatewayRequest(row.base_url, { token: yield* token(), identity: row.cache_key })
+        yield* token()
+        // A different `cache_key` is a different sign-in. A different token under the same key is only a
+        // concurrent renewal, and its token is the newest one this student holds.
+        const latest = yield* active()
+        if (!latest?.base_url || latest.cache_key !== row.cache_key) return undefined
+        return gatewayRequest(latest.base_url, { token: latest.access_token, identity: latest.cache_key })
       }),
 
       signIn: Effect.fn("JolliSession.signIn")(function* (credentials: JolliCredentials) {

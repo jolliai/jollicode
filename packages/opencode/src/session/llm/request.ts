@@ -9,7 +9,12 @@ import type { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
 import { SystemPrompt } from "../system"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
-import { jolliCodingAgentHeaders, overrideHeaders, type JolliRequestKind } from "@opencode-ai/core/jolli/coding-headers"
+import {
+  jolliCodingAgentHeaders,
+  overrideHeaders,
+  type JolliEgressGuard,
+  type JolliRequestKind,
+} from "@opencode-ai/core/jolli/coding-headers"
 import { Effect, Record } from "effect"
 import { jsonSchema, tool as aiTool, type ModelMessage, type Tool } from "ai"
 import type { Plugin } from "@/plugin"
@@ -31,6 +36,8 @@ type PrepareInput = {
   readonly continuesTurn?: boolean
   /** What a request that is no step of a turn is for; see {@link jolliCodingAgentHeaders}. */
   readonly requestKind?: JolliRequestKind
+  /** The device's egress guard while it is ready; a step declares it, a helper request never does. */
+  readonly egressGuard?: JolliEgressGuard
   /** Each MCP tool's key -> the sanitized name of its server, from the same resolve that built `tools`. */
   readonly mcpToolServers?: ReadonlyMap<string, string>
   /** Names of the tools whose results this request carries for the first time and that failed. */
@@ -299,6 +306,7 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
               command: input.user.command,
               toolErrors: input.toolErrors,
               skillMessageIds: input.skillMessageIds,
+              egressGuard: input.egressGuard,
               ...jolliMcpReport({
                 toolNames: Object.keys(tools),
                 mcpToolServers: input.mcpToolServers,

@@ -16,6 +16,8 @@ import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { InstanceStore } from "@/project/instance-store"
 import { InstanceBootstrap } from "@/project/bootstrap"
+import { EgressGuard } from "@/jolli/egress-guard"
+import { ProviderTest } from "../fake/provider"
 
 const it = testEffect(
   AppNodeBuilder.build(
@@ -43,6 +45,34 @@ const awaitDeferred = <T>(deferred: Deferred.Deferred<T>, message: string) =>
   )
 
 const remove = (id: SessionID) => SessionNs.use.remove(id)
+
+it.instance("keeps a rejected task session another caller has used", () =>
+  Effect.gen(function* () {
+    const sessions = yield* SessionNs.Service
+    const root = yield* sessions.create({})
+    const edited = yield* sessions.create({ parentID: root.id })
+    const delegated = yield* sessions.create({ parentID: root.id })
+    const attached = yield* sessions.create({ parentID: delegated.id })
+    yield* sessions.setTitle({ sessionID: edited.id, title: "In use" })
+
+    const unlink = Effect.die("A used task must keep its parent link")
+    expect(yield* sessions.discardUnusedChild(edited, unlink)).toBe(false)
+    expect(yield* sessions.discardUnusedChild(delegated, unlink)).toBe(false)
+    expect((yield* sessions.get(edited.id)).title).toBe("In use")
+    expect((yield* sessions.children(delegated.id)).map((child) => child.id)).toEqual([attached.id])
+  }),
+)
+
+it.instance("a delegated provider step captures its persisted session ancestry", () =>
+  Effect.gen(function* () {
+    const sessions = yield* SessionNs.Service
+    const root = yield* sessions.create({ title: "Root" })
+    const child = yield* sessions.create({ parentID: root.id, title: "Child" })
+    const grandchild = yield* sessions.create({ parentID: child.id, title: "Grandchild" })
+    const step = yield* EgressGuard.admissionsForStep(grandchild.id, [])
+    expect(step.ancestors?.map((ancestor) => ancestor.id)).toEqual([child.id, root.id])
+  }),
+)
 
 describe("session.created event", () => {
   it.instance("should emit session.created event when session is created", () =>
@@ -206,6 +236,45 @@ describe("step-finish token propagation via event", () => {
 })
 
 describe("Session", () => {
+  it.instance("restoring a deleted session does not restore its local admission or provider watermark", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionNs.Service
+      const admissions = yield* sessions.admissions
+      const parent = yield* sessions.create({})
+      const child = yield* sessions.create({ parentID: parent.id })
+      const model = ProviderTest.model()
+      const original = yield* sessions.updateMessage({
+        id: MessageID.ascending(),
+        sessionID: child.id,
+        role: "user",
+        origin: { type: "student", id: MessageID.ascending() },
+        time: { created: Date.now() },
+        agent: "build",
+        model: { providerID: model.providerID, modelID: model.id },
+      })
+      yield* admissions.record(child.id, original.id, original.origin.id)
+      const projection = yield* sessions.updateMessage({ ...original, id: MessageID.ascending() })
+      yield* admissions.replay(original, projection.id)
+      const visible = yield* admissions.visible(child.id, [{ info: projection, parts: [] }])
+      expect(visible).toBeGreaterThan(0)
+      yield* admissions.markSeen(child.id, visible)
+      yield* sessions.remove(parent.id)
+      yield* sessions.create({ id: child.id })
+      yield* sessions.updateMessage(original)
+      yield* sessions.updateMessage(projection)
+      expect(yield* admissions.seen(child.id)).toBe(0)
+      expect(yield* admissions.visible(child.id, yield* sessions.messages({ sessionID: child.id }))).toBe(0)
+      const fresh = yield* sessions.updateMessage({
+        ...original,
+        id: MessageID.ascending(),
+        origin: { type: "student", id: MessageID.ascending() },
+      })
+      yield* admissions.record(child.id, fresh.id, fresh.origin.id)
+      yield* admissions.markSeen(child.id, visible)
+      expect(yield* admissions.seen(child.id)).toBe(0)
+    }),
+  )
+
   it.live("remove works without an instance", () =>
     Effect.gen(function* () {
       const session = yield* SessionNs.Service
