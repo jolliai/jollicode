@@ -41,6 +41,11 @@ process.env["OPENCODE_MODELS_PATH"] = path.join(import.meta.dir, "tool", "fixtur
 // that record every HTTP request made through the mocked client. loadFromDisk still resolves
 // the fixture at OPENCODE_MODELS_PATH.
 process.env["OPENCODE_DISABLE_MODELS_FETCH"] = "true"
+// Keep npm installs off the registry. Config installs `@opencode-ai/plugin` into every config directory in a
+// background fiber, and with a cold npm cache Arborist fetches full packuments (tens of MB each) and parses them on
+// the main thread, stalling unrelated tests past their timeouts. Offline, an install fails fast with ENOTCACHED,
+// which Config already logs and ignores. Child processes spawned by tests inherit this too.
+process.env["npm_config_offline"] = "true"
 process.env["OPENCODE_EXPERIMENTAL_EVENT_SYSTEM"] = "true"
 process.env["OPENCODE_EXPERIMENTAL_WORKSPACES"] = "true"
 
