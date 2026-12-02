@@ -1,0 +1,224 @@
+id: jolli-browser-imports
+snapshots:
+  export type { Api } from "@opencode/protocol":
+    labels:
+    - source: '"@opencode/protocol"'
+      style: primary
+      start: 25
+      end: 45
+    - source: export type { Api } from "@opencode/protocol"
+      style: secondary
+      start: 0
+      end: 45
+  export { Something } from "@opencode/server":
+    labels:
+    - source: '"@opencode/server"'
+      style: primary
+      start: 26
+      end: 44
+    - source: export { Something } from "@opencode/server"
+      style: secondary
+      start: 0
+      end: 44
+  export { plugin } from "@opencode/plugin/plugin":
+    labels:
+    - source: '"@opencode/plugin/plugin"'
+      style: primary
+      start: 23
+      end: 48
+    - source: export { plugin } from "@opencode/plugin/plugin"
+      style: secondary
+      start: 0
+      end: 48
+  import type { Client } from "@opencode/client/client":
+    labels:
+    - source: '"@opencode/client/client"'
+      style: primary
+      start: 28
+      end: 53
+    - source: import type { Client } from "@opencode/client/client"
+      style: secondary
+      start: 0
+      end: 53
+  import type { Session } from "@opencode/core/session":
+    labels:
+    - source: '"@opencode/core/session"'
+      style: primary
+      start: 29
+      end: 53
+    - source: import type { Session } from "@opencode/core/session"
+      style: secondary
+      start: 0
+      end: 53
+  import type { Stats } from "fs":
+    labels:
+    - source: '"fs"'
+      style: primary
+      start: 27
+      end: 31
+    - source: import type { Stats } from "fs"
+      style: secondary
+      start: 0
+      end: 31
+  import x = require("./course.js"):
+    labels:
+    - source: x = require("./course.js")
+      style: primary
+      start: 7
+      end: 33
+  import x = require("fs"):
+    labels:
+    - source: x = require("fs")
+      style: primary
+      start: 7
+      end: 24
+  import { COMMAND_PLACEHOLDER } from "@opencode/util/command-template":
+    labels:
+    - source: '"@opencode/util/command-template"'
+      style: primary
+      start: 36
+      end: 69
+    - source: import { COMMAND_PLACEHOLDER } from "@opencode/util/command-template"
+      style: secondary
+      start: 0
+      end: 69
+  import { Dictionary } from "@opencode/util":
+    labels:
+    - source: '"@opencode/util"'
+      style: primary
+      start: 27
+      end: 43
+    - source: import { Dictionary } from "@opencode/util"
+      style: secondary
+      start: 0
+      end: 43
+  import { Dictionary } from "@opencode/util/encode/other":
+    labels:
+    - source: '"@opencode/util/encode/other"'
+      style: primary
+      start: 27
+      end: 56
+    - source: import { Dictionary } from "@opencode/util/encode/other"
+      style: secondary
+      start: 0
+      end: 56
+  import { Plugin } from "@opencode/plugin-browser":
+    labels:
+    - source: '"@opencode/plugin-browser"'
+      style: primary
+      start: 23
+      end: 49
+    - source: import { Plugin } from "@opencode/plugin-browser"
+      style: secondary
+      start: 0
+      end: 49
+  import { SDK } from "@opencode/sdk":
+    labels:
+    - source: '"@opencode/sdk"'
+      style: primary
+      start: 20
+      end: 35
+    - source: import { SDK } from "@opencode/sdk"
+      style: secondary
+      start: 0
+      end: 35
+  import { Simulation } from "@opencode/simulation":
+    labels:
+    - source: '"@opencode/simulation"'
+      style: primary
+      start: 27
+      end: 49
+    - source: import { Simulation } from "@opencode/simulation"
+      style: secondary
+      start: 0
+      end: 49
+  import { createHash } from "crypto":
+    labels:
+    - source: '"crypto"'
+      style: primary
+      start: 27
+      end: 35
+    - source: import { createHash } from "crypto"
+      style: secondary
+      start: 0
+      end: 35
+  import { createHash } from "node:crypto":
+    labels:
+    - source: '"node:crypto"'
+      style: primary
+      start: 27
+      end: 40
+    - source: import { createHash } from "node:crypto"
+      style: secondary
+      start: 0
+      end: 40
+  import("bun:sqlite"):
+    labels:
+    - source: import("bun:sqlite")
+      style: primary
+      start: 0
+      end: 20
+    - source: import
+      style: secondary
+      start: 0
+      end: 6
+  'import("fs", { with: { type: "json" } })':
+    labels:
+    - source: 'import("fs", { with: { type: "json" } })'
+      style: primary
+      start: 0
+      end: 40
+    - source: import
+      style: secondary
+      start: 0
+      end: 6
+  import('bun'):
+    labels:
+    - source: import('bun')
+      style: primary
+      start: 0
+      end: 13
+    - source: import
+      style: secondary
+      start: 0
+      end: 6
+  import(`crypto`):
+    labels:
+    - source: import(`crypto`)
+      style: primary
+      start: 0
+      end: 16
+    - source: import
+      style: secondary
+      start: 0
+      end: 6
+  import(specifier):
+    labels:
+    - source: import(specifier)
+      style: primary
+      start: 0
+      end: 17
+    - source: import
+      style: secondary
+      start: 0
+      end: 6
+  require('@opencode/core/session'):
+    labels:
+    - source: require('@opencode/core/session')
+      style: primary
+      start: 0
+      end: 33
+    - source: require
+      style: secondary
+      start: 0
+      end: 7
+  type Stats = import("fs").Stats:
+    labels:
+    - source: import("fs")
+      style: primary
+      start: 13
+      end: 25
+    - source: import
+      style: secondary
+      start: 13
+      end: 19

@@ -125,10 +125,14 @@ describe("ConfigCommandPlugin.Plugin", () => {
       expected: "First $ARGUMENTS. Rest tail.",
     },
     { template: "$ARGUMENTS / $ARGUMENTS", input: "$& $$", expected: "$& $$ / $& $$" },
+    { template: "  Review $01 then $1 \n", input: "  first last  ", expected: "Review $01 then first last" },
+    { template: "Explain $ARGUMENTS", input: "the !` ` notation", expected: "Explain the !` ` notation" },
+    { template: "First !`echo context`, then !`echo $1`", input: "plain text", expected: undefined },
   ]) {
-    it.live(`interpolates ${JSON.stringify(item.template)} with literal input ${JSON.stringify(item.input)}`, () =>
+    it.live(`evaluates ${JSON.stringify(item.template)} with input ${JSON.stringify(item.input)}`, () =>
       Effect.gen(function* () {
         const command = yield* Command.Service
+        const shell = yield* ShellSelect.Service
         const prompts: { text: string; delivery?: string }[] = []
         yield* ConfigCommandPlugin.Plugin.effect(
           host({
@@ -153,6 +157,10 @@ describe("ConfigCommandPlugin.Plugin", () => {
             },
           }),
         ).pipe(
+          Effect.provideService(ShellSelect.Service, {
+            ...shell,
+            resolve: () => Effect.die(new Error("Unexpected shell resolution")),
+          }),
           Effect.provide(
             Config.testLayer([
               new Document({
@@ -162,14 +170,28 @@ describe("ConfigCommandPlugin.Plugin", () => {
             ]),
           ),
         )
-        yield* command.execute({
-          name: "explain",
-          invocation: {
-            sessionID: Session.ID.make("ses_test"),
-            prompt: { text: item.input },
-            delivery: "queue",
-          },
-        })
+        const result = yield* command
+          .execute({
+            name: "explain",
+            invocation: {
+              sessionID: Session.ID.make("ses_test"),
+              prompt: { text: item.input },
+              delivery: "queue",
+            },
+          })
+          .pipe(Effect.result)
+        if (item.expected === undefined) {
+          expect(result).toMatchObject({
+            _tag: "Failure",
+            failure: {
+              _tag: "Command.ExecutionError",
+              message: "Command arguments cannot be interpolated into shell commands",
+            },
+          })
+          expect(prompts).toEqual([])
+          return
+        }
+        expect(result._tag).toBe("Success")
         expect(prompts).toEqual([{ text: item.expected, delivery: "queue" }])
       }),
     )

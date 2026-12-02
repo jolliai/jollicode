@@ -1,0 +1,724 @@
+import { afterEach, describe, expect, test } from "bun:test"
+import { Effect, Schema } from "effect"
+import { Jolli } from "@opencode/schema/jolli"
+import {
+  StudentAssignment,
+  type HandInPreview,
+  type StudentAssignmentAgentPart,
+  type StudentAssignmentList,
+  type StudentAssignmentOtherPart,
+  type StudentAssignmentPart,
+} from "../src/gateway-wire.js"
+import {
+  handedInBy,
+  handInLines,
+  isNeverAutoApproved,
+  projectAssignment,
+  SUBMIT_TASK_PERMISSION,
+  inTaskSession,
+  taskApprovalKey,
+  taskDraftOf,
+  taskBindingOf,
+  taskSessionIDs,
+  todoAssignments,
+  TURN_IN_PERMISSION,
+  turnInBlocker,
+  turnInLines,
+} from "../src/assignment.js"
+import { createAssignmentCache } from "../src/assignment-cache.js"
+
+const JolliAssignmentCache = createAssignmentCache()
+import { firstHandInAction } from "../src/assignment-actions.js"
+import { assignmentRefusalOf } from "../src/refusal.js"
+
+const NOW = Date.parse("2026-10-22T12:00:00Z")
+const CS310 = { id: "7", code: "CS 310" }
+
+afterEach(() => JolliAssignmentCache.reset())
+
+const progress = { state: "in_progress", partsSubmitted: 0, partsTotal: 2, turnedInAt: null }
+
+function listItem(overrides: Partial<StudentAssignmentList["todo"][number]> = {}) {
+  return {
+    id: 40,
+    title: "Lab 4: Linked lists",
+    description: "",
+    status: "published",
+    opensAt: null,
+    dueAt: "2026-10-24T23:59:00Z",
+    stopAtDue: true,
+    progress,
+    tasks: [
+      { partId: 41, assistantId: 12, workedIn: "web_chat", submitted: true },
+      { partId: 42, assistantId: 13, workedIn: "jolli_code", submitted: false },
+    ],
+    ...overrides,
+  }
+}
+
+function part(overrides: Partial<StudentAssignmentAgentPart> = {}): StudentAssignmentAgentPart {
+  return {
+    id: 42,
+    assistantId: 13,
+    assistantName: "CS 310 Lab Assistant",
+    assistantBlurb: "Helps with the lab",
+    assistantStatus: "live",
+    turnIn: { transcript: true, summary: true, reflection: true },
+    reflectionPrompt: "What was the hardest bug?",
+    workedIn: "jolli_code",
+    attempts: [],
+    submission: null,
+    owed: true,
+    ...overrides,
+  }
+}
+
+/** A File upload task: a kind with no agent, worked on the web alone. */
+function filePart(overrides: Partial<StudentAssignmentOtherPart> = {}): StudentAssignmentOtherPart {
+  return { id: 44, kind: "files", name: "Lab report", submission: null, owed: true, ...overrides }
+}
+
+function assignment(parts: StudentAssignmentPart[], overrides: Partial<StudentAssignment> = {}): StudentAssignment {
+  return {
+    id: 40,
+    courseId: 7,
+    title: "Lab 4: Linked lists",
+    description: "Implement a linked list",
+    opensAt: null,
+    dueAt: "2026-10-24T23:59:00Z",
+    stopAtDue: true,
+    status: "published",
+    progress,
+    authorName: "Prof. Okafor",
+    parts,
+    ...overrides,
+  }
+}
+
+const preview: HandInPreview = {
+  assignmentTitle: "Lab 4: Linked lists",
+  taskTitle: "Task 2",
+  staffLabel: "Prof. Okafor and CS 310 staff",
+  messageCount: 38,
+  throughSeq: 77,
+  includes: { transcript: true, summary: true, reflection: true },
+  summary: { kind: "ready", throughSeq: 77, summary: "Finished with all seven tests passing." },
+  reflectionPrompt: "What was the hardest bug?",
+  reflection: "the empty list. i kept fixing the loop",
+  project: {
+    remoteUrl: "https://github.com/cs310-fall26/lab4-jordanlee.git",
+    branch: "main",
+    commits: [
+      { sha: "a".repeat(40), shortSha: "aaaaaaa", subject: "one", committedAt: "2026-10-21T10:00:00Z", pushed: true },
+      { sha: "b".repeat(40), shortSha: "bbbbbbb", subject: "two", committedAt: "2026-10-21T11:00:00Z", pushed: true },
+      {
+        sha: "c".repeat(40),
+        shortSha: "ccccccc",
+        subject: "three",
+        committedAt: "2026-10-21T12:00:00Z",
+        pushed: false,
+      },
+    ],
+    pullRequests: [{ url: "https://github.com/cs310-fall26/lab4-jordanlee/pull/3", number: 3 }],
+  },
+}
+
+describe("taskBindingOf", () => {
+  test("reads the task a session was started for", () => {
+    const session = {
+      id: "ses_a",
+      metadata: { jolliTask: { sessionID: "ses_a", assignmentId: "40", partId: "42", startHead: "9f0c1aa" } },
+    }
+    expect(taskBindingOf(session)).toEqual({ assignmentId: "40", partId: "42", startHead: "9f0c1aa" })
+  })
+
+  /** ⚠ A FORK OR A CHILD CARRIES THE RECORD UNDER ANOTHER ID, AND IS A PLAIN SESSION. */
+  test("a copy under another session's id, or a malformed record, is no task", () => {
+    expect(
+      taskBindingOf({
+        id: "ses_fork",
+        metadata: { jolliTask: { sessionID: "ses_a", assignmentId: "40", partId: "42" } },
+      }),
+    ).toBeUndefined()
+    expect(
+      taskBindingOf({ id: "ses_a", metadata: { jolliTask: { sessionID: "ses_a", assignmentId: 40 } } }),
+    ).toBeUndefined()
+    expect(taskBindingOf({ id: "ses_a", metadata: {} })).toBeUndefined()
+    expect(taskBindingOf(undefined)).toBeUndefined()
+  })
+})
+
+describe("inTaskSession", () => {
+  const record = { sessionID: "ses_a", assignmentId: "40", partId: "42" }
+
+  const root = { id: "ses_a", metadata: { jolliTask: record } }
+
+  test("recognizes a task root and nested children without inherited metadata", async () => {
+    const child = { id: "ses_child", parentID: root.id }
+    const nested = { id: "ses_nested", parentID: child.id, metadata: { jolliTask: { partId: 42 } } }
+    const sessions = new Map([root, child, nested].map((session) => [session.id, session]))
+    const read = (id: string) => Effect.succeed(sessions.get(id))
+    expect(await Effect.runPromise(inTaskSession(root, read))).toBe(true)
+    expect(await Effect.runPromise(inTaskSession(child, read))).toBe(true)
+    expect(await Effect.runPromise(inTaskSession(nested, read))).toBe(true)
+  })
+
+  test("rejects historical descendants of a fork despite copied task records", async () => {
+    const fork = { ...root, id: "ses_fork" }
+    const child = { ...root, id: "ses_child", parentID: fork.id }
+    const nested = { ...root, id: "ses_nested", parentID: child.id }
+    const sessions = new Map([fork, child, nested].map((session) => [session.id, session]))
+    const read = (id: string) => Effect.succeed(sessions.get(id))
+    for (const session of sessions.values()) {
+      expect(await Effect.runPromise(inTaskSession(session, read))).toBe(false)
+    }
+  })
+
+  test("ignores task records supplied on children of an ordinary root", async () => {
+    const read = () => Effect.succeed({ id: "ses_plain" })
+    for (const sessionID of [root.id, "ses_child", "ses_plain"]) {
+      expect(
+        await Effect.runPromise(
+          inTaskSession(
+            {
+              id: "ses_child",
+              parentID: "ses_plain",
+              metadata: { jolliTask: { ...record, sessionID } },
+            },
+            read,
+          ),
+        ),
+      ).toBe(false)
+    }
+  })
+
+  test("fails closed for missing sessions, broken ancestry and cycles", async () => {
+    const read = () => Effect.succeed(undefined)
+    expect(await Effect.runPromise(inTaskSession(undefined, read))).toBe(false)
+    expect(await Effect.runPromise(inTaskSession({ ...root, parentID: "ses_missing" }, read))).toBe(false)
+    const child = { ...root, id: "ses_child", parentID: root.id }
+    const cyclic = { ...root, parentID: child.id }
+    expect(await Effect.runPromise(inTaskSession(child, (id) => Effect.succeed(id === root.id ? cyclic : child)))).toBe(
+      false,
+    )
+  })
+
+  test("does not accept an invalid binding on the root", async () => {
+    expect(
+      await Effect.runPromise(
+        inTaskSession(
+          {
+            ...root,
+            metadata: { jolliTask: { ...record, partId: 42 } },
+          },
+          () => Effect.succeed(undefined),
+        ),
+      ),
+    ).toBe(false)
+  })
+})
+
+describe("todoAssignments", () => {
+  test("lists open assignments with a Jolli Code task, due soonest first, counting every kind's tasks", () => {
+    const later = listItem({ id: 50, title: "Lab 5", dueAt: "2026-10-30T23:59:00Z" })
+    // `tasks` holds the two agent tasks; the progress counts a File upload task beside them.
+    const sooner = listItem({ progress: { ...progress, partsSubmitted: 1, partsTotal: 3 } })
+    const undated = listItem({ id: 60, title: "Project", dueAt: null, stopAtDue: false })
+    const list = { todo: [later, undated, sooner], upcoming: [], completed: [] }
+    expect(todoAssignments([{ course: CS310, list }], NOW).map((item) => item.id)).toEqual(["40", "50", "60"])
+    expect(todoAssignments([{ course: CS310, list }], NOW)[0]).toEqual({
+      id: "40",
+      courseId: "7",
+      courseCode: "CS 310",
+      title: "Lab 4: Linked lists",
+      dueAt: "2026-10-24T23:59:00Z",
+      stopAtDue: true,
+      tasksHandedIn: 1,
+      tasksTotal: 3,
+    })
+  })
+
+  test("counts optional tasks apart, and none from a server that predates them", () => {
+    const optional = listItem({ progress: { ...progress, partsTotal: 0, optionalSubmitted: 1, optionalTotal: 2 } })
+    const list = { todo: [optional], upcoming: [], completed: [] }
+    expect(todoAssignments([{ course: CS310, list }], NOW)[0]).toMatchObject({
+      tasksHandedIn: 0,
+      tasksTotal: 0,
+      optionalHandedIn: 1,
+      optionalTotal: 2,
+    })
+    const older = { todo: [listItem()], upcoming: [], completed: [] }
+    expect(todoAssignments([{ course: CS310, list: older }], NOW)[0]).not.toHaveProperty("optionalTotal")
+  })
+
+  test("orders invalid deadlines with undated assignments and breaks title ties by assignment and course", () => {
+    const invalid = listItem({ id: 12, title: "Lab", dueAt: "unknown" })
+    const undated = listItem({ id: 9, title: "Lab", dueAt: null })
+    const due = listItem({ id: 17, title: "Zebra" })
+    const alpha = listItem({ id: 19, title: "Alpha", dueAt: null })
+    const otherCourse = { id: "8", code: "CS 320" }
+    const list = { todo: [invalid, undated, due, alpha], upcoming: [], completed: [] }
+    const other = { ...list, todo: [undated] }
+    const read = (lists: Parameters<typeof todoAssignments>[0]) =>
+      todoAssignments(lists, NOW).map((item) => [item.courseId, item.id, item.dueAt])
+    const expected = [
+      ["7", "17", due.dueAt],
+      ["7", "19", null],
+      ["7", "9", null],
+      ["8", "9", null],
+      ["7", "12", null],
+    ]
+    expect(
+      read([
+        { course: CS310, list },
+        { course: otherCourse, list: other },
+      ]),
+    ).toEqual(expected)
+    expect(
+      read([
+        { course: otherCourse, list: other },
+        { course: CS310, list: { ...list, todo: list.todo.toReversed() } },
+      ]),
+    ).toEqual(expected)
+  })
+
+  test("leaves out web-only, closed, and past-due assignments that stop at their due date", () => {
+    const webOnly = listItem({
+      id: 1,
+      tasks: [{ partId: 41, assistantId: 12, workedIn: "web_chat", submitted: false }],
+    })
+    const older = listItem({ id: 2, tasks: undefined })
+    const closed = listItem({ id: 3, status: "closed" })
+    const stopped = listItem({ id: 4, dueAt: "2026-10-21T23:59:00Z" })
+    const lateOk = listItem({ id: 5, dueAt: "2026-10-21T23:59:00Z", stopAtDue: false })
+    const list = { todo: [webOnly, older, closed, stopped, lateOk], upcoming: [], completed: [] }
+    expect(todoAssignments([{ course: CS310, list }], NOW).map((item) => item.id)).toEqual(["5"])
+  })
+})
+
+describe("projectAssignment", () => {
+  test("retains ordered waits for Code and every web task kind through both schema layers", async () => {
+    const orderWait = { taskId: 41, taskName: "Review materials" }
+    const read = assignment([
+      part({ orderWait }),
+      ...["files", "quiz", "materials"].map((kind, index) => filePart({ id: 44 + index, kind, orderWait })),
+    ])
+    const decoded = Schema.decodeUnknownSync(StudentAssignment)(read)
+    expect(decoded.parts.map((task) => task.orderWait)).toEqual(Array(4).fill(orderWait))
+    const projected = projectAssignment(CS310, decoded, new Map(), NOW)
+    const publicRead = Schema.decodeUnknownSync(Jolli.Assignment)(projected)
+    expect(publicRead.tasks.map((task) => task.orderWait)).toEqual(Array(4).fill(orderWait))
+    expect(taskDraftOf(publicRead, publicRead.tasks[0])).toBeUndefined()
+    expect(taskDraftOf({ ...publicRead }, { ...publicRead.tasks[0], orderWait: undefined })).toBeDefined()
+    expect(
+      Schema.encodeSync(Jolli.AssignmentTask)({ ...publicRead.tasks[0], orderWait: undefined }),
+    ).not.toHaveProperty("orderWait")
+  })
+
+  test("reads a null wait as none and names a blank waited-on task by its place", async () => {
+    const read = assignment([
+      filePart({ id: 41 }),
+      part({ orderWait: { taskId: 41, taskName: " " } }),
+      filePart({ id: 44, orderWait: null }),
+    ])
+    const decoded = Schema.decodeUnknownSync(StudentAssignment)(read)
+    const projected = projectAssignment(CS310, decoded, new Map(), NOW)
+    expect(projected.tasks.map((task) => task.orderWait)).toEqual([
+      undefined,
+      { taskId: 41, taskName: "Task 1" },
+      undefined,
+    ])
+  })
+
+  test("participation completion keeps the newest local session writable and does not make it a handed-in chat", () => {
+    const practice = part({
+      turnIn: { transcript: false, summary: false, reflection: false },
+      submission: { attemptId: 2, submittedAt: "2026-10-22T10:00:00Z", completionKind: "participation" },
+      attempts: [
+        {
+          id: 2,
+          conversationId: "ses_completed",
+          countedAt: "2026-10-20T10:00:00Z",
+        },
+        { id: 3, conversationId: "ses_restart", countedAt: null },
+      ],
+    })
+    const locals = new Map([
+      ["ses_completed", { directory: "/lab", updated: 9 }],
+      ["ses_restart", { directory: "/restart", updated: 1 }],
+    ])
+    const read = assignment([practice], { progress: { ...progress, partsSubmitted: 1, partsTotal: 1 } })
+    const projected = projectAssignment(CS310, read, locals, NOW)
+    expect(projected.tasks[0]).toMatchObject({
+      requiresExplicitSubmit: false,
+      completionKind: "participation",
+      workBlocked: false,
+      handedInSessionID: null,
+      local: { sessionID: "ses_completed" },
+    })
+    expect(projected.readyToTurnIn).toBe(true)
+    expect(taskDraftOf(projected, projected.tasks[0])).toBeDefined()
+    expect(handedInBy(projected, { assignmentId: "40", partId: "42" }, "ses_completed")).toBe(false)
+    const turned = projectAssignment(
+      CS310,
+      { ...read, progress: { ...read.progress, turnedInAt: "2026-10-22T11:30:00Z" } },
+      locals,
+      NOW,
+    )
+    expect(turned.tasks[0]?.workBlocked).toBe(true)
+    expect(taskDraftOf(turned, turned.tasks[0])).toBeUndefined()
+    const added = projectAssignment(
+      CS310,
+      {
+        ...read,
+        parts: [{ ...practice, submission: null }],
+        progress: { ...read.progress, turnedInAt: "2026-10-22T11:30:00Z" },
+      },
+      locals,
+      NOW,
+    )
+    expect(added.tasks[0]?.workBlocked).toBe(false)
+    expect(taskDraftOf(added, added.tasks[0])).toBeDefined()
+  })
+
+  test("a newer participation restart can be continued before its first message", () => {
+    const projected = projectAssignment(
+      CS310,
+      assignment([
+        part({
+          turnIn: { transcript: false, summary: false, reflection: false },
+          submission: { attemptId: 2, submittedAt: "2026-10-22T10:00:00Z", completionKind: "participation" },
+          attempts: [
+            {
+              id: 2,
+              conversationId: "ses_completed",
+              countedAt: "2026-10-22T10:00:00Z",
+            },
+            { id: 3, conversationId: "ses_restart", countedAt: null },
+          ],
+        }),
+      ]),
+      new Map([
+        ["ses_completed", { directory: "/lab", updated: Date.parse("2026-10-22T10:00:00Z") }],
+        ["ses_restart", { directory: "/restart", updated: Date.parse("2026-10-22T11:00:00Z") }],
+      ]),
+      NOW,
+    )
+    expect(projected.tasks[0]?.local).toEqual({ sessionID: "ses_restart", directory: "/restart" })
+  })
+
+  test("a participation receipt never becomes a handed-in session after the task switches to manual mode", () => {
+    const projected = projectAssignment(
+      CS310,
+      assignment([
+        part({
+          submission: { attemptId: 2, submittedAt: "2026-10-22T10:00:00Z", completionKind: "participation" },
+          attempts: [{ id: 2, conversationId: "ses_a", countedAt: "2026-10-20T10:00:00Z" }],
+        }),
+      ]),
+      new Map(),
+      NOW,
+    )
+    expect(projected.tasks[0]).toMatchObject({
+      completionKind: "participation",
+      requiresExplicitSubmit: true,
+      workBlocked: true,
+      handedInSessionID: null,
+    })
+  })
+
+  test("names tasks by place, and finds the newest of a task's sessions on this machine", () => {
+    const read = assignment([
+      part({
+        id: 41,
+        assistantId: 12,
+        workedIn: "web_chat",
+        attempts: [{ id: 1, conversationId: "web_1", countedAt: null }],
+      }),
+      part({
+        attempts: [
+          { id: 2, conversationId: "ses_old", countedAt: "2026-10-20T10:00:00Z" },
+          { id: 3, conversationId: "ses_new", countedAt: null },
+          { id: 4, conversationId: "ses_other_machine", countedAt: null },
+        ],
+      }),
+    ])
+    const locals = new Map([
+      ["ses_old", { directory: "/home/jordan/lab4", updated: 1 }],
+      ["ses_new", { directory: "/home/jordan/lab4-b", updated: 2 }],
+      ["web_1", { directory: "/nowhere", updated: 9 }],
+    ])
+    const projected = projectAssignment(CS310, read, locals, NOW)
+    expect(projected.tasks.map((task) => [task.title, task.place])).toEqual([
+      ["Task 1", "web"],
+      ["Task 2", "jolli_code"],
+    ])
+    // A web task's chat is never one to continue here.
+    expect(projected.tasks[0]?.local).toBeNull()
+    expect(projected.tasks[1]?.local).toEqual({ sessionID: "ses_new", directory: "/home/jordan/lab4-b" })
+    expect(projected.tasks[1]?.elsewhere).toBe(true)
+    expect(taskSessionIDs(read)).toEqual(["ses_old", "ses_new", "ses_other_machine"])
+  })
+
+  /**
+   * ⚠ A TASK'S ASSISTANT IS IN ITS COURSE'S ORG. A bare assistant id beside an org-scoped course id
+   * names two orgs, which the start route refuses as no binding at all.
+   */
+  test("names a task's assistant in the org its course names", () => {
+    const read = assignment([part({ assistantId: 12 })])
+    expect(projectAssignment({ id: "acme:bio:7", code: "BIO 7" }, read, new Map(), NOW).tasks[0]?.assistantId).toBe(
+      "acme:bio:12",
+    )
+    expect(projectAssignment(CS310, read, new Map(), NOW).tasks[0]?.assistantId).toBe("12")
+  })
+
+  test("names the session handed in, and is ready to turn in once every owed task is in", () => {
+    const handed = part({
+      attempts: [{ id: 2, conversationId: "ses_a", countedAt: "2026-10-20T10:00:00Z" }],
+      submission: { attemptId: 2, submittedAt: "2026-10-21T10:00:00Z" },
+    })
+    const gone = part({ id: 43, assistantStatus: "deleted", owed: false })
+    const projected = projectAssignment(CS310, assignment([handed, gone]), new Map(), NOW)
+    expect(projected.tasks[0]?.handedInSessionID).toBe("ses_a")
+    expect(projected.readyToTurnIn).toBe(true)
+    expect(projected.tasksTotal).toBe(1)
+    expect(handedInBy(projected, { assignmentId: "40", partId: "42" }, "ses_a")).toBe(true)
+    expect(handedInBy(projected, { assignmentId: "40", partId: "42" }, "ses_b")).toBe(false)
+  })
+
+  /** ⚠ A TASK OF ANOTHER KIND HAS NO AGENT: LISTED AS DONE ON THE WEB, NEVER STARTED HERE. */
+  test("lists a File upload task as a web task under its own name, and owes it before turning in", () => {
+    const handed = part({
+      attempts: [{ id: 2, conversationId: "ses_a", countedAt: "2026-10-20T10:00:00Z" }],
+      submission: { attemptId: 2, submittedAt: "2026-10-21T10:00:00Z" },
+    })
+    const read = assignment([handed, filePart()])
+    const projected = projectAssignment(CS310, read, new Map(), NOW)
+    expect(projected.tasks[1]).toEqual({
+      partId: "44",
+      title: "Task 2",
+      name: "Lab report",
+      assistantId: null,
+      assistantBlurb: null,
+      place: "web",
+      handedInAt: null,
+      handedInSessionID: null,
+      owed: true,
+      local: null,
+      elsewhere: false,
+    })
+    expect(taskDraftOf(projected, projected.tasks[1])).toBeUndefined()
+    // The renderer names the task its own way, and the composer's label follows it.
+    expect(taskDraftOf(projected, projected.tasks[0], "任务 1")?.label).toBe("Lab 4: Linked lists · 任务 1")
+    expect(taskSessionIDs(read)).toEqual(["ses_a"])
+    expect(projected).toMatchObject({ tasksHandedIn: 1, tasksTotal: 2, readyToTurnIn: false })
+    const uploaded = filePart({ submission: { submittedAt: "2026-10-21T11:00:00Z" } })
+    const done = projectAssignment(CS310, assignment([handed, uploaded]), new Map(), NOW)
+    expect(done.tasks[1]?.handedInAt).toBe("2026-10-21T11:00:00Z")
+    expect(done.readyToTurnIn).toBe(true)
+  })
+
+  /** An optional task is not needed to turn in: it counts apart from the tasks the student must hand in. */
+  test("marks an optional task, and turns in without it", () => {
+    const handed = part({
+      attempts: [{ id: 2, conversationId: "ses_a", countedAt: "2026-10-20T10:00:00Z" }],
+      submission: { attemptId: 2, submittedAt: "2026-10-21T10:00:00Z" },
+    })
+    const skipped = part({ id: 42, optional: true })
+    const extra = filePart({ optional: true })
+    const projected = projectAssignment(CS310, assignment([handed, skipped, extra]), new Map(), NOW)
+    expect(projected.tasks.map((task) => task.optional)).toEqual([undefined, true, true])
+    expect(projected).toMatchObject({
+      tasksHandedIn: 1,
+      tasksTotal: 1,
+      optionalHandedIn: 0,
+      optionalTotal: 2,
+      readyToTurnIn: true,
+    })
+    expect(turnInBlocker(projected)).toBeUndefined()
+    expect(turnInLines(projected, "en-US").slice(1)).toEqual([
+      "Task 1 · CS 310 Lab Assistant · submitted Oct 21",
+      "Task 2 · CS 310 Lab Assistant · optional, not submitted",
+      "Task 3 · Lab report · optional, not submitted",
+    ])
+  })
+
+  /** ⚠ THE GATEWAY REFUSES (`no_task_submitted`) TO TURN IN AN ASSIGNMENT OF OPTIONAL TASKS ALONE WITH NONE IN. */
+  test("an assignment of optional tasks alone turns in only once one is handed in", () => {
+    const skipped = part({ optional: true })
+    const extra = filePart({ optional: true })
+    const none = projectAssignment(CS310, assignment([skipped, extra]), new Map(), NOW)
+    expect(none).toMatchObject({ tasksTotal: 0, optionalHandedIn: 0, optionalTotal: 2, readyToTurnIn: false })
+    expect(turnInBlocker(none)).toBe(
+      "Lab 4: Linked lists can't be turned in yet. Every task here is optional: hand at least one in first: Task 1 (CS 310 Lab Assistant); Task 2 (Lab report), which is done on the web.",
+    )
+    const handed = part({ optional: true, submission: { attemptId: 2, submittedAt: "2026-10-21T10:00:00Z" } })
+    const one = projectAssignment(CS310, assignment([handed, extra]), new Map(), NOW)
+    expect(one).toMatchObject({ optionalHandedIn: 1, readyToTurnIn: true })
+    expect(turnInBlocker(one)).toBeUndefined()
+  })
+
+  test("is not ready to turn in with a task owed, once turned in, or past a due date it stops at", () => {
+    const open = part()
+    const handed = part({ submission: { attemptId: 2, submittedAt: "2026-10-21T10:00:00Z" } })
+    expect(projectAssignment(CS310, assignment([open]), new Map(), NOW).readyToTurnIn).toBe(false)
+    const turnedIn = assignment([handed], { progress: { ...progress, turnedInAt: "2026-10-22T10:00:00Z" } })
+    expect(projectAssignment(CS310, turnedIn, new Map(), NOW)).toMatchObject({ turnedIn: true, readyToTurnIn: false })
+    const stopped = assignment([handed], { dueAt: "2026-10-21T23:59:00Z" })
+    expect(projectAssignment(CS310, stopped, new Map(), NOW).readyToTurnIn).toBe(false)
+  })
+
+  test("keeps the first-receipt rule when a required task is no longer owed, but permits task-free readings", () => {
+    const projected = projectAssignment(
+      CS310,
+      assignment([part({ owed: false }), filePart({ optional: true })]),
+      new Map(),
+      NOW,
+    )
+    expect(projected.readyToTurnIn).toBe(false)
+    expect(turnInBlocker(projected)).toContain("hand at least one in first")
+    const reading = projectAssignment(CS310, assignment([part({ owed: false })]), new Map(), NOW)
+    expect(reading.readyToTurnIn).toBe(true)
+    expect(turnInBlocker(reading)).toBeUndefined()
+  })
+
+  test.each([
+    { status: "draft" as const },
+    { opensAt: "2026-10-23T00:00:00Z" },
+    { dueAt: "2026-10-21T00:00:00Z", stopAtDue: true },
+  ])("marks web and Code tasks blocked when the assignment is unavailable: %j", (settings) => {
+    const projected = projectAssignment(
+      CS310,
+      assignment([part({ optional: true }), filePart({ optional: true })], settings),
+      new Map(),
+      NOW,
+    )
+    expect(projected.tasks.every((task) => task.workBlocked)).toBe(true)
+    expect(firstHandInAction(projected)).toBeUndefined()
+  })
+
+  test("does not offer turn-in before the assignment opens even with every required receipt", () => {
+    const projected = projectAssignment(
+      CS310,
+      assignment([part({ submission: { attemptId: 2, submittedAt: "2026-10-21T10:00:00Z" } })], {
+        opensAt: "2026-10-23T00:00:00Z",
+      }),
+      new Map(),
+      NOW,
+    )
+    expect(projected.readyToTurnIn).toBe(false)
+  })
+
+  test("asks for a first message when optional tasks accept participation instead of manual hand-in", () => {
+    const projected = projectAssignment(
+      CS310,
+      assignment([part({ optional: true, turnIn: { transcript: false, summary: false, reflection: false } })]),
+      new Map(),
+      NOW,
+    )
+    expect(turnInBlocker(projected)).toContain("send a message")
+    expect(turnInBlocker(projected)).not.toContain("hand at least one in")
+    expect(firstHandInAction(projected)).toBe("participate")
+  })
+})
+
+describe("the hand-in permission", () => {
+  test("lists what the gateway would keep, the reflection last and whole", () => {
+    const reflection = `the empty list. ${"i kept fixing the loop ".repeat(30)}`
+    const lines = handInLines({ ...preview, reflection })
+    expect(lines).toEqual([
+      "Lab 4: Linked lists · Task 2 · Prof. Okafor and CS 310 staff",
+      "This chat up to now: 38 messages, with an AI summary",
+      "Project: github.com/cs310-fall26/lab4-jordanlee · main · 3 commits (1 not pushed) · PR #3",
+      `Reflection: “${reflection}”`,
+    ])
+  })
+
+  test("says when the summary could not be written, and leaves out what the task does not ask for", () => {
+    const lines = handInLines({
+      ...preview,
+      includes: { transcript: true, summary: true, reflection: false },
+      summary: { kind: "failed", throughSeq: 77, reason: "timeout" },
+      reflection: null,
+      project: null,
+    })
+    expect(lines).toEqual([
+      "Lab 4: Linked lists · Task 2 · Prof. Okafor and CS 310 staff",
+      "This chat up to now: 38 messages, without an AI summary (it could not be written)",
+    ])
+  })
+
+  /** ⚠ "ALLOW ALWAYS" REMEMBERS THE KEY, AND NO LINE OF A LATER REQUEST MAY EQUAL IT. */
+  test("remembers one task by a key no line can match", () => {
+    const key = taskApprovalKey("7", "40", "42")
+    expect(key).not.toContain("*")
+    expect(handInLines(preview)).not.toContain(key)
+    expect(taskApprovalKey("7", "40", "43")).not.toBe(key)
+  })
+
+  test("only the two hand-in permissions are never approved without the student", () => {
+    expect(isNeverAutoApproved(SUBMIT_TASK_PERMISSION)).toBe(true)
+    expect(isNeverAutoApproved(TURN_IN_PERMISSION)).toBe(true)
+    expect(isNeverAutoApproved("bash")).toBe(false)
+  })
+
+  test("a turn-in lists the assignment, who reviews it, and each task owed", () => {
+    const handed = part({ submission: { attemptId: 2, submittedAt: "2026-10-21T10:00:00Z" } })
+    const lines = turnInLines(projectAssignment(CS310, assignment([handed]), new Map(), NOW), "en-US")
+    // The due date and the day handed in are the reader's own; only their form is fixed here.
+    expect(lines[0]).toMatch(/^Lab 4: Linked lists · due Oct 2[45] · Prof\. Okafor$/)
+    expect(lines[1]).toBe("Task 1 · CS 310 Lab Assistant · submitted Oct 21")
+  })
+})
+
+describe("JolliAssignmentCache", () => {
+  test("keeps a read for a minute, per student", () => {
+    const read = assignment([part()])
+    JolliAssignmentCache.keep("student-a", "7", read, NOW)
+    expect(JolliAssignmentCache.assignment("student-a", "7", "40", NOW + 30_000)).toBe(read)
+    expect(JolliAssignmentCache.assignment("student-b", "7", "40", NOW)).toBeUndefined()
+    expect(JolliAssignmentCache.assignment("student-a", "7", "40", NOW + 61_000)).toBeUndefined()
+  })
+
+  /** ⚠ THE "HANDED IN" LABEL MUST CHANGE THE MOMENT THE STUDENT'S APPROVAL LANDS. */
+  test("a hand-in replaces the part at once and drops the list", () => {
+    JolliAssignmentCache.keep("student-a", "7", assignment([part()]), NOW)
+    JolliAssignmentCache.putList("student-a", [], NOW)
+    const handed = part({ submission: { attemptId: 2, submittedAt: "2026-10-22T11:00:00Z" } })
+    JolliAssignmentCache.handedIn("student-a", "7", "40", handed, NOW)
+    expect(JolliAssignmentCache.assignment("student-a", "7", "40", NOW)?.parts[0]?.submission).toEqual(
+      handed.submission,
+    )
+    expect(JolliAssignmentCache.list("student-a", NOW)).toBeUndefined()
+  })
+})
+
+describe("assignmentRefusalOf", () => {
+  test("reads the gateway's sentence for an assignment's refused turn, and nothing else", () => {
+    const sentence = "Lab 4 stopped taking work at its due date."
+    expect(assignmentRefusalOf(JSON.stringify({ code: "assignment_turn_refused", error: sentence }))).toBe(sentence)
+    expect(assignmentRefusalOf(JSON.stringify({ code: "assistant_closed", error: "x" }))).toBeUndefined()
+    expect(assignmentRefusalOf("not json")).toBeUndefined()
+  })
+})
+
+describe("turnInBlocker", () => {
+  /** ⚠ THE STUDENT IS NOT ASKED TO APPROVE A TURN-IN THE GATEWAY WILL REFUSE. */
+  test("names the tasks still to hand in, and where a web one is done", () => {
+    const web = part({ id: 41, workedIn: "web_chat" })
+    const handed = part({ submission: { attemptId: 2, submittedAt: "2026-10-21T10:00:00Z" } })
+    const projected = projectAssignment(CS310, assignment([web, handed]), new Map(), NOW)
+    expect(turnInBlocker(projected)).toBe(
+      "Lab 4: Linked lists can't be turned in yet. Still to hand in: Task 1 (CS 310 Lab Assistant), which is done on the web.",
+    )
+  })
+
+  test("says nothing once every owed task is in, and says so once it is turned in", () => {
+    const handed = part({ submission: { attemptId: 2, submittedAt: "2026-10-21T10:00:00Z" } })
+    expect(turnInBlocker(projectAssignment(CS310, assignment([handed]), new Map(), NOW))).toBeUndefined()
+    const turned = assignment([handed], { progress: { ...progress, turnedInAt: "2026-10-22T10:00:00Z" } })
+    expect(turnInBlocker(projectAssignment(CS310, turned, new Map(), NOW))).toBe(
+      "Lab 4: Linked lists is already turned in.",
+    )
+  })
+})

@@ -2,6 +2,7 @@ import path from "path"
 import os from "os"
 import { randomBytes, randomUUID } from "crypto"
 import { mkdir, readFile, rm, stat, utimes, writeFile } from "fs/promises"
+import { Effect } from "effect"
 import { Hash } from "./hash.js"
 
 export type FlockGlobal = {
@@ -342,5 +343,26 @@ export namespace Flock {
     await using _ = await acquire(key, input)
     input.signal?.throwIfAborted()
     return await fn()
+  }
+
+  export function effect(key: string, input: Omit<Options, "signal"> = {}) {
+    return Effect.acquireRelease(
+      Effect.callback<Lease>((resume, signal) => {
+        const acquiring = acquire(key, { ...input, signal })
+        void acquiring.then(
+          (lease) => resume(Effect.succeed(lease)),
+          (error) => resume(Effect.die(error)),
+        )
+        // Cancellation may arrive after the lock directory has been created but before acquisition is returned.
+        return Effect.promise(() =>
+          acquiring.then(
+            (lease) => lease.release(),
+            () => undefined,
+          ),
+        )
+      }),
+      (lease) => Effect.promise(() => lease.release()),
+      { interruptible: true },
+    )
   }
 }

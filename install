@@ -372,7 +372,12 @@ download_and_install() {
     if [ "$os" = "windows" ]; then
         installed_binary="$APP.exe"
     fi
-    mv "$tmp_dir/package/bin/$binary_name" "$INSTALL_DIR/$installed_binary"
+    local source="$tmp_dir/package/bin/$binary_name"
+    if [ ! -f "$source" ]; then
+        print_message error "The downloaded package does not contain $binary_name." >&2
+        exit 1
+    fi
+    mv "$source" "$INSTALL_DIR/$installed_binary"
     chmod 755 "$INSTALL_DIR/$installed_binary"
     cleanup_download
 }

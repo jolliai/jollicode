@@ -1,5 +1,6 @@
 export * as ConfigCommandPlugin from "./command.js"
 
+import { CommandTemplate } from "@opencode/jolli/command-template"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { Entry } from "@opencode/schema/config"
 import { ConfigCommand } from "@opencode/schema/config/command"
@@ -174,56 +175,35 @@ function evaluateTemplate(
   },
 ) {
   return Effect.gen(function* () {
-    const args = parseArguments(input)
-    const placeholders = template.match(placeholderRegex) ?? []
-    const last = Math.max(0, ...placeholders.map((item) => Number(item.slice(1))))
-    const withArguments = template.replaceAll(argumentRegex, (match, index) => {
-      if (match === "$ARGUMENTS") return input
-      const position = Number(index)
-      const argIndex = position - 1
-      if (argIndex >= args.length) return ""
-      if (position === last) return args.slice(argIndex).join(" ")
-      return args[argIndex]
-    })
-    const text =
-      placeholders.length === 0 && !template.includes("$ARGUMENTS") && input.trim()
-        ? `${withArguments}\n\n${input}`.trim()
-        : withArguments.trim()
-    const matches = Array.from(text.matchAll(shellRegex))
-    if (matches.length === 0) return text
+    const expansion = CommandTemplate.substitute(template, input)
+    const commands = CommandTemplate.shellCommands(expansion)
+    if (commands.length === 0) return expansion.text
+    if (commands.some((command) => expansion.ranges.some(([start, end]) => start < command.end && end > command.start)))
+      return yield* Effect.fail(new Error("Command arguments cannot be interpolated into shell commands"))
     const shell = yield* services.shell.resolve({ priority: "config" })
     const outputs = yield* Effect.forEach(
-      matches,
-      (match) => {
-        const source = match[1] ?? ""
-        return services.processes
+      commands,
+      (command) =>
+        services.processes
           .run(
-            ChildProcess.make(shell, ShellSelect.args(shell, source), {
+            ChildProcess.make(shell, ShellSelect.args(shell, command.command), {
               cwd: services.location.directory,
               stdin: "ignore",
             }),
             { combineOutput: true },
           )
           .pipe(
-            Effect.map((result) => (result.output ?? Buffer.concat([result.stdout, result.stderr])).toString("utf8")),
+            Effect.map((result) => ({
+              ...command,
+              output: (result.output ?? Buffer.concat([result.stdout, result.stderr])).toString("utf8"),
+            })),
             Effect.mapError(
-              (error) => new Error(`Shell interpolation failed for ${JSON.stringify(source)}: ${error.message}`),
+              (error) =>
+                new Error(`Shell interpolation failed for ${JSON.stringify(command.command)}: ${error.message}`),
             ),
-          )
-      },
+          ),
       { concurrency: 2 },
     )
-    const iterator = outputs[Symbol.iterator]()
-    return text.replace(shellRegex, () => iterator.next().value ?? "")
+    return CommandTemplate.withShellOutput(expansion, outputs).text
   })
 }
-
-function parseArguments(input: string) {
-  return (input.match(argsRegex) ?? []).map((arg) => arg.replace(quoteTrimRegex, ""))
-}
-
-const argsRegex = /(?:\[Image\s+\d+\]|"[^"]*"|'[^']*'|[^\s"']+)/gi
-const placeholderRegex = /\$([1-9]\d*)/g
-const argumentRegex = /\$(?:ARGUMENTS|([1-9]\d*))/g
-const quoteTrimRegex = /^["']|["']$/g
-const shellRegex = /!`([^`]+)`/g

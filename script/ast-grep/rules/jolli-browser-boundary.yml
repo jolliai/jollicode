@@ -1,0 +1,173 @@
+id: jolli-browser-imports
+language: TypeScript
+files: ["packages/jolli/src/**/*.{ts,mts,cts}"]
+message: Use a local module, effect, a Schema subpath, or an allowlisted browser-safe utility in Jolli.
+severity: error
+utils:
+  browser-module:
+    kind: string
+    regex: '^["\x27](\.{1,2}/[\w./-]+|effect|@opencode/schema/[\w-]+(/[\w-]+)*|@opencode/util/encode)["\x27]$'
+rule:
+  any:
+    - kind: import_require_clause
+    - all:
+        - kind: string
+        - inside:
+            any:
+              - kind: import_statement
+              - kind: export_statement
+            field: source
+        - not:
+            matches: browser-module
+    - kind: call_expression
+      has:
+        field: function
+        regex: "^(import|require)$"
+      not:
+        has:
+          field: arguments
+          has:
+            all:
+              - nthChild:
+                  position: 1
+                  ofRule:
+                    not:
+                      kind: comment
+              - matches: browser-module
+---
+id: jolli-browser-globals
+language: TypeScript
+files: ["packages/jolli/src/**/*.{ts,mts,cts}"]
+message: Use browser APIs in Jolli and supply host capabilities through adapters.
+severity: error
+utils:
+  host-name:
+    regex: "^(Buffer|Bun|process|require|global|__dirname|__filename|module|exports|Deno|setImmediate|clearImmediate|eval)$"
+  host-property:
+    any:
+      - matches: host-name
+      - regex: "^Function$"
+  host-key:
+    regex: '^["\x27`](Buffer|Bun|process|require|global|__dirname|__filename|module|exports|Deno|setImmediate|clearImmediate|eval|Function)["\x27`]$'
+  direct-global:
+    regex: '^(\(\s*)*(globalThis|window|self)(\s+as\s+[^)]+)?(\s*\))*$'
+  global-object:
+    any:
+      - matches: direct-global
+      - all:
+          - kind: identifier
+          - pattern: $RECEIVER
+          - inside:
+              kind: program
+              stopBy: end
+              has:
+                kind: variable_declarator
+                stopBy: end
+                all:
+                  - has:
+                      field: name
+                      pattern: $RECEIVER
+                  - has:
+                      field: value
+                      matches: direct-global
+  indirect-host-key:
+    any:
+      - matches: host-key
+      - not:
+          any:
+            - kind: string
+            - kind: number
+            - kind: template_string
+              not:
+                has:
+                  kind: template_substitution
+  global-destructuring:
+    inside:
+      kind: variable_declarator
+      stopBy: end
+      has:
+        field: value
+        matches: global-object
+rule:
+  any:
+    - matches: host-name
+      any:
+        - kind: identifier
+        - kind: type_identifier
+    # Host property names on ordinary objects do not refer to the runtime.
+    - kind: member_expression
+      all:
+        - has:
+            field: object
+            matches: global-object
+        - has:
+            field: property
+            matches: host-property
+    - kind: subscript_expression
+      all:
+        - has:
+            field: object
+            matches: global-object
+        # A computed key hides the global being accessed.
+        - has:
+            field: index
+            matches: indirect-host-key
+    - kind: call_expression
+      all:
+        - has:
+            field: function
+            pattern: Reflect.get
+        - has:
+            field: arguments
+            all:
+              - has:
+                  all:
+                    - nthChild:
+                        position: 1
+                        ofRule:
+                          not:
+                            kind: comment
+                    - matches: global-object
+              - has:
+                  all:
+                    - nthChild:
+                        position: 2
+                        ofRule:
+                          not:
+                            kind: comment
+                    - matches: indirect-host-key
+    - kind: call_expression
+      has:
+        field: function
+        pattern: Function
+    - kind: new_expression
+      has:
+        field: constructor
+        pattern: Function
+    - kind: pair_pattern
+      all:
+        - matches: global-destructuring
+        - has:
+            field: key
+            any:
+              - matches: host-property
+              - matches: host-key
+    - kind: shorthand_property_identifier_pattern
+      all:
+        - matches: global-destructuring
+        - matches: host-property
+    # Read a browser metadata property directly so aliases cannot expose host fields such as env.
+    - kind: meta_property
+      regex: '^import\b'
+      not:
+        inside:
+          field: object
+          any:
+            - kind: member_expression
+              has:
+                field: property
+                regex: "^(url|resolve)$"
+            - kind: subscript_expression
+              has:
+                field: index
+                regex: '^["\x27`](url|resolve)["\x27`]$'

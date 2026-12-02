@@ -45,7 +45,7 @@ it.live("authenticates API requests behind the frontend transform while allowing
     const status = yield* Effect.promise(() =>
       fetch(new URL("/api/info", HttpServer.formatAddress(server.address)), {
         headers: {
-          authorization: `Basic ${btoa("jolli:secret")}`,
+          authorization: `Basic ${btoa("opencode:secret")}`,
           origin: "http://localhost:3000",
         },
       }),

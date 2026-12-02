@@ -12,6 +12,7 @@ const names = [
   "codemode",
   "ai",
   "util",
+  "jolli",
   "protocol",
   "client",
   "plugin",
@@ -103,6 +104,7 @@ try {
       join(consumer, "worker.js"),
       `import { bodyDigest } from "@opencode/core/models-dev"
 import { OpenCodeWorkerd } from "@opencode/sdk/workerd"
+import { parseEgressHeader } from "@opencode/jolli/egress-step"
 
 export class OpenCodeDO {
   constructor(state) {
@@ -135,6 +137,9 @@ export class OpenCodeDO {
   }
 
   async fetch() {
+    if (parseEgressHeader("mode=shadow; rules=fixture")?.rules !== "fixture") {
+      throw new Error("Packed Jolli runtime export did not recognize the gateway rule header")
+    }
     if (bodyDigest("packed-workerd") !== "5fc174bf63e8dd108ebb6c53d85e7bbc4525b2f4c1c43280364cdbfd9b37aaf5") {
       throw new Error("Packed workerd SHA-256 mismatch")
     }

@@ -27,6 +27,12 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
+      - name: Test lint rules
+        run: bun run test:lint-rules
+
+      - name: Check Jolli branding
+        run: bun script/rebrand.ts --check
+
       - name: Lint
         run: bun run lint
 
