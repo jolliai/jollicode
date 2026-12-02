@@ -17,7 +17,9 @@
  */
 export * as JolliEgressSecrets from "./egress-secrets"
 
-import { outletOf, shellArguments } from "./egress-outlets"
+import { setImmediate } from "node:timers/promises"
+import { outletOf, type OutletCall, readShellArguments } from "./egress-outlets"
+import { MAX_LITERAL_SHELL_CHARS } from "./egress-shell-literals"
 import { decodedAddressVariants } from "./egress-text"
 import type { CompiledRules, Vector } from "./egress-rules"
 
@@ -39,6 +41,7 @@ export interface Span {
 
 export interface MatchResult {
   readonly matched: boolean
+  readonly unchecked?: true
   readonly spans: ReadonlyArray<Span>
   readonly sourceIds: ReadonlyArray<string>
 }
@@ -81,6 +84,7 @@ export function namesASecret(name: string, rules: CompiledRules) {
 }
 
 const VALUE_LIMIT_ERROR = "Egress source exceeds the configured value limit"
+const SCAN_SLICE_CHARS = 64 * 1024
 
 function* candidates(text: string, rules: CompiledRules, inherited: Iterable<string>) {
   for (const pattern of rules.prefixedSecrets) {
@@ -158,46 +162,100 @@ export function taskSecretValuesOf(
   return completeValues(scanSecretSource(content, askerTexts, rules, inherited))
 }
 
-/**
- * Finds the sources' secrets in an outlet text: the text as written and, percent-decoded, as an
- * address would carry it. For bash, also check individual arguments after shell quote removal.
- * Each secret is one span, sized by its length and tied to the first source
- * that holds it; every source holding a found secret is answered. A secret found only once decoded
- * spans the whole text, as its place in the raw text is not known. It takes the rules as the engine's
- * other steps do, though no rule of the table changes how it matches.
- */
+/** Decode the complete opaque input within the shell limit. Only readable calls have literal words. */
+function alternativeText(text: string, rules: CompiledRules, toolName?: string, parsed?: OutletCall["shell"]) {
+  const shell = toolName === "bash" ? (parsed ?? readShellArguments(text, rules)) : undefined
+  const workdir = parsed?.workdir
+  if (shell && text.length + (workdir?.length ?? 0) > MAX_LITERAL_SHELL_CHARS) {
+    return { variants: workdir ? [workdir] : [], opaque: true, chars: workdir?.length ?? 0 }
+  }
+  const words = shell && !shell.opaque ? shell.words : [text]
+  const inputs = workdir ? [...words, workdir] : words
+  const variants = [...new Set(inputs.flatMap(decodedAddressVariants))].filter((word) => word !== text)
+  return { variants, opaque: shell?.opaque === true, chars: variants.reduce((total, word) => total + word.length, 0) }
+}
+
+/** Rule-table self checks run synchronously. */
 export function matchSecrets(
   outletText: string,
   sources: ReadonlyArray<SecretSource>,
   rules: CompiledRules,
   toolName?: string,
+  shell?: OutletCall["shell"],
 ): MatchResult {
-  const variants = [
-    ...decodedAddressVariants(outletText),
-    ...(toolName === "bash" && /['"\\$`{]/.test(outletText)
-      ? shellArguments(outletText, rules).flatMap(decodedAddressVariants)
-      : []),
-  ]
+  const scan = scanMatches(outletText, sources, rules, toolName, shell)
+  let step = scan.next()
+  while (!step.done) step = scan.next()
+  return step.value
+}
+
+/** Let other calls run between slices of a session scan. */
+export async function matchSecretsForCall(
+  outletText: string,
+  sources: ReadonlyArray<SecretSource>,
+  rules: CompiledRules,
+  toolName?: string,
+  signal?: AbortSignal,
+  shell?: OutletCall["shell"],
+) {
+  signal?.throwIfAborted()
+  const scan = scanMatches(outletText, sources, rules, toolName, shell)
+  let step = scan.next()
+  while (!step.done) {
+    await setImmediate(undefined, { signal })
+    step = scan.next()
+  }
+  return step.value
+}
+
+function* scanMatches(
+  outletText: string,
+  sources: ReadonlyArray<SecretSource>,
+  rules: CompiledRules,
+  toolName?: string,
+  shell?: OutletCall["shell"],
+): Generator<void, MatchResult> {
+  let alternatives: ReturnType<typeof alternativeText> | undefined
+  const matches = new Map<string, boolean>()
   const spans: Array<Span> = []
   const sourceIds = new Set<string>()
-  const found = new Set<string>()
+  let work = 0
   for (const source of sources) {
     for (const value of source.values) {
-      const raw = outletText.indexOf(value)
-      if (raw === -1 && !variants.some((variant) => variant.includes(value))) continue
-      sourceIds.add(source.id)
-      if (found.has(value)) continue
-      found.add(value)
-      spans.push({
-        kind: "secret",
-        start: raw === -1 ? 0 : raw,
-        end: raw === -1 ? outletText.length : raw + value.length,
-        sourceId: source.id,
-        size: value.length,
-      })
+      if (!matches.has(value)) {
+        const raw = outletText.indexOf(value)
+        work += outletText.length
+        if (raw === -1) {
+          alternatives ??= alternativeText(outletText, rules, toolName, shell)
+          work += alternatives.chars
+        }
+        const matched = raw !== -1 || alternatives?.variants.some((word) => word.includes(value)) === true
+        matches.set(value, matched)
+        if (matched) {
+          spans.push({
+            kind: "secret",
+            start: Math.max(0, raw),
+            end: raw === -1 ? outletText.length : raw + value.length,
+            sourceId: source.id,
+            size: value.length,
+          })
+        }
+      }
+      if (matches.get(value)) {
+        sourceIds.add(source.id)
+      }
+      if (++work >= SCAN_SLICE_CHARS) {
+        yield
+        work = 0
+      }
     }
   }
-  if (spans.length === 0 && sources.some((source) => source.incomplete)) throw new RangeError(VALUE_LIMIT_ERROR)
+  if (spans.length === 0 && sources.some((source) => source.incomplete)) {
+    throw new RangeError(VALUE_LIMIT_ERROR)
+  }
+  if (spans.length === 0 && alternatives?.opaque) {
+    return { matched: false, unchecked: true, spans, sourceIds: [] }
+  }
   return { matched: spans.length > 0, spans, sourceIds: [...sourceIds] }
 }
 
@@ -213,9 +271,11 @@ export function vectorOutcome(vector: Vector, rules: CompiledRules) {
     ...(vector.agentTexts ?? []).map((content) => scanSecretSource(content, vector.askerTexts, rules, inherited)),
   ].map((source, index) => ({ id: String(index), ...source }))
   const outlet = outletOf(vector.outlet.tool, vector.outlet.args, rules)
+  const match = outlet && matchSecrets(outlet.text, sources, rules, outlet.toolName, outlet.shell)
   return {
     secrets: [...new Set(sources.flatMap((source) => [...source.values]))].sort(),
-    matched: outlet !== undefined && matchSecrets(outlet.text, sources, rules, outlet.toolName).matched,
+    matched: match?.matched === true,
+    unchecked: match?.unchecked === true,
   }
 }
 
@@ -225,6 +285,7 @@ export function vectorPasses(vector: Vector, rules: CompiledRules) {
   const expected = [...vector.expectSecrets].sort()
   return (
     outcome.matched === vector.expectMatched &&
+    outcome.unchecked === (vector.expectUnchecked === true) &&
     outcome.secrets.length === expected.length &&
     outcome.secrets.every((secret, index) => secret === expected[index])
   )

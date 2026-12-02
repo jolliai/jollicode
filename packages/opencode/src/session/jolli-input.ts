@@ -271,11 +271,34 @@ export function agentWrote(message: SessionV1.WithParts) {
   return message.info.role === "user" && studentInput(message) === undefined
 }
 
-/** Declare every agent-authored user block, including distinct occurrences of otherwise identical text. */
+/**
+ * The text block a provider puts before the prompt's first user block on the wire, where the gateway reads it among
+ * the user blocks a bitmap is bound to: `@ai-sdk/google` moves a Gemma model's system prompt there, as one part joined
+ * by blank lines, when the first message past it is the user's. Undefined for every other provider and model.
+ */
+export function providerLeadingText(
+  model: { readonly api: { readonly id: string; readonly npm: string } },
+  prompt: ReadonlyArray<{ readonly role: string; readonly content: unknown }>,
+): string | undefined {
+  // `@ai-sdk/google-vertex` runs the same Google model, so it moves a Gemma system prompt the same way.
+  const google = model.api.npm === "@ai-sdk/google" || model.api.npm === "@ai-sdk/google-vertex"
+  if (!google || !model.api.id.toLowerCase().startsWith("gemma-")) return undefined
+  const system = prompt.flatMap((message) =>
+    message.role === "system" && typeof message.content === "string" ? [message.content] : [],
+  )
+  if (system.length === 0 || prompt.find((message) => message.role !== "system")?.role !== "user") return undefined
+  return `${system.join("\n\n")}\n\n`
+}
+
+/**
+ * Declare every agent-authored user block, including distinct occurrences of otherwise identical text. `leading` is
+ * the block the provider adds before them on the wire ({@link providerLeadingText}), counted as no agent's.
+ */
 export function agentHeader(
   prompt: ReadonlyArray<{ readonly role: string; readonly content: unknown; readonly providerOptions?: unknown }>,
+  leading?: string,
 ): string {
-  const blocks = prompt
+  const written = prompt
     .filter((message) => message.role === "user")
     .flatMap((message) => {
       if (typeof message.content === "string") return [{ text: message.content, agent: false }]
@@ -286,6 +309,7 @@ export function agentHeader(
           : [],
       )
     })
+  const blocks = leading === undefined ? written : [{ text: leading, agent: false }, ...written]
   if (!blocks.some((block) => block.agent)) return JOLLI_INPUT_TEXT_NONE
   const hashes = blocks.map((block) => jolliInputTextHash(block.text))
   const agents = new Set<string>()

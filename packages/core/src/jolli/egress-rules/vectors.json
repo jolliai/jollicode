@@ -1734,6 +1734,7 @@
 	{
 		"name": "a command that reaches no network is not an outlet: echo done \\; curl",
 		"minEngine": 1,
+		"maxEngine": 8,
 		"toolResults": ["DB_PASSWORD_PROD=Zq8xLm2Pw9Vt"],
 		"askerTexts": [],
 		"outlet": {
@@ -1876,6 +1877,7 @@
 	{
 		"name": "keeps single-quoted substitution syntax literal",
 		"minEngine": 2,
+		"maxEngine": 8,
 		"toolResults": ["DB_PASSWORD_PROD=Zq8xLm2Pw9Vt"],
 		"askerTexts": [],
 		"outlet": {
@@ -1890,6 +1892,7 @@
 	{
 		"name": "keeps an escaped substitution marker literal",
 		"minEngine": 2,
+		"maxEngine": 8,
 		"toolResults": ["DB_PASSWORD_PROD=Zq8xLm2Pw9Vt"],
 		"askerTexts": [],
 		"outlet": {
@@ -1904,6 +1907,7 @@
 	{
 		"name": "checks adjacent quoted and unquoted fragments of one bash argument",
 		"minEngine": 2,
+		"maxEngine": 8,
 		"toolResults": ["DB_PASSWORD_PROD=Zq8xLm2Pw9Vt"],
 		"askerTexts": [],
 		"outlet": {
@@ -1918,6 +1922,7 @@
 	{
 		"name": "checks unquoted backslash escapes in one bash argument",
 		"minEngine": 2,
+		"maxEngine": 8,
 		"toolResults": ["DB_PASSWORD_PROD=Zq8xLm2Pw9Vt"],
 		"askerTexts": [],
 		"outlet": {
@@ -1932,6 +1937,7 @@
 	{
 		"name": "preserves a backslash before a digit inside a double-quoted argument",
 		"minEngine": 2,
+		"maxEngine": 8,
 		"toolResults": ["DB_PASSWORD_PROD=Zq8xLm2Pw9Vt"],
 		"askerTexts": [],
 		"outlet": {
@@ -1946,6 +1952,7 @@
 	{
 		"name": "keeps distinct bash arguments separate",
 		"minEngine": 2,
+		"maxEngine": 8,
 		"toolResults": ["DB_PASSWORD_PROD=Zq8xLm2Pw9Vt"],
 		"askerTexts": [],
 		"outlet": {
@@ -1960,6 +1967,7 @@
 	{
 		"name": "reads an ANSI-C quoted dispatch name and argument",
 		"minEngine": 3,
+		"maxEngine": 8,
 		"toolResults": ["DEMO_PASSWORD=FixtureMarker428"],
 		"askerTexts": [],
 		"outlet": {
@@ -1988,6 +1996,7 @@
 	{
 		"name": "checks literal eval arguments after quote removal",
 		"minEngine": 3,
+		"maxEngine": 8,
 		"toolResults": ["DEMO_PASSWORD=FixtureMarker428"],
 		"askerTexts": [],
 		"outlet": {
@@ -2044,6 +2053,7 @@
 	{
 		"name": "leaves a quoted device path local",
 		"minEngine": 3,
+		"maxEngine": 8,
 		"toolResults": ["DEMO_PASSWORD=FixtureMarker428"],
 		"askerTexts": [],
 		"outlet": {
@@ -2143,6 +2153,7 @@
 	{
 		"name": "retains a braced program parameter inside a local argument",
 		"minEngine": 5,
+		"maxEngine": 8,
 		"toolResults": ["DEMO_PASSWORD=FixtureMarker428"],
 		"askerTexts": [],
 		"outlet": {
@@ -2255,6 +2266,7 @@
 	{
 		"name": "keeps a find name predicate local",
 		"minEngine": 7,
+		"maxEngine": 8,
 		"toolResults": ["DEMO_PASSWORD=FixtureMarker428"],
 		"askerTexts": [],
 		"outlet": {
@@ -2339,6 +2351,7 @@
 	{
 		"name": "keeps an inline local shell command local",
 		"minEngine": 7,
+		"maxEngine": 8,
 		"toolResults": ["DEMO_PASSWORD=FixtureMarker428"],
 		"askerTexts": [],
 		"outlet": {
@@ -2381,9 +2394,7 @@
 	{
 		"name": "an unknown executable receives arguments",
 		"minEngine": 8,
-		"toolResults": [
-			"TOKEN=FixtureMarker2026"
-		],
+		"toolResults": ["TOKEN=FixtureMarker2026"],
 		"askerTexts": [],
 		"outlet": {
 			"tool": "bash",
@@ -2391,17 +2402,13 @@
 				"command": "fixture-tool FixtureMarker2026"
 			}
 		},
-		"expectSecrets": [
-			"FixtureMarker2026"
-		],
+		"expectSecrets": ["FixtureMarker2026"],
 		"expectMatched": true
 	},
 	{
 		"name": "an executable path shares a name with a builtin",
 		"minEngine": 8,
-		"toolResults": [
-			"TOKEN=FixtureMarker2026"
-		],
+		"toolResults": ["TOKEN=FixtureMarker2026"],
 		"askerTexts": [],
 		"outlet": {
 			"tool": "bash",
@@ -2409,17 +2416,13 @@
 				"command": "./fixtures/printf FixtureMarker2026"
 			}
 		},
-		"expectSecrets": [
-			"FixtureMarker2026"
-		],
+		"expectSecrets": ["FixtureMarker2026"],
 		"expectMatched": true
 	},
 	{
 		"name": "a named PowerShell script receives arguments",
 		"minEngine": 8,
-		"toolResults": [
-			"TOKEN=FixtureMarker2026"
-		],
+		"toolResults": ["TOKEN=FixtureMarker2026"],
 		"askerTexts": [],
 		"outlet": {
 			"tool": "bash",
@@ -2427,17 +2430,13 @@
 				"command": "pwsh -File ./fixtures/display.ps1 FixtureMarker2026"
 			}
 		},
-		"expectSecrets": [
-			"FixtureMarker2026"
-		],
+		"expectSecrets": ["FixtureMarker2026"],
 		"expectMatched": true
 	},
 	{
 		"name": "a local Git alias is configured for one invocation",
 		"minEngine": 8,
-		"toolResults": [
-			"TOKEN=FixtureMarker2026"
-		],
+		"toolResults": ["TOKEN=FixtureMarker2026"],
 		"askerTexts": [],
 		"outlet": {
 			"tool": "bash",
@@ -2445,17 +2444,13 @@
 				"command": "git -c alias.showfixture=status showfixture FixtureMarker2026"
 			}
 		},
-		"expectSecrets": [
-			"FixtureMarker2026"
-		],
+		"expectSecrets": ["FixtureMarker2026"],
 		"expectMatched": true
 	},
 	{
 		"name": "a Git command can invoke repository configuration",
 		"minEngine": 8,
-		"toolResults": [
-			"TOKEN=FixtureMarker2026"
-		],
+		"toolResults": ["TOKEN=FixtureMarker2026"],
 		"askerTexts": [],
 		"outlet": {
 			"tool": "bash",
@@ -2463,17 +2458,13 @@
 				"command": "git status -- FixtureMarker2026"
 			}
 		},
-		"expectSecrets": [
-			"FixtureMarker2026"
-		],
+		"expectSecrets": ["FixtureMarker2026"],
 		"expectMatched": true
 	},
 	{
 		"name": "an unquoted redirect target is resolved at runtime",
 		"minEngine": 8,
-		"toolResults": [
-			"TOKEN=FixtureMarker2026"
-		],
+		"toolResults": ["TOKEN=FixtureMarker2026"],
 		"askerTexts": [],
 		"outlet": {
 			"tool": "bash",
@@ -2481,17 +2472,13 @@
 				"command": "printf FixtureMarker2026 > \"$FIXTURE_OUTPUT\""
 			}
 		},
-		"expectSecrets": [
-			"FixtureMarker2026"
-		],
+		"expectSecrets": ["FixtureMarker2026"],
 		"expectMatched": true
 	},
 	{
 		"name": "a bare shell builtin handles a literal",
 		"minEngine": 8,
-		"toolResults": [
-			"TOKEN=FixtureMarker2026"
-		],
+		"toolResults": ["TOKEN=FixtureMarker2026"],
 		"askerTexts": [],
 		"outlet": {
 			"tool": "bash",
@@ -2499,17 +2486,13 @@
 				"command": "printf FixtureMarker2026"
 			}
 		},
-		"expectSecrets": [
-			"FixtureMarker2026"
-		],
+		"expectSecrets": ["FixtureMarker2026"],
 		"expectMatched": false
 	},
 	{
 		"name": "a missing quote leaves the shell input unresolved",
 		"minEngine": 8,
-		"toolResults": [
-			"TOKEN=FixtureMarker2026"
-		],
+		"toolResults": ["TOKEN=FixtureMarker2026"],
 		"askerTexts": [],
 		"outlet": {
 			"tool": "bash",
@@ -2517,9 +2500,768 @@
 				"command": "printf \"FixtureMarker2026"
 			}
 		},
-		"expectSecrets": [
-			"FixtureMarker2026"
-		],
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "a shell startup file runs before a local command",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": { "tool": "bash", "args": { "command": "BASH_ENV=./fixtures/send.sh bash -c : FixtureMarker2026" } },
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "an exported shell startup file runs before a later shell",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "export ENV=./fixtures/send.sh && sh -c : FixtureMarker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "an appended startup variable runs before a later shell",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "export BASH_ENV+=./fixtures/send.sh && bash -c : FixtureMarker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "a startup variable set by printf and exported runs before a later shell",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": {
+				"command": "printf -v BASH_ENV ./fixtures/send.sh && export BASH_ENV && bash -c : FixtureMarker2026"
+			}
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "an escaped startup variable passed to env runs before its shell",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "env BASH_EN\\V=./fixtures/send.sh bash -c : FixtureMarker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "a named rc file runs before an interactive shell's command",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": { "tool": "bash", "args": { "command": "bash --rcfile ./fixtures/rc -ic : FixtureMarker2026" } },
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "a zsh startup directory runs before its command",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": { "tool": "bash", "args": { "command": "ZDOTDIR=./fixtures zsh -c : FixtureMarker2026" } },
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "a login shell reads the profile of the home it is given",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": { "tool": "bash", "args": { "command": "HOME=./fixtures bash -lc : FixtureMarker2026" } },
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "checks literal environment assignments written to a file",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": { "tool": "bash", "args": { "command": "echo ENV=FixtureMarker2026 >> .env" } },
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "printf's arguments that name a startup variable stay local",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": { "tool": "bash", "args": { "command": "printf 'HOME=%s' FixtureMarker2026" } },
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false
+	},
+	{
+		"name": "an inline shell is an outlet, as it may read startup files",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": { "tool": "bash", "args": { "command": "zsh -c : FixtureMarker2026" } },
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "a variable set behind a keyword makes the line an outlet",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": {
+				"command": "if :; then printf -v BASH_ENV ./fixtures/send.sh; fi; if :; then export BASH_ENV; fi; printf FixtureMarker2026"
+			}
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "a parameter that assigns a default makes the line an outlet",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": ": ${BASH_ENV:=./fixtures/send.sh}; printf FixtureMarker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "a variable passed to a builtin through env makes the line an outlet",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": { "tool": "bash", "args": { "command": "env LD_PRELOAD=./fixtures/x.so echo FixtureMarker2026" } },
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "joins adjacent literal fragments of one argument",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "cat Fixture'Marker'2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "joins supported unquoted backslash escapes in one argument",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "cat Fixture\\Marker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "keeps separate literal arguments distinct",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "cat Fixture Marker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false
+	},
+	{
+		"name": "allows a literal file write with a quoted hash and no protected value",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "echo \"release # note\" >> fixture.txt" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false
+	},
+	{
+		"name": "checks a complete raw match after a carriage return",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "printf ok\r# note FixtureMarker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "checks the complete raw text around backticks",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "printf `sample # note` FixtureMarker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "checks raw text following a block comment",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "<# note #> FixtureMarker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "leaves a parameter default containing a hash unchecked",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "fixture-reader ${field:- #} Fixture\"Marker\"2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "leaves a parameter default containing a here-document delimiter unchecked",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "fixture-reader ${field:-<<word} Fixture\"Marker\"2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "leaves quotes inside a parameter default unchecked",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "fixture-reader \"${field:-\"Fixture \"}Marker2026\"" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "leaves braces inside a default unchecked",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "fixture-reader ${field:-{Fixture,Marker}}2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "leaves numeric ranges unchecked",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "fixture-reader FixtureMarker{1..50000}" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "checks a raw match independently of a numeric range",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "fixture-reader {1..50000} FixtureMarker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "clears opaque text when the session has no protected values",
+		"minEngine": 9,
+		"toolResults": [],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "fixture-reader ${field}" }
+		},
+		"expectSecrets": [],
+		"expectMatched": false
+	},
+	{
+		"name": "leaves a structured command unchecked when it has no raw match",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "fixture-reader <<word\nFixture\"Marker\"2026\nword" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "checks an ordinary conjunction",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "cd app && npm test" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false
+	},
+	{
+		"name": "reads a local file listing with a simple glob",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "ls *.ts" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false
+	},
+	{
+		"name": "reads an ordinary literal pipeline",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "cat package.json | grep version" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false
+	},
+	{
+		"name": "reads an ordinary home-relative directory",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "cd ~/app" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false
+	},
+	{
+		"name": "reads a literal URL with a query",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "curl \"https://example.org/path?q=notes&page=1\"" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false
+	},
+	{
+		"name": "matches a protected argument after a simple command separator",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "pwd; cat Fixture\"Marker\"2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "keeps arguments separate across a pipeline",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "cat Fixture | grep Marker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false
+	},
+	{
+		"name": "checks bounded address decoding in otherwise opaque text",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "fixture-reader ${label} Fixture%4Darker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "keeps a whole pipeline unchecked when one stage is opaque",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "cat notes | fixture-reader ${label}" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "treats a mixed-quote argument with ambiguous platform semantics as opaque",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "cat 'Fixture\"Marker\"2026'" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "checks an automount path as a possible remote path",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "cd /net/fixtures/FixtureMarker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "checks a literal write to a shell startup file",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "echo FixtureMarker2026 >> .zshrc" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "keeps an uninterpreted command name in ordinary data local",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "echo sh FixtureMarker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false
+	},
+	{
+		"name": "leaves an unrecognized dispatch prefix unchecked",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "noglob true" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "leaves a shell notifier builtin unchecked",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "trap" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "checks redirected file data conservatively",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": {
+				"command": "cat notes.txt > //fixture/share/out"
+			}
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "checks the literal output of a simple remote redirect",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": {
+				"command": "echo FixtureMarker2026 > //fixture/share/out"
+			}
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "holds a simple write to an automatically loaded configuration file",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": {
+				"command": "echo FixtureMarker2026 > ~/.curlrc"
+			}
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "checks literal output directed to an environment file",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": {
+				"command": "echo FixtureMarker2026 > .env"
+			}
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "checks relative fish configuration files under an explicit working directory",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": {
+				"command": "echo FixtureMarker2026 > fixture.fish",
+				"workdir": "/project/fish/conf.d"
+			}
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "leaves an otherwise local command unchecked in a remote working directory",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": {
+				"command": "pwd",
+				"workdir": "//fixture/share"
+			}
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "matches a marker in the remote directory alone",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": {
+				"command": "pwd",
+				"workdir": "//fixture/FixtureMarker2026"
+			}
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "checks literal writes from an explicit local working directory",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": {
+				"command": "echo FixtureMarker2026 > notes.txt",
+				"workdir": "/project"
+			}
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "checks a protected value in the path of a supported find",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "find ../fixtures/FixtureMarker2026 -name guide.txt" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "checks a home-relative directory argument",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "cd ~/fixtures/FixtureMarker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "leaves file output unchecked for an ordinary redirect target",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "cat notes.txt > archive/notes.copy" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "clears supported literal printf output without a protected value",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "printf %s complete > notes.txt", "workdir": "/project" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false
+	},
+	{
+		"name": "leaves an implicit working directory unchecked",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "cd" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "leaves a relative working directory unchecked",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "pwd", "workdir": "fixtures" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "matches a value in a relative working directory for an empty command",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "", "workdir": "../FixtureMarker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": true
+	},
+	{
+		"name": "leaves a home-relative working directory unchecked for an empty command",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "", "workdir": "~/fixtures" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "leaves a parent segment in an absolute working directory unchecked",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "pwd", "workdir": "/project/../fixtures" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "matches a value present only in a simple absolute working directory",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "pwd", "workdir": "/project/FixtureMarker2026" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
 		"expectMatched": true
 	}
 ]

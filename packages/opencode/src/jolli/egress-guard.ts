@@ -2,11 +2,10 @@
  * WHETHER A JOLLI CODE CALL THAT WOULD SEND TEXT OFF THE STUDENT'S MACHINE MAY RUN: a page fetch, a web search
  * or a shell command that may reach the network, judged before it runs on the arguments it would run with.
  *
- * ⚠ A SHELL COMMAND MAY REACH THE NETWORK UNLESS IT RUNS ONLY LOCAL BUILTINS. Engine 8 cannot tell what an
- * unrecognized program does, so `ls`, `sed` and `npm test` are outlets as `curl` is, and the gateway judges alike.
- * Under `enforce`, a purely local command that carries a secret (`sed -i 's/X/<secret>/' file`) is refused and
- * closes the outlets, and any outlet is refused as unchecked while a source is incomplete or the rules are
- * unavailable. That is the chosen trade: no reliable answer is a refusal (below).
+ * Engine 9 reads supported literal commands and checks their arguments and destinations.
+ * If a command is opaque and the session has a protected value, an enforce step refuses
+ * the call as unchecked unless the guard can confirm a match. A confirmed match closes
+ * the outlets. The gateway uses the same classifier and matcher.
  *
  * ⚠ A REFUSAL CLOSES ITS OWN SESSION AND ITS DESCENDANTS, NEVER ITS PARENT OR SIBLINGS. A refused subagent can
  * still return the secret to its parent, which may send it on transformed (base64, say). That is a known gap:
@@ -40,7 +39,7 @@ import { refusalTag, refusalText, type RefusalKind } from "@opencode-ai/core/jol
 import { outletOf, type OutletCall } from "@opencode-ai/core/jolli/egress-outlets"
 import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
 import { ENGINE_VERSION, SCHEMA_VERSION } from "@opencode-ai/core/jolli/egress-rules"
-import { matchSecrets, type MatchResult } from "@opencode-ai/core/jolli/egress-secrets"
+import { matchSecretsForCall, type MatchResult } from "@opencode-ai/core/jolli/egress-secrets"
 import { EgressSteps, type EgressStepBinding } from "@opencode-ai/core/jolli/egress-step"
 import { isJolliProviderId } from "@opencode-ai/core/jolli/gateway-config"
 import type { OrgScope } from "@opencode-ai/core/jolli/org-scoped-id"
@@ -50,7 +49,7 @@ import { SessionID } from "@/session/schema"
 import { MessageV2 } from "@/session/message-v2"
 import { sourcesOf, type Source } from "./egress-sources"
 
-/** How long a call waits for its step's rule table, and then for its session's sources. */
+/** The deadline for each rule lookup, source read, and outlet-text scan. */
 const CHECK_TIMEOUT = "5 seconds"
 
 /** How many times a report is sent before it is given up. */
@@ -128,7 +127,7 @@ export const check = Effect.fn("EgressGuard.check")(function* (input: CheckInput
           Effect.catchCause(() => Effect.succeed(Option.none<JolliEgressRuleStore.CurrentRules>())),
         )
       : Option.some(ensured)
-  // The table decides what an outlet is, so the step's own table is made current before a call is let through.
+  // The step's bound table determines which calls are outlets.
   const outlet =
     ensured === undefined || ensured === "unavailable"
       ? outletWithoutRules(input.tool, input.args, rules)
@@ -143,7 +142,10 @@ export const check = Effect.fn("EgressGuard.check")(function* (input: CheckInput
     binding,
     rules: Option.getOrUndefined(rules),
     // A page fetch or web search refused for want of a table may carry no text at all.
-    outboundLength: Option.isSome(outlet) && outlet.value?.text ? outlet.value.text.length : undefined,
+    outboundLength:
+      Option.isSome(outlet) && outlet.value !== undefined
+        ? outlet.value.text.length + (outlet.value.shell?.workdir?.length ?? 0)
+        : undefined,
   }
   if (input.studentAdmission.unavailable) return yield* refuse("unchecked", call)
   const closure = yield* isClosed(input)
@@ -164,14 +166,17 @@ export const check = Effect.fn("EgressGuard.check")(function* (input: CheckInput
     rules: rules.value,
     toolOutputMaxChars: undefined,
   }).pipe(Effect.timeoutOption(CHECK_TIMEOUT), Effect.exit)
-  if (Exit.isFailure(read) || Option.isNone(read.value)) return yield* refuse("unchecked", call)
+  if (Exit.isFailure(read) || Option.isNone(read.value))
+    return yield* refuse((yield* isClosed(input)) ?? "unchecked", call)
   const sources = read.value.value.sources
-  const text = outlet.value.text
-  const match = Option.liftThrowable(matchSecrets)(text, sources, rules.value, input.tool)
-  if (Option.isNone(match)) return yield* refuse("unchecked", call)
-  // A parallel call can close this turn while sources are being read.
+  const selected = outlet.value
+  const match = yield* Effect.tryPromise((signal) =>
+    matchSecretsForCall(selected.text, sources, rules.value, input.tool, signal, selected.shell),
+  ).pipe(Effect.timeout(CHECK_TIMEOUT), Effect.exit)
+  // A parallel call can close this turn while its sources are being read or checked.
   const afterRead = yield* isClosed(input)
   if (afterRead) return yield* refuse(afterRead, call)
+  if (Exit.isFailure(match) || match.value.unchecked) return yield* refuse("unchecked", call)
   if (!match.value.matched) return input.studentAdmission.ancestors ? undefined : yield* refuse("unchecked", call)
   const found = { ...call, match: match.value, sources }
   if (mode !== "enforce") return yield* refuse("unchecked", found)
