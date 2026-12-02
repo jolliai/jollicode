@@ -733,6 +733,13 @@ export const AssignmentTask = Schema.Struct({
   handedInAt: Schema.NullOr(Schema.String),
   /** The session handed in for it, when that was a Jolli Code session. */
   handedInSessionID: Schema.NullOr(Schema.String),
+  /** At group work, the member who handed it in, by user id. Absent at an individual's, or when nobody is recorded. */
+  handedInByUserId: optional(Schema.Int),
+  /**
+   * At group work, the member who handed it in, by name, when that was not the viewer. Absent at an individual's, for
+   * the viewer's own hand-in, or when nobody is named.
+   */
+  handedInByName: optional(Schema.String),
   /** Whether the student owes it: a task whose agent was deleted, never handed in, is owed by nobody. */
   owed: Schema.Boolean,
   /** Students may skip it: not needed to turn in. Absent for a required task. */
@@ -787,6 +794,11 @@ export const Assignment = Schema.Struct({
   description: Schema.String,
   /** Who set it, for the turn-in confirmation's "{name} can review it". Null when unnamed. */
   authorName: Schema.NullOr(Schema.String),
+  /**
+   * The student's group, at group work: the work is the group's, each member works in their own sessions, and any
+   * member hands a task in for all. Absent at an individual's assignment.
+   */
+  group: optional(Schema.Struct({ name: Schema.String, members: Schema.Array(Schema.String) })),
   /** Turned in: nothing more is handed in from here. */
   turnedIn: Schema.Boolean,
   /** Every required task is handed in and the assignment is not yet turned in; optional ones need not be. */

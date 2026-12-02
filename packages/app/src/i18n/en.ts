@@ -1,11 +1,13 @@
 import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 
 import { GROUP_CHAT_ENGLISH } from "./group-chat-en"
+import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 import { DESKTOP_NATIVE_ENGLISH } from "./desktop-native"
 
 export const dict = {
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_CHAT_ENGLISH,
+  ...GROUP_ASSIGNMENT_ENGLISH,
   ...DESKTOP_NATIVE_ENGLISH,
   "command.category.suggested": "Suggested",
   "command.category.view": "View",

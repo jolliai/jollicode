@@ -1,6 +1,7 @@
 import {
   createChat,
   groupChatFailure,
+  groupViewer,
   knownGroupHome,
   listChats,
   openChat,
@@ -419,9 +420,19 @@ export const jolliHandlers = HttpApiBuilder.group(RootHttpApi, "jolli", (handler
     const answerFor = Effect.fn("JolliHttpApi.answerFor")(function* (
       course: StudentCourse,
       assignment: StudentAssignment,
+      request: GatewayRequest,
     ) {
-      const locals = yield* localSessions(taskSessionIDs(assignment))
-      return { status: "ok" as const, assignment: projectAssignment(course, assignment, locals, Date.now()) }
+      // At group work, each member's sessions are their own: only the signed-in member's count here. Read only then,
+      // since naming the viewer may cost a profile read.
+      const viewerId = assignment.group
+        ? yield* Effect.promise(() =>
+            credentialSubject()
+              .then((subject) => groupViewer(request, subject))
+              .catch(() => undefined),
+          )
+        : undefined
+      const locals = yield* localSessions(taskSessionIDs(assignment, viewerId))
+      return { status: "ok" as const, assignment: projectAssignment(course, assignment, locals, Date.now(), viewerId) }
     })
 
     /** The course an assignment is in, as the catalogue names it; one it does not hold goes unnamed. */
@@ -504,12 +515,12 @@ export const jolliHandlers = HttpApiBuilder.group(RootHttpApi, "jolli", (handler
       const kept = ctx.query.fresh
         ? undefined
         : JolliAssignmentCache.assignment(request.identity, ctx.params.courseId, ctx.params.assignmentId, Date.now())
-      if (kept) return yield* answerFor(course, kept)
+      if (kept) return yield* answerFor(course, kept, request)
       return yield* fetchStudentAssignment(request, target.courseId, Number(ctx.params.assignmentId)).pipe(
         Effect.tap((read) =>
           Effect.sync(() => JolliAssignmentCache.keep(request.identity, ctx.params.courseId, read, Date.now())),
         ),
-        Effect.flatMap((read) => answerFor(course, read)),
+        Effect.flatMap((read) => answerFor(course, read, request)),
         Effect.catch((error) => assignmentFailed(error, request.token)),
       )
     })
@@ -527,7 +538,7 @@ export const jolliHandlers = HttpApiBuilder.group(RootHttpApi, "jolli", (handler
         Effect.tap((read) =>
           Effect.sync(() => JolliAssignmentCache.turnedIn(request.identity, ctx.params.courseId, read, Date.now())),
         ),
-        Effect.flatMap((read) => answerFor(course, read)),
+        Effect.flatMap((read) => answerFor(course, read, request)),
         /**
          * ⚠ A TURN-IN THAT FAILED WITHOUT A REFUSAL MAY HAVE LANDED, as the hand-in tools' writes may: the
          * kept copies go, so the student's retry reads what the gateway now has rather than offering a

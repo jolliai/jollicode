@@ -464,6 +464,8 @@ const StudentAssignmentAttempt = Schema.Struct({
   /** The session's public id: the id this client gave it. */
   conversationId: Schema.String,
   countedAt: Schema.NullOr(Schema.String),
+  /** Who opened it, at group work, where each member's sessions are their own. Absent at an individual's. */
+  startedBy: Schema.optional(Schema.NullOr(Schema.Number)),
 })
 
 /** What a student handed in for a part. jolliedu `StudentAssignmentSubmission`, trimmed. */
@@ -471,6 +473,10 @@ const StudentAssignmentSubmission = Schema.Struct({
   completionKind: Schema.optional(Schema.Literals(["hand_in", "participation"])),
   attemptId: Schema.Number,
   submittedAt: Schema.String,
+  /** The member who handed it in, at group work; null once they are gone. Absent at an individual's. */
+  submittedBy: Schema.optional(Schema.NullOr(Schema.Number)),
+  /** That member's name, even after they left the group; null when nameless. Absent from an older gateway. */
+  submittedByName: Schema.optional(Schema.NullOr(Schema.String)),
 })
 
 /** One agent part, from the student's side. jolliedu `StudentAgentTask`, trimmed. */
@@ -547,6 +553,14 @@ export const StudentAssignment = Schema.Struct({
   status: Schema.String,
   progress: AssignmentProgress,
   authorName: Schema.NullOr(Schema.String),
+  /** The student's group, at group work: whose the work is. Absent at an individual's assignment. */
+  group: Schema.optional(
+    Schema.Struct({
+      id: Schema.Number,
+      name: Schema.String,
+      members: Schema.Array(Schema.Struct({ id: Schema.Number, name: Schema.NullOr(Schema.String) })),
+    }),
+  ),
   parts: Schema.Array(StudentAssignmentPart),
 }).annotate({ identifier: "JolliApi.StudentAssignment" })
 export interface StudentAssignment extends Schema.Schema.Type<typeof StudentAssignment> {}
@@ -1138,6 +1152,7 @@ export const previewHandIn = (request: GatewayRequest, input: HandInInput) =>
     HandInPreview,
     handInBody(input),
     "90 seconds",
+    { [JOLLI_CODE_PARTICIPATION_HEADER]: JOLLI_CODE_PARTICIPATION_VERSION },
   )
 
 /**
@@ -1154,6 +1169,7 @@ export const handIn = (request: GatewayRequest, input: HandInInput & { readonly 
     HandInResult,
     { ...handInBody(input), throughSeq: input.throughSeq },
     "30 seconds",
+    { [JOLLI_CODE_PARTICIPATION_HEADER]: JOLLI_CODE_PARTICIPATION_VERSION },
   )
 
 /** Turn the whole assignment in. The answer is the assignment as it now stands. */

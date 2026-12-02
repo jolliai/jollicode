@@ -257,7 +257,7 @@ const main = Effect.gen(function* () {
   app.commandLine.appendSwitch("proxy-bypass-list", "<-loopback>")
   const features = app.commandLine.getSwitchValue("enable-features")
   app.commandLine.appendSwitch("enable-features", features ? `${jsCallStackFeature},${features}` : jsCallStackFeature)
-  if (!app.isPackaged) app.commandLine.appendSwitch("remote-debugging-port", "9222")
+  if (!app.isPackaged) app.commandLine.appendSwitch("remote-debugging-port", devToolsPort())
 
   if (!app.requestSingleInstanceLock()) {
     app.quit()
@@ -532,3 +532,14 @@ const main = Effect.gen(function* () {
 })
 
 Effect.runFork(main)
+
+/**
+ * The port a development build opens the renderer's DevTools on: 9222, unless the developer's own
+ * `packages/desktop/.env.local` sets `MAIN_VITE_REMOTE_DEBUGGING_PORT` — for a machine whose Chrome already holds
+ * 9222. A value that is not a port is ignored.
+ */
+function devToolsPort() {
+  const configured = import.meta.env.MAIN_VITE_REMOTE_DEBUGGING_PORT?.trim()
+  const port = configured ? Number(configured) : Number.NaN
+  return Number.isInteger(port) && port > 0 && port < 65536 ? String(port) : "9222"
+}

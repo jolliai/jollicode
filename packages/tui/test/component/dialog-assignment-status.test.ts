@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { Jolli } from "@opencode-ai/schema/jolli"
-import { taskCount, taskStatus } from "../../src/component/dialog-assignment"
+import { taskCount, taskStatus, titleOf } from "../../src/component/dialog-assignment"
 
 function task(overrides: Partial<Jolli.AssignmentTask> = {}): Jolli.AssignmentTask {
   return {
@@ -69,4 +69,30 @@ test("counts optional tasks apart from the ones to hand in", () => {
   expect(taskCount({ ...summary, tasksHandedIn: 0, tasksTotal: 0, optionalHandedIn: 1, optionalTotal: 2 })).toBe(
     "1/2 optional tasks handed in",
   )
+})
+
+test("at group work, says who handed a task in, and names the group in the title", () => {
+  expect(taskStatus(task({ handedInAt: "2026-10-21T10:00:00Z", handedInByName: "Ben" }), when)).toBe(
+    "Handed in by Ben 2026-10-21",
+  )
+  const assignment = {
+    id: "40",
+    courseId: "7",
+    courseCode: "CS 310",
+    title: "Lab 3",
+    dueAt: null,
+    stopAtDue: false,
+    tasksHandedIn: 0,
+    tasksTotal: 1,
+    description: "",
+    authorName: null,
+    turnedIn: false,
+    readyToTurnIn: false,
+    tasks: [task()],
+  } satisfies Jolli.Assignment
+  expect(titleOf(assignment)).toBe("Lab 3")
+  expect(titleOf({ ...assignment, group: { name: "Team 3", members: ["Ana", "Ben"] } })).toBe(
+    "Lab 3 · Team 3: Ana, Ben",
+  )
+  expect(titleOf(undefined)).toBe("Assignment")
 })

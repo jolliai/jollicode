@@ -4,6 +4,8 @@ interface ImportMetaEnv {
   readonly JOLLICODE_GATEWAY_URL: string
   // Build-time CLI release pinned for the WSL installer; empty in local builds. See electron.vite.config.ts.
   readonly JOLLICODE_CLI_VERSION: string
+  // Development only: the renderer's DevTools port, from a local `.env.local`; absent means 9222. See index.ts.
+  readonly MAIN_VITE_REMOTE_DEBUGGING_PORT?: string
 }
 
 interface ImportMeta {

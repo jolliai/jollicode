@@ -295,6 +295,107 @@ describe("todoAssignments", () => {
 })
 
 describe("projectAssignment", () => {
+  const TEAM_3 = {
+    id: 3,
+    name: "Team 3",
+    members: [
+      { id: 1, name: "Ana" },
+      { id: 2, name: "Ben" },
+      { id: 3, name: null },
+    ],
+  }
+
+  /**
+   * Team 3's task as the gateway answers Ana (1): her own session only, though Ben (2) handed in his, which is on his
+   * machine and never listed to her.
+   */
+  function groupRead(submission: Partial<{ submittedBy: number | null; submittedByName: string | null }> = {}) {
+    return assignment(
+      [
+        part({
+          attempts: [{ id: 1, conversationId: "ses_ana", countedAt: null, startedBy: 1 }],
+          submission: {
+            attemptId: 2,
+            submittedAt: "2026-10-22T10:00:00Z",
+            submittedBy: 2,
+            submittedByName: "Ben",
+            ...submission,
+          },
+        }),
+      ],
+      { group: TEAM_3 },
+    )
+  }
+
+  test("at group work, names the classmate who handed the task in, by the gateway's name", () => {
+    const locals = new Map([["ses_ana", { directory: "/work/lab", updated: 1 }]])
+    const projected = projectAssignment(CS310, groupRead(), locals, NOW, 1)
+    expect(projected.group).toEqual({ name: "Team 3", members: ["Ana", "Ben"] })
+    expect(projected.tasks[0]).toMatchObject({
+      local: { sessionID: "ses_ana", directory: "/work/lab" },
+      elsewhere: false,
+      handedInSessionID: null,
+      handedInByUserId: 2,
+      handedInByName: "Ben",
+    })
+    expect(taskSessionIDs(groupRead(), 1)).toEqual(["ses_ana"])
+    expect(Schema.decodeUnknownSync(Jolli.Assignment)(projected).group?.name).toBe("Team 3")
+  })
+
+  // Ben handed in, then moved to another group: the gateway still names him; an older one leaves the group's list.
+  test("names a submitter who left the group, and falls back to the group's list for an older gateway", () => {
+    const left = projectAssignment(CS310, groupRead({ submittedBy: 9, submittedByName: "Chen" }), new Map(), NOW, 1)
+    expect(left.tasks[0]).toMatchObject({ handedInByUserId: 9, handedInByName: "Chen" })
+    const older = projectAssignment(CS310, groupRead({ submittedByName: undefined }), new Map(), NOW, 1)
+    expect(older.tasks[0]?.handedInByName).toBe("Ben")
+    const nameless = projectAssignment(CS310, groupRead({ submittedBy: 3, submittedByName: null }), new Map(), NOW, 1)
+    expect(nameless.tasks[0]).toMatchObject({ handedInByUserId: 3 })
+    // The gateway's null — a nameless or deactivated account — is its word, not a gap the group's list fills.
+    expect(nameless.tasks[0]).not.toHaveProperty("handedInByName")
+    const deactivated = projectAssignment(CS310, groupRead({ submittedByName: null }), new Map(), NOW, 1)
+    expect(deactivated.tasks[0]).not.toHaveProperty("handedInByName")
+  })
+
+  test("names nobody for the viewer's own hand-in", () => {
+    const own = assignment(
+      [
+        part({
+          attempts: [{ id: 1, conversationId: "ses_ana", countedAt: null, startedBy: 1 }],
+          submission: { attemptId: 1, submittedAt: "2026-10-22T10:00:00Z", submittedBy: 1, submittedByName: "Ana" },
+        }),
+      ],
+      { group: TEAM_3 },
+    )
+    const projected = projectAssignment(CS310, own, new Map(), NOW, 1)
+    expect(projected.tasks[0]).toMatchObject({ handedInSessionID: "ses_ana", handedInByUserId: 1 })
+    expect(projected.tasks[0]).not.toHaveProperty("handedInByName")
+  })
+
+  // A second guard: a gateway that lists a classmate's session never has it counted as the viewer's.
+  test("counts only the viewer's own sessions, and every one when the viewer is unknown", () => {
+    const listed = assignment(
+      [
+        part({
+          attempts: [
+            { id: 1, conversationId: "ses_ana", countedAt: null, startedBy: 1 },
+            { id: 2, conversationId: "ses_ben", countedAt: null, startedBy: 2 },
+          ],
+        }),
+      ],
+      { group: TEAM_3 },
+    )
+    expect(taskSessionIDs(listed, 1)).toEqual(["ses_ana"])
+    expect(
+      projectAssignment(CS310, listed, new Map([["ses_ana", { directory: "/w", updated: 1 }]]), NOW, 1).tasks[0],
+    ).toMatchObject({ elsewhere: false })
+    expect(taskSessionIDs(listed)).toEqual(["ses_ana", "ses_ben"])
+    expect(projectAssignment(CS310, listed, new Map(), NOW).tasks[0]?.elsewhere).toBe(true)
+    const individual = projectAssignment(CS310, assignment([part()]), new Map(), NOW, 1)
+    expect(individual).not.toHaveProperty("group")
+    expect(individual.tasks[0]).not.toHaveProperty("handedInByName")
+    expect(individual.tasks[0]).not.toHaveProperty("handedInByUserId")
+  })
+
   test("retains ordered waits for Code and every web task kind through both schema layers", async () => {
     const orderWait = { taskId: 41, taskName: "Review materials" }
     const read = assignment([
@@ -808,7 +909,7 @@ describe("the assignment calls", () => {
     expect(started).toEqual({ opener: "Hi Jordan.", binding: { courseId: "7", assistantId: "13" } })
     expect(h.seen[0]?.url).toBe("https://acme.jolli.ai/api/courses/7/assignments/40/parts/42/jolli-code/sessions")
     expect(bodyOf(h.seen[0])).toEqual({ publicSessionId: "ses_a" })
-    expect(h.seen[0]?.headers["x-jolli-assignment-participation"]).toBe("1")
+    expect(h.seen[0]?.headers["x-jolli-assignment-participation"]).toBe("2")
   })
 
   test("preview and hand in send the same session, reflection and project; the hand-in names where to stop", async () => {
@@ -823,6 +924,9 @@ describe("the assignment calls", () => {
     expect(handed.owedCount).toBe(0)
     expect(bodyOf(h.seen[0])).toEqual({ publicSessionId: "ses_a", reflection: "why", project })
     expect(bodyOf(h.seen[1])).toEqual({ publicSessionId: "ses_a", reflection: "why", project, throughSeq: 77 })
+    // A group task's preview and hand-in are refused to a client that doesn't say it knows group tasks.
+    expect(h.seen[0]?.headers["x-jolli-assignment-participation"]).toBe("2")
+    expect(h.seen[1]?.headers["x-jolli-assignment-participation"]).toBe("2")
   })
 
   /** ⚠ THE SENTENCE IS THE GATEWAY'S, WITH ITS NEXT STEP; THE TOOL PASSES IT ON AS IT IS. */

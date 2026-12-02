@@ -66,8 +66,21 @@ export function taskStatus(task: Jolli.AssignmentTask, at: (instant: string) => 
     const copy = taskOrderCopy(task.orderWait.taskName, locale)
     return standing.optional ? copy.optionalSubmitFirst : copy.submitFirst
   }
-  const words = task.handedInAt ? `${STANDING[standing.kind]} ${at(task.handedInAt)}` : STANDING[standing.kind]
+  // At group work, any member may hand a task in for the group: say who did.
+  const label =
+    standing.kind === "handed-in" && task.handedInByName
+      ? `Handed in by ${task.handedInByName}`
+      : STANDING[standing.kind]
+  const words = task.handedInAt ? `${label} ${at(task.handedInAt)}` : label
   return standing.optional ? `Optional · ${words}` : words
+}
+
+/** The dialog's title: the assignment, and at group work the group it is the work of ("Lab 3 · Team 3: Ana, Ben"). */
+export function titleOf(assignment: Jolli.Assignment | undefined) {
+  if (!assignment) return "Assignment"
+  if (!assignment.group) return assignment.title
+  const members = assignment.group.members.join(", ")
+  return `${assignment.title} · ${assignment.group.name}${members ? `: ${members}` : ""}`
 }
 
 /** How much of an assignment is handed in: "1/2 tasks handed in · 0/1 optional", or "1/2 optional tasks handed in". */
@@ -280,7 +293,7 @@ export function DialogAssignmentTasks(props: { courseId: string; assignmentId: s
 
   return (
     <DialogSelect
-      title={assignment()?.title ?? "Assignment"}
+      title={titleOf(assignment())}
       options={options()}
       showDisabled
       footer={

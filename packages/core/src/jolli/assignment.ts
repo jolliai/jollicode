@@ -208,12 +208,18 @@ export type LocalSession = { readonly directory: string; readonly updated: numbe
  *
  * ⚠ THE HANDED-IN SESSION IS NAMED BY ID, so a session's header can say "Handed in" by comparing its
  * own id rather than asking anything else.
+ *
+ * ⚠ AT GROUP WORK, ONLY THE VIEWER'S OWN SESSIONS ARE THEIRS TO CONTINUE. The gateway lists only the viewer's own
+ * sessions at a group's task, and the handed-in one only when it is theirs, so `handedInSessionID` is null when a
+ * classmate handed in: `handedInByName` says who. The viewer filter here is a second guard, for a gateway that lists
+ * more. `viewerId` is the signed-in user's id; without it, every listed session counts and every hand-in is named.
  */
 export function projectAssignment(
   course: StudentCourse,
   assignment: StudentAssignment,
   locals: ReadonlyMap<string, LocalSession>,
   now: number,
+  viewerId?: number,
 ): Jolli.Assignment {
   // A task's assistant lives in its course's org, so its id names that org as the course's does.
   const org = parseOrgScopedId(course.id)?.org
@@ -254,7 +260,19 @@ export function projectAssignment(
       completionKind === "hand_in" && part.submission
         ? part.attempts.find((attempt) => attempt.id === part.submission?.attemptId)
         : undefined
-    const sessions = place === "jolli_code" ? part.attempts.map((attempt) => attempt.conversationId) : []
+    const sessions =
+      place === "jolli_code"
+        ? part.attempts.filter((attempt) => isOwnAttempt(attempt, viewerId)).map((attempt) => attempt.conversationId)
+        : []
+    // Who handed it in, at group work. Named only when it was someone else: the viewer's own reads "Handed in". The
+    // gateway names the member, who may have left the group since; the group's list is the fallback for an older one.
+    const submittedBy = assignment.group ? part.submission?.submittedBy : undefined
+    const handedInByName =
+      submittedBy === undefined || submittedBy === null || submittedBy === viewerId
+        ? undefined
+        : part.submission?.submittedByName !== undefined
+          ? (part.submission.submittedByName ?? undefined)
+          : memberName(assignment.group, submittedBy)
     const here = sessions
       .flatMap((sessionID) => {
         const found = locals.get(sessionID)
@@ -280,6 +298,8 @@ export function projectAssignment(
         : {}),
       handedInAt: part.submission?.submittedAt ?? null,
       handedInSessionID: place === "jolli_code" ? (handedIn?.conversationId ?? null) : null,
+      ...(submittedBy === undefined || submittedBy === null ? {} : { handedInByUserId: submittedBy }),
+      ...(handedInByName === undefined ? {} : { handedInByName }),
       owed: part.owed,
       ...(part.optional && { optional: true }),
       ...orderWaitOf(part.orderWait),
@@ -299,6 +319,14 @@ export function projectAssignment(
     dueAt: assignment.dueAt,
     stopAtDue: assignment.stopAtDue,
     authorName: assignment.authorName,
+    ...(assignment.group
+      ? {
+          group: {
+            name: assignment.group.name,
+            members: assignment.group.members.flatMap((member) => (member.name ? [member.name] : [])),
+          },
+        }
+      : {}),
     tasksHandedIn: required.filter((task) => task.handedInAt !== null).length,
     tasksTotal: required.length,
     ...(optional.length > 0
@@ -318,12 +346,33 @@ function isRequired(task: Pick<Jolli.AssignmentTask, "owed" | "optional">) {
   return task.owed && task.optional !== true
 }
 
-/** Every session id the assignment's Jolli Code tasks were started under, for the local lookup. */
-export function taskSessionIDs(assignment: StudentAssignment) {
+/**
+ * Every session id the assignment's Jolli Code tasks were started under, for the local lookup: at group work only the
+ * viewer's own, since another member's session is on their machine.
+ */
+export function taskSessionIDs(assignment: StudentAssignment, viewerId?: number) {
   return assignment.parts
     .filter(isAgentPart)
     .filter((part) => part.workedIn === "jolli_code")
-    .flatMap((part) => part.attempts.map((attempt) => attempt.conversationId))
+    .flatMap((part) =>
+      part.attempts.filter((attempt) => isOwnAttempt(attempt, viewerId)).map((attempt) => attempt.conversationId),
+    )
+}
+
+/** Whether an attempt is the viewer's: any at an individual's task, only those they started at a group's. */
+function isOwnAttempt(attempt: { readonly startedBy?: number | null }, viewerId: number | undefined) {
+  return (
+    viewerId === undefined ||
+    attempt.startedBy === undefined ||
+    attempt.startedBy === null ||
+    attempt.startedBy === viewerId
+  )
+}
+
+/** A group member's name by id, when the group names them. */
+function memberName(group: StudentAssignment["group"], id: number | null | undefined) {
+  if (!group || id === undefined || id === null) return undefined
+  return group.members.find((member) => member.id === id)?.name ?? undefined
 }
 
 /** The current task mode comes from its delivery settings, independently of a prior receipt. */
