@@ -1,0 +1,50 @@
+id: jolli-browser-globals
+valid:
+  - new Uint8Array([0x61])
+  - const word = "Buffer"
+  - const input = { process(data) { return data } }
+  - input.process(value)
+  - input["process"](value)
+  - "const { process: transform } = input"
+  - Reflect.get(input, "process")
+  - globalThis["fetch"](request)
+  - Reflect.get(globalThis, "fetch")
+  - window.location.href
+  - globalThis.fetch(request)
+  - import.meta.url
+  - import.meta.resolve("./course.js")
+  - import.meta["url"]
+  - const settings = entry.env
+invalid:
+  - Buffer.from("a")
+  - type Bytes = Buffer
+  - process.env.JOLLI_URL
+  - Bun.file("local")
+  - require("crypto")
+  - globalThis.Buffer.from("a")
+  - globalThis["require"]("crypto")
+  - (globalThis as any).process
+  - window.Buffer
+  - self.process
+  - self?.["process"]
+  - const host = globalThis; host.process
+  - "const { process: p } = window"
+  - const { Buffer } = self
+  - 'globalThis["pro" + "cess"]'
+  - Reflect.get(globalThis, "process")
+  - 'Reflect.get(window, "pro" + "cess")'
+  - eval(input)
+  - new Function(input)
+  - Function(input)
+  - globalThis.Function(input)
+  - global.console.log(message)
+  - __dirname
+  - __filename
+  - module.exports
+  - exports.name = value
+  - Deno.env
+  - setImmediate(callback)
+  - clearImmediate(timer)
+  - import.meta.env.JOLLI_URL
+  - (import.meta as any)["env"]
+  - const meta = import.meta; meta.env

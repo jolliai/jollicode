@@ -122,6 +122,9 @@ jobs:
           fi
           GITHUB_ACTIONS=false bun turbo test --concurrency=3
 
+      - name: Check compiled Jolli adapters
+        run: bun --cwd packages/cli script/jolli-probe.ts
+
       - name: Verify packed codemode package
         working-directory: packages/codemode
         run: bun run pack

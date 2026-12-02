@@ -2,7 +2,7 @@ export * as StorageFailure from "./storage-failure.js"
 
 import { resultCode } from "#sqlite"
 import { EffectDrizzleQueryError } from "drizzle-orm/effect-core/errors"
-import { Cause } from "effect"
+import { Cause, Schedule } from "effect"
 import { isSqlError, type SqlError } from "effect/sql/SqlError"
 
 // SQLite primary result codes that mean storage itself can't be used, as opposed to a bad statement or a constraint,
@@ -32,6 +32,23 @@ export function fromSqlError(error: SqlError) {
   // An extended result code (SQLITE_IOERR_WRITE) keeps its primary code in the low byte.
   return code === undefined ? undefined : messages.get(code & 0xff)
 }
+
+/** SQLite write contention allows retry after the entire transaction has rolled back. */
+function isBusy(error: unknown): boolean {
+  if (isSqlError(error)) return ((resultCode(error.reason.cause) ?? 0) & 0xff) === 5
+  return (
+    error instanceof EffectDrizzleQueryError &&
+    Cause.isCause(error.cause) &&
+    error.cause.reasons.length > 0 &&
+    error.cause.reasons.every((reason) => Cause.isFailReason(reason) && isBusy(reason.error))
+  )
+}
+
+// Keep waiting until startup is canceled or the writer finishes. Retry only typed busy failures.
+export const startupRetry = Schedule.spaced("250 millis").pipe(
+  Schedule.jittered,
+  Schedule.while(({ input }) => isBusy(input)),
+)
 
 // A failed transaction boundary is a SqlError; a failed query is a query error holding the Cause of its SqlError.
 function sqlErrors(cause: Cause.Cause<unknown>): SqlError[] {

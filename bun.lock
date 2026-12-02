@@ -242,6 +242,7 @@
         "@modelcontextprotocol/server": "2.4.0",
         "@opencode/ai": "workspace:*",
         "@opencode/codemode": "workspace:*",
+        "@opencode/jolli": "workspace:*",
         "@opencode/plugin": "workspace:*",
         "@opencode/plugin-browser": "workspace:*",
         "@opencode/pty": "0.6.0",
@@ -489,6 +490,20 @@
       "dependencies": {
         "effect": "catalog:",
         "prettier": "3.6.2",
+      },
+      "devDependencies": {
+        "@tsconfig/bun": "catalog:",
+        "@types/bun": "catalog:",
+        "@typescript/native": "catalog:",
+      },
+    },
+    "packages/jolli": {
+      "name": "@opencode/jolli",
+      "version": "2.4.3",
+      "dependencies": {
+        "@opencode/schema": "workspace:*",
+        "@opencode/util": "workspace:*",
+        "effect": "catalog:",
       },
       "devDependencies": {
         "@tsconfig/bun": "catalog:",
@@ -1885,6 +1900,8 @@
     "@opencode/http-recorder": ["@opencode/http-recorder@workspace:packages/http-recorder"],
 
     "@opencode/httpapi-codegen": ["@opencode/httpapi-codegen@workspace:packages/httpapi-codegen"],
+
+    "@opencode/jolli": ["@opencode/jolli@workspace:packages/jolli"],
 
     "@opencode/latex": ["@opencode/latex@workspace:packages/latex"],
 

@@ -1,0 +1,35 @@
+id: jolli-browser-imports
+valid:
+  - import { base64Encode } from "@opencode/util/encode"
+  - export { Jolli } from "@opencode/schema/jolli"
+  - import { Schema } from "effect"
+  - import type { Info } from "../info.js"
+  - const documentation = "node:crypto"
+  - import("./course.js")
+  - import(/* course */ "./course.js")
+  - 'import("./course.js", { with: { type: "json" } })'
+  - type Contract = typeof import("@opencode/schema/jolli")
+invalid:
+  - import { createHash } from "node:crypto"
+  - import { createHash } from "crypto"
+  - import type { Stats } from "fs"
+  - import x = require("fs")
+  - import x = require("./course.js")
+  - import type { Session } from "@opencode/core/session"
+  - export { Something } from "@opencode/server"
+  - export type { Api } from "@opencode/protocol"
+  - export { plugin } from "@opencode/plugin/plugin"
+  - import { SDK } from "@opencode/sdk"
+  - import { Simulation } from "@opencode/simulation"
+  - import { Plugin } from "@opencode/plugin-browser"
+  - import('bun')
+  - import("bun:sqlite")
+  - 'import("fs", { with: { type: "json" } })'
+  - import(`crypto`)
+  - import(specifier)
+  - type Stats = import("fs").Stats
+  - require('@opencode/core/session')
+  - import type { Client } from "@opencode/client/client"
+  - import { Dictionary } from "@opencode/util"
+  - import { Dictionary } from "@opencode/util/encode/other"
+  - import { COMMAND_PLACEHOLDER } from "@opencode/util/command-template"

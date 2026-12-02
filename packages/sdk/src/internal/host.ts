@@ -113,7 +113,7 @@ export type Interface = Effect.Success<ReturnType<typeof create>>
 
 function withPassword(fetch: typeof globalThis.fetch, password: string | undefined) {
   if (!password) return fetch
-  const authorization = `Basic ${Base64.encode(`${Brand.short}:${password}`)}`
+  const authorization = `Basic ${Base64.encode(`${Brand.authUsername}:${password}`)}`
   return Object.assign(
     (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init)

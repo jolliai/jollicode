@@ -1,18 +1,23 @@
 import { describe, expect, test } from "bun:test"
 import { $ } from "bun"
+import { mkdir, readdir, realpath, symlink } from "node:fs/promises"
 import { fileURLToPath } from "url"
 import path from "path"
 import { SqliteClient } from "@effect/sql-sqlite-bun"
 import { EffectDrizzleSqlite } from "@opencode/core/database/drizzle"
-import { Deferred, Effect, Fiber, Layer } from "effect"
+import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { SqlClient, Statement } from "effect/sql"
+import { TestClock } from "effect/testing"
 import { sql } from "drizzle-orm"
 import { DatabaseMigration } from "@opencode/core/database/migration"
 import { migrations } from "@opencode/core/database/migration.gen"
 import workspaceNameMigration from "@opencode/core/database/migration/20260410174513_workspace-name"
 import { Database } from "@opencode/core/database/database"
-import { tmpdir } from "./fixture/tmpdir"
+import { createLegacyJolliDatabase } from "./fixture/jolli-legacy"
+import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
+import { advance, trackSleeps } from "./lib/clock"
+import { it } from "./lib/effect"
 import legacyCredentialsMigration from "@opencode/core/database/migration/20260805200742_import_legacy_credentials"
 import worktreeMigration from "@opencode/core/database/migration/20260812213948_worktree"
 import previousV2Migration from "@opencode/core/database/migration/20260804233008_loose_psylocke"
@@ -119,17 +124,22 @@ describe("DatabaseMigration", () => {
     )
   })
 
-  test("rejects unknown legacy Drizzle journal timestamps instead of guessing completed migrations", async () => {
-    await expect(
-      run(
-        Effect.gen(function* () {
-          const db = yield* makeDb
-          yield* db.run(sql`CREATE TABLE __drizzle_migrations (id integer PRIMARY KEY, hash text, created_at integer)`)
-          yield* db.run(sql`INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('', 1234567890000)`)
-          yield* DatabaseMigration.applyOnly(db, [workspaceNameMigration])
-        }),
-      ),
-    ).rejects.toThrow("does not match any known migration")
+  test("rolls back the Drizzle journal import if any migration timestamp is unknown", async () => {
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`CREATE TABLE __drizzle_migrations (id integer PRIMARY KEY, hash text, created_at integer)`)
+        yield* db.run(sql`
+          INSERT INTO __drizzle_migrations (hash, created_at)
+          VALUES ('', ${Date.UTC(2026, 3, 10, 17, 45, 13)}), ('', 1234567890000)
+        `)
+        const result = yield* Effect.exit(DatabaseMigration.applyOnly(db, [workspaceNameMigration]))
+        expect(Exit.isFailure(result) && String(Cause.squash(result.cause))).toContain(
+          "does not match any known migration",
+        )
+        expect(yield* db.get(sql`SELECT name FROM sqlite_master WHERE name = 'migration'`)).toBeUndefined()
+      }),
+    )
   })
 
   test("serializes concurrent embedded initialization for one database path", async () => {
@@ -144,6 +154,149 @@ describe("DatabaseMigration", () => {
         { concurrency: "unbounded" },
       ).pipe(Effect.provideService(Global.Service, Global.make({ data: tmp.path }))),
     )
+  })
+
+  test.each([
+    { label: "empty", legacy: false },
+    { label: "legacy", legacy: true },
+  ])("opens the same $label database from two processes", async ({ legacy }) => {
+    await using tmp = await tmpdir()
+    const filename = path.join(tmp.path, "concurrent.sqlite")
+    const existing = legacy ? await createLegacyJolliDatabase(filename) : undefined
+    const expected = new Set([...(existing?.migrations ?? []), ...migrations.map((migration) => migration.id)])
+    const program = `
+      import { Effect, Logger } from "effect"
+      import { Database } from "@opencode/core/database/database"
+      import { Global } from "@opencode/util/global"
+      import { dirname } from "node:path"
+      const filename = process.argv[1]
+      console.log("ready")
+      await Bun.stdin.text()
+      const count = await Effect.runPromise(
+        Effect.gen(function* () {
+          const database = yield* Database.Service
+          const row = yield* database.db.get("SELECT count(*) AS count FROM migration")
+          return row.count
+        }).pipe(
+          Effect.provide(Database.layer({ path: filename })),
+          Effect.provideService(Global.Service, Global.make({ data: dirname(filename) })),
+          Effect.provide(Logger.layer([])),
+          Effect.scoped,
+        ),
+      )
+      console.log(count)
+    `
+    const children = [1, 2].map(() =>
+      Bun.spawn([process.execPath, "-e", program, filename], {
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      }),
+    )
+    const readers = children.map((child) => child.stdout.getReader())
+    try {
+      await Promise.all(
+        readers.map(async (reader) => {
+          expect(new TextDecoder().decode((await reader.read()).value).trim()).toBe("ready")
+        }),
+      )
+      for (const child of children) child.stdin.end()
+      await Promise.all(
+        children.map(async (child, index) => {
+          const result = new TextDecoder().decode((await readers[index].read()).value).trim()
+          const error = await new Response(child.stderr).text()
+          expect(await child.exited, error).toBe(0)
+          expect(result).toBe(String(expected.size))
+        }),
+      )
+    } finally {
+      for (const reader of readers) reader.releaseLock()
+      for (const child of children) {
+        if (child.exitCode === null) child.kill()
+      }
+      await Promise.all(children.map((child) => child.exited))
+    }
+    expect(await readdir(tmp.path)).not.toContain(".sqlite-bootstrap-locks")
+  })
+
+  test("opens an up-to-date WAL database while another connection holds the write lock", async () => {
+    await using tmp = await tmpdir()
+    const filename = path.join(tmp.path, "current.sqlite")
+    const open = Effect.gen(function* () {
+      const database = yield* Database.Service
+      return yield* database.db.get(sql`SELECT count(*) AS count FROM migration`)
+    }).pipe(
+      Effect.provide(Database.layer({ path: filename })),
+      Effect.provideService(Global.Service, Global.make({ data: tmp.path })),
+      Effect.scoped,
+    )
+
+    expect(await Effect.runPromise(open)).toEqual({ count: migrations.length })
+    const sqlite = await import("bun:sqlite")
+    using holder = new sqlite.Database(filename)
+    holder.run("INSERT INTO migration (id, time_completed) VALUES ('legacy-extra', 1)")
+    holder.run("BEGIN IMMEDIATE")
+
+    expect(await Effect.runPromise(open.pipe(Effect.timeout("3 seconds")))).toEqual({
+      count: migrations.length + 1,
+    })
+  })
+
+  it.effect("waits for a busy schema transaction even after the old lock deadline", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const filename = path.join(tmp.path, "busy.sqlite")
+      const sqlite = yield* Effect.promise(() => import("bun:sqlite"))
+      using holder = new sqlite.Database(filename)
+      holder.run("PRAGMA journal_mode = WAL")
+      holder.run("BEGIN IMMEDIATE")
+      const sleeps = yield* trackSleeps
+      const startup = yield* Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* DatabaseMigration.apply(db)
+        return yield* db.get(sql`SELECT count(*) AS count FROM migration`)
+      }).pipe(
+        Effect.provideService(Global.Service, Global.make({ data: tmp.path })),
+        Effect.provide(SqliteClient.layer({ filename, disableWAL: true, busyTimeout: 0 })),
+        Effect.provideService(Clock.Clock, sleeps.clock),
+        Effect.scoped,
+        Effect.forkChild({ startImmediately: true }),
+      )
+
+      yield* advance(() => sleeps.total() > 0 || startup.pollUnsafe() !== undefined)
+      expect(sleeps.total()).toBeGreaterThan(0)
+      yield* TestClock.adjust("6 minutes")
+      expect(startup.pollUnsafe()).toBeUndefined()
+      holder.run("COMMIT")
+      yield* advance(() => startup.pollUnsafe() !== undefined)
+      expect(yield* Fiber.join(startup)).toEqual({ count: migrations.length })
+    }),
+  )
+
+  // A Windows file symlink may need privileges that the test runner does not have.
+  test.skipIf(process.platform === "win32")("bootstraps a dangling database symlink at its target", async () => {
+    await using tmp = await tmpdir()
+    const directory = path.join(tmp.path, "data")
+    await mkdir(directory)
+    const filename = path.join(directory, "target.sqlite")
+    const alias = path.join(tmp.path, "alias.sqlite")
+    await symlink(path.relative(tmp.path, filename), alias)
+    expect(await Bun.file(filename).exists()).toBe(false)
+
+    const opened = await Effect.runPromise(
+      Effect.gen(function* () {
+        const database = yield* Database.Service
+        return yield* database.db.get<{ file: string }>("SELECT file FROM pragma_database_list WHERE name = 'main'")
+      }).pipe(
+        Effect.provide(Database.layer({ path: alias })),
+        Effect.provideService(Global.Service, Global.make({ data: tmp.path })),
+        Effect.scoped,
+      ),
+    )
+
+    expect(opened?.file).toBe(await realpath(filename))
+    expect(await readdir(directory)).not.toContain(".sqlite-bootstrap-locks")
+    expect(await readdir(tmp.path)).not.toContain(".sqlite-bootstrap-locks")
   })
 
   test("bootstraps distinct databases without waiting on each other's lock", async () => {

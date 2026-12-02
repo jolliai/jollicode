@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@opencode/jolli",
+  "version": "2.4.3",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/anomalyco/opencode.git",
+    "directory": "packages/jolli"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    "./assignment-actions": "./src/assignment-actions.ts",
+    "./assignment-cache": "./src/assignment-cache.ts",
+    "./assignment-watch": "./src/assignment-watch.ts",
+    "./assignment": "./src/assignment.ts",
+    "./binding": "./src/binding.ts",
+    "./catalog": "./src/catalog.ts",
+    "./closed-assistants": "./src/closed-assistants.ts",
+    "./coding-headers": "./src/coding-headers.ts",
+    "./command-template": "./src/command-template.ts",
+    "./course-guardrails": "./src/course-guardrails.ts",
+    "./credential-error": "./src/credential-error.ts",
+    "./egress-outlets": "./src/egress-outlets.ts",
+    "./egress-report": "./src/egress-report.ts",
+    "./egress-rules": "./src/egress-rules.ts",
+    "./egress-secrets": "./src/egress-secrets.ts",
+    "./egress-step": "./src/egress-step.ts",
+    "./egress-text": "./src/egress-text.ts",
+    "./exchange": "./src/exchange.ts",
+    "./gateway-config": "./src/gateway-config.ts",
+    "./gateway-wire": "./src/gateway-wire.ts",
+    "./group-chat-rules": "./src/group-chat-rules.ts",
+    "./identity": "./src/identity.ts",
+    "./jolli-input": "./src/jolli-input.ts",
+    "./lookup": "./src/lookup.ts",
+    "./mcp": "./src/mcp.ts",
+    "./opener": "./src/opener.ts",
+    "./org-scoped-id": "./src/org-scoped-id.ts",
+    "./origin": "./src/origin.ts",
+    "./project-report": "./src/project-report.ts",
+    "./refusal": "./src/refusal.ts",
+    "./reply-json": "./src/reply-json.ts",
+    "./share": "./src/share.ts",
+    "./skill-history": "./src/skill-history.ts",
+    "./skills": "./src/skills.ts",
+    "./source-candidates": "./src/source-candidates.ts",
+    "./sources": "./src/sources.ts",
+    "./task-mode": "./src/task-mode.ts",
+    "./typed-text": "./src/typed-text.ts"
+  },
+  "scripts": {
+    "build": "bun run script/build.ts",
+    "pack": "bun run script/pack.ts",
+    "test": "bun test --only-failures",
+    "typecheck": "bun check --no-script",
+    "typecheck:tsc": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@opencode/schema": "workspace:*",
+    "@opencode/util": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@tsconfig/bun": "catalog:",
+    "@types/bun": "catalog:",
+    "@typescript/native": "catalog:"
+  }
+}

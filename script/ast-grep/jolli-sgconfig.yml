@@ -1,0 +1,3 @@
+# JavaScript and JSX can use the same rules as TSX.
+languageGlobs:
+  Tsx: ["*.{js,jsx,mjs,cjs}"]

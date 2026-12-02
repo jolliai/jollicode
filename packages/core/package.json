@@ -132,6 +132,7 @@
     "@opencode/pty": "0.6.0",
     "@opencode/ai": "workspace:*",
     "@opencode/codemode": "workspace:*",
+    "@opencode/jolli": "workspace:*",
     "@opencode/plugin": "workspace:*",
     "@opencode/plugin-browser": "workspace:*",
     "@opencode/schema": "workspace:*",

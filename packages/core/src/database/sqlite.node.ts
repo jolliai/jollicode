@@ -7,10 +7,10 @@ export const supportsTuningPragmas = true
 // Foreign keys default ON in node:sqlite and can be toggled per connection.
 export const supportsForeignKeyToggle = true
 
-// Opening the database can only fail on a broken file or a lock held past
-// busyTimeout; Database.layer treats both as fatal.
+export const sqliteLayerOpen = SqliteClient.layer
+
 export const sqliteLayer = (config: SqliteClient.SqliteClientConfig): Layer.Layer<SqlClient.SqlClient> =>
-  Layer.orDie(SqliteClient.layer(config))
+  Layer.orDie(sqliteLayerOpen(config))
 
 // node:sqlite has no error class: SQLite failures are an Error marked ERR_SQLITE_ERROR that carries SQLite's extended
 // result code in errcode.

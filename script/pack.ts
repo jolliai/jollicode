@@ -29,6 +29,7 @@ for (const name of [
   "theme",
   "ai",
   "util",
+  "jolli",
   "protocol",
   "client",
   "plugin",

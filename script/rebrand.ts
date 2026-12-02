@@ -21,13 +21,15 @@ const rules = [
   {
     file: "packages/app/index.html",
     replacements: [{ from: />OpenCode<\/title>/g, to: `>${Brand.name}</title>` }],
-    exceptions: [],
   },
+  { file: "packages/cli/src/index.ts", replacements: [] },
+  { file: "packages/cli/src/commands/commands.ts", replacements: [] },
+  { file: "packages/cli/src/commands/handlers/default.ts", replacements: [], clientSdk: true },
+  { file: "packages/cli/src/services/server-connection.ts", replacements: [], clientSdk: true },
   {
     file: "packages/cli/src/services/service-config.ts",
     scope: /^(?![ \t]*\/\/).+$/gm,
     replacements: [command, { from: /spawn opencode\./g, to: `spawn ${Brand.bin}.` }],
-    exceptions: [],
   },
   {
     file: "packages/cli/src/commands/handlers/pair.ts",
@@ -37,7 +39,6 @@ const rules = [
   {
     file: "packages/server/src/process.ts",
     replacements: [command, { from: /\x60opencode serve\x60/g, to: `\x60${Brand.bin} serve\x60` }],
-    exceptions: [],
   },
   {
     file: "packages/server/src/handlers/server.ts",
@@ -84,9 +85,18 @@ for (const rule of rules) {
     if (count > 0) console.log(`${rule.file} ${replacement.from} × ${count}`)
   }
 
+  let remaining = after
+  if (rule.clientSdk) {
+    remaining = remaining
+      .replace(/^import\s+(?:type\s+)?\{[^}]*\}\s+from\s+["']@opencode\/client\/promise["']/gm, (value) =>
+        value.replace(/\bOpenCode\b/g, ""),
+      )
+      .replace(/\bOpenCode\.make\b/g, "")
+  }
+
   // Workspace import specifiers and service identifiers belong to the v2 integration surface.
-  let remaining = after.replace(/@opencode\/[\w./-]+/g, "")
-  for (const exception of rule.exceptions) {
+  remaining = remaining.replace(/@opencode\/[\w./-]+/g, "")
+  for (const exception of rule.exceptions ?? []) {
     const count = [...remaining.matchAll(exception.pattern)].length
     if (count !== exception.count) {
       console.error(`${rule.file} expected ${exception.count} matches for ${exception.reason}, found ${count}`)

@@ -8,10 +8,10 @@ export const supportsTuningPragmas = true
 // Foreign keys default OFF and can be toggled per connection.
 export const supportsForeignKeyToggle = true
 
-// Opening the database can only fail on a broken file or a lock held past
-// busyTimeout; Database.layer treats both as fatal.
+export const sqliteLayerOpen = SqliteClient.layer
+
 export const sqliteLayer = (config: SqliteClient.SqliteClientConfig): Layer.Layer<SqlClient.SqlClient> =>
-  Layer.orDie(SqliteClient.layer(config))
+  Layer.orDie(sqliteLayerOpen(config))
 
 // bun:sqlite throws SQLiteError, whose errno is SQLite's extended result code.
 export const resultCode = (cause: unknown) => (cause instanceof SQLiteError ? cause.errno : undefined)

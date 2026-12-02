@@ -1,0 +1,531 @@
+import { Duration, Effect, Schedule, Schema } from "effect"
+import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { Brand } from "@opencode/util/brand"
+import { orgScopeHeaders } from "@opencode/jolli/org-scoped-id"
+import { isJolliOriginAllowed, parseJolliUrl } from "@opencode/jolli/origin"
+import { Jolli } from "@opencode/schema/jolli"
+import { JOLLI_CODE_PARTICIPATION_HEADER, JOLLI_CODE_PARTICIPATION_VERSION } from "@opencode/jolli/coding-headers"
+import {
+  JolliApiError,
+  type GatewayRequest,
+  type GatewayCredential,
+  CourseListItem,
+  MyCourses,
+  CourseSkillChoice,
+  CourseSkillReference,
+  CourseAssistantChoice,
+  AgentModelProvider,
+  ConversationVisibility,
+  ConversationDetail,
+  OpenedConversation,
+  StartedTaskSession,
+  SpaceMember,
+  StudentAssignmentList,
+  StudentAssignment,
+  HandInPreview,
+  HandInResult,
+  refusalOf,
+  type SkillInvocationSource,
+  ForkedSkillReference,
+  EgressRules,
+  type CatalogModel,
+  type HandInInput,
+} from "@opencode/jolli/gateway-wire"
+
+export {
+  JolliApiError,
+  failureOf,
+  type GatewayRequest,
+  scopedRequest,
+  type GatewayCredential,
+  CourseListItem,
+  OrgRef,
+  MyCourseListItem,
+  MyCourses,
+  CourseSkillChoice,
+  CourseSkillReference,
+  CourseAssistantChoice,
+  AgentModel,
+  AgentModelProvider,
+  ConversationShareRow,
+  ConversationVisibility,
+  ConversationDetail,
+  OpenedConversation,
+  StartedTaskSession,
+  SpaceMember,
+  AssignmentTurnIn,
+  AssignmentProgress,
+  StudentAssignmentTask,
+  StudentAssignmentListItem,
+  StudentAssignmentList,
+  StudentAssignmentAttempt,
+  StudentAssignmentSubmission,
+  StudentAssignmentAgentPart,
+  StudentAssignmentOtherPart,
+  StudentAssignmentPart,
+  StudentAssignment,
+  HandedInCommit,
+  type ProjectReport,
+  HandedInProject,
+  SummaryDraft,
+  HandInPreview,
+  HandInResult,
+  refusalOf,
+  type SkillInvocationSource,
+  ForkedSkillReference,
+  EgressRegex,
+  EgressWords,
+  EgressRuleData,
+  EgressVector,
+  EgressRules,
+  type CatalogModel,
+  type HandInInput,
+} from "@opencode/jolli/gateway-wire"
+
+/**
+ * Split a tenant base URL (`https://acme.jolli.ai` or `https://host/acme`) into the origin every
+ * route is mounted on and the slug a path-based deployment carries in a header.
+ *
+ * ⚠ IT RE-CHECKS THE ALLOWLIST rather than trusting whoever stored the URL. A long-lived process
+ * can be holding a value that was allowlisted when it was read and is not any more, and this
+ * request carries the student's credential — same reason `exchange.ts` re-checks.
+ */
+export function gatewayRequest(baseUrl: string, credential: GatewayCredential): GatewayRequest | undefined {
+  if (!URL.canParse(baseUrl)) return undefined
+  if (!isJolliOriginAllowed(baseUrl)) return undefined
+  const tenant = parseJolliUrl(baseUrl)
+  return {
+    origin: tenant.origin,
+    ...(tenant.tenantSlug ? { tenantSlug: tenant.tenantSlug } : {}),
+    token: credential.token,
+    identity: credential.identity,
+  }
+}
+
+// ── The calls ───────────────────────────────────────────────────────────────────────────────────
+
+const retry = Schedule.exponential(200).pipe(Schedule.jittered)
+
+const get = Effect.fn("Jolli.get")(function* <A, I>(request: GatewayRequest, path: string, schema: Schema.Codec<A, I>) {
+  const http = HttpClient.filterStatusOk(
+    (yield* HttpClient.HttpClient).pipe(
+      HttpClient.retryTransient({ retryOn: "errors-and-responses", times: 2, schedule: retry }),
+    ),
+  )
+  return yield* HttpClientRequest.get(new URL(path, request.origin).toString()).pipe(
+    HttpClientRequest.bearerToken(request.token),
+    HttpClientRequest.setHeader("User-Agent", Brand.userAgent()),
+    // The API is mounted on the origin, so a path-addressed tenant names itself in a header.
+    request.tenantSlug ? HttpClientRequest.setHeader("x-tenant-slug", request.tenantSlug) : (r) => r,
+    // After the home tenant's header, so the scope's tenant wins rather than being appended to it.
+    HttpClientRequest.setHeaders(orgScopeHeaders(request.scope)),
+    http.execute,
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
+    Effect.timeout("15 seconds"),
+    Effect.catch((cause) => {
+      /**
+       * ⚠ THE `response` FIELD EXISTS EVEN WHEN THERE WAS NO RESPONSE. A transport failure — DNS,
+       * a refused connection, the student's train going into a tunnel — is a `RequestError`, which
+       * declares the field and leaves it undefined, so testing only for its presence and reaching
+       * through it threw INSIDE the error constructor. That turned every offline request into a
+       * defect, and a defect is not what `loadCatalog` catches: the stale-cache fallback never ran
+       * and the sidecar's config load died instead.
+       */
+      const status = HttpClientError.isHttpClientError(cause) ? cause.response?.status : undefined
+      return Effect.fail(
+        new JolliApiError({
+          path,
+          ...(status === undefined ? {} : { status }),
+          message: `Jolli request failed: GET ${path}`,
+          cause,
+        }),
+      )
+    }),
+  )
+})
+
+/**
+ * A body-carrying request: the share writes and the rename.
+ *
+ * ⚠ NOT RETRIED, UNLIKE {@link get}. A write that timed out may still have landed, and the student
+ * is looking at the panel that will say so on its next read — replaying it blind is how a grant the
+ * student just withdrew comes back.
+ *
+ * ⚠ A NON-2XX ANSWER IS READ FOR ITS `code` BEFORE IT BECOMES AN ERROR. A refusal is an answer the
+ * student can act on, and a status alone cannot tell "somebody outside the course" from "the
+ * owner themselves".
+ */
+const send = Effect.fn("Jolli.send")(function* <A, I>(
+  request: GatewayRequest,
+  method: "POST" | "PATCH" | "DELETE",
+  path: string,
+  schema: Schema.Codec<A, I>,
+  body?: unknown,
+  timeout: Duration.Input = "15 seconds",
+  headers: Readonly<Record<string, string>> = {},
+) {
+  const http = yield* HttpClient.HttpClient
+  const url = new URL(path, request.origin).toString()
+  const failed = (
+    cause: unknown,
+    status?: number,
+    refusal?: { code?: string; explanation?: string; orderWait?: Jolli.TaskOrderWait },
+  ) =>
+    new JolliApiError({
+      path,
+      ...(status === undefined ? {} : { status }),
+      ...(refusal?.code === undefined ? {} : { code: refusal.code }),
+      ...(refusal?.explanation === undefined ? {} : { explanation: refusal.explanation }),
+      ...(refusal?.orderWait === undefined ? {} : { orderWait: refusal.orderWait }),
+      message: `Jolli request failed: ${method} ${path}`,
+      cause,
+    })
+  let status: number | undefined
+  return yield* Effect.gen(function* () {
+    const response = yield* HttpClientRequest.make(method)(url).pipe(
+      HttpClientRequest.bearerToken(request.token),
+      HttpClientRequest.setHeader("User-Agent", Brand.userAgent()),
+      request.tenantSlug ? HttpClientRequest.setHeader("x-tenant-slug", request.tenantSlug) : (r) => r,
+      // After the home tenant's header, so the scope's tenant wins rather than being appended to it.
+      HttpClientRequest.setHeaders(orgScopeHeaders(request.scope)),
+      HttpClientRequest.setHeaders(headers),
+      body === undefined ? Effect.succeed : HttpClientRequest.bodyJson(body),
+      Effect.flatMap((r) => http.execute(r)),
+    )
+    // Keep the received status even when the body stalls or cannot be decoded.
+    status = response.status
+    if (response.status >= 200 && response.status < 300) {
+      return yield* HttpClientResponse.schemaBodyJson(schema)(response)
+    }
+    const refusal = yield* response.json.pipe(
+      Effect.map(refusalOf),
+      Effect.orElseSucceed(() => undefined),
+    )
+    return yield* Effect.fail(failed(undefined, response.status, refusal))
+  }).pipe(
+    Effect.timeout(timeout),
+    Effect.mapError((cause) => (cause instanceof JolliApiError ? cause : failed(cause, status))),
+  )
+})
+
+/**
+ * Every course the signed-in user can see in every org they belong to, each tagged with its org.
+ * NOT only theirs — see `CourseListItem.viewerRole`.
+ *
+ * ⚠ ASK IT UNSCOPED. The answer names as `home` the org the request ran in, and a scoped read
+ * answers as if the scope were home; the catalogue reads `home` to keep home ids bare.
+ */
+export const fetchMyCourses = (request: GatewayRequest) => get(request, "/api/me/courses", MyCourses)
+
+/** The home org's courses alone, untagged: the list a server without {@link fetchMyCourses}'s `home` still answers. */
+export const fetchCourses = (request: GatewayRequest) => get(request, "/api/courses", Schema.Array(CourseListItem))
+
+export const createCourseSkillReference = (
+  request: GatewayRequest,
+  input: {
+    readonly sessionID: string
+    readonly skillId: number
+    readonly toolCallId: string
+    readonly name: string
+    readonly turnId?: string
+    readonly source?: SkillInvocationSource
+  },
+) =>
+  send(
+    request,
+    "POST",
+    `/api/agent/convos/${encodeURIComponent(input.sessionID)}/skills/${input.skillId}/invocations`,
+    CourseSkillReference,
+    {
+      toolCallId: input.toolCallId,
+      name: input.name,
+      ...(input.turnId === undefined ? {} : { turnId: input.turnId }),
+      ...(input.source ? { source: input.source } : {}),
+    },
+  )
+
+export const forkCourseSkills = (
+  request: GatewayRequest,
+  input: {
+    readonly sourceSessionID: string
+    readonly sessionID: string
+    readonly references: ReadonlyArray<CourseSkillReference>
+  },
+) =>
+  send(
+    request,
+    "POST",
+    `/api/agent/convos/${encodeURIComponent(input.sourceSessionID)}/skills/fork`,
+    Schema.Array(ForkedSkillReference),
+    { publicSessionId: input.sessionID, references: input.references },
+  )
+
+export const fetchCourseSkills = (request: GatewayRequest, sessionID: string) =>
+  get(request, `/api/agent/convos/${encodeURIComponent(sessionID)}/skills`, Schema.Array(CourseSkillChoice))
+
+/**
+ * The MCP servers the tenant wants a Jolli Code session to connect to, keyed by server name. Each
+ * entry stays unknown here: the config loader decides what a usable entry looks like.
+ */
+export const fetchMcpConfig = (request: GatewayRequest) =>
+  get(request, "/api/jollicode/mcp-config", Schema.Struct({ mcp: Schema.Record(Schema.String, Schema.Unknown) }))
+
+/**
+ * The coding egress rule table the gateway serves for `schema`. 400 `invalid_schema` and 404
+ * `schema_not_served` are refusals like any other.
+ */
+export const fetchEgressRules = (request: GatewayRequest, schema: number) =>
+  get(request, `/api/jollicode/egress/rules?schema=${schema}`, EgressRules)
+
+/** Read the organization's egress mode for a student subtask or a step missing its policy header. */
+export const fetchEgressMode = (request: GatewayRequest) =>
+  get(
+    request,
+    "/api/jollicode/egress/mode",
+    Schema.Struct({ mode: Schema.Literals(["off", "shadow", "enforce", "unknown"]) }),
+  )
+
+/**
+ * One egress report: a refusal Jolli Code made, or a `guard_error` naming a rule revision it could not
+ * use. The gateway takes the body as strict JSON and answers 204, with no body.
+ */
+export const sendEgressReport = (
+  request: GatewayRequest,
+  body: { readonly kind: string; readonly [field: string]: unknown },
+) =>
+  // An empty body reads as JSON null, so `Unknown` takes the 204.
+  send(request, "POST", "/api/jollicode/egress/reports", Schema.Unknown, body).pipe(Effect.asVoid)
+
+/** The `live` assistants of one course, default first. 404 means "no permission" OR "no course". */
+export const fetchAssistantChoices = (request: GatewayRequest, courseId: number) =>
+  get(request, `/api/courses/${courseId}/assistant-choices`, Schema.Array(CourseAssistantChoice))
+
+/**
+ * The whole chat-model catalogue, flattened to `UUID -> model + its protocol`.
+ *
+ * ⚠ EACH MODEL CARRIES ITS PROVIDER'S PROTOCOL AND NAME. Downstream code (the provider
+ * config generator, the assistant mapper) uses the protocol to decide which `@ai-sdk/*`
+ * package to route the call through and which HTTP path to hit, and the name to label the
+ * picker group, so a vendor the gateway adds is shown by its own name without a client release.
+ *
+ * ⚠ A DISABLED PROVIDER TAKES ITS WHOLE GROUP WITH IT, which is the field's documented meaning.
+ */
+export const fetchModelIndex = (request: GatewayRequest) =>
+  get(request, "/api/agent/models", Schema.Array(AgentModelProvider)).pipe(
+    Effect.map((providers) => {
+      const index = new Map<string, CatalogModel>()
+      for (const provider of providers) {
+        if (!provider.isActive) continue
+        for (const model of provider.models) {
+          if (model.isActive) index.set(model.id, { ...model, protocol: provider.protocol, vendor: provider.name })
+        }
+      }
+      return index
+    }),
+  )
+
+/**
+ * Who may read one of the caller's conversations, by the public ID this client declared for it.
+ *
+ * ⚠ 404 MEANS "NOT YOURS OR NOT THERE", DELIBERATELY INDISTINGUISHABLE — jolliedu answers both the
+ * same so ids cannot be enumerated. For a session this client owns it almost always means the first
+ * message has not reached the gateway yet.
+ */
+export const fetchConversationVisibility = (request: GatewayRequest, sessionID: string) =>
+  get(request, `/api/agent/convos/${encodeURIComponent(sessionID)}`, ConversationDetail).pipe(
+    Effect.map((detail) => detail.visibility),
+  )
+
+/**
+ * The same visibility, from the owner's read that carries nothing else — cheap enough to ask for
+ * every session a header shows.
+ *
+ * ⚠ ITS 404 IS THE DETAIL'S: "not yours or not there", which for a session this client owns means
+ * unsynced. Never retried against the detail — that would put the unpaged timeline back behind
+ * every header this read was made cheap for.
+ */
+export const fetchConversationShares = (request: GatewayRequest, sessionID: string) =>
+  get(request, `/api/agent/convos/${encodeURIComponent(sessionID)}/shares`, ConversationVisibility)
+
+/**
+ * Name one of the caller's conversations, so the web lists it by the title this client shows.
+ *
+ * ⚠ THE GATEWAY NEVER LEARNS A TITLE ANY OTHER WAY. It creates a coding-agent conversation from the
+ * first model call's headers, with no title and auto-titling off, so without this the web shows it
+ * as untitled forever. The answer is the whole conversation detail, timeline included; nothing in it
+ * is read.
+ */
+export const renameConversation = (request: GatewayRequest, sessionID: string, title: string) =>
+  send(request, "PATCH", `/api/agent/convos/${encodeURIComponent(sessionID)}`, Schema.Unknown, { title }).pipe(
+    Effect.asVoid,
+  )
+
+/** Everybody seated in one course, staff and students both. */
+export const fetchCourseMembers = (request: GatewayRequest, courseId: number) =>
+  get(request, `/api/spaces/${courseId}/members`, Schema.Array(SpaceMember))
+
+/**
+ * Name a reader — one person by user id, or `everyone` for the course's class.
+ *
+ * ⚠ THE FIELD IS `subjectUserId` EVEN FOR THE CLASS, which is jolliedu keeping deployed clients
+ * working rather than a mistake here. A refusal fails with `status: 400` and the reason in `code`.
+ */
+export const shareConversation = (
+  request: GatewayRequest,
+  sessionID: string,
+  subject: number | "everyone",
+  access: string,
+) =>
+  send(request, "POST", `/api/agent/convos/${encodeURIComponent(sessionID)}/shares`, ConversationVisibility, {
+    subjectUserId: subject,
+    access,
+  })
+
+/** Take one grant back. Removing a grant that was not there is not an error. */
+export const unshareConversation = (request: GatewayRequest, sessionID: string, subject: number | "everyone") =>
+  send(
+    request,
+    "DELETE",
+    `/api/agent/convos/${encodeURIComponent(sessionID)}/shares/${subject}`,
+    ConversationVisibility,
+  )
+
+/**
+ * CREATE THE CONVERSATION ON THE GATEWAY BEFORE THE STUDENT HAS SAID ANYTHING, UNDER THE ID THIS
+ * CLIENT WILL USE LOCALLY, AND ANSWER WITH THE AGENT'S OPENER WHEN IT HAS ONE.
+ *
+ * ⚠ 45 SECONDS, NOT `send`'S 15. A dynamic opener is a model call the server budgets twenty seconds
+ * for, made before it answers; the shorter wait would give up on every one that is merely slow.
+ *
+ * ⚠ RETRIED ONCE, WITH THE SAME ID, ONLY WHEN NO RESPONSE CAME BACK AT ALL. The call is idempotent
+ * by id — a second request returns the row the first one made, opener included, without writing a
+ * new one — so a dropped connection is safe to replay. A timeout is not retried: the first request
+ * may still be generating, and stacking a second 45 seconds behind it is a wait no student sits
+ * through. An HTTP status is an answer and is never retried.
+ *
+ * ⚠ A FAILURE IS NEVER "NO OPENER". The server may have stored one the student did not see, and
+ * entering the chat as though it had not would leave the model answering a greeting nobody read.
+ * Refusals carry the gateway's `code` (`assistant_not_open`, `assistant_closed`,
+ * `session_binding_conflict`, `session_not_found`); a 404 with no code is a course or assistant
+ * that is gone.
+ *
+ * ⚠ THE ID IS SAFE TO CHOOSE CLIENT-SIDE because a session id carries far more entropy than anyone
+ * could guess, which is what makes "this id is taken" — visible as 404 versus 201 — tell nobody
+ * anything.
+ */
+export const openConversation = (
+  request: GatewayRequest,
+  input: { spaceId: number; courseAssistantId: number; publicSessionId: string },
+) =>
+  send(
+    request,
+    "POST",
+    "/api/agent/convos",
+    OpenedConversation,
+    {
+      spaceId: input.spaceId,
+      courseAssistantId: input.courseAssistantId,
+      origin: "coding_agent",
+      publicSessionId: input.publicSessionId,
+    },
+    "45 seconds",
+  ).pipe(
+    Effect.retry({ times: 1, while: (error) => error.status === undefined && isTransportFailure(error.cause) }),
+    Effect.map((detail) => ({ opener: detail.config?.opener?.text })),
+  )
+
+/** No response at all — not a timeout, not a body we could not read. */
+function isTransportFailure(cause: unknown) {
+  return HttpClientError.isHttpClientError(cause) && cause.reason._tag === "TransportError"
+}
+
+// ── A student's assignments ─────────────────────────────────────────────────────────────────────
+
+const assignmentsOf = (courseId: number) => `/api/courses/${courseId}/assignments`
+
+const partOf = (courseId: number, assignmentId: number, partId: number) =>
+  `${assignmentsOf(courseId)}/${assignmentId}/parts/${partId}`
+
+/**
+ * One course's assignments, as its student's Assignments tab groups them.
+ *
+ * ⚠ A STUDENT'S READ ONLY. Staff are answered the same path with an empty student's view, which is
+ * nothing this client could work in; the course list leaves staff's courses out before this is asked.
+ */
+export const fetchStudentAssignments = (request: GatewayRequest, courseId: number) =>
+  get(request, `${assignmentsOf(courseId)}/student-view`, StudentAssignmentList)
+
+/** One assignment with the student's own work. 404 is a draft, or not theirs; one not open is refused. */
+export const fetchStudentAssignment = (request: GatewayRequest, courseId: number, assignmentId: number) =>
+  get(request, `${assignmentsOf(courseId)}/${assignmentId}/student-view`, StudentAssignment)
+
+/**
+ * START A TASK'S SESSION ON THE GATEWAY, UNDER THE ID THIS CLIENT WILL USE LOCALLY.
+ *
+ * ⚠ {@link openConversation}'S RULES, FOR ITS REASONS. 45 seconds, because the opener is a model call
+ * made before the answer; retried once under the same id when no response came back at all, because
+ * the route is idempotent by id. A refusal carries the gateway's `code` and its `explanation`. The
+ * answer's `binding` is the course and agent to record the session under.
+ */
+export const startTaskSession = (
+  request: GatewayRequest,
+  input: { courseId: number; assignmentId: number; partId: number; publicSessionId: string },
+) =>
+  send(
+    request,
+    "POST",
+    `${partOf(input.courseId, input.assignmentId, input.partId)}/jolli-code/sessions`,
+    StartedTaskSession,
+    { publicSessionId: input.publicSessionId },
+    "45 seconds",
+    { [JOLLI_CODE_PARTICIPATION_HEADER]: JOLLI_CODE_PARTICIPATION_VERSION },
+  ).pipe(
+    Effect.retry({ times: 1, while: (error) => error.status === undefined && isTransportFailure(error.cause) }),
+    Effect.map((detail) => ({
+      opener: detail.config?.opener?.text,
+      binding: { courseId: String(detail.courseId), assistantId: String(detail.courseAssistantId) },
+    })),
+  )
+
+const handInBody = (input: HandInInput) => ({
+  publicSessionId: input.publicSessionId,
+  ...(input.reflection === undefined ? {} : { reflection: input.reflection }),
+  ...(input.project === undefined ? {} : { project: input.project }),
+})
+
+/**
+ * WHAT HANDING THE SESSION IN WOULD HAND IN, CHECKED AS THE HAND-IN WILL BE.
+ *
+ * ⚠ 90 SECONDS. The gateway writes the summary before it answers, a model call over the whole
+ * session; `send`'s 15 would give up on every long one. Not retried: a second request would write
+ * the summary twice.
+ */
+export const previewHandIn = (request: GatewayRequest, input: HandInInput) =>
+  send(
+    request,
+    "POST",
+    `${partOf(input.courseId, input.assignmentId, input.partId)}/jolli-code/preview`,
+    HandInPreview,
+    handInBody(input),
+    "90 seconds",
+  )
+
+/**
+ * HAND THE SESSION IN, UP TO WHERE ITS PREVIEW ENDED IT.
+ *
+ * ⚠ NOT RETRIED. A hand-in that timed out may have landed, and a second one is refused as already
+ * handed in — a refusal the student would read as their work being lost.
+ */
+export const handIn = (request: GatewayRequest, input: HandInInput & { readonly throughSeq: number }) =>
+  send(
+    request,
+    "POST",
+    `${partOf(input.courseId, input.assignmentId, input.partId)}/jolli-code/hand-in`,
+    HandInResult,
+    { ...handInBody(input), throughSeq: input.throughSeq },
+    "30 seconds",
+  )
+
+/** Turn the whole assignment in. The answer is the assignment as it now stands. */
+export const turnInAssignment = (request: GatewayRequest, input: { courseId: number; assignmentId: number }) =>
+  send(request, "POST", `${assignmentsOf(input.courseId)}/${input.assignmentId}/turn-in`, StudentAssignment)
