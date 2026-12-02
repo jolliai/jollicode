@@ -8,6 +8,7 @@ import { Deferred, Effect, Exit, Fiber, Layer, Logger, References, Sink, Stream 
 import { TestClock } from "effect/testing"
 import { ChildProcessSpawner } from "effect/process"
 import { ExitCode, makeHandle, ProcessId } from "effect/process/ChildProcessSpawner"
+import { withEnv } from "../fixture/env"
 import { hostEnvironmentLayer } from "../fixture/environment"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
@@ -63,6 +64,39 @@ test("closes the connection on a line one byte over 16 MiB", async () => {
   expect(output.errors).toEqual(["MCP server framing wrote more than 16 MiB to stdout without a message boundary"])
   expect(output.messages).toEqual([])
 })
+
+testEffect(hostEnvironmentLayer).live("filters ambient credentials while honoring explicit server environment", () =>
+  withEnv({ JOLLICODE_JOLLI_TOKEN: "ambient", OPENCODE_PASSWORD: "ambient", MCP_INHERITED_TEST: "inherited" }, () =>
+    Effect.gen(function* () {
+      const received = yield* Deferred.make<JSONRPCMessage>()
+      const transport = yield* McpStdio.make({
+        server: "environment-test",
+        command: process.execPath,
+        args: [
+          "-e",
+          `console.log(JSON.stringify({
+            jsonrpc: "2.0",
+            method: "environment",
+            params: {
+              hasAmbientToken: "JOLLICODE_JOLLI_TOKEN" in process.env,
+              password: process.env.OPENCODE_PASSWORD,
+              inherited: process.env.MCP_INHERITED_TEST,
+            },
+          }))`,
+        ],
+        cwd: import.meta.dir,
+        environment: { OPENCODE_PASSWORD: "explicit" },
+      })
+      transport.onmessage = (message) => Deferred.doneUnsafe(received, Exit.succeed(message))
+      yield* Effect.promise(() => transport.start())
+      expect(yield* Deferred.await(received)).toEqual({
+        jsonrpc: "2.0",
+        method: "environment",
+        params: { hasAmbientToken: false, password: "explicit", inherited: "inherited" },
+      })
+    }),
+  ),
+)
 
 test("drains server stderr into the layer's debug logger", async () => {
   const logs: Array<{ level: string; message: unknown; annotations: Record<string, unknown> }> = []

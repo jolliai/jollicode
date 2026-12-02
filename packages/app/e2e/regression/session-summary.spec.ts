@@ -810,7 +810,8 @@ test("Extensions lists open on hover, hold course into the open list, and follow
 })
 
 test("Extensions lists open config files and skills in a side tab and start setup sessions", async ({ page }) => {
-  const global = "C:/Users/kit/.config/opencode/opencode.jsonc"
+  const globalDirectory = "C:/Users/kit/.config/opencode"
+  const global = `${globalDirectory}/opencode.jsonc`
   const skill = `${fixture.directory}/.opencode/skills/release-notes/SKILL.md`
   let builtinReads = 0
 
@@ -827,6 +828,7 @@ test("Extensions lists open config files and skills in a side tab and start setu
         path: global,
         info: { mcp: { servers: { "atlas-search": { type: "remote", url: "https://atlas.example" } } } },
       },
+      { type: "directory", path: globalDirectory, scope: "global" },
       // An empty project override used to win, so the servers' own file never opened.
       { type: "document", path: `${fixture.directory}/.opencode/opencode.jsonc`, info: { mcp: {} } },
     ],
@@ -853,7 +855,7 @@ test("Extensions lists open config files and skills in a side tab and start setu
   // A file outside the workspace is read by name from its own directory.
   const read = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith("/api/fs/read/opencode.jsonc"))
   await list("MCP").getByRole("button", { name: "Configuration file", exact: true }).click()
-  expect(new URL((await read).url()).searchParams.get("location[directory]")).toBe("C:/Users/kit/.config/opencode/")
+  expect(new URL((await read).url()).searchParams.get("location[directory]")).toBe(`${globalDirectory}/`)
   await expect(summary).toBeHidden()
   await expect(page.getByRole("tab", { name: "opencode.jsonc", exact: true })).toHaveAttribute("aria-selected", "true")
   await expect(page.getByText("contents:opencode.jsonc", { exact: true })).toBeVisible()
@@ -879,6 +881,7 @@ test("Extensions lists open config files and skills in a side tab and start setu
   await row("Plugins").hover()
   await list("Plugins").getByRole("button", { name: "Add a plugin with OpenCode", exact: true }).click()
   await expect(page).toHaveURL(/\/new-session\?/)
+  await expect(page.locator('[data-slot="new-session-location-path"]')).toHaveText(globalDirectory)
   await expect(page.locator('[data-component="composer-editor"]')).toContainText(
     "Help me add a plugin to my global OpenCode config.",
   )

@@ -732,7 +732,8 @@ export const dict = {
   "server.connect.failed": "সংযোগ করা যায়নি। সার্ভার ঠিকানা এবং পাসওয়ার্ড পরীক্ষা করুন, তারপর আবার চেষ্টা করুন.",
   "server.connect.scan": "QR কোড স্ক্যান করুন",
   "server.connect.scan.description": "আপনার ক্যামেরাকে ওপেনকোড পেয়ার দ্বারা দেখানো QR কোডে নির্দেশ করুন৷",
-  "server.connect.scan.invalid": "এটি একটি OpenCode পেয়ারিং কোড নয়৷ ওপেনকোড পেয়ার দ্বারা দেখানো কোডটি স্ক্যান করুন।",
+  "server.connect.scan.invalid":
+    "এটি একটি Jolli Code পেয়ারিং কোড নয়৷ ওপেনকোড পেয়ার দ্বারা দেখানো কোডটি স্ক্যান করুন।",
   "server.connect.camera": "পেয়ারিং ক্যামেরা",
   "server.connect.camera.starting": "ক্যামেরা খোলা হচ্ছে...",
   "server.connect.mixedContent":
@@ -1065,20 +1066,20 @@ export const dict = {
   "server.connect.link": "পেয়ারিং লিঙ্ক",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "opencode pair থেকে, বা সার্ভারের কম্পিউটারে সেটিংস → পেয়ারিং থেকে সম্পূর্ণ পেয়ারিং লিঙ্কটি পেস্ট করুন।",
+    "jollicode pair থেকে, বা সার্ভারের কম্পিউটারে সেটিংস → পেয়ারিং থেকে সম্পূর্ণ পেয়ারিং লিঙ্কটি পেস্ট করুন।",
   "server.connect.password.prompt": "পেয়ারিং লিঙ্ক নেই?",
   "server.connect.password.use": "পাসওয়ার্ড ব্যবহার করুন",
-  "server.connect.password.hint": "এটি দেখতে, সার্ভারের কম্পিউটারে opencode service get password চালান।",
+  "server.connect.password.hint": "এটি দেখতে, সার্ভারের কম্পিউটারে jollicode service get password চালান।",
   "server.connect.link.prompt": "পেয়ারিং লিঙ্ক আছে?",
   "server.connect.link.use": "পেয়ারিং লিঙ্ক ব্যবহার করুন",
   "server.connect.pair.link": "পেয়ারিং লিঙ্ক ও QR কোড পেতে সার্ভারের কম্পিউটারে এই কমান্ডটি চালান।",
   "server.connect.scan.failed": "এই ব্রাউজার QR কোডটি পড়তে পারেনি। আপনার সংযোগের বিবরণ ম্যানুয়ালি লিখুন।",
   "server.connect.link.expired":
-    "এই পেয়ারিং লিঙ্কের মেয়াদ শেষ হয়েছে বা এটি ইতিমধ্যে ব্যবহার করা হয়েছে। নতুন একটি পেতে opencode pair চালান।",
+    "এই পেয়ারিং লিঙ্কের মেয়াদ শেষ হয়েছে বা এটি ইতিমধ্যে ব্যবহার করা হয়েছে। নতুন একটি পেতে jollicode pair চালান।",
   "server.connect.link.unreachable":
     "{{url}}-এ পৌঁছানো যায়নি। এই ডিভাইস সার্ভারে পৌঁছাতে পারে কিনা পরীক্ষা করুন, তারপর আবার চেষ্টা করুন।",
   "server.connect.link.legacy":
-    "এই পেয়ারিং কোডটি OpenCode-এর একটি পুরোনো সংস্করণের। সার্ভারে OpenCode আপডেট করুন, তারপর আবার opencode pair চালান।",
+    "এই পেয়ারিং কোডটি Jolli Code-এর একটি পুরোনো সংস্করণের। সার্ভারে Jolli Code আপডেট করুন, তারপর আবার jollicode pair চালান।",
   "server.connect.camera.native": "এই পৃষ্ঠা HTTP-তে ক্যামেরা ব্যবহার করতে পারে না। উপরে পেয়ারিং লিঙ্কটি পেস্ট করুন।",
   "dialog.server.signedOut":
     "এই সার্ভারের জন্য আপনার সাইন-ইন আর বৈধ নয়। একটি নতুন পেয়ারিং লিঙ্ক পেস্ট করুন, অথবা সার্ভারের পাসওয়ার্ড লিখুন।",

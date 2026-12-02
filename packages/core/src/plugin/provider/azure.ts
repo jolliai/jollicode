@@ -3,6 +3,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { ChildProcess } from "effect/process"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Form } from "@opencode/schema/form"
+import { BrandEnv } from "@opencode/util/brand-env"
 import { AppProcess } from "@opencode/util/process"
 import { App } from "../../app.js"
 import { Credential } from "../../credential.js"
@@ -84,7 +85,9 @@ export function make(
 
       const command = (args: string[]) =>
         processes
-          .run(ChildProcess.make("az", args, { extendEnv: true, stdin: "ignore" }), { timeout: "10 seconds" })
+          .run(ChildProcess.make("az", args, { env: BrandEnv.childEnv(), extendEnv: false, stdin: "ignore" }), {
+            timeout: "10 seconds",
+          })
           .pipe(
             Effect.flatMap(AppProcess.requireSuccess),
             Effect.flatMap((result) => decodeJSON(result.stdout.toString("utf8"))),

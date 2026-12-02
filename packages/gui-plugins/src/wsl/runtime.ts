@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import type { MainContext } from "@opencode/plugin/gui/main"
+import { Brand } from "@opencode/util/brand"
 import type { WslDistroProbe, WslInstalledDistro, WslOnlineDistro, WslRuntimeCheck } from "./contract"
 import { discoverScript, installScript, parseVersion, versionScript } from "./remote-cli"
 
@@ -47,11 +48,20 @@ export function wslArgs(args: string[], distro?: string | null, user?: string | 
   return [...(distro ? ["-d", distro] : []), ...(user ? ["--user", user] : []), "--exec", ...args]
 }
 
+const localCliPath = `$HOME/.local/share/${Brand.bin}/wsl/bin/${Brand.bin}`
+
 export function wslCliInstallCommand(cli: WslCliBuild) {
-  return installScript({
-    version: cli.version,
-    binary: cli.binary ? `"$(wslpath -a ${shellEscape(cli.binary)})"` : undefined,
-  })
+  if (!cli.binary) return installScript({ version: cli.version })
+
+  return `set -euo pipefail
+cli="${localCliPath}"
+mkdir -p "$(dirname "$cli")"
+tmp=$(mktemp "$cli.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+install -m 755 "$(wslpath -a ${shellEscape(cli.binary)})" "$tmp"
+test "$("$tmp" --version | awk '{print $NF}' | sed 's/^v//')" = ${shellEscape(cli.version)}
+mv -f "$tmp" "$cli"
+`
 }
 
 export function summarize(value: string) {
@@ -67,7 +77,7 @@ export function shellEscape(value: string) {
 }
 
 /** WSL commands; `t` resolves the plugin's copy for errors the user sees. */
-export function createWslRuntime(t: MainContext["t"]) {
+export function createWslRuntime(t: MainContext["t"], useLocalCli = false) {
   const runWsl = (args: string[], opts: RunWslOptions = {}) => runCommand("wsl", args, opts)
 
   const runPowerShell = (command: string, opts: RunWslOptions = {}) =>
@@ -340,7 +350,11 @@ export function createWslRuntime(t: MainContext["t"]) {
     },
 
     async resolveCli(distro: string, opts?: RunWslOptions) {
-      return firstLine((await runWslSh(discoverScript(), distro, opts)).stdout)
+      const script = useLocalCli
+        ? `if [ -x "${localCliPath}" ]; then printf '%s\\n' "${localCliPath}"; fi`
+        : discoverScript()
+
+      return firstLine((await runWslSh(script, distro, opts)).stdout)
     },
 
     async readCliVersion(command: string, distro: string, opts?: RunWslOptions) {

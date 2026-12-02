@@ -713,8 +713,8 @@ export const dict = {
   "server.connect.address.invalid": "Skriva eina gylduga HTTP ella HTTPS ambætaraadressu.",
   "server.connect.failed": "Fekk ikki samband. Kanna ambætaraadressuna og loyniorðið, og royn síðani aftur.",
   "server.connect.scan": "Skanna QR-kotu",
-  "server.connect.scan.description": "Peika myndatólið á QR-kotuna, sum opencode pair vísir.",
-  "server.connect.scan.invalid": "Hetta er ikki ein OpenCode paringarkoda. Skanna kotuna, sum opencode pair vísir.",
+  "server.connect.scan.description": "Peika myndatólið á QR-kotuna, sum jollicode pair vísir.",
+  "server.connect.scan.invalid": "Hetta er ikki ein Jolli Code paringarkoda. Skanna kotuna, sum jollicode pair vísir.",
   "server.connect.camera": "Para myndatól",
   "server.connect.camera.starting": "Opna myndatól...",
   "server.connect.mixedContent":
@@ -1057,20 +1057,20 @@ export const dict = {
   "server.connect.link": "Paringarleinki",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "Set alt paringarleinkið inn frá opencode pair, ella frá Innstillingar → Paring á teldu ambætarans.",
+    "Set alt paringarleinkið inn frá jollicode pair, ella frá Innstillingar → Paring á teldu ambætarans.",
   "server.connect.password.prompt": "Einki paringarleinki?",
   "server.connect.password.use": "Brúka loyniorð",
-  "server.connect.password.hint": "Fyri at síggja tað, koyr opencode service get password á teldu ambætarans.",
+  "server.connect.password.hint": "Fyri at síggja tað, koyr jollicode service get password á teldu ambætarans.",
   "server.connect.link.prompt": "Hevur tú eitt paringarleinki?",
   "server.connect.link.use": "Brúka paringarleinki",
   "server.connect.pair.link": "Koyr hesa skipanina á teldu ambætarans fyri at fáa eitt paringarleinki og eina QR-kotu.",
   "server.connect.scan.failed": "Hesin kagin kundi ikki lesa QR-kotuna. Skriva sambandsupplýsingarnar manuelt.",
   "server.connect.link.expired":
-    "Hetta paringarleinkið er útgingið ella longu brúkt. Koyr opencode pair fyri at fáa eitt nýtt.",
+    "Hetta paringarleinkið er útgingið ella longu brúkt. Koyr jollicode pair fyri at fáa eitt nýtt.",
   "server.connect.link.unreachable":
     "Kundi ikki røkka {{url}}. Kanna at henda eindin røkkur ambætaran, og royn síðani aftur.",
   "server.connect.link.legacy":
-    "Henda paringarkotan er frá eini eldri útgávu av OpenCode. Dagfør OpenCode á ambætaranum, og koyr síðani opencode pair aftur.",
+    "Henda paringarkotan er frá eini eldri útgávu av Jolli Code. Dagfør Jolli Code á ambætaranum, og koyr síðani jollicode pair aftur.",
   "server.connect.camera.native": "Henda síðan kann ikki brúka myndatólið yvir HTTP. Set paringarleinkið inn omanfyri.",
   "dialog.server.signedOut":
     "Innritanin á hesum ambætaranum er ikki gyldug longur. Set eitt nýtt paringarleinki inn, ella skriva loyniorðið hjá ambætaranum.",

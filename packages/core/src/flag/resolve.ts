@@ -1,5 +1,6 @@
 export * as FlagResolve from "./resolve.js"
 
+import { BrandEnv } from "@opencode/util/brand-env"
 import { Context, Record } from "effect"
 import { ConfigFlag } from "@opencode/schema/config/flag"
 import type { Document, Entry } from "@opencode/schema/config"
@@ -15,7 +16,7 @@ export interface State {
  * `all` enables all flags except opt-in-only flags and any disabled in the same list, as in `all,-media_blob`.
  */
 export const Overrides = Context.Reference<string | undefined>("@opencode/Flag/Overrides", {
-  defaultValue: () => process.env.OPENCODE_FLAGS,
+  defaultValue: () => BrandEnv.get("FLAGS"),
 })
 
 // Any other channel, such as a release or a branch preview build, keeps flags off so none turns on by accident.

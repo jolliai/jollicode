@@ -1,3 +1,4 @@
+import { Brand } from "@opencode/util/brand"
 import { app, BrowserWindow } from "electron"
 import { sameLoopbackServer } from "@opencode/app/loopback"
 import { builtins } from "@opencode/gui-plugins/main"
@@ -323,7 +324,7 @@ export function createHost(input: {
     if (!endpoint) return undefined
 
     const authorization = endpoint.password
-      ? `Basic ${Buffer.from(`opencode:${endpoint.password}`).toString("base64")}`
+      ? `Basic ${Buffer.from(`${Brand.authUsername}:${endpoint.password}`).toString("base64")}`
       : SidecarCredentials.authorization(sidecar, endpoint.url)
 
     return {

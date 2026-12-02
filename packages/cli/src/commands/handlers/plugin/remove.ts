@@ -1,30 +1,29 @@
 import { EOL } from "node:os"
 import { readFile, rename, writeFile } from "node:fs/promises"
+import path from "node:path"
 import { Effect } from "effect"
 import { applyEdits, modify, parse, type ParseError } from "jsonc-parser"
 import { Global } from "@opencode/util/global"
 import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
 import { Config } from "../../../config"
-import { resolveConfigPath } from "../mcp/add"
+import { matchesPluginSpec } from "./spec"
 
 export default Runtime.handler(
   Commands.commands.plugin.commands.remove,
   Effect.fn("cli.plugin.remove")(function* (input) {
     const global = yield* Global.Service
-    const configPath = yield* Effect.promise(() => resolveConfigPath(global.config))
-    const server = yield* Effect.promise(() => removePluginConfig(configPath, input.package))
+    const files = Global.globalConfigNames.map((name) => path.join(global.config, name))
+    const server = yield* Effect.filter(files, (file) => Effect.promise(() => removePluginConfig(file, input.package)))
     const config = yield* Config.Service
     const info = yield* config.get()
     const tui = configured(info.plugins, input.package)
     if (tui)
       yield* config.update((draft) => {
-        draft.plugins = draft.plugins?.filter((entry) => !matches(entry, input.package))
+        draft.plugins = draft.plugins?.filter((entry) => !matchesPluginSpec(entry, input.package))
       })
 
-    const removed = [server ? configPath : undefined, tui ? config.path : undefined].filter(
-      (file) => file !== undefined,
-    )
+    const removed = [...server, ...(tui ? [config.path] : [])]
     process.stdout.write(
       removed.length
         ? `Plugin "${input.package}" removed from ${removed.join(", ")}${EOL}`
@@ -45,19 +44,23 @@ export async function removePluginConfig(configPath: string, spec: string) {
     throw new Error(`Invalid global configuration: ${configPath}`)
   const plugins = "plugins" in config ? config.plugins : undefined
   if (plugins !== undefined && !Array.isArray(plugins)) throw new Error(`Invalid plugins configuration: ${configPath}`)
-  if (!configured(plugins, spec)) return false
+  const legacy = "plugin" in config && Array.isArray(config.plugin) ? config.plugin : undefined
+  const declarations = [
+    { name: "plugin", entries: legacy },
+    { name: "plugins", entries: plugins },
+  ]
+  const updated = declarations.reduce((current, field) => {
+    const kept = field.entries?.filter(
+      (entry) => !matchesPluginSpec(field.name === "plugin" && Array.isArray(entry) ? entry[0] : entry, spec),
+    )
+    if (kept?.length === field.entries?.length) return current
+    return applyEdits(
+      current,
+      modify(current, [field.name], kept, { formattingOptions: { tabSize: 2, insertSpaces: true } }),
+    )
+  }, text)
+  if (updated === text) return false
 
-  const updated = applyEdits(
-    text,
-    modify(
-      text,
-      ["plugins"],
-      plugins?.filter((entry) => !matches(entry, spec)),
-      {
-        formattingOptions: { tabSize: 2, insertSpaces: true },
-      },
-    ),
-  )
   const temporary = configPath + ".tmp"
   await writeFile(temporary, updated.endsWith("\n") ? updated : updated + "\n", { mode: 0o600 })
   await rename(temporary, configPath)
@@ -65,9 +68,5 @@ export async function removePluginConfig(configPath: string, spec: string) {
 }
 
 function configured(plugins: readonly unknown[] | undefined, spec: string) {
-  return plugins?.some((entry) => matches(entry, spec)) ?? false
-}
-
-function matches(entry: unknown, spec: string) {
-  return entry === spec || (typeof entry === "object" && entry !== null && "package" in entry && entry.package === spec)
+  return plugins?.some((entry) => matchesPluginSpec(entry, spec)) ?? false
 }

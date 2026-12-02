@@ -221,8 +221,8 @@ async function runSide(box: Sandbox, side: Side, label: string, scenario: SimSce
       OPENCODE_SIMULATE: "1",
       OPENCODE_DRIVE: "server",
       DRIVE_REGISTRY_DIR: registry,
-      OPENCODE_DB: ":memory:",
-      OPENCODE_CONFIG_DIR: configDir,
+      JOLLICODE_DB: ":memory:",
+      JOLLICODE_CONFIG_DIR: configDir,
     })
     stopped.push(() => server.kill(9))
     const serverUrl = await waitFor(

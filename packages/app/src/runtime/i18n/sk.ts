@@ -749,8 +749,9 @@ export const dict = {
   "server.connect.address.invalid": "Zadajte platnú adresu servera s protokolom HTTP alebo HTTPS.",
   "server.connect.failed": "Nepodarilo sa pripojiť. Skontrolujte adresu servera a heslo a skúste znova.",
   "server.connect.scan": "Naskenujte QR kód",
-  "server.connect.scan.description": "Namierte kameru na QR kód zobrazený pomocou opencode pair.",
-  "server.connect.scan.invalid": "Toto nie je párovací kód OpenCode. Naskenujte kód zobrazený pomocou opencode pair.",
+  "server.connect.scan.description": "Namierte kameru na QR kód zobrazený pomocou jollicode pair.",
+  "server.connect.scan.invalid":
+    "Toto nie je párovací kód Jolli Code. Naskenujte kód zobrazený pomocou jollicode pair.",
   "server.connect.camera": "Párovacia kamera",
   "server.connect.camera.starting": "Otvorenie kamery…",
   "server.connect.mixedContent":
@@ -1090,21 +1091,21 @@ export const dict = {
   "server.connect.link": "Párovací odkaz",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "Vložte celý párovací odkaz z opencode pair alebo z Nastavenia → Párovanie na počítači so serverom.",
+    "Vložte celý párovací odkaz z jollicode pair alebo z Nastavenia → Párovanie na počítači so serverom.",
   "server.connect.password.prompt": "Nemáte párovací odkaz?",
   "server.connect.password.use": "Použiť heslo",
   "server.connect.password.hint":
-    "Ak ho chcete zobraziť, spustite na počítači so serverom opencode service get password.",
+    "Ak ho chcete zobraziť, spustite na počítači so serverom jollicode service get password.",
   "server.connect.link.prompt": "Máte párovací odkaz?",
   "server.connect.link.use": "Použiť párovací odkaz",
   "server.connect.pair.link": "Spustite tento príkaz na počítači so serverom a získate párovací odkaz a QR kód.",
   "server.connect.scan.failed": "Tento prehliadač nedokázal prečítať QR kód. Zadajte údaje na pripojenie ručne.",
   "server.connect.link.expired":
-    "Platnosť tohto párovacieho odkazu vypršala alebo už bol použitý. Spustite opencode pair a získajte nový.",
+    "Platnosť tohto párovacieho odkazu vypršala alebo už bol použitý. Spustite jollicode pair a získajte nový.",
   "server.connect.link.unreachable":
     "Adresa {{url}} nie je dostupná. Skontrolujte, či sa toto zariadenie dostane k serveru, a skúste to znova.",
   "server.connect.link.legacy":
-    "Tento párovací kód pochádza zo staršej verzie OpenCode. Aktualizujte OpenCode na serveri a potom znova spustite opencode pair.",
+    "Tento párovací kód pochádza zo staršej verzie Jolli Code. Aktualizujte Jolli Code na serveri a potom znova spustite jollicode pair.",
   "server.connect.camera.native": "Táto stránka nemôže cez HTTP používať kameru. Vložte párovací odkaz vyššie.",
   "dialog.server.signedOut":
     "Vaše prihlásenie k tomuto serveru už nie je platné. Vložte nový párovací odkaz alebo zadajte heslo servera.",

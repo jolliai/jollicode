@@ -3,6 +3,7 @@ export * as Formatter from "./formatter.js"
 import { Context, Effect, Layer } from "effect"
 import { ChildProcess } from "effect/process"
 import path from "path"
+import { BrandEnv } from "@opencode/util/brand-env"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { AppProcess } from "@opencode/util/process"
 import type { FileAccess } from "./file-access.js"
@@ -70,8 +71,7 @@ const layer = Layer.effect(
           .run(
             ChildProcess.make(cmd[0], cmd.slice(1), {
               cwd: location.directory,
-              env: formatter.environment,
-              extendEnv: true,
+              env: { ...BrandEnv.childEnv(), ...formatter.environment },
               stdin: "ignore",
               stdout: "ignore",
               stderr: "ignore",

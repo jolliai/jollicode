@@ -68,12 +68,14 @@ async fn prefers_the_service_of_the_typescript_binary_over_a_newer_one() {
     let dir = opencode_util::temp::tempdir().unwrap();
     let state = dir.path().join("state");
     std::fs::create_dir_all(dir.path().join("install")).unwrap();
+    std::fs::create_dir_all(dir.path().join("other")).unwrap();
     let sleep = sleep_binary();
-    let ts = start(&sleep, &dir.path().join("install/opencode"));
-    let other = start(&sleep, &dir.path().join("install/opencode2"));
+    // Preserve the applet name for multicall coreutils while exercising two distinct executable paths.
+    let ts = start(&sleep, &dir.path().join("install/sleep"));
+    let other = start(&sleep, &dir.path().join("other/sleep"));
     // The TS binary is reached through a symlink, as an installed `opencode` may be.
     let link = dir.path().join("opencode");
-    std::os::unix::fs::symlink(dir.path().join("install/opencode"), &link).unwrap();
+    std::os::unix::fs::symlink(dir.path().join("install/sleep"), &link).unwrap();
     assert_eq!(process_executable(ts.0.id()), Some(std::fs::canonicalize(&link).unwrap()));
 
     let paths = Paths::from_vars(|name| match name {

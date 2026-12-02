@@ -65,8 +65,8 @@ afterAll(async () => {
 async function nativeLightTheme() {
   await using tmp = await tmpdir()
   await Bun.write(`${tmp.path}/themes/mini-native-light.json`, JSON.stringify({ light: {} }))
-  const previous = process.env.OPENCODE_CONFIG_DIR
-  process.env.OPENCODE_CONFIG_DIR = tmp.path
+  const previous = process.env.JOLLICODE_CONFIG_DIR
+  process.env.JOLLICODE_CONFIG_DIR = tmp.path
   try {
     return await resolveRunTheme(
       {
@@ -79,8 +79,8 @@ async function nativeLightTheme() {
       { name: "mini-native-light" },
     )
   } finally {
-    if (previous === undefined) delete process.env.OPENCODE_CONFIG_DIR
-    else process.env.OPENCODE_CONFIG_DIR = previous
+    if (previous === undefined) delete process.env.JOLLICODE_CONFIG_DIR
+    else process.env.JOLLICODE_CONFIG_DIR = previous
   }
 }
 

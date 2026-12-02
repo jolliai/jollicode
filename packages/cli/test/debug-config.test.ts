@@ -4,6 +4,8 @@ import os from "node:os"
 import path from "node:path"
 import { OPENCODE_VERSION } from "../src/version"
 import { redactConfig } from "../src/commands/handlers/debug/redact"
+import { isolatedEnv } from "./fixture/environment"
+import { tmpdir } from "./fixture/tmpdir"
 
 describe("debug config command", () => {
   test("is included in troubleshooting help", async () => {
@@ -13,7 +15,7 @@ describe("debug config command", () => {
     expect(debug.stdout).toContain("config")
     expect(debug.stdout).toContain("List configuration sources")
     expect(config.exitCode).toBe(0)
-    expect(config.stdout).toContain("opencode debug config [flags]")
+    expect(config.stdout).toContain("jollicode debug config [flags]")
     expect(config.stdout).toContain("List configuration sources")
     expect(config.stdout).not.toContain("--reveal-secrets")
   })
@@ -21,11 +23,11 @@ describe("debug config command", () => {
   test("prints config entries from the invoking directory without reordering permissions", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-debug-config-"))
     const project = path.join(import.meta.dir, "..")
-    const registration = path.join(root, "state", "opencode", "service-local.json")
+    const registration = path.join(root, "state", "jollicode", "service-local.json")
     const entries = [
       {
         type: "document",
-        path: path.join(project, "opencode.json"),
+        path: path.join(project, "jollicode.json"),
         info: {
           permissions: [
             { action: "shell", resource: "*", effect: "ask" },
@@ -93,6 +95,51 @@ describe("debug config command", () => {
       server.stop(true)
       await fs.rm(root, { recursive: true, force: true })
     }
+  })
+
+  test("identifies the old environment alias when it supplies malformed inline config", async () => {
+    await using root = await tmpdir()
+    await using child = Bun.spawn(
+      [process.execPath, path.join(import.meta.dir, "../src/index.ts"), "serve", "--stdio", "--print-logs"],
+      {
+        env: isolatedEnv(root.path, {
+          JOLLICODE_CONFIG_CONTENT: undefined,
+          OPENCODE_CONFIG_CONTENT: "",
+          JOLLICODE_DB: ":memory:",
+          JOLLICODE_PASSWORD: "test-password",
+        }),
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    )
+    const logs = new Response(child.stderr).text()
+    const stdout = child.stdout.pipeThrough(new TextDecoderStream()).getReader()
+    let line = ""
+    while (!line.includes("\n")) {
+      const chunk = await stdout.read()
+      if (chunk.done) throw new Error(await logs)
+      line += chunk.value
+    }
+    stdout.releaseLock()
+    const url = new URL("/api/config", JSON.parse(line.split("\n")[0]).url)
+    url.searchParams.set("location[directory]", root.path)
+    const signal = AbortSignal.timeout(10_000)
+    while (true) {
+      const response = await fetch(url, {
+        headers: { authorization: `Basic ${btoa("opencode:test-password")}` },
+        signal,
+      })
+      await response.arrayBuffer()
+      if (response.status !== 503) {
+        expect(response.status).toBe(200)
+        break
+      }
+      await Bun.sleep(20)
+    }
+    await child.stdin.end()
+    expect(await child.exited).toBe(0)
+    expect(await logs).toContain("source=OPENCODE_CONFIG_CONTENT")
   })
 })
 

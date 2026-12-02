@@ -27,7 +27,7 @@ import {
 } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createKeyed, useDrawer, usePlugin, type MountedSession, type ServerRef } from "@opencode/plugin/gui"
-import { globalConfigDirectory, serviceConfigFile } from "./config-file"
+import { serviceConfigFile, serviceSetupCopy, serviceSetupTarget } from "./config-file"
 import { builtinContext } from "@opencode/plugin/gui/builtin"
 import { createFlyoutMotion } from "./flyout-motion"
 import {
@@ -995,7 +995,7 @@ function ServiceConfigLink(props: { owner: ServiceProps; service: Service }) {
   )
 }
 
-// Starts a draft session in the global configuration's directory that asks OpenCode to set the service up.
+// Uses the global configuration's directory when available, otherwise starts a project setup.
 function ServiceSetup(props: { owner: ServiceProps; service: Service }) {
   const ctx = usePlugin()
 
@@ -1008,10 +1008,16 @@ function ServiceSetup(props: { owner: ServiceProps; service: Service }) {
     )
 
     signal.throwIfAborted()
+    const target = serviceSetupTarget(entries, props.owner.directory)
+
+    const prompt = ctx.t(
+      target.scope === "global" ? `setup.${props.service}.prompt` : `setup.${props.service}.projectPrompt`,
+    )
+
     ctx.layout.draft({
       server: session.server.id,
-      directory: globalConfigDirectory(entries, props.owner.directory),
-      prompt: ctx.t(`setup.${props.service}.prompt`),
+      directory: target.directory,
+      prompt: serviceSetupCopy(prompt, session.server.builtin),
     })
 
     return { type: "opened", close: true }
@@ -1020,7 +1026,9 @@ function ServiceSetup(props: { owner: ServiceProps; service: Service }) {
   return (
     <button type="button" class="session-service-config" disabled={action.view().disabled} onClick={action.activate}>
       <Icon name="plus" class="shrink-0 text-v2-icon-icon-muted" />
-      <span class="session-summary-label">{ctx.t(`setup.${props.service}`)}</span>
+      <span class="session-summary-label">
+        {serviceSetupCopy(ctx.t(`setup.${props.service}`), props.owner.session.server.builtin)}
+      </span>
     </button>
   )
 }

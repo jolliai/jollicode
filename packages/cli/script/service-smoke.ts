@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import { Brand } from "@opencode/util/brand"
 import { NodeFileSystem } from "@effect/platform-node"
 import { Service } from "@opencode/client/effect/service"
 import { MCP_CLIENT_PATH } from "@opencode/protocol/groups/mcp"
@@ -9,22 +10,28 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 
+const noProxy = [process.env.NO_PROXY, process.env.no_proxy, "127.0.0.1", "localhost"].filter(Boolean).join(",")
+process.env.NO_PROXY = noProxy
+process.env.no_proxy = noProxy
+
 const nodeBuild = process.argv.includes("--node")
 const target = `cli${nodeBuild ? "-node" : ""}-${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`
 const directory = path.join(import.meta.dir, "..", "dist", ...(nodeBuild ? ["node"] : []), target, "bin")
-const binary = path.join(
-  directory,
-  `${nodeBuild ? "opencode2-node" : "opencode"}${process.platform === "win32" ? ".exe" : ""}`,
+const binary = path.resolve(
+  process.argv.find((arg) => arg.startsWith("--binary="))?.slice("--binary=".length) ??
+    path.join(directory, `${nodeBuild ? "opencode2-node" : Brand.bin}${process.platform === "win32" ? ".exe" : ""}`),
 )
-if (!(await Bun.file(binary).exists())) throw new Error(`Missing compiled CLI in ${directory}`)
+if (!(await Bun.file(binary).exists())) throw new Error(`Missing compiled CLI at ${binary}`)
 
-const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "opencode-service-smoke-")))
+const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), `${Brand.bin}-service-smoke-`)))
 const env = {
   ...process.env,
   HOME: root,
   USERPROFILE: root,
-  OPENCODE_DB: path.join(root, "opencode.db"),
-  OPENCODE_TEST_HOME: root,
+  [Brand.envPrefix + "DB"]: path.join(root, `${Brand.bin}.db`),
+  [Brand.envPrefix + "TEST_HOME"]: root,
+  [Brand.envPrefix + "CONFIG_DIR"]: path.join(root, "config", Brand.bin),
+  [Brand.envPrefix + "DISABLE_MODELS_FETCH"]: "1",
   XDG_CACHE_HOME: path.join(root, "cache"),
   XDG_CONFIG_HOME: path.join(root, "config"),
   XDG_DATA_HOME: path.join(root, "data"),
@@ -34,17 +41,24 @@ const processes: Array<ReturnType<typeof Bun.spawn>> = []
 const errors: Array<Promise<string>> = []
 let failure: unknown
 try {
-  await fs.mkdir(path.join(root, ".opencode", "plugins"), { recursive: true })
-  spawnService()
-  spawnService()
+  await fs.mkdir(path.join(root, `.${Brand.bin}`, "plugins"), { recursive: true })
+  // Let the owner bind an ephemeral port before launching a contender against that listener.
+  spawnService("0")
   const registration = await waitForRegistration()
   const info = await Schema.decodeUnknownPromise(Service.Info)(await Bun.file(registration).json())
   if (info.id === undefined || info.password === undefined) throw new Error("Registration is missing service identity")
-  const credential = btoa(`opencode:${info.password}`)
+  const credential = btoa(`${Brand.authUsername}:${info.password}`)
   const headers = { authorization: "Basic " + credential }
   const token = encodeURIComponent(credential)
+  const incorrect = await fetch(new URL("/api/info", info.url), {
+    headers: { authorization: "Basic " + btoa(`${Brand.authUsername}:wrong`) },
+    signal: AbortSignal.timeout(5_000),
+  })
+  if (incorrect.status !== 401)
+    throw new Error(`Compiled service returned ${incorrect.status} for an incorrect password`)
   const serverInfo = await waitForReady(info.url, headers)
   if (serverInfo.pid !== info.pid) throw new Error("Server info does not match registration")
+  spawnService(new URL(info.url).port)
   await verifyClientMcpSocket(info.url, token)
   const tokenInfo = await fetch(new URL(`/api/info?auth_token=${token}`, info.url), {
     signal: AbortSignal.timeout(5_000),
@@ -56,7 +70,7 @@ try {
   if (tokenOpenApi.status !== 200) throw new Error("Compiled application rejected query authentication")
   await verifyWebUi(info.url)
   if ((await pluginIDs(info.url, headers)).includes("smoke")) throw new Error("Smoke plugin existed before creation")
-  const plugin = path.join(root, ".opencode", "plugins", "smoke.ts")
+  const plugin = path.join(root, `.${Brand.bin}`, "plugins", "smoke.ts")
   await fs.writeFile(plugin, pluginSource())
   await waitForPlugin(info.url, headers, plugin)
 
@@ -81,6 +95,7 @@ try {
   const loser = processes.find((process) => process.pid !== info.pid)
   if (!winner || !loser) throw new Error("Compiled contenders did not elect one registered owner")
   if (!(await exitsWithin(loser, 10_000))) throw new Error("Losing compiled contender did not exit")
+  if (loser.exitCode !== 0) throw new Error(`Losing compiled contender exited with status ${loser.exitCode}`)
 
   await Effect.runPromise(Service.stop({ file: registration }).pipe(Effect.provide(NodeFileSystem.layer)))
   if (!(await exitsWithin(winner, 10_000))) throw new Error("Compiled service did not stop")
@@ -92,7 +107,7 @@ try {
   processes.forEach((process) => process.kill())
   await Promise.all(processes.map((process) => process.exited))
   if (failure)
-    errors.push(fs.readFile(path.join(root, "data", "opencode", "log", "opencode.log"), "utf8").catch(() => ""))
+    errors.push(fs.readFile(path.join(root, "data", Brand.bin, "log", "opencode.log"), "utf8").catch(() => ""))
 }
 
 const output = await Promise.all(errors)
@@ -106,15 +121,20 @@ if (failure)
     cause: failure,
   })
 
-function spawnService() {
-  const process = Bun.spawn([binary, "serve", "--service"], { env, stdout: "ignore", stderr: "pipe" })
+function spawnService(port: string) {
+  const process = Bun.spawn([binary, "serve", "--service", "--port", port], {
+    cwd: root,
+    env,
+    stdout: "ignore",
+    stderr: "pipe",
+  })
   processes.push(process)
   errors.push(new Response(process.stderr).text())
   return process
 }
 
 async function waitForRegistration() {
-  const directory = path.join(root, "state", "opencode")
+  const directory = path.join(root, "state", Brand.bin)
   for (let attempt = 0; attempt < 400; attempt++) {
     const files = await fs.readdir(directory).catch(() => [])
     const file = files.find(

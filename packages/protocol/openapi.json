@@ -18644,6 +18644,10 @@
           },
           "path": {
             "$ref": "#/components/schemas/AbsolutePath"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["global", "project", "managed"]
           }
         },
         "required": ["type", "path"],

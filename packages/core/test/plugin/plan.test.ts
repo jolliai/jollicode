@@ -17,7 +17,7 @@ import { host } from "./host"
 const sessionID = Session.ID.make("ses_plan_test")
 const plan = Agent.ID.make("plan")
 const home = "/home/plan-test"
-const planDirectory = path.join(home, ".opencode", "plan")
+const planDirectory = path.join(home, ".jollicode", "plan")
 
 /** Runs the plan plugin against stubbed domains, capturing the plan agent and the tool hook. */
 const run = Effect.fnUntraced(function* () {
@@ -91,7 +91,9 @@ describe("plan plugin instructions", () => {
       const instructions = planAgent.instructions
       if (typeof instructions !== "object") return yield* Effect.die("expected selected and unselected instructions")
       expect(instructions.selected).toContain("You are in Plan mode")
-      expect(instructions.selected).toContain("Do not create or update plan files unless the user explicitly asks you to")
+      expect(instructions.selected).toContain(
+        "Do not create or update plan files unless the user explicitly asks you to",
+      )
       expect(instructions.selected).toContain(planDirectory)
       expect(instructions.selected).toContain("Do not modify any other files")
       expect(instructions.unselected).toContain("You are no longer the Plan agent, so you are NO LONGER in Plan mode")

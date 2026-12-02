@@ -197,12 +197,12 @@ describe("Config", () => {
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
       Effect.flatMap((tmp) => {
         // The location sits BENEATH the global config dir, so the upward walk
-        // reaches the global opencode.json as a direct file.
+        // reaches the global jollicode.json as a direct file.
         const global = path.join(tmp.path, "global")
         const project = path.join(global, "plugins", "demo")
         return Effect.promise(async () => {
           await fs.mkdir(project, { recursive: true })
-          await fs.writeFile(path.join(global, "opencode.json"), JSON.stringify({ shell: "global-sentinel" }))
+          await fs.writeFile(path.join(global, "jollicode.json"), JSON.stringify({ shell: "global-sentinel" }))
         }).pipe(
           Effect.andThen(
             // Fixture control: with global enabled the file loads.
@@ -238,9 +238,9 @@ describe("Config", () => {
         return Effect.promise(async () => {
           await fs.mkdir(path.join(locked, "agents"), { recursive: true })
           await fs.mkdir(project, { recursive: true })
-          await fs.writeFile(path.join(project, "opencode.json"), JSON.stringify({ shell: "project" }))
+          await fs.writeFile(path.join(project, "jollicode.json"), JSON.stringify({ shell: "project" }))
           await fs.symlink(path.join(locked, "agents"), path.join(home, ".agents"))
-          await fs.symlink(path.join(locked, "agents"), path.join(project, ".opencode"))
+          await fs.symlink(path.join(locked, "agents"), path.join(project, ".jollicode"))
           await fs.chmod(locked, 0o000)
         }).pipe(
           Effect.andThen(Effect.addFinalizer(() => Effect.promise(() => fs.chmod(locked, 0o755)))),
@@ -262,13 +262,13 @@ describe("Config", () => {
   it.live("discovers the global config directory once when the project walk reaches it", () =>
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
       Effect.flatMap((tmp) => {
-        // The global config dir is the project's own .opencode (as isolated
-        // hosts pin OPENCODE_CONFIG_DIR), and the location is the project under
+        // The global config dir is the project's own .jollicode (as isolated
+        // hosts pin JOLLICODE_CONFIG_DIR), and the location is the project under
         // a symlinked spelling, so the walk reaches the same directory under a
         // different string than the global root.
         const real = path.join(tmp.path, "real")
         const link = path.join(tmp.path, "link")
-        const global = AbsolutePath.make(path.join(real, ".opencode"))
+        const global = AbsolutePath.make(path.join(real, ".jollicode"))
         const once = Effect.gen(function* () {
           const config = yield* Config.Service
           const watcher = yield* Watcher.Test
@@ -288,7 +288,7 @@ describe("Config", () => {
         })
         return Effect.promise(async () => {
           await fs.mkdir(global, { recursive: true })
-          await fs.writeFile(path.join(global, "opencode.json"), JSON.stringify({ shell: "global" }))
+          await fs.writeFile(path.join(global, "jollicode.json"), JSON.stringify({ shell: "global" }))
           await fs.symlink(real, link, process.platform === "win32" ? "junction" : undefined)
         }).pipe(
           Effect.andThen(once.pipe(Effect.provide(testLayer(link, global, real)))),
@@ -310,12 +310,12 @@ describe("Config", () => {
           await fs.mkdir(global, { recursive: true })
           await fs.mkdir(project, { recursive: true })
           await fs.writeFile(
-            path.join(system, "opencode.json"),
+            path.join(system, "jollicode.json"),
             JSON.stringify({ shell: "system", username: "system-user", experimental: { policies: [tool("deny")] } }),
           )
-          await fs.writeFile(path.join(global, "opencode.json"), JSON.stringify({ shell: "global" }))
+          await fs.writeFile(path.join(global, "jollicode.json"), JSON.stringify({ shell: "global" }))
           await fs.writeFile(
-            path.join(project, "opencode.json"),
+            path.join(project, "jollicode.json"),
             JSON.stringify({ shell: "project", experimental: { policies: [tool("allow")] } }),
           )
         }).pipe(
@@ -363,14 +363,14 @@ describe("Config", () => {
 
   test("resolves the system configuration directory per platform", () => {
     expect(ConfigDiscovery.systemDirectory("darwin", {})).toBe(
-      AbsolutePath.make("/Library/Application Support/opencode"),
+      AbsolutePath.make("/Library/Application Support/jollicode"),
     )
-    expect(ConfigDiscovery.systemDirectory("linux", {})).toBe(AbsolutePath.make("/etc/opencode"))
+    expect(ConfigDiscovery.systemDirectory("linux", {})).toBe(AbsolutePath.make("/etc/jollicode"))
     expect(ConfigDiscovery.systemDirectory("win32", { ProgramData: "D:\\ProgramData" })).toBe(
-      AbsolutePath.make(path.join("D:\\ProgramData", "opencode")),
+      AbsolutePath.make(path.join("D:\\ProgramData", "jollicode")),
     )
     expect(ConfigDiscovery.systemDirectory("win32", {})).toBe(
-      AbsolutePath.make(path.join("C:\\ProgramData", "opencode")),
+      AbsolutePath.make(path.join("C:\\ProgramData", "jollicode")),
     )
   })
 
@@ -380,8 +380,8 @@ describe("Config", () => {
         ConfigDiscovery.stripPreferenceMetadata(
           JSON.stringify({
             PayloadDisplayName: "OpenCode",
-            PayloadIdentifier: "ai.opencode.managed",
-            PayloadType: "ai.opencode.managed",
+            PayloadIdentifier: "ai.jolli.managed",
+            PayloadType: "ai.jolli.managed",
             PayloadUUID: "00000000-0000-0000-0000-000000000000",
             PayloadVersion: 1,
             _manualProfile: true,
@@ -401,9 +401,9 @@ describe("Config", () => {
         return Effect.promise(async () => {
           await fs.mkdir(global, { recursive: true })
           await fs.mkdir(project, { recursive: true })
-          await fs.writeFile(path.join(global, "opencode.json"), JSON.stringify({ shell: "global" }))
+          await fs.writeFile(path.join(global, "jollicode.json"), JSON.stringify({ shell: "global" }))
           await fs.writeFile(explicit, JSON.stringify({ shell: "explicit" }))
-          await fs.writeFile(path.join(project, "opencode.json"), JSON.stringify({ shell: "project" }))
+          await fs.writeFile(path.join(project, "jollicode.json"), JSON.stringify({ shell: "project" }))
         }).pipe(
           Effect.andThen(
             Effect.gen(function* () {
@@ -436,8 +436,8 @@ describe("Config", () => {
         yield* Effect.promise(async () => {
           await fs.mkdir(global, { recursive: true })
           await fs.mkdir(project, { recursive: true })
-          await fs.writeFile(path.join(global, "opencode.json"), JSON.stringify(named("global")))
-          await fs.writeFile(path.join(project, "opencode.json"), JSON.stringify(named("project")))
+          await fs.writeFile(path.join(global, "jollicode.json"), JSON.stringify(named("global")))
+          await fs.writeFile(path.join(project, "jollicode.json"), JSON.stringify(named("project")))
         })
         const integrationID = Integration.ID.make("https://example.com")
         const credentialNode = makeGlobalNode({
@@ -519,7 +519,7 @@ describe("Config", () => {
         const write = (directory: string, policies: unknown[]) =>
           fs
             .mkdir(directory, { recursive: true })
-            .then(() => fs.writeFile(path.join(directory, "opencode.json"), JSON.stringify({ policies })))
+            .then(() => fs.writeFile(path.join(directory, "jollicode.json"), JSON.stringify({ policies })))
         return Effect.promise(() =>
           Promise.all([
             write(system, [shell("shell:rm*", "deny")]),
@@ -627,7 +627,7 @@ describe("Config", () => {
         return Effect.promise(() =>
           fs.mkdir(system, { recursive: true }).then(() =>
             fs.writeFile(
-              path.join(system, "opencode.json"),
+              path.join(system, "jollicode.json"),
               JSON.stringify({
                 policies: [
                   { action: "integration.use", resource: "*", effect: "deny" },
@@ -692,8 +692,8 @@ describe("Config", () => {
         return Effect.promise(async () => {
           await fs.mkdir(global, { recursive: true })
           await fs.mkdir(project, { recursive: true })
-          await fs.writeFile(path.join(global, "opencode.json"), JSON.stringify({ shell: "global" }))
-          await fs.writeFile(path.join(project, "opencode.json"), JSON.stringify({ shell: "project" }))
+          await fs.writeFile(path.join(global, "jollicode.json"), JSON.stringify({ shell: "global" }))
+          await fs.writeFile(path.join(project, "jollicode.json"), JSON.stringify({ shell: "project" }))
         }).pipe(
           Effect.andThen(
             Effect.gen(function* () {
@@ -720,7 +720,7 @@ describe("Config", () => {
         Effect.gen(function* () {
           const global = path.join(tmp.path, "global")
           const project = path.join(tmp.path, "project")
-          const file = path.join(global, "opencode.json")
+          const file = path.join(global, "jollicode.json")
           const source = path.join(global, "shell.txt")
           yield* Effect.promise(async () => {
             await fs.mkdir(global, { recursive: true })
@@ -834,7 +834,7 @@ describe("Config", () => {
         Effect.gen(function* () {
           const global = path.join(tmp.path, "global")
           const project = path.join(tmp.path, "project")
-          const file = path.join(global, "opencode.json")
+          const file = path.join(global, "jollicode.json")
           yield* Effect.promise(async () => {
             await fs.mkdir(path.join(global, "skills", "demo"), { recursive: true })
             await fs.mkdir(project, { recursive: true })
@@ -853,10 +853,10 @@ describe("Config", () => {
             // The config file changed on disk, but only unrelated paths report updates.
             yield* Effect.promise(() => fs.writeFile(file, JSON.stringify({ shell: "two" })))
             yield* watcher.emit({ type: "update", path: path.join(global, "skills", "demo", "SKILL.md") })
-            yield* watcher.emit({ type: "update", path: path.join(global, "opencode.json.bak") })
+            yield* watcher.emit({ type: "update", path: path.join(global, "jollicode.json.bak") })
             expect(Array.from(yield* Fiber.join(changes)).map((update) => update.path)).toEqual([
               path.join(global, "skills", "demo", "SKILL.md"),
-              path.join(global, "opencode.json.bak"),
+              path.join(global, "jollicode.json.bak"),
             ])
             // Outlasts the 100 ms reload debounce; proving no reload needs a wait.
             yield* Effect.sleep("250 millis")
@@ -880,7 +880,7 @@ describe("Config", () => {
       Effect.gen(function* () {
         const real = path.join(tmp.path, "real")
         const link = path.join(tmp.path, "link")
-        const file = path.join(real, process.platform === "linux" ? "opencode.json" : "OpenCode.JSON")
+        const file = path.join(real, process.platform === "linux" ? "jollicode.json" : "JolliCode.JSON")
         yield* Effect.promise(async () => {
           await fs.mkdir(real)
           await fs.symlink(real, link, "junction")
@@ -966,7 +966,7 @@ describe("Config", () => {
         Effect.gen(function* () {
           const global = path.join(tmp.path, "global")
           const project = path.join(tmp.path, "project")
-          const file = path.join(project, "opencode.json")
+          const file = path.join(project, "jollicode.json")
           yield* Effect.promise(async () => {
             await fs.mkdir(global, { recursive: true })
             await fs.mkdir(project, { recursive: true })
@@ -1038,8 +1038,8 @@ describe("Config", () => {
         yield* Effect.promise(async () => {
           await fs.mkdir(global, { recursive: true })
           await fs.mkdir(project, { recursive: true })
-          await fs.writeFile(path.join(global, "opencode.json"), JSON.stringify({ shell: "global" }))
-          await fs.writeFile(path.join(project, "opencode.json"), JSON.stringify({ shell: "project" }))
+          await fs.writeFile(path.join(global, "jollicode.json"), JSON.stringify({ shell: "global" }))
+          await fs.writeFile(path.join(project, "jollicode.json"), JSON.stringify({ shell: "project" }))
         })
 
         const integrationID = Integration.ID.make("https://example.com")
@@ -1209,7 +1209,7 @@ describe("Config", () => {
             const updated = yield* bus
               .subscribe(Event.Updated)
               .pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped({ startImmediately: true }))
-            yield* Effect.promise(() => fs.writeFile(path.join(project, "opencode.json"), JSON.stringify({ shell })))
+            yield* Effect.promise(() => fs.writeFile(path.join(project, "jollicode.json"), JSON.stringify({ shell })))
             yield* trigger
             yield* Fiber.join(updated)
             return remote(yield* config.entries())
@@ -1278,8 +1278,8 @@ describe("Config", () => {
         yield* Effect.promise(async () => {
           await fs.mkdir(global, { recursive: true })
           await fs.mkdir(project, { recursive: true })
-          await fs.writeFile(path.join(global, "opencode.json"), "null")
-          await fs.writeFile(path.join(project, "opencode.json"), "")
+          await fs.writeFile(path.join(global, "jollicode.json"), "null")
+          await fs.writeFile(path.join(project, "jollicode.json"), "")
           await fs.writeFile(malformed, '{ "credential": "file-secret"')
         })
         const integrationID = Integration.ID.make("https://invalid.example.com")
@@ -1343,11 +1343,11 @@ describe("Config", () => {
 
         expect(output.map((item) => `${item.source}:${item.path}:${item.kind}`).toSorted()).toEqual(
           [
-            `${path.join(global, "opencode.json")}:$:invalid`,
-            `${path.join(project, "opencode.json")}:$:invalid`,
+            `${path.join(global, "jollicode.json")}:$:invalid`,
+            `${path.join(project, "jollicode.json")}:$:invalid`,
             `${malformed}:$:invalid`,
             "https://invalid.example.com:$:invalid",
-            "OPENCODE_CONFIG_CONTENT:$:invalid",
+            "JOLLICODE_CONFIG_CONTENT:$:invalid",
           ].toSorted(),
         )
         expect(JSON.stringify(output)).not.toContain("secret")
@@ -1626,7 +1626,11 @@ describe("Config", () => {
           const entries = (yield* config.entries()).filter((entry) => !entry.path || inFixture(tmp.path, entry.path))
 
           expect(entries).toEqual([
-            new Directory({ type: "directory", path: AbsolutePath.make(path.join(tmp.path, "global")) }),
+            new Directory({
+              type: "directory",
+              path: AbsolutePath.make(path.join(tmp.path, "global")),
+              scope: "global",
+            }),
           ])
         }).pipe(Effect.provide(testLayer(tmp.path))),
       ),
@@ -1657,7 +1661,7 @@ describe("Config", () => {
               {
                 type: "entries",
                 path: tmp.path,
-                names: [".agents", ".claude", ".opencode", "opencode.json", "opencode.jsonc"],
+                names: [".agents", ".claude", ".jollicode", "jollicode.json", "jollicode.jsonc"],
               },
             ])
           }).pipe(Effect.provide(testLayer(tmp.path, undefined, undefined, undefined, Watcher.testLayer)))
@@ -1666,18 +1670,24 @@ describe("Config", () => {
     ),
   )
 
-  it.live("loads opencode JSON and JSONC files from lowest to highest priority", () =>
+  it.live("loads legacy and Jolli Code global files from lowest to highest priority", () =>
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
       Effect.flatMap((tmp) =>
         Effect.gen(function* () {
+          const global = path.join(tmp.path, "global")
+          yield* Effect.promise(() => fs.mkdir(global))
           yield* Effect.promise(() =>
             Promise.all([
               fs.writeFile(
-                path.join(tmp.path, "opencode.json"),
+                path.join(global, "config.json"),
+                JSON.stringify({ $schema: "https://jolli.ai/config.json", model: "provider/model" }),
+              ),
+              fs.writeFile(
+                path.join(global, "jollicode.json"),
                 JSON.stringify({ $schema: "base", providers: { base: provider } }),
               ),
               fs.writeFile(
-                path.join(tmp.path, "opencode.jsonc"),
+                path.join(global, "jollicode.jsonc"),
                 `{
                   // Later global files override scalar fields while retaining providers.
                   "$schema": "last",
@@ -1690,21 +1700,26 @@ describe("Config", () => {
             const config = yield* Config.Service
             const documents = (yield* config.entries()).filter((entry) => entry.type === "document")
 
-            expect(documents).toHaveLength(2)
-            expect(documents.map((document) => document.type)).toEqual(["document", "document"])
-            expect(documents.map((document) => document.info.$schema)).toEqual(["base", "last"])
+            expect(documents).toHaveLength(3)
+            expect(documents.map((document) => document.type)).toEqual(["document", "document", "document"])
+            expect(documents.map((document) => document.info.$schema)).toEqual([
+              "https://jolli.ai/config.json",
+              "base",
+              "last",
+            ])
             expect(documents[0]).toBeInstanceOf(Document)
-            expect(documents[0]?.path).toBe(AbsolutePath.make(path.join(tmp.path, "opencode.json")))
-            expect(documents[1]?.info.providers?.last).toBeInstanceOf(ConfigProvider.Info)
+            expect(documents[0]?.info.model).toEqual(selection("provider/model"))
+            expect(documents[1]?.path).toBe(AbsolutePath.make(path.join(global, "jollicode.json")))
+            expect(documents[2]?.info.providers?.last).toBeInstanceOf(ConfigProvider.Info)
 
             yield* Effect.promise(() =>
-              fs.writeFile(path.join(tmp.path, "opencode.jsonc"), JSON.stringify({ $schema: "changed" })),
+              fs.writeFile(path.join(global, "jollicode.jsonc"), JSON.stringify({ $schema: "changed" })),
             )
             expect(
               (yield* config.entries())
                 .filter((entry) => entry.type === "document")
                 .map((document) => document.info.$schema),
-            ).toEqual(["base", "last"])
+            ).toEqual(["https://jolli.ai/config.json", "base", "last"])
           }).pipe(Effect.provide(testLayer(tmp.path)))
         }),
       ),
@@ -1725,7 +1740,7 @@ describe("Config", () => {
               Promise.all([
                 fs.writeFile(path.join(tmp.path, "token.txt"), 'file\n"token"\n'),
                 fs.writeFile(
-                  path.join(tmp.path, "opencode.jsonc"),
+                  path.join(tmp.path, "jollicode.jsonc"),
                   `{
                       // Ignored reference: {file:.}
                       "username": "user-{env:OPENCODE_TEST_MISSING}",
@@ -1782,19 +1797,35 @@ describe("Config", () => {
     }).pipe(Effect.provide(AppNodeBuilder.build(FSUtil.node))),
   )
 
-  it.live("does not load legacy config.json files", () =>
+  it.live("loads legacy config.json only globally and ignores OpenCode project config", () =>
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
       Effect.flatMap((tmp) =>
         Effect.gen(function* () {
-          yield* Effect.promise(() =>
-            fs.writeFile(path.join(tmp.path, "config.json"), JSON.stringify({ $schema: "legacy" })),
-          )
+          const global = path.join(tmp.path, "global")
+          yield* Effect.promise(async () => {
+            await fs.mkdir(global)
+            await fs.writeFile(
+              path.join(global, "config.json"),
+              JSON.stringify({ $schema: "https://jolli.ai/config.json" }),
+            )
+            await fs.writeFile(path.join(tmp.path, "config.json"), JSON.stringify({ $schema: "project" }))
+            await fs.writeFile(path.join(tmp.path, "opencode.json"), JSON.stringify({ $schema: "upstream" }))
+            await fs.mkdir(path.join(tmp.path, ".opencode"))
+            await fs.writeFile(
+              path.join(tmp.path, ".opencode", "opencode.json"),
+              JSON.stringify({ $schema: "upstream project" }),
+            )
+            await fs.writeFile(
+              path.join(tmp.path, ".opencode", "jollicode.json"),
+              JSON.stringify({ $schema: "upstream directory" }),
+            )
+          })
 
           return yield* Effect.gen(function* () {
             const config = yield* Config.Service
             const documents = (yield* config.entries()).filter((entry) => entry.type === "document")
 
-            expect(documents).toHaveLength(0)
+            expect(documents.map((document) => document.info.$schema)).toEqual(["https://jolli.ai/config.json"])
           }).pipe(Effect.provide(testLayer(tmp.path)))
         }),
       ),
@@ -1805,7 +1836,7 @@ describe("Config", () => {
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
       Effect.flatMap((tmp) =>
         Effect.gen(function* () {
-          const file = path.join(tmp.path, "opencode.json")
+          const file = path.join(tmp.path, "jollicode.json")
           const contents = JSON.stringify({
             shell: "/bin/zsh",
             providers: { local: provider },
@@ -1831,7 +1862,7 @@ describe("Config", () => {
         Effect.gen(function* () {
           yield* Effect.promise(() =>
             fs.writeFile(
-              path.join(tmp.path, "opencode.json"),
+              path.join(tmp.path, "jollicode.json"),
               JSON.stringify({
                 shell: "/bin/zsh",
                 default_agent: "reviewer",
@@ -2015,8 +2046,8 @@ describe("Config", () => {
         Effect.gen(function* () {
           yield* Effect.promise(() =>
             Promise.all([
-              fs.writeFile(path.join(tmp.path, "opencode.json"), JSON.stringify({ $schema: "base" })),
-              fs.writeFile(path.join(tmp.path, "opencode.jsonc"), "{ invalid"),
+              fs.writeFile(path.join(tmp.path, "jollicode.json"), JSON.stringify({ $schema: "base" })),
+              fs.writeFile(path.join(tmp.path, "jollicode.jsonc"), "{ invalid"),
             ]),
           )
           return yield* Effect.gen(function* () {
@@ -2028,7 +2059,7 @@ describe("Config", () => {
             expect(yield* watcher.subscriptions()).toContainEqual({
               path: tmp.path,
               type: "entries",
-              names: [".agents", ".claude", ".opencode", "opencode.json", "opencode.jsonc"],
+              names: [".agents", ".claude", ".jollicode", "jollicode.json", "jollicode.jsonc"],
             })
           }).pipe(Effect.provide(testLayer(tmp.path)))
         }),
@@ -2053,19 +2084,19 @@ describe("Config", () => {
             await fs.mkdir(directory, { recursive: true })
             await fs.mkdir(path.join(root, ".agents"), { recursive: true })
             await fs.mkdir(path.join(root, ".claude"), { recursive: true })
-            await fs.mkdir(path.join(root, ".opencode"), { recursive: true })
+            await fs.mkdir(path.join(root, ".jollicode"), { recursive: true })
             await fs.mkdir(path.join(directory, ".agents"), { recursive: true })
             await fs.mkdir(path.join(directory, ".claude"), { recursive: true })
-            await fs.mkdir(path.join(directory, ".opencode"), { recursive: true })
+            await fs.mkdir(path.join(directory, ".jollicode"), { recursive: true })
             await Promise.all([
-              fs.writeFile(path.join(tmp.path, "opencode.json"), JSON.stringify({ $schema: "outside" })),
-              fs.writeFile(path.join(global, "opencode.json"), JSON.stringify({ $schema: "global" })),
-              fs.writeFile(path.join(root, "opencode.json"), JSON.stringify({ $schema: "root" })),
-              fs.writeFile(path.join(parent, "opencode.jsonc"), JSON.stringify({ $schema: "parent" })),
-              fs.writeFile(path.join(directory, "opencode.json"), JSON.stringify({ $schema: "directory" })),
-              fs.writeFile(path.join(root, ".opencode", "opencode.json"), JSON.stringify({ $schema: "root-dot" })),
+              fs.writeFile(path.join(tmp.path, "jollicode.json"), JSON.stringify({ $schema: "outside" })),
+              fs.writeFile(path.join(global, "jollicode.json"), JSON.stringify({ $schema: "global" })),
+              fs.writeFile(path.join(root, "jollicode.json"), JSON.stringify({ $schema: "root" })),
+              fs.writeFile(path.join(parent, "jollicode.jsonc"), JSON.stringify({ $schema: "parent" })),
+              fs.writeFile(path.join(directory, "jollicode.json"), JSON.stringify({ $schema: "directory" })),
+              fs.writeFile(path.join(root, ".jollicode", "jollicode.json"), JSON.stringify({ $schema: "root-dot" })),
               fs.writeFile(
-                path.join(directory, ".opencode", "opencode.jsonc"),
+                path.join(directory, ".jollicode", "jollicode.jsonc"),
                 JSON.stringify({ $schema: "directory-dot" }),
               ),
             ])
@@ -2079,8 +2110,8 @@ describe("Config", () => {
 
             expect(entries.filter((entry) => entry.type === "directory").map((entry) => entry.path)).toEqual([
               AbsolutePath.make(global),
-              AbsolutePath.make(path.join(root, ".opencode")),
-              AbsolutePath.make(path.join(directory, ".opencode")),
+              AbsolutePath.make(path.join(root, ".jollicode")),
+              AbsolutePath.make(path.join(directory, ".jollicode")),
             ])
             expect(compatibility.agents.filter((path) => inFixture(tmp.path, path))).toEqual([
               AbsolutePath.make(globalAgents),
@@ -2109,9 +2140,9 @@ describe("Config", () => {
               "parent",
               "directory",
               "root-dot",
-              AbsolutePath.make(path.join(root, ".opencode")),
+              AbsolutePath.make(path.join(root, ".jollicode")),
               "directory-dot",
-              AbsolutePath.make(path.join(directory, ".opencode")),
+              AbsolutePath.make(path.join(directory, ".jollicode")),
             ])
           }).pipe(
             Effect.provide(

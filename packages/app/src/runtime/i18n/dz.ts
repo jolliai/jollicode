@@ -727,9 +727,9 @@ export const dict = {
   "server.connect.address.invalid": "ནུས་ཅན་ HTTP ཡང་ན་ HTTPS སར་བར་ཁ་བྱང་ཅིག་བཙུགས།",
   "server.connect.failed": "མཐུད་མ་ཚུགས། སར་བར་ཁ་བྱང་དང་ཆོག་ཡིག་ཞིབ་དཔྱད་འབད་ཞིནམ་ལས་ ལོག་སྟེ་འབད་རྩོལ་བསྐྱེད།",
   "server.connect.scan": "QR གསང་གྲངས་པར་བཤུས་",
-  "server.connect.scan.description": "ཁྱོད་རའི་པར་ཆས་འདི་ opencode pair གིས་སྟོན་མི་ QR གསང་ཡིག་ལུ་སྟོན་དགོ།",
+  "server.connect.scan.description": "ཁྱོད་རའི་པར་ཆས་འདི་ jollicode pair གིས་སྟོན་མི་ QR གསང་ཡིག་ལུ་སྟོན་དགོ།",
   "server.connect.scan.invalid":
-    "འདི་ OpenCode ཆ་སྒྲིག་ཨང་རྟགས་ཅིག་མེན། opencode pair གིས་སྟོན་ཡོད་པའི་ཨང་རྟགས་འདི་པར་བཤུས་འབད།",
+    "འདི་ Jolli Code ཆ་སྒྲིག་ཨང་རྟགས་ཅིག་མེན། jollicode pair གིས་སྟོན་ཡོད་པའི་ཨང་རྟགས་འདི་པར་བཤུས་འབད།",
   "server.connect.camera": "པར་ཆས་ཆ་སྒྲིག་འབད་དོ།",
   "server.connect.camera.starting": "པར་ཆས་ཁ་ཕྱེ་དོ...",
   "server.connect.mixedContent":
@@ -1083,10 +1083,11 @@ export const dict = {
   "server.connect.link": "ཆ་སྒྲིག་འབྲེལ་མཐུད།",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "opencode pair ལས་ ཡང་ན་ སར་བར་གྱི་གློག་རིག་གུ་ Settings → Pairing ལས་ ཆ་སྒྲིག་འབྲེལ་མཐུད་ཆ་ཚང་འདི་སྦྱར།",
+    "jollicode pair ལས་ ཡང་ན་ སར་བར་གྱི་གློག་རིག་གུ་ Settings → Pairing ལས་ ཆ་སྒྲིག་འབྲེལ་མཐུད་ཆ་ཚང་འདི་སྦྱར།",
   "server.connect.password.prompt": "ཆ་སྒྲིག་འབྲེལ་མཐུད་མེད་ག?",
   "server.connect.password.use": "ཆོག་ཡིག་ལག་ལེན་འཐབ།",
-  "server.connect.password.hint": "དེ་བལྟ་ནིའི་དོན་ལུ་ སར་བར་གྱི་གློག་རིག་གུ་ opencode service get password གཡོག་བཀོལ།",
+  "server.connect.password.hint":
+    "དེ་བལྟ་ནིའི་དོན་ལུ་ སར་བར་གྱི་གློག་རིག་གུ་ jollicode service get password གཡོག་བཀོལ།",
   "server.connect.link.prompt": "ཆ་སྒྲིག་འབྲེལ་མཐུད་ཡོད་ག?",
   "server.connect.link.use": "ཆ་སྒྲིག་འབྲེལ་མཐུད་ལག་ལེན་འཐབ།",
   "server.connect.pair.link":
@@ -1094,11 +1095,11 @@ export const dict = {
   "server.connect.scan.failed":
     "བརའུ་ཟར་འདི་གིས་ QR ཨང་རྟགས་ལྷག་མ་ཚུགས། ཁྱོད་ཀྱི་མཐུད་ལམ་རྒྱས་བཤད་ཚུ་ ལག་ཐོག་ལས་བཙུགས།",
   "server.connect.link.expired":
-    "ཆ་སྒྲིག་འབྲེལ་མཐུད་འདི་ དུས་ཚོད་ཡོལ་ཡོདཔ་ ཡང་ན་ ཧེ་མ་ལས་ལག་ལེན་འཐབ་ཡོདཔ། གསརཔ་ཐོབ་ནིའི་དོན་ལུ་ opencode pair གཡོག་བཀོལ།",
+    "ཆ་སྒྲིག་འབྲེལ་མཐུད་འདི་ དུས་ཚོད་ཡོལ་ཡོདཔ་ ཡང་ན་ ཧེ་མ་ལས་ལག་ལེན་འཐབ་ཡོདཔ། གསརཔ་ཐོབ་ནིའི་དོན་ལུ་ jollicode pair གཡོག་བཀོལ།",
   "server.connect.link.unreachable":
     "{{url}} ལུ་ལྷོད་མ་ཚུགས། ཐབས་འཕྲུལ་འདི་གིས་ སར་བར་ལུ་ལྷོད་ཚུགསཔ་ཨིན་ན་ ཞིབ་དཔྱད་འབད་ཞིནམ་ལས་ ལོག་འབད་རྩོལ་བསྐྱེད།",
   "server.connect.link.legacy":
-    "ཆ་སྒྲིག་ཨང་རྟགས་འདི་ OpenCode གི་ཐོན་རིམ་རྙིངམ་ལས་ཨིན། སར་བར་གུ་ OpenCode དུས་མཐུན་བཟོ་ཞིནམ་ལས་ opencode pair ལོག་གཡོག་བཀོལ།",
+    "ཆ་སྒྲིག་ཨང་རྟགས་འདི་ Jolli Code གི་ཐོན་རིམ་རྙིངམ་ལས་ཨིན། སར་བར་གུ་ Jolli Code དུས་མཐུན་བཟོ་ཞིནམ་ལས་ jollicode pair ལོག་གཡོག་བཀོལ།",
   "server.connect.camera.native":
     "ཤོག་ལེབ་འདི་གིས་ HTTP གུ་ པར་ཆས་ལག་ལེན་འཐབ་མི་ཚུགས། གོང་གི་ཆ་སྒྲིག་འབྲེལ་མཐུད་འདི་སྦྱར།",
   "dialog.server.signedOut":

@@ -1,3 +1,4 @@
+import { Brand } from "@opencode/util/brand"
 import { describe, expect, test } from "bun:test"
 import {
   AIError,
@@ -5566,7 +5567,7 @@ describe("SessionRunnerLLM", () => {
       "User-Agent": App.useragent(App.make()),
       "x-opencode-project": Project.ID.global,
       "x-opencode-session": sessionID,
-      "x-opencode-client": "opencode",
+      "x-opencode-client": Brand.bin,
     })
   })
 

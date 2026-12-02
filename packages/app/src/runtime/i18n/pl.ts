@@ -753,8 +753,9 @@ export const dict = {
   "server.connect.address.invalid": "Wprowadź prawidłowy adres serwera HTTP lub HTTPS.",
   "server.connect.failed": "Nie można się połączyć. Sprawdź adres serwera i hasło, a następnie spróbuj ponownie.",
   "server.connect.scan": "Zeskanuj kod QR",
-  "server.connect.scan.description": "Skieruj kamerę na kod QR pokazany przez sparowanie opencode.",
-  "server.connect.scan.invalid": "To nie jest kod parowania OpenCode. Zeskanuj kod pokazany przez sparowanie opencode.",
+  "server.connect.scan.description": "Skieruj kamerę na kod QR pokazany przez sparowanie jollicode.",
+  "server.connect.scan.invalid":
+    "To nie jest kod parowania Jolli Code. Zeskanuj kod pokazany przez sparowanie jollicode.",
   "server.connect.camera": "Łączenie aparatu",
   "server.connect.camera.starting": "Otwieranie kamery…",
   "server.connect.mixedContent":
@@ -1103,20 +1104,20 @@ export const dict = {
   "server.connect.link": "Link parowania",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "Wklej pełny link parowania z opencode pair lub z Ustawienia → Parowanie na komputerze serwera.",
+    "Wklej pełny link parowania z jollicode pair lub z Ustawienia → Parowanie na komputerze serwera.",
   "server.connect.password.prompt": "Nie masz linku parowania?",
   "server.connect.password.use": "Użyj hasła",
-  "server.connect.password.hint": "Aby je zobaczyć, uruchom opencode service get password na komputerze serwera.",
+  "server.connect.password.hint": "Aby je zobaczyć, uruchom jollicode service get password na komputerze serwera.",
   "server.connect.link.prompt": "Masz link parowania?",
   "server.connect.link.use": "Użyj linku parowania",
   "server.connect.pair.link": "Uruchom to polecenie na komputerze serwera, aby uzyskać link parowania i kod QR.",
   "server.connect.scan.failed": "Ta przeglądarka nie mogła odczytać kodu QR. Wprowadź dane połączenia ręcznie.",
   "server.connect.link.expired":
-    "Ten link parowania wygasł lub został już użyty. Uruchom opencode pair, aby uzyskać nowy.",
+    "Ten link parowania wygasł lub został już użyty. Uruchom jollicode pair, aby uzyskać nowy.",
   "server.connect.link.unreachable":
     "Nie można połączyć się z {{url}}. Sprawdź, czy to urządzenie ma dostęp do serwera, i spróbuj ponownie.",
   "server.connect.link.legacy":
-    "Ten kod parowania pochodzi ze starszej wersji OpenCode. Zaktualizuj OpenCode na serwerze, a następnie ponownie uruchom opencode pair.",
+    "Ten kod parowania pochodzi ze starszej wersji Jolli Code. Zaktualizuj Jolli Code na serwerze, a następnie ponownie uruchom jollicode pair.",
   "server.connect.camera.native": "Ta strona nie może używać kamery przez HTTP. Wklej link parowania powyżej.",
   "dialog.server.signedOut":
     "Twoje logowanie do tego serwera jest już nieważne. Wklej nowy link parowania lub wprowadź hasło serwera.",

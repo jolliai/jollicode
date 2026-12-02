@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Money } from "@opencode/schema/money"
+import { Brand } from "@opencode/util/brand"
 import { Effect, Exit, Fiber, Layer, Ref, Scope, Stream, Tracer } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -1185,7 +1186,7 @@ describe("ModelsDev Service", () => {
       const final = yield* Ref.get(state)
       expect(final.calls.length).toBe(1)
       expect(final.calls[0].url).toContain(ModelsDev.catalogPath)
-      expect(final.calls[0].userAgent).toContain("/opencode")
+      expect(final.calls[0].userAgent).toEndWith(`/${Brand.bin}`)
     }),
   )
 

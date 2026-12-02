@@ -48,6 +48,10 @@ export default {
   "error.serverExited": "WSL server exited after startup (code={{code}} signal={{signal}})",
   "error.serverExitedBeforeHealthy":
     "WSL server exited before becoming healthy (code={{code}} signal={{signal}}){{output}}",
+  "error.serverMissingAuthentication":
+    "The WSL server for {{distro}} accepted a request without authentication and was stopped.",
+  "error.serverUnexpectedAnonymousStatus":
+    "The WSL server for {{distro}} returned HTTP {{status}} to an unauthenticated health check. Expected 401. The server was stopped.",
   "error.healthTimeout": "Sidecar for {{distro}} health check timed out after {{timeout}}ms",
   "error.commandTimeout": "{{command}} {{args}} timed out after {{timeout}}ms",
   "error.failedPort": "Failed to get port",

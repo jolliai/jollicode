@@ -42,14 +42,20 @@ pub struct Options {
 /// The environment `resolve` reads.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Env {
-    /// Falls back to `OPENCODE_SERVER_PASSWORD` when `OPENCODE_PASSWORD` is unset.
-    pub password: Option<String>,
+    /// Jolli password settings take precedence over the two legacy OpenCode aliases.
+    pub password: Option<Password>,
     /// `OPENCODE_CHANNEL`.
     pub channel: Option<String>,
     /// `OPENCODE_PRINT_LOGS=1`, which `--print-logs` sets.
     pub print_logs: bool,
     /// `OPENCODE_TS_BIN`, the TypeScript binary that serves.
     pub ts_bin: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Password {
+    key: &'static str,
+    value: String,
 }
 
 impl std::fmt::Debug for Env {
@@ -69,9 +75,16 @@ impl Env {
     }
 
     pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Self {
-        // Effect's `Config.Redacted` takes an empty value as set, so an empty password is sent.
+        // Preserve empty settings so fallback only happens when a variable is absent.
         Self {
-            password: var("OPENCODE_PASSWORD").or_else(|| var("OPENCODE_SERVER_PASSWORD")),
+            password: [
+                "JOLLICODE_PASSWORD",
+                "JOLLICODE_SERVER_PASSWORD",
+                "OPENCODE_PASSWORD",
+                "OPENCODE_SERVER_PASSWORD",
+            ]
+            .into_iter()
+            .find_map(|key| var(key).map(|value| Password { key, value })),
             channel: var("OPENCODE_CHANNEL").filter(|channel| !channel.is_empty()),
             print_logs: var("OPENCODE_PRINT_LOGS").as_deref() == Some("1"),
             ts_bin: var(TsCommand::VAR),
@@ -168,7 +181,12 @@ pub async fn resolve(
         return Err(Error::new("--server and --standalone cannot be combined"));
     }
     if let Some(url) = &options.server {
-        let endpoint = Endpoint::new(url, env.password.clone());
+        if let Some(password) = &env.password
+            && password.value.is_empty()
+        {
+            return Err(Error::new(format!("{} is empty. Set a password or unset the variable.", password.key)));
+        }
+        let endpoint = Endpoint::new(url, env.password.as_ref().map(|password| password.value.clone()));
         let version = server_version(transport, &endpoint).await?;
         let warning = mismatch(&endpoint, &version, options);
         if let Some(warning) = &warning {
@@ -344,7 +362,7 @@ fn connect_error(endpoint: &Endpoint, error: &ApiError) -> Error {
     let url = &endpoint.url;
     if error.reason() == "UnauthorizedError" {
         return Error::new(match endpoint.auth {
-            None => format!("Server at {url} requires a password; set OPENCODE_PASSWORD"),
+            None => format!("Server at {url} requires a password; set JOLLICODE_PASSWORD"),
             Some(_) => format!("Server at {url} rejected the password"),
         });
     }
@@ -444,8 +462,13 @@ mod tests {
         let unauthorized =
             || Server::default().reply(INFO, Reply::json(401, r#"{"_tag":"UnauthorizedError","message":"no"}"#));
         let (result, _) = run(unauthorized(), Env::default(), options(Some(URL))).await;
-        assert_eq!(message(result), "Server at http://127.0.0.1:4096 requires a password; set OPENCODE_PASSWORD");
-        let env = Env::from_vars(|name| (name == "OPENCODE_PASSWORD").then(|| "pw".to_owned()));
+        assert_eq!(message(result), "Server at http://127.0.0.1:4096 requires a password; set JOLLICODE_PASSWORD");
+        let env = Env::from_vars(|name| match name {
+            "JOLLICODE_PASSWORD" => Some("pw".to_owned()),
+            "OPENCODE_PASSWORD" => Some("legacy".to_owned()),
+            _ => None,
+        });
+        assert_eq!(env.password.as_ref().map(|password| password.value.as_str()), Some("pw"));
         let (result, _) = run(unauthorized(), env, options(Some(URL))).await;
         assert_eq!(message(result), "Server at http://127.0.0.1:4096 rejected the password");
         let (result, _) = run(Server::default(), Env::default(), options(Some(URL))).await;
@@ -459,6 +482,22 @@ mod tests {
         let both = Options { standalone: true, ..options(Some(URL)) };
         let (result, _) = run(Server::default(), Env::default(), both).await;
         assert_eq!(message(result), "--server and --standalone cannot be combined");
+    }
+
+    #[tokio::test]
+    async fn server_flag_reports_the_selected_empty_password_before_probing() {
+        for key in ["JOLLICODE_PASSWORD", "JOLLICODE_SERVER_PASSWORD", "OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD"]
+        {
+            let env = Env::from_vars(|name| {
+                if name == key {
+                    return Some(String::new());
+                }
+                (name == "OPENCODE_SERVER_PASSWORD").then(|| "legacy".to_owned())
+            });
+            let (result, server) = run(Server::default(), env, options(Some(URL))).await;
+            assert_eq!(message(result), format!("{key} is empty. Set a password or unset the variable."));
+            assert!(server.requests().is_empty());
+        }
     }
 
     // Expected (js-host-runtime): a service's executable is its process's, as Linux tells it; `--server` has none.
@@ -510,7 +549,7 @@ mod tests {
         assert!(text.contains("OPENCODE_TS_BIN"), "{text}");
     }
 
-    // The Windows runner after `npm install -g`: its prefix holds the sh shim `opencode` and `opencode.cmd`, which
+    // The Windows runner after `npm install -g`: its prefix holds the sh shim `jollicode` and `jollicode.cmd`, which
     // runs the package's `.exe`. Without `OPENCODE_TS_BIN` the service and standalone server start that `.exe`, or
     // the `.cmd` when it names none.
     #[test]
@@ -518,15 +557,15 @@ mod tests {
         let dir = opencode_util::temp::tempdir().unwrap();
         let prefix = dir.path();
         // The shim's `\` separators become the host's: what `cmd.exe` runs, not a `/` path.
-        let exe = prefix.join(["node_modules", "@opencode", "cli", "bin", "opencode.exe"].iter().collect::<PathBuf>());
+        let exe = prefix.join(["node_modules", "@opencode", "cli", "bin", "jollicode.exe"].iter().collect::<PathBuf>());
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::write(&exe, "MZ").unwrap();
         std::fs::write(
-            prefix.join("opencode"),
-            "#!/bin/sh\nexec \"$basedir/node_modules/@opencode/cli/bin/opencode.exe\" \"$@\"\n",
+            prefix.join("jollicode"),
+            "#!/bin/sh\nexec \"$basedir/node_modules/@opencode/cli/bin/jollicode.exe\" \"$@\"\n",
         )
         .unwrap();
-        std::fs::write(prefix.join("opencode.cmd"), "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\@opencode\\cli\\bin\\opencode.exe\"   %*\r\n").unwrap();
+        std::fs::write(prefix.join("jollicode.cmd"), "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\@opencode\\cli\\bin\\jollicode.exe\"   %*\r\n").unwrap();
         let path = format!("C:\\Windows\\system32;{}", prefix.display());
         let var = |name: &str| match name {
             "PATH" => Some(path.clone().into()),
@@ -536,12 +575,12 @@ mod tests {
         let ts = |env: &Env| env.ts_with(var, true, None).program;
         assert_eq!(ts(&Env::default()), exe.as_os_str());
         std::fs::remove_file(&exe).unwrap();
-        assert_eq!(ts(&Env::default()), prefix.join("opencode.cmd").as_os_str());
+        assert_eq!(ts(&Env::default()), prefix.join("jollicode.cmd").as_os_str());
         assert_eq!(ts(&missing_ts()), "/nonexistent/opencode-ts");
-        assert_eq!(Env::default().ts_with(var, false, None).program, "opencode");
+        assert_eq!(Env::default().ts_with(var, false, None).program, "jollicode");
         // Expected (the bundled layout): the binary beside the client wins over the shim on `PATH`, not over the variable.
-        let bundled = || Some(PathBuf::from("C:\\oc\\opencode.exe"));
-        assert_eq!(Env::default().ts_with(var, true, bundled()).program, "C:\\oc\\opencode.exe");
+        let bundled = || Some(PathBuf::from("C:\\oc\\jollicode.exe"));
+        assert_eq!(Env::default().ts_with(var, true, bundled()).program, "C:\\oc\\jollicode.exe");
         assert_eq!(missing_ts().ts_with(var, true, bundled()).program, "/nonexistent/opencode-ts");
     }
 

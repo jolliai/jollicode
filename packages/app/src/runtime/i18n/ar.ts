@@ -766,8 +766,8 @@ export const dict = {
   "server.connect.address.invalid": "أدخل عنوان خادم HTTP أو HTTPS صالحًا.",
   "server.connect.failed": "تعذر الاتصال. تحقق من عنوان الخادم وكلمة المرور، ثم أعد المحاولة.",
   "server.connect.scan": "مسح رمز QR",
-  "server.connect.scan.description": "وجّه الكاميرا نحو رمز QR الذي يعرضه opencode pair.",
-  "server.connect.scan.invalid": "هذا ليس رمز إقران OpenCode. امسح الرمز الذي يعرضه opencode pair.",
+  "server.connect.scan.description": "وجّه الكاميرا نحو رمز QR الذي يعرضه jollicode pair.",
+  "server.connect.scan.invalid": "هذا ليس رمز إقران Jolli Code. امسح الرمز الذي يعرضه jollicode pair.",
   "server.connect.camera": "كاميرا الإقران",
   "server.connect.camera.starting": "جارٍ فتح الكاميرا…",
   "server.connect.mixedContent": "تعذر الاتصال بخادم HTTP هذا من صفحة HTTPS. استخدم عنوان خادم HTTPS بدلًا منه.",
@@ -1108,20 +1108,20 @@ export const dict = {
   "server.connect.link": "رابط الإقران",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "الصق رابط الإقران كاملًا من opencode pair، أو من الإعدادات ← الإقران على كمبيوتر الخادم.",
+    "الصق رابط الإقران كاملًا من jollicode pair، أو من الإعدادات ← الإقران على كمبيوتر الخادم.",
   "server.connect.password.prompt": "لا يوجد رابط إقران؟",
   "server.connect.password.use": "استخدام كلمة المرور",
-  "server.connect.password.hint": "لعرضها، شغّل opencode service get password على كمبيوتر الخادم.",
+  "server.connect.password.hint": "لعرضها، شغّل jollicode service get password على كمبيوتر الخادم.",
   "server.connect.link.prompt": "لديك رابط إقران؟",
   "server.connect.link.use": "استخدام رابط الإقران",
   "server.connect.pair.link": "شغّل هذا الأمر على كمبيوتر الخادم للحصول على رابط إقران ورمز QR.",
   "server.connect.scan.failed": "تعذر على هذا المتصفح قراءة رمز QR. أدخل تفاصيل الاتصال يدويًا.",
   "server.connect.link.expired":
-    "انتهت صلاحية رابط الإقران هذا أو سبق استخدامه. شغّل opencode pair للحصول على رابط جديد.",
+    "انتهت صلاحية رابط الإقران هذا أو سبق استخدامه. شغّل jollicode pair للحصول على رابط جديد.",
   "server.connect.link.unreachable":
     "تعذر الوصول إلى {{url}}. تأكد من أن هذا الجهاز يمكنه الوصول إلى الخادم، ثم حاول مرة أخرى.",
   "server.connect.link.legacy":
-    "رمز الإقران هذا من إصدار أقدم من OpenCode. حدّث OpenCode على الخادم، ثم شغّل opencode pair مرة أخرى.",
+    "رمز الإقران هذا من إصدار أقدم من Jolli Code. حدّث Jolli Code على الخادم، ثم شغّل jollicode pair مرة أخرى.",
   "server.connect.camera.native": "لا يمكن لهذه الصفحة استخدام الكاميرا عبر HTTP. الصق رابط الإقران أعلاه.",
   "dialog.server.signedOut":
     "لم يعد تسجيل دخولك إلى هذا الخادم صالحًا. الصق رابط إقران جديدًا، أو أدخل كلمة مرور الخادم.",

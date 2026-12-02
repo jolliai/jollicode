@@ -23,9 +23,9 @@ export const dict = {
   "server.connect.address.invalid": "Insira um endereço de servidor HTTP ou HTTPS válido.",
   "server.connect.failed": "Não foi possível conectar. Verifique o endereço e a senha do servidor e tente novamente.",
   "server.connect.scan": "Digitalize o código QR",
-  "server.connect.scan.description": "Aponte sua câmera para o código QR mostrado por opencode pair.",
+  "server.connect.scan.description": "Aponte sua câmera para o código QR mostrado por jollicode pair.",
   "server.connect.scan.invalid":
-    "Este não é um código de emparelhamento OpenCode. Digitalize o código mostrado por opencode pair.",
+    "Este não é um código de emparelhamento Jolli Code. Digitalize o código mostrado por jollicode pair.",
   "server.connect.camera": "Câmera de emparelhamento",
   "server.connect.camera.starting": "Abrindo a câmera…",
   "server.connect.mixedContent":
@@ -1097,10 +1097,10 @@ export const dict = {
   "server.connect.link": "Link de emparelhamento",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "Cole o link de emparelhamento completo gerado por opencode pair ou em Configurações → Emparelhamento no computador do servidor.",
+    "Cole o link de emparelhamento completo gerado por jollicode pair ou em Configurações → Emparelhamento no computador do servidor.",
   "server.connect.password.prompt": "Sem link de emparelhamento?",
   "server.connect.password.use": "Usar senha",
-  "server.connect.password.hint": "Para vê-la, execute opencode service get password no computador do servidor.",
+  "server.connect.password.hint": "Para vê-la, execute jollicode service get password no computador do servidor.",
   "server.connect.link.prompt": "Tem um link de emparelhamento?",
   "server.connect.link.use": "Usar link de emparelhamento",
   "server.connect.pair.link":
@@ -1108,11 +1108,11 @@ export const dict = {
   "server.connect.scan.failed":
     "Este navegador não conseguiu ler o código QR. Insira os detalhes da conexão manualmente.",
   "server.connect.link.expired":
-    "Este link de emparelhamento expirou ou já foi usado. Execute opencode pair para obter um novo.",
+    "Este link de emparelhamento expirou ou já foi usado. Execute jollicode pair para obter um novo.",
   "server.connect.link.unreachable":
     "Não foi possível acessar {{url}}. Verifique se este dispositivo consegue alcançar o servidor e tente novamente.",
   "server.connect.link.legacy":
-    "Este código de emparelhamento é de uma versão mais antiga do OpenCode. Atualize o OpenCode no servidor e execute opencode pair novamente.",
+    "Este código de emparelhamento é de uma versão mais antiga do Jolli Code. Atualize o Jolli Code no servidor e execute jollicode pair novamente.",
   "server.connect.camera.native": "Esta página não pode usar a câmera via HTTP. Cole o link de emparelhamento acima.",
   "dialog.server.signedOut":
     "Seu login neste servidor não é mais válido. Cole um novo link de emparelhamento ou insira a senha do servidor.",

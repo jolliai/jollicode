@@ -96,8 +96,8 @@ fn adding_a_tui_package_says_how_opencode_native_loads_it() {
         r#"#!/bin/sh
 [ "$3" = "fail" ] && exit 4
 [ "$3" = "same" ] && exit 0
-printf '{ "plugins": ["old-tui@1.0.0", "%s"] }\n' "$3" > "$OPENCODE_CONFIG_DIR/cli.json"
-echo "TUI plugin \"$3\" installed and added to $OPENCODE_CONFIG_DIR/cli.json"
+printf '{ "plugins": ["old-tui@1.0.0", "%s"] }\n' "$3" > "$JOLLICODE_CONFIG_DIR/cli.json"
+echo "TUI plugin \"$3\" installed and added to $JOLLICODE_CONFIG_DIR/cli.json"
 "#,
     );
     let run = |package: &str, js: Option<&str>| {
@@ -106,7 +106,7 @@ echo "TUI plugin \"$3\" installed and added to $OPENCODE_CONFIG_DIR/cli.json"
         command
             .args(["plugin", "add", package])
             .env("OPENCODE_TS_BIN", &bin)
-            .env("OPENCODE_CONFIG_DIR", &config)
+            .env("JOLLICODE_CONFIG_DIR", &config)
             .env("XDG_DATA_HOME", dir.path())
             .env_remove("OPENCODE_PLUGIN_JS");
         if let Some(js) = js {
@@ -174,7 +174,7 @@ fn usage_errors_and_bare_plugin_never_start_the_binary() {
 }
 
 // Expected (native-upgrade): `upgrade` runs nothing and exits 1. Beside a bundled `opencode` it says to run that
-// `opencode upgrade`; with only an `opencode` on `PATH` or in `OPENCODE_TS_BIN`, this source build says to rebuild. In
+// `jollicode upgrade`; with only an `opencode` on `PATH` or in `OPENCODE_TS_BIN`, this source build says to rebuild. In
 // none of them does any `opencode` run, and its flags keep their errors.
 #[test]
 fn upgrade_runs_no_opencode() {
@@ -186,7 +186,7 @@ fn upgrade_runs_no_opencode() {
         .or_else(|_| std::fs::copy(env!("CARGO_BIN_EXE_opencode-native"), &client).map(drop))
         .unwrap();
     // It records into `bundled`, the separate install into `args`, both in `DELEGATE_DIR`.
-    write_script(&install.path().join("opencode"), &FAKE.replace("/args", "/bundled"));
+    write_script(&install.path().join("jollicode"), &FAKE.replace("/args", "/bundled"));
     let run = |client: &Path, args: &[&str], ts_bin: bool, path: bool| {
         let mut command = Command::new(client);
         command
@@ -203,13 +203,13 @@ fn upgrade_runs_no_opencode() {
         assert_eq!(ran, [false, false], "an opencode ran for {args:?}");
         output
     };
-    let bundled = std::fs::canonicalize(install.path().join("opencode")).unwrap();
+    let bundled = std::fs::canonicalize(install.path().join("jollicode")).unwrap();
     let beside = format!(
-        "This opencode-native is updated with the opencode installed beside it ({}): run `opencode upgrade`.\n",
+        "This opencode-native is updated with the jollicode installed beside it ({}): run `jollicode upgrade`.\n",
         bundled.display()
     );
     let source = "This opencode-native is a source build; rebuild it to update it.\n\
-                  `opencode upgrade` updates a separate TypeScript install, not this one.\n";
+                  `jollicode upgrade` updates a separate TypeScript install, not this one.\n";
     let rows: [(&Path, &[&str], bool, bool, &str); 4] = [
         // Bundled, with a separate install in both lookups too.
         (&client, &["upgrade", "v1.2.3", "-m", "npm"], true, true, &beside),

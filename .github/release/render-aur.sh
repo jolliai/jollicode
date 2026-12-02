@@ -40,7 +40,7 @@ source_aarch64=('$name-$pkgver-aarch64.tgz::$arm64_url')
 sha256sums_aarch64=('$arm64')
 
 package() {
-  install -Dm755 "\$srcdir/package/bin/opencode" "\$pkgdir/usr/bin/opencode"
+  install -Dm755 "\$srcdir/package/bin/$cli_binary" "\$pkgdir/usr/bin/opencode"
   install -Dm755 "\$srcdir/opencode2" "\$pkgdir/usr/bin/opencode2"
   install -Dm644 "\$srcdir/LICENSE" "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE"
 }

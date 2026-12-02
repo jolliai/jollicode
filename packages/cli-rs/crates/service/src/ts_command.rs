@@ -1,8 +1,10 @@
-//! Resolves the server binary from `OPENCODE_TS_BIN`, the bundled `opencode` beside the client, or `PATH`, in that
+//! Resolves the server binary from `OPENCODE_TS_BIN`, the bundled `jollicode` beside the client, or `PATH`, in that
 //! order.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+
+use opencode_local::paths::APP;
 
 /// The program that runs the TypeScript CLI, with the arguments that come before a command.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,10 +21,10 @@ impl TsCommand {
         Self::from_vars(|name| std::env::var_os(name))
     }
 
-    /// `OPENCODE_TS_BIN` (one executable path; an empty value counts as unset), else the `opencode`
-    /// installed beside this executable ([`opencode_util::bundle::server`]), else `opencode`, found on
-    /// `PATH` when it runs. On Windows `opencode` is looked up here, through `PATHEXT`, because
-    /// `Command` finds only `opencode.exe` and npm installs an `opencode.cmd` shim.
+    /// `OPENCODE_TS_BIN` (one executable path; an empty value counts as unset), else the `jollicode`
+    /// installed beside this executable ([`opencode_util::bundle::server`]), else `jollicode`, found on
+    /// `PATH` when it runs. On Windows `jollicode` is looked up here, through `PATHEXT`, because
+    /// `Command` finds only `jollicode.exe` and npm installs a `jollicode.cmd` shim.
     pub fn from_vars(var: impl Fn(&str) -> Option<OsString>) -> Self {
         Self::resolve(var, cfg!(windows), opencode_util::bundle::server())
     }
@@ -41,7 +43,7 @@ impl TsCommand {
                 search(
                     &path,
                     var("PATHEXT").as_deref(),
-                    "opencode",
+                    APP,
                     |path| path.is_file(),
                     |path| std::fs::read_to_string(path).ok(),
                 )
@@ -49,19 +51,19 @@ impl TsCommand {
         } else {
             None
         };
-        Self::new(found.map_or_else(|| "opencode".into(), PathBuf::into_os_string))
+        Self::new(found.map_or_else(|| APP.into(), PathBuf::into_os_string))
     }
 
     pub fn new(program: impl Into<OsString>) -> Self {
         Self { program: program.into(), args: Vec::new() }
     }
 
-    /// `opencode serve --service`.
+    /// `jollicode serve --service`.
     pub fn service(&self) -> Vec<OsString> {
         self.with(&["serve", "--service"])
     }
 
-    /// `opencode serve --stdio --port 0`.
+    /// `jollicode serve --stdio --port 0`.
     pub fn standalone(&self) -> Vec<OsString> {
         self.with(&["serve", "--stdio", "--port", "0"])
     }
@@ -156,8 +158,8 @@ mod tests {
         let from = |value: Option<&str>| {
             TsCommand::from_vars(|name| (name == "OPENCODE_TS_BIN").then_some(value).flatten().map(OsString::from))
         };
-        assert_eq!(from(None).program, "opencode");
-        assert_eq!(from(Some("")).program, "opencode");
+        assert_eq!(from(None).program, "jollicode");
+        assert_eq!(from(Some("")).program, "jollicode");
         assert_eq!(from(Some("/x/opencode")).program, "/x/opencode");
         // Expected (the bundled layout): the bundled binary comes after the variable and before `PATH`.
         let path = |name: &str| (name == "PATH").then(|| OsString::from("/usr/bin"));
@@ -233,8 +235,8 @@ mod tests {
     #[test]
     fn a_found_cmd_shim_spawns_with_its_arguments() {
         let dir = opencode_util::temp::tempdir().unwrap();
-        std::fs::write(dir.path().join("opencode"), "#!/bin/sh\n").unwrap();
-        std::fs::write(dir.path().join("opencode.cmd"), "@ECHO off\r\nECHO %*\r\n").unwrap();
+        std::fs::write(dir.path().join("jollicode"), "#!/bin/sh\n").unwrap();
+        std::fs::write(dir.path().join("jollicode.cmd"), "@ECHO off\r\nECHO %*\r\n").unwrap();
         let ts = TsCommand::resolve(
             |name| match name {
                 "PATH" => Some(dir.path().into()),
@@ -244,7 +246,7 @@ mod tests {
             true,
             None,
         );
-        assert_eq!(ts.program, dir.path().join("opencode.cmd"));
+        assert_eq!(ts.program, dir.path().join("jollicode.cmd"));
         let command = ts.with(&["serve", "--stdio", "a b"]);
         let output = std::process::Command::new(&command[0]).args(&command[1..]).output().unwrap();
         assert!(output.status.success(), "{output:?}");

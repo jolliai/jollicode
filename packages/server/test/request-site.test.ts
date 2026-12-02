@@ -41,7 +41,8 @@ it.live("rejects API navigations and calls from other sites while other clients 
 
     // Calls from other sites need an allowed origin; media elements send none.
     const cors = (origin: string) => ({ "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors", origin })
-    expect(yield* status(read, cors("https://app.opencode.ai"))).toBe(200)
+    expect(yield* status(read, cors("https://app.jolli.ai"))).toBe(200)
+    expect(yield* status(read, cors("https://app.opencode.ai"))).toBe(403)
     expect(yield* status(read, cors("oc://renderer"))).toBe(200)
     expect(yield* status(read, cors("http://localhost:3000"))).toBe(200)
     expect(yield* status(read, cors("https://example.com"))).toBe(403)
@@ -58,7 +59,13 @@ it.live("rejects API navigations and calls from other sites while other clients 
     ).toBe(200)
 
     // Pairing links and artifact pages are opened from elsewhere on purpose.
-    expect(yield* status("/auth/connect/expired", { ...navigate("cross-site"), accept: "text/html" })).toBe(401)
+    const expired = yield* Effect.promise(() =>
+      fetch(new URL("/auth/connect/expired", server.base), {
+        headers: { ...navigate("cross-site"), accept: "text/html" },
+      }),
+    )
+    expect(expired.status).toBe(401)
+    expect(yield* Effect.promise(() => expired.text())).toContain("`jollicode pair`")
     const artifact = new URL("/api/experimental/artifacts/art_missing/view/", server.base)
     artifact.searchParams.set("location[directory]", tmp.path)
     const opened = yield* Effect.promise(() =>

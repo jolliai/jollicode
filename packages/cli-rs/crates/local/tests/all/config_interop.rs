@@ -23,7 +23,11 @@ use crate::support;
 
 fn command(args: &[&str], home: Option<&Path>) -> Command {
     let mut command = support::bun("F.5-config.ts", args);
-    command.env_remove("OPENCODE_CLI_CONFIG_CONTENT").env_remove("OPENCODE_CONFIG_DIR");
+    command
+        .env_remove("OPENCODE_CLI_CONFIG_CONTENT")
+        .env_remove("JOLLICODE_CLI_CONFIG_CONTENT")
+        .env_remove("OPENCODE_CONFIG_DIR")
+        .env_remove("JOLLICODE_CONFIG_DIR");
     if let Some(home) = home {
         for (name, value) in env(home) {
             command.env(name, value);
@@ -484,7 +488,7 @@ fn cli_config_files_match_typescript() {
         },
         Scenario {
             name: "comments",
-            files: vec![("config/opencode/cli.json", commented)],
+            files: vec![("config/jollicode/cli.json", commented)],
             overlay: None,
             ops: json!([
                 {"get": true},
@@ -496,31 +500,31 @@ fn cli_config_files_match_typescript() {
         },
         Scenario {
             name: "legacy names",
-            files: vec![("config/opencode/cli.json", legacy)],
+            files: vec![("config/jollicode/cli.json", legacy)],
             overlay: None,
             ops: json!([{"get": true}, {"update": [[["mouse"], true]]}]),
         },
         Scenario {
             name: "v1 migration",
-            files: vec![("config/opencode/tui.json", tui), ("state/opencode/kv.json", kv)],
+            files: vec![("config/jollicode/tui.json", tui), ("state/jollicode/kv.json", kv)],
             overlay: None,
             ops: json!([{"get": true}, {"update": [[["theme", "name"], "nord"]]}]),
         },
         Scenario {
             name: "broken",
-            files: vec![("config/opencode/cli.json", "{ \"theme\": ")],
+            files: vec![("config/jollicode/cli.json", "{ \"theme\": ")],
             overlay: None,
             ops: json!([{"get": true}, {"update": [[["mouse"], false]]}]),
         },
         Scenario {
             name: "schema failure",
-            files: vec![("config/opencode/cli.json", "{\n  \"mouse\": 1\n}\n")],
+            files: vec![("config/jollicode/cli.json", "{\n  \"mouse\": 1\n}\n")],
             overlay: None,
             ops: json!([{"get": true}, {"update": [[["theme", "name"], "x"]]}]),
         },
         Scenario {
             name: "overlay",
-            files: vec![("config/opencode/cli.json", "{\n  \"theme\": { \"name\": \"file\" }\n}\n")],
+            files: vec![("config/jollicode/cli.json", "{\n  \"theme\": { \"name\": \"file\" }\n}\n")],
             overlay: Some("{\"theme\":{\"name\":\"over\"},\"session\":{\"tps\":false}}"),
             ops: json!([
                 {"get": true},

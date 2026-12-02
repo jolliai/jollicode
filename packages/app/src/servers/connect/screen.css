@@ -18,9 +18,11 @@
   }
 
   .server-connect-brand {
-    width: 160px;
     margin-inline: auto;
     margin-block-end: 16px;
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 28px;
   }
 
   header {

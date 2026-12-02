@@ -727,8 +727,9 @@ export const dict = {
   "server.connect.address.invalid": "Masukkan alamat pelayan HTTP atau HTTPS yang sah.",
   "server.connect.failed": "Tidak dapat menyambung. Semak alamat pelayan dan kata laluan, kemudian cuba lagi.",
   "server.connect.scan": "Imbas kod QR",
-  "server.connect.scan.description": "Tujukan kamera anda ke kod QR yang dipaparkan oleh pasangan opencode.",
-  "server.connect.scan.invalid": "Ini bukan kod pasangan OpenCode. Imbas kod yang ditunjukkan oleh pasangan opencode.",
+  "server.connect.scan.description": "Tujukan kamera anda ke kod QR yang dipaparkan oleh pasangan jollicode.",
+  "server.connect.scan.invalid":
+    "Ini bukan kod pasangan Jolli Code. Imbas kod yang ditunjukkan oleh pasangan jollicode.",
   "server.connect.camera": "Memasangkan kamera",
   "server.connect.camera.starting": "Membuka kamera…",
   "server.connect.mixedContent":
@@ -1061,21 +1062,21 @@ export const dict = {
   "server.connect.link": "Pautan pasangan",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "Tampal pautan pasangan penuh daripada opencode pair, atau daripada Tetapan → Pasangan pada komputer pelayan.",
+    "Tampal pautan pasangan penuh daripada jollicode pair, atau daripada Tetapan → Pasangan pada komputer pelayan.",
   "server.connect.password.prompt": "Tiada pautan pasangan?",
   "server.connect.password.use": "Gunakan kata laluan",
-  "server.connect.password.hint": "Untuk melihatnya, jalankan opencode service get password pada komputer pelayan.",
+  "server.connect.password.hint": "Untuk melihatnya, jalankan jollicode service get password pada komputer pelayan.",
   "server.connect.link.prompt": "Ada pautan pasangan?",
   "server.connect.link.use": "Gunakan pautan pasangan",
   "server.connect.pair.link": "Jalankan arahan ini pada komputer pelayan untuk mendapatkan pautan pasangan dan kod QR.",
   "server.connect.scan.failed":
     "Pelayar ini tidak dapat membaca kod QR. Masukkan butiran sambungan anda secara manual.",
   "server.connect.link.expired":
-    "Pautan pasangan ini telah tamat tempoh atau sudah digunakan. Jalankan opencode pair untuk mendapatkan yang baharu.",
+    "Pautan pasangan ini telah tamat tempoh atau sudah digunakan. Jalankan jollicode pair untuk mendapatkan yang baharu.",
   "server.connect.link.unreachable":
     "Tidak dapat mencapai {{url}}. Pastikan peranti ini boleh mencapai pelayan, kemudian cuba lagi.",
   "server.connect.link.legacy":
-    "Kod pasangan ini daripada versi OpenCode yang lebih lama. Kemas kini OpenCode pada pelayan, kemudian jalankan opencode pair semula.",
+    "Kod pasangan ini daripada versi Jolli Code yang lebih lama. Kemas kini Jolli Code pada pelayan, kemudian jalankan jollicode pair semula.",
   "server.connect.camera.native":
     "Halaman ini tidak boleh menggunakan kamera melalui HTTP. Tampal pautan pasangan di atas.",
   "dialog.server.signedOut":

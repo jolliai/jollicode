@@ -1,4 +1,6 @@
-// `opencode://` links opened with the desktop app. Both open on the app's own server, the one on this computer:
+import { Brand } from "@opencode/util/brand"
+
+// `jollicode://` links opened with the desktop app. Both open on the app's own server, the one on this computer:
 // - `open-project?directory=<folder>` opens the folder as a project, in a new session.
 // - `new-session?directory=<folder>&prompt=<text>` does the same with the prompt typed in, not sent.
 // Each link shows its folder and opens once the user accepts. Links are asked about one at a time, in the order they came.
@@ -88,7 +90,7 @@ export function parseDeepLink(value: string): DeepLink | undefined {
   if (!URL.canParse(value)) return
   const url = new URL(value)
 
-  if (url.protocol !== "opencode:") return
+  if (url.protocol !== Brand.protocol + ":") return
   const directory = url.searchParams.get("directory")
 
   if (!directory || !isLocalDirectory(directory)) return

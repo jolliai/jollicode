@@ -5,6 +5,7 @@ import { Effect, FileSystem, Option, Schema } from "effect"
 import { expect, test } from "bun:test"
 import { parse } from "jsonc-parser"
 import path from "path"
+import { writeTuiPluginConfig } from "../src/commands/handlers/plugin/add"
 import { Config } from "../src/config"
 import { tmpdir } from "./fixture/tmpdir"
 
@@ -17,6 +18,17 @@ function run<A, E>(directory: string, effect: Effect.Effect<A, E, Config.Service
     ),
   )
 }
+
+test("TUI plugin add replaces a version and keeps its options and position", async () => {
+  await using directory = await tmpdir()
+  const file = path.join(directory.path, "cli.json")
+  const options = { label: "keep" }
+  await Bun.write(file, JSON.stringify({ plugins: ["before", { package: "foo@1.0.0", options }, "after"] }))
+
+  expect(await run(directory.path, writeTuiPluginConfig("foo"))).toEqual({ type: "configured", file })
+  expect(await run(directory.path, writeTuiPluginConfig("foo@2.0.0"))).toEqual({ type: "updated", file })
+  expect((await Bun.file(file).json()).plugins).toEqual(["before", { package: "foo@2.0.0", options }, "after"])
+})
 
 test("generates reusable keybind schemas and preserves descriptions and numeric constraints", () => {
   const document = Schema.toJsonSchemaDocument(Config.Info)

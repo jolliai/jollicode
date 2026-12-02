@@ -1070,7 +1070,7 @@ describe("ShellTool", () => {
   )
 
   productionIt.live(
-    "uses the session environment instead of the server environment",
+    "uses the session environment and filters sensitive values from the actual shell",
     () =>
       withTempDir((tmp) => {
         reset()
@@ -1079,16 +1079,26 @@ describe("ShellTool", () => {
             const sessions = yield* Session.Service
             yield* sessions.environment({
               sessionID,
-              variables: { OPENCODE_SESSION_ENV_TEST: "from-session" },
+              variables: {
+                OPENCODE_SESSION_ENV_TEST: "from-session",
+                JOLLICODE_PASSWORD: "placeholder",
+                JOLLICODE_JOLLI_TOKEN: "placeholder",
+                OPENCODE_SERVER_PASSWORD: "placeholder",
+                JOLLICODE_AUTH_CONTENT: "placeholder",
+                OPENCODE_CONFIG_CONTENT: "placeholder",
+              },
             })
             const command = isWindows
-              ? "[Console]::Out.Write($env:OPENCODE_SESSION_ENV_TEST)"
-              : 'printf %s "$OPENCODE_SESSION_ENV_TEST"'
+              ? '[Console]::Out.Write("$env:OPENCODE_SESSION_ENV_TEST|$([bool]($env:JOLLICODE_PASSWORD -or $env:JOLLICODE_JOLLI_TOKEN -or $env:OPENCODE_SERVER_PASSWORD -or $env:JOLLICODE_AUTH_CONTENT -or $env:OPENCODE_CONFIG_CONTENT))")'
+              : 'printf "%s|" "$OPENCODE_SESSION_ENV_TEST"; if [ -n "${JOLLICODE_PASSWORD-}${JOLLICODE_JOLLI_TOKEN-}${OPENCODE_SERVER_PASSWORD-}${JOLLICODE_AUTH_CONTENT-}${OPENCODE_CONFIG_CONTENT-}" ]; then printf present; else printf absent; fi'
 
             const settled = yield* executeTool(registry, call({ command }))
 
             expect(settled.status).toBe("completed")
-            expect(settled.content?.[0]).toEqual({ type: "text", text: "from-session" })
+            expect(settled.content?.[0]).toEqual({
+              type: "text",
+              text: isWindows ? "from-session|False" : "from-session|absent",
+            })
           }),
         )
       }),
@@ -1724,7 +1734,7 @@ describe("ShellTool", () => {
       return Effect.gen(function* () {
         yield* Effect.promise(() =>
           Bun.write(
-            path.join(tmp.path, "opencode.json"),
+            path.join(tmp.path, "jollicode.json"),
             JSON.stringify({ tool_output: { max_lines: 2, max_bytes: 1_000 } }),
           ),
         )

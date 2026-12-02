@@ -140,7 +140,7 @@ const home = Effect.fnUntraced(function* (machines: boolean) {
     machines: Context.get(context, Machines.Service),
     api: OpenCode.make({
       baseUrl: HttpServer.formatAddress(http.address),
-      headers: { authorization: `Basic ${btoa("opencode:secret")}` },
+      headers: { authorization: `Basic ${btoa("jolli:secret")}` },
     }),
   }
 })

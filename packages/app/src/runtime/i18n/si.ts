@@ -725,9 +725,9 @@ export const dict = {
   "server.connect.address.invalid": "වලංගු HTTP හෝ HTTPS සේවාදායක ලිපිනයක් ඇතුළත් කරන්න.",
   "server.connect.failed": "සම්බන්ධ වීමට නොහැකි විය. සේවාදායක ලිපිනය සහ මුරපදය පරීක්ෂා කර නැවත උත්සාහ කරන්න.",
   "server.connect.scan": "QR කේතය පරිලෝකනය කරන්න",
-  "server.connect.scan.description": "opencode pair මගින් පෙන්වන QR කේතය වෙත ඔබේ කැමරාව යොමු කරන්න.",
+  "server.connect.scan.description": "jollicode pair මගින් පෙන්වන QR කේතය වෙත ඔබේ කැමරාව යොමු කරන්න.",
   "server.connect.scan.invalid":
-    "මෙය OpenCode යුගල කිරීමේ කේතයක් නොවේ. opencode pair මගින් පෙන්වන කේතය පරිලෝකනය කරන්න.",
+    "මෙය Jolli Code යුගල කිරීමේ කේතයක් නොවේ. jollicode pair මගින් පෙන්වන කේතය පරිලෝකනය කරන්න.",
   "server.connect.camera": "කැමරාව යුගල කිරීම",
   "server.connect.camera.starting": "කැමරාව විවෘත කරමින්...",
   "server.connect.mixedContent":
@@ -1064,21 +1064,21 @@ export const dict = {
   "server.connect.link": "යුගල කිරීමේ සබැඳිය",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "opencode pair වෙතින් හෝ සේවාදායකයේ පරිගණකයේ සැකසීම් → යුගල කිරීම වෙතින් සම්පූර්ණ යුගල කිරීමේ සබැඳිය අලවන්න.",
+    "jollicode pair වෙතින් හෝ සේවාදායකයේ පරිගණකයේ සැකසීම් → යුගල කිරීම වෙතින් සම්පූර්ණ යුගල කිරීමේ සබැඳිය අලවන්න.",
   "server.connect.password.prompt": "යුගල කිරීමේ සබැඳියක් නැද්ද?",
   "server.connect.password.use": "මුරපදය භාවිතා කරන්න",
-  "server.connect.password.hint": "එය බැලීමට, සේවාදායකයේ පරිගණකයේ opencode service get password ධාවනය කරන්න.",
+  "server.connect.password.hint": "එය බැලීමට, සේවාදායකයේ පරිගණකයේ jollicode service get password ධාවනය කරන්න.",
   "server.connect.link.prompt": "යුගල කිරීමේ සබැඳියක් තිබේද?",
   "server.connect.link.use": "යුගල කිරීමේ සබැඳිය භාවිතා කරන්න",
   "server.connect.pair.link":
     "යුගල කිරීමේ සබැඳියක් සහ QR කේතයක් ලබා ගැනීමට සේවාදායකයේ පරිගණකයේ මෙම විධානය ධාවනය කරන්න.",
   "server.connect.scan.failed": "මෙම බ්‍රවුසරයට QR කේතය කියවිය නොහැකි විය. ඔබගේ සම්බන්ධතා විස්තර අතින් ඇතුළත් කරන්න.",
   "server.connect.link.expired":
-    "මෙම යුගල කිරීමේ සබැඳිය කල් ඉකුත් වී හෝ දැනටමත් භාවිතා කර ඇත. නව එකක් ලබා ගැනීමට opencode pair ධාවනය කරන්න.",
+    "මෙම යුගල කිරීමේ සබැඳිය කල් ඉකුත් වී හෝ දැනටමත් භාවිතා කර ඇත. නව එකක් ලබා ගැනීමට jollicode pair ධාවනය කරන්න.",
   "server.connect.link.unreachable":
     "{{url}} වෙත ළඟා විය නොහැකි විය. මෙම උපාංගයට සේවාදායකය වෙත ළඟා විය හැකි බව පරීක්ෂා කර, නැවත උත්සාහ කරන්න.",
   "server.connect.link.legacy":
-    "මෙම යුගල කිරීමේ කේතය OpenCode හි පැරණි අනුවාදයකින්. සේවාදායකයේ OpenCode යාවත්කාලීන කර, opencode pair නැවත ධාවනය කරන්න.",
+    "මෙම යුගල කිරීමේ කේතය Jolli Code හි පැරණි අනුවාදයකින්. සේවාදායකයේ Jolli Code යාවත්කාලීන කර, jollicode pair නැවත ධාවනය කරන්න.",
   "server.connect.camera.native": "මෙම පිටුවට HTTP හරහා කැමරාව භාවිතා කළ නොහැක. ඉහත යුගල කිරීමේ සබැඳිය අලවන්න.",
   "dialog.server.signedOut":
     "මෙම සේවාදායකය සඳහා ඔබගේ පිවිසුම තවදුරටත් වලංගු නොවේ. නව යුගල කිරීමේ සබැඳියක් අලවන්න, නැතහොත් සේවාදායක මුරපදය ඇතුළත් කරන්න.",
@@ -1354,8 +1354,7 @@ export const dict = {
   "settings.timeline.description.quiet":
     "උප නියෝජිතයන් වෙන වෙනම පෙන්වා සංස්කරණ සමූහගත කරන්න. අනෙකුත් ක්‍රියාකාරකම් සඟවන්න.",
   "settings.timeline.row.foldUserMessages.title": "දිගු පණිවිඩ නවන්න",
-  "settings.timeline.row.foldUserMessages.description":
-    'පේළි 12 ඉක්මවන ඔබගේ පණිවිඩ "තව කියවන්න" බොත්තමක් පිටුපස නවන්න',
+  "settings.timeline.row.foldUserMessages.description": 'පේළි 12 ඉක්මවන ඔබගේ පණිවිඩ "තව කියවන්න" බොත්තමක් පිටුපස නවන්න',
   "settings.timeline.row.turnDiffs.title": "වෙනස් වූ ගොනු",
   "settings.timeline.row.turnDiffs.description": "සෑම වාරයක්ම අවසන් වූ විට එය වෙනස් කළ ගොනු ලැයිස්තුගත කරන්න",
   "settings.timeline.category.commentary": "විවරණය",

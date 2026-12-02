@@ -7,6 +7,7 @@ import { define } from "@opencode/plugin/effect/plugin"
 import { FileDiff } from "@opencode/schema/file-diff"
 import { FileStatus, Info, Mode } from "@opencode/schema/vcs"
 import { FSUtil } from "@opencode/util/fs-util"
+import { BrandEnv } from "@opencode/util/brand-env"
 import { AppProcess } from "@opencode/util/process"
 import { Environment } from "../../environment/index.js"
 import { Location } from "../../location.js"
@@ -48,8 +49,7 @@ export const Plugin = define({
             const result = yield* processes.run(
               ChildProcess.make("hg", ["init"], {
                 cwd: input.worktree,
-                env: { HGPLAIN: "1" },
-                extendEnv: true,
+                env: { ...BrandEnv.childEnv(), HGPLAIN: "1" },
                 stdin: "ignore",
               }),
             )
@@ -172,8 +172,7 @@ function makeHg(proc: AppProcess.Interface, worktree: string) {
       const result = yield* proc.run(
         ChildProcess.make("hg", args, {
           cwd: worktree,
-          env: { HGPLAIN: "1" },
-          extendEnv: true,
+          env: { ...BrandEnv.childEnv(), HGPLAIN: "1" },
           stdin: "ignore",
         }),
         { maxOutputBytes: opts?.maxOutputBytes },

@@ -48,12 +48,14 @@ function rows(zone: string) {
   const row = (...fields: (string | number)[]) => out.push(fields.join("\t"))
 
   const day = 86_400_000
+  // IANA 2026f removed Havana's November 2026 fold, which older Bun ICU data still predicts.
+  const recentEnd = zone === "America/Havana" ? Date.UTC(2026, 10) : Date.UTC(2027, 0)
   // Kathmandu's 1986 midnight gap, both sides of the US rule change in 2007,
   // and current gaps and folds (including Lord Howe's half hour).
   const transitions = [
     ...changes(Date.UTC(1985, 6), Date.UTC(1986, 6)),
     ...changes(Date.UTC(2006, 0), Date.UTC(2008, 0)),
-    ...changes(Date.UTC(2025, 0), Date.UTC(2027, 0)),
+    ...changes(Date.UTC(2025, 0), recentEnd),
   ]
   const instants = new Set<number>([
     ...range(Date.UTC(1900, 0, 1), Date.UTC(2100, 0, 1), 40 * (151 * day + 3_600_123)),

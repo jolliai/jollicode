@@ -737,8 +737,8 @@ export const dict = {
   "server.connect.address.invalid": "Унесите важећу HTTP или HTTPS адресу сервера.",
   "server.connect.failed": "Није могуће повезати се. Проверите адресу сервера и лозинку, па покушајте поново.",
   "server.connect.scan": "Скенирај QR код",
-  "server.connect.scan.description": "Усмерите камеру на QR код који приказује opencode pair.",
-  "server.connect.scan.invalid": "Ово није OpenCode код за повезивање. Скенирајте код који приказује opencode pair.",
+  "server.connect.scan.description": "Усмерите камеру на QR код који приказује jollicode pair.",
+  "server.connect.scan.invalid": "Ово није Jolli Code код за повезивање. Скенирајте код који приказује jollicode pair.",
   "server.connect.camera": "Камера за упаривање",
   "server.connect.camera.starting": "Отварање камере…",
   "server.connect.mixedContent":
@@ -1076,20 +1076,20 @@ export const dict = {
   "server.connect.link": "Веза за упаривање",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "Налепите целу везу за упаривање из opencode pair или из Подешавања → Упаривање на рачунару сервера.",
+    "Налепите целу везу за упаривање из jollicode pair или из Подешавања → Упаривање на рачунару сервера.",
   "server.connect.password.prompt": "Немате везу за упаривање?",
   "server.connect.password.use": "Користи лозинку",
-  "server.connect.password.hint": "Да бисте је видели, покрените opencode service get password на рачунару сервера.",
+  "server.connect.password.hint": "Да бисте је видели, покрените jollicode service get password на рачунару сервера.",
   "server.connect.link.prompt": "Имате везу за упаривање?",
   "server.connect.link.use": "Користи везу за упаривање",
   "server.connect.pair.link": "Покрените ову команду на рачунару сервера да бисте добили везу за упаривање и QR код.",
   "server.connect.scan.failed": "Овај прегледач није могао да прочита QR код. Ручно унесите податке за повезивање.",
   "server.connect.link.expired":
-    "Ова веза за упаривање је истекла или је већ искоришћена. Покрените opencode pair да бисте добили нову.",
+    "Ова веза за упаривање је истекла или је већ искоришћена. Покрените jollicode pair да бисте добили нову.",
   "server.connect.link.unreachable":
     "Није могуће приступити {{url}}. Проверите да ли овај уређај може да приступи серверу, па покушајте поново.",
   "server.connect.link.legacy":
-    "Овај код за упаривање је из старије верзије OpenCode. Ажурирајте OpenCode на серверу, па поново покрените opencode pair.",
+    "Овај код за упаривање је из старије верзије Jolli Code. Ажурирајте Jolli Code на серверу, па поново покрените jollicode pair.",
   "server.connect.camera.native":
     "Ова страница не може да користи камеру преко HTTP. Налепите везу за упаривање изнад.",
   "dialog.server.signedOut":

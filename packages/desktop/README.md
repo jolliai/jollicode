@@ -1,6 +1,6 @@
-# OpenCode Desktop
+# Jolli Code Desktop
 
-The OpenCode Desktop app, built with Electron.
+The Jolli Code Desktop app, built with Electron.
 
 ## Development
 
@@ -36,10 +36,9 @@ default. `bun dev --download-server <version>` instead downloads that CLI versio
 
 ## Beta channel
 
-Every push to the `beta` branch publishes OpenCode Beta (`ai.opencode.desktop.beta`) as version `0.0.0-beta-<run>` to
-the `beta` update channel. Beta publishes only the desktop app; the CLI and SDK packages ship
-from `dev`. Install it from `https://opencode.ai/update/api/beta/desktop/opencode/<asset>`, for example
-`opencode-desktop-mac-arm64.dmg` or `opencode-desktop-win-x64.exe`. Installed builds update in place on every platform.
+Builds with `OPENCODE_CHANNEL=beta` use the Jolli Code Beta identity (`ai.jolli.desktop.beta`).
+Dev and production builds use `ai.jolli.desktop.dev` and `ai.jolli.desktop` respectively. Jolli Desktop
+auto-updates are disabled pending configuration of Jolli release feeds.
 
 ## Startup benchmark
 
@@ -59,11 +58,11 @@ and `SENTRY_*` environment removed), so it never touches the developer's app, pr
 ```bash
 # A returning user's launches of two packaged builds (pack each with OPENCODE_CHANNEL=beta or prod), or two installed
 # channels.
-strobe bench perf/startup.bench.ts --target desktop --base exe:<old>/OpenCode.exe --head exe:<new>/OpenCode.exe
-strobe bench perf/startup.bench.ts --target desktop --base app:opencode --head app:opencode-beta
+strobe bench perf/startup.bench.ts --target desktop --base "exe:<old>/Jolli Code.exe" --head "exe:<new>/Jolli Code.exe"
+strobe bench perf/startup.bench.ts --target desktop --base app:jollicode --head app:jollicode-beta
 
 # The first launch after an install.
-strobe bench perf/startup.bench.ts --target install --base app:opencode --head app:opencode-beta
+strobe bench perf/startup.bench.ts --target install --base app:jollicode --head app:jollicode-beta
 
 # The dev loop's cold start, dev against this checkout.
 strobe bench perf/startup.bench.ts --target dev --base origin/dev --head .
@@ -82,6 +81,5 @@ returning-user cases keep the GPU shader caches their build compiled in earlier 
 them; `first launch` starts each launch without them. `--why always` adds a profiled
 launch per build: the main process and the renderer, both from their first statement.
 
-A packaged beta or prod build registers itself as the `opencode://` handler when it starts, even from the bench; the
-installed app takes the registration back on its next launch. Those channels run with `HTTPS_PROXY` pointed at a
-closed port (`--offline` forces it for dev) so the updater's first check fails fast instead of reaching GitHub.
+A packaged build registers `jollicode://` when it starts, even from the bench. The installed Jolli app takes the
+registration back on its next launch.

@@ -7,6 +7,7 @@ import { Location } from "@opencode/core/location"
 import { Pty } from "@opencode/core/pty"
 import { AbsolutePath } from "@opencode/core/schema"
 import { ShellSelect } from "@opencode/core/shell/select"
+import { withEnv } from "../fixture/env"
 import { location } from "../fixture/location"
 import { testEffect } from "../lib/effect"
 
@@ -103,6 +104,21 @@ describe("pty", () => {
           expect(Cause.squash(result.cause)).toMatchObject({ _tag: "Pty.NotFoundError", ptyID: id })
       }
     }),
+  )
+
+  ptyTest("does not inherit private application variables", () =>
+    withEnv({ JOLLICODE_JOLLI_TOKEN: "ambient", PTY_INHERITED_TEST: "inherited" }, () =>
+      Effect.gen(function* () {
+        const info = yield* createPty(process.execPath, [
+          "-e",
+          'console.log(process.env.PTY_INHERITED_TEST + "|" + ("JOLLICODE_JOLLI_TOKEN" in process.env))',
+        ])
+        const output = yield* attachCollecting(info.id)
+
+        expect(yield* waitForOutput(output.output, "inherited|false")).toContain("inherited|false")
+        expect(yield* Deferred.await(output.ended)).toEqual({ exitCode: 0 })
+      }),
+    ),
   )
 
   ptyTest("retains exited sessions until removed", () =>

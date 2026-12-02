@@ -55,8 +55,8 @@ pub async fn start(command: &[OsString], cwd: &Path, print_logs: bool) -> Result
     let mut child = command
         .args(args)
         .current_dir(cwd)
-        // An explicit entry wins over anything inherited, so an exported OPENCODE_PASSWORD cannot
-        // shadow the lease credential.
+        // Override the inherited credential for both Jolli and an explicitly selected OpenCode server.
+        .env("JOLLICODE_PASSWORD", &password)
         .env("OPENCODE_PASSWORD", &password)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

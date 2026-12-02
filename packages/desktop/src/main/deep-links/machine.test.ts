@@ -7,11 +7,11 @@ import {
   type DeepLinkState,
 } from "./machine"
 
-const oauth = "opencode://console/authorized?window=a"
+const oauth = "jollicode://console/authorized?window=a"
 
-const oauthB = "opencode://console/authorized?window=b"
+const oauthB = "jollicode://console/authorized?window=b"
 
-const project = "opencode://open?project=/repo"
+const project = "jollicode://open?project=/repo"
 
 // Folds events through the machine and keeps the commands of each step.
 function replay(events: readonly DeepLinkEvent[], from = createDeepLinkState()) {

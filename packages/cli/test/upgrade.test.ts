@@ -28,6 +28,13 @@ describe("upgrade command", () => {
     expect(result.events).toEqual([{ latest: "pnpm" }, { method: "pnpm", version: "0.0.0-beta-new" }])
   })
 
+  test("rejects a manual WinGet upgrade before querying its feed when updates are disabled", async () => {
+    const result = await cli(["--method", "winget"], { UPGRADE_TEST_DEFAULT: "1" })
+    expect(result.exitCode).toBe(1)
+    expect(result.events).toEqual([])
+    expect(result.stdout).toContain("after the Jolli release feed is configured")
+  })
+
   test("accepts an explicit version and method without detection or a version lookup", async () => {
     const result = await cli(["v0.0.0-beta-target", "--method", "pnpm"])
     expect(result.exitCode).toBe(0)
@@ -113,7 +120,7 @@ async function cli(args: string[], env: Record<string, string> = {}, entry = "fi
       .split("\n")
       .filter((line) => line.startsWith("EVENT "))
       .map((line) => JSON.parse(line.slice(6)))
-    expect(await Bun.file(path.join(root, "state", "opencode", "service-local.json")).exists()).toBe(false)
+    expect(await Bun.file(path.join(root, "state", "jollicode", "service-local.json")).exists()).toBe(false)
     return { stdout, stderr, exitCode, events }
   } finally {
     await rm(root, { recursive: true, force: true })

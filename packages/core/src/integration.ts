@@ -1,6 +1,7 @@
 export * as Integration from "./integration.js"
 
 import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { BrandEnv } from "@opencode/util/brand-env"
 import {
   Cause,
   Clock,
@@ -664,7 +665,7 @@ const layer = Layer.effect(
       yield* Effect.gen(function* () {
         const handle = yield* processes.spawn(
           ChildProcess.make(method.command[0], method.command.slice(1), {
-            extendEnv: true,
+            env: BrandEnv.childEnv(),
             stdin: "ignore",
           }),
         )

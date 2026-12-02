@@ -1,0 +1,26 @@
+{
+ "input": {
+  "JOLLICODE_PASSWORD": "private",
+  "JOLLICODE_SERVER_PASSWORD": "private",
+  "OPENCODE_PASSWORD": "private",
+  "OPENCODE_SERVER_PASSWORD": "private",
+  "JOLLICODE_AUTH_CONTENT": "private",
+  "JOLLICODE_CONFIG_CONTENT": "private",
+  "JOLLICODE_CLI_CONFIG_CONTENT": "private",
+  "JOLLICODE_JOLLI_TOKEN": "private",
+  "OPENCODE_AUTH_CONTENT": "private",
+  "OPENCODE_CONFIG_CONTENT": "private",
+  "OPENCODE_CLI_CONFIG_CONTENT": "private",
+  "OPENCODE_JOLLI_TOKEN": "private",
+  "TERM": "xterm-256color",
+  "JOLLICODE_CONFIG_DIR": "/example/config",
+  "OPENCODE_PASSWORD_HINT": "keep",
+  "OTHER_JOLLI_TOKEN": "keep"
+ },
+ "expected": {
+  "TERM": "xterm-256color",
+  "JOLLICODE_CONFIG_DIR": "/example/config",
+  "OPENCODE_PASSWORD_HINT": "keep",
+  "OTHER_JOLLI_TOKEN": "keep"
+ }
+}

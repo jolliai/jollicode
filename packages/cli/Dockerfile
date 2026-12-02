@@ -5,12 +5,12 @@ ENV BUN_RUNTIME_TRANSPILER_CACHE_PATH=${BUN_RUNTIME_TRANSPILER_CACHE_PATH}
 RUN apk add --no-cache libgcc libstdc++ ripgrep
 
 FROM base AS build-amd64
-COPY dist/cli-linux-x64-baseline-musl/bin/opencode /usr/local/bin/opencode
+COPY dist/cli-linux-x64-baseline-musl/bin/jollicode /usr/local/bin/jollicode
 
 FROM base AS build-arm64
-COPY dist/cli-linux-arm64-musl/bin/opencode /usr/local/bin/opencode
+COPY dist/cli-linux-arm64-musl/bin/jollicode /usr/local/bin/jollicode
 
 ARG TARGETARCH
 FROM build-${TARGETARCH}
-RUN ln -s opencode /usr/local/bin/opencode2 && opencode --version && opencode2 --version
-ENTRYPOINT ["opencode"]
+RUN ln -s jollicode /usr/local/bin/opencode2 && jollicode --version && opencode2 --version
+ENTRYPOINT ["jollicode"]

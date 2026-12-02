@@ -723,9 +723,9 @@ export const dict = {
   "server.connect.address.invalid": "შეიყვანეთ ვალიდური HTTP ან HTTPS სერვერის მისამართი.",
   "server.connect.failed": "ვერ მოხერხდა დაკავშირება. შეამოწმეთ სერვერის მისამართი და პაროლი, შემდეგ კვლავ სცადეთ.",
   "server.connect.scan": "სკანირება QR კოდით",
-  "server.connect.scan.description": "მიმართეთ კამერა opencode pair-ის მიერ ნაჩვენებ QR კოდზე.",
+  "server.connect.scan.description": "მიმართეთ კამერა jollicode pair-ის მიერ ნაჩვენებ QR კოდზე.",
   "server.connect.scan.invalid":
-    "ეს OpenCode-ის დაწყვილების კოდი არ არის. დაასკანირეთ opencode pair-ის მიერ ნაჩვენები კოდი.",
+    "ეს Jolli Code-ის დაწყვილების კოდი არ არის. დაასკანირეთ jollicode pair-ის მიერ ნაჩვენები კოდი.",
   "server.connect.camera": "კამერასთან წყვილობა",
   "server.connect.camera.starting": "კამერის გახსნა…",
   "server.connect.mixedContent":
@@ -1064,20 +1064,20 @@ export const dict = {
   "server.connect.link": "დაწყვილების ბმული",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "ჩასვით სრული დაწყვილების ბმული opencode pair-იდან ან სერვერის კომპიუტერზე პარამეტრები → დაწყვილებიდან.",
+    "ჩასვით სრული დაწყვილების ბმული jollicode pair-იდან ან სერვერის კომპიუტერზე პარამეტრები → დაწყვილებიდან.",
   "server.connect.password.prompt": "არ გაქვთ დაწყვილების ბმული?",
   "server.connect.password.use": "პაროლის გამოყენება",
-  "server.connect.password.hint": "მის სანახავად სერვერის კომპიუტერზე გაუშვით opencode service get password.",
+  "server.connect.password.hint": "მის სანახავად სერვერის კომპიუტერზე გაუშვით jollicode service get password.",
   "server.connect.link.prompt": "გაქვთ დაწყვილების ბმული?",
   "server.connect.link.use": "დაწყვილების ბმულის გამოყენება",
   "server.connect.pair.link": "დაწყვილების ბმულისა და QR კოდის მისაღებად გაუშვით ეს ბრძანება სერვერის კომპიუტერზე.",
   "server.connect.scan.failed": "ამ ბრაუზერმა QR კოდი ვერ წაიკითხა. შეიყვანეთ კავშირის დეტალები ხელით.",
   "server.connect.link.expired":
-    "ამ დაწყვილების ბმულს ვადა გაუვიდა ან უკვე გამოყენებულია. ახლის მისაღებად გაუშვით opencode pair.",
+    "ამ დაწყვილების ბმულს ვადა გაუვიდა ან უკვე გამოყენებულია. ახლის მისაღებად გაუშვით jollicode pair.",
   "server.connect.link.unreachable":
     "{{url}}-თან დაკავშირება ვერ მოხერხდა. შეამოწმეთ, აქვს თუ არა ამ მოწყობილობას სერვერთან წვდომა, და სცადეთ ხელახლა.",
   "server.connect.link.legacy":
-    "ეს დაწყვილების კოდი OpenCode-ის ძველი ვერსიიდანაა. განაახლეთ OpenCode სერვერზე, შემდეგ ხელახლა გაუშვით opencode pair.",
+    "ეს დაწყვილების კოდი Jolli Code-ის ძველი ვერსიიდანაა. განაახლეთ Jolli Code სერვერზე, შემდეგ ხელახლა გაუშვით jollicode pair.",
   "server.connect.camera.native": "ეს გვერდი HTTP-ით კამერას ვერ გამოიყენებს. ჩასვით დაწყვილების ბმული ზემოთ.",
   "dialog.server.signedOut":
     "ამ სერვერზე თქვენი შესვლა აღარ მოქმედებს. ჩასვით ახალი დაწყვილების ბმული ან შეიყვანეთ სერვერის პაროლი.",

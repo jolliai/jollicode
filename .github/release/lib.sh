@@ -14,6 +14,10 @@ fi
 # shellcheck disable=SC2034 # used by the scripts that source this file
 release_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
+# The executable name within CLI artifacts. Published archive names keep their existing prefix.
+# shellcheck disable=SC2034 # used by the scripts that source this file
+readonly cli_binary=jollicode
+
 die() {
   echo "::error::$*" >&2
   exit 1

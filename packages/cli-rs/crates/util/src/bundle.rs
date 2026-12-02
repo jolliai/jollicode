@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::path::realpath;
 
 /// The bundled TypeScript binary's file name.
-pub const SERVER: &str = if cfg!(windows) { "opencode.exe" } else { "opencode" };
+pub const SERVER: &str = if cfg!(windows) { "jollicode.exe" } else { "jollicode" };
 
 /// The TypeScript binary beside this executable, when there is one ([`beside`]).
 pub fn server() -> Option<PathBuf> {
@@ -33,13 +33,14 @@ mod tests {
         std::fs::create_dir_all(&install).unwrap();
         let client = install.join(if cfg!(windows) { "opencode-native.exe" } else { "opencode-native" });
         std::fs::write(&client, "client").unwrap();
-        assert_eq!(beside(&client), None, "no server yet");
+        std::fs::write(install.join("opencode"), "upstream").unwrap();
+        assert_eq!(beside(&client), None, "an OpenCode install is not a Jolli server");
         std::fs::create_dir(install.join(SERVER)).unwrap();
         assert_eq!(beside(&client), None, "a directory");
         std::fs::remove_dir(install.join(SERVER)).unwrap();
         std::fs::write(install.join(SERVER), "server").unwrap();
         assert_eq!(beside(&client), Some(real(&install.join(SERVER))));
-        assert_eq!(beside(&install.join(SERVER)), None, "the client named opencode");
+        assert_eq!(beside(&install.join(SERVER)), None, "the client named jollicode");
         assert_eq!(beside(&dir.path().join("missing")), None);
         #[cfg(unix)]
         {

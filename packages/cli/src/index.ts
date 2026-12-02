@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import { BrandEnv } from "@opencode/util/brand-env"
 import { ensurePluginRuntime } from "@opencode/plugin/runtime"
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Cause, Effect } from "effect"
@@ -154,9 +155,7 @@ Effect.gen(function* () {
   Effect.provide(
     LayerNode.compile(LayerNode.group([Global.node, AppProcess.node, Npm.node, EffectFlock.node]), {
       replacements: [
-        Global.node.replace(
-          Global.layerWith(process.env.OPENCODE_CONFIG_DIR ? { config: process.env.OPENCODE_CONFIG_DIR } : {}),
-        ),
+        Global.node.replace(Global.layerWith(BrandEnv.get("CONFIG_DIR") ? { config: BrandEnv.get("CONFIG_DIR") } : {})),
       ],
     }),
   ),
@@ -164,7 +163,7 @@ Effect.gen(function* () {
     Observability.layer({
       endpoint: process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
       headers: process.env.OTEL_EXPORTER_OTLP_HEADERS,
-      client: process.env.OPENCODE_CLIENT ?? OPENCODE_ARTIFACT,
+      client: BrandEnv.get("CLIENT") ?? OPENCODE_ARTIFACT,
       version: OPENCODE_VERSION,
       channel: OPENCODE_CHANNEL,
     }),

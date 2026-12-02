@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises"
 import net from "node:net"
 import path from "node:path"
 import { Cause, Data, Duration, Effect, Schema, Semaphore } from "effect"
+import { BrandEnv } from "@opencode/util/brand-env"
 import type { Handoff } from "@opencode/schema/persistent-pty"
 
 const ProtocolVersion = 9
@@ -276,6 +277,7 @@ export const makeDaemonTransport = Effect.fn("PersistentPty.makeDaemonTransport"
             detached: true,
             windowsHide: true,
             stdio: "ignore",
+            env: BrandEnv.childEnv(),
           })
           child.once("spawn", () => {
             child.unref()

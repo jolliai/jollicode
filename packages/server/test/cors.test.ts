@@ -2,11 +2,17 @@ import { expect, test } from "bun:test"
 import { isAllowedCorsOrigin, isAllowedRequestOrigin } from "../src/cors"
 
 test("custom origins extend the defaults without allowing other origins", () => {
-  const options = { cors: ["http://192.168.1.10:3001", "https://example.com"] }
+  const options = { cors: ["http://192.168.1.10:3001", "https://example.com", "https://app.opencode.ai"] }
   expect(isAllowedCorsOrigin("http://192.168.1.10:3001")).toBe(false)
   expect(isAllowedCorsOrigin("http://192.168.1.10:3001", options)).toBe(true)
   expect(isAllowedCorsOrigin("https://example.com", options)).toBe(true)
   expect(isAllowedCorsOrigin("http://localhost:3001", options)).toBe(true)
+  expect(isAllowedCorsOrigin("https://app.jolli.ai", options)).toBe(true)
+  expect(isAllowedCorsOrigin("https://jolli.ai")).toBe(true)
+  expect(isAllowedCorsOrigin("https://jolli.ai.example.com", options)).toBe(false)
+  expect(isAllowedCorsOrigin("https://other-jolli.ai", options)).toBe(false)
+  expect(isAllowedCorsOrigin("http://app.jolli.ai", options)).toBe(false)
+  expect(isAllowedCorsOrigin("https://app.opencode.ai")).toBe(false)
   expect(isAllowedCorsOrigin("https://app.opencode.ai", options)).toBe(true)
   expect(isAllowedCorsOrigin(undefined, options)).toBe(true)
   expect(isAllowedCorsOrigin("http://192.168.1.10:3002", options)).toBe(false)

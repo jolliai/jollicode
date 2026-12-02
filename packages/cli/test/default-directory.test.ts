@@ -1,3 +1,4 @@
+import { Brand } from "@opencode/util/brand"
 import { describe, expect, test } from "bun:test"
 import fs from "node:fs/promises"
 import os from "node:os"
@@ -8,7 +9,7 @@ describe("default command directory", () => {
     const result = await cli(["missing-directory-not-a-command"])
 
     expect(result.exitCode).toBe(1)
-    expect(result.stdout).toContain("opencode <subcommand> [flags] [<directory>]")
+    expect(result.stdout).toContain(`${Brand.bin} <subcommand> [flags] [<directory>]`)
     expect(result.stdout + result.stderr).toContain('No directory or command named "missing-directory-not-a-command"')
     expect(result.stdout + result.stderr).not.toContain("ENOENT")
   })

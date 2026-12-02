@@ -2,6 +2,7 @@
 import { Effect, Exit, Option } from "effect"
 import { GlobalFlag } from "effect/cli"
 import { Commands, PrintLogs } from "../../../cli/src/commands/commands"
+import { nativeFixtureText } from "../../parity/cli/client"
 import { records } from "../../parity/lib/records"
 
 type Param = {
@@ -64,7 +65,7 @@ function flag(param: Param) {
     aliases: info.single.aliases,
     type: info.single.typeName ?? info.single.primitiveType._tag,
     choices: info.single.primitiveType.choiceKeys ?? [],
-    description: Option.getOrElse(info.single.description, () => ""),
+    description: nativeFixtureText(Option.getOrElse(info.single.description, () => "")),
     hidden: info.single.hidden,
     optional: info.optional || value !== undefined,
     repeated: info.repeated,
@@ -81,7 +82,7 @@ function argument(param: Param) {
     name: info.single.name,
     type: info.single.typeName ?? info.single.primitiveType._tag,
     choices: info.single.primitiveType.choiceKeys ?? [],
-    description: Option.getOrElse(info.single.description, () => ""),
+    description: nativeFixtureText(Option.getOrElse(info.single.description, () => "")),
     optional: info.optional,
     variadic: info.repeated,
     min: info.min,
@@ -92,9 +93,9 @@ function argument(param: Param) {
 function node(input: Node, aliases: ReadonlyArray<string>): unknown {
   const spec = input.spec as Spec & { readonly alias?: string }
   return {
-    name: input.name,
+    name: nativeFixtureText(input.name),
     aliases: [spec.alias, ...aliases].filter((alias) => alias !== undefined),
-    description: spec.description ?? "",
+    description: nativeFixtureText(spec.description ?? ""),
     // Only unlisted commands carry the key, so the rest of the recording stays as it was.
     ...(spec.unlisted ? { hidden: true } : {}),
     globalFlags: spec.globalFlags.map((global) => walk(global.flag).single.name),

@@ -45,7 +45,7 @@ it.live("boots the workerd profile over durable object storage", () =>
     const status = yield* Effect.promise(() =>
       handler(
         new Request("http://opencode.local/api/info", {
-          headers: { authorization: `Basic ${btoa("opencode:secret")}` },
+          headers: { authorization: `Basic ${btoa("jolli:secret")}` },
         }),
       ),
     )
@@ -67,7 +67,7 @@ it.live("answers 503 for filesystem and pty routes on a bare workerd location", 
       app: { version: "workerd-test" },
       config: { content: "{}" },
     })
-    const authorization = `Basic ${btoa("opencode:secret")}`
+    const authorization = `Basic ${btoa("jolli:secret")}`
     const request = (method: string, path: string, body?: string, contentType = "application/json") =>
       Effect.promise(() =>
         handler(
@@ -393,7 +393,7 @@ it.effect("leaves zero pending idle timers after booting ServerWorkerd", () =>
       const response = yield* Effect.promise(() =>
         handler(
           new Request("http://opencode.local/api/info", {
-            headers: { authorization: `Basic ${btoa("opencode:secret")}` },
+            headers: { authorization: `Basic ${btoa("jolli:secret")}` },
           }),
         ),
       )

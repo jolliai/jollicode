@@ -63,10 +63,10 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   installPhase = ''
     runHook preInstall
 
-    install -Dm755 dist/cli-*/bin/opencode $out/bin/opencode
+    install -Dm755 dist/cli-*/bin/jollicode $out/bin/jollicode
 
     # OpenTUI dlopens Wayland for clipboard images.
-    wrapProgram $out/bin/opencode \
+    wrapProgram $out/bin/jollicode \
       --prefix PATH : ${
         lib.makeBinPath (
           [
@@ -79,7 +79,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
         --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ wayland ]}
       ''}
 
-    ln -s opencode $out/bin/opencode2
+    ln -s jollicode $out/bin/opencode2
 
     runHook postInstall
   '';
@@ -88,22 +88,22 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     # v2 dropped the `completion` subcommand; --completions is the global flag.
     # --completions also accepts sh, which emits the same script as bash.
     # staged to files, substitute below rejects anything that is not a regular file
-    $out/bin/opencode --completions bash > opencode.bash
-    $out/bin/opencode --completions zsh > _opencode
-    $out/bin/opencode --completions fish > opencode.fish
+    $out/bin/jollicode --completions bash > jollicode.bash
+    $out/bin/jollicode --completions zsh > _jollicode
+    $out/bin/jollicode --completions fish > jollicode.fish
 
-    installShellCompletion --cmd opencode \
-      --bash opencode.bash \
-      --fish opencode.fish \
-      --zsh _opencode
+    installShellCompletion --cmd jollicode \
+      --bash jollicode.bash \
+      --fish jollicode.fish \
+      --zsh _jollicode
 
     # OPENCODE_CLI_NAME is a build-time define, so the opencode2 copies are
     # renamed rather than regenerated. --replace-fail is a global literal
-    # substitution, so any lowercase opencode that later appears in a
+    # substitution, so any lowercase jollicode that later appears in a
     # description or help text ships as opencode2 in the opencode2 copy.
-    substitute opencode.bash opencode2.bash --replace-fail opencode opencode2
-    substitute _opencode _opencode2 --replace-fail opencode opencode2
-    substitute opencode.fish opencode2.fish --replace-fail opencode opencode2
+    substitute jollicode.bash opencode2.bash --replace-fail jollicode opencode2
+    substitute _jollicode _opencode2 --replace-fail jollicode opencode2
+    substitute jollicode.fish opencode2.fish --replace-fail jollicode opencode2
 
     installShellCompletion --cmd opencode2 \
       --bash opencode2.bash \
@@ -127,7 +127,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     description = "The open source coding agent";
     homepage = "https://opencode.ai";
     license = lib.licenses.mit;
-    mainProgram = "opencode";
+    mainProgram = "jollicode";
     inherit (node_modules.meta) platforms;
   };
 })

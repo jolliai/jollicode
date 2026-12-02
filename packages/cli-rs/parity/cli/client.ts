@@ -3,6 +3,7 @@
 
 import { mkdir, mkdtemp } from "node:fs/promises"
 import path from "node:path"
+import { Brand } from "../../../util/src/brand"
 
 export type Side = "ts" | "rs"
 
@@ -105,6 +106,11 @@ export function withServer(args: string[], url: string | undefined) {
 }
 
 export type Context = { server?: string; root: string }
+
+// The native CLI keeps its upstream help and command metadata while the TypeScript CLI uses the Jolli brand.
+export function nativeFixtureText(text: string) {
+  return text.replaceAll(Brand.name, "OpenCode").replaceAll(Brand.bin, "opencode")
+}
 
 // Plan 7.5: the values that differ between runs or between the clients for no user-visible reason.
 export function normalize(text: string, context: Context) {

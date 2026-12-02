@@ -9,6 +9,7 @@ const schema = resolve(import.meta.dir, "../../schema")
 const protocol = resolve(import.meta.dir, "../../protocol")
 const core = resolve(import.meta.dir, "../../core")
 const server = resolve(import.meta.dir, "../../server")
+const util = resolve(import.meta.dir, "../../util")
 
 describe("public import boundaries", () => {
   test("isolates each public entrypoint", async () => {
@@ -35,12 +36,14 @@ describe("public import boundaries", () => {
     expect(within(promiseService.all, protocol)).toEqual([])
     expect(within(promiseService.all, core)).toEqual([])
     expect(within(promiseService.all, server)).toEqual([])
+    expect(within(promiseService.all, util)).toEqual([])
 
     const effectService = await bundleInputs("@opencode/client/effect/service", "bun")
 
     expect(within(effectService.eager, effect).length).toBeGreaterThan(0)
     expect(within(effectService.all, core)).toEqual([])
     expect(within(effectService.all, server)).toEqual([])
+    expect(within(effectService.all, util)).toEqual([])
 
     const mcp = await bundleInputs("@opencode/client/mcp", "browser")
 

@@ -28,6 +28,7 @@ import { Document, Event, Info } from "@opencode/schema/config"
 import { EventManifest } from "@opencode/schema/event-manifest"
 import { Workspace } from "@opencode/schema/workspace"
 import { host } from "./plugin/host"
+import { withEnv } from "./fixture/env"
 import { initRepo } from "./fixture/git"
 import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
@@ -213,6 +214,9 @@ describe("Worktree", () => {
         name: "worktree",
       })
       expect(created.directory).toBe(target)
+      expect(
+        (yield* Effect.promise(() => $`git branch --show-current`.cwd(created.directory).quiet().text())).trim(),
+      ).toBe("jolli/worktree")
       expect(yield* stored(input.projectID)).toEqual(
         [
           { directory: input.sourceDirectory, strategy: null },
@@ -252,6 +256,36 @@ describe("Worktree", () => {
     }),
   )
 
+  it.live("avoids case-insensitive Git ref conflicts and preserves worktree branches on removal", () =>
+    Effect.gen(function* () {
+      const input = yield* setup()
+      const worktree = yield* fixtureWorktree()
+      const git = yield* Git.Service
+      yield* Effect.promise(async () => {
+        await $`git branch Jolli`.cwd(input.sourceDirectory).quiet()
+        await $`git branch JOLLI-task/child`.cwd(input.sourceDirectory).quiet()
+      })
+
+      const created = yield* worktree.create({ name: "task" })
+      const linked = yield* git.repo.discover(created.directory)
+      if (!linked) throw new Error("Linked worktree not found")
+      expect(yield* git.history.branch(linked)).toBe("jolli-task-2")
+
+      yield* worktree.remove({ directory: created.directory, force: false })
+      const recreated = yield* worktree.create({ name: "task" })
+      expect(recreated.directory).toBe(created.directory)
+      const replacement = yield* git.repo.discover(recreated.directory)
+      if (!replacement) throw new Error("Recreated worktree not found")
+      expect(yield* git.history.branch(replacement)).toBe("jolli-task-3")
+      const branches = yield* Effect.promise(() =>
+        $`git branch '--format=%(refname:lstrip=2)'`.cwd(input.sourceDirectory).quiet().text(),
+      )
+      expect(branches.trim().split(/\r?\n/)).toEqual(
+        expect.arrayContaining(["Jolli", "JOLLI-task/child", "jolli-task-2"]),
+      )
+    }),
+  )
+
   projectIt.live("uses canonical configuration with an explicit source clone", () =>
     Effect.gen(function* () {
       const root = yield* tmpdirScoped()
@@ -278,7 +312,7 @@ describe("Worktree", () => {
       yield* config.setEntries([
         new Document({
           type: "document",
-          path: abs(path.join(root.path, "global/opencode.json")),
+          path: abs(path.join(root.path, "global/jollicode.json")),
           info: new Info({ worktree: { directory: ".lane/trees" } }),
         }),
       ])
@@ -287,17 +321,19 @@ describe("Worktree", () => {
         projectID: initial.id,
         commands: {
           start:
-            "bun -e \"await Bun.write('setup.json', JSON.stringify([process.env.OPENCODE_WORKTREE_BASE, process.env.OPENCODE_WORKTREE_PATH, process.cwd()]))\"",
+            "bun -e \"await Bun.write('setup.json', JSON.stringify([process.env.OPENCODE_WORKTREE_BASE, process.env.OPENCODE_WORKTREE_PATH, process.cwd(), process.env.JOLLICODE_PASSWORD, process.env.JOLLICODE_JOLLI_TOKEN]))\"",
         },
       })
 
-      const created = yield* worktrees.create(
-        {
-          projectID: initial.id,
-          from: selected.canonical,
-          name: "selected-clone",
-        },
-        Context.get(context, WorktreeStrategies.Service),
+      const created = yield* withEnv({ JOLLICODE_PASSWORD: "test-password", JOLLICODE_JOLLI_TOKEN: "test-token" }, () =>
+        worktrees.create(
+          {
+            projectID: initial.id,
+            from: selected.canonical,
+            name: "selected-clone",
+          },
+          Context.get(context, WorktreeStrategies.Service),
+        ),
       )
 
       expect(selected.id).toBe(initial.id)
@@ -310,6 +346,8 @@ describe("Worktree", () => {
         clone,
         created.directory,
         created.directory,
+        null,
+        null,
       ])
     }),
   )
@@ -848,12 +886,12 @@ describe("Worktree", () => {
       const documents = [
         new Document({
           type: "document",
-          path: abs(path.join(input.root.path, "opencode.json")),
+          path: abs(path.join(input.root.path, "jollicode.json")),
           info: new Info({ worktree: { directory: "outer" } }),
         }),
         new Document({
           type: "document",
-          path: abs(path.join(input.root.path, "nested/opencode.json")),
+          path: abs(path.join(input.root.path, "nested/jollicode.json")),
           info: new Info({ worktree: { directory: "copies" } }),
         }),
       ]
@@ -904,7 +942,7 @@ describe("Worktree", () => {
         yield* config.setEntries([
           new Document({
             type: "document",
-            path: abs(path.join(home, ".config/opencode/opencode.json")),
+            path: abs(path.join(home, ".config/opencode/jollicode.json")),
             info: new Info({ worktree: { directory } }),
           }),
         ])

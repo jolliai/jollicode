@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { isolatedEnv } from "./fixture/environment"
 
 describe("debug paths command", () => {
   test("is included in troubleshooting help", async () => {
@@ -11,7 +12,7 @@ describe("debug paths command", () => {
     expect(debug.stdout).toContain("paths")
     expect(debug.stdout).toContain("Show global paths (data, config, cache, state)")
     expect(paths.exitCode).toBe(0)
-    expect(paths.stdout).toContain("opencode debug paths [flags]")
+    expect(paths.stdout).toContain("jollicode debug paths [flags]")
   })
 
   test("prints resolved global paths without starting a server", async () => {
@@ -23,6 +24,10 @@ describe("debug paths command", () => {
         XDG_CONFIG_HOME: path.join(root, "config"),
         XDG_CACHE_HOME: path.join(root, "cache"),
         XDG_STATE_HOME: path.join(root, "state"),
+        JOLLICODE_DB: undefined,
+        JOLLICODE_CONFIG_DIR: undefined,
+        OPENCODE_DB: path.join(root, "opencode.db"),
+        OPENCODE_CONFIG_DIR: path.join(root, "upstream"),
       })
       const paths = Object.fromEntries(
         result.stdout
@@ -34,23 +39,47 @@ describe("debug paths command", () => {
       expect({ exitCode: result.exitCode, stderr: result.stderr }).toEqual({ exitCode: 0, stderr: "" })
       expect(paths).toMatchObject({
         home: os.homedir(),
-        data: path.join(root, "data", "opencode"),
-        config: path.join(root, "config", "opencode"),
-        cache: path.join(root, "cache", "opencode"),
-        state: path.join(root, "state", "opencode"),
-        bin: path.join(root, "cache", "opencode", "bin"),
-        log: path.join(root, "data", "opencode", "log"),
-        repos: path.join(root, "data", "opencode", "repos"),
+        data: path.join(root, "data", "jollicode"),
+        config: path.join(root, "config", "jollicode"),
+        cache: path.join(root, "cache", "jollicode"),
+        state: path.join(root, "state", "jollicode"),
+        bin: path.join(root, "cache", "jollicode", "bin"),
+        log: path.join(root, "data", "jollicode", "log"),
+        repos: path.join(root, "data", "jollicode", "repos"),
       })
+      expect(path.dirname(paths.db)).toBe(paths.data)
       expect(paths.tmp).toBeTruthy()
-      expect(await Bun.file(path.join(root, "state", "opencode", "service-local.json")).exists()).toBe(false)
+      expect(await Bun.file(path.join(root, "state", "jollicode", "service-local.json")).exists()).toBe(false)
+    } finally {
+      await fs.rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test("uses explicit Jolli path overrides", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "jolli-debug-paths-"))
+    try {
+      const env = {
+        ...isolatedEnv(root),
+        JOLLICODE_DB: "override/custom.db",
+        OPENCODE_DB: path.join(root, "opencode.db"),
+        OPENCODE_CONFIG_DIR: path.join(root, "upstream"),
+      }
+      const [db, config] = await Promise.all([
+        cli(["debug", "paths", "db"], env),
+        cli(["debug", "paths", "config"], env),
+      ])
+
+      expect(db.exitCode).toBe(0)
+      expect(config.exitCode).toBe(0)
+      expect(db.stdout.trim()).toBe(path.join(root, "data", "jollicode", "override", "custom.db"))
+      expect(config.stdout.trim()).toBe(env.JOLLICODE_CONFIG_DIR)
     } finally {
       await fs.rm(root, { recursive: true, force: true })
     }
   })
 })
 
-async function cli(args: string[], env?: Record<string, string>) {
+async function cli(args: string[], env?: Record<string, string | undefined>) {
   const child = Bun.spawn([process.execPath, "run", path.join(import.meta.dir, "../src/index.ts"), ...args], {
     cwd: path.join(import.meta.dir, ".."),
     env: { ...process.env, ...env },

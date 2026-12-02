@@ -1,3 +1,5 @@
+import { BrandEnv } from "@opencode/util/brand-env"
+import { Brand } from "@opencode/util/brand"
 import { app } from "electron"
 import type { Endpoint } from "@opencode/client/service"
 import { Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
@@ -118,7 +120,7 @@ const ensure = Effect.fn("BackgroundService.ensure")(function* (mode: Background
 
 const stop = Effect.fn("BackgroundService.stop")(function* () {
   const path = yield* Path.Path
-  const reuse = !app.isPackaged && process.env.OPENCODE_DESKTOP_REUSE_SERVER === "1"
+  const reuse = !app.isPackaged && BrandEnv.get("DESKTOP_REUSE_SERVER") === "1"
 
   // A reused development server belongs to whoever started it.
   if (reuse) return
@@ -133,8 +135,8 @@ const prepare = Effect.fn("BackgroundService.prepare")(function* (mode: Backgrou
   yield* Effect.logInfo("starting v2 background service")
   const path = yield* Path.Path
   const desktopCli = yield* DesktopCli.Service
-  const reuse = !app.isPackaged && process.env.OPENCODE_DESKTOP_REUSE_SERVER === "1"
-  const isolated = !app.isPackaged && !reuse && process.env.OPENCODE_DESKTOP_ISOLATED_SERVER === "1"
+  const reuse = !app.isPackaged && BrandEnv.get("DESKTOP_REUSE_SERVER") === "1"
+  const isolated = !app.isPackaged && !reuse && BrandEnv.get("DESKTOP_ISOLATED_SERVER") === "1"
   const cli = yield* desktopCli.resolve
   const version = reuse ? undefined : serviceVersion({ channel: CHANNEL, isolated, mode, version: cli.version })
 
@@ -147,12 +149,12 @@ const prepare = Effect.fn("BackgroundService.prepare")(function* (mode: Backgrou
 })
 
 function serviceFile(path: Path.Path, reuse: boolean) {
-  if (reuse) return process.env.OPENCODE_DESKTOP_REUSE_SERVICE_FILE || undefined
+  if (reuse) return BrandEnv.get("DESKTOP_REUSE_SERVICE_FILE") || undefined
 
-  return process.env.OPENCODE_DESKTOP_SERVER_CHANNEL === "local"
+  return BrandEnv.get("DESKTOP_SERVER_CHANNEL") === "local"
     ? path.join(
         process.env.XDG_STATE_HOME ?? path.join(app.getPath("home"), ".local", "state"),
-        "opencode",
+        Brand.bin,
         "service-local.json",
       )
     : undefined
