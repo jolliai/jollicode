@@ -869,6 +869,7 @@ export const EgressVector = Schema.Struct({
   outlet: Schema.Struct({ tool: Schema.String, args: Schema.Unknown }),
   expectSecrets: EgressWords,
   expectMatched: Schema.Boolean,
+  expectUnchecked: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "JolliApi.EgressVector" })
 
 /**
@@ -885,12 +886,12 @@ export const EgressRules = Schema.Struct({
 }).annotate({ identifier: "JolliApi.EgressRules" })
 export interface EgressRules extends Schema.Schema.Type<typeof EgressRules> {}
 
-/**
- * The coding egress rule table the gateway serves for `schema`. 400 `invalid_schema` and 404
- * `schema_not_served` are refusals like any other.
- */
-export const fetchEgressRules = (request: GatewayRequest, schema: number) =>
-  get(request, `/api/jollicode/egress/rules?schema=${schema}`, EgressRules)
+/** Fetch the snapshot named by a step. A schema-only request follows the gateway's rollback switch. */
+export const fetchEgressRules = (request: GatewayRequest, schema: number, revision?: string) => {
+  const query = new URLSearchParams({ schema: String(schema) })
+  if (revision !== undefined) query.set("revision", revision)
+  return get(request, `/api/jollicode/egress/rules?${query}`, EgressRules)
+}
 
 /** Read the organization's egress mode for a student subtask or a step missing its policy header. */
 export const fetchEgressMode = (request: GatewayRequest) =>

@@ -11,6 +11,7 @@ const FILES = [
   ["egress-rules", "CodingEgressSnapshotRules"],
   ["egress-secrets", "CodingEgressSnapshotSecrets"],
   ["egress-outlets", "CodingEgressSnapshotOutlets"],
+  ["egress-shell-literals", "CodingEgressSnapshotShellLiterals"],
   ["egress-text", "CodingEgressSnapshotText"],
   ["egress-marker", "CodingEgressSnapshotMarker"],
 ] as const

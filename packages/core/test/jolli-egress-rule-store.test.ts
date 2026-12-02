@@ -8,6 +8,7 @@ import { egressRulesCachePath, readEgressRulesCache } from "../src/jolli/cache"
 import { make } from "../src/jolli/egress-rule-store"
 import { ENGINE_VERSION, revisionOf, SCHEMA_VERSION, type RuleData, type Vector } from "../src/jolli/egress-rules"
 import schema1 from "../src/jolli/egress-rules/schema-1.json"
+import rollback from "../src/jolli/egress-rules/schema-1-rollback.json"
 import vectors from "../src/jolli/egress-rules/vectors.json"
 import { it } from "./lib/effect"
 
@@ -52,7 +53,7 @@ function failing(minEngine: number): Vector {
 }
 
 /** A gateway that serves `answer` for the rules and records every request; reports answer 204. */
-function gateway(answer: () => Response | Promise<Response>) {
+function gateway(answer: (url: URL) => Response | Promise<Response>) {
   const fetched: string[] = []
   const reports: unknown[] = []
   const layer = Layer.succeed(
@@ -66,7 +67,7 @@ function gateway(answer: () => Response | Promise<Response>) {
           return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
         }
         fetched.push(`${url.pathname}${url.search} ${request.headers["x-org-slug"] ?? "-"}`)
-        return HttpClientResponse.fromWeb(request, await answer())
+        return HttpClientResponse.fromWeb(request, await answer(url))
       }),
     ),
   )
@@ -77,8 +78,11 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
 
 /** Wait for fire-and-forget work, such as a report, to land. */
-async function settle(done: () => boolean) {
-  for (let tries = 0; tries < 100 && !done(); tries++) await Bun.sleep(5)
+async function settle(done: () => boolean | Promise<boolean>) {
+  for (let tries = 0; tries < 100; tries++) {
+    if (await done()) return
+    await Bun.sleep(5)
+  }
 }
 
 describe("egress rule store", () => {
@@ -231,6 +235,114 @@ describe("egress rule store", () => {
     expect(next.fetched).toEqual([])
   })
 
+  test("an exact rollback lookup leaves the selected rules in memory and on disk, including after restart", async () => {
+    const request = req("https://egress-exact-rollback.invalid")
+    const selected = revisionOf(widened)
+    const old = served(rollback.rules, { vectors: [] })
+    const http = gateway((url) => json(url.searchParams.has("revision") ? old : served(widened, { vectors: [] })))
+    const options = { request: () => Effect.succeed(request), http: http.layer }
+    const store = make(options)
+
+    expect(await Effect.runPromise(store.ensure(org, old.revision, "5 seconds"))).toMatchObject({
+      revision: old.revision,
+    })
+    expect((await Effect.runPromise(store.prepare(org))).rules.revision).toBe(selected)
+    expect((await Effect.runPromise(readEgressRulesCache({ ...request, scope: org })))?.revision).toBe(selected)
+    expect(http.fetched).toEqual([
+      `/api/jollicode/egress/rules?schema=${SCHEMA_VERSION} cs`,
+      `/api/jollicode/egress/rules?schema=${SCHEMA_VERSION}&revision=${old.revision} cs`,
+    ])
+    const offline = gateway(() => json({}, 503))
+    const restarted = make({ ...options, http: offline.layer })
+    expect((await Effect.runPromise(restarted.prepare(org))).rules.revision).toBe(selected)
+    expect(await Effect.runPromise(restarted.ensure(org, selected, "5 seconds"))).toMatchObject({ revision: selected })
+    expect(offline.fetched).toHaveLength(0)
+  })
+
+  test("a schema-only response promotes the selected rollback even when a different revision was requested", async () => {
+    const request = req("https://egress-pin-rolls-back.invalid")
+    const previous = served(rollback.rules, { vectors: [] })
+    const next = served(widened, { vectors: [] })
+    let selected = next
+    const http = gateway((url) => {
+      if (!url.searchParams.has("revision")) return json(selected)
+      return url.searchParams.get("revision") === previous.revision ? json(previous) : json({}, 404)
+    })
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+    const ensure = (revision: string) => Effect.runPromise(store.ensure(org, revision, "1 second"))
+    expect(await ensure(previous.revision)).toMatchObject({ revision: previous.revision })
+    expect((await Effect.runPromise(store.current(org))).revision).toBe(next.revision)
+
+    selected = previous
+    expect(await ensure("0123456789abcdef")).toBe("unavailable")
+    expect((await Effect.runPromise(store.prepare(org))).rules.revision).toBe(previous.revision)
+    expect((await Effect.runPromise(readEgressRulesCache({ ...request, scope: org })))?.revision).toBe(
+      previous.revision,
+    )
+  })
+
+  describe.each([
+    ["cached", rollback.rules],
+    ["bundled", schema1],
+  ] as const)("using a %s historical revision", (_label, oldRules) => {
+    it.effect("returns the held version while one background lookup confirms a real rollback", () =>
+      Effect.gen(function* () {
+        const request = req(`https://egress-held-pin-${_label}.invalid`)
+        const scoped = { ...request, scope: org }
+        const old = served(oldRules, { vectors: [] })
+        const selected = served(widened, { vectors: [] })
+        const refresh = Promise.withResolvers<void>()
+        const release = Promise.withResolvers<void>()
+        const http = gateway(async (url) => {
+          if (url.searchParams.has("revision")) return json(old)
+          if (!changed) return json(selected)
+          refresh.resolve()
+          await release.promise
+          return json(old)
+        })
+        let changed = false
+        const store = make({ request: () => Effect.succeed(request), http: http.layer })
+        yield* store.ensure(org, selected.revision, "1 second")
+        expect(yield* store.ensure(org, old.revision, "1 second")).toMatchObject({ revision: old.revision })
+        const requests = http.fetched.length
+        changed = true
+        yield* TestClock.adjust("6 seconds")
+        const held = yield* Effect.all(
+          Array.from({ length: 8 }, () => store.ensure(org, old.revision, "1 second")),
+          {
+            concurrency: "unbounded",
+          },
+        )
+        try {
+          expect(held.every((result) => result !== "unavailable" && result.revision === old.revision)).toBe(true)
+          yield* Effect.promise(() => refresh.promise)
+          expect(http.fetched).toHaveLength(requests + 1)
+          expect((yield* store.current(org)).revision).toBe(selected.revision)
+        } finally {
+          release.resolve()
+        }
+        yield* Effect.promise(() =>
+          settle(async () => (await Effect.runPromise(store.current(org))).revision === old.revision),
+        )
+        expect((yield* readEgressRulesCache(scoped))?.revision).toBe(old.revision)
+        expect((yield* store.prepare(org)).rules.revision).toBe(old.revision)
+      }),
+    )
+  })
+
+  test("a revision-only response can serve a step without becoming the initial default", async () => {
+    const request = req("https://egress-exact-only.invalid")
+    const old = served(rollback.rules, { vectors: [] })
+    const http = gateway((url) => (url.searchParams.has("revision") ? json(old) : json({}, 503)))
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+
+    expect(await Effect.runPromise(store.ensure(org, old.revision, "5 seconds"))).toMatchObject({
+      revision: old.revision,
+    })
+    expect((await Effect.runPromise(store.current(org))).revision).toBe(bundled)
+    expect(await Effect.runPromise(readEgressRulesCache({ ...request, scope: org }))).toBeUndefined()
+  })
+
   test("rechecks a cached rollback with its own vectors after an offline restart", async () => {
     const request = req("https://egress-offline-rollback.invalid")
     const previous = served(
@@ -262,6 +374,128 @@ describe("egress rule store", () => {
     await writeFile(file, JSON.stringify({ schema: 1, ...previous, rules: widened }))
     expect(await restart(offline)).toBe("unavailable")
     expect(offline.fetched.length).toBeGreaterThan(0)
+  })
+
+  test("migrates an engine 8 rollback cache offline using the shipped cases for that exact revision", async () => {
+    const request = req("https://egress-offline-upgrade.invalid")
+    const scoped = { ...request, scope: org }
+    const file = egressRulesCachePath(scoped)
+    const { maxEngine, ...legacyCase } = vectors.find(
+      (vector) => vector.name === "keeps distinct bash arguments separate",
+    )!
+    expect(maxEngine).toBe(8)
+    // Engine 8 cached this expectation before the rollout added its upper version bound.
+    const old = served(rollback.rules, { vectors: [legacyCase] })
+    const credentials: string[] = []
+    const restart = () =>
+      make({
+        localRequest: () => Effect.succeed(request),
+        request: () =>
+          Effect.sync(() => {
+            credentials.push("renew")
+            return undefined
+          }),
+      })
+
+    await writeFile(file, JSON.stringify({ ...old, schema: 1 }))
+    const store = restart()
+    expect(await Effect.runPromise(store.ensure(org, bundled, "1 second"))).toMatchObject({ revision: bundled })
+    expect(await Effect.runPromise(store.ensure(org, old.revision, "1 second"))).toMatchObject({
+      revision: old.revision,
+    })
+    // The old writer did not distinguish the active pin from a table fetched for one historical step.
+    expect((await Effect.runPromise(restart().prepare(org))).rules.revision).toBe(bundled)
+    const migrated = await Effect.runPromise(readEgressRulesCache(scoped))
+    expect(migrated?.engine).toBe(ENGINE_VERSION)
+    expect(migrated?.pinned).toBe(false)
+    expect(migrated?.vectors).toEqual(rollback.vectors ?? vectors)
+    expect(credentials).toEqual([])
+
+    // A cache already checked by this engine must still pass its own vectors.
+    await writeFile(file, JSON.stringify({ ...old, schema: 1, engine: ENGINE_VERSION }))
+    expect(await Effect.runPromise(restart().ensure(org, old.revision, "1 second"))).toBe("unavailable")
+    // A legacy cache cannot borrow rollback cases for a different table or content hash.
+    await writeFile(file, JSON.stringify({ ...old, schema: 1, rules: widened }))
+    expect(await Effect.runPromise(restart().ensure(org, old.revision, "1 second"))).toBe("unavailable")
+    const unknown = served(widened, { vectors: [failing(8)] })
+    await writeFile(file, JSON.stringify({ ...unknown, schema: 1 }))
+    expect(await Effect.runPromise(restart().ensure(org, unknown.revision, "1 second"))).toBe("unavailable")
+  })
+
+  test("upgrades an unfamiliar engine 8 revision offline with its own cases and the local engine 9 checks", async () => {
+    const request = req("https://egress-legacy-third-revision.invalid")
+    const scoped = { ...request, scope: org }
+    const file = egressRulesCachePath(scoped)
+    const bounded = vectors.find((vector) => vector.name === "keeps distinct bash arguments separate")!
+    const opaque = vectors.find((vector) => vector.expectUnchecked === true)!
+    const custom = { ...vectors[0]!, name: "a case supplied only with this revision" }
+    const { maxEngine, ...beforeBound } = bounded
+    const { expectUnchecked, ...beforeUnchecked } = opaque
+    expect(maxEngine).toBe(8)
+    expect(expectUnchecked).toBe(true)
+    const table = served(widened, { vectors: [beforeBound, beforeUnchecked, custom] })
+    expect([bundled, revisionOf(rollback.rules)]).not.toContain(table.revision)
+    const renewals: string[] = []
+    const restart = () =>
+      make({
+        localRequest: () => Effect.succeed(request),
+        request: () =>
+          Effect.sync(() => {
+            renewals.push("renew")
+            return undefined
+          }),
+      })
+    const restore = () => Effect.runPromise(restart().ensure(org, table.revision, "1 second"))
+    const save = (value: object) => writeFile(file, JSON.stringify({ schema: 1, ...value }))
+
+    await save(table)
+    expect(await restore()).toMatchObject({ revision: table.revision })
+    const migrated = await Effect.runPromise(readEgressRulesCache(scoped))
+    expect(migrated?.engine).toBe(ENGINE_VERSION)
+    expect(migrated?.pinned).toBe(false)
+    expect(migrated?.vectors).toEqual([...vectors, custom])
+    expect((await Effect.runPromise(restart().prepare(org))).rules.revision).toBe(bundled)
+    expect(await restore()).toMatchObject({ revision: table.revision })
+    expect(renewals).toHaveLength(0)
+
+    // A matching name cannot suppress a different revision-specific check.
+    await save({ ...table, vectors: [{ ...failing(8), name: bounded.name }] })
+    expect(await restore()).toBe("unavailable")
+    // An unfamiliar engine 9 case may have lost an expectation the old engine never decoded.
+    await save({ ...table, vectors: [{ ...beforeUnchecked, name: "newer unpublished assertion" }] })
+    expect(await restore()).toBe("unavailable")
+    // An older minimum does not restore a missing unchecked outcome for an unfamiliar negative case.
+    const negative = vectors.find(
+      (test) =>
+        test.outlet.tool === "bash" &&
+        test.expectSecrets.length > 0 &&
+        !test.expectMatched &&
+        !test.expectUnchecked &&
+        test.minEngine <= 8 &&
+        (test.maxEngine === undefined || test.maxEngine >= 9),
+    )!
+    await save({
+      ...table,
+      vectors: [{ ...negative, name: "R3 negative with missing unchecked", minEngine: 8, maxEngine: 9 }],
+    })
+    expect(await restore()).toBe("unavailable")
+    // Engine 8 preserved an explicit maxEngine=7. Its absence cannot identify an obsolete case.
+    const historical = vectors.find(
+      (test) => test.maxEngine === 7 && !test.expectMatched && test.expectSecrets.length > 0,
+    )!
+    const { maxEngine: seven, ...noUpperBound } = historical
+    expect(seven).toBe(7)
+    await save({ ...table, vectors: [noUpperBound] })
+    expect(await restore()).toBe("unavailable")
+    await save({ ...table, rules: schema1 })
+    expect(await restore()).toBe("unavailable")
+    // Engine 9 must retain and recheck its own expectations on subsequent starts.
+    await save({ ...table, engine: ENGINE_VERSION })
+    expect(await restore()).toBe("unavailable")
+
+    const tooWeak = served({ ...widened, prefixedSecrets: [] }, { vectors: [] })
+    await save(tooWeak)
+    expect(await Effect.runPromise(restart().ensure(org, tooWeak.revision, "1 second"))).toBe("unavailable")
   })
 
   it.effect("retains an accepted rule file across restarts and repeated use in a long-lived process", () =>
@@ -334,7 +568,7 @@ describe("egress rule store", () => {
     expect(http.fetched).toHaveLength(3)
     expect(await ensure(revisionOf(widened))).toBe("unavailable")
     expect(await Effect.runPromise(store.ensure(undefined, revisionOf(next), "5 seconds"))).toBe("unavailable")
-    expect(http.fetched).toHaveLength(5)
+    expect(http.fetched).toHaveLength(7)
   })
 
   test("checks the exact rule layout on the wire and on disk, allowing extra response metadata", async () => {
@@ -414,7 +648,7 @@ describe("egress rule store", () => {
   it.effect("waits before retrying a revision it could not fetch", () =>
     Effect.gen(function* () {
       const request = req("https://egress-retry.invalid")
-      const answers = [json({ code: "schema_not_served" }, 404), json(served(widened))]
+      const answers = [json({}, 404), json({}, 404), json(served(widened))]
       const http = gateway(() => answers.shift() ?? json({ code: "schema_not_served" }, 404))
       const store = make({ request: () => Effect.succeed(request), http: http.layer })
       const revision = revisionOf(widened)
@@ -422,10 +656,10 @@ describe("egress rule store", () => {
       expect(yield* store.ensure(undefined, revision, "5 seconds")).toBe("unavailable")
       yield* TestClock.adjust("500 millis")
       expect(yield* store.ensure(undefined, revision, "5 seconds")).toBe("unavailable")
-      expect(http.fetched).toHaveLength(1)
+      expect(http.fetched).toHaveLength(2)
       yield* TestClock.adjust("500 millis")
       expect(yield* store.ensure(undefined, revision, "5 seconds")).toBe(yield* store.current(undefined))
-      expect(http.fetched).toHaveLength(2)
+      expect(http.fetched).toHaveLength(3)
       expect(http.reports).toEqual([])
     }),
   )
@@ -434,7 +668,7 @@ describe("egress rule store", () => {
     Effect.gen(function* () {
       const request = req("https://egress-retry-scope.invalid")
       const alternate = { ...schema1, networkPrograms: [...schema1.networkPrograms, "egress-store-alternate-tool"] }
-      const answers = [json({ code: "schema_not_served" }, 404), json(served(widened)), json(served(alternate))]
+      const answers = [json({}, 404), json({}, 404), json(served(widened)), json(served(alternate))]
       const http = gateway(() => answers.shift() ?? json({ code: "schema_not_served" }, 404))
       const store = make({ request: () => Effect.succeed(request), http: http.layer })
       const revision = revisionOf(widened)
@@ -443,7 +677,7 @@ describe("egress rule store", () => {
       expect(yield* store.ensure(org, revision, "5 seconds")).toBe(yield* store.current(org))
       expect(yield* store.ensure(undefined, revisionOf(alternate), "5 seconds")).toBe(yield* store.current(undefined))
       expect(yield* store.ensure(undefined, revision, "5 seconds")).toBe("unavailable")
-      expect(http.fetched).toHaveLength(3)
+      expect(http.fetched).toHaveLength(4)
     }),
   )
 
@@ -468,10 +702,10 @@ describe("egress rule store", () => {
       expect(yield* store.ensure(undefined, received, "5 seconds")).toBe(yield* store.current(undefined))
       yield* TestClock.adjust("500 millis")
       expect(yield* store.ensure(undefined, requested, "5 seconds")).toBe("unavailable")
-      expect(http.fetched).toHaveLength(1)
+      expect(http.fetched).toHaveLength(2)
       yield* TestClock.adjust("500 millis")
       expect(yield* store.ensure(undefined, requested, "5 seconds")).toBe("unavailable")
-      expect(http.fetched).toHaveLength(2)
+      expect(http.fetched).toHaveLength(4)
       expect((yield* store.current(undefined)).revision).toBe(received)
     }),
   )
@@ -523,7 +757,7 @@ describe("egress rule store", () => {
     expect(cached?.revision).toBe((await Effect.runPromise(store.current(org))).revision)
   })
 
-  test("uses a revision accepted while its fetch was in flight even if the gateway already rolled forward", async () => {
+  test("a delayed pin response can serve its step without superseding a later pin lookup", async () => {
     const request = req("https://egress-racing-rollout.invalid")
     const newer = { ...widened, networkPrograms: [...widened.networkPrograms, "fixture-newer"] }
     const started = Promise.withResolvers<void>()
@@ -544,7 +778,10 @@ describe("egress rule store", () => {
       release.resolve()
     }
     expect(await waiting).toEqual(expect.objectContaining({ revision: revisionOf(widened) }))
-    expect((await Effect.runPromise(store.current(org))).revision).toBe(revisionOf(newer))
+    expect((await Effect.runPromise(store.current(org))).revision).toBe(revisionOf(widened))
+    expect((await Effect.runPromise(readEgressRulesCache({ ...request, scope: org })))?.revision).toBe(
+      revisionOf(widened),
+    )
   })
 
   test("fetches for another org while a request is in progress", async () => {

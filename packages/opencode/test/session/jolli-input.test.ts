@@ -238,6 +238,52 @@ describe("JolliInput.agentHeader", () => {
     ])
     expect(value).toBe(`v2.${sha256(sha256("same").repeat(2))}.Ag`)
   })
+
+  test("binds a bitmap to the block the provider puts first, as no agent's", () => {
+    const value = JolliInput.agentHeader(
+      [
+        { role: "user", content: "same" },
+        { role: "user", content: [{ type: "text", text: "same", providerOptions: agent }] },
+      ],
+      "System.\n\n",
+    )
+    expect(value).toBe(`v2.${sha256([sha256("System.\n\n"), sha256("same"), sha256("same")].join(""))}.BA`)
+  })
+})
+
+describe("JolliInput.providerLeadingText", () => {
+  const prompt = [
+    { role: "system", content: "You are Jolli Code." },
+    { role: "system", content: "Be brief." },
+    { role: "user", content: "hi" },
+  ]
+
+  test("is a Gemma model's system prompt, which @ai-sdk/google moves into the first user message", () => {
+    expect(JolliInput.providerLeadingText({ api: { id: "Gemma-3-27b-it", npm: "@ai-sdk/google" } }, prompt)).toBe(
+      "You are Jolli Code.\n\nBe brief.\n\n",
+    )
+    // Vertex runs the same Google model.
+    expect(
+      JolliInput.providerLeadingText({ api: { id: "gemma-3-27b-it", npm: "@ai-sdk/google-vertex" } }, prompt),
+    ).toBe("You are Jolli Code.\n\nBe brief.\n\n")
+  })
+
+  test("is nothing for another model or provider, a prompt without a system prompt, or one that opens elsewhere", () => {
+    const gemma = { api: { id: "gemma-3-27b-it", npm: "@ai-sdk/google" } }
+    expect(JolliInput.providerLeadingText({ api: { id: "gemini-2.5-flash", npm: "@ai-sdk/google" } }, prompt)).toBe(
+      undefined,
+    )
+    expect(JolliInput.providerLeadingText({ api: { id: "gemma-3-27b-it", npm: "@ai-sdk/openai" } }, prompt)).toBe(
+      undefined,
+    )
+    expect(JolliInput.providerLeadingText(gemma, [{ role: "user", content: "hi" }])).toBe(undefined)
+    expect(
+      JolliInput.providerLeadingText(gemma, [
+        { role: "system", content: "You are Jolli Code." },
+        { role: "assistant", content: "hello" },
+      ]),
+    ).toBe(undefined)
+  })
 })
 
 describe("JolliInput.marker", () => {

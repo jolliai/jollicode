@@ -7,6 +7,7 @@
  * ⚠ THE ENGINE IS A PORT OF THE GATEWAY'S, AND MUST JUDGE ALIKE. Both run the shared vectors in
  * `egress-rules/vectors.json`; a change to how the engine reads the table raises `ENGINE_VERSION`
  * on both sides, and a case only a newer engine gets right names that engine as its `minEngine`.
+ * Deploy the gateway with passing current and rollback vectors before releasing a new device engine.
  *
  * ⚠ A TABLE IS NAMED BY ITS CONTENT. `revisionOf` must give the gateway's value for the same table,
  * byte for byte: the key-sorted JSON, hashed with SHA-256, its first 16 hex characters.
@@ -22,8 +23,8 @@ import { createHash } from "node:crypto"
 /** The rule table's layout. A table that adds or changes a field is written in the next schema. */
 export const SCHEMA_VERSION = 1
 
-/** Version 8 checks shell programs and scripts whose local behavior cannot be established. */
-export const ENGINE_VERSION = 8
+/** Engine 9 reads literal shell arguments and checks the original text of opaque commands. */
+export const ENGINE_VERSION = 9
 
 /** Whether this engine implements the policy described by a conformance case. */
 export function supportsVector(vector: Vector) {
@@ -39,9 +40,9 @@ export interface Regex {
 /** A program that runs the command after it, with the options that take a value of their own. */
 export interface Wrapper {
   readonly name: string
-  /** Its options that take a value of their own, so the value is not read as the command. */
+  /** @deprecated Used by engines before 9. Retained for schema 1 compatibility. */
   readonly valued: ReadonlyArray<string>
-  /** How many words (a duration, a count) come before the command it runs. */
+  /** @deprecated Used by engines before 9. Retained for schema 1 compatibility. */
   readonly operands: number
 }
 
@@ -118,31 +119,34 @@ export interface RuleData {
   readonly maxValuesPerResult: number
   /** Programs and PowerShell cmdlets that send what they are given over the network. */
   readonly networkPrograms: ReadonlyArray<string>
-  /**
-   * Programs that run the command after them (`sudo`, `env`, `timeout`, `xargs`, …): the program that
-   * matters is the one after their own options and operands. Options are case-sensitive. GNU xargs's
-   * `-e`, `-i` and `-l` take their value only joined to them, so they are not among its valued options.
-   */
+  /** Wrapper names identify command dispatch. Earlier engines also read their options and operands. */
   readonly wrappers: ReadonlyArray<Wrapper>
   /** Shell words that open or continue a compound command. */
   readonly reservedWords: ReadonlyArray<string>
   /** Shells whose argument is a command of its own. */
   readonly shells: ReadonlyArray<string>
-  /** A shell's options that take a value of their own, case-sensitive. */
+  /** @deprecated Used by engines before 9. Retained for schema 1 compatibility. */
   readonly shellValuedOptions: ReadonlyArray<string>
   /** The shells that read their options as PowerShell does. */
   readonly powerShells: ReadonlyArray<string>
-  /** PowerShell's `-Command` and `-CommandWithArgs`, abbreviated or not, lower case, dash dropped. */
+  /** @deprecated Used by engines before 9. Retained for schema 1 compatibility. */
   readonly powerShellCommand: Regex
-  /** PowerShell's options that take a value of their own, lower case, dash dropped. */
+  /** @deprecated Used by engines before 9. Retained for schema 1 compatibility. */
   readonly powerShellValuedOptions: ReadonlyArray<string>
-  /** PowerShell's options after which what runs is a script file or base64, lower case, dash dropped. */
+  /** @deprecated Used by engines before 9. Retained for schema 1 compatibility. */
   readonly powerShellUnreadableOptions: ReadonlyArray<string>
-  /** The git commands that send to a remote, or set the address one is reached at. */
+  /**
+   * The git commands that send to a remote, or set the address one is reached at.
+   * @deprecated Read only by engines before 9 (8 reads it, to no effect): from 8 every git command but `git version` is
+   * checked. Kept in schema 1.
+   */
   readonly gitRemoteCommands: ReadonlyArray<string>
-  /** git's own options that take a value of their own, before its command, case-sensitive. */
+  /**
+   * git's own options that take a value of their own, before its command, case-sensitive.
+   * @deprecated Read only by engines before 8. Kept in schema 1.
+   */
   readonly gitValuedOptions: ReadonlyArray<string>
-  /** How deep a shell started by a shell is read; deeper commands are not worth the time. */
+  /** @deprecated Used by engines before 9. Retained for schema 1 compatibility. */
   readonly maxShellDepth: number
   readonly refusalBodies: RefusalBodies
 }
@@ -179,12 +183,8 @@ export interface Vector {
   readonly expectSecrets: ReadonlyArray<string>
   /** Whether the call is an outlet whose text carries one of those secrets. */
   readonly expectMatched: boolean
-}
-
-/** A wrapper's rules, ready for the engine. */
-export interface CompiledWrapper {
-  readonly valued: ReadonlySet<string>
-  readonly operands: number
+  /** Engine 9 can leave an opaque call unchecked without reporting a match. */
+  readonly expectUnchecked?: boolean
 }
 
 /** A rule table's data ready for the engine: word lists as sets, regexes built, wrappers by name. */
@@ -205,17 +205,10 @@ export interface CompiledRules {
   readonly minAssignedLength: number
   readonly maxValuesPerResult: number
   readonly networkPrograms: ReadonlySet<string>
-  readonly wrappers: ReadonlyMap<string, CompiledWrapper>
+  readonly wrappers: ReadonlySet<string>
   readonly reservedWords: ReadonlySet<string>
   readonly shells: ReadonlySet<string>
-  readonly shellValuedOptions: ReadonlySet<string>
   readonly powerShells: ReadonlySet<string>
-  readonly powerShellCommand: RegExp
-  readonly powerShellValuedOptions: ReadonlySet<string>
-  readonly powerShellUnreadableOptions: ReadonlySet<string>
-  readonly gitRemoteCommands: ReadonlySet<string>
-  readonly gitValuedOptions: ReadonlySet<string>
-  readonly maxShellDepth: number
   readonly refusalBodies: RefusalBodies
 }
 
@@ -235,6 +228,8 @@ export function revisionOf(rules: RuleData) {
 
 /** A table's data ready for the engine. Throws when a regex does not compile, or has flags the engine can't run. */
 export function compile(rules: RuleData): CompiledRules {
+  // Schema 1 also serves older engines which still execute this predicate.
+  statelessRegex("powerShellCommand", rules.powerShellCommand)
   return {
     prefixedSecrets: rules.prefixedSecrets.map((pattern, index) => globalRegex(`prefixedSecrets[${index}]`, pattern)),
     assignment: globalRegex("assignment", rules.assignment),
@@ -252,19 +247,11 @@ export function compile(rules: RuleData): CompiledRules {
     minAssignedLength: rules.minAssignedLength,
     maxValuesPerResult: rules.maxValuesPerResult,
     networkPrograms: new Set(rules.networkPrograms),
-    wrappers: new Map(
-      rules.wrappers.map((wrapper) => [wrapper.name, { valued: new Set(wrapper.valued), operands: wrapper.operands }]),
-    ),
+
+    wrappers: new Set(rules.wrappers.map((wrapper) => wrapper.name)),
     reservedWords: new Set(rules.reservedWords),
     shells: new Set(rules.shells),
-    shellValuedOptions: new Set(rules.shellValuedOptions),
     powerShells: new Set(rules.powerShells),
-    powerShellCommand: statelessRegex("powerShellCommand", rules.powerShellCommand),
-    powerShellValuedOptions: new Set(rules.powerShellValuedOptions),
-    powerShellUnreadableOptions: new Set(rules.powerShellUnreadableOptions),
-    gitRemoteCommands: new Set(rules.gitRemoteCommands),
-    gitValuedOptions: new Set(rules.gitValuedOptions),
-    maxShellDepth: rules.maxShellDepth,
     refusalBodies: rules.refusalBodies,
   }
 }

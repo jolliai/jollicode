@@ -472,7 +472,10 @@ const live: Layer.Layer<
                   if ("x-jolli-turn-id" in prepared.headers)
                     args.params.headers = {
                       ...args.params.headers,
-                      [JolliInput.AGENT_HEADER]: JolliInput.agentHeader(args.params.prompt),
+                      [JolliInput.AGENT_HEADER]: JolliInput.agentHeader(
+                        args.params.prompt,
+                        JolliInput.providerLeadingText(input.model, args.params.prompt),
+                      ),
                     }
                   return args.params
                 },

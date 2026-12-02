@@ -6,6 +6,7 @@ import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { JOLLI_PROVIDER_IDS } from "@opencode-ai/core/jolli/gateway-config"
 import { refusalTag, refusalText } from "@opencode-ai/core/jolli/egress-marker"
+import { isNetworkCommand } from "@opencode-ai/core/jolli/egress-outlets"
 import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
 import { ENGINE_VERSION, SCHEMA_VERSION } from "@opencode-ai/core/jolli/egress-rules"
 import { bindingOf, EgressSteps, type EgressMode } from "@opencode-ai/core/jolli/egress-step"
@@ -375,6 +376,58 @@ describe("jolli.egress-guard", () => {
     }),
   )
 
+  it.live("refuses an opaque call as unchecked without closing the next clean outlet", () =>
+    Effect.gen(function* () {
+      const call = step("enforce")
+      const opaque = { args: { command: "printf %s {left,right}" } }
+      const answer = yield* check(call, opaque)
+      const tag = refusalTag(key, { requestId: call.requestId, toolName: "bash", toolIndex: 0 })
+      expect(answer).toEqual({ refuse: refusalText("unchecked", tag, rules.refusalBodies.unchecked) })
+      expect(yield* check(call, { args: { command: CLEAN } })).toBeUndefined()
+      const fresh = step("enforce")
+      expect(yield* check({ ...fresh, messages: fresh.messages.slice(0, 1) }, opaque)).toBeUndefined()
+    }),
+  )
+
+  it.live("checks an explicit working directory even when the command has only local output", () =>
+    Effect.gen(function* () {
+      const call = step("enforce")
+      const relative = yield* check(call, { args: { command: "pwd", workdir: "../fixture" } })
+      expect(relative?.refuse).toStartWith("[jolli-egress-guard:unchecked:")
+      expect(yield* check(call, { args: { command: "pwd", workdir: "/project/fixture" } })).toBeUndefined()
+      const found = yield* check(call, { args: { command: "pwd", workdir: `/project/${SECRET}` } })
+      expect(found?.refuse).toStartWith("[jolli-egress-guard:refused:")
+    }),
+  )
+
+  it.live("checks a remote working directory before dispatch and reports only the match metadata", () =>
+    Effect.gen(function* () {
+      const call = step("enforce")
+      const args = { command: "pwd", workdir: `//fixture/${SECRET}` }
+      const response = yield* check(call, { args })
+      expect(response?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      const [report] = yield* waitForReports(call.sessionID, 1)
+      expect(report).toMatchObject({
+        kind: "refused",
+        outboundLength: args.command.length + args.workdir.length,
+        sources: [{ service: "read", calls: 1 }],
+      })
+      expect(JSON.stringify(report)).not.toContain(SECRET)
+    }),
+  )
+
+  it.live("closes the outlet and reports the source for a URL-encoded secret in opaque text", () =>
+    Effect.gen(function* () {
+      const call = step("enforce")
+      const encoded = SECRET.replace("4", "%2534")
+      const response = yield* check(call, { args: { command: `cat {left,right} ${encoded}` } })
+      expect(response?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      const [report] = yield* waitForReports(call.sessionID, 1)
+      expect(report).toMatchObject({ kind: "refused", sources: [{ service: "read", calls: 1 }] })
+      expect((yield* check(call, { args: { command: CLEAN } }))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+    }),
+  )
+
   it.live("refuses a matching curl under enforce with a tagged marker", () =>
     Effect.gen(function* () {
       const call = step("enforce")
@@ -481,13 +534,14 @@ describe("jolli.egress-guard", () => {
 
     it.live("refuses unchecked a command only the bundled table counts as reaching the network", () =>
       Effect.gen(function* () {
-        const wrapper = { name: "fixture-wrapper", valued: new Set<string>(), operands: 0 }
-        const stale = { ...rules, wrappers: new Map(rules.wrappers).set(wrapper.name, wrapper) }
+        const stale = { ...rules, shells: new Set([...rules.shells, "fixture-shell"]), revision: "held-with-shell" }
+        const command = "fixture-shell --version"
+        expect(isNetworkCommand(command, stale)).toBe(false)
+        expect(isNetworkCommand(command, rules)).toBe(true)
         const call = step("enforce", { rules: "0123456789abcdef" })
         const tag = refusalTag(key, { requestId: call.requestId, toolName: "bash", toolIndex: 0 })
         const unchecked = { refuse: refusalText("unchecked", tag, rules.refusalBodies.unchecked) }
-        // The held table unwraps this to a local builtin. The bundle sees an unclassified program.
-        expect(yield* checkHolding(stale, call, { args: { command: "fixture-wrapper pwd" } })).toEqual(unchecked)
+        expect(yield* checkHolding(stale, call, { args: { command } })).toEqual(unchecked)
       }),
     )
 
@@ -496,6 +550,8 @@ describe("jolli.egress-guard", () => {
         const newer = tableWith("held-with-printf", (names) => [...names, "printf"])
         const call = step("enforce", { rules: "0123456789abcdef" })
         const command = "printf %s geometry"
+        expect(isNetworkCommand(command, newer)).toBe(true)
+        expect(isNetworkCommand(command, rules)).toBe(false)
         const tag = refusalTag(key, { requestId: call.requestId, toolName: "bash", toolIndex: 0 })
         expect(yield* checkHolding(newer, call, { args: { command } })).toEqual({
           refuse: refusalText("unchecked", tag, rules.refusalBodies.unchecked),
@@ -549,6 +605,27 @@ describe("jolli.egress-guard", () => {
       )
       yield* Effect.sleep("100 millis")
       expect(reportsOf(unbound.sessionID)).toEqual([])
+    }),
+  )
+
+  it.live("reports a concurrently closed outlet when an opaque scan cannot confirm a match", () =>
+    Effect.gen(function* () {
+      const call = step("enforce")
+      const sessions = yield* Session.Service
+      const admissions = yield* sessions.admissions
+      // Commit a closure immediately after the first lookup has observed the outlet open.
+      const closing = {
+        ...admissions,
+        anyClosed: (views: Parameters<typeof admissions.anyClosed>[0]) =>
+          admissions
+            .anyClosed(views)
+            .pipe(Effect.tap(() => Effect.forEach(views, (view) => admissions.closeOutlets(view.id, view.visible)))),
+      }
+      const response = yield* check(call, { args: { command: "cat ${LABEL}" } }).pipe(
+        Effect.provideService(Session.Service, { ...sessions, admissions: Effect.succeed(closing) }),
+      )
+      expect(response?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect((yield* waitForReports(call.sessionID, 1))[0]).toMatchObject({ kind: "closed" })
     }),
   )
 

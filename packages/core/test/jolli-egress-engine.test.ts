@@ -9,10 +9,11 @@ import {
 } from "../src/jolli/egress-rules"
 import schema1 from "../src/jolli/egress-rules/schema-1.json"
 import vectors from "../src/jolli/egress-rules/vectors.json"
-import { isNetworkCommand, shellArguments } from "../src/jolli/egress-outlets"
+import { isNetworkCommand, outletOf } from "../src/jolli/egress-outlets"
 import {
   findSecretValues,
   matchSecrets,
+  matchSecretsForCall,
   scanSecretSource,
   secretValuesOf,
   taskSecretValuesOf,
@@ -31,41 +32,106 @@ const engineVectors = (vectors as ReadonlyArray<Vector>).filter(supportsVector)
 
 describe("coding egress engine", () => {
   test.each([
-    ["printf fixture | sh", true],
-    ["bash <<< 'printf fixture'", true],
-    ["bash ./fixture.sh", true],
-    ["bash /fixtures/script", true],
-    ["sh -c 'printf fixture' positional", false],
-    ["sh -c ''", false],
-    ["bash --version", false],
-    ["printf 'sh' | grep sh", true],
-    ["pwsh -Command '& { Get-Location }'", true],
-    ["& {Get-Location}", true],
-    ["pwsh -c '[Fixture.Type]::Inspect()'", true],
-    ["pwsh -c 'Get-Location'", true],
-    ["printf fixture | pwsh", true],
-    ["pwsh -NoLogo -Command -", true],
-    ["pwsh -File -", true],
-    ["pwsh -Version", false],
-    ["printf '%s' '& {Get-Location}'", false],
-    ["printf '%s' '[Fixture.Type]::Inspect()'", false],
-    ["printf fixture && printf ok", false],
-    ["find . -exec fixture-probe {} \\;", true],
-    ["find . -exec printf {} \\; -execdir fixture-probe {} +", true],
-    ["find . -exec printf {} +", false],
-    ["find . -name fixture-probe", false],
-    ["watch -n 2 'fixture-probe --version'", true],
-    ["watch -n 2 'printf local'", false],
-    ["setsid --wait fixture-probe", true],
-    ["coproc fixture-probe", true],
-    ["su -c 'fixture-probe' guest", true],
-    ["su --command='fixture-probe' guest", true],
-    ["su -c 'printf ok' guest", false],
-    ["parallel ::: fixture-probe", true],
-    ["parallel --version", false],
-  ] as const)("checks command dispatch in %s", (command, expected) => {
-    const fixture = { ...rules, networkPrograms: new Set(["fixture-probe"]) }
-    expect(isNetworkCommand(command, fixture)).toBe(expected)
+    ["printf fixture", false],
+    ['echo "fixture # note" >> .env', true],
+    ["printf -v field fixture", true],
+    ["sh -c 'printf fixture'", true],
+    ["fixture-program --version", true],
+    ["echo local > /dev/tcp/test/1", true],
+    ["echo local > /dev/udp/test/1", true],
+    ["echo local > notes.txt", true],
+    ["cd //host/share", true],
+    ["cd FileSystem:://host/share", true],
+    ["find fixtures -name note", true],
+    ["find //host/share -name note", true],
+    ["find fixtures -print", true],
+    ["printf fixture # note", true],
+    ["printf ${FIELD}", true],
+    ["printf 'incomplete", true],
+  ] as const)("classifies the entire command %s", (line, outlet) => {
+    expect(isNetworkCommand(line, rules)).toBe(outlet)
+  })
+
+  test.each([
+    ['cat demo"12"34', true, false],
+    [String.raw`cat demo\1234`, true, false],
+    ["cat demo 1234", false, false],
+    ["cat ${field:-demo}1234", false, true],
+    ["cat {1..50000} demo1234", true, false],
+    ["cat {1..50000} absent", false, true],
+    ["cat demo'12'34 # comment", false, true],
+  ] as const)("distinguishes a match from an unchecked command in %s", (text, matched, unchecked) => {
+    const result = matchSecrets(text, [{ id: "source", values: new Set(["demo1234"]) }], rules, "bash")
+    expect(result.matched).toBe(matched)
+    expect(result.unchecked ?? false).toBe(unchecked)
+    expect(result.sourceIds).toEqual(matched ? ["source"] : [])
+  })
+
+  test("matches at most two layers of URL encoding in opaque shell text and keeps all sources", () => {
+    const text = "cat ${LABEL} Marker%2546ixture9"
+    const sources = ["left", "right"].map((id) => ({ id, values: new Set(["MarkerFixture9"]) }))
+    expect(matchSecrets(text, sources, rules, "bash")).toEqual({
+      matched: true,
+      spans: [{ kind: "secret", start: 0, end: text.length, sourceId: "left", size: 14 }],
+      sourceIds: ["left", "right"],
+    })
+    expect(matchSecrets("cat ${LABEL} Marker%252546ixture9", sources, rules, "bash").unchecked).toBe(true)
+  })
+
+  test("checks remote directory evidence separately and bounds decoding across both fields", () => {
+    const sources = [{ id: "directory", values: new Set(["MarkerFixture9"]) }]
+    function check(command: string, workdir: string) {
+      const call = outletOf("bash", { command, workdir }, rules)
+      return matchSecrets(command, sources, rules, "bash", call?.shell)
+    }
+    expect(check("pwd", "/net/fixture/Marker%2546ixture9").sourceIds).toEqual(["directory"])
+    const directory = "/net/fixture/".padEnd(65_530, "x")
+    expect(check("pwd", `${directory}MarkerFixture9`).matched).toBe(true)
+    expect(check("pwd", `${directory}Marker%46ixture9`).unchecked).toBe(true)
+    expect(check("Fixture9", "/net/fixture/Marker").unchecked).toBe(true)
+  })
+
+  test("checks a complete over-limit command for raw evidence without decoding its prefix", () => {
+    const sources = [{ id: "fixture", values: new Set(["MarkerFixture9"]) }]
+    const limit = "cat ${LABEL} Marker%46ixture9".padEnd(65_536)
+    expect(matchSecrets(limit, sources, rules, "bash").matched).toBe(true)
+    expect(matchSecrets(limit + "x", sources, rules, "bash").unchecked).toBe(true)
+    expect(matchSecrets(limit + "MarkerFixture9", sources, rules, "bash").sourceIds).toEqual(["fixture"])
+  })
+
+  test("lets an opaque call through after a complete scan with no protected values", () => {
+    const result = matchSecrets("cat ${field}", [{ id: "source", values: new Set() }], rules, "bash")
+    expect(result.matched).toBe(false)
+    expect(result.unchecked ?? false).toBe(false)
+  })
+
+  test("yields to the event loop while checking a call and preserves the synchronous verdict", async () => {
+    const text = "x".repeat(70_000) + "FixtureMarker2026"
+    const sources = [{ id: "source", values: new Set(["AbsentMarker2026", "FixtureMarker2026"]) }]
+    let ran = false
+    const turn = new Promise<void>((resolve) =>
+      setImmediate(() => {
+        ran = true
+        resolve()
+      }),
+    )
+    const result = await matchSecretsForCall(text, sources, rules, "bash")
+    expect(ran).toBe(true)
+    await turn
+    expect(result).toEqual(matchSecrets(text, sources, rules, "bash"))
+  })
+
+  test("stops an in-progress scan at its next yield", async () => {
+    const controller = new AbortController()
+    const sources = [{ id: "source", values: new Set(["AbsentMarker2026"]) }]
+    const scan = matchSecretsForCall("x".repeat(70_000), sources, rules, "bash", controller.signal)
+    controller.abort()
+    await expect(scan).rejects.toThrow()
+  })
+
+  test("stops a cancelled call scan", async () => {
+    const result = matchSecretsForCall("fixture", [], rules, "bash", AbortSignal.abort())
+    await expect(result).rejects.toThrow()
   })
 
   test("distinguishes a complete result at its limit from another distinct value", () => {
@@ -85,162 +151,14 @@ describe("coding egress engine", () => {
     expect(matchSecrets("Marker4004", [partial, small], limited).sourceIds).toEqual(["small"])
   })
 
-  test.each([
-    ["$FIXTURE_PROGRAM --version", true],
-    ['"${FIXTURE_PROGRAM}" --version', true],
-    ["${FIXTURE_PROGRAM} --version", true],
-    ["$(pwd) --version", true],
-    ["command `pwd` --version", true],
-    ["env FIXTURE=value $FIXTURE_PROGRAM", true],
-    ['command -v "$FIXTURE_PROGRAM"', false],
-    ['command -pV "$FIXTURE_PROGRAM"', false],
-    ['command -p -- "$FIXTURE_PROGRAM"', true],
-    ['command -v "$FIXTURE_PROGRAM"; fixture-probe', true],
-    ['command -v "$(fixture-probe)"', true],
-    ["'$FIXTURE_PROGRAM' --version", true],
-    ["\\$FIXTURE_PROGRAM --version", true],
-    ["$'$FIXTURE_PROGRAM' --version", true],
-    ["printf ${FIXTURE_ARG} fixture-probe", false],
-    ["printf $FIXTURE_ARG $(pwd)", false],
-    ["printf $(pwd); { fixture-probe; }", true],
-  ] as const)("checks unresolved shell program names in %s", (command, expected) => {
-    const fixture = { ...rules, networkPrograms: new Set(["fixture-probe"]) }
-    expect(isNetworkCommand(command, fixture)).toBe(expected)
-  })
-
-  test("recognizes a program whose command substitution may yield an empty string", () => {
-    const fixture = { ...rules, networkPrograms: new Set(["fixtureprobe"]) }
-    expect(isNetworkCommand("fixtureprobe$(pwd)", fixture)).toBe(true)
-    expect(isNetworkCommand("fixtureprobe`pwd`", fixture)).toBe(true)
-    expect(isNetworkCommand("printf fixtureprobe$(pwd)", fixture)).toBe(false)
-    expect(shellArguments("printf prefix$(pwd)suffix", fixture)).toContain("prefixsuffix")
-  })
-
-  test.each([
-    ["printf left$(true)right", true],
-    ['printf "left${FIXTURE}right"', true],
-    ["printf left{suffix,}right", true],
-    ["printf 'left${FIXTURE}right'", false],
-    ["printf 'left{suffix,}right'", false],
-    ["printf left$((1))right", false],
-    ["printf left right", false],
-  ] as const)("checks possible argument values in %s", (line, possible) => {
-    const result = matchSecrets(line, [{ id: "fixture", values: new Set(["leftright"]) }], rules, "bash")
-    expect(result.matched).toBe(possible)
-  })
-
-  test("distinguishes an executed group from the operands of an arithmetic expansion", () => {
-    const fixture = { ...rules, networkPrograms: new Set(["fixtureprobe"]) }
-    expect(isNetworkCommand("printf $((fixtureprobe) )", fixture)).toBe(true)
-    expect(isNetworkCommand("printf $((fixtureprobe + (fixtureprobe)))", fixture)).toBe(false)
-    expect(isNetworkCommand("printf $((fixtureprobe)\\\n)", fixture)).toBe(false)
-    expect(isNetworkCommand("printf $((1 + $(fixtureprobe)))", fixture)).toBe(true)
-    expect(isNetworkCommand("printf $(('$(fixtureprobe)'))", fixture)).toBe(true)
-    expect(isNetworkCommand("printf $((printf '$(fixtureprobe)') )", fixture)).toBe(false)
-    expect(isNetworkCommand("fixtureprobe$((1))", fixture)).toBe(true)
-    expect(shellArguments("printf $((fixtureprobe 'sample') )", fixture)).toContain("sample")
-  })
-
-  test.each([
-    ['printf "$(fixture-program)"', true],
-    ['printf "`fixture-program`"', true],
-    ['printf "$(printf %s "$(fixture-program)")"', true],
-    ["printf '$(fixture-program)'", false],
-    ["printf '`fixture-program`'", false],
-    ['printf "\\$(fixture-program)"', false],
-    ['printf "\\`fixture-program\\`"', false],
-    ["printf \"$(printf 'fixture-program')\"", false],
-    ['printf "$(printf ok) ; fixture-program"', false],
-    ['printf "$((fixture_program))"', false],
-    ['printf "$((1 + $(fixture-program)))"', true],
-    ['printf "fixture-program"', false],
-  ] as const)("classifies shell substitutions in %s", (command, expected) => {
-    expect(
-      isNetworkCommand(command, { ...rules, networkPrograms: new Set(["fixture-program", "fixture_program"]) }),
-    ).toBe(expected)
-  })
-
-  test.each([
-    ["printf 'demo'1234", true],
-    ['printf demo"12"34', true],
-    ["printf demo\\1234", true],
-    ["printf demo\\\n1234", true],
-    ['printf "demo\\\n1234"', true],
-    ['printf "demo\\1234"', false],
-    ["printf 'demo\\1234'", false],
-    ["printf demo 1234", false],
-    ["printf demo;1234", false],
-  ] as const)("matches individual literal shell arguments in %s", (text, expected) => {
-    const sources = [{ id: "source", values: new Set(["demo1234"]) }]
-    const result = matchSecrets(text, sources, rules, "bash")
-    expect(result.matched).toBe(expected)
-    if (expected)
-      expect(result.spans).toEqual([{ kind: "secret", start: 0, end: text.length, sourceId: "source", size: 8 }])
-    expect(matchSecrets(text, sources, rules, "websearch").matched).toBe(false)
-  })
-
-  test.each([
-    ["$'fixture-program' --version", true],
-    ['$"fixture-program" --version', true],
-    ["env -S 'fixture-program --version'", true],
-    ["env --split-string='fixture-program --version'", true],
-    ["env -S 'printf ok'", false],
-    ["env -S '-u NAME fixture-program'", true],
-    ["2>output fixture-program", true],
-    ["env printf -S fixture-program", false],
-    ["eval 'fixture-program --version'", true],
-    ["eval 'printf ok'", false],
-    ["busybox fixture-program --version", true],
-    ["busybox printf fixture-program", false],
-    ["source ./fixture.sh", true],
-    [". ./fixture.sh", true],
-    ["printf value >/dev/tcp/", true],
-    ["printf value >|/dev/tcp/", true],
-    ["printf value >&/dev/tcp/", true],
-    ["printf value &>>/dev/tcp/", true],
-    ["printf value > '/dev/udp/'", true],
-    ["printf '%s' '>/dev/tcp/'", false],
-    ["printf '%s' /dev/udp/", false],
-    ["printf '%s' $((fixture_program); true)", true],
-    ["printf '%s' $((1 + (fixture_program)))", false],
-  ] as const)("classifies static shell syntax in %s", (command, expected) => {
-    expect(
-      isNetworkCommand(command, { ...rules, networkPrograms: new Set(["fixture-program", "fixture_program"]) }),
-    ).toBe(expected)
-  })
-
-  test.each([
-    [String.raw`printf $'fi\x78ture'`, ["printf", "fixture"]],
-    [String.raw`printf $'a\'b'c`, ["printf", "a'bc"]],
-    [String.raw`printf $'\u03b2\303\251'`, ["printf", "βé"]],
-    [String.raw`printf $'a\000b'c`, ["printf", "ac"]],
-    [String.raw`printf '$"fixture"'`, ["printf", '$"fixture"']],
-  ] as const)("decodes quoted shell argument in %s", (line, expected) => {
-    expect(shellArguments(line, rules)).toEqual([...expected])
-  })
-
-  test.each([[String.raw`eval 'fixture-program dem"o"1234'`], [String.raw`env -S 'fixture-program dem"o"1234'`]])(
-    "matches literal arguments of static nested dispatch in %s",
-    (line) => {
-      expect(matchSecrets(line, [{ id: "fixture", values: new Set(["demo1234"]) }], rules, "bash").matched).toBe(true)
-    },
-  )
-
   test("preserves valid text adjacent to a malformed encoded byte", () => {
     const match = matchSecrets("field=%FF%66%6f%6f", [{ id: "fixture", values: new Set(["foo"]) }], rules)
     expect(match.matched).toBe(true)
   })
 
-  test("checks an unresolved shell at the configured depth limit", () => {
-    const limited = { ...rules, maxShellDepth: 1 }
-    expect(isNetworkCommand("sh -c 'sh -c true'", limited)).toBe(true)
-    expect(isNetworkCommand("sh -c 'printf ok'", limited)).toBe(false)
-    expect(isNetworkCommand("printf ok", { ...rules, maxShellDepth: 0 })).toBe(false)
-  })
-
   test("reads the bundled schema with the current engine", () => {
     expect(SCHEMA_VERSION).toBe(1)
-    expect(ENGINE_VERSION).toBe(8)
+    expect(ENGINE_VERSION).toBe(9)
   })
 
   test("names the bundled table by the gateway's revision", () => {
@@ -258,6 +176,7 @@ describe("coding egress engine", () => {
 
     expect(outcome.secrets).toEqual([...vector.expectSecrets].sort())
     expect(outcome.matched).toBe(vector.expectMatched)
+    expect(outcome.unchecked).toBe(vector.expectUnchecked ?? false)
     expect(vectorPasses(vector, rules)).toBe(true)
   })
 
@@ -266,6 +185,9 @@ describe("coding egress engine", () => {
   })
 
   test("refuses a test rule with the g or y flag", () => {
+    expect(() => compile({ ...schema1, powerShellCommand: { ...schema1.powerShellCommand, flags: "y" } })).toThrow(
+      /neither/,
+    )
     expect(() => compile({ ...schema1, placeholder: { ...schema1.placeholder, flags: "g" } })).toThrow(/neither/)
     expect(() => compile({ ...schema1, keyBodyLine: { ...schema1.keyBodyLine, flags: "y" } })).toThrow(/neither/)
   })

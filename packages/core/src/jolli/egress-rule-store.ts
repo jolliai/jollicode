@@ -3,7 +3,8 @@
  *
  * ⚠ THE GATEWAY NAMES ITS TABLE ON EVERY STEP, AND THIS PROCESS MUST RUN THAT ONE. Each step's
  * response names the revision the gateway judged it by; `ensure` returns that exact table before a
- * call of that step is refused or let through, fetching it when it is not held here.
+ * call of that step is refused or let through, fetching it when it is not held here. Only the schema-only
+ * endpoint names the selected table for later steps. A revision-specific response belongs to the requesting step.
  *
  * ⚠ A FETCHED TABLE IS NEVER TRUSTED UNTIL IT PASSES ITS OWN VECTORS. It must be the revision it says
  * it is, compile, and give every supported vector its expected answer. The store reports a failing
@@ -16,6 +17,7 @@
  */
 export * as JolliEgressRuleStore from "./egress-rule-store"
 
+import { isDeepStrictEqual } from "node:util"
 import { Cause, Clock, Context, Duration, Effect, Fiber, Layer, Option, Result, Schema, Semaphore } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/unstable/http"
 import { makeGlobalNode } from "../effect/app-node"
@@ -41,6 +43,7 @@ import {
   type Vector,
 } from "./egress-rules"
 import schema1 from "./egress-rules/schema-1.json"
+import rollback from "./egress-rules/schema-1-rollback.json"
 import vectors from "./egress-rules/vectors.json"
 import { vectorPasses } from "./egress-secrets"
 import type { EgressMode } from "./egress-step"
@@ -54,7 +57,7 @@ export type CurrentRules = CompiledRules & { readonly revision: string }
 export const bundledRefusalBodies = schema1.refusalBodies
 
 export interface EgressRuleStore {
-  /** The newest table this process accepted for `org`, or the bundled one. */
+  /** The last confirmed gateway pin for `org`, or the bundled table. */
   readonly current: (org: OrgScope | undefined) => Effect.Effect<CurrentRules>
   /** Bind this step to its login and organization. Its authority check runs only for a protected operation. */
   readonly prepare: (org: OrgScope | undefined) => Effect.Effect<{
@@ -84,6 +87,7 @@ export interface Options {
 type Outcome = CurrentRules | "unavailable"
 
 const FETCH_RETRY_DELAY_NANOS = 1_000_000_000n
+const PIN_REFRESH_DELAY_NANOS = 5_000_000_000n
 const SELF_CHECK_RETRY_DELAY_NANOS = 60_000_000_000n
 
 /** The table this build ships, which every org starts from. */
@@ -97,10 +101,53 @@ const bundledVectors = Effect.runSync(
   Effect.cached(Effect.sync(() => Schema.decodeUnknownSync(Schema.Array(EgressVector))(vectors))),
 )
 
+const rollbackVectors =
+  rollback.vectors === null
+    ? bundledVectors
+    : Effect.runSync(
+        Effect.cached(Effect.sync(() => Schema.decodeUnknownSync(Schema.Array(EgressVector))(rollback.vectors))),
+      )
+
+/** Engine 8 lost expectUnchecked on disk, and some of its former cases have since acquired an upper engine bound. */
+const upgradeVectors = Effect.fnUntraced(function* (revision: string, saved: ReadonlyArray<Vector>) {
+  if (revision === revisionOf(rollback.rules)) return yield* rollbackVectors
+  const trusted = yield* bundledVectors
+  if (revision === bundled().revision) return trusted
+  const named = new Map(trusted.map((test) => [test.name, test]))
+  const additional = saved.filter((test) => {
+    const known = named.get(test.name)
+    if (!known) return true
+    // Only replace a case if its complete old representation agrees, including tool inputs and expected outputs.
+    return !isDeepStrictEqual(
+      {
+        ...test,
+        maxEngine: test.maxEngine ?? (known.maxEngine === 8 ? 8 : undefined),
+        expectUnchecked: test.expectUnchecked ?? known.expectUnchecked,
+      },
+      { ...known, maxEngine: known.maxEngine, expectUnchecked: known.expectUnchecked },
+    )
+  })
+  // An unmatched protected value can be clear or unchecked. Only the gateway can restore an unfamiliar missing assertion.
+  if (
+    additional.some(
+      (test) =>
+        supportsVector(test) &&
+        !test.expectMatched &&
+        test.expectSecrets.length > 0 &&
+        test.expectUnchecked === undefined,
+    )
+  )
+    return undefined
+  return [...trusted, ...additional]
+})
+
 export function make(options: Options): EgressRuleStore {
   const http = options.http ?? FetchHttpClient.layer
-  /** The last two snapshots accepted for each org, newest first, mirroring the gateway's rollback window. */
-  const tables = new Map<string, { recent: readonly CurrentRules[]; retain: Effect.Effect<void> }>()
+  /** The selected table and at most one other revision held for a bound step. */
+  const tables = new Map<string, { recent: readonly CurrentRules[]; pinRead: number; retain: Effect.Effect<void> }>()
+  let nextPinRead = 0
+  /** Limit background pin refreshes when a bound step keeps using the noncurrent snapshot. */
+  const refreshAfter = new Map<string, bigint | "pending">()
   /** Invalid revisions already reported to their organization. */
   const reported = new Set<string>()
   /** The cache files already read, so each is read once. */
@@ -112,18 +159,29 @@ export function make(options: Options): EgressRuleStore {
   const withRegistration = Semaphore.makeUnsafe(1).withPermit
   const snapshots = KeyedMutex.makeUnsafe<string>()
 
-  const identity = Effect.fnUntraced(function* (org: OrgScope | undefined) {
+  const localRequest = Effect.fnUntraced(function* (org: OrgScope | undefined) {
     const request = yield* Effect.suspend(options.localRequest ?? options.request).pipe(
       Effect.catchCause(() => Effect.succeed(undefined)),
     )
-    return request ? egressRulesCachePath(scopedRequest(request, org)) : undefined
+    return request && scopedRequest(request, org)
   })
+
+  const identity = (org: OrgScope | undefined) =>
+    Effect.map(localRequest(org), (request) => request && egressRulesCachePath(request))
 
   function latest(scope: string | undefined) {
     return (scope ? tables.get(scope)?.recent[0] : undefined) ?? bundled()
   }
 
-  const current = (org: OrgScope | undefined) => Effect.map(identity(org), latest)
+  const localState = Effect.fnUntraced(function* (org: OrgScope | undefined) {
+    const request = yield* localRequest(org)
+    if (!request) return undefined
+    const scope = egressRulesCachePath(request)
+    yield* snapshots.withLock(scope)(loadCached(scope, request))
+    return (yield* identity(org)) === scope ? scope : undefined
+  })
+
+  const current = (org: OrgScope | undefined) => Effect.map(localState(org), latest)
 
   function accepted(scope: string, revision: string) {
     return tables.get(scope)?.recent.find((rules) => rules.revision === revision)
@@ -131,13 +189,20 @@ export function make(options: Options): EgressRuleStore {
 
   const ensure = Effect.fn("JolliEgressRuleStore.ensure")(
     function* (org: OrgScope | undefined, revision: string, _timeout: Duration.Input) {
-      if (revision === bundled().revision) return bundled()
-      const scope = yield* identity(org)
-      if (!scope) return "unavailable" as const
+      if (revision === bundled().revision) {
+        if (tables.size) yield* Effect.forkDetach(refreshHeld(org, revision))
+        return bundled()
+      }
+      const local = yield* localRequest(org)
+      if (!local) return "unavailable" as const
+      const scope = egressRulesCachePath(local)
       const table = tables.get(scope)
       const held = accepted(scope, revision)
-      if (held && table?.recent[0] === held) yield* table.retain
-      const shared = held ?? (yield* withRegistration(getOrRegister(`${scope}|${revision}`, scope, org, revision)))
+      if (held && table) {
+        yield* table.retain
+        if (held !== table.recent[0]) yield* Effect.forkDetach(refreshHeld(org, revision))
+      }
+      const shared = held ?? (yield* withRegistration(getOrRegister(`${scope}|${revision}`, scope, local, revision)))
       // A caller may stop waiting without interrupting the fetch the others share.
       const result = Effect.isEffect(shared) ? yield* Effect.flatMap(Effect.forkDetach(shared), Fiber.join) : shared
       return (yield* identity(org)) === scope ? result : ("unavailable" as const)
@@ -152,7 +217,7 @@ export function make(options: Options): EgressRuleStore {
   const getOrRegister = Effect.fn("JolliEgressRuleStore.getOrRegister")(function* (
     key: string,
     scope: string,
-    org: OrgScope | undefined,
+    local: GatewayRequest,
     revision: string,
   ) {
     // Another caller can finish while this one waits for registration.
@@ -166,7 +231,7 @@ export function make(options: Options): EgressRuleStore {
       retryAfter.delete(key)
     }
     const shared: Effect.Effect<Outcome> = yield* Effect.cached(
-      attempt(key, scope, org, revision).pipe(
+      attempt(key, scope, local, revision).pipe(
         Effect.ensuring(
           Effect.sync(() => {
             if (pending.get(key) === shared) pending.delete(key)
@@ -178,25 +243,22 @@ export function make(options: Options): EgressRuleStore {
     return shared
   })
 
-  function attempt(key: string, scope: string, org: OrgScope | undefined, revision: string): Effect.Effect<Outcome> {
+  function attempt(key: string, scope: string, local: GatewayRequest, revision: string): Effect.Effect<Outcome> {
     return Effect.gen(function* () {
-      const base = yield* options.request().pipe(Effect.orElseSucceed(() => undefined))
-      if (!base) return "unavailable" as const
-      const request = scopedRequest(base, org)
-      if (egressRulesCachePath(request) !== scope) return "unavailable" as const
-      yield* snapshots.withLock(scope)(loadCached(scope, request))
+      // A signed-in device can validate its own cache while its credential cannot be renewed.
+      yield* snapshots.withLock(scope)(loadCached(scope, local))
       const cached = accepted(scope, revision)
       if (cached) return cached
-      const answer = yield* fetchEgressRules(request, SCHEMA_VERSION).pipe(
-        Effect.tapError((error) =>
-          Effect.logDebug("Jolli: could not fetch the egress rule table", { error: describe(error) }),
-        ),
-        Effect.option,
-      )
-      if (Option.isSome(answer)) {
-        // Order the in-memory promotion and the disk rename together, including concurrent requests for other revisions.
-        const received = yield* snapshots.withLock(scope)(accept(scope, request, answer.value))
-        if (received?.revision === revision) return received
+      const request = yield* scopedRemote(scope, local)
+      if (!request) return "unavailable" as const
+      const pin = yield* readPin(scope, request)
+      if (pin?.rules?.revision === revision) return pin.rules
+      if (pin?.revision !== revision && !accepted(scope, revision)) {
+        const exact = yield* readTable(request, revision)
+        if (exact?.revision === revision) {
+          const received = yield* snapshots.withLock(scope)(accept(scope, request, exact))
+          if (received) return received
+        }
       }
       const available = accepted(scope, revision)
       if (available) return available
@@ -216,30 +278,96 @@ export function make(options: Options): EgressRuleStore {
     )
   }
 
+  const scopedRemote = Effect.fnUntraced(function* (scope: string, local: GatewayRequest) {
+    const base = yield* options.request().pipe(Effect.orElseSucceed(() => undefined))
+    if (!base) return undefined
+    const request = scopedRequest(base, local.scope)
+    return egressRulesCachePath(request) === scope ? request : undefined
+  })
+
+  const readPin = Effect.fnUntraced(function* (scope: string, request: GatewayRequest) {
+    const pinRead = ++nextPinRead
+    const pin = yield* readTable(request)
+    if (!pin) return undefined
+    const rules = yield* snapshots.withLock(scope)(accept(scope, request, pin, pinRead))
+    if (refreshAfter.get(scope) !== "pending")
+      refreshAfter.set(scope, (yield* Clock.currentTimeNanos) + PIN_REFRESH_DELAY_NANOS)
+    return { revision: pin.revision, rules }
+  })
+
+  // A held revision may now be the official rollback. Verify that separately without delaying an offline step.
+  const refreshHeld = Effect.fnUntraced(function* (org: OrgScope | undefined, revision: string) {
+    const local = yield* localRequest(org)
+    if (!local) return
+    const scope = egressRulesCachePath(local)
+    if (latest(scope).revision === revision) return
+    const after = refreshAfter.get(scope)
+    if (after === "pending" || (after !== undefined && after > (yield* Clock.currentTimeNanos))) return
+    refreshAfter.set(scope, "pending")
+    yield* Effect.gen(function* () {
+      const request = yield* scopedRemote(scope, local)
+      if (request) yield* readPin(scope, request)
+    }).pipe(
+      Effect.provide(http),
+      Effect.ensuring(
+        Effect.map(Clock.currentTimeNanos, (now) => refreshAfter.set(scope, now + PIN_REFRESH_DELAY_NANOS)),
+      ),
+      Effect.ignoreCause,
+    )
+  })
+
+  function readTable(request: GatewayRequest, revision?: string) {
+    return fetchEgressRules(request, SCHEMA_VERSION, revision).pipe(
+      Effect.tapError((error) =>
+        Effect.logDebug("Jolli: could not fetch the egress rule table", { error: describe(error) }),
+      ),
+      Effect.option,
+      Effect.map(Option.getOrUndefined),
+    )
+  }
+
   /** The table kept on disk for this credential and org, read once, and used when it still passes. */
   const loadCached = Effect.fn("JolliEgressRuleStore.loadCached")(function* (scope: string, request: GatewayRequest) {
     if (loaded.has(scope)) return
     loaded.add(scope)
     const table = yield* readEgressRulesCache(request)
     if (!table || tables.has(scope)) return
-    const rules = checked(table, table.vectors ?? (yield* bundledVectors))
-    if (rules) yield* remember(scope, request, [rules])
+    const migrate = table.engine === undefined || table.engine === 8
+    if (!migrate && table.engine !== ENGINE_VERSION) return
+    const cases = migrate
+      ? yield* upgradeVectors(table.revision, table.vectors ?? [])
+      : (table.vectors ?? (yield* bundledVectors))
+    const rules = cases && checked(table, cases)
+    if (!rules) {
+      yield* Effect.logWarning("Jolli: cached egress rules failed their self-check", { revision: table.revision })
+      return
+    }
+    // Earlier writers never recorded an authoritative pin.
+    const pinned = !migrate && table.pinned === true
+    if (migrate) yield* writeEgressRulesCache(request, { ...table, vectors: cases }, pinned)
+    yield* remember(scope, request, pinned ? [rules] : [bundled(), rules], 0)
   })
 
-  const remember = Effect.fnUntraced(function* (scope: string, request: GatewayRequest, recent: CurrentRules[]) {
+  const remember = Effect.fnUntraced(function* (
+    scope: string,
+    request: GatewayRequest,
+    recent: CurrentRules[],
+    pinRead: number,
+  ) {
     const retain = yield* Effect.cachedWithTTL(touchEgressRulesCache(request), "1 day")
     yield* retain
-    tables.set(scope, { recent, retain })
+    tables.set(scope, { recent, retain, pinRead })
   })
 
-  /** Take a served table as current once it passes, or reject it and say so to the gateway. */
+  /** Only a schema-only response may change the pin, and an older concurrent lookup cannot overwrite a newer one. */
   const accept = Effect.fn("JolliEgressRuleStore.accept")(function* (
     scope: string,
     request: GatewayRequest,
     table: EgressRules,
+    pinRead?: number,
   ) {
+    const state = tables.get(scope)
     const held = latest(scope)
-    if (held.revision === table.revision) return held
     const key = `${scope}|${table.revision}`
     const rules = checked(table, table.vectors)
     if (!rules) {
@@ -253,9 +381,20 @@ export function make(options: Options): EgressRuleStore {
       return
     }
     retryAfter.delete(key)
-    yield* writeEgressRulesCache(request, table)
-    yield* remember(scope, request, [rules, held])
-    return rules
+    const snapshot = accepted(scope, table.revision) ?? rules
+    if (pinRead !== undefined && pinRead > (state?.pinRead ?? 0)) {
+      if (state?.pinRead && held.revision === table.revision) {
+        tables.set(scope, { ...state, pinRead })
+        return held
+      }
+      yield* writeEgressRulesCache(request, table, true)
+      const previous = held.revision === table.revision ? state?.recent[1] : held
+      yield* remember(scope, request, previous ? [snapshot, previous] : [snapshot], pinRead)
+      return snapshot
+    }
+    if (held.revision === table.revision) return held
+    tables.set(scope, { recent: [held, snapshot], retain: state?.retain ?? Effect.void, pinRead: state?.pinRead ?? 0 })
+    return snapshot
   })
 
   /** Tell the gateway this engine could not use `revision`. Fire and forget: a failure is only logged. */
@@ -285,7 +424,7 @@ export function make(options: Options): EgressRuleStore {
   )
 
   const prepare = Effect.fn("JolliEgressRuleStore.prepare")(function* (org: OrgScope | undefined) {
-    const scope = yield* identity(org)
+    const scope = yield* localState(org)
     const lookup = yield* Effect.cached(fetchMode(org, scope))
     // A delayed or previously cached permissive answer belongs only to the login that started the step.
     const readMode = Effect.gen(function* () {

@@ -40,6 +40,7 @@ import {
   scopedRequest,
 } from "./api"
 import { addressOf, isVisibleCourse, type ListedCourse } from "./catalog"
+import { ENGINE_VERSION } from "./egress-rules"
 import { orgScopedId, sameOrg } from "./org-scoped-id"
 
 /** ⚠ Short on purpose: a professor's model grant should land in minutes, not at next launch. */
@@ -597,6 +598,8 @@ const EGRESS_RULES_CACHE_SCHEMA = 1
 
 const EgressRulesCache = Schema.Struct({
   schema: Schema.Literal(EGRESS_RULES_CACHE_SCHEMA),
+  engine: Schema.optionalKey(Schema.Number),
+  pinned: Schema.optionalKey(Schema.Boolean),
   ...EgressRules.fields,
   // Older files kept the table without its gateway-supplied self-check.
   vectors: Schema.optionalKey(EgressRules.fields.vectors),
@@ -623,11 +626,14 @@ export const readEgressRulesCache = Effect.fn("Jolli.readEgressRulesCache")(func
 export const writeEgressRulesCache = Effect.fn("Jolli.writeEgressRulesCache")(function* (
   request: GatewayRequest,
   table: EgressRules,
+  pinned: boolean,
 ) {
   const written = yield* writeAtomically(
     egressRulesCachePath(request),
     JSON.stringify({
       schema: EGRESS_RULES_CACHE_SCHEMA,
+      engine: ENGINE_VERSION,
+      pinned,
       schemaVersion: table.schemaVersion,
       revision: table.revision,
       rules: table.rules,
