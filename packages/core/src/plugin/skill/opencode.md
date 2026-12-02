@@ -1,13 +1,14 @@
-# OpenCode
+# Jolli Code
 
-This is an index of core OpenCode concepts. Before answering a question or
-editing config, fetch the linked page at <https://opencode.ai/docs/> and use it
-as the source of truth. Follow links from that page for detail, or fetch
-<https://opencode.ai/docs/llms.txt> to find the right page.
+Jolli Code shares its configuration schema and APIs with OpenCode V2. Before
+answering a question or editing config, use <https://opencode.ai/docs/> for field
+and API reference and the Jolli Code paths and commands below. Follow the linked
+pages for detail, or fetch <https://opencode.ai/docs/llms.txt> to find the
+right page.
 
 ## Version policy
 
-Answer for OpenCode V2. Use <https://opencode.ai/docs/> for V2, and do not use
+Answer for Jolli Code on V2. Use <https://opencode.ai/docs/> for V2, and do not use
 web search when the V2 docs cover the question. Consult
 <https://opencode.ai/v1/docs/> (V1) only when the user asks about V1 or as
 migration input, and still produce V2 output unless they ask for V1.
@@ -19,19 +20,19 @@ say so instead of falling back to V1.
 
 Terminal and TUI preferences (`run`, `mini`, themes, input, sessions, tabs,
 diffs, alerts, keybindings, terminal plugins, debugging) live in global
-`~/.config/opencode/cli.json` (or `$XDG_CONFIG_HOME/opencode/cli.json`).
-There is no project-local CLI config. `OPENCODE_CLI_CONFIG_CONTENT` merges
+`~/.config/jollicode/cli.json` (or `$XDG_CONFIG_HOME/jollicode/cli.json`).
+There is no project-local CLI config. `JOLLICODE_CLI_CONFIG_CONTENT` merges
 inline JSON over it. Most settings are also under `Ctrl+P` → **Open settings**.
 
 - [CLI settings](https://opencode.ai/docs/cli/config): terminal-only settings;
-  do not put these in `opencode.json(c)`.
+  do not put these in `jollicode.json(c)`.
 - [Keybinds](https://opencode.ai/docs/cli/keybinds): configured under
   `keybinds` in `cli.json` (`keybinds.leader` for the leader key,
   `leader.timeout` for timing; values can be a string, string array, or object
   with `preventDefault`; disable with `"none"` or `false`). Never guess
   command IDs, defaults, or key syntax.
 
-## [OpenCode configuration](https://opencode.ai/docs/config)
+## [Server and project configuration](https://opencode.ai/docs/config)
 
 Server and project configuration uses JSON or JSONC with the published schema:
 
@@ -41,21 +42,23 @@ Server and project configuration uses JSON or JSONC with the published schema:
 }
 ```
 
-Global config lives at `~/.config/opencode/opencode.json(c)`. Project config
-lives in any directory as `opencode.json(c)` or `.opencode/opencode.json(c)`.
+The global config directory is `~/.config/jollicode/` (or
+`$XDG_CONFIG_HOME/jollicode/`). The server loads `config.json`, `jollicode.json`, and
+`jollicode.jsonc` in that order, with later files taking precedence.
+Project config lives in any directory as `jollicode.json(c)` or
+`.jollicode/jollicode.json(c)`.
 Discovery walks from the filesystem root down to the current Location directory,
-merging direct `opencode.json(c)` files first, then `.opencode/opencode.json(c)`
-files — so any `.opencode` config overrides any direct config, and both
-override global config.
+merging direct `jollicode.json(c)` files first, then `.jollicode/jollicode.json(c)`
+files. Both layers override global config.
 
 Common fields: `model`, `default_agent`, `permissions`, `agents`,
 `commands`, `plugins`, `providers`, `mcp`, `skills`, `instructions`,
 `references`, `formatter`, `lsp`.
 
-Config changes apply live without a restart; OpenCode watches config files and
+Config changes apply live without a restart. Jolli Code watches config files and
 reloads agents, commands, skills, MCP servers, and plugins on save (and the TUI
 watches `cli.json`). Use `/reload` to force a full reload. Don't tell the
-user to restart OpenCode after editing config.
+user to restart Jolli Code after editing config.
 
 Preserve unrelated settings when editing, never guess field shapes, and keep
 `$schema` in examples without fetching it as a V2 reference.
@@ -66,13 +69,13 @@ Configured under `mcp.servers`. Prefer the CLI so unrelated config is
 preserved; pass `--global` unless the user wants project-local config:
 
 ```sh
-opencode mcp add <name> --global --url <remote-url>
-opencode mcp list
+jollicode mcp add <name> --global --url <remote-url>
+jollicode mcp list
 ```
 
 Remote servers use OAuth by default. If `mcp list` shows a server needs auth,
 tell the user to run `/mcps`, select it, and sign in. Do not run
-`opencode mcp auth` through the shell tool (its interactive auth link can be
+`jollicode mcp auth` through the shell tool (its interactive auth link can be
 hidden). Report the server as awaiting sign-in until status confirms connected.
 
 Do not ask for or store an API key when OAuth is supported. For header-based
@@ -80,10 +83,10 @@ auth, use `{env:MCP_API_KEY}` instead of inline secrets.
 
 ## [V1 to V2 migration](https://opencode.ai/docs/migrate-v1)
 
-V1 config files and `.opencode/` definitions remain compatible; only the
-server API and plugin API have breaking changes. Converting to native V2 config
-is optional. When asked to migrate, inspect the full config, preserve behavior
-and unrelated settings, and for plugins also follow the
+Jolli Code loads V1 settings from its existing Jolli Code files and
+`.jollicode/` definitions. The server API and plugin API have breaking changes.
+Converting to native V2 config is optional. When asked to migrate, inspect the
+full config, preserve behavior and unrelated settings, and for plugins follow the
 [plugins guide](https://opencode.ai/docs/build/plugins). If non-API V1
 functionality fails in V2, use the `report` skill to file a compatibility bug.
 
@@ -101,8 +104,8 @@ sessions, config, plugins, permissions, and tool execution. It starts
 automatically; only restart it if stuck or unhealthy, not for config changes:
 
 ```sh
-opencode service restart
-opencode service status
+jollicode service restart
+jollicode service status
 ```
 
 ## [API](https://opencode.ai/docs/api)
@@ -111,14 +114,14 @@ The server exposes an HTTP API described at `/openapi.json` (and published at
 <https://opencode.ai/docs/openapi.json>).
 
 Use your built-in tools first (including `tools.opencode.*` and other Code Mode
-namespaces in `search(...)`). Only fall back to `opencode api` for things they
+namespaces in `search(...)`). Only fall back to `jollicode api` for things they
 do not cover; it handles service discovery and auth and accepts either
 `<method> <path>` or an OpenAPI operation ID:
 
 ```sh
-opencode api get /api/info
-opencode api post /api/example --data '{"key":"value"}'
-opencode api get /api/example --header 'X-Example:value'
+jollicode api get /api/info
+jollicode api post /api/example --data '{"key":"value"}'
+jollicode api get /api/example --header 'X-Example:value'
 ```
 
 Request bodies default to `Content-Type: application/json`. When connected to
@@ -144,9 +147,9 @@ guides.
 First determine whether the problem is in the client, shared server, or one
 project:
 
-- Check `opencode service status` and `opencode api get /api/info`.
-- Run `opencode --standalone` (private server) to isolate shared-service issues.
-- Inspect `~/.local/share/opencode/log/opencode.log` (`role=cli` for client
+- Check `jollicode service status` and `jollicode api get /api/info`.
+- Run `jollicode --standalone` (private server) to isolate shared-service issues.
+- Inspect `~/.local/share/jollicode/log/opencode.log` (`role=cli` for client
   startup, `role=server` for sessions, providers, plugins, permissions, tools).
 - Reproduce once with `OPENCODE_LOG_LEVEL=DEBUG` when normal logs aren't enough.
 - Do not delete or edit the database, service registration, or service config

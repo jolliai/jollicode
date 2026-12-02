@@ -2,6 +2,7 @@
 //
 // The entry header is a single flex row; the exit banner retains its cell-based
 // logo and resume information. Both become immutable terminal history.
+import { Brand } from "@opencode/util/brand"
 import {
   BoxRenderable,
   type ColorInput,
@@ -181,7 +182,7 @@ function buildExit(input: SplashWriterInput, ctx: ScrollbackRenderContext): Scro
   const body_left = (mark[0]?.length ?? 0) + 2
   const session = "Session  "
   const label = "Continue "
-  const command = `opencode mini -s ${meta.session_id}`
+  const command = `${Brand.bin} mini -s ${meta.session_id}`
   const wide = body_left + stringWidth(label + command) <= width
   const commandHeight = wide ? 1 : Math.ceil(stringWidth(command) / width)
 

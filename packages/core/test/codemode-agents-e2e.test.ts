@@ -118,7 +118,7 @@ const script = (responses: Record<string, ReadonlyArray<Response>>) => {
 const harness = Effect.fnUntraced(function* () {
   const dir = yield* tmpdirScoped()
   yield* Effect.promise(() =>
-    Bun.write(path.join(dir.path, "opencode.json"), JSON.stringify({ experimental: { codemode_agents: true } })),
+    Bun.write(path.join(dir.path, "jollicode.json"), JSON.stringify({ experimental: { codemode_agents: true } })),
   )
   const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
   const scope = yield* Effect.scope

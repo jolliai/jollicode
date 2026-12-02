@@ -1,3 +1,4 @@
+import { Brand } from "@opencode/util/brand"
 import { EOL } from "node:os"
 import path from "node:path"
 import { readFile, stat, writeFile } from "node:fs/promises"
@@ -31,19 +32,21 @@ export default Runtime.handler(
       : { type: "local" as const, command, ...(environment ? { environment } : {}) }
 
     const global = yield* Global.Service
-    const configPath = yield* Effect.promise(() => resolveConfigPath(input.global ? global.config : process.cwd()))
+    const configPath = yield* Effect.promise(() =>
+      resolveConfigPath(input.global ? global.config : process.cwd(), input.global),
+    )
     yield* Effect.promise(() => write(configPath, input.name, server))
     process.stdout.write(`MCP server "${input.name}" added to ${configPath}` + EOL)
   }),
 )
 
-export async function resolveConfigPath(directory: string) {
-  const candidates = [
-    path.join(directory, "opencode.json"),
-    path.join(directory, "opencode.jsonc"),
-    path.join(directory, ".opencode", "opencode.json"),
-    path.join(directory, ".opencode", "opencode.jsonc"),
-  ]
+export async function resolveConfigPath(directory: string, global = false) {
+  const json = `${Brand.bin}.json`
+  const jsonc = `${Brand.bin}.jsonc`
+  const names = global
+    ? Global.globalConfigNames.toReversed()
+    : [json, jsonc, path.join(`.${Brand.bin}`, json), path.join(`.${Brand.bin}`, jsonc)]
+  const candidates = names.map((name) => path.join(directory, name))
   for (const candidate of candidates) {
     if (
       await stat(candidate).then(

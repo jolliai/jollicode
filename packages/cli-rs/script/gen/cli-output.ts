@@ -5,7 +5,7 @@
 import path from "node:path"
 import { mkdir, rm } from "node:fs/promises"
 import { Commands } from "../../../cli/src/commands/commands"
-import { command, sandbox } from "../../parity/cli/client"
+import { command, nativeFixtureText, sandbox } from "../../parity/cli/client"
 import { records } from "../../parity/lib/records"
 
 type Node = { readonly name: string; readonly commands: Record<string, Node> }
@@ -115,7 +115,7 @@ const run = async (args: string[], env: Record<string, string> = { FORCE_COLOR: 
     proc.exited,
   ])
   await rm(box.root, { recursive: true, force: true })
-  return { args, env, exit, stdout, stderr }
+  return { args, env, exit, stdout: nativeFixtureText(stdout), stderr: nativeFixtureText(stderr) }
 }
 
 // A few processes at a time: each one starts the whole TypeScript CLI.

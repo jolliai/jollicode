@@ -20,7 +20,7 @@ import { Browser } from "../../plugin-browser/src/rpc"
 import { BrowserTunnelHost, StreamWire } from "../../plugin-browser/src/stream"
 import { ServerProcess } from "../src/process"
 
-const authHeader = `Basic ${btoa("opencode:secret")}`
+const authHeader = `Basic ${btoa("jolli:secret")}`
 
 // Refusals are HTTP responses. Reading them before any WebSocket exists avoids runtime-specific WS error events.
 const upgradeStatus = (url: URL, headers: Record<string, string>) =>

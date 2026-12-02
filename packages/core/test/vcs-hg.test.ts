@@ -14,6 +14,7 @@ import { Vcs } from "@opencode/core/vcs"
 import { VcsHgPlugin } from "@opencode/core/plugin/vcs/hg"
 import { FileSystem } from "@opencode/schema/filesystem"
 import { VcsEvent } from "@opencode/schema/vcs-event"
+import { childEnvFixture, withEnv } from "./fixture/env"
 import { location } from "./fixture/location"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
@@ -92,6 +93,42 @@ it.live("Mercurial rejects unsupported review modes and bases without requiring 
 )
 
 describeHg("Vcs mercurial", () => {
+  it.live("does not inherit service credentials, and preserves HGPLAIN and ordinary variables", () =>
+    withTmp((directory) =>
+      withEnv(childEnvFixture, () =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() => hg(directory, "init"))
+          const vcs = yield* Vcs.Service
+          const processes = yield* AppProcess.Service
+          const context = host()
+          const commands: string[] = []
+          yield* VcsHgPlugin.Plugin.effect({
+            ...context,
+            vcs: { ...context.vcs, transform: vcs.transform, reload: vcs.reload },
+          }).pipe(
+            Effect.provideService(AppProcess.Service, {
+              ...processes,
+              run: (command, options) => {
+                if (command._tag === "StandardCommand" && command.command === "hg") {
+                  commands.push(...command.args.map(String))
+                  expect(command.options.extendEnv).not.toBe(true)
+                  expect(command.options.env?.HGPLAIN).toBe("1")
+                  expect(command.options.env?.CHILD_ENV_TEST_KEEP).toBe(childEnvFixture.CHILD_ENV_TEST_KEEP)
+                  expect(command.options.env?.JOLLICODE_PASSWORD).toBeUndefined()
+                  expect(command.options.env?.OPENCODE_SERVER_PASSWORD).toBeUndefined()
+                  expect(command.options.env?.JOLLICODE_JOLLI_TOKEN).toBeUndefined()
+                }
+                return processes.run(command, options)
+              },
+            }),
+          )
+          expect(yield* vcs.status()).toEqual([])
+          expect(commands).toContain("status")
+        }).pipe(provide(directory)),
+      ),
+    ),
+  )
+
   it.live("reports modified, missing, and untracked files", () =>
     withHg((directory) =>
       Effect.gen(function* () {

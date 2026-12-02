@@ -31,12 +31,18 @@ export default {
   "setup.mcp": "Add a server with OpenCode",
   "setup.mcp.prompt":
     "Help me add an MCP server to my global OpenCode config. Ask me which service I want to connect, then set it up and check that it connects.",
+  "setup.mcp.projectPrompt":
+    "Help me add an MCP server to this project's config. Ask me which service I want to connect, then set it up and check that it connects.",
   "setup.plugins": "Add a plugin with OpenCode",
   "setup.plugins.prompt":
     "Help me add a plugin to my global OpenCode config. Ask me what I want it to do, suggest a plugin, then add it.",
+  "setup.plugins.projectPrompt":
+    "Help me add a plugin to this project's config. Ask me what I want it to do, suggest a plugin, then add it.",
   "setup.skills": "New skill with OpenCode",
   "setup.skills.prompt":
     "Help me write a new OpenCode skill in my global config. Ask me what it should teach you, then write its SKILL.md.",
+  "setup.skills.projectPrompt":
+    "Help me write a new OpenCode skill for this project. Ask me what it should teach you, then write its SKILL.md.",
   loadingChanges: "Loading changes…",
   noChanges: "No changes",
   changesFailed: "Couldn't load changes",

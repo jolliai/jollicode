@@ -1,5 +1,6 @@
 import { Effect } from "effect"
 import { ChildProcess } from "effect/process"
+import { BrandEnv } from "@opencode/util/brand-env"
 import { isRecord } from "@opencode/util/record"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Npm } from "@opencode/util/npm"
@@ -30,7 +31,7 @@ export function make(input: {
       .run(
         ChildProcess.make(command[0], command.slice(1), {
           cwd: input.directory,
-          extendEnv: true,
+          env: BrandEnv.childEnv(),
           stdin: "ignore",
         }),
       )

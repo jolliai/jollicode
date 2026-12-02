@@ -1898,6 +1898,7 @@ export type ConfigCompactionPercent = string
 export type ConfigDirectoryEncoded = {
     type: "directory",
     path: AbsolutePath,
+    scope: ("global" | "project" | "managed")?,
 }
 
 export type ConfigDocumentEncoded = {

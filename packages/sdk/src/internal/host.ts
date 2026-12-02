@@ -1,5 +1,6 @@
 export * as EmbeddedHost from "./host"
 
+import { Brand } from "@opencode/util/brand"
 import { Instance } from "@opencode/core/instance/service"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
 import type { Plugin } from "@opencode/plugin/effect/plugin"
@@ -112,7 +113,7 @@ export type Interface = Effect.Success<ReturnType<typeof create>>
 
 function withPassword(fetch: typeof globalThis.fetch, password: string | undefined) {
   if (!password) return fetch
-  const authorization = `Basic ${Base64.encode(`opencode:${password}`)}`
+  const authorization = `Basic ${Base64.encode(`${Brand.short}:${password}`)}`
   return Object.assign(
     (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init)

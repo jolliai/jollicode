@@ -806,8 +806,8 @@ export const dict = {
   "server.connect.address.invalid": "Введите действительный адрес сервера HTTP или HTTPS.",
   "server.connect.failed": "Не удалось подключиться. Проверьте адрес сервера и пароль, затем попробуйте снова.",
   "server.connect.scan": "Сканировать QR-код",
-  "server.connect.scan.description": "Наведите камеру на QR-код, показанный парой opencode.",
-  "server.connect.scan.invalid": "Это не код пары OpenCode. Сканируйте код, показанный парой opencode.",
+  "server.connect.scan.description": "Наведите камеру на QR-код, показанный парой jollicode.",
+  "server.connect.scan.invalid": "Это не код пары Jolli Code. Сканируйте код, показанный парой jollicode.",
   "server.connect.camera": "Сопряжение камеры",
   "server.connect.camera.starting": "Открытие камеры…",
   "server.connect.mixedContent":
@@ -1154,22 +1154,22 @@ export const dict = {
   "server.connect.link": "Ссылка сопряжения",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "Вставьте полную ссылку сопряжения из opencode pair или из «Настройки → Сопряжение» на компьютере с сервером.",
+    "Вставьте полную ссылку сопряжения из jollicode pair или из «Настройки → Сопряжение» на компьютере с сервером.",
   "server.connect.password.prompt": "Нет ссылки сопряжения?",
   "server.connect.password.use": "Использовать пароль",
   "server.connect.password.hint":
-    "Чтобы его увидеть, выполните opencode service get password на компьютере с сервером.",
+    "Чтобы его увидеть, выполните jollicode service get password на компьютере с сервером.",
   "server.connect.link.prompt": "Есть ссылка сопряжения?",
   "server.connect.link.use": "Использовать ссылку сопряжения",
   "server.connect.pair.link":
     "Выполните эту команду на компьютере с сервером, чтобы получить ссылку сопряжения и QR-код.",
   "server.connect.scan.failed": "Этот браузер не смог прочитать QR-код. Введите данные подключения вручную.",
   "server.connect.link.expired":
-    "Срок действия ссылки сопряжения истёк или она уже использована. Выполните opencode pair, чтобы получить новую.",
+    "Срок действия ссылки сопряжения истёк или она уже использована. Выполните jollicode pair, чтобы получить новую.",
   "server.connect.link.unreachable":
     "Не удалось подключиться к {{url}}. Проверьте, что это устройство может достучаться до сервера, и повторите попытку.",
   "server.connect.link.legacy":
-    "Этот код сопряжения из старой версии OpenCode. Обновите OpenCode на сервере, затем снова выполните opencode pair.",
+    "Этот код сопряжения из старой версии Jolli Code. Обновите Jolli Code на сервере, затем снова выполните jollicode pair.",
   "server.connect.camera.native": "Эта страница не может использовать камеру по HTTP. Вставьте ссылку сопряжения выше.",
   "dialog.server.signedOut":
     "Ваш вход на этот сервер больше не действителен. Вставьте новую ссылку сопряжения или введите пароль сервера.",

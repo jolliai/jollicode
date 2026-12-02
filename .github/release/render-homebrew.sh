@@ -40,7 +40,7 @@ class OpencodeV2 < Formula
   end
 
   def install
-    bin.install "opencode"
+    bin.install "$cli_binary" => "opencode"
   end
 end
 FORMULA

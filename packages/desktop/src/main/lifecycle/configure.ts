@@ -1,3 +1,4 @@
+import { Brand } from "@opencode/util/brand"
 import { randomUUID } from "node:crypto"
 import { mkdirSync, rmSync } from "node:fs"
 import { enableCompileCache } from "node:module"
@@ -31,11 +32,17 @@ export function configureApplication() {
 
   const build = { packaged: app.isPackaged, channel: CHANNEL }
 
-  const debug = debuggingSwitches(build, process.env.OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT,
-    app.commandLine.hasSwitch("remote-debugging-port") ? app.commandLine.getSwitchValue("remote-debugging-port") : undefined,
-    app.commandLine.hasSwitch("remote-debugging-pipe"))
+  const debug = debuggingSwitches(
+    build,
+    process.env.OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT,
+    app.commandLine.hasSwitch("remote-debugging-port")
+      ? app.commandLine.getSwitchValue("remote-debugging-port")
+      : undefined,
+    app.commandLine.hasSwitch("remote-debugging-pipe"),
+  )
 
-  for (const name of ["remote-debugging-port", "remote-debugging-pipe", "remote-debugging-address"]) app.commandLine.removeSwitch(name)
+  for (const name of ["remote-debugging-port", "remote-debugging-pipe", "remote-debugging-address"])
+    app.commandLine.removeSwitch(name)
 
   if (debug.pipe) app.commandLine.appendSwitch("remote-debugging-pipe")
 
@@ -91,7 +98,7 @@ function createTestRoot() {
   for (const dir of ["data", "config", "cache", "state", "desktop", "session", "documents"])
     mkdirSync(path.join(root, dir), { recursive: true })
 
-  if (testOnboarding) process.env.OPENCODE_DB = ":memory:"
+  if (testOnboarding) process.env[Brand.envPrefix + "DB"] = ":memory:"
 
   process.env.XDG_DATA_HOME = path.join(root, "data")
   process.env.XDG_CONFIG_HOME = path.join(root, "config")

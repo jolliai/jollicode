@@ -89,7 +89,7 @@ function fixture(
     const commands: string[][] = []
     const paths: Array<string | undefined> = []
     const manifest = path.join(modules, ...name.split("/"), "package.json")
-    const updater = yield* Updater.Service.pipe(
+    const defaultUpdater = Updater.Service.pipe(
       Effect.provide(Updater.layer),
       Effect.provide(
         LayerNode.compile(EffectFlock.node, {
@@ -145,15 +145,29 @@ function fixture(
         }),
       ),
     )
+    const updater = yield* defaultUpdater.pipe(Effect.provideService(Updater.Enabled, true))
     const prefix = yield* fs.realPath(root)
     // Windows keeps the npm on PATH and its default prefix.
     const prefixArgs = process.platform === "win32" ? [] : ["--prefix", prefix]
-    return { updater, commands, paths, requests, global, fs, executable, bash, prefix, prefixArgs }
+    return { updater, defaultUpdater, commands, paths, requests, global, fs, executable, bash, prefix, prefixArgs }
   })
 }
 
 const windows = process.platform === "win32" ? it.live : it.live.skip
 const unix = process.platform === "win32" ? it.live.skip : it.live
+
+it.live("blocks checks, version lookup and installs with the default update setting", () =>
+  Effect.gen(function* () {
+    const test = yield* fixture()
+    const updater = yield* test.defaultUpdater
+    expect(yield* updater.check()).toEqual({ type: "unavailable", message: Updater.updatesUnavailable })
+    expect((yield* Effect.flip(updater.latest("winget"))).message).toBe(Updater.updatesUnavailable)
+    expect((yield* Effect.flip(updater.upgrade("winget", "2.3.4"))).message).toBe(Updater.updatesUnavailable)
+    expect((yield* Effect.flip(updater.apply("2.3.4"))).message).toBe(Updater.updatesUnavailable)
+    expect(test.requests).toEqual([])
+    expect(test.commands).toEqual([])
+  }),
+)
 
 const installs = [
   {
@@ -289,11 +303,11 @@ managers.forEach((manager) => {
       expect(yield* test.updater.method()).toBeUndefined()
       const latest = yield* test.updater.managed()
       const pinned = yield* test.updater.managed("v2.2.6")
-      expect(latest?.title).toBe(`OpenCode is managed by ${manager.name}`)
+      expect(latest?.title).toBe(`Jolli Code is managed by ${manager.name}`)
       expect(latest?.command).toBe(`${manager.command}@2.3.4`)
       expect(pinned?.command).toBe(`${manager.command}@2.2.6`)
       const applied = yield* test.updater.apply("2.3.4").pipe(Effect.flip)
-      expect(applied.message).toBe(`OpenCode is managed by ${manager.name}. Update it with ${manager.command}@2.3.4`)
+      expect(applied.message).toBe(`Jolli Code is managed by ${manager.name}. Update it with ${manager.command}@2.3.4`)
       // An explicit --method keeps its existing command, and the version check reports the untouched copy.
       const explicit = yield* test.updater.upgrade("npm", "2.3.4").pipe(Effect.flip)
       expect(explicit.message).toContain("is still version 2.2.7")
@@ -643,7 +657,7 @@ windows("windows links the curl binary before the installer replaces it", () =>
       false,
       "@opencode/cli",
       undefined,
-      (_root, home) => Effect.succeed(path.join(home, ".opencode", "bin", "opencode.exe")),
+      (_root, home) => Effect.succeed(path.join(home, ".jollicode", "bin", "jollicode.exe")),
     )
     layout.executable = test.executable
     layout.cache = test.global.cache
@@ -670,7 +684,7 @@ unix("curl method detection resolves symlinked home directories", () =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem
           const realHome = path.join(root, "real-home")
-          const bin = path.join(realHome, ".opencode", "bin", "opencode")
+          const bin = path.join(realHome, ".jollicode", "bin", "jollicode")
           yield* fs.makeDirectory(path.dirname(bin), { recursive: true })
           yield* fs.symlink(realHome, home)
           return bin

@@ -1,6 +1,8 @@
 import { Context } from "effect"
+import { Brand } from "@opencode/util/brand"
 
-const opencodeOrigin = /^https:\/\/([a-z0-9-]+\.)*opencode\.ai$/
+const brandHost = new URL(Brand.url).hostname.replaceAll(".", "\\.")
+const brandOrigin = new RegExp(`^https://([a-z0-9-]+\\.)*${brandHost}$`)
 
 export type CorsOptions = { readonly cors?: ReadonlyArray<string> }
 
@@ -15,7 +17,7 @@ export function isAllowedCorsOrigin(input: string | undefined, opts?: CorsOption
   if (input.startsWith("oc://renderer")) return true
   if (input === "tauri://localhost" || input === "http://tauri.localhost" || input === "https://tauri.localhost")
     return true
-  if (opencodeOrigin.test(input)) return true
+  if (brandOrigin.test(input)) return true
   return opts?.cors?.includes(input) ?? false
 }
 

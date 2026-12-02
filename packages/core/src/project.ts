@@ -10,6 +10,7 @@ import { Database } from "./database/database.js"
 import { EnvironmentHost } from "./environment/host.js"
 import { Worktree } from "@opencode/schema/worktree"
 import { FSUtil } from "@opencode/util/fs-util"
+import { BrandEnv } from "@opencode/util/brand-env"
 import { Git } from "./git.js"
 import { AppProcess } from "@opencode/util/process"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
@@ -408,8 +409,7 @@ const layer = Layer.effect(
         .run(
           ChildProcess.make("hg", ["log", "-r", "roots(all())", "-T", "{node}\n"], {
             cwd: worktree,
-            env: { HGPLAIN: "1" },
-            extendEnv: true,
+            env: { ...BrandEnv.childEnv(), HGPLAIN: "1" },
             stdin: "ignore",
           }),
         )

@@ -28,9 +28,9 @@ export const dict = {
   "server.connect.failed":
     "Es konnte keine Verbindung hergestellt werden. Überprüfen Sie die Serveradresse und das Passwort und versuchen Sie es dann erneut.",
   "server.connect.scan": "Scannen Sie den QR-Code",
-  "server.connect.scan.description": "Richten Sie Ihre Kamera auf den von opencode pair angezeigten Code QR.",
+  "server.connect.scan.description": "Richten Sie Ihre Kamera auf den von jollicode pair angezeigten Code QR.",
   "server.connect.scan.invalid":
-    "Dies ist kein OpenCode-Pairing-Code. Scannen Sie den von opencode pair angezeigten Code.",
+    "Dies ist kein Jolli-Code-Pairing-Code. Scannen Sie den von jollicode pair angezeigten Code.",
   "server.connect.camera": "Kamera koppeln",
   "server.connect.camera.starting": "Kamera wird geöffnet…",
   "server.connect.mixedContent":
@@ -1091,11 +1091,11 @@ export const dict = {
   "server.connect.link": "Kopplungslink",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "Fügen Sie den vollständigen Kopplungslink aus opencode pair oder aus Einstellungen → Kopplung auf dem Computer des Servers ein.",
+    "Fügen Sie den vollständigen Kopplungslink aus jollicode pair oder aus Einstellungen → Kopplung auf dem Computer des Servers ein.",
   "server.connect.password.prompt": "Kein Kopplungslink?",
   "server.connect.password.use": "Passwort verwenden",
   "server.connect.password.hint":
-    "Führen Sie opencode service get password auf dem Computer des Servers aus, um es anzuzeigen.",
+    "Führen Sie jollicode service get password auf dem Computer des Servers aus, um es anzuzeigen.",
   "server.connect.link.prompt": "Haben Sie einen Kopplungslink?",
   "server.connect.link.use": "Kopplungslink verwenden",
   "server.connect.pair.link":
@@ -1103,11 +1103,11 @@ export const dict = {
   "server.connect.scan.failed":
     "Dieser Browser konnte den QR-Code nicht lesen. Geben Sie Ihre Verbindungsdaten manuell ein.",
   "server.connect.link.expired":
-    "Dieser Kopplungslink ist abgelaufen oder wurde bereits verwendet. Führen Sie opencode pair aus, um einen neuen zu erhalten.",
+    "Dieser Kopplungslink ist abgelaufen oder wurde bereits verwendet. Führen Sie jollicode pair aus, um einen neuen zu erhalten.",
   "server.connect.link.unreachable":
     "{{url}} ist nicht erreichbar. Prüfen Sie, ob dieses Gerät den Server erreichen kann, und versuchen Sie es erneut.",
   "server.connect.link.legacy":
-    "Dieser Kopplungscode stammt aus einer älteren OpenCode-Version. Aktualisieren Sie OpenCode auf dem Server und führen Sie dann erneut opencode pair aus.",
+    "Dieser Kopplungscode stammt aus einer älteren Jolli-Code-Version. Aktualisieren Sie Jolli Code auf dem Server und führen Sie dann erneut jollicode pair aus.",
   "server.connect.camera.native":
     "Diese Seite kann die Kamera über HTTP nicht verwenden. Fügen Sie oben den Kopplungslink ein.",
   "dialog.server.signedOut":

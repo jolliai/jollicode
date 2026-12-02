@@ -2,6 +2,7 @@ import { Effect, FileSystem, Scope } from "effect"
 import { Command } from "effect/cli"
 import { PrintLogs } from "../commands/commands"
 import { Spec } from "./spec"
+import { Brand } from "@opencode/util/brand"
 import { Global } from "@opencode/util/global"
 import { Updater } from "../services/updater"
 import { Config } from "../config"
@@ -95,7 +96,7 @@ function provide(node: Spec.Any, handlers: ReadonlyArray<LazyHandler>): Provided
     ? node.spec.pipe(
         Command.withHandler((input) =>
           Effect.gen(function* () {
-            if (yield* PrintLogs) process.env.OPENCODE_PRINT_LOGS = "1"
+            if (yield* PrintLogs) process.env[Brand.envPrefix + "PRINT_LOGS"] = "1"
             const module = yield* Effect.promise(handler.load)
             return yield* module.default(input)
           }),

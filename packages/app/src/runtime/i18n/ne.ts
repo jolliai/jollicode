@@ -730,7 +730,7 @@ export const dict = {
   "server.connect.failed": "जडान हुन सकेन। सर्भर ठेगाना र पासवर्ड जाँच गर्नुहोस्, त्यसपछि फेरि प्रयास गर्नुहोस्।",
   "server.connect.scan": "QR कोड स्क्यान गर्नुहोस्",
   "server.connect.scan.description": "ओपनकोड जोडीद्वारा देखाइएको QR कोडमा आफ्नो क्यामेरा देखाउनुहोस्।",
-  "server.connect.scan.invalid": "यो एक OpenCode जोडा कोड होइन। ओपनकोड जोडी द्वारा देखाइएको कोड स्क्यान गर्नुहोस्।",
+  "server.connect.scan.invalid": "यो एक Jolli Code जोडा कोड होइन। ओपनकोड जोडी द्वारा देखाइएको कोड स्क्यान गर्नुहोस्।",
   "server.connect.camera": "क्यामेरा जोड्दै",
   "server.connect.camera.starting": "क्यामेरा खोल्दै…",
   "server.connect.mixedContent":
@@ -1064,20 +1064,20 @@ export const dict = {
   "server.connect.link": "जोडी लिङ्क",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "opencode pair बाट, वा सर्भरको कम्प्युटरमा सेटिङहरू → जोडी बाट पूरा जोडी लिङ्क टाँस्नुहोस्।",
+    "jollicode pair बाट, वा सर्भरको कम्प्युटरमा सेटिङहरू → जोडी बाट पूरा जोडी लिङ्क टाँस्नुहोस्।",
   "server.connect.password.prompt": "जोडी लिङ्क छैन?",
   "server.connect.password.use": "पासवर्ड प्रयोग गर्नुहोस्",
-  "server.connect.password.hint": "यो हेर्न, सर्भरको कम्प्युटरमा opencode service get password चलाउनुहोस्।",
+  "server.connect.password.hint": "यो हेर्न, सर्भरको कम्प्युटरमा jollicode service get password चलाउनुहोस्।",
   "server.connect.link.prompt": "जोडी लिङ्क छ?",
   "server.connect.link.use": "जोडी लिङ्क प्रयोग गर्नुहोस्",
   "server.connect.pair.link": "जोडी लिङ्क र QR कोड पाउन सर्भरको कम्प्युटरमा यो आदेश चलाउनुहोस्।",
   "server.connect.scan.failed": "यो ब्राउजरले QR कोड पढ्न सकेन। आफ्नो जडान विवरण म्यानुअल रूपमा प्रविष्ट गर्नुहोस्।",
   "server.connect.link.expired":
-    "यो जोडी लिङ्कको म्याद सकियो वा पहिले नै प्रयोग भइसक्यो। नयाँ पाउन opencode pair चलाउनुहोस्।",
+    "यो जोडी लिङ्कको म्याद सकियो वा पहिले नै प्रयोग भइसक्यो। नयाँ पाउन jollicode pair चलाउनुहोस्।",
   "server.connect.link.unreachable":
     "{{url}} मा पुग्न सकिएन। यो यन्त्रले सर्भरमा पुग्न सक्छ भनी जाँच गरी फेरि प्रयास गर्नुहोस्।",
   "server.connect.link.legacy":
-    "यो जोडी कोड OpenCode को पुरानो संस्करणको हो। सर्भरमा OpenCode अद्यावधिक गर्नुहोस्, त्यसपछि फेरि opencode pair चलाउनुहोस्।",
+    "यो जोडी कोड Jolli Code को पुरानो संस्करणको हो। सर्भरमा Jolli Code अद्यावधिक गर्नुहोस्, त्यसपछि फेरि jollicode pair चलाउनुहोस्।",
   "server.connect.camera.native": "यो पृष्ठले HTTP मार्फत क्यामेरा प्रयोग गर्न सक्दैन। माथि जोडी लिङ्क टाँस्नुहोस्।",
   "dialog.server.signedOut":
     "यस सर्भरका लागि तपाईंको साइन इन अब मान्य छैन। नयाँ जोडी लिङ्क टाँस्नुहोस्, वा सर्भरको पासवर्ड प्रविष्ट गर्नुहोस्।",

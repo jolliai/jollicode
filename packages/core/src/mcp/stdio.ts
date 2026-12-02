@@ -1,6 +1,7 @@
 export * as McpStdio from "./stdio.js"
 
 import { deserializeMessage, serializeMessage, type JSONRPCMessage, type Transport } from "@modelcontextprotocol/client"
+import { BrandEnv } from "@opencode/util/brand-env"
 import { Cause, Duration, Effect, Fiber, Option, Queue, Result, Scope, Stream } from "effect"
 import { ChildProcess } from "effect/process"
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner"
@@ -27,10 +28,8 @@ export interface Options {
   /**
    * Environment declared by the server config, and nothing else.
    *
-   * The host environment is merged in by the spawner via `extendEnv`, which keeps the merge on the
-   * side that actually runs the process: the local driver extends with the host's `process.env`
-   * (what the MCP SDK's transport did), while a workspace driver extends with the sandbox's own
-   * environment. Host variables therefore never cross the seam into a remote workspace.
+   * Local servers inherit the host environment with private application variables removed.
+   * Workspace drivers extend this config with the workspace's own environment.
    */
   readonly environment: Record<string, string>
 }
@@ -105,8 +104,8 @@ export const make = Effect.fnUntraced(function* (options: Options) {
           const handle = yield* environment.spawner.spawn(
             ChildProcess.make(options.command, [...options.args], {
               cwd: options.cwd,
-              env: options.environment,
-              extendEnv: true,
+              env: environment.local ? { ...BrandEnv.childEnv(), ...options.environment } : options.environment,
+              extendEnv: !environment.local,
               stdin: { stream: Stream.encodeText(Stream.fromQueue(outgoing)), endOnDone: true },
               stdout: "pipe",
               stderr: "pipe",

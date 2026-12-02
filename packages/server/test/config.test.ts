@@ -11,11 +11,12 @@ import { AbsolutePath } from "@opencode/schema/schema"
 it.live("returns ordered config entries for the requested directory", () =>
   Effect.gen(function* () {
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-config-endpoint-")))
-    const global = path.join(tmp.path, "global")
+    const global = path.join(tmp.path, ".jollicode")
     const project = path.join(tmp.path, "project")
-    const config = path.join(project, "opencode.json")
+    const projectRoot = path.join(project, ".jollicode")
+    const config = path.join(project, "jollicode.json")
     yield* Effect.promise(() =>
-      Promise.all([fs.mkdir(global, { recursive: true }), fs.mkdir(project, { recursive: true })]),
+      Promise.all([fs.mkdir(global, { recursive: true }), fs.mkdir(projectRoot, { recursive: true })]),
     )
     yield* Effect.promise(() =>
       fs.writeFile(
@@ -37,7 +38,10 @@ it.live("returns ordered config entries for the requested directory", () =>
     const entries = Schema.decodeUnknownSync(Schema.Array(Config.Entry))(body)
 
     expect(response.status).toBe(200)
-    expect(Array.isArray(entries)).toBe(true)
+    expect(entries.filter((entry) => entry.type === "directory")).toMatchObject([
+      { path: global, scope: "global" },
+      { path: projectRoot, scope: "project" },
+    ])
     const document = entries.find(
       (entry): entry is Config.Document => entry.type === "document" && entry.path === config,
     )
@@ -63,7 +67,7 @@ it.live("updates the global shell without replacing unrelated JSONC", () =>
   Effect.gen(function* () {
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-config-shells-")))
     const global = path.join(tmp.path, "global")
-    const config = path.join(global, "opencode.jsonc")
+    const config = path.join(global, "jollicode.jsonc")
     yield* Effect.promise(() => fs.mkdir(global, { recursive: true }))
     yield* Effect.promise(() =>
       fs.writeFile(
@@ -96,6 +100,44 @@ it.live("updates the global shell without replacing unrelated JSONC", () =>
     )
     expect(shells.status).toBe(200)
     expect(Array.isArray(yield* Effect.promise(() => shells.json()))).toBe(true)
+  }),
+)
+
+it.live("sets and clears the global shell in configuration priority order", () =>
+  Effect.gen(function* () {
+    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("jollicode-legacy-config-")))
+    const global = path.join(tmp.path, "global")
+    const legacy = Bun.file(path.join(global, "config.json"))
+    const branded = path.join(global, "jollicode.jsonc")
+    const schema = "https://jolli.ai/config.json"
+    yield* Effect.promise(() => fs.mkdir(global))
+    yield* Effect.promise(() => Bun.write(legacy, JSON.stringify({ $schema: schema, shell: "bash" })))
+    const server = yield* startServer(global)
+    const update = (shell: string | null) =>
+      Effect.promise(() =>
+        fetch(new URL("/api/experimental/config", server.base), {
+          method: "PATCH",
+          headers: { ...server.headers, "content-type": "application/json" },
+          body: JSON.stringify({ shell }),
+        }),
+      )
+
+    expect((yield* update("/bin/zsh")).status).toBe(204)
+    expect(yield* Effect.promise(() => legacy.json())).toEqual({ $schema: schema, shell: "/bin/zsh" })
+    expect(yield* Effect.promise(() => Bun.file(branded).exists())).toBe(false)
+
+    const unrelated = '{\n  // keep this comment\n  "model": "provider/model"\n}\n'
+    yield* Effect.promise(() => fs.writeFile(branded, unrelated))
+    expect((yield* update("/bin/fish")).status).toBe(204)
+    expect(yield* Effect.promise(() => fs.readFile(branded, "utf8"))).toContain('"shell": "/bin/fish"')
+
+    expect((yield* update(null)).status).toBe(204)
+    expect(yield* Effect.promise(() => legacy.json())).toEqual({ $schema: schema, shell: "/bin/zsh" })
+    expect(yield* Effect.promise(() => fs.readFile(branded, "utf8"))).toBe(unrelated)
+
+    expect((yield* update(null)).status).toBe(204)
+    expect(yield* Effect.promise(() => legacy.json())).toEqual({ $schema: schema })
+    expect(yield* Effect.promise(() => fs.readFile(branded, "utf8"))).toBe(unrelated)
   }),
 )
 

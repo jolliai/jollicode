@@ -4,6 +4,7 @@ import { Context, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { ChildProcess } from "effect/process"
 import { Entry, Match } from "@opencode/schema/filesystem"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { BrandEnv } from "@opencode/util/brand-env"
 import { collectStream, waitForAbort } from "@opencode/util/process"
 import { TextBoundary } from "@opencode/util/text-boundary"
 import type { Environment } from "./environment/index.js"
@@ -160,7 +161,12 @@ const layer = Layer.effect(
                   Effect.mapError((cause) => failure(`Unable to resolve ripgrep on ${input.environment.id}`, cause)),
                 )
           const handle = yield* input.environment.spawner.spawn(
-            ChildProcess.make(command, input.args, { cwd: input.cwd, extendEnv: true, stdin: "ignore" }),
+            ChildProcess.make(command, input.args, {
+              cwd: input.cwd,
+              env: input.environment.local ? BrandEnv.childEnv() : undefined,
+              extendEnv: !input.environment.local,
+              stdin: "ignore",
+            }),
           )
           const stderrFiber = yield* collectStream(handle.stderr, ERROR_BYTES).pipe(
             Effect.map((output) => output.buffer.toString("utf8")),

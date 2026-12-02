@@ -55,7 +55,7 @@ import { createEmbeddedRoutes, createRoutes } from "../src/routes"
 //
 // A test that moves no time runs on the real clock (`it.live`).
 
-const authorization = `Basic ${btoa("opencode:secret")}`
+const authorization = `Basic ${btoa("jolli:secret")}`
 /** The close every connection the home ends carries. */
 const CLOSED = { code: 1008, reason: "" }
 /** The close the WebSocket layer gives a message over 65,535 bytes, which it takes none of. */

@@ -1,12 +1,21 @@
 import { describe, expect, test } from "bun:test"
 import { SqliteClient } from "@effect/sql-sqlite-bun"
+import { Bus } from "@opencode/core/bus"
 import { EffectDrizzleSqlite } from "@opencode/core/database/drizzle"
 import { Database } from "@opencode/core/database/database"
 import { DatabaseMigration } from "@opencode/core/database/migration"
+import { migrations } from "@opencode/core/database/migration.gen"
 import { V1Migration } from "@opencode/core/database/v1-migration"
+import { Location } from "@opencode/core/location"
+import { Session } from "@opencode/core/session"
+import { SessionEvent } from "@opencode/core/session/event"
+import { SessionExecution } from "@opencode/core/session/execution"
+import { SessionHistory } from "@opencode/core/session/history"
+import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionMessage } from "@opencode/core/session/message"
+import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionSchema } from "@opencode/core/session/schema"
-import { SessionTable } from "@opencode/core/session/sql"
+import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { Project } from "@opencode/core/project"
 import { Agent } from "@opencode/schema/agent"
 import { ProjectTable } from "@opencode/core/project/sql"
@@ -16,20 +25,27 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Effect, Fiber, Layer, Logger, Schedule, Schema, Scope } from "effect"
-import { eq, sql } from "drizzle-orm"
+import { asc, eq, sql } from "drizzle-orm"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { tmpdir } from "./fixture/tmpdir"
 import { initRepo } from "./fixture/git"
+import { globalProjectNode } from "./lib/project"
 import fs from "fs/promises"
 import path from "path"
 
 const makeDb = EffectDrizzleSqlite.makeWithDefaults()
-const run = <A, E>(effect: Effect.Effect<A, E, SqlClient | Scope.Scope | Global.Service>) =>
+const run = <A, E>(
+  effect: Effect.Effect<A, E, SqlClient | Scope.Scope | Global.Service>,
+  options?: { filename: string; data: string },
+) =>
   Effect.runPromise(
     Effect.scoped(
       effect.pipe(
-        Effect.provideService(Global.Service, Global.make({ data: path.join(process.cwd(), ".test-data") })),
-        Effect.provide(SqliteClient.layer({ filename: ":memory:", disableWAL: true })),
+        Effect.provideService(
+          Global.Service,
+          Global.make({ data: options?.data ?? path.join(process.cwd(), ".test-data") }),
+        ),
+        Effect.provide(SqliteClient.layer({ filename: options?.filename ?? ":memory:", disableWAL: true })),
       ),
     ),
   )
@@ -123,6 +139,16 @@ const part = (id: string, messageID: string, data: Record<string, unknown> | str
   time_created: 1,
   time_updated: 2,
   data: typeof data === "string" ? data : JSON.stringify(data),
+})
+
+const projection = (id: string, type: string, data: Record<string, unknown>, seq = 0, time = 10) => ({
+  id,
+  session_id: "ses_test",
+  type,
+  seq,
+  time_created: time,
+  time_updated: time + 1,
+  data: JSON.stringify(data),
 })
 
 const transform = (messages: V1Migration.SourceMessage[], parts: V1Migration.SourcePart[], info = session()) => {
@@ -826,12 +852,134 @@ describe("V1Migration.transformSession", () => {
       tokens_cache_write: 15,
     })
   })
+  test("keeps intentional omissions and recovers undecodable ordinary rows from projections", () => {
+    const compact = user("msg_compact", {}, 10)
+    const summary = assistant("msg_summary", compact.id, { summary: true }, 11)
+    const failed = user("msg_failed", {}, 12)
+    const subtask = user("msg_subtask", {}, 13)
+    const broken = { ...user("msg_broken", {}, 14), data: "{}" }
+    const result = V1Migration.transformSession({
+      session: session(),
+      messages: [compact, summary, failed, subtask, broken],
+      parts: [
+        part("prt_compact", compact.id, { type: "compaction", auto: true }),
+        part("prt_summary", summary.id, { type: "text", text: "summary" }),
+        part("prt_failed", failed.id, { type: "compaction", auto: true }),
+        part("prt_subtask", subtask.id, { type: "subtask", prompt: "work", description: "work", agent: "build" }),
+      ],
+      projections: [
+        projection(
+          summary.id,
+          "assistant",
+          {
+            agent: "build",
+            model: { id: "model", providerID: "provider" },
+            content: [{ type: "text", text: "summary" }],
+          },
+          1,
+          11,
+        ),
+        projection(failed.id, "user", { text: "interrupted compaction" }, 2, 12),
+        projection(subtask.id, "user", { text: "discarded subtask" }, 3, 13),
+        projection(broken.id, "user", { text: "recovered projection" }, 4, 14),
+      ],
+    })
+    expect(result.messages).toMatchObject([
+      { id: compact.id, type: "compaction", seq: 0, data: { summary: "summary" } },
+      { id: broken.id, type: "user", seq: 1, data: { text: "recovered projection" } },
+    ])
+  })
+
+  test("preserves archived tool states, shell output, attachments, and readable fallbacks", () => {
+    const toolStates = [
+      { status: "pending", input: '{"query":"search"}' },
+      { status: "running", input: { query: "search" }, structured: {}, content: [] },
+      { status: "completed", input: {}, structured: { ok: true }, content: [{ type: "text", text: "result" }] },
+      { status: "error", input: {}, structured: {}, content: [], error: { type: "unknown", message: "failed" } },
+    ]
+    const result = V1Migration.transformSession({
+      session: session(),
+      messages: [],
+      parts: [],
+      projections: [
+        projection("msg_files", "user", {
+          text: "files",
+          files: [
+            { uri: "data:text/plain,hello%20world", mime: "text/plain", name: "notes.txt" },
+            { uri: "data:text/plain;base64,aGk=", mime: "text/plain" },
+          ],
+        }),
+        projection(
+          "msg_answer",
+          "assistant",
+          {
+            agent: "build",
+            model: { id: "model", providerID: "provider" },
+            content: toolStates.map((state) => ({
+              id: state.status,
+              type: "tool",
+              name: "search",
+              time: { created: 10 },
+              state,
+            })),
+          },
+          1,
+        ),
+        projection(
+          "msg_shell",
+          "shell",
+          {
+            callID: "call",
+            command: "printf hello",
+            output: "hello",
+            time: { created: 10, completed: 11 },
+          },
+          2,
+        ),
+        projection("msg_fallback", "shell", { command: "printf old", output: "old output" }, 3),
+      ],
+    })
+    expect(result.messages).toMatchObject([
+      {
+        type: "user",
+        data: {
+          files: [{ data: "aGVsbG8gd29ybGQ=", source: { type: "inline" }, name: "notes.txt" }, { data: "aGk=" }],
+        },
+      },
+      {
+        type: "assistant",
+        data: {
+          content: [
+            { state: { status: "error", input: { query: "search" }, error: { type: "tool.interrupted" } } },
+            { state: { status: "error", input: { query: "search" }, error: { type: "tool.interrupted" } } },
+            {
+              state: {
+                status: "completed",
+                content: [{ type: "text", text: "result" }],
+                metadata: { structured: { ok: true } },
+              },
+            },
+            { state: { status: "error", error: { message: "failed" } } },
+          ],
+        },
+      },
+      {
+        type: "shell",
+        data: {
+          shellID: "sh_shell",
+          status: "exited",
+          output: { output: "hello", size: 5, cursor: 5, truncated: false },
+        },
+      },
+      { type: "synthetic", data: { text: "[Legacy shell message]\n\nprintf old\n\nold output" } },
+    ])
+  })
 })
 
 describe("V1Migration database workflow", () => {
   const createLegacyTables = Effect.fnUntraced(function* (db: Effect.Success<typeof makeDb>) {
     yield* db.run(sql`
-      CREATE TABLE session (
+      CREATE TABLE IF NOT EXISTS session (
         id text PRIMARY KEY,
         project_id text NOT NULL,
         workspace_id text,
@@ -864,7 +1012,7 @@ describe("V1Migration database workflow", () => {
       )
     `)
     yield* db.run(sql`
-      CREATE TABLE message (
+      CREATE TABLE IF NOT EXISTS message (
         id text PRIMARY KEY,
         session_id text NOT NULL,
         time_created integer NOT NULL,
@@ -873,7 +1021,7 @@ describe("V1Migration database workflow", () => {
       )
     `)
     yield* db.run(sql`
-      CREATE TABLE part (
+      CREATE TABLE IF NOT EXISTS part (
         id text PRIMARY KEY,
         message_id text NOT NULL,
         session_id text NOT NULL,
@@ -886,12 +1034,13 @@ describe("V1Migration database workflow", () => {
 
   const database = <A, E>(
     effect: Effect.Effect<A, E, Database.Service | Global.Service | Scope.Scope | Project.Service | FSUtil.Service>,
+    options?: { filename: string; data: string; legacy?: false },
   ) =>
     run(
       Effect.gen(function* () {
         const db = yield* makeDb
         yield* DatabaseMigration.apply(db)
-        yield* createLegacyTables(db)
+        if (options?.legacy !== false) yield* createLegacyTables(db)
         return yield* effect.pipe(
           Effect.provide(
             AppNodeBuilder.build(LayerNode.group([Project.node, Database.node, FSUtil.node]), [
@@ -900,6 +1049,7 @@ describe("V1Migration database workflow", () => {
           ),
         )
       }),
+      options,
     )
 
   test("reports required and completed status and completes an empty database idempotently", async () => {
@@ -910,6 +1060,275 @@ describe("V1Migration database workflow", () => {
         expect(yield* V1Migration.status()).toEqual({ status: "completed" })
         expect(yield* V1Migration.run()).toEqual({ status: "completed" })
       }),
+    )
+  })
+
+  test("preserves projected history across upgrade and restart until its session is deleted", async () => {
+    await using tmp = await tmpdir()
+    const options = { filename: path.join(tmp.path, "jollicode.db"), data: tmp.path }
+    const ordinary = user("msg_duplicate", {}, 20)
+    const sourcePrompt = {
+      text: "@review, don't stop",
+      agents: [{ name: "review", source: { text: "@review", start: 0, end: 7 } }],
+      time: { created: 11 },
+    }
+    const sourceAnswer = {
+      agent: "build",
+      model: { id: "model", providerID: "provider" },
+      content: [
+        { type: "reasoning", id: "part_reasoning", text: "Reasoning", providerMetadata: { provider: { id: "1" } } },
+        { type: "text", id: "part_answer", text: "Projected answer" },
+      ],
+      finish: "stop",
+      time: { created: 11, completed: 13 },
+    }
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        const split = migrations.findIndex((migration) => migration.id === "20260804233008_loose_psylocke")
+        expect(split).toBeGreaterThan(0)
+        yield* DatabaseMigration.applyOnly(db, migrations.slice(0, split))
+        yield* db.run(sql`
+          INSERT INTO project (id, worktree, time_created, time_updated, sandboxes)
+          VALUES ('global', ${tmp.path}, 1, 2, '[]')
+        `)
+        yield* Effect.forEach(["ses_existing", "ses_mixed", "ses_projected"], (id) =>
+          db.run(sql`
+            INSERT INTO session (id, project_id, slug, directory, title, version, time_created, time_updated)
+            VALUES (${id}, 'global', ${id}, ${tmp.path}, 'Legacy', '1', 1, 2)
+          `),
+        )
+        yield* db.run(sql`
+          INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES
+            ('msg_archived', 'ses_existing', 'user', 2, 2, 3, '{"text":"Archived source","time":{"created":2}}'),
+            ('msg_projected_after', 'ses_mixed', 'user', 9, 30, 31, '{"text":"Projected after","time":{"created":30}}'),
+            ('msg_duplicate', 'ses_mixed', 'user', 6, 20, 21, '{"text":"Duplicate source","time":{"created":20}}'),
+            ('msg_projected_before', 'ses_mixed', 'user', 4, 20, 21, '{"text":"Projected before","time":{"created":20}}'),
+            ('msg_tied_second', 'ses_projected', 'assistant', 8, 11, 13, ${JSON.stringify(sourceAnswer)}),
+            ('msg_tied_first', 'ses_projected', 'user', 3, 11, 12, ${JSON.stringify(sourcePrompt)})
+        `)
+        yield* db.run(sql`
+          INSERT INTO message (id, session_id, time_created, time_updated, data)
+          VALUES (${ordinary.id}, 'ses_mixed', ${ordinary.time_created}, ${ordinary.time_updated}, ${ordinary.data})
+        `)
+        yield* db.run(sql`
+          INSERT INTO part (id, message_id, session_id, time_created, time_updated, data)
+          VALUES
+            ('prt_text', ${ordinary.id}, 'ses_mixed', 20, 21, '{"type":"text","text":"Ordinary source"}'),
+            ('prt_synthetic', ${ordinary.id}, 'ses_mixed', 20, 21, '{"type":"text","text":"Ordinary companion","synthetic":true}')
+        `)
+        // Extension schema from the supported old branch. The session and message foreign keys still target V1.
+        yield* db.run(sql`
+          CREATE TABLE jolli_credential (
+            id text PRIMARY KEY, subject text, email text, base_url text, access_token text NOT NULL,
+            refresh_token text, token_expiry integer, cache_key text NOT NULL, time_created integer NOT NULL,
+            time_updated integer NOT NULL
+          )
+        `)
+        yield* db.run(sql`
+          CREATE TABLE jolli_credential_state (
+            id integer PRIMARY KEY, active_credential_id text REFERENCES jolli_credential (id) ON DELETE SET NULL
+          )
+        `)
+        yield* db.run(sql`
+          CREATE TABLE session_egress (
+            session_id text PRIMARY KEY REFERENCES session (id) ON DELETE CASCADE, first integer,
+            seen integer DEFAULT 0 NOT NULL, closed integer DEFAULT -1 NOT NULL
+          )
+        `)
+        yield* db.run(sql`
+          CREATE TABLE student_admission (
+            seq integer PRIMARY KEY AUTOINCREMENT, message_id text NOT NULL UNIQUE REFERENCES message (id) ON DELETE CASCADE,
+            origin_id text NOT NULL
+          )
+        `)
+        yield* db.run(sql`
+          INSERT INTO jolli_credential (id, access_token, cache_key, time_created, time_updated)
+          VALUES ('student', 'fixture-token', 'cache', 1, 2)
+        `)
+        yield* db.run(sql`INSERT INTO jolli_credential_state VALUES (1, 'student')`)
+        yield* db.run(sql`INSERT INTO session_egress VALUES ('ses_mixed', 3, 5, -1)`)
+        yield* db.run(
+          sql`INSERT INTO student_admission (seq, message_id, origin_id) VALUES (7, ${ordinary.id}, 'origin')`,
+        )
+        yield* db.run(sql`INSERT INTO event_sequence (aggregate_id, seq) VALUES ('ses_projected', 8)`)
+        yield* db.run(sql`
+          INSERT INTO event (id, aggregate_id, seq, type, data)
+          VALUES ('event_legacy', 'ses_projected', 8, 'session.renamed.1', '{"sessionID":"ses_projected","title":"Legacy"}')
+        `)
+      }),
+      options,
+    )
+
+    const current = await database(
+      Effect.gen(function* () {
+        const database = yield* Database.Service
+        const db = database.db
+        const id = SessionSchema.ID.make("ses_existing")
+        yield* Effect.gen(function* () {
+          const sessions = yield* Session.Service
+          const inbox = yield* SessionInbox.Service
+          const bus = yield* Bus.Service
+          yield* sessions.create({
+            id,
+            title: "Current",
+            location: Location.Ref.make({ directory: AbsolutePath.make(tmp.path) }),
+          })
+          const messageID = SessionMessage.ID.make("msg_current")
+          yield* inbox.admit({
+            id: messageID,
+            sessionID: id,
+            item: { type: "user", payload: { text: "Current history" }, delivery: "steer" },
+          })
+          yield* bus.publish(SessionEvent.InboxDelivered, { sessionID: id, inboxID: messageID })
+        }).pipe(
+          Effect.provide(
+            AppNodeBuilder.build(LayerNode.group([Session.node, SessionInbox.node, SessionProjector.node, Bus.node]), [
+              Database.node.replace(Layer.succeed(Database.Service, database)),
+              Bus.node.replace(Bus.configured({ persist: true })),
+              Project.node.replace(globalProjectNode),
+              SessionExecution.node.replace(SessionExecution.noopLayer),
+            ]),
+          ),
+        )
+        const events = yield* db.all(sql`SELECT id, seq FROM event WHERE aggregate_id = ${id} ORDER BY seq`)
+        const sequence = yield* db.get<{ seq: number }>(sql`SELECT seq FROM event_sequence WHERE aggregate_id = ${id}`)
+        expect(events).not.toHaveLength(0)
+        if (!sequence) throw new Error("The V2 session did not record a sequence")
+
+        yield* db.run(sql`
+          CREATE TRIGGER fail_mixed BEFORE UPDATE ON session_v2
+          WHEN NEW.id = 'ses_mixed' BEGIN SELECT RAISE(ABORT, 'stop'); END
+        `)
+        expect((yield* Effect.exit(V1Migration.run()))._tag).toBe("Failure")
+        expect(yield* db.get(sql`SELECT value FROM kv WHERE key = 'migration.v1-v2'`)).toEqual({
+          value: '{"phase":"sessions","cursor":"ses_projected"}',
+        })
+        expect(yield* db.all(sql`SELECT id FROM session_v2 ORDER BY id`)).toEqual([
+          { id: "ses_existing" },
+          { id: "ses_projected" },
+        ])
+        return { events, seq: sequence.seq }
+      }),
+      options,
+    )
+
+    const history = await database(
+      Effect.gen(function* () {
+        const database = yield* Database.Service
+        const db = database.db
+        expect(yield* V1Migration.status()).toEqual({ status: "required" })
+        yield* db.run(sql`DROP TRIGGER fail_mixed`)
+        expect(yield* V1Migration.run()).toEqual({ status: "completed" })
+        expect(
+          yield* db.all(sql`
+          SELECT active_credential_id, access_token, cache_key FROM jolli_credential_state
+          JOIN jolli_credential ON jolli_credential.id = active_credential_id
+        `),
+        ).toEqual([{ active_credential_id: "student", access_token: "fixture-token", cache_key: "cache" }])
+        expect(yield* db.all(sql`SELECT * FROM session_egress`)).toEqual([
+          { session_id: "ses_mixed", first: 3, seen: 5, closed: -1 },
+        ])
+        expect(yield* db.all(sql`SELECT * FROM student_admission`)).toEqual([
+          { seq: 7, message_id: ordinary.id, origin_id: "origin" },
+        ])
+        expect(yield* db.all(sql`PRAGMA foreign_key_check`)).toEqual([])
+        expect(yield* db.all(sql`SELECT id, title FROM session_v2 ORDER BY id`)).toEqual([
+          { id: "ses_existing", title: "Current" },
+          { id: "ses_mixed", title: "Legacy" },
+          { id: "ses_projected", title: "Legacy" },
+        ])
+        expect(yield* db.all(sql`SELECT aggregate_id, seq FROM event_sequence ORDER BY aggregate_id`)).toEqual([
+          { aggregate_id: "ses_existing", seq: current.seq },
+          { aggregate_id: "ses_mixed", seq: 3 },
+          { aggregate_id: "ses_projected", seq: 1 },
+        ])
+        expect(yield* db.all(sql`SELECT id, seq FROM event ORDER BY seq`)).toEqual(current.events)
+        expect(yield* db.get(sql`SELECT COUNT(*) AS count FROM _jolli_v1_session_message`)).toEqual({ count: 6 })
+        expect(yield* db.get(sql`SELECT * FROM _jolli_v1_session_message WHERE id = 'msg_tied_first'`)).toEqual({
+          id: "msg_tied_first",
+          session_id: "ses_projected",
+          type: "user",
+          seq: 3,
+          time_created: 11,
+          time_updated: 12,
+          data: JSON.stringify(sourcePrompt),
+        })
+
+        const rows = yield* db
+          .select()
+          .from(SessionMessageTable)
+          .orderBy(asc(SessionMessageTable.session_id), asc(SessionMessageTable.seq))
+          .all()
+        const messages = yield* SessionHistory.decodeMessageRows(db, rows)
+        expect(messages).toMatchObject([
+          { id: "msg_current", type: "user", text: "Current history" },
+          { id: "msg_projected_before", type: "user", text: "Projected before" },
+          { id: "msg_duplicate", type: "user", text: "Ordinary source" },
+          { type: "synthetic", text: "Ordinary companion" },
+          { id: "msg_projected_after", type: "user", text: "Projected after" },
+          {
+            id: "msg_tied_first",
+            type: "user",
+            text: sourcePrompt.text,
+            agents: [{ name: "review", mention: sourcePrompt.agents[0].source }],
+          },
+          {
+            id: "msg_tied_second",
+            type: "assistant",
+            finish: "stop",
+            content: [
+              { type: "reasoning", text: "Reasoning", native: { provider: { id: "1" } } },
+              { type: "text", text: "Projected answer" },
+            ],
+          },
+        ])
+        return rows
+      }),
+      options,
+    )
+
+    await database(
+      Effect.gen(function* () {
+        const { db } = yield* Database.Service
+        expect(yield* V1Migration.status()).toEqual({ status: "completed" })
+        expect(yield* V1Migration.run()).toEqual({ status: "completed" })
+        expect(
+          yield* db
+            .select()
+            .from(SessionMessageTable)
+            .orderBy(asc(SessionMessageTable.session_id), asc(SessionMessageTable.seq))
+            .all(),
+        ).toEqual(history)
+        const sessionID = SessionSchema.ID.make("ses_projected")
+        yield* Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const failure = yield* Effect.flip(
+            bus.publish(SessionEvent.Deleted, { sessionID }, { commit: () => Effect.fail("aborted") }),
+          )
+          expect(failure).toBe("aborted")
+          expect(yield* db.get(sql`SELECT id FROM session_v2 WHERE id = ${sessionID}`)).toEqual({ id: sessionID })
+          expect(
+            yield* db.get(sql`SELECT COUNT(*) AS count FROM _jolli_v1_session_message WHERE session_id = ${sessionID}`),
+          ).toEqual({ count: 2 })
+
+          yield* bus.publish(SessionEvent.Deleted, { sessionID })
+          expect(yield* db.get(sql`SELECT id FROM session_v2 WHERE id = ${sessionID}`)).toBeUndefined()
+          expect(yield* db.all(sql`SELECT id FROM _jolli_v1_session_message ORDER BY id`)).toEqual([
+            { id: "msg_archived" },
+            { id: "msg_duplicate" },
+            { id: "msg_projected_after" },
+            { id: "msg_projected_before" },
+          ])
+        }).pipe(
+          Effect.provide(
+            AppNodeBuilder.build(LayerNode.group([Bus.node, SessionProjector.node]), [
+              Database.node.replace(Layer.succeed(Database.Service, { db })),
+            ]),
+          ),
+        )
+      }),
+      options,
     )
   })
 
@@ -1060,9 +1479,12 @@ describe("V1Migration database workflow", () => {
     )
   })
 
-  test("imports previous V2 databases missing newer nullable columns", async () => {
+  test("prioritizes staged V2 history and cleans up the legacy archive on project deletion", async () => {
     await using tmp = await tmpdir()
-    const filename = path.join(tmp.path, "opencode-next.db")
+    const upstream = path.join(tmp.path, "opencode")
+    const data = path.join(tmp.path, "jollicode")
+    await Promise.all([fs.mkdir(upstream), fs.mkdir(data)])
+    const filename = path.join(upstream, "opencode-next.db")
     const sqlite = await import("bun:sqlite")
     const source = new sqlite.Database(filename)
     source.run(`
@@ -1091,27 +1513,119 @@ describe("V1Migration database workflow", () => {
       INSERT INTO session (
         id, project_id, slug, directory, title, version, time_created, time_updated
       ) VALUES ('ses_next', 'next-project', 'next', '/tmp/next', 'Imported', '2', 10, 20);
+      INSERT INTO session_message VALUES
+        ('msg_preview', 'ses_next', 'user', 7, 12, 13, '{"text":"Preview body","time":{"created":12}}');
     `)
     source.close()
+
+    const migrate = (target: string) =>
+      database(
+        Effect.gen(function* () {
+          const database = yield* Database.Service
+          expect(yield* V1Migration.status()).toEqual({ status: "required" })
+          expect(yield* V1Migration.run()).toEqual({ status: "completed" })
+          expect(yield* V1Migration.status()).toEqual({ status: "completed" })
+          return {
+            session: yield* database.db.get(
+              sql`SELECT fork_boundary, time_suspended FROM session_v2 WHERE id = 'ses_next'`,
+            ),
+            project: yield* database.db.get(
+              sql`SELECT icon_url, icon_url_override, icon_color, commands FROM project WHERE id = 'next-project'`,
+            ),
+          }
+        }),
+        { filename: path.join(data, target), data },
+      )
+
+    const backup = await fs.readFile(filename)
+    expect(await migrate("isolated.db")).toEqual({ session: undefined, project: undefined })
+    const staged = path.join(data, "opencode-next.db")
+    await fs.copyFile(filename, staged)
 
     await database(
       Effect.gen(function* () {
         const database = yield* Database.Service
-        expect(yield* V1Migration.run({ nextDatabasePath: filename })).toEqual({ status: "completed" })
+        expect(yield* V1Migration.status()).toEqual({ status: "completed" })
+        expect(yield* V1Migration.run()).toEqual({ status: "completed" })
+        expect(yield* database.db.all(sql`SELECT id FROM session_v2`)).toEqual([])
+        expect(yield* database.db.get(sql`SELECT id FROM project WHERE id = 'next-project'`)).toBeUndefined()
+      }),
+      { filename: path.join(data, "fresh-v2.db"), data, legacy: false },
+    )
+
+    const target = { filename: path.join(data, "jollicode.db"), data }
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        const split = migrations.findIndex((migration) => migration.id === "20260804233008_loose_psylocke")
+        expect(split).toBeGreaterThan(0)
+        yield* DatabaseMigration.applyOnly(db, migrations.slice(0, split))
+        yield* db.run(sql`
+          INSERT INTO project (id, worktree, time_created, time_updated, sandboxes)
+          VALUES ('global', ${tmp.path}, 1, 2, '[]')
+        `)
+        yield* db.run(sql`
+          INSERT INTO session (id, project_id, slug, directory, title, version, time_created, time_updated)
+          VALUES ('ses_next', 'global', 'legacy', ${tmp.path}, 'Legacy', '1', 1, 2)
+        `)
+        yield* db.run(sql`
+          INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES
+            ('msg_legacy', 'ses_next', 'user', 1, 2, 3, '{"text":"Legacy body","time":{"created":2}}')
+        `)
+      }),
+      target,
+    )
+    expect(await migrate("jollicode.db")).toEqual({
+      session: { fork_boundary: null, time_suspended: null },
+      project: {
+        icon_url: "https://example.com/icon.png",
+        icon_url_override: "https://example.com/icon.png",
+        icon_color: null,
+        commands: null,
+      },
+    })
+    expect(await fs.readFile(filename)).toEqual(backup)
+    expect(await fs.readFile(staged)).toEqual(backup)
+
+    await database(
+      Effect.gen(function* () {
+        const database = yield* Database.Service
+        const db = database.db
+        yield* db.run(sql`PRAGMA foreign_keys = ON`)
+        const archived = sql`SELECT id FROM _jolli_v1_session_message WHERE session_id = 'ses_next'`
+        const deleteProject = sql`DELETE FROM project WHERE id = 'next-project'`
+        expect(yield* V1Migration.run()).toEqual({ status: "completed" })
+        expect(yield* db.get(sql`SELECT title, project_id FROM session_v2 WHERE id = 'ses_next'`)).toEqual({
+          title: "Imported",
+          project_id: "next-project",
+        })
+        expect(yield* db.all(sql`SELECT id, seq, data FROM session_message WHERE session_id = 'ses_next'`)).toEqual([
+          { id: "msg_preview", seq: 7, data: '{"text":"Preview body","time":{"created":12}}' },
+        ])
+        expect(yield* db.get(sql`SELECT seq FROM event_sequence WHERE aggregate_id = 'ses_next'`)).toEqual({ seq: 7 })
+        expect(yield* db.all(archived)).toEqual([{ id: "msg_legacy" }])
+
         expect(
-          yield* database.db.get(sql`SELECT fork_boundary, time_suspended FROM session_v2 WHERE id = 'ses_next'`),
-        ).toEqual({ fork_boundary: null, time_suspended: null })
-        expect(
-          yield* database.db.get(
-            sql`SELECT icon_url, icon_url_override, icon_color, commands FROM project WHERE id = 'next-project'`,
-          ),
-        ).toEqual({
-          icon_url: "https://example.com/icon.png",
-          icon_url_override: "https://example.com/icon.png",
-          icon_color: null,
-          commands: null,
+          yield* db
+            .transaction((tx) =>
+              Effect.gen(function* () {
+                yield* tx.run(deleteProject)
+                expect(yield* tx.all(archived)).toEqual([])
+                return yield* Effect.fail("rollback")
+              }),
+            )
+            .pipe(Effect.flip),
+        ).toBe("rollback")
+        expect(yield* db.all(archived)).toEqual([{ id: "msg_legacy" }])
+
+        yield* db.run(deleteProject)
+        expect(yield* db.get(sql`SELECT id FROM session_v2 WHERE id = 'ses_next'`)).toBeUndefined()
+        expect(yield* db.all(archived)).toEqual([])
+        expect(yield* db.get(sql`SELECT project_id FROM session WHERE id = 'ses_next'`)).toEqual({
+          project_id: "global",
         })
       }),
+      target,
     )
   })
 

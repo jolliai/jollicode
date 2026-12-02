@@ -82,7 +82,7 @@ fn the_log_file_follows_the_run_time_channel() {
         command.args(["debug", "paths"]).env_clear().env("PATH", std::env::var_os("PATH").unwrap_or_default());
         let output = scratch(&mut command, home.path()).env("OPENCODE_CHANNEL", channel).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let log = home.path().join("data/opencode/log").join(file);
+        let log = home.path().join("data/jollicode/log").join(file);
         let text = std::fs::read_to_string(&log).unwrap_or_else(|error| panic!("{}: {error}", log.display()));
         assert!(text.contains(&format!("channel={channel}")), "{text}");
     }

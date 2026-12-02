@@ -121,7 +121,7 @@ serviceTest(
         process.platform !== "win32" && Bun.which("lsof") ? `PID ${process.pid} (` : "another process"
       }`,
     )
-    expect(conflict).toContain("opencode service set port <port>")
+    expect(conflict).toContain("jollicode service set port <port>")
     expect(await servers(home)).toEqual([])
     expect(await Bun.file(home.registration).exists()).toBe(false)
 
@@ -186,12 +186,12 @@ async function serviceHome(options: { readonly failBoot?: boolean } = {}) {
   // Servers spawned through this home's entry carry its path, so `servers()` sees only this home.
   const homeEntry = path.join(root, "opencode.ts")
   await fs.writeFile(homeEntry, `import ${JSON.stringify(entry)}\n`)
-  const overrides = options.failBoot ? { OPENCODE_DB: path.join(root, "database") } : {}
+  const overrides = options.failBoot ? { JOLLICODE_DB: path.join(root, "database") } : {}
   const home = {
     root,
     port,
     entry: homeEntry,
-    registration: path.join(root, "state", "opencode", "service-local.json"),
+    registration: path.join(root, "state", "jollicode", "service-local.json"),
     env: Object.fromEntries(
       Object.entries(isolatedEnv(root, overrides)).filter((entry): entry is [string, string] => entry[1] !== undefined),
     ),
@@ -301,9 +301,7 @@ async function snapshot(home: Home) {
           headers: Service.headers({
             url: info.url,
             auth:
-              info.password === undefined
-                ? undefined
-                : { type: "basic", username: "opencode", password: info.password },
+              info.password === undefined ? undefined : { type: "basic", username: "jolli", password: info.password },
           }),
           signal: AbortSignal.timeout(1_000),
         })

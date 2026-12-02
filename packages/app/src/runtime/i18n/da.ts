@@ -24,8 +24,8 @@ export const dict = {
   "server.connect.failed":
     "Kunne ikke oprette forbindelse. Tjek serveradressen og adgangskoden, og prøv derefter igen.",
   "server.connect.scan": "Scan QR kode",
-  "server.connect.scan.description": "Ret dit kamera mod QR-koden vist af opencode pair.",
-  "server.connect.scan.invalid": "Dette er ikke en OpenCode-parringskode. Scan koden vist af opencode pair.",
+  "server.connect.scan.description": "Ret dit kamera mod QR-koden vist af jollicode pair.",
+  "server.connect.scan.invalid": "Dette er ikke en Jolli Code-parringskode. Scan koden vist af jollicode pair.",
   "server.connect.camera": "Parring af kamera",
   "server.connect.camera.starting": "Åbner kamera...",
   "server.connect.mixedContent":
@@ -1118,19 +1118,19 @@ export const dict = {
   "server.connect.link": "Parringslink",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "Indsæt hele parringslinket fra opencode pair eller fra Indstillinger → Parring på serverens computer.",
+    "Indsæt hele parringslinket fra jollicode pair eller fra Indstillinger → Parring på serverens computer.",
   "server.connect.password.prompt": "Intet parringslink?",
   "server.connect.password.use": "Brug adgangskode",
-  "server.connect.password.hint": "Kør opencode service get password på serverens computer for at se den.",
+  "server.connect.password.hint": "Kør jollicode service get password på serverens computer for at se den.",
   "server.connect.link.prompt": "Har du et parringslink?",
   "server.connect.link.use": "Brug parringslink",
   "server.connect.pair.link": "Kør denne kommando på serverens computer for at få et parringslink og en QR-kode.",
   "server.connect.scan.failed": "Denne browser kunne ikke læse QR-koden. Indtast dine forbindelsesoplysninger manuelt.",
   "server.connect.link.expired":
-    "Dette parringslink er udløbet eller allerede brugt. Kør opencode pair for at få et nyt.",
+    "Dette parringslink er udløbet eller allerede brugt. Kør jollicode pair for at få et nyt.",
   "server.connect.link.unreachable": "Kunne ikke nå {{url}}. Tjek, at denne enhed kan nå serveren, og prøv igen.",
   "server.connect.link.legacy":
-    "Denne parringskode er fra en ældre version af OpenCode. Opdater OpenCode på serveren, og kør derefter opencode pair igen.",
+    "Denne parringskode er fra en ældre version af Jolli Code. Opdater Jolli Code på serveren, og kør derefter jollicode pair igen.",
   "server.connect.camera.native": "Denne side kan ikke bruge kameraet over HTTP. Indsæt parringslinket ovenfor.",
   "dialog.server.signedOut":
     "Dit login til denne server er ikke længere gyldigt. Indsæt et nyt parringslink, eller indtast serverens adgangskode.",

@@ -1,5 +1,7 @@
 export * as DesktopCli from "./desktop-cli"
 
+import { Brand } from "@opencode/util/brand"
+import { BrandEnv } from "@opencode/util/brand-env"
 import { execFile, spawn } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { promisify } from "node:util"
@@ -48,7 +50,7 @@ export const layer = Layer.effect(
       const home = app.getPath("home")
       yield* runInstaller(cli.binary, home)
 
-      return path.join(home, ".opencode", "bin", "opencode")
+      return path.join(home, `.${Brand.bin}`, "bin", Brand.bin)
     })
 
     return Service.of({ resolve, install })
@@ -56,7 +58,7 @@ export const layer = Layer.effect(
 )
 
 const make = Effect.fn("DesktopCli.resolve")(function* () {
-  const development = !app.isPackaged && process.env.OPENCODE_DESKTOP_CLI_DEV
+  const development = !app.isPackaged && BrandEnv.get("DESKTOP_CLI_DEV")
   const version = process.env.OPENCODE_VERSION ?? "local"
 
   const cli = development
@@ -74,7 +76,7 @@ const make = Effect.fn("DesktopCli.resolve")(function* () {
         ],
         binary: undefined,
       }
-    : yield* resolveBundledCli(!app.isPackaged && process.env.OPENCODE_DESKTOP_ISOLATED_SERVER === "1")
+    : yield* resolveBundledCli(!app.isPackaged && BrandEnv.get("DESKTOP_ISOLATED_SERVER") === "1")
 
   return cli satisfies Resolved
 })
@@ -193,12 +195,12 @@ const run = Effect.fn("DesktopCli.run")(function* (binary: string, args: string[
   return stdout
 })
 
-// The installer runs `opencode --version`, which can take several seconds on first run while Gatekeeper scans it.
+// The installer runs `jollicode --version`, which can take several seconds on first run while Gatekeeper scans it.
 const INSTALL_TIMEOUT_MS = 60_000
 
 const runInstaller = Effect.fn("DesktopCli.installForUser")(function* (binary: string, home: string) {
   yield* Effect.callback<void, Error>((resume) => {
-    const child = spawn("/bin/bash", ["-s", "--", "--binary", binary], {
+    const child = spawn("/bin/bash", ["-s", "--", "--jolli", "--binary", binary], {
       env: { ...process.env, HOME: home },
       stdio: ["pipe", "ignore", "pipe"],
     })
@@ -214,7 +216,7 @@ const runInstaller = Effect.fn("DesktopCli.installForUser")(function* (binary: s
     child.stdin.on("error", () => {})
     child.stdin.end(installer)
 
-    // A timeout or the app quitting leaves no installer writing into ~/.opencode behind.
+    // A timeout or the app quitting leaves no installer writing into ~/.jollicode behind.
     return Effect.sync(() => {
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
     })

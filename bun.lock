@@ -108,7 +108,7 @@
       "name": "@opencode/cli",
       "version": "2.4.3",
       "bin": {
-        "opencode": "./bin/opencode.cjs",
+        "jollicode": "./bin/opencode.cjs",
         "opencode2": "./bin/opencode2.cjs",
       },
       "dependencies": {
@@ -390,6 +390,7 @@
         "@opencode/plugin": "workspace:*",
         "@opencode/schema": "workspace:*",
         "@opencode/ui": "workspace:*",
+        "@opencode/util": "workspace:*",
         "@sentry/solid": "catalog:",
         "@solidjs/router": "catalog:",
         "@types/bun": "catalog:",

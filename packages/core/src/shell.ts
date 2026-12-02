@@ -1,5 +1,6 @@
 export * as Shell from "./shell.js"
 
+import { BrandEnv } from "@opencode/util/brand-env"
 import path from "path"
 import { isUtf8 } from "node:buffer"
 import {
@@ -986,6 +987,9 @@ const layer = () =>
         }
         yield* hooks.trigger("shell", "create.before", invocation)
         if (before) yield* before(invocation)
+        for (const key of Object.keys(invocation.env)) {
+          if (BrandEnv.isSensitive(key)) delete invocation.env[key]
+        }
         // Absolute for the server's own commands, so the command reports the same cwd wherever it runs.
         if (target.local) invocation.cwd = path.resolve(workingDirectory.absolute, invocation.cwd)
 

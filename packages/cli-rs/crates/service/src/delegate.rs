@@ -1,4 +1,4 @@
-//! Commands delegated to `opencode` inherit the arguments, stdio and exit status. Remote access uses the TypeScript
+//! Commands delegated to the TypeScript CLI inherit the arguments, stdio and exit status. Remote access uses the TypeScript
 //! command because it owns the OpenTunnel SDK.
 
 use std::ffi::OsString;
@@ -13,7 +13,7 @@ use crate::ts_command::TsCommand;
 /// The TypeScript binary could not be started.
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "Failed to start {program}: {source}. Install opencode or set {var} to the TypeScript opencode binary.",
+    "Failed to start {program}: {source}. Install jollicode or set {var} to the TypeScript CLI binary.",
     var = TsCommand::VAR
 )]
 pub struct StartError {
@@ -144,9 +144,7 @@ mod tests {
             error.to_string().starts_with("Failed to start /nonexistent/opencode: No such file or directory"),
             "{error}"
         );
-        assert!(
-            error.to_string().ends_with("Install opencode or set OPENCODE_TS_BIN to the TypeScript opencode binary.")
-        );
+        assert!(error.to_string().ends_with("Install jollicode or set OPENCODE_TS_BIN to the TypeScript CLI binary."));
         let error = exec(&TsCommand::new("/nonexistent/opencode"), []);
         assert!(error.to_string().starts_with("Failed to start"));
     }

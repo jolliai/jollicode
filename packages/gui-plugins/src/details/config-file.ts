@@ -1,4 +1,6 @@
 import type { ConfigEntry } from "@opencode/client"
+import { Brand } from "@opencode/util/brand"
+import { containsDirectory, getDirectory, getFilename } from "@opencode/util/path"
 
 type ConfigInfo = Extract<ConfigEntry, { type: "document" }>["info"]
 
@@ -16,16 +18,30 @@ export function serviceConfigFile(entries: readonly ConfigEntry[], service: "mcp
   )?.path
 }
 
-/**
- * The global configuration directory, else the location itself. The server lists a `directory` entry for each config
- * root, the global one before any project's, and a project root is always a `.opencode` folder. So the first root is
- * the global one unless it is a project's, which means global configuration is off. A project config in an ancestor of
- * the worktree is not mistaken for it.
- */
-export function globalConfigDirectory(entries: readonly ConfigEntry[], directory: string) {
-  const root = entries.find((entry) => entry.type === "directory")
+export function serviceSetupTarget(entries: readonly ConfigEntry[], directory: string) {
+  const roots = entries.filter((entry) => entry.type === "directory")
+  const global = roots.find((root) => root.scope === "global")
 
-  return root && !/[\\/]\.opencode[\\/]?$/.test(root.path) ? root.path.replace(/[\\/]+$/, "") : directory
+  if (global) return { directory: global.path, scope: "global" as const }
+
+  const projectTarget = { directory, scope: "project" as const }
+
+  if (roots.some((root) => root.scope !== undefined)) return projectTarget
+
+  // Older SSH and WSL servers list the global root first but do not provide its scope.
+  const path = roots[0]?.path.replace(/[\\/]+$/, "")
+
+  if (path === undefined) return projectTarget
+
+  const name = getFilename(path).toLowerCase()
+  const project = (name === `.${Brand.bin}` || name === ".opencode") && containsDirectory(getDirectory(path), directory)
+
+  return project ? projectTarget : { directory: path, scope: "global" as const }
+}
+
+// The built-in server has the app's brand. External connections can run the upstream CLI.
+export function serviceSetupCopy(message: string, builtin: boolean) {
+  return builtin ? message.replaceAll("OpenCode", Brand.name) : message
 }
 
 function configDocuments(entries: readonly ConfigEntry[]) {

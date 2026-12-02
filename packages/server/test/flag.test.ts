@@ -7,7 +7,7 @@ import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
 
-/** Requests the flags of a fresh location, written with `project` as its opencode.json, on a server of `channel`. */
+/** Requests the flags of a fresh location, written with `project` as its jollicode.json, on a server of `channel`. */
 const request = (input: { channel: "dev" | "latest"; overrides?: string; project?: object }) =>
   Effect.gen(function* () {
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-flag-endpoint-")))
@@ -16,7 +16,7 @@ const request = (input: { channel: "dev" | "latest"; overrides?: string; project
     yield* Effect.promise(() => fs.mkdir(global))
     yield* Effect.promise(() => fs.mkdir(project))
     if (input.project)
-      yield* Effect.promise(() => Bun.write(path.join(project, "opencode.json"), JSON.stringify(input.project)))
+      yield* Effect.promise(() => Bun.write(path.join(project, "jollicode.json"), JSON.stringify(input.project)))
     const handler = yield* ServerFetch.make({
       app: { channel: input.channel, version: "test" },
       database: { path: ":memory:" },
@@ -48,7 +48,7 @@ it.live("reports full_codemode off by default in releases", () =>
   }),
 )
 
-it.live("follows the project's opencode.json", () =>
+it.live("follows the project's jollicode.json", () =>
   Effect.gen(function* () {
     const on = yield* request({ channel: "latest", project: { experimental: { full_codemode: true } } })
     const off = yield* request({ channel: "dev", project: { experimental: { full_codemode: false } } })

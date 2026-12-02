@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test"
-import { createWslRuntime, wslArgs } from "./runtime"
+import { mkdtemp, readdir, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { createWslRuntime, wslArgs, wslCliInstallCommand } from "./runtime"
 
 test("wslArgs bypasses the distro default shell", () => {
   expect(wslArgs(["sh", "-lc", 'printf "%s\\n" "$HOME"'], "Debian")).toEqual([
@@ -20,6 +23,37 @@ test("wslArgs bypasses the distro default shell", () => {
     "-se",
   ])
 })
+
+test.skipIf(process.platform === "win32")(
+  "source CLI installs beside OpenCode and keeps the previous build on failure",
+  async () => {
+    const home = await mkdtemp(join(tmpdir(), "jolli-wsl-cli-"))
+
+    try {
+      const source = join(home, "source with 'quotes'")
+      const upstream = join(home, ".opencode/bin/opencode")
+      const installed = join(home, ".local/share/jollicode/wsl/bin/jollicode")
+      const executable = "#!/bin/sh\nprintf 'jollicode v2.4.3\\n'\n"
+      await Bun.write(source, executable)
+      await Bun.write(upstream, "upstream fixture")
+
+      const install = (version: string) =>
+        Bun.spawnSync(
+          ["bash", "-c", "wslpath() { printf '%s\\n' \"$2\"; }\n" + wslCliInstallCommand({ version, binary: source })],
+          { env: { ...process.env, HOME: home } },
+        )
+
+      expect(install("2.4.3").exitCode).toBe(0)
+      expect(await Bun.file(installed).text()).toBe(executable)
+      expect(install("2.4.4").exitCode).toBe(1)
+      expect(await Bun.file(installed).text()).toBe(executable)
+      expect(await readdir(dirname(installed))).toEqual(["jollicode"])
+      expect(await Bun.file(upstream).text()).toBe("upstream fixture")
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  },
+)
 
 // Exercise the real wsl.exe argv path: with `--`, WSL routes the command line through the distro's
 // default shell, which expands `$cli` to "" before `sh` runs the script (#48640).

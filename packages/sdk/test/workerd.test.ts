@@ -6,7 +6,7 @@ import { makeDurableObjectStorage } from "../../core/test/fixture/durable-object
 import { OpenCodeWorkerd } from "../src/workerd"
 import { OpenCodeWorkerd as OpenCodeWorkerdEffect } from "../src/effect/workerd"
 
-const authorization = { authorization: `Basic ${btoa("opencode:secret")}` }
+const authorization = { authorization: `Basic ${btoa("jolli:secret")}` }
 const info = (headers?: Record<string, string>) => new Request("http://opencode.local/api/info", { headers })
 const crossSite = (origin: string) => ({ "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors", origin })
 const link = (headers?: Record<string, string>) =>

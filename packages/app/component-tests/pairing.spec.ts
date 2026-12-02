@@ -9,6 +9,8 @@ story("the connect screen can retry a failed health check after scanning a one-t
   await expect(component.getByLabel("Pairing link", { exact: true })).toHaveValue(
     "https://build.example.test/auth/connect/example",
   )
+  await expect(component.getByText("Jolli Code", { exact: true })).toBeVisible()
+  await expect(component.getByText("jollicode pair", { exact: true })).toBeVisible()
 
   await component.getByRole("button", { name: "Connect", exact: true }).click()
   await expect(component.getByRole("status")).toHaveText("Connected to https://build.example.test in this preview.")

@@ -136,6 +136,17 @@ const migration: DatabaseMigration.Migration = {
           CONSTRAINT \`fk_session_message_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
         );
       `)
+      // The old application could write projected messages without a legacy message/part row.
+      // Snapshot them before replacing the table. The V1 history importer runs after schema migration.
+      if (yield* tx.get(sql`SELECT 1 FROM session_message LIMIT 1`)) {
+        yield* tx.run(sql`
+          CREATE TABLE _jolli_v1_session_message AS
+          SELECT id, session_id, type, seq, time_created, time_updated, data FROM session_message
+        `)
+        yield* tx.run(sql`
+          CREATE INDEX _jolli_v1_session_message_session_seq_idx ON _jolli_v1_session_message (session_id, seq)
+        `)
+      }
       yield* tx.run(`DROP TABLE \`session_message\`;`)
       yield* tx.run(`ALTER TABLE \`__new_session_message\` RENAME TO \`session_message\`;`)
       yield* tx.run(

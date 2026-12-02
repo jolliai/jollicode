@@ -9,7 +9,7 @@ if [ -d "$in/build-npm" ]; then
   for target in windows-arm64 windows-x64 windows-x64-baseline; do
     mkdir -p "$work/cli/$target"
     tar -xzf "$in/build-npm/opencode-cli-$target-$OPENCODE_VERSION.tgz" -C "$work/cli/$target"
-    test -s "$work/cli/$target/package/bin/opencode.exe" || die "Missing opencode.exe for $target"
+    test -s "$work/cli/$target/package/bin/$cli_binary.exe" || die "Missing $cli_binary.exe for $target"
   done
 fi
 for target in windows-arm64 windows-x64; do

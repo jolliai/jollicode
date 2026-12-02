@@ -3,6 +3,7 @@ import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { describe, expect } from "bun:test"
 import { Clock, Effect, Schedule, Schema } from "effect"
+import { ChildProcess } from "effect/process"
 import { TestClock } from "effect/testing"
 import { Config } from "@opencode/core/config"
 import { ConfigProviderPlugin } from "@opencode/core/config/plugin/provider"
@@ -18,6 +19,7 @@ import { Location } from "@opencode/core/location"
 import { Session } from "@opencode/core/session"
 import { Document, Info } from "@opencode/schema/config"
 import { AppProcess } from "@opencode/util/process"
+import { childEnvFixture } from "../fixture/env"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
 
@@ -132,12 +134,14 @@ const fakeAzureCli = Effect.fn(function* (respond: (args: readonly string[]) => 
     AZURE_CONFIG_DIR: `${directory}/azure`,
   })
   const commands: string[][] = []
+  const options: ChildProcess.CommandOptions[] = []
   const fake = AppProcess.Service.of({
     ...processes,
     run: (command) => {
       if (command._tag !== "StandardCommand") return processes.run(command)
       const args = command.args.map(String)
       commands.push(args)
+      options.push(command.options)
       const value = respond(args)
       if (value instanceof Error) return Effect.fail(new AppProcess.AppProcessError({ command: "az", cause: value }))
       return Effect.succeed({
@@ -152,6 +156,7 @@ const fakeAzureCli = Effect.fn(function* (respond: (args: readonly string[]) => 
   })
   return {
     commands,
+    options,
     provide: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provideService(AppProcess.Service, fake)),
   }
 })
@@ -356,6 +361,7 @@ describe("AzurePlugin discovery", () => {
 
   it.live("lists Azure CLI deployments through the management API before the resource's own list", () =>
     Effect.gen(function* () {
+      yield* setEnv(childEnvFixture)
       const cli = yield* fakeAzureCli()
       const azure = yield* fakeAzure({
         resource: () => resourceList(listed("from-resource", "gpt-5-nano")),
@@ -372,6 +378,15 @@ describe("AzurePlugin discovery", () => {
       expect(deployed.map((model) => [model.id, model.name])).toEqual([
         ["gpt-production", "GPT-5 Mini (gpt-production)"],
       ])
+      expect(cli.options).not.toHaveLength(0)
+      cli.options.forEach((options) => {
+        expect(options.extendEnv).toBe(false)
+        expect(options.env?.AZURE_CONFIG_DIR).toBe(process.env.AZURE_CONFIG_DIR)
+        expect(options.env?.CHILD_ENV_TEST_KEEP).toBe(childEnvFixture.CHILD_ENV_TEST_KEEP)
+        expect(options.env?.JOLLICODE_PASSWORD).toBeUndefined()
+        expect(options.env?.OPENCODE_SERVER_PASSWORD).toBeUndefined()
+        expect(options.env?.JOLLICODE_JOLLI_TOKEN).toBeUndefined()
+      })
     }),
   )
 

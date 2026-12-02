@@ -11,6 +11,7 @@ import { Commands, PrintLogs, Server, Standalone } from "../src/commands/command
 import { Spec } from "../src/framework/spec"
 import { ServerConnection } from "../src/services/server-connection"
 import { ServiceConfig } from "../src/services/service-config"
+import { withEnv } from "../../core/test/fixture/env"
 import { isolatedEnv } from "./fixture/environment"
 
 test("resolution groups Effect-native lifecycle operations only for the managed service", async () => {
@@ -129,28 +130,28 @@ test("global --server and --standalone flags parse in any position for server-co
 
   const url = "http://127.0.0.1:43210"
   const serverCases: ReadonlyArray<readonly [ReadonlyArray<string>, string]> = [
-    [["--server", url, "session", "list"], "opencode session list"],
-    [["session", "--server", url, "list"], "opencode session list"],
-    [["session", "list", "--server", url], "opencode session list"],
-    [["session", "--server", url, "delete", "ses_123"], "opencode session delete"],
-    [["--server", url, "plugin", "list"], "opencode plugin list"],
-    [["plugin", "--server", url, "list"], "opencode plugin list"],
-    [["plugin", "list", "--server", url], "opencode plugin list"],
-    [["plugin", "--server", url, "check"], "opencode plugin check"],
-    [["plugin", "--server", url, "update"], "opencode plugin update"],
-    [["--server", url, "mcp", "list"], "opencode mcp list"],
-    [["mcp", "--server", url, "list"], "opencode mcp list"],
-    [["mcp", "list", "--server", url], "opencode mcp list"],
-    [["mcp", "--server", url, "auth", "linear"], "opencode mcp auth"],
-    [["mcp", "--server", url, "logout", "linear"], "opencode mcp logout"],
-    [["auth", "--server", url, "list"], "opencode auth list"],
-    [["debug", "--server", url, "config"], "opencode debug config"],
-    [["debug", "--server", url, "agents"], "opencode debug agents"],
-    [["debug", "--server", url, "heap-dump"], "opencode debug heap-dump"],
-    [["--server", url, "models"], "opencode models"],
-    [["models", "--server", url], "opencode models"],
-    [["--server", url, "run", "hello"], "opencode run"],
-    [["run", "hello", "--server", url], "opencode run"],
+    [["--server", url, "session", "list"], "jollicode session list"],
+    [["session", "--server", url, "list"], "jollicode session list"],
+    [["session", "list", "--server", url], "jollicode session list"],
+    [["session", "--server", url, "delete", "ses_123"], "jollicode session delete"],
+    [["--server", url, "plugin", "list"], "jollicode plugin list"],
+    [["plugin", "--server", url, "list"], "jollicode plugin list"],
+    [["plugin", "list", "--server", url], "jollicode plugin list"],
+    [["plugin", "--server", url, "check"], "jollicode plugin check"],
+    [["plugin", "--server", url, "update"], "jollicode plugin update"],
+    [["--server", url, "mcp", "list"], "jollicode mcp list"],
+    [["mcp", "--server", url, "list"], "jollicode mcp list"],
+    [["mcp", "list", "--server", url], "jollicode mcp list"],
+    [["mcp", "--server", url, "auth", "linear"], "jollicode mcp auth"],
+    [["mcp", "--server", url, "logout", "linear"], "jollicode mcp logout"],
+    [["auth", "--server", url, "list"], "jollicode auth list"],
+    [["debug", "--server", url, "config"], "jollicode debug config"],
+    [["debug", "--server", url, "agents"], "jollicode debug agents"],
+    [["debug", "--server", url, "heap-dump"], "jollicode debug heap-dump"],
+    [["--server", url, "models"], "jollicode models"],
+    [["models", "--server", url], "jollicode models"],
+    [["--server", url, "run", "hello"], "jollicode run"],
+    [["run", "hello", "--server", url], "jollicode run"],
   ]
 
   for (const [args, expectedPath] of serverCases) {
@@ -161,7 +162,7 @@ test("global --server and --standalone flags parse in any position for server-co
 
   captured.length = 0
   await runArgs(["session", "--standalone", "list"])
-  expect(captured).toEqual([{ path: "opencode session list", server: undefined, standalone: true }])
+  expect(captured).toEqual([{ path: "jollicode session list", server: undefined, standalone: true }])
 
   await expect(runArgs(["plugin", "add", "some-plugin", "--server", url])).rejects.toThrow()
   await expect(runArgs(["plugin", "remove", "some-plugin", "--server", url])).rejects.toThrow()
@@ -170,6 +171,61 @@ test("global --server and --standalone flags parse in any position for server-co
   await expect(runArgs(["--server", url, "serve"])).rejects.toThrow()
   await expect(runArgs(["service", "status", "--server", url])).rejects.toThrow()
   await expect(runArgs(["service", "--server", url, "start"])).rejects.toThrow()
+})
+
+test("an explicit server reports an empty password variable before probing", async () => {
+  let probes = 0
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      probes += 1
+      return Response.json({ version: OPENCODE_VERSION, pid: process.pid, urls: [] })
+    },
+  })
+
+  await expect(
+    Effect.runPromise(
+      withEnv({ JOLLICODE_PASSWORD: "", OPENCODE_PASSWORD: "legacy-password-fixture" }, () =>
+        ServerConnection.resolve({ server: server.url.href }),
+      ).pipe(Effect.provide(Global.layerWith({})), Effect.provide(NodeFileSystem.layer), Effect.scoped),
+    ),
+  ).rejects.toThrow("JOLLICODE_PASSWORD is empty. Set a password or unset the variable.")
+  expect(probes).toBe(0)
+})
+
+test("a foreground server identifies an explicitly empty password variable", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "jollicode-empty-password-"))
+  try {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        path.join(import.meta.dir, "../src/index.ts"),
+        "serve",
+        "--hostname",
+        "127.0.0.1",
+        "--port",
+        "0",
+      ],
+      {
+        env: isolatedEnv(root, { JOLLICODE_PASSWORD: "", OPENCODE_PASSWORD: "legacy-password-fixture" }),
+        stdout: "pipe",
+        stderr: "pipe",
+        signal: AbortSignal.timeout(15_000),
+      },
+    )
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    const output = stdout + stderr
+    expect(output).toContain("JOLLICODE_PASSWORD is empty")
+    expect(output).not.toContain("legacy-password-fixture")
+    expect(exitCode).toBe(1)
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
 })
 
 test("local config commands do not start or require a server", async () => {
@@ -202,7 +258,7 @@ test("local config commands do not start or require a server", async () => {
     ])
     expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" })
     expect(stdout).toContain('MCP server "demo" added')
-    const config = await Bun.file(path.join(root, "config", "opencode.json")).json()
+    const config = await Bun.file(path.join(root, "config", "jollicode.jsonc")).json()
     expect(config).toMatchObject({
       mcp: {
         servers: {
@@ -210,7 +266,7 @@ test("local config commands do not start or require a server", async () => {
         },
       },
     })
-    expect(await Bun.file(path.join(root, "state", "opencode", ServiceConfig.filename())).exists()).toBe(false)
+    expect(await Bun.file(path.join(root, "state", "jollicode", ServiceConfig.filename())).exists()).toBe(false)
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }

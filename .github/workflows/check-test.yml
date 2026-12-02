@@ -1,14 +1,13 @@
 name: check-test
 
-# Pull requests run the fast tier: the affected unit tests on Linux. The full tier — unit tests on Windows, the
-# compiled builds, and the Playwright suites on both OSes — runs on pushes to dev and beta and on nightly and manual
-# runs. A stable release also runs it through release.yml's gate, with the unit tests and browser suites on Linux
-# only.
+# Pull requests run affected unit tests. Pushes to dev, beta, or opencode-v2, nightly and manual runs, and the
+# stable release gate also run compiled build checks and the Playwright suites on Ubuntu.
 on:
   push:
     branches:
       - dev
       - beta
+      - opencode-v2
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
@@ -23,14 +22,10 @@ on:
         description: Run only the quarantined browser tests (packages/app/e2e/QUARANTINE.md)
         type: boolean
         default: false
-      release_gate:
-        description: Run the unit tests and browser suites on Linux only
-        type: boolean
-        default: false
 
 concurrency:
   # A new push to a pull request cancels its stale run. Every push and manual run keeps its own group, so each
-  # dev and beta commit gets a verdict and a quarantine run never cancels a normal one.
+  # commit gets a verdict and a quarantine run never cancels a normal one.
   group: ${{ case(github.event_name == 'pull_request', format('{0}-{1}', github.workflow, github.event.pull_request.number), format('{0}-{1}', github.workflow, github.run_id)) }}
   cancel-in-progress: true
 
@@ -43,7 +38,7 @@ env:
   # Push and pull request runs test only what changed. Manual runs and the release gate test everything: they
   # have no base commit to diff against.
   AFFECTED: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
-  # Pull requests diff against the merge's first parent; pushes diff against the previous dev head.
+  # Pull requests diff against the merge's first parent; pushes diff against the previous branch head.
   TURBO_SCM_BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || github.event.before }}
   TURBO_SCM_HEAD: ${{ github.sha }}
 
@@ -52,7 +47,7 @@ jobs:
   affected:
     name: affected packages
     if: ${{ !github.event.pull_request.draft && github.event_name != 'pull_request' }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     outputs:
       e2e: ${{ steps.packages.outputs.app }}
     steps:
@@ -79,16 +74,9 @@ jobs:
           bun -e 'const result = await Bun.file("affected.json").json(); console.log(`app=${result.packages.count > 0}`)' >> "$GITHUB_OUTPUT"
 
   unit:
-    name: unit (${{ matrix.settings.name }})
+    name: unit (linux)
     if: ${{ !inputs.quarantine && !github.event.pull_request.draft }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Pull requests and the release gate run Linux only; Windows runs the same tests on pushes and nightly runs.
-        # The release gate skips Windows while Bun crashes in the file watcher on Windows runners in about one run
-        # in five.
-        settings: ${{ fromJSON((github.event_name == 'pull_request' || inputs.release_gate) && '[{"name":"linux","host":"blacksmith-4vcpu-ubuntu-2404"}]' || '[{"name":"linux","host":"blacksmith-4vcpu-ubuntu-2404"},{"name":"windows","host":"blacksmith-4vcpu-windows-2025"}]') }}
-    runs-on: ${{ matrix.settings.host }}
+    runs-on: ubuntu-24.04
     defaults:
       run:
         shell: bash
@@ -97,7 +85,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          # Pull requests diff against the merge's first parent; pushes diff against the previous dev head.
+          # Pull requests diff against the merge's first parent; pushes diff against the previous branch head.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
 
       - name: Setup Node
@@ -109,17 +97,20 @@ jobs:
         uses: ./.github/actions/setup-bun
 
       - name: Test Effect simplification rules
-        if: runner.os == 'Linux'
         run: bun run test:effect-simplification-rules
 
       - name: Check Effect simplifications
-        if: runner.os == 'Linux'
         run: bun run lint:effect-simplifications
 
       - name: Configure git identity
         run: |
           git config --global user.email "bot@opencode.ai"
           git config --global user.name "opencode"
+
+      - name: Install ripgrep
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ripgrep
 
       - name: Run unit tests
         timeout-minutes: 20
@@ -130,16 +121,12 @@ jobs:
             exit 0
           fi
           GITHUB_ACTIONS=false bun turbo test --concurrency=3
-        env:
-          OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER: ${{ runner.os == 'Windows' && 'true' || 'false' }}
 
       - name: Verify packed codemode package
-        if: runner.os == 'Linux'
         working-directory: packages/codemode
         run: bun run pack
 
       - name: Verify packed workerd SDK
-        if: runner.os == 'Linux'
         timeout-minutes: 15
         run: |
           if [ "$AFFECTED" = "true" ]; then
@@ -149,28 +136,18 @@ jobs:
           bun turbo verify:package --filter=@opencode/sdk
 
       - name: Check generated client
-        if: runner.os == 'Linux'
         working-directory: packages/client
         run: bun run check:generated
 
       - name: Check generated OpenAPI document
-        if: runner.os == 'Linux'
         working-directory: packages/protocol
         run: bun run check:generated
 
   build:
-    name: build (${{ matrix.settings.name }})
+    name: build (linux)
     # Compiling the CLI and smoke-testing its service lifecycle is part of the full tier.
     if: ${{ !inputs.quarantine && github.event_name != 'pull_request' && !github.event.pull_request.draft }}
-    strategy:
-      fail-fast: false
-      matrix:
-        settings:
-          - name: linux
-            host: blacksmith-4vcpu-ubuntu-2404
-          - name: windows
-            host: blacksmith-4vcpu-windows-2025
-    runs-on: ${{ matrix.settings.host }}
+    runs-on: ubuntu-24.04
     defaults:
       run:
         shell: bash
@@ -187,17 +164,14 @@ jobs:
       - name: Verify compiled service lifecycle
         timeout-minutes: 10
         working-directory: packages/cli
-        env:
-          NODE_OPTIONS: ${{ runner.os == 'Windows' && '--max-old-space-size=4096' || '' }}
         run: |
           bun run script/build.ts --single --skip-install
           bun run script/service-smoke.ts
 
       # Unit tests import workspace sources and never build the libraries they use, so this checks those builds. The
-      # CLI and app closures hold every library a tested package depends on. The builds are tsc and Bun.build with no
-      # platform-specific steps, and the libraries publish from Linux, so Windows skips them.
+      # CLI and app closures hold every library a tested package depends on.
       - name: Build workspace libraries
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        if: ${{ !cancelled() }}
         timeout-minutes: 10
         run: |
           if [ "$AFFECTED" = "true" ]; then
@@ -216,14 +190,12 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 15
         working-directory: packages/cli
-        env:
-          NODE_OPTIONS: ${{ runner.os == 'Windows' && '--max-old-space-size=4096' || '' }}
         run: |
           bun run script/build-node.ts --single --skip-install --outdir=dist/node
           bun run script/service-smoke.ts --node
 
   e2e-suite:
-    name: e2e (${{ matrix.settings.name }}, ${{ matrix.suite.id }}${{ matrix.quarantine && ', quarantine' || '' }})
+    name: e2e (linux, ${{ matrix.suite.id }}${{ matrix.quarantine && ', quarantine' || '' }})
     needs: affected
     if: needs.affected.outputs.e2e == 'true'
     # Quarantined tests are known red; their legs report without failing the e2e checks.
@@ -231,13 +203,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The release gate runs the Linux browser suites only: the Windows legs still fail on dev pushes often
-        # enough that a stable release must not wait for them. Pushes and nightly runs cover Windows.
-        settings: ${{ fromJSON(inputs.release_gate && '[{"name":"linux","host":"blacksmith-4vcpu-ubuntu-2404"}]' || '[{"name":"linux","host":"blacksmith-4vcpu-ubuntu-2404"},{"name":"windows","host":"blacksmith-4vcpu-windows-2025"}]') }}
         quarantine: ${{ fromJSON(inputs.quarantine && '[true]' || '[false]') }}
         # Playwright splits whole spec files across shards by test count, not duration. Every app-N
         # entry must use the same total, and the entries must cover 1..total. The service worker suite
-        # reuses shard 2's production build. Each component suite runs once per OS in its own leg, so the
+        # reuses shard 2's production build. Each component suite runs in its own leg, so the
         # two suites' story servers and test time are not added up on one runner.
         suite:
           - id: app-1
@@ -246,7 +215,7 @@ jobs:
             shard: 2/2
           - id: session-ui-components
           - id: app-components
-    runs-on: ${{ matrix.settings.host }}
+    runs-on: ubuntu-24.04
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
       # Beta only (packages/app/e2e/QUARANTINE.md): gate legs skip quarantined tests, retry once and stop after 8
@@ -284,7 +253,6 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ steps.playwright-version.outputs.version }}-chromium
 
       - name: Install Playwright system dependencies
-        if: runner.os == 'Linux'
         working-directory: packages/app
         run: bunx playwright install-deps chromium
 
@@ -324,7 +292,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: playwright-${{ matrix.settings.name }}-${{ matrix.suite.id }}${{ matrix.quarantine && '-quarantine' || '' }}-${{ github.run_attempt }}
+          name: playwright-linux-${{ matrix.suite.id }}${{ matrix.quarantine && '-quarantine' || '' }}-${{ github.run_attempt }}
           if-no-files-found: ignore
           retention-days: 7
           path: |
@@ -335,17 +303,11 @@ jobs:
             packages/app/component-tests/test-results
             packages/app/component-tests/playwright-report
 
-  # One check per OS for the browser suites: it passes only when every leg above passed, or when no leg was
-  # needed because the changed packages have no browser tests.
+  # This check passes when every browser suite passed or when the changed packages do not need browser tests.
   e2e:
-    name: e2e (${{ matrix.os }})
+    name: e2e (linux)
     needs: [affected, e2e-suite]
     if: ${{ !cancelled() && !inputs.quarantine && github.event_name != 'pull_request' && !github.event.pull_request.draft }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [linux, windows]
-    # Aggregates results only; these do not need a paid runner.
     runs-on: ubuntu-24.04
     steps:
       - name: Check browser test results

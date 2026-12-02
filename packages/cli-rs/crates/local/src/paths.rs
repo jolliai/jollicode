@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use opencode_util::path::Flavor;
 
 /// The application directory name under each XDG root.
-pub const APP: &str = "opencode";
+pub const APP: &str = "jollicode";
 
 /// The global paths of the TypeScript `Global.Service`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +29,7 @@ impl Paths {
         Self::from_vars(|name| std::env::var_os(name))
     }
 
-    /// Empty XDG values are unset. `OPENCODE_CONFIG_DIR` replaces only config; locks and registration stay in state.
+    /// Empty XDG values are unset. `JOLLICODE_CONFIG_DIR` replaces only config; locks and registration stay in state.
     /// Roots are joined and normalized as `path.join` does, because the lock of a file is keyed by its path text.
     pub fn from_vars(var: impl Fn(&str) -> Option<OsString>) -> io::Result<Self> {
         let set = |name: &str| var(name).filter(|value| !value.is_empty()).map(PathBuf::from);
@@ -42,10 +42,10 @@ impl Paths {
         let data = root("XDG_DATA_HOME", &[".local", "share"]);
         let cache = root("XDG_CACHE_HOME", &[".cache"]);
         let state = root("XDG_STATE_HOME", &[".local", "state"]);
-        let config = set("OPENCODE_CONFIG_DIR").unwrap_or_else(|| root("XDG_CONFIG_HOME", &[".config"]));
+        let config = set("JOLLICODE_CONFIG_DIR").unwrap_or_else(|| root("XDG_CONFIG_HOME", &[".config"]));
         Ok(Self {
-            // `OPENCODE_TEST_HOME` overrides only the home directory.
-            home: var("OPENCODE_TEST_HOME").map(PathBuf::from).unwrap_or(home),
+            // The test home overrides only the home directory.
+            home: var("JOLLICODE_TEST_HOME").or_else(|| var("OPENCODE_TEST_HOME")).map(PathBuf::from).unwrap_or(home),
             bin: cache.join("bin"),
             log: data.join("log"),
             repos: data.join("repos"),
@@ -151,14 +151,14 @@ mod tests {
     #[test]
     fn defaults_follow_home() {
         let p = paths(&[("HOME", "/h")]);
-        assert_eq!(p.data, PathBuf::from("/h/.local/share/opencode"));
-        assert_eq!(p.cache, PathBuf::from("/h/.cache/opencode"));
-        assert_eq!(p.config, PathBuf::from("/h/.config/opencode"));
-        assert_eq!(p.state, PathBuf::from("/h/.local/state/opencode"));
-        assert_eq!(p.bin, PathBuf::from("/h/.cache/opencode/bin"));
-        assert_eq!(p.log, PathBuf::from("/h/.local/share/opencode/log"));
-        assert_eq!(p.repos, PathBuf::from("/h/.local/share/opencode/repos"));
-        assert_eq!(p.locks(), PathBuf::from("/h/.local/state/opencode/locks"));
+        assert_eq!(p.data, PathBuf::from("/h/.local/share/jollicode"));
+        assert_eq!(p.cache, PathBuf::from("/h/.cache/jollicode"));
+        assert_eq!(p.config, PathBuf::from("/h/.config/jollicode"));
+        assert_eq!(p.state, PathBuf::from("/h/.local/state/jollicode"));
+        assert_eq!(p.bin, PathBuf::from("/h/.cache/jollicode/bin"));
+        assert_eq!(p.log, PathBuf::from("/h/.local/share/jollicode/log"));
+        assert_eq!(p.repos, PathBuf::from("/h/.local/share/jollicode/repos"));
+        assert_eq!(p.locks(), PathBuf::from("/h/.local/state/jollicode/locks"));
         assert_eq!(p.home, PathBuf::from("/h"));
     }
 
@@ -166,9 +166,9 @@ mod tests {
     fn xdg_roots_and_config_dir() {
         // Node reads `TMPDIR` on POSIX only and `TEMP` first on Windows.
         let (tmp, expected_tmp) = if cfg!(windows) {
-            (("TEMP", "C:\\Temp\\"), "C:\\Temp\\opencode")
+            (("TEMP", "C:\\Temp\\"), "C:\\Temp\\jollicode")
         } else {
-            (("TMPDIR", "/var/tmp/"), "/var/tmp/opencode")
+            (("TMPDIR", "/var/tmp/"), "/var/tmp/jollicode")
         };
         let p = paths(&[
             ("HOME", "/h"),
@@ -177,15 +177,17 @@ mod tests {
             ("XDG_CACHE_HOME", "/c"),
             ("XDG_CONFIG_HOME", "/x"),
             ("XDG_STATE_HOME", ""),
-            ("OPENCODE_CONFIG_DIR", "/custom"),
-            ("OPENCODE_TEST_HOME", "/t"),
+            ("JOLLICODE_CONFIG_DIR", "/custom"),
+            ("OPENCODE_CONFIG_DIR", "/other-product"),
+            ("JOLLICODE_TEST_HOME", "/t"),
+            ("OPENCODE_TEST_HOME", "/legacy"),
             tmp,
         ]);
-        assert_eq!(p.data, PathBuf::from("/d/opencode"));
-        assert_eq!(p.cache, PathBuf::from("/c/opencode"));
+        assert_eq!(p.data, PathBuf::from("/d/jollicode"));
+        assert_eq!(p.cache, PathBuf::from("/c/jollicode"));
         assert_eq!(p.config, PathBuf::from("/custom"));
         // An empty XDG value is unset.
-        assert_eq!(p.state, PathBuf::from("/h/.local/state/opencode"));
+        assert_eq!(p.state, PathBuf::from("/h/.local/state/jollicode"));
         assert_eq!(p.home, PathBuf::from("/t"));
         assert_eq!(p.tmp, PathBuf::from(expected_tmp));
     }
@@ -216,9 +218,12 @@ mod tests {
     }
 
     #[test]
-    fn empty_config_dir_is_unset() {
-        let p = paths(&[("HOME", "/h"), ("XDG_CONFIG_HOME", "/x"), ("OPENCODE_CONFIG_DIR", "")]);
-        assert_eq!(p.config, PathBuf::from("/x/opencode"));
+    fn an_empty_override_or_an_opencode_config_directory_does_not_replace_jolli_config() {
+        for overrides in [&[("OPENCODE_CONFIG_DIR", "/other-product")][..], &[("JOLLICODE_CONFIG_DIR", "")][..]] {
+            let mut vars = vec![("HOME", "/h"), ("XDG_CONFIG_HOME", "/x")];
+            vars.extend_from_slice(overrides);
+            assert_eq!(paths(&vars).config, PathBuf::from("/x/jollicode"));
+        }
     }
 
     #[test]
@@ -230,10 +235,10 @@ mod tests {
             ("XDG_CONFIG_HOME", ""),
             ("XDG_STATE_HOME", ""),
         ]);
-        assert_eq!(p.data, PathBuf::from("/h/.local/share/opencode"));
-        assert_eq!(p.cache, PathBuf::from("/h/.cache/opencode"));
-        assert_eq!(p.config, PathBuf::from("/h/.config/opencode"));
-        assert_eq!(p.state, PathBuf::from("/h/.local/state/opencode"));
+        assert_eq!(p.data, PathBuf::from("/h/.local/share/jollicode"));
+        assert_eq!(p.cache, PathBuf::from("/h/.cache/jollicode"));
+        assert_eq!(p.config, PathBuf::from("/h/.config/jollicode"));
+        assert_eq!(p.state, PathBuf::from("/h/.local/state/jollicode"));
     }
 
     #[test]

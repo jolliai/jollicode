@@ -240,20 +240,23 @@ fn paths(args: &PathsArgs) -> error::Result<()> {
 }
 
 fn database(data: &Path) -> String {
-    let filename = std::env::var("OPENCODE_DB").unwrap_or_else(|_| {
+    let filename = std::env::var("JOLLICODE_DB").unwrap_or_else(|_| {
         let channel = Channels::from_env().channel;
-        let disabled = matches!(std::env::var("OPENCODE_DISABLE_CHANNEL_DB").as_deref(), Ok("1" | "true"));
+        let setting =
+            std::env::var("JOLLICODE_DISABLE_CHANNEL_DB").or_else(|_| std::env::var("OPENCODE_DISABLE_CHANNEL_DB"));
+        let disabled = matches!(setting.as_deref(), Ok("1" | "true"));
         if disabled || matches!(channel.as_str(), "latest" | "dev" | "beta" | "next" | "prod") {
-            return "opencode.db".to_owned();
+            return "jollicode.db".to_owned();
         }
         let safe: String = channel
-            .chars()
-            .map(|c| match c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                true => c,
-                false => '-',
+            .encode_utf16()
+            .map(|unit| {
+                char::from_u32(u32::from(unit))
+                    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+                    .unwrap_or('-')
             })
             .collect();
-        format!("opencode-{safe}.db")
+        format!("jollicode-{safe}.db")
     });
     if filename == ":memory:" {
         return filename;

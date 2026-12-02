@@ -14,7 +14,7 @@ import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerProcess } from "../src/process"
 
-const authorization = `Basic ${btoa("opencode:secret")}`
+const authorization = `Basic ${btoa("jolli:secret")}`
 
 const start = Effect.fnUntraced(function* (machines: boolean) {
   const directory = (yield* tmpdirScoped("opencode-machine-routes-")).path

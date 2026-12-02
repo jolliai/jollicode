@@ -1,10 +1,24 @@
 export * as Config from "./config.js"
 
+import { Brand } from "@opencode/util/brand"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import path from "path"
 import { isDeepStrictEqual } from "node:util"
-import { applyEdits, modify, type ParseError, parse } from "jsonc-parser"
-import { Context, Effect, FiberHandle, FiberMap, Layer, Option, PubSub, Ref, Schema, Semaphore, Stream } from "effect"
+import { applyEdits, findNodeAtLocation, modify, type ParseError, parse, parseTree } from "jsonc-parser"
+import {
+  Context,
+  Effect,
+  FiberHandle,
+  FiberMap,
+  Layer,
+  Option,
+  PubSub,
+  Ref,
+  Result,
+  Schema,
+  Semaphore,
+  Stream,
+} from "effect"
 import { Directory, Document, Info, type Patch, type Entry, Event } from "@opencode/schema/config"
 import { App } from "./app.js"
 import { Credential } from "./credential.js"
@@ -26,6 +40,8 @@ import { Connection } from "@opencode/schema/connection"
 import { WellKnown } from "./wellknown.js"
 import { AppProcess } from "@opencode/util/process"
 import { ChildProcess } from "effect/process"
+
+const configContentSource = `${Brand.envPrefix}CONFIG_CONTENT`
 
 export function latest<K extends keyof Info>(entries: readonly Entry[], key: K): Info[K] | undefined {
   return entries.findLast((entry): entry is Document => entry.type === "document" && entry.info[key] !== undefined)
@@ -71,6 +87,7 @@ export const Options = Schema.Struct({
   claude: Schema.optional(Schema.Boolean),
   file: Schema.optional(Schema.String),
   content: Schema.optional(Schema.String),
+  contentSource: Schema.optional(Schema.String),
 })
 export type Options = typeof Options.Type
 
@@ -288,12 +305,17 @@ export const layer = (options?: Options) =>
         return info ? [new Document({ type: "document", path: plist, info })] : []
       })
 
-      const loadDirectory = Effect.fnUntraced(function* (directory: AbsolutePath, references: Set<string>) {
+      const loadDirectory = Effect.fnUntraced(function* (
+        directory: AbsolutePath,
+        references: Set<string>,
+        scope: NonNullable<Directory["scope"]>,
+        names: readonly string[] = ConfigDiscovery.names,
+      ) {
         return [
-          ...(yield* Effect.forEach(ConfigDiscovery.names, (file) =>
-            loadFile(path.join(directory, file), references),
-          ).pipe(Effect.map((configs) => configs.filter((config): config is Document => config !== undefined)))),
-          new Directory({ type: "directory", path: directory }),
+          ...(yield* Effect.forEach(names, (file) => loadFile(path.join(directory, file), references)).pipe(
+            Effect.map((configs) => configs.filter((config): config is Document => config !== undefined)),
+          )),
+          new Directory({ type: "directory", path: directory, scope }),
         ]
       })
 
@@ -310,16 +332,17 @@ export const layer = (options?: Options) =>
               Effect.orDie,
             )
           : []
+        const inlineSource = options?.contentSource ?? configContentSource
         const content =
           options?.content !== undefined
             ? yield* ConfigVariable.substitute({
                 type: "virtual",
-                source: "OPENCODE_CONFIG_CONTENT",
+                source: inlineSource,
                 dir: location.directory,
                 text: options.content,
                 references,
               }).pipe(
-                Effect.flatMap((text) => parseInfo(text, "OPENCODE_CONFIG_CONTENT")),
+                Effect.flatMap((text) => parseInfo(text, inlineSource)),
                 Effect.map((info) => (info ? [new Document({ type: "document", info })] : [])),
                 Effect.orDie,
               )
@@ -330,7 +353,9 @@ export const layer = (options?: Options) =>
         // in reverse load order, so managed policies split off and load first
         // to keep final file-based authority.
         const managed = [
-          ...(sources.system?.present ? yield* loadDirectory(sources.system.path, references).pipe(Effect.orDie) : []),
+          ...(sources.system?.present
+            ? yield* loadDirectory(sources.system.path, references, "managed").pipe(Effect.orDie)
+            : []),
           ...(sources.preferences ? yield* loadPreferences(sources.preferences, references).pipe(Effect.orDie) : []),
         ]
         const managedPolicies = managed
@@ -355,11 +380,11 @@ export const layer = (options?: Options) =>
         // their settings, and since policies evaluate earliest-loaded first, only managed policies outrank theirs.
         // Global entries sit below explicit and direct files; project directories rank above them.
         const globalSupplementary = sources.global
-          ? yield* loadDirectory(sources.global, references).pipe(Effect.orDie)
+          ? yield* loadDirectory(sources.global, references, "global", ConfigDiscovery.globalNames).pipe(Effect.orDie)
           : []
         const projectSupplementary = yield* Effect.forEach(
           sources.project.filter((root) => root.present),
-          (root) => loadDirectory(root.path, references),
+          (root) => loadDirectory(root.path, references, "project"),
         ).pipe(
           Effect.orDie,
           Effect.map((entries) => entries.flat()),
@@ -406,7 +431,7 @@ export const layer = (options?: Options) =>
           integrationResults: new Map(integrated.map((result) => [result.document.integrationID, result])),
           configs: [
             ...below,
-            ...(overlay?.present ? yield* loadDirectory(overlay.path, references).pipe(Effect.orDie) : []),
+            ...(overlay?.present ? yield* loadDirectory(overlay.path, references, "project").pipe(Effect.orDie) : []),
             ...above,
           ],
           sources: effective,
@@ -523,21 +548,36 @@ export const layer = (options?: Options) =>
       const update = Effect.fn("Config.update")(
         function* (patch: Patch) {
           const directory = initial.global ?? AbsolutePath.make(globalService.config)
-          const candidates = ConfigDiscovery.names.map((name) => path.join(directory, name))
-          const filepath =
-            (yield* Effect.filter(candidates, fs.isFile)).at(-1) ?? path.join(directory, "opencode.jsonc")
-          const text = (yield* fs.readFileStringSafe(filepath)) ?? "{}\n"
+          const candidates = ConfigDiscovery.globalNames.toReversed().map((name) => path.join(directory, name))
+          const target = yield* Effect.findFirstFilter(candidates, (filepath) =>
+            Effect.gen(function* () {
+              if (!(yield* fs.isFile(filepath))) return Result.failVoid
+              const text = yield* fs.readFileStringSafe(filepath)
+              if (text === undefined) return Result.failVoid
+              if (patch.shell === null) {
+                // Clearing a setting edits the file that supplied it, which can be a lower-priority file.
+                const root = parseTree(text)
+                if (!root || !findNodeAtLocation(root, ["shell"])) return Result.failVoid
+              }
+              return Result.succeed({ filepath, text })
+            }),
+          )
+          if (patch.shell === null && Option.isNone(target)) return
+          const file = Option.getOrElse(target, () => ({
+            filepath: path.join(directory, `${Brand.bin}.jsonc`),
+            text: "{}\n",
+          }))
           const updated = yield* Effect.try({
             try: () =>
               applyEdits(
-                text,
-                modify(text, ["shell"], patch.shell ?? undefined, {
+                file.text,
+                modify(file.text, ["shell"], patch.shell ?? undefined, {
                   formattingOptions: { tabSize: 2, insertSpaces: true },
                 }),
               ),
             catch: (cause) => new FSUtil.FileSystemError({ method: "config.update", cause }),
           })
-          yield* fs.writeWithDirs(filepath, updated.endsWith("\n") ? updated : `${updated}\n`)
+          yield* fs.writeWithDirs(file.filepath, updated.endsWith("\n") ? updated : `${updated}\n`)
           yield* requestReload
         },
         (effect) => updateLock.withPermit(effect),

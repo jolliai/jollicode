@@ -1,9 +1,21 @@
 import { expect, test } from "bun:test"
-import { globalConfigDirectory, serviceConfigFile } from "./config-file"
+import { serviceConfigFile, serviceSetupCopy, serviceSetupTarget } from "./config-file"
+import en from "./i18n/en"
+import zh from "./i18n/zh"
+
+const selectedDirectory = (...input: Parameters<typeof serviceSetupTarget>) => serviceSetupTarget(...input).directory
 
 const global = "/home/kit/.config/opencode/opencode.jsonc"
 
 const project = "/work/acme/.opencode/opencode.jsonc"
+
+test("setup keeps localized copy and shows the app brand for the built-in server", () => {
+  expect(serviceSetupCopy(en["setup.mcp"], true)).toBe("Add a server with Jolli Code")
+  expect(serviceSetupCopy(zh["setup.mcp"], true)).toBe("用 Jolli Code 添加服务器")
+  expect(serviceSetupCopy(en["setup.mcp.prompt"], true)).toContain("global Jolli Code config")
+  expect(serviceSetupCopy(en["setup.mcp.prompt"], false)).toBe(en["setup.mcp.prompt"])
+  expect(serviceSetupCopy(en["setup.mcp.projectPrompt"], true)).toBe(en["setup.mcp.projectPrompt"])
+})
 
 test("a project file that sets a service without entries does not hide the global file's entries", () => {
   const entries = [
@@ -52,12 +64,50 @@ test("setup sessions run in the global configuration's directory, never an ances
     projectRoot,
   ]
 
-  expect(globalConfigDirectory(entries, "/work/acme")).toBe("/home/kit/.config/opencode")
+  expect(selectedDirectory(entries, "/work/acme")).toBe("/home/kit/.config/opencode")
   // With global configuration off, the ancestor's directory is still not taken for the global one.
   expect(
-    globalConfigDirectory(
+    selectedDirectory(
       [{ type: "document", path: ancestor, info: {} }, { type: "document", path: project, info: {} }, projectRoot],
       "/work/acme",
     ),
   ).toBe("/work/acme")
+  expect(selectedDirectory([{ type: "directory", path: "C:\\work\\.jollicode\\" }], "C:\\work\\acme")).toBe(
+    "C:\\work\\acme",
+  )
+})
+
+test("a global override can use a dot directory outside the project tree", () => {
+  expect(selectedDirectory([{ type: "directory", path: "/home/kit/.jollicode" }], "/work/acme")).toBe(
+    "/home/kit/.jollicode",
+  )
+  expect(selectedDirectory([{ type: "directory", path: "C:\\Configs\\.opencode\\" }], "c:\\work\\acme")).toBe(
+    "C:\\Configs\\.opencode",
+  )
+  expect(selectedDirectory([{ type: "directory", path: "C:\\Work\\.jollicode\\" }], "c:\\work\\acme")).toBe(
+    "c:\\work\\acme",
+  )
+})
+
+test.each([
+  { global: "/home/kit/.jollicode", project: "/home/kit/work" },
+  { global: "C:\\Users\\kit\\.jollicode", project: "c:\\Users\\kit\\work" },
+])("setup honors global scope for $global", (input) => {
+  expect(
+    serviceSetupTarget(
+      [
+        { type: "directory", path: input.project, scope: "project" },
+        { type: "directory", path: input.global, scope: "global" },
+      ],
+      input.project,
+    ),
+  ).toEqual({ directory: input.global, scope: "global" })
+})
+
+test.each(["managed", "project"] as const)("a %s config source falls back to project setup", (scope) => {
+  const project = "/work/acme"
+  expect(serviceSetupTarget([{ type: "directory", path: "/custom", scope }], project)).toEqual({
+    directory: project,
+    scope: "project",
+  })
 })

@@ -19,6 +19,7 @@ import { Agent } from "@opencode/schema/agent"
 import { Project } from "../project.js"
 import { AbsolutePath } from "../schema.js"
 import { ProjectTable } from "../project/sql.js"
+import { normalizeV1ProjectedMessage } from "./v1-projected-message.js"
 
 export type SourceMessage = {
   readonly id: string
@@ -41,6 +42,7 @@ export type TransformInput = {
   readonly session: typeof SessionTable.$inferSelect
   readonly messages: ReadonlyArray<SourceMessage>
   readonly parts: ReadonlyArray<SourcePart>
+  readonly projections?: ReadonlyArray<ProjectedMessage>
 }
 
 export type Warning = {
@@ -206,7 +208,7 @@ const NEXT_SESSION_COLUMNS = {
   time_suspended: "nullable",
 } satisfies NextColumns<NextSession>
 
-type NextMessage = {
+type ProjectedMessage = {
   readonly id: string
   readonly session_id: string
   readonly type: string
@@ -222,6 +224,7 @@ const EVENT_DELETE_BATCH_SIZE = 1_000
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 const decodeMessage = Schema.decodeUnknownOption(SessionV1.Info)
 const decodePart = Schema.decodeUnknownOption(SessionV1.Part)
+const encodeProjectedMessage = Schema.encodeSync(SessionMessage.Info)
 let runtimeState: RuntimeState = { status: "idle" }
 
 export function transformSession(input: TransformInput): TransformResult {
@@ -274,9 +277,11 @@ export function transformSession(input: TransformInput): TransformResult {
     .sort((a, b) => a.row.id.localeCompare(b.row.id))
   const byMessage = Map.groupBy(parts, (item) => item.row.message_id)
   const paired = new Set<string>()
-  const used = new Set(messages.map((item) => item.row.id))
-  const projected = messages
-    .flatMap((item) => {
+  const projections = input.projections ?? []
+  const legacyIDs = new Set(messages.map((item) => item.row.id))
+  const used = new Set([...legacyIDs, ...projections.map((row) => row.id)])
+  const ordinary = messages
+    .map((item) => {
       if (paired.has(item.row.id)) return []
       const owned = byMessage.get(item.row.id)?.map((part) => part.value) ?? []
       if (item.value.role === "user") {
@@ -442,7 +447,20 @@ export function transformSession(input: TransformInput): TransformResult {
         }),
       ]
     })
-    .map((item, seq) => ({ ...item, seq }))
+    .filter((group) => group.length > 0)
+  const supplemental = projections.flatMap((source) => {
+    // A decodable ordinary row owns its ID even when the converter deliberately omits it.
+    if (legacyIDs.has(source.id)) return []
+    const message = normalizeV1ProjectedMessage(source)
+    if (message) return [{ message, row: row(source, encodeProjectedMessage(message)) }]
+    warnings.push({ reason: "invalid-projected-message", sessionID: input.session.id, messageID: source.id })
+    return []
+  })
+  const projected = (
+    projections.length
+      ? mergeHistory([...ordinary, ...supplemental.map((extra) => [extra.row])], projections)
+      : ordinary.flat()
+  ).map((message, seq) => ({ ...message, seq }))
   const last = projected.at(-1)
   const notice = last === undefined ? undefined : legacyToolNotice(projected)
   const migrated =
@@ -461,9 +479,16 @@ export function transformSession(input: TransformInput): TransformResult {
             },
           },
         ]
-  const assistants = messages
-    .map((item) => item.value)
-    .filter((item): item is SessionV1.Assistant => item.role === "assistant")
+  const legacyAssistants = messages.filter(
+    (item): item is (typeof messages)[number] & { value: SessionV1.Assistant } => item.value.role === "assistant",
+  )
+  const assistantIDs = new Set(legacyAssistants.map((item) => item.row.id))
+  const assistants = [
+    ...legacyAssistants.map((item) => item.value),
+    ...supplemental.flatMap((extra) =>
+      extra.message.type === "assistant" && !assistantIDs.has(extra.row.id) ? [extra.message] : [],
+    ),
+  ]
   const latestUser = messages.findLast((item) => {
     if (item.value.role !== "user") return false
     const owned = byMessage.get(item.row.id) ?? []
@@ -483,18 +508,39 @@ export function transformSession(input: TransformInput): TransformResult {
               variant: latestUser.value.model.variant ?? "default",
             }
           : null),
-      cost: assistants.reduce((total, item) => total + item.cost, 0),
-      tokens_input: assistants.reduce((total, item) => total + item.tokens.input, 0),
-      tokens_output: assistants.reduce((total, item) => total + item.tokens.output, 0),
-      tokens_reasoning: assistants.reduce((total, item) => total + item.tokens.reasoning, 0),
-      tokens_cache_read: assistants.reduce((total, item) => total + item.tokens.cache.read, 0),
-      tokens_cache_write: assistants.reduce((total, item) => total + item.tokens.cache.write, 0),
+      cost: assistants.reduce((total, item) => total + (item.cost ?? 0), 0),
+      tokens_input: assistants.reduce((total, item) => total + (item.tokens?.input ?? 0), 0),
+      tokens_output: assistants.reduce((total, item) => total + (item.tokens?.output ?? 0), 0),
+      tokens_reasoning: assistants.reduce((total, item) => total + (item.tokens?.reasoning ?? 0), 0),
+      tokens_cache_read: assistants.reduce((total, item) => total + (item.tokens?.cache.read ?? 0), 0),
+      tokens_cache_write: assistants.reduce((total, item) => total + (item.tokens?.cache.write ?? 0), 0),
       revert: null,
       time_compacting: null,
     },
     watermark: migrated.length - 1,
     warnings,
   }
+}
+
+function mergeHistory(
+  groups: ReadonlyArray<TransformResult["messages"]>,
+  projections: ReadonlyArray<ProjectedMessage>,
+): TransformResult["messages"] {
+  // Archive order anchors shared and projection-only rows. Keep any split synthetic rows beside their source.
+  const byID = new Map(groups.map((group) => [group[0].id, group]))
+  const archivedIDs = new Set(projections.map((source) => source.id))
+  const unanchored = groups.filter((group) => !archivedIDs.has(group[0].id))
+  const merged: Array<TransformResult["messages"][number]> = []
+  let index = 0
+  for (const source of projections.toSorted((a, b) => a.seq - b.seq)) {
+    const group = byID.get(source.id)
+    if (!group) continue
+    while (index < unanchored.length && unanchored[index][0].time_created <= group[0].time_created) {
+      merged.push(...unanchored[index++])
+    }
+    merged.push(...group)
+  }
+  return [...merged, ...unanchored.slice(index).flat()]
 }
 
 export function status(): Effect.Effect<Status, never, Database.Service> {
@@ -548,19 +594,32 @@ export function run(
       const state = yield* readState(db)
       if (state?.phase === "completed") return { status: "completed" as const }
       if (!(yield* hasLegacySessions(db))) return { status: "completed" as const }
+      const hasProjections = !!(yield* db.get(
+        sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_jolli_v1_session_message'`,
+      ))
       const now = Date.now()
       yield* db.run(sql`
           INSERT OR IGNORE INTO project (id, worktree, time_created, time_updated, time_active, sandboxes)
           VALUES (${Project.ID.global}, ${path.parse(global.data).root}, ${now}, ${now}, ${now}, '[]')
         `)
-      if (state === undefined)
+      if (state === undefined) {
+        // Keep the event history for existing V2 sessions whose legacy projections are archived.
+        const discard = hasProjections
+          ? sql`
+              WHERE NOT EXISTS (
+                SELECT 1 FROM session_v2
+                JOIN _jolli_v1_session_message AS legacy ON legacy.session_id = session_v2.id
+                WHERE session_v2.id = event.aggregate_id
+              )
+            `
+          : sql``
         yield* db
           .transaction((tx) =>
             Effect.gen(function* () {
               while (true) {
                 yield* tx.run(sql`
                     DELETE FROM event
-                    WHERE rowid IN (SELECT rowid FROM event LIMIT ${EVENT_DELETE_BATCH_SIZE})
+                    WHERE rowid IN (SELECT rowid FROM event ${discard} LIMIT ${EVENT_DELETE_BATCH_SIZE})
                   `)
                 const deleted = (yield* tx.get<{ value: number }>(sql`SELECT changes() AS value`))?.value ?? 0
                 if (deleted < EVENT_DELETE_BATCH_SIZE) break
@@ -573,7 +632,14 @@ export function run(
             }),
           )
           .pipe(Effect.orDie)
-      const sourceTotal = yield* countNextSessions(nextPath(options, global.data))
+      }
+      const sourcePath =
+        options.nextDatabasePath ??
+        ((yield* db.get<{ file: string }>(sql`SELECT file FROM pragma_database_list WHERE name = 'main'`))?.file
+          ? // The upstream preview database differs from the v1 Jolli next-channel database.
+            path.join(global.data, "opencode-next.db")
+          : undefined)
+      const sourceTotal = yield* countNextSessions(sourcePath)
       const legacyTotal = (yield* db.get<{ value: number }>(sql`SELECT COUNT(*) AS value FROM session`))?.value ?? 0
       const cursor = state?.phase === "sessions" ? state.cursor : undefined
       const migrated =
@@ -583,7 +649,7 @@ export function run(
           : 0
       const denominator = sourceTotal + legacyTotal
       updateProgress({ label: "Migrating sessions", numerator: migrated, denominator })
-      yield* importNextDatabase(db, nextPath(options, global.data), (completed) => {
+      yield* importNextDatabase(db, sourcePath, (completed) => {
         updateProgress({ label: "Migrating sessions", numerator: migrated + completed, denominator })
       })
       updateProgress({ label: "Migrating sessions", numerator: migrated + sourceTotal, denominator })
@@ -647,6 +713,23 @@ export function run(
                   set: { value: { phase: "sessions", cursor: nextID.id }, time_updated: Date.now() },
                 })
                 .run()
+              const projections = hasProjections
+                ? yield* tx.all<ProjectedMessage>(sql`
+                    SELECT id, session_id, type, seq, time_created, time_updated, data
+                    FROM _jolli_v1_session_message
+                    WHERE session_id = ${nextID.id}
+                    ORDER BY seq
+                  `)
+                : []
+              if (projections.length > 0 && (yield* tx.get(sql`SELECT 1 FROM session_v2 WHERE id = ${nextID.id}`))) {
+                yield* Effect.logWarning(
+                  "Kept existing V2 session; V1 projected messages remain in the legacy archive",
+                  {
+                    sessionID: nextID.id,
+                  },
+                )
+                return
+              }
               if (projectID !== nextID.project_id)
                 yield* Effect.logWarning("Reassigned V1 session with missing project", {
                   sessionID: nextID.id,
@@ -697,7 +780,12 @@ export function run(
               const sourceParts = yield* tx.all<SourcePart>(
                 sql`SELECT id, message_id, session_id, time_created, time_updated, data FROM part WHERE session_id = ${next.id}`,
               )
-              const transformed = transformSession({ session: next, messages: sourceMessages, parts: sourceParts })
+              const transformed = transformSession({
+                session: next,
+                messages: sourceMessages,
+                parts: sourceParts,
+                projections,
+              })
               yield* Effect.forEach(transformed.warnings, (warning) =>
                 Effect.logWarning("Skipped V1 migration row", warning),
               )
@@ -796,12 +884,6 @@ function resolveDirectory(directory: string) {
   })
 }
 
-function nextPath(options: Options, data: string) {
-  if (options.nextDatabasePath) return options.nextDatabasePath
-  if (process.env.OPENCODE_DB === ":memory:") return undefined
-  return path.join(data, "opencode-next.db")
-}
-
 function openNextDatabase(sourcePath: string) {
   return Effect.acquireRelease(
     Effect.gen(function* () {
@@ -857,7 +939,7 @@ function importNextDatabase(
         }
         const messages = source
           .query<
-            NextMessage,
+            ProjectedMessage,
             [string]
           >("SELECT id, session_id, type, seq, time_created, time_updated, data FROM session_message WHERE session_id = ? ORDER BY seq")
           .all(session.id)

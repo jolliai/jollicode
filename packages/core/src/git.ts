@@ -4,6 +4,7 @@ import os from "os"
 import path from "path"
 import { Cause, Context, Deferred, Effect, Exit, Layer, Option, Schedule, Schema } from "effect"
 import { ChildProcess } from "effect/process"
+import { BrandEnv } from "@opencode/util/brand-env"
 import { AbsolutePath, RelativePath } from "./schema.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import { AppProcess } from "@opencode/util/process"
@@ -149,6 +150,7 @@ export interface Interface {
       repository: Repository
       directory: AbsolutePath
       ref?: string
+      newBranch?: string
     }) => Effect.Effect<Repository, WorktreeError>
     readonly remove: (input: {
       repository: Repository
@@ -407,8 +409,11 @@ const layer = Layer.effect(
         .run(
           ChildProcess.make(gitExecutable(), repositoryArgs(repository, args), {
             cwd: repository.worktree,
-            env: options?.index ? { ...options.env, GIT_INDEX_FILE: options.index } : options?.env,
-            extendEnv: true,
+            env: {
+              ...BrandEnv.childEnv(),
+              ...options?.env,
+              ...(options?.index ? { GIT_INDEX_FILE: options.index } : {}),
+            },
           }),
           { stdin: options?.stdin, maxOutputBytes: options?.maxOutputBytes },
         )
@@ -1389,7 +1394,7 @@ const layer = Layer.effect(
       cwd = repository.worktree,
     ) {
       const result = yield* proc
-        .run(ChildProcess.make(gitExecutable(), args, { cwd, extendEnv: true, stdin: "ignore" }))
+        .run(ChildProcess.make(gitExecutable(), args, { cwd, env: BrandEnv.childEnv(), stdin: "ignore" }))
         .pipe(
           Effect.mapError(
             (cause) => new WorktreeError({ operation, directory: worktreeDirectory, message: cause.message, cause }),
@@ -1409,11 +1414,41 @@ const layer = Layer.effect(
       repository: Repository
       directory: AbsolutePath
       ref?: string
+      newBranch?: string
     }) {
+      const args = ["worktree", "add"]
+      if (input.newBranch === undefined) args.push("--detach")
+      if (input.newBranch !== undefined) {
+        // Generated branch refs must also work on case-insensitive filesystems.
+        const refs = (yield* worktreeRun(
+          "create",
+          input.repository,
+          ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"],
+          input.directory,
+        ))
+          .trimEnd()
+          .toLowerCase()
+          .split(/\r?\n/)
+        const requested = input.newBranch
+        const requestedFolded = requested.toLowerCase()
+        const base = refs.some((ref) => requestedFolded.startsWith(`${ref}/`))
+          ? requested.replaceAll("/", "-")
+          : requested
+        const refOccupied = (name: string) => {
+          const folded = name.toLowerCase()
+          return refs.some((ref) => ref === folded || ref.startsWith(`${folded}/`))
+        }
+        let branch = base
+        let suffix = 2
+        while (refOccupied(branch)) {
+          branch = `${base}-${suffix++}`
+        }
+        args.push("-b", branch)
+      }
       yield* worktreeRun(
         "create",
         input.repository,
-        ["worktree", "add", "--detach", "--", input.directory, input.ref ?? "HEAD"],
+        [...args, "--", input.directory, input.ref ?? "HEAD"],
         input.directory,
       )
       const repository = yield* discover(input.directory)
@@ -1512,7 +1547,7 @@ function execute(cwd: string, proc: AppProcess.Interface, args: string[]) {
     .run(
       ChildProcess.make(gitExecutable(), args, {
         cwd,
-        extendEnv: true,
+        env: BrandEnv.childEnv(),
         stdin: "ignore",
       }),
     )

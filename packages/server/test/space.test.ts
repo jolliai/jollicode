@@ -6,7 +6,7 @@ import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
 
-const authorization = `Basic ${btoa("opencode:secret")}`
+const authorization = `Basic ${btoa("jolli:secret")}`
 
 const client = (handler: (request: Request) => Promise<Response>, headers?: Record<string, string>) =>
   OpenCode.make({

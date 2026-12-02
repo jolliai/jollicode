@@ -84,10 +84,8 @@ jobs:
   # ---- Gate: the full check suite, before anything is published ------------------------------------------------
 
   # release.yml does not wait for the check-test push run on the same commit, so a stable release would publish
-  # whatever that run later says. This gate runs the suite — the compiled builds on both OSes, and the unit tests and
-  # browser suites on Linux — before the release is tagged or anything is published. Windows unit tests are left
-  # out while Bun crashes in the file watcher on Windows runners; pushes still run them. Dev and beta builds skip
-  # the gate: check-test already runs on pushes to those branches.
+  # whatever that run later says. This gate runs the full check suite on Ubuntu before the release is tagged or
+  # anything is published. Dev and beta builds skip the gate because check-test already runs on pushes to those branches.
   verify:
     needs: plan
     if: needs.plan.outputs.channel == 'latest'
@@ -95,8 +93,6 @@ jobs:
       contents: read
       checks: write
     uses: ./.github/workflows/check-test.yml
-    with:
-      release_gate: true
 
   # A versioned release builds from a commit with its versions and changelog on the dispatched dev commit,
   # tagged v<version>. Runs git only. Waits for verify, so a stable release is tagged only after the gate passes.
@@ -200,7 +196,7 @@ jobs:
           OPENCODE_RELEASE_NOTES: ${{ needs.plan.outputs.channel == 'latest' && inputs.release_notes || '' }}
           GH_TOKEN: ${{ github.token }} # read-only; raises the rate limit for Bun release downloads
       - name: Verify bundled models catalog
-        run: bun packages/cli/script/catalog-smoke.ts packages/cli/dist/cli-linux-x64/bin/opencode
+        run: bun packages/cli/script/catalog-smoke.ts packages/cli/dist/cli-linux-x64/bin/jollicode
         env:
           OPENCODE_MODELS_SNAPSHOT: ${{ github.workspace }}/.cache/models-catalog/api.json
       - name: Upload

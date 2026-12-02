@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { Brand } from "@opencode/util/brand"
 import { $ } from "bun"
 import pkg from "../package.json"
 import { Script } from "@opencode/script"
@@ -18,10 +19,11 @@ await mkdir(archiveDir, { recursive: true })
 await packDistribution({
   root,
   name: pkg.name,
-  command: "opencode",
+  command: Brand.bin,
   legacyCommand: "opencode2",
-  binary: "opencode",
+  binary: Brand.bin,
   packagePrefix: "@opencode/cli-",
+  archivePrefix: "opencode",
   archive: (target) => target.startsWith("linux-"),
 })
 if (existsSync(path.join(root, "node"))) {
@@ -31,6 +33,7 @@ if (existsSync(path.join(root, "node"))) {
     command: "opencode2-node",
     binary: "opencode2-node",
     packagePrefix: "@opencode/cli-node-",
+    archivePrefix: "opencode2-node",
     archive: () => true,
   })
 }
@@ -42,6 +45,7 @@ async function packDistribution(input: {
   legacyCommand?: string
   binary: string
   packagePrefix: string
+  archivePrefix: string
   archive: (target: string) => boolean
 }) {
   const binaries: Record<string, string> = {}
@@ -102,6 +106,7 @@ async function packDistribution(input: {
           path.join(input.root, `${input.packagePrefix.replace("@opencode/", "")}${target}`, "bin"),
           target,
           input.binary,
+          input.archivePrefix,
         ),
       ),
   )
@@ -112,7 +117,7 @@ async function pack(directory: string) {
   await $`bun pm pack --destination ${npmDir}`.cwd(directory)
 }
 
-async function archive(bin: string, target: string, binary: string) {
+async function archive(bin: string, target: string, binary: string, prefix: string) {
   const executable = `${binary}${target.startsWith("windows-") ? ".exe" : ""}`
   const source = path.join(bin, executable)
   if (!(await Bun.file(source).exists()) || !Bun.file(source).size) throw new Error(`Missing binary: ${source}`)
@@ -120,7 +125,7 @@ async function archive(bin: string, target: string, binary: string) {
   await chmod(source, 0o755)
   await utimes(source, new Date("1980-01-01T00:00:00Z"), new Date("1980-01-01T00:00:00Z"))
   const extension = target.startsWith("linux-") ? "tar.gz" : "zip"
-  const output = path.join(archiveDir, `${binary}-${target}.${extension}`)
+  const output = path.join(archiveDir, `${prefix}-${target}.${extension}`)
   await rm(output, { force: true })
   if (extension === "tar.gz") {
     await $`tar --mtime=@0 --owner=0 --group=0 --numeric-owner -czf ${output} -C ${bin} ${executable}`

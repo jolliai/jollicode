@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
 import { Effect } from "effect"
+import { ChildProcess } from "effect/process"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Environment } from "@opencode/core/environment/index"
@@ -11,6 +12,7 @@ import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { RelativePath } from "@opencode/core/schema"
 import { GrepTool } from "@opencode/core/tool/plugin/grep"
 import { tmpdirScoped, withTempDir } from "./fixture/tmpdir"
+import { childEnvFixture, withEnv } from "./fixture/env"
 import { testEffect } from "./lib/effect"
 import { tempLocationLayer } from "./fixture/location"
 
@@ -19,6 +21,42 @@ const it = testEffect(
 )
 
 describe("Ripgrep", () => {
+  it.live("filters the local child environment and leaves remote inheritance to the remote spawner", () =>
+    withEnv(childEnvFixture, () =>
+      Effect.gen(function* () {
+        const tmp = yield* tmpdirScoped()
+        yield* Effect.promise(() => Bun.write(path.join(tmp.path, "match.txt"), "needle"))
+        const local = yield* Environment.Service
+        const ripgrep = yield* Ripgrep.Service
+        const commands: ChildProcess.StandardCommand[] = []
+        const spawner = {
+          ...local.spawner,
+          spawn: (command: ChildProcess.Command) => {
+            if (command._tag === "StandardCommand") commands.push(command)
+            return local.spawner.spawn(command)
+          },
+        }
+        const search = (environment: Environment.Interface) =>
+          ripgrep.glob({ environment, cwd: tmp.path, pattern: "*.txt", limit: 10 })
+        const expected = [RelativePath.make("match.txt")]
+
+        expect((yield* search({ ...local, spawner })).map((file) => file.path)).toEqual(expected)
+        const command = commands[0]
+        if (!command) throw new Error("Ripgrep did not spawn a local process")
+        expect(command.options.extendEnv).toBe(false)
+        expect(command.options.env?.CHILD_ENV_TEST_KEEP).toBe(childEnvFixture.CHILD_ENV_TEST_KEEP)
+        expect(command.options.env?.JOLLICODE_PASSWORD).toBeUndefined()
+        expect(command.options.env?.OPENCODE_SERVER_PASSWORD).toBeUndefined()
+        expect(command.options.env?.JOLLICODE_JOLLI_TOKEN).toBeUndefined()
+
+        const remote = { ...local, local: false, spawner, rg: Effect.succeed(command.command) }
+        expect((yield* search(remote)).map((file) => file.path)).toEqual(expected)
+        expect(commands[1]?.options.extendEnv).toBe(true)
+        expect(commands[1]?.options.env).toBeUndefined()
+      }),
+    ),
+  )
+
   // Creating a file symlink can require elevated privileges on Windows.
   describe.skipIf(process.platform === "win32")("partial results", () => {
     it.live("keeps matching files when an ignore glob is malformed and a symlink is broken", () =>

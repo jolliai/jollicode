@@ -4,7 +4,7 @@ use std::ffi::OsString;
 
 use crate::lock;
 
-/// The channel when `OPENCODE_CHANNEL` is not set. It shares `service.json` and port `0xC0DE` with
+/// The channel when `OPENCODE_CHANNEL` is not set. It shares `service.json` and port `0xC0E0` with
 /// `dev`, `beta`, and `next`, so it finds a released client's service.
 pub const DEFAULT: &str = "latest";
 
@@ -75,13 +75,13 @@ pub fn default_port(channel: &str, windows: bool) -> u16 {
 
 fn channel_port(channel: &str) -> u16 {
     if shared(channel) {
-        return 0xc0de;
+        return 0xc0e0;
     }
     if channel == "local" {
-        return 0xc0df;
+        return 0xc0e1;
     }
-    let prefix = u32::from_str_radix(&lock::hash(channel)[..8], 16).expect("sha1 hex");
-    (10_000 + prefix % 50_000) as u16
+    let prefix = u64::from_str_radix(&lock::hash(channel)[..8], 16).expect("sha1 hex");
+    (10_000 + (prefix + 1) % 50_000) as u16
 }
 
 /// Whether a registered service version belongs to the channel: the installed version, or a preview

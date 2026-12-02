@@ -9,7 +9,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Bus } from "@opencode/core/bus"
 import { Integration } from "@opencode/core/integration"
 import { State } from "@opencode/core/state"
-import { withEnv } from "./fixture/env"
+import { childEnvFixture, withEnv } from "./fixture/env"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { trackSleeps } from "./lib/clock"
 import { eventually } from "./lib/eventually"
@@ -210,52 +210,58 @@ describe("Integration", () => {
     }),
   )
 
-  it.live("runs command authentication and stores the final output line", () =>
-    Effect.gen(function* () {
-      const integrations = yield* Integration.Service
-      const credentials = yield* Credential.Service
-      const integrationID = Integration.ID.make("company")
-      const methodID = Integration.MethodID.make("login")
-      // The command prints its secret only after the test has seen it pending, however slow the machine is.
-      const release = path.join((yield* tmpdirScoped()).path, "release")
-      yield* integrations.transform((editor) =>
-        editor.method.update({
-          integrationID,
-          method: {
-            id: methodID,
-            type: "command",
-            label: "Log in",
-            command: [
-              process.execPath,
-              "-e",
-              `console.error("https://example.com/login"); while (!(await Bun.file(${JSON.stringify(release)}).exists())) await Bun.sleep(10); console.log("secret")`,
-            ],
-          },
-        }),
-      )
+  it.live("runs command authentication with a filtered environment and stores the final output line", () =>
+    withEnv(childEnvFixture, () =>
+      Effect.gen(function* () {
+        const integrations = yield* Integration.Service
+        const credentials = yield* Credential.Service
+        const integrationID = Integration.ID.make("company")
+        const methodID = Integration.MethodID.make("login")
+        // The command prints its secret only after the test has seen it pending, however slow the machine is.
+        const release = path.join((yield* tmpdirScoped()).path, "release")
+        yield* integrations.transform((editor) =>
+          editor.method.update({
+            integrationID,
+            method: {
+              id: methodID,
+              type: "command",
+              label: "Log in",
+              command: [
+                process.execPath,
+                "-e",
+                `console.error("https://example.com/login")
+              while (!(await Bun.file(${JSON.stringify(release)}).exists())) await Bun.sleep(10)
+              const privateKeys = ["JOLLICODE_PASSWORD", "OPENCODE_SERVER_PASSWORD", "JOLLICODE_JOLLI_TOKEN"]
+              const filtered = privateKeys.every((key) => process.env[key] === undefined)
+              console.log(filtered && process.env.CHILD_ENV_TEST_KEEP === "retained" ? "secret" : "unexpected-env")`,
+              ],
+            },
+          }),
+        )
 
-      const attempt = yield* integrations.command.connect({ integrationID, methodID, label: "Work" })
-      const pending = yield* eventually(
-        integrations.command.status({ integrationID, attemptID: attempt.attemptID }),
-        (status) => status.status === "pending" && status.message?.includes("https://example.com/login") === true,
-      )
-      expect(pending).toMatchObject({ status: "pending", message: "https://example.com/login\n" })
-      yield* Effect.promise(() => Bun.write(release, ""))
-
-      expect(
-        yield* eventually(
+        const attempt = yield* integrations.command.connect({ integrationID, methodID, label: "Work" })
+        const pending = yield* eventually(
           integrations.command.status({ integrationID, attemptID: attempt.attemptID }),
-          (status) => status.status === "complete",
-        ),
-      ).toEqual({ status: "complete", time: attempt.time })
-      expect(yield* credentials.list(integrationID)).toEqual([
-        expect.objectContaining({
-          integrationID,
-          label: "Work",
-          value: Credential.Key.make({ type: "key", key: "secret" }),
-        }),
-      ])
-    }),
+          (status) => status.status === "pending" && status.message?.includes("https://example.com/login") === true,
+        )
+        expect(pending).toMatchObject({ status: "pending", message: "https://example.com/login\n" })
+        yield* Effect.promise(() => Bun.write(release, ""))
+
+        expect(
+          yield* eventually(
+            integrations.command.status({ integrationID, attemptID: attempt.attemptID }),
+            (status) => status.status === "complete",
+          ),
+        ).toEqual({ status: "complete", time: attempt.time })
+        expect(yield* credentials.list(integrationID)).toEqual([
+          expect.objectContaining({
+            integrationID,
+            label: "Work",
+            value: Credential.Key.make({ type: "key", key: "secret" }),
+          }),
+        ])
+      }),
+    ),
   )
 
   it.effect("completes code OAuth once and stores the credential", () =>

@@ -183,7 +183,7 @@ impl Home {
     // Runs `config <args>` in TypeScript: `Ok` with the result, `Err` with the error message.
     fn ts(&self, args: &[&str]) -> Result<Value, String> {
         let mut command = bun(&[&["config"], args].concat()).unwrap();
-        command.env_remove("OPENCODE_CONFIG_DIR").env_remove("OPENCODE_PASSWORD");
+        command.env_remove("OPENCODE_CONFIG_DIR").env_remove("JOLLICODE_CONFIG_DIR").env_remove("OPENCODE_PASSWORD");
         for name in ["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"] {
             command.env(name, self.var(name).unwrap());
         }

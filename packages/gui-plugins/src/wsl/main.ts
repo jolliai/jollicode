@@ -18,7 +18,6 @@ const setup: Plugin.MainSetup = (ctx) => {
   const packaged = ctx.app.packaged
   const desktopLog = ctx.log
   const t = ctx.t
-  const runtime = createWslRuntime(t)
 
   // The distros main serves; stored before in the desktop settings file. Read leniently like that file: one bad record
   // must not drop the others.
@@ -33,6 +32,8 @@ const setup: Plugin.MainSetup = (ctx) => {
     packaged || !process.env.OPENCODE_DESKTOP_WSL_CLI_BUILD || !process.env.OPENCODE_DESKTOP_WSL_CLI_OUTPUT
       ? undefined
       : { script: process.env.OPENCODE_DESKTOP_WSL_CLI_BUILD, output: process.env.OPENCODE_DESKTOP_WSL_CLI_OUTPUT }
+
+  const runtime = createWslRuntime(t, local !== undefined)
 
   const log = <Data extends Readonly<Record<string, unknown>>>(level: "info" | "error", message: string, data: Data) =>
     desktopLog.write(level, `[wsl] ${message}`, data)

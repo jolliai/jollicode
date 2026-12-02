@@ -45,6 +45,9 @@ export default {
   "error.noVersion": "无版本信息",
   "error.serverExited": "WSL 服务器启动后退出（code={{code}} signal={{signal}}）",
   "error.serverExitedBeforeHealthy": "WSL 服务器在进入正常状态前退出（code={{code}} signal={{signal}}）{{output}}",
+  "error.serverMissingAuthentication": "{{distro}} 的 WSL 服务器接受了未认证的请求，已停止该服务器。",
+  "error.serverUnexpectedAnonymousStatus":
+    "{{distro}} 的 WSL 服务器向匿名健康检查返回了 HTTP {{status}}，预期为 401。该服务器已停止。",
   "error.healthTimeout": "{{distro}} 的 Sidecar 运行状况检查在 {{timeout}}ms 后超时",
   "error.commandTimeout": "{{command}} {{args}} 在 {{timeout}}ms 后超时",
   "error.failedPort": "无法获取端口",

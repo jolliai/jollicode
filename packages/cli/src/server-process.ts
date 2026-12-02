@@ -1,5 +1,7 @@
 export * as ServerProcess from "./server-process"
 
+import { Brand } from "@opencode/util/brand"
+import { BrandEnv } from "@opencode/util/brand-env"
 import { NodeServices } from "@effect/platform-node"
 import { Service } from "@opencode/client/effect/service"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -36,7 +38,7 @@ export const run = Effect.fnUntraced(function* (options: Options) {
       LayerNode.compile(LayerNode.group([Global.node, AppProcess.node]), {
         replacements: [
           Global.node.replace(
-            Global.layerWith(process.env.OPENCODE_CONFIG_DIR ? { config: process.env.OPENCODE_CONFIG_DIR } : {}),
+            Global.layerWith(BrandEnv.get("CONFIG_DIR") ? { config: BrandEnv.get("CONFIG_DIR") } : {}),
           ),
         ],
       }),
@@ -82,26 +84,24 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       if (options.mode === "service" && process.platform === "win32" && RetainedImage.installed(global.home))
         yield* RetainedImage.retain(global.cache, "service")
       const { start } = yield* Effect.promise(() => import("@opencode/server/process"))
-      const environmentPassword = yield* Env.password
+      const environmentPassword = options.mode === "service" ? undefined : yield* Env.password()
       // Keep the lease credential out of the environment inherited by tools.
       if (options.mode === "stdio") {
-        delete process.env.OPENCODE_PASSWORD
-        delete process.env.OPENCODE_SERVER_PASSWORD
+        for (const key of BrandEnv.passwordKeys) delete process.env[key]
       }
+      const configuredPassword = environmentPassword && Redacted.value(environmentPassword)
       const password =
         options.mode === "service"
           ? config.password || randomBytes(32).toString("base64url")
-          : environmentPassword
-            ? Redacted.value(environmentPassword)
-            : randomBytes(32).toString("base64url")
-      if (!password) return yield* Effect.fail(new Error("Missing server password"))
+          : (configuredPassword ?? randomBytes(32).toString("base64url"))
       const instanceID = randomUUID()
       const transform = yield* WebUi.handler()
       const remote = { urls: [] as ReadonlyArray<string> }
+      const configContent = BrandEnv.getEntry("CONFIG_CONTENT")
       const launch = start(
         {
           app: {
-            name: process.env.OPENCODE_CLIENT ?? OPENCODE_ARTIFACT,
+            name: BrandEnv.get("CLIENT") ?? OPENCODE_ARTIFACT,
             version: OPENCODE_VERSION,
             channel: OPENCODE_CHANNEL,
           },
@@ -110,43 +110,40 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           cors: options.cors ?? config.cors,
           password,
           pty: { handoff },
-          simulation: truthy(process.env.OPENCODE_SIMULATE),
+          simulation: truthy(BrandEnv.get("SIMULATE")),
           database: {
             path: databasePath(global.data),
           },
           models: {
-            url: process.env.OPENCODE_MODELS_URL,
-            file: process.env.OPENCODE_MODELS_PATH,
-            fetch: !truthy(process.env.OPENCODE_DISABLE_MODELS_FETCH),
+            url: BrandEnv.get("MODELS_URL"),
+            file: BrandEnv.get("MODELS_PATH"),
+            fetch: !truthy(BrandEnv.get("DISABLE_MODELS_FETCH")),
           },
           config: {
-            directory: process.env.OPENCODE_CONFIG_DIR,
-            project: !truthy(
-              process.env.OPENCODE_CONFIG_PROJECT_DISABLE ?? process.env.OPENCODE_DISABLE_PROJECT_CONFIG,
-            ),
+            directory: BrandEnv.get("CONFIG_DIR"),
+            project: !truthy(BrandEnv.get(["CONFIG_PROJECT_DISABLE", "DISABLE_PROJECT_CONFIG"])),
             // Config reads .claude only for skills; CLAUDE.md is gated under instructions.
             claude: !(
-              truthy(process.env.OPENCODE_DISABLE_CLAUDE_CODE) ||
-              truthy(process.env.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS)
+              truthy(BrandEnv.get("DISABLE_CLAUDE_CODE")) || truthy(BrandEnv.get("DISABLE_CLAUDE_CODE_SKILLS"))
             ),
-            file: process.env.OPENCODE_CONFIG,
-            content: process.env.OPENCODE_CONFIG_CONTENT,
+            file: BrandEnv.get("CONFIG"),
+            content: configContent?.value,
+            contentSource: configContent?.key,
           },
           instructions: {
             claude: !(
-              truthy(process.env.OPENCODE_DISABLE_CLAUDE_CODE) ||
-              truthy(process.env.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT)
+              truthy(BrandEnv.get("DISABLE_CLAUDE_CODE")) || truthy(BrandEnv.get("DISABLE_CLAUDE_CODE_PROMPT"))
             ),
           },
           windows: {
-            gitbash: process.env.OPENCODE_GIT_BASH_PATH,
+            gitbash: BrandEnv.get("GIT_BASH_PATH"),
           },
           fs: {
-            filewatcher: !truthy(process.env.OPENCODE_FILEWATCHER_DISABLE ?? process.env.OPENCODE_DISABLE_FILEWATCHER),
+            filewatcher: !truthy(BrandEnv.get(["FILEWATCHER_DISABLE", "DISABLE_FILEWATCHER"])),
             fff:
-              process.env.OPENCODE_DISABLE_FFF === undefined
+              BrandEnv.get("DISABLE_FFF") === undefined
                 ? process.platform !== "win32"
-                : !truthy(process.env.OPENCODE_DISABLE_FFF),
+                : !truthy(BrandEnv.get("DISABLE_FFF")),
           },
         },
         registrationFile === undefined
@@ -185,7 +182,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             return yield* Effect.fail(
               new Error(
                 `Managed service port ${port} on ${hostname} is already in use by ${owner ?? "another process"}. ` +
-                  "Configure another port with `opencode service set port <port>` and start the service again.",
+                  `Configure another port with "${Brand.bin} service set port <port>" and start the service again.`,
                 { cause: error },
               ),
             )

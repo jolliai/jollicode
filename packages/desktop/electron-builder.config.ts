@@ -3,19 +3,14 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { Arch, type Configuration } from "electron-builder"
+import { Brand } from "@opencode/util/brand"
 import { NativeArch } from "../../script/native-arch"
 import { DESKTOP_NATIVE_ENGLISH } from "@opencode/app/i18n/desktop-native"
-import { CLI_BINARIES, getCurrentCli, nodePtyPackage } from "./script/utils"
+import { CLI_BINARIES, getCurrentCli, nodePtyPackage, resolveChannel, type Channel } from "./script/utils"
 import { previewBinding, verifyPreviewBinding } from "./script/preview-binding"
+import { resolveIdentity } from "./src/main/identity"
 
 const packageDir = path.dirname(fileURLToPath(import.meta.url))
-
-// The Electron 42 packaging update briefly installed Linux launchers/icons under
-// "opencode-desktop". Keep that hidden desktop entry around so existing GNOME/KDE
-// pins still resolve after the canonical app id changes back to ai.opencode.desktop.
-const legacyDesktopEntry = path.join(packageDir, "resources", "linux", "opencode-desktop.desktop")
-
-const legacyDesktopEntryFpm = `${legacyDesktopEntry}=/usr/share/applications/opencode-desktop.desktop`
 
 // rpmbuild adds /usr/lib/.build-id links for every ELF file. The bundled Electron
 // binaries are byte-identical across apps on the same Electron version, so those
@@ -31,25 +26,9 @@ const metainfoFpm = (appId: string) =>
 // compresses the payload about 3x faster than the deb default (-3) and 5x faster than the rpm default (-9).
 const previewCompressionFpm = (target: "deb" | "rpm") => [`--${target}-compression-level`, "1"]
 
-function resolveChannel() {
-  const raw = process.env.OPENCODE_CHANNEL
-
-  if (raw === "dev" || raw === "beta" || raw === "prod") return raw
-
-  if (raw === "latest") return "prod"
-
-  return "dev"
-}
-
-const APP_IDS = {
-  dev: "ai.opencode.desktop.dev",
-  beta: "ai.opencode.desktop.beta",
-  prod: "ai.opencode.desktop",
-} as const
-
 // libappimage (used by AppImageLauncher) resolves the .desktop entry inside an
 // AppImage by globbing `*.desktop` at the squashfs root. If the main
-// executable itself ends in `.desktop` (prod appId `ai.opencode.desktop`), the
+// executable itself ends in `.desktop` (prod appId `ai.jolli.desktop`), the
 // ELF binary matches the glob and is parsed as a desktop entry, so
 // integration fails with `Malformed desktop entry: Unexpected char '\x7f' at 0`
 // (0x7F is the first byte of the ELF magic).
@@ -60,26 +39,32 @@ function linuxExecutableName(appId: string): string {
   return appId.replace(/\.desktop$/, "")
 }
 
-const getBase = (appId: string): Configuration => {
+const getBase = (channel: Channel): Configuration => {
+  const identity = resolveIdentity(channel, true)
+  const appId = identity.appID
+  const packageName = `${Brand.bin}-desktop${channel === "prod" ? "" : "-" + channel}`
   const target = getCurrentCli()
   const binding = previewBinding(target.os, target.cpu)
-  const desktopName = `${appId}.desktop`
+
+  // Linux launchers are .desktop files, so this is the desktop file name,
+  // not just the app id. For prod, app id "ai.jolli.desktop" becomes
+  // "ai.jolli.desktop.desktop".
+  // https://developer.gnome.org/documentation/guidelines/maintainer/integrating.html
+  // https://www.electron.build/docs/linux/
+  const extraMetadata = { name: packageName, homepage: Brand.url, desktopName: `${appId}.desktop` }
+
+  // Release builds take their version from OPENCODE_VERSION instead of rewriting package.json.
+  const version = process.env.OPENCODE_VERSION
 
   return {
+    appId,
+    productName: identity.appName,
     artifactName: "opencode-desktop-${os}-${arch}.${ext}",
     directories: {
       output: "dist",
       buildResources: "resources",
     },
-    // Linux launchers are .desktop files, so this is the desktop file name,
-    // not just the app id. For prod, app id "ai.opencode.desktop" becomes
-    // "ai.opencode.desktop.desktop".
-    // https://developer.gnome.org/documentation/guidelines/maintainer/integrating.html
-    // https://www.electron.build/docs/linux/
-    // Release builds take their version from OPENCODE_VERSION instead of rewriting package.json.
-    extraMetadata: process.env.OPENCODE_VERSION
-      ? { desktopName, version: process.env.OPENCODE_VERSION }
-      : { desktopName },
+    extraMetadata: version ? { ...extraMetadata, version } : extraMetadata,
     files: [
       "out/**/*",
       "resources/**/*",
@@ -124,7 +109,7 @@ const getBase = (appId: string): Configuration => {
       // Node: the CLI is its own executable. Beta keeps --inspect, as it keeps its on-request debugging port, for the
       // startup benchmark's Node timings (perf/startup.bench.ts).
       runAsNode: false,
-      enableNodeCliInspectArguments: resolveChannel() === "beta",
+      enableNodeCliInspectArguments: channel === "beta",
       // NODE_OPTIONS stays: a packaged app already ignores every option but --http-parser and --max-http-header-size,
       // and turning the fuse off would also strip NODE_EXTRA_CA_CERTS from the environment the CLI and its terminals get.
       resetAdHocDarwinSignature: true,
@@ -197,8 +182,8 @@ const getBase = (appId: string): Configuration => {
       target: ["dmg", "zip"],
     },
     protocols: {
-      name: "OpenCode",
-      schemes: ["opencode"],
+      name: identity.appName,
+      schemes: [Brand.protocol],
     },
     win: {
       icon: `resources/icons/icon.ico`,
@@ -217,7 +202,7 @@ const getBase = (appId: string): Configuration => {
       category: "Development",
       executableName: linuxExecutableName(appId),
       // Derive the installed `.desktop` filename from `desktopName`
-      // (`ai.opencode.desktop.desktop` for prod) instead of `executableName`,
+      // (`ai.jolli.desktop.desktop` for prod) instead of `executableName`,
       // so window association is unaffected by the executable rename above.
       syncDesktopName: true,
       desktop: {
@@ -229,72 +214,37 @@ const getBase = (appId: string): Configuration => {
       },
       target: ["AppImage", "deb", "rpm"],
     },
+    deb: {
+      packageName,
+      fpm: [...(channel === "prod" ? [] : previewCompressionFpm("deb")), metainfoFpm(appId)],
+    },
+    rpm: {
+      packageName,
+      fpm: [rpmNoBuildIdLinksFpm, ...(channel === "prod" ? [] : previewCompressionFpm("rpm")), metainfoFpm(appId)],
+    },
   }
 }
 
 export function getConfig() {
   const channel = resolveChannel()
-  const appId = APP_IDS[channel]
-  const base = getBase(appId)
+  const base = getBase(channel)
 
-  switch (channel) {
-    case "dev": {
-      return {
-        ...base,
-        appId,
-        productName: "OpenCode Dev",
-        publish: {
-          provider: "generic",
-          url: "https://opencode.ai/update/api/dev/desktop/opencode/",
-          channel: "latest",
-        },
-        deb: { fpm: [...previewCompressionFpm("deb"), metainfoFpm(appId)] },
-        rpm: {
-          packageName: "opencode-dev",
-          fpm: [rpmNoBuildIdLinksFpm, ...previewCompressionFpm("rpm"), metainfoFpm(appId)],
-        },
-      }
-    }
+  const publish = {
+    provider: "generic" as const,
+    url: `https://opencode.ai/update/api/${channel === "prod" ? "latest" : channel}/desktop/opencode/`,
+    channel: "latest",
+  }
 
-    case "beta": {
-      return {
-        ...base,
-        appId,
-        productName: "OpenCode Beta",
-        protocols: { name: "OpenCode Beta", schemes: ["opencode"] },
-        publish: {
-          provider: "generic",
-          url: "https://opencode.ai/update/api/beta/desktop/opencode/",
-          channel: "latest",
-        },
-        deb: { fpm: [...previewCompressionFpm("deb"), metainfoFpm(appId)] },
-        rpm: {
-          packageName: "opencode-beta",
-          fpm: [rpmNoBuildIdLinksFpm, ...previewCompressionFpm("rpm"), metainfoFpm(appId)],
-        },
-      }
-    }
+  if (channel !== "prod") return { ...base, publish }
 
-    case "prod": {
-      return {
-        ...base,
-        appId,
-        productName: "OpenCode",
-        protocols: { name: "OpenCode", schemes: ["opencode"] },
-        // An Icon Composer package compiles to Assets.car, which macOS 26 and later draw the app icon from
-        // (Dock, Finder, system dialogs and the system icon styles). Older macOS keeps using the ICNS.
-        mac: { ...base.mac, icon: "resources/icons/icon.icon" },
-        // The DMG volume icon would otherwise use the same actool-generated ICNS.
-        dmg: { icon: "resources/icons/icon.icns" },
-        publish: {
-          provider: "generic",
-          url: "https://opencode.ai/update/api/latest/desktop/opencode/",
-          channel: "latest",
-        },
-        deb: { fpm: [metainfoFpm(appId), legacyDesktopEntryFpm] },
-        rpm: { packageName: "opencode", fpm: [rpmNoBuildIdLinksFpm, metainfoFpm(appId), legacyDesktopEntryFpm] },
-      }
-    }
+  return {
+    ...base,
+    publish,
+    // An Icon Composer package compiles to Assets.car, which macOS 26 and later draw the app icon from
+    // (Dock, Finder, system dialogs and the system icon styles). Older macOS keeps using the ICNS.
+    mac: { ...base.mac, icon: "resources/icons/icon.icon" },
+    // The DMG volume icon would otherwise use the same actool-generated ICNS.
+    dmg: { icon: "resources/icons/icon.icns" },
   }
 }
 

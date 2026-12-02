@@ -1,5 +1,5 @@
 import { NodeServices } from "@effect/platform-node"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { Command } from "effect/cli"
 import { Commands } from "../../src/commands/commands"
 import upgrade from "../../src/commands/handlers/upgrade"
@@ -11,6 +11,7 @@ await Effect.runPromise(
   Command.runWith(Commands.commands.upgrade.spec.pipe(Command.withHandler(upgrade)), { version: "test" })(
     process.argv.slice(2),
   ).pipe(
+    Effect.provide(process.env.UPGRADE_TEST_DEFAULT ? Layer.empty : Layer.succeed(Updater.Enabled, true)),
     Effect.provideService(Updater.Service, {
       run: () => Effect.die("Manual upgrades must not check for automatic updates"),
       check: () => Effect.die("Manual upgrades must not check for TUI updates"),

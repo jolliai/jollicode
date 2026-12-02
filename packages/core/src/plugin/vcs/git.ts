@@ -9,6 +9,7 @@ import { Effect } from "effect"
 import { ChildProcess } from "effect/process"
 import { FileDiff } from "@opencode/schema/file-diff"
 import { Base, BranchList, FileStatus, Info, Mode } from "@opencode/schema/vcs"
+import { BrandEnv } from "@opencode/util/brand-env"
 import { AppProcess } from "@opencode/util/process"
 import { Environment } from "../../environment/index.js"
 import { Location } from "../../location.js"
@@ -47,7 +48,11 @@ export const Plugin = define({
         init: (input) =>
           Effect.gen(function* () {
             const result = yield* processes.run(
-              ChildProcess.make(gitExecutable(), ["init"], { cwd: input.worktree, stdin: "ignore" }),
+              ChildProcess.make(gitExecutable(), ["init"], {
+                cwd: input.worktree,
+                env: BrandEnv.childEnv(),
+                stdin: "ignore",
+              }),
             )
             if (result.exitCode !== 0) return yield* Effect.fail(new Error("Git initialization failed"))
           }),
@@ -211,8 +216,7 @@ function makeGit(proc: AppProcess.Interface, env?: Record<string, string>) {
       const result = yield* proc.run(
         ChildProcess.make(gitExecutable(), [...cfg, ...args], {
           cwd: opts.cwd,
-          env,
-          extendEnv: true,
+          env: { ...BrandEnv.childEnv(), ...env },
           stdin: "ignore",
         }),
         { maxOutputBytes: opts.maxOutputBytes },

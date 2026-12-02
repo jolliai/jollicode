@@ -1,4 +1,5 @@
 import { NodeServices } from "@effect/platform-node"
+import { Brand } from "@opencode/util/brand"
 import { expect, test } from "bun:test"
 import { Console, Effect, Option, Stdio } from "effect"
 import { Commands, Server } from "../src/commands/commands"
@@ -13,7 +14,7 @@ test("login is hidden from root help but has the same help as auth login", async
 
   expect(root.help).toMatch(/^\s+auth\s/m)
   expect(root.help).not.toMatch(/^\s+login\s/m)
-  expect(login.help).toContain("opencode login [flags] [<target>]")
+  expect(login.help).toContain(`${Brand.bin} login [flags] [<target>]`)
   expect(sections(login.help)).toEqual(sections(auth.help))
 })
 

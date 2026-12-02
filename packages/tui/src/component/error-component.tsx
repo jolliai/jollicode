@@ -1,6 +1,7 @@
 import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import { createSignal, For, Show } from "solid-js"
+import { Brand } from "@opencode/util/brand"
 import { getScrollAcceleration } from "../util/scroll"
 import { useClipboard } from "../context/clipboard"
 import { useExit } from "../context/exit"
@@ -222,7 +223,7 @@ function buildIssueURL(message: string, stack: string, version: string) {
   // Field keys match the ids in .github/ISSUE_TEMPLATE/bug-report.yml so the issue
   // form opens pre-filled. Populating os/terminal/reproduce keeps the report past
   // the contributing-guidelines compliance check, which pushes for system info.
-  const url = new URL("https://github.com/anomalyco/opencode/issues/new?template=bug-report.yml")
+  const url = new URL(`https://github.com/${Brand.org}/${Brand.bin}/issues/new?template=bug-report.yml`)
   url.searchParams.set("title", `TUI crash: ${message}`)
   url.searchParams.set("opencode-version", version)
   url.searchParams.set("os", describeOS())

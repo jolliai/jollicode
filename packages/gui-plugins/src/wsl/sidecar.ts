@@ -1,3 +1,4 @@
+import { Brand } from "@opencode/util/brand"
 import { spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { createServer } from "node:net"
@@ -41,6 +42,9 @@ export async function spawnWslSidecar(
     "export WSLENV=",
     "export OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER=true",
     "export OPENCODE_CLIENT=desktop",
+    // The discovered CLI may be upstream. Both versions read and scrub these names from session tools.
+    `unset ${Brand.envPrefix}PASSWORD ${Brand.envPrefix}SERVER_PASSWORD`,
+    `export OPENCODE_PASSWORD=${shellEscape(password)}`,
     `export OPENCODE_SERVER_PASSWORD=${shellEscape(password)}`,
     'export XDG_STATE_HOME="$HOME/.local/state"',
     `exec ${shellEscape(opencode)} --log-level ${opts.packaged ? "warn" : "info"} serve --hostname 0.0.0.0 --port ${port}`,
@@ -86,7 +90,15 @@ export async function spawnWslSidecar(
   opts.signal.addEventListener("abort", abort, { once: true })
   const url = `http://127.0.0.1:${port}`
   const startup = new AbortController()
-  const health = pollWslHealth(() => checkHealth(url, password), startup.signal)
+
+  const health = pollWslHealth({
+    url,
+    password,
+    signal: startup.signal,
+    unauthenticated: () => new Error(t("error.serverMissingAuthentication", { distro })),
+    unexpectedAnonymousStatus: (status) => new Error(t("error.serverUnexpectedAnonymousStatus", { distro, status })),
+  })
+
   const timeoutMs = opts.healthTimeoutMs ?? 30_000
   let timeout: ReturnType<typeof setTimeout>
 
@@ -127,22 +139,35 @@ function stop(child: ChildProcess) {
   })
 }
 
-async function checkHealth(url: string, password: string) {
-  const auth = Buffer.from(`opencode:${password}`).toString("base64")
+async function pollWslHealth(input: {
+  url: string
+  password: string
+  signal: AbortSignal
+  unauthenticated: () => Error
+  unexpectedAnonymousStatus: (status: number) => Error
+}) {
+  const auth = Buffer.from(`${Brand.authUsername}:${input.password}`).toString("base64")
+  const endpoint = new URL("/api/info", input.url)
 
-  return fetch(new URL("/api/info", url), {
-    method: "GET",
-    headers: { authorization: `Basic ${auth}` },
-    signal: AbortSignal.timeout(3000),
-  }).then(
-    (res) => res.ok,
-    () => false,
-  )
-}
+  while (!input.signal.aborted) {
+    const signal = AbortSignal.any([input.signal, AbortSignal.timeout(3000)])
 
-async function pollWslHealth(check: () => Promise<boolean>, signal: AbortSignal) {
-  while (!signal.aborted) {
-    if (await check()) return
+    const status = (headers?: HeadersInit) =>
+      fetch(endpoint, { headers, signal, redirect: "manual" }).then(
+        (response) => response.status,
+        () => 0,
+      )
+
+    if ((await status({ authorization: `Basic ${auth}` })) === 200) {
+      const anonymous = await status()
+
+      if (anonymous === 401) return
+
+      if (anonymous >= 200 && anonymous < 300) throw input.unauthenticated()
+
+      if (anonymous !== 0) throw input.unexpectedAnonymousStatus(anonymous)
+    }
+
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
 }

@@ -1,6 +1,8 @@
 export * as WorktreeGit from "./git.js"
 
 import { Effect } from "effect"
+import { Brand } from "@opencode/util/brand"
+import path from "node:path"
 import { Worktree } from "@opencode/schema/worktree"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Git } from "../git.js"
@@ -16,7 +18,13 @@ export const make = Effect.gen(function* () {
     create: Effect.fn("Worktree.Git.create")(function* (input) {
       const repository = yield* git.repo.discover(input.sourceDirectory)
       if (!repository) return yield* new DirectoryUnavailableError({ directory: input.sourceDirectory })
-      yield* git.worktree.create({ repository, directory: input.directory, ref: input.branch })
+      const name = path.basename(input.directory).replace(/[^a-zA-Z0-9_-]+/g, "-") || "worktree"
+      yield* git.worktree.create({
+        repository,
+        directory: input.directory,
+        ref: input.branch,
+        newBranch: input.branch === undefined ? `${Brand.short}/${name}` : undefined,
+      })
       return { directory: yield* canonical(fs, input.directory) }
     }),
     remove: Effect.fn("Worktree.Git.remove")(function* (input) {

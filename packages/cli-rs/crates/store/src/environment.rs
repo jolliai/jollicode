@@ -4,18 +4,36 @@ use indexmap::IndexMap;
 use opencode_api::client::Client;
 use opencode_api::generated::{SessionEnvironmentInput, SessionID};
 
-/// Variables that never leave the client: the server password, under both names.
-const PRIVATE: [&str; 2] = ["OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD"];
+/// Mirrors `BrandEnv.childEnv`, as checked against the TypeScript oracle below.
+const PRIVATE: [&str; 12] = [
+    "JOLLICODE_PASSWORD",
+    "JOLLICODE_SERVER_PASSWORD",
+    "JOLLICODE_AUTH_CONTENT",
+    "JOLLICODE_CONFIG_CONTENT",
+    "JOLLICODE_CLI_CONFIG_CONTENT",
+    "JOLLICODE_JOLLI_TOKEN",
+    "OPENCODE_PASSWORD",
+    "OPENCODE_SERVER_PASSWORD",
+    "OPENCODE_AUTH_CONTENT",
+    "OPENCODE_CONFIG_CONTENT",
+    "OPENCODE_CLI_CONFIG_CONTENT",
+    "OPENCODE_JOLLI_TOKEN",
+];
 
-/// `Env.session()`: the process environment without the password variables. Variables whose
+/// `Env.session()`: the process environment without private settings. Variables whose
 /// name or value is not UTF-8 are skipped, as Node's `process.env` cannot hold them either.
 pub fn session_environment() -> IndexMap<String, String> {
     filter(std::env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?))))
 }
 
-/// The password filter of [`session_environment`] over any variables.
+/// The privacy filter of [`session_environment`] over any variables.
 pub fn filter(variables: impl IntoIterator<Item = (String, String)>) -> IndexMap<String, String> {
-    variables.into_iter().filter(|(name, _)| !PRIVATE.contains(&name.as_str())).collect()
+    variables
+        .into_iter()
+        .filter(|(name, _)| {
+            !PRIVATE.iter().any(|key| *key == name.as_str() || (cfg!(windows) && key.eq_ignore_ascii_case(name)))
+        })
+        .collect()
 }
 
 /// Replaces the session's client environment (`session.environment`).
@@ -29,14 +47,27 @@ pub async fn upload(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
     #[test]
-    fn drops_the_password_variables() {
-        let variables = super::filter([
-            ("PATH".to_owned(), "/bin".to_owned()),
-            ("OPENCODE_PASSWORD".to_owned(), "secret".to_owned()),
-            ("OPENCODE_SERVER_PASSWORD".to_owned(), "legacy".to_owned()),
-            ("OPENCODE_PASSWORD_HINT".to_owned(), "kept".to_owned()),
-        ]);
-        assert_eq!(variables.keys().collect::<Vec<_>>(), ["PATH", "OPENCODE_PASSWORD_HINT"]);
+    fn filters_the_same_session_variables_as_typescript() {
+        #[derive(serde::Deserialize)]
+        struct Fixture {
+            input: IndexMap<String, String>,
+            expected: IndexMap<String, String>,
+        }
+
+        let fixture: Fixture =
+            serde_json::from_str(include_str!("../../../parity/fixtures/F.8/session-environment.json")).unwrap();
+        let dropped: BTreeSet<_> =
+            fixture.input.keys().filter(|key| !fixture.expected.contains_key(*key)).map(String::as_str).collect();
+        assert_eq!(dropped, BTreeSet::from(PRIVATE));
+        assert_eq!(filter(fixture.input), fixture.expected);
+    }
+
+    #[test]
+    fn matches_private_names_case_insensitively_only_on_windows() {
+        assert_eq!(filter([("jollicode_jolli_token".to_owned(), "secret".to_owned())]).is_empty(), cfg!(windows));
     }
 }

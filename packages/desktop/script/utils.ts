@@ -1,3 +1,4 @@
+import { Brand } from "@opencode/util/brand"
 import { chmod, copyFile, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -90,7 +91,7 @@ export async function downloadCliToResources(version = CLI_VERSION, dest = windo
 
   try {
     await $`bun install --no-save --cwd ${directory} ${`${cli.package}@${version}`} ${`--os=${cli.os}`} ${`--cpu=${cli.cpu}`}`
-    await copyCliToResources(join(directory, "node_modules", cli.package), dest)
+    await copyCliToResources(join(directory, "node_modules", cli.package), dest, "opencode")
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
@@ -107,9 +108,9 @@ export async function copyBuiltCliToResources(root: string, dest = windowsify("r
 // The package directory is an npm package: its package.json version is the string the executable
 // prints for --version. Writing it next to the executable spares the desktop a ~400 ms spawn of the
 // 200 MB binary on first launch.
-async function copyCliToResources(pkg: string, dest: string) {
+async function copyCliToResources(pkg: string, dest: string, command: string = Brand.bin) {
   const cli = getCurrentCli()
-  await copyFile(join(pkg, "bin", cli.os === "win32" ? "opencode.exe" : "opencode"), dest)
+  await copyFile(join(pkg, "bin", cli.os === "win32" ? `${command}.exe` : command), dest)
   await prepareCli(dest)
 
   const manifest = Option.getOrUndefined(
