@@ -1,10 +1,12 @@
 import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
+import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 import { dict as en } from "./en"
 type Keys = keyof typeof en
 
 export const dict = {
   ...ASSIGNMENT_ORDER_ENGLISH,
+  ...GROUP_ASSIGNMENT_ENGLISH,
   "desktop.menu.app": "Jolli Code",
   "desktop.menu.file": "Arkiv",
   "desktop.menu.edit": "Rediger",

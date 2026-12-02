@@ -32,25 +32,14 @@ import {
   firstHandInAction,
   taskActionsOf,
   taskStandingOf,
-  type TaskStandingKind,
 } from "@opencode-ai/core/jolli/assignment-actions"
 import { taskDraftOf } from "@opencode-ai/core/jolli/assignment"
 import { AssignmentIntent } from "@/jolli/assignment-intent"
 import { readAssignment, turnIn, useTaskTitle, type AssignmentRead } from "@/jolli/assignments"
 import { courseIntentRouteKey } from "@/jolli/course-intent"
+import { groupLine, standingKey } from "./dialog-assignment-lines"
 import { assignmentsGeneration } from "@/jolli/assignment-refresh"
 import type { HomeLocalSessionRecord } from "@/pages/home/home-sessions-controller"
-
-const STANDING = {
-  submitted: "dialog.assignment.task.submitted",
-  "handed-in": "dialog.assignment.task.handedIn",
-  "not-owed": "dialog.assignment.task.notOwed",
-  web: "dialog.assignment.task.web",
-  waiting: "dialog.assignment.task.waiting",
-  "in-progress": "dialog.assignment.task.inProgress",
-  elsewhere: "dialog.assignment.task.elsewhere",
-  "not-started": "dialog.assignment.task.notStarted",
-} as const satisfies Record<TaskStandingKind, string>
 
 export function DialogAssignment(props: { courseId: string; assignmentId: string; title: string }) {
   const language = useLanguage()
@@ -112,9 +101,10 @@ export function DialogAssignment(props: { courseId: string; assignmentId: string
   /** Where a task stands, in the student's language: "Optional · Not started". */
   const statusOf = (task: Jolli.AssignmentTask) => {
     const standing = taskStandingOf(task)
-    const status = language.t(STANDING[standing.kind], {
+    const status = language.t(standingKey(standing.kind, task), {
       date: task.handedInAt ? when(task.handedInAt) : "",
       task: task.orderWait?.taskName ?? "",
+      name: task.handedInByName ?? "",
     })
     return standing.optional ? language.t("dialog.assignment.task.optionalStatus", { status }) : status
   }
@@ -198,6 +188,13 @@ export function DialogAssignment(props: { courseId: string; assignmentId: string
                       .filter(Boolean)
                       .join(" · ")}
                   </span>
+                  <Show when={assignment().group}>
+                    {(group) => (
+                      <span data-component="dialog-assignment-group" class="text-v2-text-text-base">
+                        {groupLine(group(), language.t)}
+                      </span>
+                    )}
+                  </Show>
                   <Show when={assignment().description.trim()}>
                     <p class="whitespace-pre-line text-v2-text-text-base">{assignment().description}</p>
                   </Show>

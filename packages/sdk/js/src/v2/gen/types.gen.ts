@@ -4199,6 +4199,8 @@ export type JolliAssignmentTask = {
   orderWait?: JolliTaskOrderWait
   handedInAt: string
   handedInSessionID: string
+  handedInByUserId?: number
+  handedInByName?: string
   owed: boolean
   optional?: boolean
   local: JolliAssignmentTaskSession
@@ -4218,6 +4220,10 @@ export type JolliAssignment = {
   optionalTotal?: number
   description: string
   authorName: string
+  group?: {
+    name: string
+    members: Array<string>
+  }
   turnedIn: boolean
   readyToTurnIn: boolean
   tasks: Array<JolliAssignmentTask>

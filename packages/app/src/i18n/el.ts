@@ -1,7 +1,9 @@
 import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
+import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 export const dict = {
   ...ASSIGNMENT_ORDER_ENGLISH,
+  ...GROUP_ASSIGNMENT_ENGLISH,
   "desktop.menu.app": "Jolli Code",
   "desktop.menu.file": "Αρχείο",
   "desktop.menu.edit": "Επεξεργασία",

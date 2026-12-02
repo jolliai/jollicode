@@ -1,7 +1,9 @@
 import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
+import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 export const dict = {
   ...ASSIGNMENT_ORDER_ENGLISH,
+  ...GROUP_ASSIGNMENT_ENGLISH,
   "command.category.suggested": "Ehdotetut",
   "command.category.view": "Näytä",
   "command.category.project": "Projekti",
