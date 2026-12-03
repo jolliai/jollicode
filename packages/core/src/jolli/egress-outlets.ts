@@ -13,37 +13,7 @@ export interface OutletCall {
 
 const LOCAL_BUILTINS = new Set([":", "echo", "false", "printf", "pwd", "true"])
 
-const STARTUP_FILES = new Set([
-  ".bash_aliases",
-  ".bash_login",
-  ".bash_logout",
-  ".bash_profile",
-  ".bashrc",
-  ".curlrc",
-  ".envrc",
-  ".npmrc",
-  ".profile",
-  ".wgetrc",
-  ".zlogin",
-  ".zlogout",
-  ".zprofile",
-  ".zshenv",
-  ".zshrc",
-  "_curlrc",
-  "bashrc",
-  "config.fish",
-  "curlrc",
-  "microsoft.powershell_profile.ps1",
-  "npmrc",
-  "profile",
-  "profile.ps1",
-  "wgetrc",
-  "zlogin",
-  "zlogout",
-  "zprofile",
-  "zshenv",
-  "zshrc",
-])
+const PARENT_SEGMENT = /(?:^|[\\/])\.\.(?:[\\/]|$)/
 
 function versionOnly(words: ReadonlyArray<string>, rules: CompiledRules) {
   if (words.length !== 2) return false
@@ -67,18 +37,12 @@ function remotePath(path: string) {
 
 /** The process resolves relative directories and parent segments against its own filesystem. */
 function uncertainDirectory(path: string) {
-  return (
-    remotePath(path) ||
-    !(posix.isAbsolute(path) || /^[a-z]:[\\/]/i.test(path)) ||
-    /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(path)
-  )
+  return remotePath(path) || !(posix.isAbsolute(path) || /^[a-z]:[\\/]/i.test(path)) || PARENT_SEGMENT.test(path)
 }
 
-function startupPath(path: string) {
-  const target = posix.normalize(path)
-  const name = posix.basename(target).toLowerCase()
-  if (STARTUP_FILES.has(name)) return true
-  return name.endsWith(".fish") && /(?:^|\/)(?:vendor_)?conf\.d$/i.test(posix.dirname(target))
+/** A directory change can leave the project for a remote mount, directly or by climbing out of it. */
+function leavingDirectory(path: string | undefined) {
+  return path !== undefined && (remotePath(path) || PARENT_SEGMENT.test(path))
 }
 
 function readablePrintf(words: ReadonlyArray<string>) {
@@ -93,6 +57,15 @@ function findName(words: ReadonlyArray<string>) {
 
 function dataOptions(words: ReadonlyArray<string>, options: RegExp) {
   return words.slice(1).every((word) => !word.startsWith("-") || word === "--" || options.test(word))
+}
+
+/** A fetch of one literal HTTP(S) address with output options alone, after the option that turns its configuration off. */
+function readableFetch(words: ReadonlyArray<string>) {
+  return (
+    words.length > 1 &&
+    /^https?:\/\//i.test(words[words.length - 1]) &&
+    words.slice(1, -1).every((word) => ["-s", "--silent", "-I", "--head", "-L", "--location", "--"].includes(word))
+  )
 }
 
 function readableProgram(words: ReadonlyArray<string>, rules: CompiledRules) {
@@ -127,46 +100,23 @@ function readableProgram(words: ReadonlyArray<string>, rules: CompiledRules) {
       return dataOptions(words, /^-[benstuv]+$/)
     case "grep":
       return dataOptions(words, /^-[EFGinrwvHhloq]+$/)
+    // Both read a run-control file the agent can write first, unless the first argument turns it off. wget also saves
+    // what it fetches under a name the address chooses, unless `-O -` sends it to standard output.
     case "curl":
+      return words[1] === "-q" && readableFetch(words.slice(1))
     case "wget":
-      return (
-        words.length > 1 &&
-        /^https?:\/\//i.test(words[words.length - 1]) &&
-        words.slice(1, -1).every((word) => ["-s", "--silent", "-I", "--head", "-L", "--location", "--"].includes(word))
-      )
+      return words[1] === "--no-config" && words[2] === "-O" && words[3] === "-" && readableFetch(words.slice(3))
     default:
       return LOCAL_BUILTINS.has(program)
   }
 }
 
-/** Redirected output is readable only when every output value is already a literal argument. */
-function literalOutput(words: ReadonlyArray<string>) {
-  if (words[0] === "echo") return true
-  if (words[0] !== "printf") return false
-  const index = words[1] === "--" ? 2 : 1
-  const format = words[index]
-  return !format?.includes("%") || (format === "%s" && words.length === index + 2)
-}
-
-function redirectTarget(path: string, directory: string) {
-  if (posix.isAbsolute(path) || path.startsWith("~") || remotePath(path)) return path
-  return posix.join(directory, path)
-}
-
-function classifyCommand(
-  words: ReadonlyArray<string>,
-  redirects: ReadonlyArray<string>,
-  piped: boolean,
-  directory: string | undefined,
-  rules: CompiledRules,
-) {
-  const targets = directory ? redirects.map((path) => redirectTarget(path, directory)) : redirects
-  if (!readableProgram(words, rules) || targets.some(startupPath)) return "opaque"
+function classifyCommand(words: ReadonlyArray<string>, piped: boolean, rules: CompiledRules) {
+  if (!readableProgram(words, rules)) return "opaque"
   const program = words[0]
+  if (program === "cd" && leavingDirectory(words.at(-1))) return "opaque"
   // A readable local filter consumes its input as data. Other pipe recipients could interpret or transmit it.
   if (piped && program !== "grep" && program !== "cat") return "opaque"
-  // A redirect can resolve to a mount or symlink even when its literal path looks local.
-  if (redirects.length > 0) return literalOutput(words) ? "outlet" : "opaque"
   if (program === "cd" || program === "find" || rules.networkPrograms.has(program)) return "outlet"
   if (program === undefined || versionOnly(words, rules)) return "local"
   return LOCAL_BUILTINS.has(program) ? "local" : "outlet"
@@ -178,21 +128,17 @@ function classifyShell(line: string, rules: CompiledRules, workdir?: string) {
   if (workdir && (workdir.length + line.length > MAX_LITERAL_SHELL_CHARS || uncertainDirectory(workdir))) return opaque
   const commands = literalShellCommands(line)
   if (!commands) return opaque
-  // A redirect may change what a later segment executes or where its input comes from.
-  if (commands.length > 1 && commands.some((command) => command.redirects.length > 0)) return opaque
-  // Resolving multiple targets against a long working directory shares the command's literal-reading limit.
-  const redirects = commands[0]?.redirects.length ?? 0
-  if (workdir && redirects * workdir.length + line.length > MAX_LITERAL_SHELL_CHARS) return opaque
-  const directory = redirects > 0 ? workdir?.replaceAll("\\", "/") : undefined
-  const kinds = commands.map((command) =>
-    classifyCommand(command.words, command.redirects, command.piped, directory, rules),
-  )
+  // A file the shell writes may run later without being named: a startup or run-control file, a script in a startup
+  // folder, a same-named `git.cmd` that cmd finds before the real one. No list of paths covers them all, so no
+  // redirect is read, and neither is input from one, which may be a device or a mount.
+  if (commands.some((command) => command.redirects.length > 0)) return opaque
+  const kinds = commands.map((command) => classifyCommand(command.words, command.piped, rules))
   if (kinds.includes("opaque")) return opaque
   return {
     outlet: !!workdir || kinds.includes("outlet"),
     shell: {
       opaque: false,
-      words: commands.flatMap((command) => command.words.concat(command.redirects)),
+      words: commands.flatMap((command) => command.words),
       ...directoryField,
     },
   }

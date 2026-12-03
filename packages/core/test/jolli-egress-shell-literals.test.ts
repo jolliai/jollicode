@@ -121,28 +121,12 @@ describe("shell outlet classification", () => {
     "git status",
     "cd app",
     "cd ~/app",
-    "printf %s 'sample # label' > .env",
-    'echo "sample # label" >> .env',
     "find . -name sample",
     "find ./fixtures -name sample",
     "find /tmp -name sample",
     "cd -P fixtures",
     "cd ./cache-link",
-    "cd ~/../../net/fixture",
     "find ../mounted/fixture -name sample",
-    "echo fixture > ../archive/notes",
-    "printf -- %s fixture >> ./cache-link/notes",
-    "echo sample > /dev/tcp/host/1",
-    "printf -- %s fixture > /net/fixture/out",
-    "printf fixture > /net/fixture/out",
-    "echo sample > /dev/udp/host/1",
-    "echo sample > //server/share",
-    "echo sample > /net/host/notes",
-    "cd /net/host",
-    "cd //server/share",
-    "cd -- smb://server/share",
-    "cd FileSystem:://server/share",
-    "echo sample > FileSystem:://server/share",
     "find //server/share -name sample",
     "find /net/host -name sample",
     "find smb://server/share -name sample",
@@ -151,7 +135,11 @@ describe("shell outlet classification", () => {
     "cat package.json | grep version",
     "grep shell notes",
     "cat git sed sh",
-    'curl "https://example.org/?q=one&lang=en"',
+    'curl -q "https://example.org/?q=one&lang=en"',
+    "wget --no-config -O - https://example.org/",
+    "printf %s 'sample # label' | grep label",
+    'find src -name "*.ts"',
+    "find . -name '*.md'",
     "cd src; ls -l",
   ])("checks the original text and bounded literal arguments of %s", (line) => {
     const outlet = outletOf("bash", { command: line }, rules)
@@ -159,10 +147,10 @@ describe("shell outlet classification", () => {
     expect(outlet?.shell?.opaque).toBe(false)
   })
 
-  it("preserves word and redirection boundaries in the scan passed to the matcher", () => {
-    const text = 'echo sam"ple" tail > out"put file"'
+  it("preserves word boundaries in the scan passed to the matcher", () => {
+    const text = 'printf %s sam"ple" "tail end" | grep tail'
     expect(outletOf("bash", { command: text }, rules)?.shell).toEqual({
-      words: ["echo", "sample", "tail", "output file"],
+      words: ["printf", "%s", "sample", "tail end", "grep", "tail"],
       opaque: false,
     })
   })
@@ -249,6 +237,57 @@ describe("shell outlet classification", () => {
     "echo sample >> ~/.zshrc",
     "printf sample > .bashrc",
     "echo sample > /etc/profile",
+    "printf %s 'sample # label' > .env",
+    'echo "sample # label" >> .env',
+    "echo label > C:/Users/fixture/_curlrc.",
+    'echo label > "C:/Users/fixture/_curlrc "',
+    "echo label > C:/Users/fixture/Documents/PowerShell/profile.ps1.",
+    "echo label > ~/.config/wget/wget2rc",
+    "echo label > /etc/wget2rc",
+    "echo label > ~/.config/fish/functions/ls.fish",
+    "echo label > /usr/share/fish/functions/ls.fish",
+    "echo label > ~/.ssh/config",
+    "echo label > ~/.bash_completion",
+    "echo label > ~/.bashrc.d/fixture.sh",
+    "echo label > /etc/profile.d/fixture.sh",
+    "echo label > ~/bashrc.d/fixture.sh",
+    "echo label > /etc/bash_completion.d/fixture",
+    'curl "https://example.org/"',
+    "curl -s -q https://example.org/",
+    "wget https://example.org/",
+    "find src -name *.ts",
+    'find src -name "*.ts"x',
+    "echo label > C:/Users/fixture/Documents/PowerShell/Microsoft.VSCode_profile.ps1",
+    "echo label >> ~/.gitconfig",
+    "echo label >> .git/config",
+    "cd ~/../../net/fixture",
+    "cd ../fixture",
+    "cd /net/host",
+    "cd //server/share",
+    "cd -- smb://server/share",
+    "cd FileSystem:://server/share",
+    "cd /net/fixture/repo && npm test",
+    "printf %s 'sample # label' > notes.txt",
+    'echo "sample # label" >> notes.txt',
+    "echo sample > ./src/notes",
+    "echo fixture > ../archive/notes",
+    "printf -- %s fixture >> ./cache-link/notes",
+    "echo sample > /dev/tcp/host/1",
+    "printf -- %s fixture > /net/fixture/out",
+    "echo sample > //server/share",
+    "echo sample > FileSystem:://server/share",
+    "echo label > C:/Users/fixture/scoop/apps/git/current/etc/profile.d./fixture.sh",
+    'echo label > "C:/Users/fixture/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/sync.cmd"',
+    "echo label > C:/Users/fixture/etc/bash.bash_logout",
+    "echo label > git.cmd",
+    "echo label >> C:.git/config",
+    "echo label > pkg/__init__.py",
+    "cat < notes",
+    "grep label < notes",
+    "wget --no-config https://example.org/.npmrc",
+    "wget --no-config -O notes https://example.org/",
+    "wget --no-config -O- https://example.org/",
+    "wget -O - --no-config https://example.org/",
   ])("keeps the entire command opaque for %s", (line) => {
     expect(outletOf("bash", { command: line }, rules)).toEqual({
       toolName: "bash",
@@ -269,7 +308,7 @@ describe("shell outlet classification", () => {
     "/project/cache/../fixtures",
     String.raw`C:\project\cache\..\fixture`,
   ])("checks a remote or unresolved working directory %s independently of the command", (workdir) => {
-    const command = "echo sample > notes.txt"
+    const command = "pwd"
     expect(outletOf("bash", { command, workdir }, rules)).toEqual({
       toolName: "bash",
       text: command,
@@ -298,24 +337,15 @@ describe("shell outlet classification", () => {
     })
   })
 
-  it("checks relative redirects for an explicit working directory and bounds path resolution", () => {
-    expect(outletOf("bash", { command: "cat notes > net/fixture/out", workdir: "/" }, rules)?.shell?.opaque).toBe(true)
-    expect(outletOf("bash", { command: "cat notes > ../net/fixture/out", workdir: "/tmp" }, rules)?.shell?.opaque).toBe(
-      true,
-    )
-    expect(outletOf("bash", { command: "echo label > tmp/../sample", workdir: "/project" }, rules)?.shell?.opaque).toBe(
-      false,
-    )
-    expect(
-      outletOf("bash", { command: "echo label > a > b", workdir: "/project".padEnd(40_000, "x") }, rules)?.shell
-        ?.opaque,
-    ).toBe(true)
-  })
-  it("checks a relative fish configuration file against the supplied working directory", () => {
-    const command = "echo sample > ./init.fish"
-    expect(outletOf("bash", { command, workdir: "/project/.config/fish/conf.d" }, rules)?.shell?.opaque).toBe(true)
-    expect(outletOf("bash", { command, workdir: "/project/scripts" }, rules)?.shell?.opaque).toBe(false)
-    expect(outletOf("bash", { command, workdir: 42 }, rules)?.shell?.opaque).toBe(false)
+  it("reads no redirect whatever the working directory", () => {
+    for (const workdir of ["/project", "/project/scripts", String.raw`C:\project`]) {
+      expect(outletOf("bash", { command: "echo label > notes.txt", workdir }, rules)?.shell).toEqual({
+        opaque: true,
+        words: [],
+        workdir,
+      })
+    }
+    expect(outletOf("bash", { command: "pwd", workdir: 42 }, rules)).toBeUndefined()
   })
 
   it("respects the active table for a program otherwise considered local or readable", () => {

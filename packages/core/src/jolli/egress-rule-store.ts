@@ -32,7 +32,13 @@ import {
   sendEgressReport,
   type GatewayRequest,
 } from "./api"
-import { egressRulesCachePath, readEgressRulesCache, touchEgressRulesCache, writeEgressRulesCache } from "./cache"
+import {
+  dropEgressRulesCache,
+  egressRulesCachePath,
+  readEgressRulesCache,
+  touchEgressRulesCache,
+  writeEgressRulesCache,
+} from "./cache"
 import {
   compile,
   ENGINE_VERSION,
@@ -65,7 +71,8 @@ export interface EgressRuleStore {
     readonly readMode: Effect.Effect<EgressMode>
   }>
   /**
-   * Return `revision`'s checked table for `org`, or `unavailable` when it is not ready by `timeout`.
+   * Return `revision`'s checked table for `org`, or `unavailable` when it is not ready in time. A lookup may need two
+   * gateway requests, the pin and then the exact revision, so the caller waits up to twice `timeout`.
    * The returned snapshot remains valid if another call changes `current`. It never fails.
    */
   readonly ensure: (
@@ -209,7 +216,9 @@ export function make(options: Options): EgressRuleStore {
     },
     (effect, _org, _revision, timeout) =>
       Effect.timeoutOrElse(effect, {
-        duration: timeout,
+        // The pin read and the exact lookup that may follow it each get the caller's budget. The shared fetch itself
+        // has no deadline, so a caller that stops waiting leaves it running for the next.
+        duration: Duration.times(Duration.fromInputUnsafe(timeout), 2),
         orElse: () => Effect.succeed("unavailable" as const),
       }),
   )
@@ -251,6 +260,8 @@ export function make(options: Options): EgressRuleStore {
       if (cached) return cached
       const request = yield* scopedRemote(scope, local)
       if (!request) return "unavailable" as const
+      // The pin usually names the step's revision, so the exact lookup follows only when it does not. A caller that
+      // times out between the two leaves this fetch running, and its next call finds the table accepted.
       const pin = yield* readPin(scope, request)
       if (pin?.rules?.revision === revision) return pin.rules
       if (pin?.revision !== revision && !accepted(scope, revision)) {
@@ -333,17 +344,30 @@ export function make(options: Options): EgressRuleStore {
     const table = yield* readEgressRulesCache(request)
     if (!table || tables.has(scope)) return
     const migrate = table.engine === undefined || table.engine === 8
-    if (!migrate && table.engine !== ENGINE_VERSION) return
+    // A newer engine wrote this before a downgrade: its cases carry engine bounds, so this engine checks the ones it
+    // supports, and the table serves offline, though never as the pin, until the gateway names one again.
+    const newer = table.engine !== undefined && table.engine > ENGINE_VERSION
+    if (!migrate && !newer && table.engine !== ENGINE_VERSION) return
     const cases = migrate
       ? yield* upgradeVectors(table.revision, table.vectors ?? [])
       : (table.vectors ?? (yield* bundledVectors))
-    const rules = cases && checked(table, cases)
+    if (!cases) {
+      // Only the gateway can restore the missing assertions. The file can never serve this engine, so it is dropped
+      // rather than read and refused on every start.
+      yield* Effect.logWarning("Jolli: dropped cached egress rules from an older engine that could not be upgraded", {
+        revision: table.revision,
+        engine: table.engine ?? "unknown",
+      })
+      yield* dropEgressRulesCache(request)
+      return
+    }
+    const rules = checked(table, cases)
     if (!rules) {
       yield* Effect.logWarning("Jolli: cached egress rules failed their self-check", { revision: table.revision })
       return
     }
-    // Earlier writers never recorded an authoritative pin.
-    const pinned = !migrate && table.pinned === true
+    // Earlier writers never recorded an authoritative pin, and a newer engine's pin is not this engine's.
+    const pinned = !migrate && !newer && table.pinned === true
     if (migrate) yield* writeEgressRulesCache(request, { ...table, vectors: cases }, pinned)
     yield* remember(scope, request, pinned ? [rules] : [bundled(), rules], 0)
   })

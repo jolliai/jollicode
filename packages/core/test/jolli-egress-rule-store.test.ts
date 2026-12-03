@@ -172,6 +172,19 @@ describe("egress rule store", () => {
     expect(http.fetched).toHaveLength(2)
   })
 
+  test("gives the pin read and the exact lookup after it each the caller's budget", async () => {
+    const request = req("https://egress-two-budgets.invalid")
+    // Each answer alone fits in the budget; both together do not.
+    const http = gateway(async (url) => {
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      return json(url.searchParams.has("revision") ? served(widened) : served(schema1))
+    })
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+    const revision = revisionOf(widened)
+    expect(await Effect.runPromise(store.ensure(org, revision, "1 second"))).toMatchObject({ revision })
+    expect(http.fetched).toHaveLength(2)
+  })
+
   test("protected operations share one mode lookup for the step and recheck the active identity", async () => {
     const first = req("https://egress-deferred.invalid")
     let active = first
@@ -464,6 +477,8 @@ describe("egress rule store", () => {
     // An unfamiliar engine 9 case may have lost an expectation the old engine never decoded.
     await save({ ...table, vectors: [{ ...beforeUnchecked, name: "newer unpublished assertion" }] })
     expect(await restore()).toBe("unavailable")
+    // The file can never serve this engine, so it is dropped instead of being refused again on every start.
+    expect(await Effect.runPromise(readEgressRulesCache(scoped))).toBeUndefined()
     // An older minimum does not restore a missing unchecked outcome for an unfamiliar negative case.
     const negative = vectors.find(
       (test) =>
@@ -496,6 +511,26 @@ describe("egress rule store", () => {
     const tooWeak = served({ ...widened, prefixedSecrets: [] }, { vectors: [] })
     await save(tooWeak)
     expect(await Effect.runPromise(restart().ensure(org, tooWeak.revision, "1 second"))).toBe("unavailable")
+  })
+
+  test("serves a table a newer engine cached, offline and never as the pin, after its own self-check", async () => {
+    const request = req("https://egress-downgrade.invalid")
+    const scoped = { ...request, scope: org }
+    const file = egressRulesCachePath(scoped)
+    const table = served(widened, { vectors: [...vectors, failing(ENGINE_VERSION + 1)] })
+    const restart = () =>
+      make({ localRequest: () => Effect.succeed(request), request: () => Effect.succeed(undefined) })
+    const save = (value: object) =>
+      writeFile(file, JSON.stringify({ schema: 1, engine: ENGINE_VERSION + 1, pinned: true, ...value }))
+
+    await save(table)
+    expect(await Effect.runPromise(restart().ensure(org, table.revision, "1 second"))).toMatchObject({
+      revision: table.revision,
+    })
+    expect((await Effect.runPromise(restart().prepare(org))).rules.revision).toBe(bundled)
+    // A case this engine supports still has to pass.
+    await save({ ...table, vectors: [...vectors, failing(ENGINE_VERSION)] })
+    expect(await Effect.runPromise(restart().ensure(org, table.revision, "1 second"))).toBe("unavailable")
   })
 
   it.effect("retains an accepted rule file across restarts and repeated use in a long-lived process", () =>

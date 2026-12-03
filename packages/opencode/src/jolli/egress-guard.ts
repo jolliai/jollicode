@@ -2,10 +2,16 @@
  * WHETHER A JOLLI CODE CALL THAT WOULD SEND TEXT OFF THE STUDENT'S MACHINE MAY RUN: a page fetch, a web search
  * or a shell command that may reach the network, judged before it runs on the arguments it would run with.
  *
- * Engine 9 reads supported literal commands and checks their arguments and destinations.
- * If a command is opaque and the session has a protected value, an enforce step refuses
- * the call as unchecked unless the guard can confirm a match. A confirmed match closes
- * the outlets. The gateway uses the same classifier and matcher.
+ * Engine 9 reads supported literal commands and checks their arguments and destinations. Under `enforce` and
+ * `unknown`, a call that carries a secret this session read is refused, but only `enforce` closes the outlets: under
+ * `unknown` the match is refused as unchecked and the outlets stay open. An opaque command is refused as unchecked
+ * unless the guard confirms a match, and so is every outlet call when the turn's parent chain, its sources or its
+ * table cannot be established (below). The gateway uses the same classifier and matcher.
+ *
+ * ⚠ ONCE A SESSION HAS READ A PROTECTED VALUE, EVERY SHELL COMMAND THE ENGINE CANNOT READ IS REFUSED. That takes in
+ * every redirection, even to an ordinary project file, and everyday local work such as `mkdir`, `sed`, `pytest`,
+ * `npm install` and here-documents, which engine 8 let through when their text carried no secret. It is the chosen trade: what the guard cannot read it cannot clear. The refusal
+ * names the forms the engine reads, so the agent can retry with one (see {@link UNREADABLE_SHELL_HINT}).
  *
  * ⚠ A REFUSAL CLOSES ITS OWN SESSION AND ITS DESCENDANTS, NEVER ITS PARENT OR SIBLINGS. A refused subagent can
  * still return the secret to its parent, which may send it on transformed (base64, say). That is a known gap:
@@ -49,7 +55,7 @@ import { SessionID } from "@/session/schema"
 import { MessageV2 } from "@/session/message-v2"
 import { sourcesOf, type Source } from "./egress-sources"
 
-/** The deadline for each rule lookup, source read, and outlet-text scan. */
+/** The deadline for each gateway request of a rule lookup, for the source read, and for the outlet-text scan. */
 const CHECK_TIMEOUT = "5 seconds"
 
 /** How many times a report is sent before it is given up. */
@@ -141,11 +147,7 @@ export const check = Effect.fn("EgressGuard.check")(function* (input: CheckInput
     input,
     binding,
     rules: Option.getOrUndefined(rules),
-    // A page fetch or web search refused for want of a table may carry no text at all.
-    outboundLength:
-      Option.isSome(outlet) && outlet.value !== undefined
-        ? outlet.value.text.length + (outlet.value.shell?.workdir?.length ?? 0)
-        : undefined,
+    outboundLength: Option.isSome(outlet) ? outboundLength(outlet.value) : undefined,
   }
   if (input.studentAdmission.unavailable) return yield* refuse("unchecked", call)
   const closure = yield* isClosed(input)
@@ -176,7 +178,9 @@ export const check = Effect.fn("EgressGuard.check")(function* (input: CheckInput
   // A parallel call can close this turn while its sources are being read or checked.
   const afterRead = yield* isClosed(input)
   if (afterRead) return yield* refuse(afterRead, call)
-  if (Exit.isFailure(match) || match.value.unchecked) return yield* refuse("unchecked", call)
+  if (Exit.isFailure(match)) return yield* refuse("unchecked", call)
+  // Only the engine's own unchecked answer means it could not read the command; a timeout or limit is not that.
+  if (match.value.unchecked) return yield* refuse("unchecked", { ...call, unreadableShell: true })
   if (!match.value.matched) return input.studentAdmission.ancestors ? undefined : yield* refuse("unchecked", call)
   const found = { ...call, match: match.value, sources }
   if (mode !== "enforce") return yield* refuse("unchecked", found)
@@ -188,6 +192,22 @@ export const check = Effect.fn("EgressGuard.check")(function* (input: CheckInput
 })
 
 const safeOutlet = Option.liftThrowable(outletOf)
+
+/**
+ * How much text the call would send, or undefined when that is not known. Every outlet the tables name carries a
+ * nonempty address, query, command or working directory, so an empty one is the stand-in a page fetch or web search
+ * gets when no table could read it, whose text was never looked at.
+ */
+function outboundLength(outlet: OutletCall | undefined) {
+  const length = outlet === undefined ? 0 : outlet.text.length + (outlet.shell?.workdir?.length ?? 0)
+  return length > 0 ? length : undefined
+}
+
+/** Added to an unchecked refusal of a shell command the engine could not read, so the agent can write one it can. */
+export const UNREADABLE_SHELL_HINT =
+  " The check reads only plain shell commands: give `workdir` an absolute path instead of using `cd`, " +
+  "write files with the Write or Edit tool instead of shell redirection, start `curl` with `-q` and `wget` with " +
+  "`--no-config -O -`, and avoid scripts, substitutions and programs that run other code."
 
 /** The tools whose every call sends text off the machine, whatever the table says of their arguments. */
 const ALWAYS_OUTLETS: ReadonlySet<string> = new Set(["webfetch", "websearch"])
@@ -220,6 +240,8 @@ interface Call {
   readonly outboundLength: number | undefined
   readonly match?: MatchResult
   readonly sources?: ReadonlyArray<Source>
+  /** The call is a shell command refused because the engine could not read it. */
+  readonly unreadableShell?: boolean
 }
 
 /** The refusal's text, with its report sent in the background. */
@@ -236,9 +258,8 @@ const refuse = Effect.fnUntraced(function* (kind: RefusalKind, call: Call) {
   const body = reportOf(kind, call)
   const jolli = yield* Effect.serviceOption(JolliSession.Service)
   if (body && Option.isSome(jolli)) yield* Effect.forkDetach(report(jolli.value, call.input.org, body))
-  return {
-    refuse: refusalText(kind, tag, (call.rules?.refusalBodies ?? JolliEgressRuleStore.bundledRefusalBodies)[kind]),
-  }
+  const text = (call.rules?.refusalBodies ?? JolliEgressRuleStore.bundledRefusalBodies)[kind]
+  return { refuse: refusalText(kind, tag, call.unreadableShell ? text + UNREADABLE_SHELL_HINT : text) }
 })
 
 /**

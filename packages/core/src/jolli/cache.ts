@@ -585,6 +585,13 @@ export const dropMcpConfigCache = Effect.fn("Jolli.dropMcpConfigCache")(function
 })
 
 /**
+ * The file's layout, not the engine's version. Keys are only ever added, as optional keys, so every engine reads every
+ * file and it stays 1; the reader decides by `engine` what to trust (see `JolliEgressRuleStore.loadCached`). Raise it
+ * only for a change an older reader would misread, which then discards every older file.
+ */
+const EGRESS_RULES_CACHE_SCHEMA = 1
+
+/**
  * THE LAST CODING EGRESS RULE TABLE THAT PASSED ITS SELF-CHECK, FOR ONE CREDENTIAL IN ONE ORG.
  *
  * ⚠ ONLY A CHECKED TABLE IS EVER WRITTEN HERE. A table the engine could not run, or that failed a
@@ -594,8 +601,6 @@ export const dropMcpConfigCache = Effect.fn("Jolli.dropMcpConfigCache")(function
  * ⚠ SAME PREFIX AS THE CATALOGUE, so sign-out and the orphan sweep take it with the rest. Keyed by
  * origin, tenant, identity and the org the request is scoped to.
  */
-const EGRESS_RULES_CACHE_SCHEMA = 1
-
 const EgressRulesCache = Schema.Struct({
   schema: Schema.Literal(EGRESS_RULES_CACHE_SCHEMA),
   engine: Schema.optionalKey(Schema.Number),
@@ -621,6 +626,10 @@ export const readEgressRulesCache = Effect.fn("Jolli.readEgressRulesCache")(func
   const text = yield* Effect.promise(() => readFile(egressRulesCachePath(request), "utf8").catch(() => ""))
   return Option.getOrUndefined(Schema.decodeUnknownOption(Schema.fromJsonString(EgressRulesCache))(text))
 })
+
+/** Delete the table kept for this credential and org. A file that will not delete is left for the orphan sweep. */
+export const dropEgressRulesCache = (request: GatewayRequest) =>
+  Effect.promise(() => rm(egressRulesCachePath(request), { force: true }).catch(() => {}))
 
 /** Keep a table that passed its self-check. A failed write is only logged: the table in memory still serves. */
 export const writeEgressRulesCache = Effect.fn("Jolli.writeEgressRulesCache")(function* (
