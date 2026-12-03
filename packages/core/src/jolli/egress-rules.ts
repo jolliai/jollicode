@@ -247,7 +247,6 @@ export function compile(rules: RuleData): CompiledRules {
     minAssignedLength: rules.minAssignedLength,
     maxValuesPerResult: rules.maxValuesPerResult,
     networkPrograms: new Set(rules.networkPrograms),
-
     wrappers: new Set(rules.wrappers.map((wrapper) => wrapper.name)),
     reservedWords: new Set(rules.reservedWords),
     shells: new Set(rules.shells),

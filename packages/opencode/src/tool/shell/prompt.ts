@@ -17,7 +17,7 @@ export function parameterSchema() {
     command: Schema.String.annotate({ description: "The command to execute" }),
     timeout: Schema.optional(PositiveInt).annotate({ description: "Optional timeout in milliseconds" }),
     workdir: Schema.optional(Schema.String).annotate({
-      description: `The working directory to run the command in. Defaults to the current directory. Use this instead of 'cd' commands.`,
+      description: `The absolute path of the working directory to run the command in. Defaults to the current directory. Use this instead of 'cd' commands.`,
     }),
   })
 }
@@ -109,7 +109,7 @@ Usage notes:
     - ${chain}
     - Use ';' only when you need to run commands sequentially but don't care if earlier commands fail
     - DO NOT use newlines to separate commands (newlines are ok in quoted strings)
-  - AVOID using \`cd <directory> && <command>\`. Use the \`workdir\` parameter to change directories instead.
+  - AVOID using \`cd <directory> && <command>\`. Use the \`workdir\` parameter with an absolute path to change directories instead.
     <good-example>
     Use workdir="/foo/bar" with command: pytest tests
     </good-example>
@@ -160,9 +160,9 @@ Usage notes:
     - ${chain}
     - Use \`;\` only when you need to run commands sequentially but don't care if earlier commands fail
     - DO NOT use newlines to separate commands (newlines are ok in quoted strings)
-  - AVOID changing directories inside the command. Use the \`workdir\` parameter to change directories instead.
+  - AVOID changing directories inside the command. Use the \`workdir\` parameter with an absolute path to change directories instead.
     <good-example>
-    Use workdir="project${pathSep}subdir" with command: pytest tests
+    Use workdir="${pathSep === "\\" ? "C:\\project\\subdir" : "/project/subdir"}" with command: pytest tests
     </good-example>
     <bad-example>
     ${name === "powershell" ? `Set-Location -LiteralPath "project${pathSep}subdir"; if ($?) { pytest tests }` : `Set-Location -LiteralPath "project${pathSep}subdir" && pytest tests`}
@@ -209,9 +209,9 @@ Usage notes:
     - ${chain}
     - Use \`&\` only when you need to run commands sequentially but don't care if earlier commands fail
     - DO NOT use newlines to separate commands (newlines are ok in quoted strings)
-  - AVOID changing directories inside the command. Use the \`workdir\` parameter to change directories instead.
+  - AVOID changing directories inside the command. Use the \`workdir\` parameter with an absolute path to change directories instead.
     <good-example>
-    Use workdir="project\\subdir" with command: dir
+    Use workdir="C:\\project\\subdir" with command: dir
     </good-example>
     <bad-example>
     cd /d "project\\subdir" && dir

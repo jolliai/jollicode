@@ -32,7 +32,7 @@ exports[`tool parameters JSON Schema (wire shape) bash 1`] = `
       "type": "integer",
     },
     "workdir": {
-      "description": "The working directory to run the command in. Defaults to the current directory. Use this instead of 'cd' commands.",
+      "description": "The absolute path of the working directory to run the command in. Defaults to the current directory. Use this instead of 'cd' commands.",
       "type": "string",
     },
   },

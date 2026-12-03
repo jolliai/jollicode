@@ -23,6 +23,10 @@ function readWord(
   redirect: boolean,
 ) {
   if (word === undefined && /^[=@]/.test(token)) return undefined
+  // `find` matches a quoted pattern itself, so the shell never expands it.
+  if (program === "find" && !redirect && /^(["'])\*\.[A-Za-z0-9]+\1$/.test(token)) {
+    return word === undefined && /^[ \t;&|<>]?$/.test(next) ? token.slice(1, -1) : undefined
+  }
   const special = token.startsWith("*") || token.startsWith("~") || quotedAddress(token)
   if (special) {
     // A special operand cannot acquire a prefix or suffix through quote concatenation.
@@ -96,7 +100,8 @@ export function literalShellCommands(line: string) {
 
   finishWord()
   if (redirect) return undefined
-  if (command.words.length || command.redirects.length) commands.push(command)
-  else if (commands.length) return undefined
+  // An empty final segment after a separator leaves a dangling operator.
+  if (!command.words.length && !command.redirects.length) return commands.length ? undefined : commands
+  commands.push(command)
   return commands
 }
