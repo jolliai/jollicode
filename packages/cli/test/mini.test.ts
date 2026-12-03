@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { ClientError, OpenCode } from "@opencode/client/promise"
 import { Brand } from "@opencode/util/brand"
+import { Model } from "@opencode/schema/model"
+import { Provider } from "@opencode/schema/provider"
 import { OPENCODE_VERSION } from "../src/version"
 import path from "node:path"
 import { createMiniConnection, mergeInput as mergeInteractiveInput, resolveMiniTarget } from "../src/mini"
@@ -150,7 +152,7 @@ describe("mini command", () => {
     expect(result.stderr).not.toContain("You must provide a message")
   })
 
-  test("passes explicit selections to session creation without catalog preflight", async () => {
+  test("passes explicit selections to session creation without model or agent lookup", async () => {
     const requests: string[] = []
     let session: unknown
     const server = Bun.serve({
@@ -167,6 +169,11 @@ describe("mini command", () => {
           })
         if (url.pathname === "/api/location")
           return Response.json({ directory: process.cwd(), project: { id: "global", directory: process.cwd() } })
+        if (url.pathname === "/api/integration") return Response.json({ data: [] })
+        if (url.pathname === "/api/plugin") return Response.json({ data: [{ id: "fixture" }] })
+        if (url.pathname === "/api/experimental/flag") return Response.json({ data: {} })
+        if (url.pathname === "/api/provider/definitely")
+          return Response.json({ data: Provider.Info.empty(Provider.ID.make("definitely")) })
         if (url.pathname === "/api/session") {
           session = await request.json()
           return new Response("boom", { status: 500 })
@@ -205,7 +212,14 @@ describe("mini command", () => {
     const server = Bun.serve({
       port: 0,
       fetch(request) {
-        if (new URL(request.url).pathname === "/api/session") return new Response("boom", { status: 500 })
+        const pathname = new URL(request.url).pathname
+        if (pathname === "/api/session") return new Response("boom", { status: 500 })
+        if (pathname === "/api/config") return Response.json([])
+        if (pathname === "/api/plugin") return Response.json({ data: [{ id: "fixture" }] })
+        if (pathname === "/api/experimental/flag") return Response.json({ data: {} })
+        if (pathname === "/api/agent") return Response.json({ data: [] })
+        if (pathname === "/api/model/default")
+          return Response.json({ data: Model.Info.default(Provider.ID.make("fixture"), Model.ID.make("default")) })
         return Response.json({
           version: "incompatible",
           pid: process.pid,

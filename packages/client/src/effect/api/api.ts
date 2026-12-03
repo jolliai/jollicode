@@ -1869,6 +1869,33 @@ export interface ExperimentalMcpApi<E = never> {
   readonly client: { readonly token: ExperimentalMcpClientTokenOperation<E> }
 }
 
+export type ExperimentalCredentialPoliciesOutput = ReadonlyArray<Credential.ManagedPolicy>
+export type ExperimentalCredentialPoliciesOperation<E = never> = () => Effect.Effect<
+  ExperimentalCredentialPoliciesOutput,
+  E
+>
+
+export type ExperimentalCredentialPreflightInput = {
+  readonly integrationID: Integration.ID
+  readonly confirmation?: string
+}
+export type ExperimentalCredentialPreflightOutput = Credential.Preflight
+export type ExperimentalCredentialPreflightOperation<E = never> = (
+  input: ExperimentalCredentialPreflightInput,
+) => Effect.Effect<ExperimentalCredentialPreflightOutput, E>
+
+export type ExperimentalCredentialLogoutInput = { readonly integrationID: Integration.ID }
+export type ExperimentalCredentialLogoutOutput = void
+export type ExperimentalCredentialLogoutOperation<E = never> = (
+  input: ExperimentalCredentialLogoutInput,
+) => Effect.Effect<ExperimentalCredentialLogoutOutput, E>
+
+export interface ExperimentalCredentialApi<E = never> {
+  readonly policies: ExperimentalCredentialPoliciesOperation<E>
+  readonly preflight: ExperimentalCredentialPreflightOperation<E>
+  readonly logout: ExperimentalCredentialLogoutOperation<E>
+}
+
 export type CredentialListOutput = ReadonlyArray<Credential.Entry>
 export type CredentialListOperation<E = never> = () => Effect.Effect<CredentialListOutput, E>
 
@@ -3321,6 +3348,7 @@ export interface AppApi<E = never> {
     readonly voice: ExperimentalVoiceApi<E>
     readonly integration: ExperimentalIntegrationApi<E>
     readonly mcp: ExperimentalMcpApi<E>
+    readonly credential: ExperimentalCredentialApi<E>
     readonly file: ExperimentalFileApi<E>
     readonly migration: ExperimentalMigrationApi<E>
     readonly usage: ExperimentalUsageApi<E>

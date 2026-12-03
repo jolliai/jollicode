@@ -2,6 +2,7 @@ import { Effect, Option } from "effect"
 import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
 import { ServerConnection } from "../../services/server-connection"
+import { prepareRunTarget } from "../../run/target"
 
 export default Runtime.handler(Commands.commands.run, (input) =>
   Effect.gen(function* () {
@@ -12,6 +13,7 @@ export default Runtime.handler(Commands.commands.run, (input) =>
       Effect.catch((error) => Effect.sync(() => reportRunError(input, error.message))),
     )
     if (!server) return
+    const run = Effect.runPromiseWith(yield* Effect.context())
     // SIGINT and SIGTERM interrupt this fiber. Interruption waits for the run to cancel its Session and
     // jobs, so the private server and the process shut down only after that.
     yield* Effect.callback<void>((resume) => {
@@ -34,6 +36,7 @@ export default Runtime.handler(Commands.commands.run, (input) =>
           auto: input.auto || input.yolo || input.dangerouslySkipPermissions,
         },
         controller.signal,
+        (target) => run(prepareRunTarget(target), { signal: controller.signal }),
       ).then(() => resume(Effect.void))
       return Effect.promise(() => {
         controller.abort()

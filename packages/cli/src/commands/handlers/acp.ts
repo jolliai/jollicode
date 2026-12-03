@@ -20,6 +20,7 @@ export default Runtime.handler(
         target: Option.none(),
         method: Option.none(),
         answer: [],
+        confirmMigration: false,
       })
     }
     process.env[Brand.envPrefix + "CLIENT"] = "acp"

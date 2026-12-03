@@ -104,6 +104,7 @@ const mockIntegration = (
   resolve: Integration.Interface["connection"]["resolve"] = () => Effect.die("Voice.models resolved a credential"),
 ) =>
   Layer.mock(Integration.Service, {
+    http: () => Effect.undefined,
     revision: () => 0,
     get: (id) => Effect.succeed({ id, name: id, methods: [], connections: connections(id) }),
     connection: {

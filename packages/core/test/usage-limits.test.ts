@@ -61,6 +61,7 @@ const read = (
         Layer.provide(
           Layer.merge(
             Layer.mock(Integration.Service, {
+              http: () => Effect.undefined,
               revision: () => 0,
               get: unused,
               connection: {

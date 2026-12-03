@@ -316,7 +316,7 @@ const withScanner = <A, E, R>(
     }),
   )
 
-// The timeout catches a hung permission flow, not slowness: PowerShell commands on loaded Windows runners have exceeded 5s.
+// Bound missing permission replies; unexpected requests fail as soon as they arrive.
 const runPermissionCommand = (
   registry: Tool.Interface,
   command: string,
@@ -336,18 +336,25 @@ const runPermissionCommand = (
     )
     const requests = yield* Effect.forEach(replies, (reply) =>
       Effect.gen(function* () {
-        const request = yield* Queue.take(queue)
+        const request = yield* Queue.take(queue).pipe(Effect.timeout(Duration.seconds(15)))
         expect(yield* permission.forSession(sessionID)).toEqual([request])
         expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
         yield* permission.reply({ requestID: request.id, reply })
         return request
       }),
     )
-    const exit = yield* Fiber.await(execution)
+    const exit = yield* Effect.raceFirst(
+      Fiber.await(execution),
+      Queue.take(queue).pipe(
+        Effect.flatMap((request) =>
+          Effect.die(new Error(`Unexpected shell permission request: ${JSON.stringify(request.resources)}`)),
+        ),
+      ),
+    )
     expect(yield* permission.list()).toEqual([])
     expect(yield* Queue.size(queue)).toBe(0)
     return { exit, requests }
-  }).pipe(Effect.scoped, Effect.timeout(Duration.seconds(15)))
+  }).pipe(Effect.scoped)
 
 describe("ShellTool scanner permissions", () => {
   const test = isWindows || !Bun.which("sh") ? permissionIt.live.skip : permissionIt.live

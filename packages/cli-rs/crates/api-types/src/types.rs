@@ -6252,6 +6252,50 @@ pub struct IntegrationListInput {
     pub location: Option<LocationQueryInput>,
 }
 
+literal_enum! {
+IntegrationModelCatalogStatus {
+    Loading => "loading",
+    Ready => "ready",
+    Empty => "empty",
+    Failed => "failed",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct IntegrationModelCatalogError {
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IntegrationModelCatalog {
+    #[serde(rename = "providerIDs")]
+    pub provider_i_ds: Vec<String>,
+    pub generation: String,
+    pub status: IntegrationModelCatalogStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<IntegrationModelCatalogError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct CredentialManagedPolicy {
+    #[serde(rename = "integrationID")]
+    pub integration_id: IntegrationID,
+    pub single: bool,
+    pub export: bool,
+    pub create: bool,
+    pub import: bool,
+    pub logout: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct IntegrationInfoExperimental {
+    #[serde(rename = "modelCatalog", default, skip_serializing_if = "Option::is_none")]
+    pub model_catalog: Option<IntegrationModelCatalog>,
+    #[serde(rename = "credentialPolicy", default, skip_serializing_if = "Option::is_none")]
+    pub credential_policy: Option<CredentialManagedPolicy>,
+}
+
 string_type!(IntegrationMethodID, "`Integration.MethodID`");
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -6449,6 +6493,8 @@ pub struct IntegrationInfo {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experimental: Option<IntegrationInfoExperimental>,
     pub methods: Vec<IntegrationMethod>,
     pub connections: Vec<ConnectionInfo>,
 }
@@ -7207,6 +7253,43 @@ pub struct PtyTicketConnectToken {
 pub struct ExperimentalMcpClientTokenOutput {
     pub location: LocationPublicRef,
     pub data: PtyTicketConnectToken,
+}
+
+/// Output of `Client::experimental_credential_policies`.
+pub type ExperimentalCredentialPoliciesOutput = Vec<CredentialManagedPolicy>;
+
+/// Input of `Client::experimental_credential_preflight`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalCredentialPreflightInput {
+    pub integration_id: IntegrationID,
+    pub confirmation: Option<String>,
+}
+
+literal_enum! {
+CredentialPreflightStatus {
+    Ready => "ready",
+    ConfirmationRequired => "confirmation-required",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CredentialPreflight {
+    pub status: CredentialPreflightStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub challenge: Option<String>,
+    #[serde(rename = "backupPath", default, skip_serializing_if = "Option::is_none")]
+    pub backup_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Output of `Client::experimental_credential_preflight`.
+pub type ExperimentalCredentialPreflightOutput = CredentialPreflight;
+
+/// Input of `Client::experimental_credential_logout`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalCredentialLogoutInput {
+    pub integration_id: IntegrationID,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -13300,6 +13383,8 @@ pub struct ConfigEntryDocumentInfoExperimental {
     pub codemode_vm: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all_flags: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jolli_login: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todo: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

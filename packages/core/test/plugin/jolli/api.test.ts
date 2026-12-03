@@ -99,6 +99,10 @@ describe("gatewayRequest", () => {
     expect(gatewayRequest("https://jolli.ai.evil.example", CREDENTIAL)).toBeUndefined()
     expect(gatewayRequest("http://acme.jolli.ai", CREDENTIAL)).toBeUndefined()
     expect(gatewayRequest("not a url", CREDENTIAL)).toBeUndefined()
+    // The model gateway refuses these tenants too, so the directory must not load for them.
+    expect(gatewayRequest("https://user:secret@acme.jolli.ai", CREDENTIAL)).toBeUndefined()
+    expect(gatewayRequest("https://acme.jolli.ai/?tenant=other", CREDENTIAL)).toBeUndefined()
+    expect(gatewayRequest("https://acme.jolli.ai/#other", CREDENTIAL)).toBeUndefined()
   })
 })
 

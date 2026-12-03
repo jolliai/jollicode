@@ -1,6 +1,7 @@
 import { Duration, Effect, Schedule, Schema } from "effect"
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Brand } from "@opencode/util/brand"
+import { AIError, isRetryable } from "@opencode/ai/effect"
 import { orgScopeHeaders } from "@opencode/jolli/org-scoped-id"
 import { isJolliOriginAllowed, parseJolliUrl } from "@opencode/jolli/origin"
 import { Jolli } from "@opencode/schema/jolli"
@@ -91,7 +92,10 @@ export {
  * request carries the student's credential — same reason `exchange.ts` re-checks.
  */
 export function gatewayRequest(baseUrl: string, credential: GatewayCredential): GatewayRequest | undefined {
-  if (!URL.canParse(baseUrl)) return undefined
+  // The same tenant the model gateway accepts (JolliProviderConfig.gateway), so the directory never loads for an
+  // account whose models could not be reached.
+  const url = URL.parse(baseUrl)
+  if (!url || url.username || url.password || url.search || url.hash) return undefined
   if (!isJolliOriginAllowed(baseUrl)) return undefined
   const tenant = parseJolliUrl(baseUrl)
   return {
@@ -109,7 +113,18 @@ const retry = Schedule.exponential(200).pipe(Schedule.jittered)
 const get = Effect.fn("Jolli.get")(function* <A, I>(request: GatewayRequest, path: string, schema: Schema.Codec<A, I>) {
   const http = HttpClient.filterStatusOk(
     (yield* HttpClient.HttpClient).pipe(
-      HttpClient.retryTransient({ retryOn: "errors-and-responses", times: 2, schedule: retry }),
+      HttpClient.retryTransient({ retryOn: "response-only", times: 2, schedule: retry }),
+      HttpClient.retry({
+        times: 2,
+        schedule: retry,
+        while: (error) =>
+          HttpClient.isTransientError(error) &&
+          !(
+            HttpClientError.isHttpClientError(error) &&
+            error.reason.cause instanceof AIError &&
+            !isRetryable(error.reason.cause)
+          ),
+      }),
     ),
   )
   return yield* HttpClientRequest.get(new URL(path, request.origin).toString()).pipe(

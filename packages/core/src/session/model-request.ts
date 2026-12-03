@@ -17,7 +17,7 @@ import {
   type ToolResultPart,
   UserMessage,
 } from "@opencode/ai/effect"
-import type { StreamOptions } from "@opencode/ai/route"
+import { RequestExecutor, type StreamOptions } from "@opencode/ai/route"
 import type {
   SessionCompaction,
   SessionContext,
@@ -429,7 +429,10 @@ export const layer = Layer.effect(
       return {
         event: shaped,
         request,
-        options: { ...(http ? { http } : {}), ...(webSocket ? { webSocket } : {}) },
+        options: {
+          ...(http || model.http ? { http: RequestExecutor.composeMiddleware(http, model.http) } : {}),
+          ...(webSocket ? { webSocket } : {}),
+        },
         retry: (event: Parameters<Prepared["retry"]>[0]) =>
           hooks.trigger("session", "retry", event).pipe(Effect.asVoid),
         // Permission.assert and the question tool throw declines as defects so tools cannot

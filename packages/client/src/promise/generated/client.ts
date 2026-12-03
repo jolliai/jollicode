@@ -164,6 +164,11 @@ import type {
   ExperimentalMcpDisconnectOutput,
   ExperimentalMcpClientTokenInput,
   ExperimentalMcpClientTokenOutput,
+  ExperimentalCredentialPoliciesOutput,
+  ExperimentalCredentialPreflightInput,
+  ExperimentalCredentialPreflightOutput,
+  ExperimentalCredentialLogoutInput,
+  ExperimentalCredentialLogoutOutput,
   CredentialListOutput,
   CredentialCreateInput,
   CredentialCreateOutput,
@@ -1404,6 +1409,42 @@ export function make(options: ClientOptions) {
               requestOptions,
             ),
         },
+      },
+      credential: {
+        policies: (requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalCredentialPoliciesOutput }>(
+            {
+              method: "GET",
+              path: `/api/experimental/credential/policies`,
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        preflight: (input: ExperimentalCredentialPreflightInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalCredentialPreflightOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/credential/${encodeURIComponent(input.integrationID)}/preflight`,
+              body: { confirmation: input["confirmation"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        logout: (input: ExperimentalCredentialLogoutInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalCredentialLogoutOutput>(
+            {
+              method: "DELETE",
+              path: `/api/experimental/credential/${encodeURIComponent(input.integrationID)}`,
+              successStatus: 204,
+              declaredStatuses: [400, 401],
+              empty: true,
+            },
+            requestOptions,
+          ),
       },
       file: {
         write: (input: ExperimentalFileWriteInput, requestOptions?: RequestOptions) =>

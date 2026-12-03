@@ -25,6 +25,9 @@ async function serve(directory: string) {
       if (url.pathname === "/api/info")
         return Response.json({ version: "test", pid: 0, urls: [], paths: { tmp: directory } })
       if (request.method === "GET" && url.pathname === "/api/location") return Response.json(location)
+      if (url.pathname === "/api/config") return Response.json([])
+      if (url.pathname === "/api/plugin") return Response.json({ location, data: [{ id: "fixture" }] })
+      if (url.pathname === "/api/experimental/flag") return Response.json({ location, data: { jolli_login: false } })
       if (request.method === "POST" && url.pathname === "/api/session")
         return Response.json({
           data: {

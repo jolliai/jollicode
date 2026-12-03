@@ -2,6 +2,7 @@ export * as Integration from "./integration.js"
 
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { BrandEnv } from "@opencode/util/brand-env"
+import type { HttpMiddleware } from "@opencode/ai/route"
 import {
   Cause,
   Clock,
@@ -21,6 +22,8 @@ import {
 } from "effect"
 import { Integration } from "@opencode/schema/integration"
 import { Credential } from "./credential.js"
+import { CredentialPolicy } from "./credential-policy.js"
+import { ManagedCredential } from "./managed-credential.js"
 import { State } from "./state.js"
 import { Bus } from "./bus.js"
 import { IntegrationConnection } from "./integration/connection.js"
@@ -76,6 +79,10 @@ export type OAuthAuthorization = {
 )
 
 export interface OAuthImplementation {
+  /** Host-owned request authentication, captured privately when resolving a model. */
+  readonly http?: () => Effect.Effect<HttpMiddleware, unknown>
+  /** Host-owned connection precedence, such as a canonical developer override. */
+  readonly connection?: () => Effect.Effect<IntegrationConnection.Info | undefined>
   readonly integrationID: ID
   readonly method: OAuthMethod
   readonly authorize: (answer: Form.Answer) => Effect.Effect<OAuthAuthorization, unknown, Scope.Scope>
@@ -173,7 +180,12 @@ export type Editor = {
 }
 
 export interface Interface extends State.Transformable<Editor> {
+  /** Host-only OAuth registration; it is intentionally absent from the plugin domain. */
+  readonly managedOAuth: (
+    implementation: OAuthImplementation & { readonly integrationID: ID },
+  ) => Effect.Effect<void, never, Scope.Scope>
   /** Revision of integration definitions; credential values remain owned by Credential. */
+  readonly http: (integrationID: ID) => Effect.Effect<HttpMiddleware | undefined, AuthorizationError>
   readonly revision: () => number
   /** Registers a scoped transform over the integration registry. */
   /** Returns one integration with its methods and current connections. */
@@ -217,7 +229,7 @@ export interface Interface extends State.Transformable<Editor> {
       updates: Partial<Pick<Credential.Info, "label">>,
     ) => Effect.Effect<void>
     /** Removes a stored credential connection. */
-    readonly remove: (credentialID: Credential.ID) => Effect.Effect<void>
+    readonly remove: (credentialID: Credential.ID) => Effect.Effect<void, CredentialPolicy.MigrationRequiredError>
     /** Reports or clears a runtime problem with a connection; `get` and `list` project it onto the connection. */
     readonly status: (input: {
       readonly integrationID: ID
@@ -273,6 +285,7 @@ type PendingAttempt = {
   completing: boolean
   persisting: boolean
   authorization: OAuthAuthorization
+  ticket?: CredentialPolicy.Ticket
   integrationID: ID
   methodID: MethodID
   label?: string
@@ -305,6 +318,12 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const credentials = yield* Credential.Service
+    const managed = yield* ManagedCredential.Service
+    const trusted = new Map<ID, Map<MethodID, OAuthImplementation & { readonly integrationID: ID }>>()
+    const implementation = (integrationID: ID, methodID: MethodID) =>
+      managed.policy(integrationID)
+        ? trusted.get(integrationID)?.get(methodID)
+        : state.get().integrations.get(integrationID)?.implementations.get(methodID)
     const bus = yield* Bus.Service
     const processes = yield* AppProcess.Service
     const scope = yield* Scope.Scope
@@ -377,6 +396,10 @@ const layer = Layer.effect(
     }
 
     const createCredential = Effect.fnUntraced(function* (input: Parameters<Credential.Interface["create"]>[0]) {
+      if (managed.policy(input.integrationID)?.create === false)
+        return yield* new AuthorizationError({
+          cause: new Error(`Use the managed login flow for ${input.integrationID}`),
+        })
       if (input.label !== undefined) return yield* credentials.create(input)
       const name = state.get().integrations.get(input.integrationID)?.ref.name ?? input.integrationID
       const labels = new Set((yield* credentials.list(input.integrationID)).map((credential) => credential.label))
@@ -396,19 +419,38 @@ const layer = Layer.effect(
           method: credential.value.type,
         }))
         .toReversed()
-      const env = (entry?.methods ?? [])
+      const env = (entry && managed.policy(entry.ref.id) ? [] : (entry?.methods ?? []))
         .filter((method) => method.type === "env")
         .flatMap((method) => method.names.filter((name) => process.env[name]))
         .map((name) => ({ type: "env" as const, name }))
       return [...credentials, ...env]
     }
 
+    const connections = Effect.fnUntraced(function* (entry: Entry | undefined, saved: readonly Credential.Info[]) {
+      const custom =
+        entry && Array.from(trusted.get(entry.ref.id)?.values() ?? []).find((method) => method.connection)?.connection
+      const preferred = custom ? yield* custom() : undefined
+      return preferred ? [preferred] : resolveConnections(entry, saved)
+    })
+
     const project = (entry: Entry, connections: IntegrationConnection.Info[]): Info =>
       Info.make({
         id: entry.ref.id,
         name: entry.ref.name,
         ...(entry.ref.metadata === undefined ? {} : { metadata: entry.ref.metadata }),
-        methods: entry.methods,
+        ...(entry.ref.experimental || managed.policy(entry.ref.id)
+          ? {
+              experimental: {
+                ...entry.ref.experimental,
+                ...(managed.policy(entry.ref.id)
+                  ? { credentialPolicy: managed.policies().find((policy) => policy.integrationID === entry.ref.id) }
+                  : {}),
+              },
+            }
+          : {}),
+        methods: managed.policy(entry.ref.id)
+          ? Array.from(trusted.get(entry.ref.id)?.values() ?? [], (item) => item.method)
+          : entry.methods,
         connections: connections.map((connection) => {
           const status = statuses.get(statusKey(entry.ref.id, connection))
           return status ? { ...connection, status } : connection
@@ -480,13 +522,18 @@ const layer = Layer.effect(
       if (!attempt || Exit.isFailure(exit)) return
       yield* Effect.gen(function* () {
         const persistence = yield* Effect.suspend(() => {
-          const implementation = state
-            .get()
-            .integrations.get(attempt.integrationID)
-            ?.implementations.get(attempt.methodID)
+          const method = implementation(attempt.integrationID, attempt.methodID)
+          if (attempt.ticket)
+            return managed
+              .oauth(attempt.integrationID, attempt.ticket, exit.value, attempt.label ?? method?.label?.(exit.value))
+              .pipe(
+                Effect.flatMap((saved) =>
+                  saved ? Effect.void : Effect.fail(new Error("This login is no longer current; sign in again")),
+                ),
+              )
           return createCredential({
             integrationID: attempt.integrationID,
-            label: attempt.label ?? implementation?.label?.(exit.value),
+            label: attempt.label ?? method?.label?.(exit.value),
             value: exit.value,
           })
         }).pipe(Effect.asVoid, Effect.exit)
@@ -587,19 +634,20 @@ const layer = Layer.effect(
       readonly answer?: Form.Answer
       readonly label?: string
     }) {
-      const method = state.get().integrations.get(input.integrationID)?.implementations.get(input.methodID)
+      const method = implementation(input.integrationID, input.methodID)
       if (!method) {
         return yield* Effect.die(new Error(`OAuth method not found: ${input.integrationID}/${input.methodID}`))
       }
       const answer = input.answer ?? {}
       const invalid = answerError(method.method.form, answer)
       if (invalid) return yield* new AuthorizationError({ cause: new Error(invalid) })
+      const id = AttemptID.create()
+      const ticket = yield* authorize(managed.begin(input.integrationID, id))
       const attemptScope = yield* Scope.fork(scope)
       const authorization = yield* authorize(method.authorize(answer)).pipe(
         Scope.provide(attemptScope),
         Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(attemptScope, exit) : Effect.void)),
       )
-      const id = AttemptID.create()
       const created = yield* Clock.currentTimeMillis
       const time = { created, expires: authorization.expiresAt ?? created + attemptLifetime }
       yield* SynchronizedRef.update(attempts, (current) =>
@@ -608,6 +656,7 @@ const layer = Layer.effect(
           completing: authorization.mode === "auto",
           persisting: false,
           authorization,
+          ticket,
           integrationID: input.integrationID,
           methodID: input.methodID,
           label: input.label,
@@ -638,6 +687,10 @@ const layer = Layer.effect(
       readonly methodID: MethodID
       readonly label?: string
     }) {
+      if (managed.policy(input.integrationID)?.create === false)
+        return yield* new AuthorizationError({
+          cause: new Error(`Use the managed login flow for ${input.integrationID}`),
+        })
       const method = state
         .get()
         .integrations.get(input.integrationID)
@@ -701,22 +754,45 @@ const layer = Layer.effect(
     })
 
     return Service.of({
+      managedOAuth: (registration) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const methods = trusted.get(registration.integrationID) ?? new Map()
+            methods.set(registration.method.id, registration)
+            trusted.set(registration.integrationID, methods)
+          }),
+          () =>
+            Effect.sync(() => {
+              const methods = trusted.get(registration.integrationID)
+              if (methods?.get(registration.method.id) === registration) methods.delete(registration.method.id)
+            }),
+        ),
+      http: Effect.fn("Integration.http")(function* (integrationID) {
+        const method = Array.from(trusted.get(integrationID)?.values() ?? []).find((method) => method.http)
+        if (!method?.http && managed.policy(integrationID))
+          return yield* new AuthorizationError({
+            cause: new Error(`Authentication for ${integrationID} is unavailable until its trusted integration loads`),
+          })
+        return method?.http ? yield* authorize(method.http()) : undefined
+      }),
       transform: state.transform,
       reload: state.reload,
       revision: state.revision,
       get: Effect.fn("Integration.get")(function* (id) {
         const entry = state.get().integrations.get(id)
         if (!entry) return undefined
-        return project(entry, resolveConnections(entry, yield* credentials.list(id)))
+        return project(entry, yield* connections(entry, yield* credentials.list(id)))
       }),
       list: Effect.fn("Integration.list")(function* () {
         const saved = Map.groupBy(yield* credentials.all(), (credential) => credential.integrationID)
-        return sortedEntries().map((entry) => project(entry, resolveConnections(entry, saved.get(entry.ref.id) ?? [])))
+        return yield* Effect.forEach(sortedEntries(), (entry) =>
+          connections(entry, saved.get(entry.ref.id) ?? []).pipe(Effect.map((resolved) => project(entry, resolved))),
+        )
       }),
       connection: {
         active: Effect.fn("Integration.connection.active")(function* (id) {
           const entry = state.get().integrations.get(id)
-          return resolveConnections(entry, yield* credentials.list(id))[0]
+          return (yield* connections(entry, yield* credentials.list(id)))[0]
         }),
         resolve: Effect.fn("Integration.connection.resolve")(function* (connection) {
           if (connection.type === "env") {
@@ -725,11 +801,12 @@ const layer = Layer.effect(
           }
           const credential = yield* credentials.get(connection.id)
           if (!credential) return undefined
+          if (managed.policy(credential.integrationID)?.export === false)
+            return yield* new AuthorizationError({
+              cause: new Error(`Credential export is disabled for ${credential.integrationID}`),
+            })
           if (credential.value.type !== "oauth") return credential.value
-          const refresh = state
-            .get()
-            .integrations.get(credential.integrationID)
-            ?.implementations.get(credential.value.methodID)?.refresh
+          const refresh = implementation(credential.integrationID, credential.value.methodID)?.refresh
           if (!refresh || !Credential.expiring(credential.value, yield* Clock.currentTimeMillis))
             return credential.value
           return yield* authorize(credentials.refresh(credential.id, { stale: Credential.expiring, refresh }))
@@ -782,7 +859,7 @@ const layer = Layer.effect(
           const value = credential?.value
           const revoke =
             credential && value?.type === "oauth"
-              ? state.get().integrations.get(credential.integrationID)?.implementations.get(value.methodID)?.revoke
+              ? implementation(credential.integrationID, value.methodID)?.revoke
               : undefined
           if (credential && value?.type === "oauth" && revoke)
             yield* revoke(value).pipe(
@@ -836,8 +913,8 @@ const layer = Layer.effect(
               ? attempt.authorization.callback
               : attempt.authorization.callback(input.code as string)
           const exit = yield* authorize(callback).pipe(Effect.exit)
-          yield* settle(input.attemptID, exit)
-          if (Exit.isFailure(exit)) return yield* exit
+          yield* authorize(settle(input.attemptID, exit))
+          if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause)
         }),
         cancel: Effect.fn("Integration.oauth.cancel")((input) =>
           cancel(
@@ -885,5 +962,5 @@ const answerError = (form: ReadonlyArray<Form.Field> | undefined, answer: Form.A
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Credential.node, Bus.node, AppProcess.node],
+  deps: [Credential.node, ManagedCredential.node, Bus.node, AppProcess.node],
 })

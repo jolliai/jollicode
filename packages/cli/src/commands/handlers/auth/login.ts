@@ -1,4 +1,4 @@
-import { intro, log, outro, select, spinner, text } from "@clack/prompts"
+import { confirm, intro, log, outro, select, spinner, text } from "@clack/prompts"
 import { Effect, Option } from "effect"
 import type { FormAnswer, IntegrationInfo, OpenCodeClient } from "@opencode/client"
 import { Commands } from "../../commands"
@@ -8,9 +8,10 @@ import { handlePromptErrors, openUrl, prompt, requireInteractive } from "../../.
 import { errorMessage } from "../../../util/error"
 import { answerForm, secret } from "./form"
 import {
-  createClient,
+  connect,
   connectMethods,
   loadIntegrations,
+  loadPolicies,
   location,
   request,
   resolveIntegration,
@@ -35,6 +36,7 @@ export default Runtime.handler(
       target: Option.getOrUndefined(input.target),
       method: Option.getOrUndefined(input.method),
       answer: input.answer,
+      confirmMigration: input.confirmMigration,
     }).pipe(handlePromptErrors),
   ),
 )
@@ -43,33 +45,42 @@ const login = Effect.fn("cli.auth.login.run")(function* (input: {
   target?: string
   method?: string
   answer?: ReadonlyArray<string>
+  confirmMigration?: boolean
 }) {
   if (!input.target)
     yield* requireInteractive("Pass an integration ID or name when running without an interactive terminal")
   intro("Connect an integration")
-  const client = yield* createClient()
-  const integration = yield* findIntegration(client, input.target)
+  const connection = yield* connect()
+  const client = connection.client
+  const integration = yield* findIntegration(client, input.target, input.method)
   const methods = connectMethods(integration)
   if (methods.length === 0) yield* Effect.fail(new Error(`${integration.name} has no interactive login methods`))
   const method = yield* chooseMethod(methods, input.method)
   const answer = yield* answerForm(method.type === "command" ? undefined : method.form, input.answer)
-  yield* authenticate(client, integration, method, answer)
+  yield* prepareLogin(client, integration, input.confirmMigration)
+  yield* authenticate(client, connection.url, integration, method, answer)
   outro("Done")
 })
 
-const findIntegration = Effect.fn("cli.auth.login.integration")(function* (client: OpenCodeClient, target?: string) {
+const findIntegration = Effect.fn("cli.auth.login.integration")(function* (
+  client: OpenCodeClient,
+  target?: string,
+  method?: string,
+) {
   if (target && URL.canParse(target)) {
     const protocol = new URL(target).protocol
     if (protocol === "http:" || protocol === "https:") {
       const progress = spinner()
       progress.start("Discovering authentication provider...")
-      yield* request((signal) => client.experimental.integration.wellknown.add({ url: target, location }, { signal })).pipe(
+      yield* request((signal) =>
+        client.experimental.integration.wellknown.add({ url: target, location }, { signal }),
+      ).pipe(
         Effect.tap(() => Effect.sync(() => progress.stop("Authentication provider discovered"))),
         Effect.tapCause(() => Effect.sync(() => progress.stop("Discovery failed", 1))),
       )
     }
   }
-  const integrations = yield* loadIntegrations(client)
+  const integrations = yield* loadIntegrations(client, target, method)
   if (target) return yield* resolveIntegration(integrations, target)
   const choices = loginChoices(integrations)
   if (choices.length === 0) return yield* Effect.fail(new Error("No authentication integrations are available"))
@@ -123,8 +134,45 @@ const chooseMethod = Effect.fn("cli.auth.login.method")(function* (methods: Conn
   return yield* resolveMethod(methods, id)
 })
 
+const prepareLogin = Effect.fn("cli.auth.login.preflight")(function* (
+  client: OpenCodeClient,
+  integration: IntegrationInfo,
+  confirmed = false,
+) {
+  const policies = yield* loadPolicies(client)
+  if (!policies.some((policy) => policy.integrationID === integration.id)) return
+  const preflight = yield* request((signal) =>
+    client.experimental.credential.preflight({ integrationID: integration.id }, { signal }),
+  )
+  if (preflight.status === "ready") return
+  if (preflight.backupPath) log.info(`Credential database backup: ${preflight.backupPath}`)
+  if (preflight.message) log.warn(preflight.message)
+  if (!confirmed) {
+    yield* requireInteractive(
+      "Stop all old clients and rerun with --confirm-migration to confirm importing the legacy account",
+    )
+    const accepted = yield* prompt<boolean>(() =>
+      confirm({
+        message: "Have you stopped all old CLI, Desktop and sidecar processes, and confirmed the backup path above?",
+        initialValue: false,
+      }),
+    )
+    if (!accepted) return yield* Effect.fail(new Error("Login cancelled; no legacy credentials were imported"))
+  }
+  if (!preflight.challenge) return yield* Effect.fail(new Error("Credential migration requires a new confirmation"))
+  const completed = yield* request((signal) =>
+    client.experimental.credential.preflight(
+      { integrationID: integration.id, confirmation: preflight.challenge },
+      { signal },
+    ),
+  )
+  if (completed.status !== "ready")
+    return yield* Effect.fail(new Error("Legacy credentials changed; run login again to review a new backup"))
+})
+
 const authenticate = Effect.fn("cli.auth.login.authenticate")(function* (
   client: OpenCodeClient,
+  server: string,
   integration: IntegrationInfo,
   method: ConnectMethod,
   answer?: FormAnswer,
@@ -132,7 +180,7 @@ const authenticate = Effect.fn("cli.auth.login.authenticate")(function* (
   if (method.type === "key") return yield* keyLogin(client, integration, method, answer)
   if (method.type === "command") return yield* commandLogin(client, integration, method)
   if (method.type === "external") return yield* externalLogin(client, integration, method, answer)
-  return yield* oauthLogin(client, integration, method, answer)
+  return yield* oauthLogin(client, server, integration, method, answer)
 })
 
 const externalLogin = Effect.fn("cli.auth.login.external")(function* (
@@ -173,6 +221,7 @@ const keyLogin = Effect.fn("cli.auth.login.key")(function* (
 
 export const oauthLogin = Effect.fn("cli.auth.login.oauth")(function* (
   client: OpenCodeClient,
+  server: string,
   integration: IntegrationInfo,
   method: Extract<ConnectMethod, { type: "oauth" }>,
   answer?: FormAnswer,
@@ -217,6 +266,17 @@ export const oauthLogin = Effect.fn("cli.auth.login.oauth")(function* (
       Effect.tapCause(() => Effect.sync(() => completing.stop("Authentication failed", 1))),
     )
     return
+  }
+
+  // Judge the server actually connected, whether named by --server or discovered, as the Rust client does.
+  if (attempt.paste && !(process.stdin.isTTY && process.stdout.isTTY)) {
+    const hostname = new URL(server).hostname
+    if (!["localhost", "127.0.0.1", "[::1]"].includes(hostname))
+      return yield* Effect.fail(
+        new Error(
+          "Remote browser login requires an interactive terminal to paste the full callback URL; use the SDK to submit a URL in non-interactive mode",
+        ),
+      )
   }
 
   // Clack's spinner captures Ctrl+C and exits the process directly, which would skip the finalizer that

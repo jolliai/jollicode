@@ -9,6 +9,7 @@ export const makeDurableObjectStorage = () => {
   // Durable Object SQLite compiles with SQLITE_DEFAULT_FOREIGN_KEYS=1 and rejects toggling it via PRAGMA.
   native.run("PRAGMA foreign_keys = ON")
   let alarmAt: number | null = null
+  let pending = Promise.resolve()
   const toSqlStorageValue = (value: unknown) => {
     if (!(value instanceof Uint8Array)) return value as ArrayBuffer | string | number | null
     const buffer = new ArrayBuffer(value.byteLength)
@@ -32,18 +33,28 @@ export const makeDurableObjectStorage = () => {
       },
     },
     transaction<T>(closure: (txn: { rollback(): void }) => Promise<T>): Promise<T> {
-      native.run("BEGIN")
-      let rolledBack = false
-      return closure({ rollback: () => (rolledBack = true) }).then(
-        (result) => {
-          native.run(rolledBack ? "ROLLBACK" : "COMMIT")
-          return result
-        },
-        (error) => {
-          native.run("ROLLBACK")
-          throw error
-        },
+      // Separate SqlClient instances still share one Durable Object's transaction queue.
+      const result = pending.then(() => {
+        native.run("BEGIN")
+        let rolledBack = false
+        return Promise.resolve()
+          .then(() => closure({ rollback: () => (rolledBack = true) }))
+          .then(
+            (result) => {
+              native.run(rolledBack ? "ROLLBACK" : "COMMIT")
+              return result
+            },
+            (error) => {
+              native.run("ROLLBACK")
+              throw error
+            },
+          )
+      })
+      pending = result.then(
+        () => {},
+        () => {},
       )
+      return result
     },
     transactionSync<T>(closure: () => T): T {
       return native.transaction(closure)()

@@ -5,7 +5,7 @@ import { fileURLToPath } from "url"
 import path from "path"
 import { SqliteClient } from "@effect/sql-sqlite-bun"
 import { EffectDrizzleSqlite } from "@opencode/core/database/drizzle"
-import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer } from "effect"
+import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, Logger } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { SqlClient, Statement } from "effect/sql"
 import { TestClock } from "effect/testing"
@@ -267,6 +267,39 @@ describe("DatabaseMigration", () => {
       expect(sleeps.total()).toBeGreaterThan(0)
       yield* TestClock.adjust("6 minutes")
       expect(startup.pollUnsafe()).toBeUndefined()
+      holder.run("COMMIT")
+      yield* advance(() => startup.pollUnsafe() !== undefined)
+      expect(yield* Fiber.join(startup)).toEqual({ count: migrations.length })
+    }),
+  )
+
+  it.effect("a busy connection reports its database path and opens after the lock is released", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const filename = path.join(tmp.path, "opening.sqlite")
+      const sqlite = yield* Effect.promise(() => import("bun:sqlite"))
+      using holder = new sqlite.Database(filename)
+      holder.run("BEGIN IMMEDIATE")
+      const logs = new Array<ReturnType<typeof Logger.formatStructured.log>>()
+      const startup = yield* Effect.gen(function* () {
+        const database = yield* Database.Service
+        return yield* database.db.get(sql`SELECT count(*) AS count FROM migration`)
+      }).pipe(
+        Effect.provide(Database.layer({ path: filename })),
+        Effect.provideService(Global.Service, Global.make({ data: tmp.path })),
+        Effect.provide(Logger.layer([Logger.map(Logger.formatStructured, (entry) => logs.push(entry))])),
+        Effect.scoped,
+        Effect.forkChild({ startImmediately: true }),
+      )
+      yield* advance(() => logs.length > 0 || startup.pollUnsafe() !== undefined)
+      expect(startup.pollUnsafe()).toBeUndefined()
+      expect(logs).toContainEqual(
+        expect.objectContaining({
+          level: "WARN",
+          message: ["Storage is in use by another process; waiting for it to become available", { attempt: 1 }],
+          annotations: expect.objectContaining({ databasePath: filename }),
+        }),
+      )
       holder.run("COMMIT")
       yield* advance(() => startup.pollUnsafe() !== undefined)
       expect(yield* Fiber.join(startup)).toEqual({ count: migrations.length })

@@ -1989,6 +1989,7 @@ export type ConfigInfoEncoded = {
         portable_shell_scanner: boolean?,
         codemode_vm: boolean?,
         all_flags: boolean?,
+        jolli_login: boolean?,
         todo: boolean?,
         media_blob: boolean?,
         artifacts: boolean?,
@@ -2201,6 +2202,15 @@ export type CredentialKey = {
     metadata: { [string]: any }?,
 }
 
+export type CredentialManagedPolicy = {
+    integrationID: IntegrationID,
+    single: boolean,
+    export: boolean,
+    create: boolean,
+    import: boolean,
+    logout: boolean,
+}
+
 export type CredentialOAuth = {
     type: "oauth",
     methodID: IntegrationMethodID,
@@ -2208,6 +2218,13 @@ export type CredentialOAuth = {
     access: string,
     expires: number,
     metadata: { [string]: any }?,
+}
+
+export type CredentialPreflight = {
+    status: ("ready" | "confirmation-required"),
+    challenge: string?,
+    backupPath: string?,
+    message: string?,
 }
 
 export type CredentialSwitched = _Event1<"credential.switched", {
@@ -2823,6 +2840,10 @@ export type IntegrationInfo = {
     id: IntegrationID,
     name: string,
     metadata: { [string]: any }?,
+    experimental: {
+        modelCatalog: IntegrationModelCatalog?,
+        credentialPolicy: CredentialManagedPolicy?,
+    }?,
     methods: { IntegrationMethod },
     connections: { ConnectionInfo },
 }
@@ -2836,6 +2857,16 @@ export type IntegrationKeyMethod = {
 export type IntegrationMethod = (IntegrationOAuthMethod | IntegrationCommandMethod | IntegrationKeyMethod | IntegrationExternalMethod | IntegrationEnvMethod)
 
 export type IntegrationMethodID = string
+
+export type IntegrationModelCatalog = {
+    providerIDs: { string },
+    generation: string,
+    status: ("loading" | "ready" | "empty" | "failed"),
+    error: {
+        code: string,
+        message: string,
+    }?,
+}
 
 export type IntegrationOAuthMethod = {
     id: IntegrationMethodID,
@@ -5252,6 +5283,16 @@ export type Client = {
             update: (input: {
                 shell: string?,
             }) -> (nil, string?),
+        },
+        credential: {
+            logout: (input: {
+                integrationID: string,
+            }) -> (nil, string?),
+            policies: (input: {}?) -> ({ CredentialManagedPolicy }?, string?),
+            preflight: (input: {
+                integrationID: string,
+                confirmation: string?,
+            }) -> (CredentialPreflight?, string?),
         },
         file: {
             unwatch: (input: {

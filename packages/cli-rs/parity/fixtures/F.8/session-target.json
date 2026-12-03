@@ -35,7 +35,7 @@
     {"method":"POST","path":"/api/session/ses_resume/fork","replies":[{"status":200,"body":{"data":{"id":"ses_fork","projectID":"project","title":"ses_fork","location":{"directory":"/session"},"cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1,"updated":1},"agent":"build"}}}]},
     {"method":"GET","path":"/api/location","replies":[{"status":200,"body":{"directory":"/session","project":{"id":"project","directory":"/session","canonical":"/session"}}}]}
    ],
-   "expected": {"requests":[{"method":"GET","path":"/api/session/ses_resume","query":[],"body":null},{"method":"POST","path":"/api/session/ses_resume/fork","query":[],"body":{}},{"method":"GET","path":"/api/location","query":[["location[directory]","/session"]],"body":null}],"prepared":{"location":"/session","session":"ses_fork","model":null,"agent":"plan"},"outcome":{"ok":{"session":"ses_fork","location":"/session","model":null,"agent":"plan","resume":true}}}
+   "expected": {"requests":[{"method":"GET","path":"/api/session/ses_resume","query":[],"body":null},{"method":"GET","path":"/api/location","query":[["location[directory]","/session"]],"body":null},{"method":"POST","path":"/api/session/ses_resume/fork","query":[],"body":{}}],"prepared":{"location":"/session","session":"ses_resume","model":null,"agent":"plan"},"outcome":{"ok":{"session":"ses_fork","location":"/session","model":null,"agent":"plan","resume":true}}}
   },
   {
    "name": "paginates to continue the exact directory",
@@ -55,7 +55,7 @@
     {"method":"POST","path":"/api/session/ses_latest/fork","replies":[{"status":200,"body":{"data":{"id":"ses_fork","projectID":"project","title":"ses_fork","location":{"directory":"/project"},"cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1,"updated":1}}}}]},
     {"method":"GET","path":"/api/location","query":{"location[directory]":"/project"},"replies":[{"status":200,"body":{"directory":"/project","project":{"id":"project","directory":"/project","canonical":"/project"}}}]}
    ],
-   "expected": {"requests":[{"method":"GET","path":"/api/location","query":[["location[directory]","/project"]],"body":null},{"method":"GET","path":"/api/session","query":[["archived","false"],["directory","/project"],["limit","50"],["order","desc"],["parentID","null"]],"body":null},{"method":"POST","path":"/api/session/ses_latest/fork","query":[],"body":{}},{"method":"GET","path":"/api/location","query":[["location[directory]","/project"]],"body":null}],"prepared":{"location":"/project","session":"ses_fork","model":null,"agent":null},"outcome":{"ok":{"session":"ses_fork","location":"/project","model":null,"agent":null,"resume":true}}}
+   "expected": {"requests":[{"method":"GET","path":"/api/location","query":[["location[directory]","/project"]],"body":null},{"method":"GET","path":"/api/session","query":[["archived","false"],["directory","/project"],["limit","50"],["order","desc"],["parentID","null"]],"body":null},{"method":"GET","path":"/api/location","query":[["location[directory]","/project"]],"body":null},{"method":"POST","path":"/api/session/ses_latest/fork","query":[],"body":{}}],"prepared":{"location":"/project","session":"ses_latest","model":null,"agent":null},"outcome":{"ok":{"session":"ses_fork","location":"/project","model":null,"agent":null,"resume":true}}}
   },
   {
    "name": "creates a Session when there is none to continue",

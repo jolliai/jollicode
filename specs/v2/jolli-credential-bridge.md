@@ -1,54 +1,70 @@
-# Jolli 凭据桥接设计草案
+# Jolli 原生凭据与兼容镜像
 
-本草案承接第二阶段计划中的凭据与请求契约。比对源为 `ad2f687848f7fe117c27648d3f1e437d25e26b24`，v2 底座为 `c1477b3ad7ad8763c2ba14946abd4c4233d8fa98`。下文区分已知行为、必须满足的约束及第三阶段待验证的候选实现。本文不表示桥接、迁移或共存验收已经完成。
+日期：2026 年 12 月 2 日，基线对齐更新于 12 月 3 日。阶段 3 当前直接基于已合入第二阶段的 `origin/opencode-v2` 提交 `ed415274e3f1f718495fa916b54c61f858000f2c` 和上游 v2.4.3；历史基线演变见 [实现与交接](./jolli-login.md)。第二阶段交接时本文还是候选草案；本阶段以原生主写、停机交接方案替代旧表权威、长期对账和两代并发锁方案。第二阶段的只读实现与验证事实仍见 [jolli-domain.md](./jolli-domain.md)。
 
-## 已知行为与必须满足的约束
+## 支持策略与权威
 
-Jolli 保持单账号产品行为。一个稳定 Jolli integration 在原生 `credential` 表中最多保存一条凭据，最多有一个可用身份。仅保证一条记录为 active 不够。兼容旧表是同一逻辑凭据的投影或权威表示，不应形成第二个可独立选择的账号库。其他 integration 保留各自的原生行为。
+不支持 v1/v2 同时写凭据。首次使用 v2 前停止旧 CLI、Desktop、sidecar 及自动重启入口；回退前完全停止 v2。预检及存储账号认证发现旧刷新锁心跳时拒绝操作。没有锁不代表旧端已经停止。阶段 8 前旧 Desktop 与新 CLI 不应同时登录使用。
 
-切换账号必须在同一个原子操作内先删除该 Jolli integration 的旧凭据，再创建新凭据，同时处理兼容期旧凭据和活动指针。不能先创建第二条记录，再激活或稍后删除旧记录。失败时回滚整个切换，提交后才发布账号与缓存变更事件。
+原生 `credential` 表是唯一权威，Jolli integration 最多有一条有效凭据。旧 `jolli_credential` 与 `jolli_credential_state` 仅作为一个兼容发布版本的回退镜像。正常登录、刷新、切号与登出在一个 SQLite 事务里提交原生记录、旧镜像和指纹。切号先删除旧记录再插入；故障全部回滚。旧镜像只替换宿主管理的账号（操作开始时原生凭据持有的和本次写入的），其他旧账号原样保留；旧端回退期间选中的账号不因其活动指针被当作宿主账号。接管完成后，脏库中的多条 Jolli 凭据整体清除，不选择其中一条，不影响其他 integration。接管未完成时保留旧账号和缓存，先备份、确认后再处理重复或损坏的原生记录。
 
-遇到同一 Jolli integration 已有两条或更多凭据的脏库，按 Jolli 登出处理。清理该 integration 的全部凭据、对应旧 Jolli 凭据与活动指针，并失效其缓存与长连接。清理完成前不得选择任意一条继续工作，不得触发原生 fallback，也不得删除其他 integration 的凭据。当前原生 `Credential.remove` 会选择剩余记录，因此逐条调用该方法不等于上述原子清理。
+回退镜像保留未经 v2 管理的其他旧账号，回退后旧端仍可切换到它们；v2 登出或切走的账号从镜像移除。需要回到接管前的精确状态时使用首次接管前的完整数据库备份。
 
-旧 CLI/Desktop 会继续修改 `jolli_credential` 和 `jolli_credential_state`。旧刷新使用 `jolli-refresh:<legacyID>` 磁盘锁，v2 原生刷新使用另一把 `credential-refresh:<Credential.ID>` 锁。旧端后续写入、账号切换和登出必须进入共存设计，不能只做一次性导入或进程内事件同步。
+同一服务进程内，原生凭据、接管标记和旧凭据表均未变化时，重复预检复用同一份完整备份，会话等无关写入不触发新备份；并发预检串行执行。凭据相关数据变化（包括旧端写入）会触发新的完整检查点，已有成功备份会保留。
 
-请求始终绑定发起时的部署、tenant、账号生命周期和可选组织 scope。`current` 只读且不联网或刷新。缺少可用 tenant 与已经登出分别返回明确状态。凭据桥通过 `@opencode/jolli/credential-error` 的 `JolliSignedOut` 和 `JolliUnavailable` 报告失败。登出清除会话身份。暂时不可用时保留仍有效的身份，群聊离线读取仍需通过原账号和访问权限检查。
+## 首次登录
 
-处理 401 时绑定实际发送的 token。并发拒绝可以合并刷新，一次调用最多使用同一身份下的不同 token 重试一次。账号改变、登出或凭据换代后，旧请求不能取得新账号的 token，迟到响应不能恢复旧身份。仍有效的 access token 在刷新暂时不可用时继续按旧行为处理。
+CLI `auth login jolli` 先调用全局受管凭据预检，再启动原生 OAuth。全新数据库在事务里自动完成空镜像初始化，不提示维护操作；TUI、Web、Desktop 和 SDK 不调用预检，宿主在开始授权时做同样的初始化，只在没有任何旧数据时生效，有旧数据时不备份、不改动，仍返回需要预检。空表和活动指针为 null 的占位行不算旧账号。
 
-缓存身份不能直接替换为 subject、access token 或原生 Credential ID。token refresh 保持 `cacheIdentity`，导入时保留旧 `cache_key`。同一身份的凭据仍存在时重新登录可按旧规则复用。无 subject、跨部署或 tenant、登出后重新登录必须换代，身份比较包含规范化部署、tenant 和 subject。
+有旧凭据、非空活动指针或旧账号缓存时，同一登录流程创建包含已提交 WAL 的 `VACUUM INTO` 备份并展示真实路径，确认关闭旧客户端后迁入活动账号。取消不导入、不启动 OAuth。孤立旧凭据不自动选中；已有有效原生身份不被旧空指针覆盖。非交互 CLI 必须传 `--confirm-migration`，SDK 可以提交预检返回的不透明 challenge。challenge 绑定原生状态及旧表快照，五分钟有效；确认时重验，变更后重新预检。
 
-开发覆盖仅接受 `JOLLICODE_JOLLI_TOKEN` 与 `JOLLICODE_JOLLI_BASE_URL`，不新增 `OPENCODE_*` 凭据别名。显式覆盖优先于数据库，只读、不入库、不改活动指针。覆盖 token 被拒绝时不得刷新、删除存储账号或回退到其凭据。Desktop 清理与 shell 子进程隔离继续验收。
+保留两个宿主裸 KV key，与插件 `plugin:<编码ID>:` 命名空间隔离：
 
-## 第三阶段候选实现
+| Key                            | 内容                                                                                              |
+| ------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `jolli.credential.takeover.v1` | `{version:1,generation:string,attemptID?:string}`；完成标记及账号代次，开始登录时记录最新 attempt |
+| `jolli.credential.mirror.v1`   | `{version:1,hash:string}`；已提交旧镜像的 SHA-256 基线                                            |
 
-优先复用 v2 Credential/integration，不新增永久 Jolli 身份表。OAuth 候选使用原生 access、refresh、expires 和 methodID，版本化 metadata 保存 subject、email、baseUrl、cacheIdentity 及必要的 legacyRowID。旧无 refresh 的长效令牌需要明确映射为可用原生形态，不能伪造刷新能力。刷新省略 baseUrl、refreshToken 或 expiry 的语义逐项保持。具体字段与凭据类型在原生调用链验证后定稿。
+登出保留完成标记；原生为空表示已登出，不能重新导入旧账号。单键缺失、版本错误或损坏时屏蔽原生身份，只能通过显式登录预检恢复。普通认证读取不静默修复或迁入。首次预检只有在旧数据、原生数据、缓存及损坏标记均不存在时才自动初始化；仅有重复或损坏原生数据也必须先备份并确认。确认后优先保留可用的原生账号；没有可用原生账号时才导入已选中的有效旧账号。损坏标记恢复不自动复活旧身份。
 
-兼容期候选以旧表 token 和活动指针为权威，原生 Credential 为受控投影。敏感操作前识别旧端写入并对账，旧活动指针为空不能从原生表恢复登录。旧表暂拟保留一个兼容版本，第三阶段根据支持版本、回退能力和样本确定期限。权威来源及切换时机仍可修订，但不能同时出现两个独立主写源。
+## 指纹、竞争与回退
 
-候选桥接由全局宿主服务协调。所有新端刷新与旧端使用完全相同的锁协议、目录和 legacy 身份键，锁内重读权威记录。若还需原生锁，固定获取顺序并验证没有绕过或反向等待。旧端未使用相同锁的写入也必须纳入验证，不能把持有刷新锁当作排除了所有切号竞争。
+指纹使用有版本的确定编码，覆盖排序后的全部旧凭据行、全部活动状态行，以及 token、expiry、cache_key、部署、展示身份和时间字段。编码原文不持久化、不记录日志。
 
-候选采用同一宿主 Database 事务提交旧表、原生凭据、活动选择和必要缓存失效。现有两个服务调用不具备这一原子性，第三阶段须评估最小 Core 接缝，或提出满足同样约束的替代方案。提交后发布 `signed-in`、`signed-out`、`expired` 及对应原生事件。明确提交后通知失败的恢复方式，不能靠先发事件掩盖未提交状态。
+只读身份快照在同一读事务内检查指纹与原生记录。发送认证请求前、目录缓存命中和发布/落盘前再次验证；每个写事务也检查当前镜像与当前 KV 基线。发现分歧时事务内清原生身份、持久换代，保留完成标记和外部镜像，将基线推进到本次观察值；提交后返回需要重新登录。推进基线只表示失效已处理，不导入旧身份。
 
-metadata 导入须可重复执行并按版本解码，保留稳定缓存身份。中断恢复只从选定权威恢复，不能把残留投影当作重新登录依据。兼容期结束时再确认 v2 主写源切换、旧端停止支持、旧表退出与回退策略，不在第二阶段执行这次切换。
+新 OAuth 绑定开始时的账号 generation 与独立登录 attempt 身份，提交时必须仍有资格。正常刷新保持 generation，并同时更新镜像和基线，因此不使等待中的 OAuth 失效。登出、切号或分歧后的迟到授权不能恢复旧身份。两个 v2 进程仍共用原生 `credential-refresh:<ID>` 锁及 token CAS，不引入旧刷新锁的嵌套顺序。
 
-## 原生读写入口的审阅范围
+回退只需停 v2 后启动旧端；旧端刷新、切号、登出产生的已提交差异会在回到 v2 后使原生身份失效。指纹不能检测 Hub 已消费 refresh 但客户端尚未落库的窗口，也不提供跨版本互斥。此类结果按实际认证拒绝进入 SignedOut，离线/超时/5xx 仍是 Unavailable。整库恢复会恢复当时的完成标记状态；升级前备份恢复后重新走首次登录确认，不保留快照之后的本地登出事实。
 
-当前原生 `GET /api/credential` 明确返回含 secret value 的 `Credential.Entry`，创建接口也返回该结构。CLI `auth export` 直接导出这份列表。将 Jolli token 写入原生表后，仅保证新 Jolli DTO 不含 token，不能保证 GUI、SDK 或导出拿不到它。
+## 通用宿主接缝与秘密边界
 
-第三阶段必须决定 Jolli 在列表、创建回包与导出中的边界。候选对 Jolli 返回安全摘要或拒绝秘密导出，保留其他 integration 的原生管理契约。是否需要显式管理员导出能力，以及 Protocol、Server、CLI 和生成客户端如何兼容，仍待复核。未作出并实现该决定前，不能声称原生接口已满足 Jolli token 不公开的要求。Jolli DTO、GUI 状态、事件和日志不携带 access 或 refresh token。
+`ManagedCredential` 是进程全局服务，装配固定的 `CredentialPolicy.Adapter`，不依赖 Location 插件是否加载。Core 只读取通用能力：single、export、create、import、logout。Jolli adapter 持有业务 metadata 和镜像操作，直接使用同一事务，不递归调用高层 Credential 服务。
 
-审阅所有可达原生变更入口，包括 `credential.create/update/activate/remove`、OAuth 完成、key/external/command 连接、CLI `auth import/switch/logout`、插件连接能力及 Core 内部调用。每条触及 Jolli 的路径都必须遵守原子替换或明确拒绝，不能通过 `activate: false`、自选 ID、导入或原生删除绕过单账号约束。只在自定义 Jolli 登录入口检查不够。具体接缝须第三阶段追踪调用者后确定。
+内部 Credential 读取保留秘密供宿主解析；插件公开的 `connection.resolve` 对 `export:false` 的受管 integration 返回授权错误，检查发生在刷新前。可信模型解析使用私有 HTTP middleware 与占位凭据；`GET /api/credential` 过滤禁止导出的项，公开创建和 Core 秘密值更新拒绝受管目标。CLI export 显式目标报错，全量排除；import 在任何写入前查询全局策略并预检完整批次。按 integration 登出不依赖可见 Credential ID；完成接管后可清空库与脏库。未接管或完成标记损坏且有数据时，integration 登出及按 Credential ID 删除均返回 `credential_migration` 错误，保留原生、旧表、缓存和标记，要求先执行登录预检。全新空库登出是无写入的成功操作，不生成完成标记。其他 integration 保持原生行为。
 
-## 验证与阶段交接
+新增全局 experimental 接口：
 
-第二阶段只交付字段与行为映射、只读兼容和测试规格。第三阶段在隔离数据库及本地认证 fixture 中验证候选方案，并记录实际实现、命令和结果。
+- `GET /api/experimental/credential/policies`：固定宿主能力，冷插件也可查询。
+- `POST /api/experimental/credential/:integrationID/preflight`：自动初始化或返回备份及确认挑战，提交 confirmation 完成迁入。
+- `DELETE /api/experimental/credential/:integrationID`：完成接管后的幂等 integration 登出。
 
-- 在同一 Jolli integration 预置两条凭据并显式调用登出。断言两个学生的凭据均清除，旧活动指针为空，期间未激活另一条凭据，其他 integration 保留。另覆盖空库和存量单账号。
-- 验证账号切换的删除与创建同事务提交或回滚，原生表任何已提交状态都不超过一条 Jolli 凭据。提交后的事件、旧指针、缓存和两个 Location 的可见状态一致，没有 fallback。
-- 用两个独立旧/新进程验证并发与先后刷新、锁等待、刷新期间切号和登出、同 subject 跨部署、迟到响应与旧 token 的 401。不得重复消费 refresh token，也不得把新账号 token 交给旧请求。
-- 验证旧端后续写入、旧活动指针为空、同步中断恢复、重复导入和主写源切换。验证无 refresh 的长效令牌，以及刷新省略字段和短暂网络故障。
-- 通过真实路由检查列表与创建回包，通过实际 CLI 检查导入和导出。逐项验证原生变更入口的单账号约束及其他 integration 的既有行为。
-- 开发覆盖测试在测试 runner 启动后注入占位值并恢复，不依赖被过滤的外层 TOKEN 环境，也不放宽 runner 过滤。
+OAuth 通过宿主专有 `Integration.managedOAuth` 注册、受控 ticket 提交。普通插件 transform 不能替换受管账号的授权、refresh 或 transport 实现。宿主私有 HTTP middleware 随解析结果传给 Session 和 Generate，不进入 provider settings、配置、公开 DTO、事件或日志。受管能力始终生效；`jolli_login` flag 只控制新 OAuth/provider 的产品接线。
 
-任何候选方案无法通过这些验证时，先修订设计、支持版本或宿主接缝，再进入产品登录与 provider 接线，不把草案写成既成实现。
+## 请求身份与生命周期
+
+第二阶段的领域 `GatewayAuth` 接缝保留 `@opencode/jolli/credential-error` 的 `JolliSignedOut/JolliUnavailable` 契约；第三阶段的私有 `ManagedGatewayAuth` 另外携带请求身份。暂时不可用时保留仍有效的身份，群聊离线读取仍需通过原账号和访问权限检查。
+
+请求捕获部署、tenant、账号 generation、cacheIdentity、连接及可选组织 scope。`JolliAuth.current` 只读，不刷新。每次实际发送前验证持久身份和当前镜像，开发覆盖仅接受 canonical `JOLLICODE_JOLLI_TOKEN/JOLLICODE_JOLLI_BASE_URL`，只读且优先于数据库。覆盖被拒绝时不刷新、不回退、不清数据库账号。
+
+Hub 交换/刷新和 tenant gateway 分开校验；禁止将 token 发往配置替换的非预期地址及重定向。四协议均在实际发送处清除 vendor API-key header 并注入 Bearer 与 tenant/org scope。同一身份只允许一次使用不同 token 的 401 重试，流 body 不重放；换号后旧请求不能借用新账号。
+
+refresh 保持 cacheIdentity；导入保留旧 cache_key。同 subject、同规范化部署和 tenant、原生身份仍存在时重登可复用；无 subject、跨部署/tenant、登出或分歧重登重新生成。无 refresh 的长效令牌 `expires:0`，显式刷新也不联网。有 refresh 无 expiry 估算一小时，刷新省略 refreshToken/baseUrl 时保留原值。
+
+受控提交后同步执行通用生命周期回调，再发布事件。认证前比较持久 generation，能发现另一个 v2 进程的变更；本地内存观察值在成功失效后才推进。全局 Host 重置 assignments、closed-assistants 和目录缓存代次，各 Location 重新投影 provider。正常 token rotation 不清有效离线快照。MCP/egress 的请求开始代次仍按阶段二契约传回，后续阶段接同一失效接口。
+
+## 验证责任
+
+代码验证包括真实 SQLite 双连接、WAL 备份、旧库确认、故障回滚、原生/镜像/token CAS、迟到授权、秘密路由、冷插件保护、四协议真实请求构造，以及编译 CLI 的 fixture 登录、目录与对话。阶段 3 的实际命令与待验项见 [jolli-login.md](./jolli-login.md)。
+
+真实 Jolli SSO、受支持旧版本回读、Windows/macOS/Linux 全平台及新版 Desktop 共享账号属于发布前产品验收。不得将 fixture 通过写成真实服务或全平台完成，不声称任意旧客户端可与 v2 并发写。

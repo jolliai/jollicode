@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Effect, Exit, Layer } from "effect"
 import { SqlClient } from "effect/sql"
 import { SqlError } from "effect/sql/SqlError"
 import { sqliteLayer } from "@opencode/core/database/sqlite.workerd"
@@ -75,6 +75,47 @@ describe("sqlite.workerd", () => {
       }),
     )
     expect(error).toBeInstanceOf(SqlError)
+  })
+
+  test.each([false, true])("clients sharing storage serialize transactions, rollback=%s", async (rollback) => {
+    const storage = makeDurableObjectStorage()
+    storage.sql.exec("CREATE TABLE item (value TEXT NOT NULL)")
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    const first = run(
+      storage,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        return yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* sql`INSERT INTO item (value) VALUES (${"first"})`
+              entered.resolve()
+              yield* Effect.promise(() => release.promise)
+              if (rollback) return yield* Effect.fail("rollback")
+            }),
+          )
+          .pipe(Effect.exit)
+      }),
+    )
+    await entered.promise
+    const second = run(
+      storage,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        started.resolve()
+        return yield* sql.withTransaction(sql`INSERT INTO item (value) VALUES (${"second"})`).pipe(Effect.exit)
+      }),
+    )
+    await started.promise
+    release.resolve()
+    const exits = await Promise.all([first, second])
+    expect(Exit.isFailure(exits[0])).toBe(rollback)
+    expect(Exit.isSuccess(exits[1])).toBe(true)
+    expect(storage.sql.exec("SELECT value FROM item ORDER BY rowid").toArray()).toEqual(
+      rollback ? [{ value: "second" }] : [{ value: "first" }, { value: "second" }],
+    )
   })
 
   test("boots the full database layer with migrations over injected storage", async () => {

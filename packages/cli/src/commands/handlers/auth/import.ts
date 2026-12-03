@@ -4,7 +4,7 @@ import { CredentialLegacy } from "@opencode/schema/credential-legacy"
 import { Effect, Option, Schema } from "effect"
 import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
-import { createClient, request } from "./shared"
+import { createClient, loadPolicies, request } from "./shared"
 import { errorMessage } from "../../../util/error"
 import { readStdin } from "../../../util/io"
 
@@ -20,6 +20,14 @@ export default Runtime.handler(
         Schema.fromJsonString(Schema.Array(CredentialLegacy.Entry)),
       )(text)
       const client = yield* createClient()
+      const policies = yield* loadPolicies(client)
+      const blocked = credentials.find((credential) =>
+        policies.some((policy) => policy.integrationID === credential.integrationID && !policy.import),
+      )
+      if (blocked)
+        return yield* Effect.fail(
+          new Error(`Credentials for ${blocked.integrationID} cannot be imported; no credentials were written`),
+        )
       const existing = yield* request((signal) => client.credential.list({ signal }))
       const ids = new Set(existing.map((credential) => credential.id))
       const integrations = new Set(existing.map((credential) => credential.integrationID))

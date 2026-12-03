@@ -11,7 +11,8 @@ use indexmap::IndexMap;
 use opencode_api::client::Client;
 use opencode_api::error::Error as ApiError;
 use opencode_api::generated::{
-    ConnectionInfo, CredentialActivateInput, CredentialCreateInput, CredentialRemoveInput, CredentialValue,
+    ConnectionInfo, CredentialActivateInput, CredentialCreateInput, CredentialManagedPolicy, CredentialPreflightStatus,
+    CredentialRemoveInput, CredentialValue, ExperimentalCredentialLogoutInput, ExperimentalCredentialPreflightInput,
     ExperimentalIntegrationWellknownAddInput, FormAnswer, FormField, FormValue, FormWhen, FormWhenOp, FormWhenValue,
     IntegrationAttemptMode, IntegrationAttemptStatus, IntegrationCommandAttemptStatus, IntegrationCommandCancelInput,
     IntegrationCommandConnectInput, IntegrationCommandStatusInput, IntegrationConnectExternalInput,
@@ -111,12 +112,40 @@ pub(super) fn location() -> error::Result<Option<LocationQueryInput>> {
 }
 
 /// `loadIntegrations`: waits for the plugins that add integrations, then the integrations, OpenCode Go first.
-pub(super) fn load_integrations(server: &Server) -> error::Result<Vec<IntegrationInfo>> {
+pub(super) fn load_integrations(
+    server: &Server,
+    target: Option<&str>,
+    method: Option<&str>,
+) -> error::Result<Vec<IntegrationInfo>> {
     let location = location()?;
     let mut integrations = server.run(async {
-        super::client::wait_for_plugins(server.client(), location.clone()).await;
-        let list = server.client().integration_list(&IntegrationListInput { location }).await?;
-        Ok::<_, error::Error>(list.data)
+        if target.is_none() {
+            super::client::wait_for_plugins(server.client(), location.clone()).await;
+        }
+        let list = server.client().integration_list(&IntegrationListInput { location: location.clone() }).await?;
+        let Some(target) = target else {
+            return Ok::<_, error::Error>(list.data);
+        };
+        let normalized = target.trim_end_matches('/');
+        let matches = |entry: &IntegrationInfo| {
+            entry.id.0 == normalized || entry.name.to_lowercase() == normalized.to_lowercase()
+        };
+        // Another plugin may still be adding methods to an integration that is already listed, so a named
+        // method is awaited too. Its absence is left to resolve_method, which reports the available methods.
+        let ready = |entry: &IntegrationInfo| {
+            method.is_none_or(|method| connect_methods(entry).iter().any(|candidate| method_matches(candidate, method)))
+        };
+        if list.data.iter().any(|entry| matches(entry) && ready(entry)) {
+            return Ok(list.data);
+        }
+        let waited = opencode_store::catalog::integration(server.client(), location.clone(), target, ready).await;
+        let list = server.client().integration_list(&IntegrationListInput { location }).await?.data;
+        if let Err(error) = waited
+            && !list.iter().any(matches)
+        {
+            return Err(error.into());
+        }
+        Ok(list)
     })?;
     integrations.sort_by_key(|integration| integration.id.as_str() != "opencode-go");
     Ok(integrations)
@@ -128,8 +157,10 @@ pub(super) fn load_integrations(server: &Server) -> error::Result<Vec<Integratio
 
 fn list(context: &Context, args: &AuthListArgs) -> error::Result<()> {
     let server = Server::connect(context)?;
-    let integrations: Vec<IntegrationInfo> =
-        load_integrations(&server)?.into_iter().filter(|integration| !integration.connections.is_empty()).collect();
+    let integrations: Vec<IntegrationInfo> = load_integrations(&server, None, None)?
+        .into_iter()
+        .filter(|integration| !integration.connections.is_empty())
+        .collect();
     if args.format == OutputFormat::Json {
         let items: Vec<Value> = integrations
             .iter()
@@ -166,10 +197,27 @@ fn list(context: &Context, args: &AuthListArgs) -> error::Result<()> {
 
 fn export(context: &Context, args: &AuthExportArgs) -> error::Result<()> {
     let server = Server::connect(context)?;
+    let policies = policies(&server)?;
+    let refused = |id: &str| policies.iter().any(|policy| policy.integration_id.0 == id && !policy.export);
+    // A protected integration may not register at all (its feature flag is off), so refuse it by ID before
+    // waiting for it to appear; names still resolve through the integration list below.
+    if let Some(target) = &args.target {
+        let id = target.trim_end_matches('/').to_lowercase();
+        if refused(&id) {
+            bail!("Credentials for {id} cannot be exported");
+        }
+    }
     let integration = match &args.target {
-        Some(target) => Some(resolve_integration(&load_integrations(&server)?, target)?.id.to_string()),
+        Some(target) => {
+            Some(resolve_integration(&load_integrations(&server, Some(target), None)?, target)?.id.to_string())
+        }
         None => None,
     };
+    if let Some(id) = &integration
+        && refused(id)
+    {
+        bail!("Credentials for {id} cannot be exported");
+    }
     // The credentials as the server sent them; `JSON.stringify` keeps every field.
     let mut credentials = server.run(server.client().json::<Value>(Client::credential_list_call()?))?;
     let credentials: Vec<Value> = match credentials["data"].take() {
@@ -178,6 +226,11 @@ fn export(context: &Context, args: &AuthExportArgs) -> error::Result<()> {
     }
     .into_iter()
     .filter(|credential| integration.as_deref().is_none_or(|id| credential["integrationID"].as_str() == Some(id)))
+    .filter(|credential| {
+        !policies.iter().any(|policy| {
+            credential["integrationID"].as_str() == Some(policy.integration_id.0.as_str()) && !policy.export
+        })
+    })
     .collect();
     if std::io::stdout().is_terminal() {
         eprintln!("Warning: the output contains secrets; redirect it to a file or pipe it to auth import");
@@ -199,6 +252,12 @@ fn import(context: &Context, args: &AuthImportArgs) -> error::Result<()> {
     };
     let credentials = legacy::decode(&text).map_err(|error| err!("{error}"))?;
     let server = Server::connect(context)?;
+    let policies = policies(&server)?;
+    if let Some(blocked) = credentials.iter().find(|credential| {
+        policies.iter().any(|policy| policy.integration_id.0 == credential.integration_id && !policy.import)
+    }) {
+        bail!("Credentials for {} cannot be imported; no credentials were written", blocked.integration_id);
+    }
     let existing = server.run(server.client().json::<Value>(Client::credential_list_call()?))?;
     let existing = existing["data"].as_array().cloned().unwrap_or_default();
     let ids: HashSet<&str> = existing.iter().filter_map(|credential| credential["id"].as_str()).collect();
@@ -396,16 +455,35 @@ fn account(context: &Context, args: &AuthAccountArgs, action: Action) -> error::
     if args.target.is_none() {
         require_interactive("Pass an integration ID or name when running without an interactive terminal")?;
     }
-    if args.credential.is_none() {
-        require_interactive("Pass a credential ID or label when running without an interactive terminal")?;
-    }
     prompt::intro(match action {
         Action::Logout => "Log out of an account",
         Action::Switch => "Switch account",
     });
     let server = Server::connect(context)?;
-    let integrations = load_integrations(&server)?;
+    let policies = if action == Action::Logout { policies(&server)? } else { Vec::new() };
+    // A protected integration may not register at all (its feature flag is off), so match it by ID as export does.
+    let direct = args.target.as_deref().map(|target| target.trim_end_matches('/').to_lowercase());
+    if let Some(policy) =
+        policies.iter().find(|policy| direct.as_deref() == Some(policy.integration_id.0.as_str()) && policy.logout)
+    {
+        server.run(server.client().experimental_credential_logout(&ExperimentalCredentialLogoutInput {
+            integration_id: policy.integration_id.clone(),
+        }))?;
+        prompt::outro("Done");
+        return Ok(());
+    }
+    let integrations = load_integrations(&server, args.target.as_deref(), None)?;
     let integration = choose_integration(&integrations, args.target.as_deref())?;
+    if policies.iter().any(|policy| policy.integration_id == integration.id && policy.logout) {
+        server.run(server.client().experimental_credential_logout(&ExperimentalCredentialLogoutInput {
+            integration_id: integration.id.clone(),
+        }))?;
+        prompt::outro("Done");
+        return Ok(());
+    }
+    if args.credential.is_none() {
+        require_interactive("Pass a credential ID or label when running without an interactive terminal")?;
+    }
     let credential = choose_credential(integration, action, args.credential.as_deref())?;
     let mut progress = prompt::spinner();
     let (start, done, failed) = match action {
@@ -575,7 +653,7 @@ fn login(context: &Context, args: &AuthLoginArgs) -> error::Result<()> {
     }
     prompt::intro("Connect an integration");
     let server = Server::connect(context)?;
-    let integration = find_integration(&server, args.target.as_deref())?;
+    let integration = find_integration(&server, args.target.as_deref(), args.method.as_deref())?;
     let methods = connect_methods(&integration);
     if methods.is_empty() {
         bail!("{} has no interactive login methods", integration.name);
@@ -588,6 +666,7 @@ fn login(context: &Context, args: &AuthLoginArgs) -> error::Result<()> {
         _ => None,
     };
     let answer = answer_form(form, &args.answer)?;
+    prepare_login(&server, &integration, args.confirm_migration)?;
     let _attempt = match method {
         IntegrationMethod::Key(method) => {
             key_login(&server, &integration, method.label.as_deref(), answer).map(|()| None)
@@ -603,7 +682,67 @@ fn login(context: &Context, args: &AuthLoginArgs) -> error::Result<()> {
     Ok(())
 }
 
-fn find_integration(server: &Server, target: Option<&str>) -> error::Result<IntegrationInfo> {
+fn policies(server: &Server) -> error::Result<Vec<CredentialManagedPolicy>> {
+    match server.run(server.client().experimental_credential_policies()) {
+        Ok(policies) => Ok(policies),
+        Err(ApiError::UnexpectedStatus { status: 404 } | ApiError::Status { status: 404, .. }) => {
+            Ok(vec![CredentialManagedPolicy {
+                integration_id: "jolli".into(),
+                single: true,
+                export: false,
+                create: false,
+                import: false,
+                logout: true,
+            }])
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn prepare_login(server: &Server, integration: &IntegrationInfo, confirmed: bool) -> error::Result<()> {
+    if !policies(server)?.iter().any(|policy| policy.integration_id == integration.id) {
+        return Ok(());
+    }
+    let preflight =
+        server.run(server.client().experimental_credential_preflight(&ExperimentalCredentialPreflightInput {
+            integration_id: integration.id.clone(),
+            confirmation: None,
+        }))?;
+    if preflight.status == CredentialPreflightStatus::Ready {
+        return Ok(());
+    }
+    if let Some(path) = &preflight.backup_path {
+        prompt::log::info(&format!("Credential database backup: {path}"));
+    }
+    if let Some(message) = &preflight.message {
+        prompt::log::warn(message);
+    }
+    if !confirmed {
+        require_interactive(
+            "Stop all old clients and rerun with --confirm-migration to confirm importing the legacy account",
+        )?;
+        if !prompt::confirm(
+            "Have you stopped all old CLI, Desktop and sidecar processes, and confirmed the backup path above?",
+        )
+        .initial_value(false)
+        .prompt()?
+        {
+            bail!("Login cancelled; no legacy credentials were imported");
+        }
+    }
+    let challenge = preflight.challenge.ok_or_else(|| err!("Credential migration requires a new confirmation"))?;
+    let completed =
+        server.run(server.client().experimental_credential_preflight(&ExperimentalCredentialPreflightInput {
+            integration_id: integration.id.clone(),
+            confirmation: Some(challenge),
+        }))?;
+    if completed.status != CredentialPreflightStatus::Ready {
+        bail!("Legacy credentials changed; run login again to review a new backup");
+    }
+    Ok(())
+}
+
+fn find_integration(server: &Server, target: Option<&str>, method: Option<&str>) -> error::Result<IntegrationInfo> {
     if let Some(target) = target
         && is_web_url(target)?
     {
@@ -618,7 +757,7 @@ fn find_integration(server: &Server, target: Option<&str>) -> error::Result<Inte
             }
         }
     }
-    let integrations = load_integrations(server)?;
+    let integrations = load_integrations(server, target, method)?;
     if let Some(target) = target {
         return resolve_integration(&integrations, target).cloned();
     }
@@ -724,25 +863,23 @@ fn choose_method<'a>(methods: &[&'a IntegrationMethod], target: Option<&str>) ->
     resolve_method(methods, &id)
 }
 
-fn resolve_method<'a>(methods: &[&'a IntegrationMethod], target: &str) -> error::Result<&'a IntegrationMethod> {
+fn method_matches(method: &IntegrationMethod, target: &str) -> bool {
     let normalized = target.to_lowercase();
-    let matches: Vec<&'a IntegrationMethod> = methods
-        .iter()
-        .copied()
-        .filter(|method| {
-            let label = match method {
-                IntegrationMethod::Key(method) => {
-                    return normalized == "key"
-                        || method.label.as_ref().map(|label| label.to_lowercase()) == Some(normalized.clone());
-                }
-                IntegrationMethod::Oauth(method) => &method.label,
-                IntegrationMethod::Command(method) => &method.label,
-                IntegrationMethod::External(method) => &method.label,
-                _ => return false,
-            };
-            method_id(method) == target || label.to_lowercase() == normalized
-        })
-        .collect();
+    let label = match method {
+        IntegrationMethod::Key(method) => {
+            return normalized == "key" || method.label.as_ref().map(|label| label.to_lowercase()) == Some(normalized);
+        }
+        IntegrationMethod::Oauth(method) => &method.label,
+        IntegrationMethod::Command(method) => &method.label,
+        IntegrationMethod::External(method) => &method.label,
+        _ => return false,
+    };
+    method_id(method) == target || label.to_lowercase() == normalized
+}
+
+fn resolve_method<'a>(methods: &[&'a IntegrationMethod], target: &str) -> error::Result<&'a IntegrationMethod> {
+    let matches: Vec<&'a IntegrationMethod> =
+        methods.iter().copied().filter(|method| method_matches(method, target)).collect();
     match matches.as_slice() {
         [method] => Ok(method),
         [] => {
@@ -904,6 +1041,7 @@ pub(super) fn oauth_login(
         })?;
         return Ok(guard);
     }
+    require_paste_terminal(attempt.paste == Some(true), prompt::is_interactive(), &server.connected.endpoint().url)?;
     // Waits that can last minutes use log lines, not a spinner, so Ctrl+C reaches the signal teardown,
     // which cancels the attempt.
     prompt::log::step("Waiting for authorization...");
@@ -947,6 +1085,19 @@ pub(super) fn oauth_login(
         IntegrationAttemptStatus::Failed(failed) => bail!("{}", failed.message),
         _ => bail!("Authorization expired"),
     }
+}
+
+fn require_paste_terminal(paste: bool, interactive: bool, endpoint: &str) -> error::Result<()> {
+    if !paste || interactive {
+        return Ok(());
+    }
+    let url = parse_url(endpoint)?;
+    if matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) {
+        return Ok(());
+    }
+    bail!(
+        "Remote browser login requires an interactive terminal to paste the full callback URL; use the SDK to submit a URL in non-interactive mode"
+    )
 }
 
 /// `pasteRedirect`: asks for the redirect URL and hands it to the attempt, which still settles through its status;
@@ -1574,6 +1725,28 @@ pub(super) fn pad_end(text: &str, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_paste_login_rejects_non_interactive_clients_and_cancels_the_attempt() {
+        for endpoint in ["https://remote.example", "http://192.0.2.1:4096"] {
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let attempt = {
+                let cancelled = cancelled.clone();
+                Attempt::new(move || {
+                    cancelled.store(true, Ordering::SeqCst);
+                })
+            };
+            let result = require_paste_terminal(true, false, endpoint);
+            drop(attempt);
+            assert!(result.unwrap_err().to_string().contains("Remote browser login requires an interactive terminal"));
+            assert!(cancelled.load(Ordering::SeqCst));
+            assert!(require_paste_terminal(true, true, endpoint).is_ok());
+            assert!(require_paste_terminal(false, false, endpoint).is_ok());
+        }
+        for endpoint in ["http://localhost:4096", "http://127.0.0.1:4096", "http://[::1]:4096"] {
+            assert!(require_paste_terminal(true, false, endpoint).is_ok());
+        }
+    }
 
     #[test]
     fn uri_fields_reject_non_ascii_hosts() {

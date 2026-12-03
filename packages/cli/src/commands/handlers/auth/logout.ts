@@ -3,7 +3,7 @@ import { Effect, Option } from "effect"
 import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
 import { handlePromptErrors, requireInteractive } from "../../../ui/prompt"
-import { createClient, loadIntegrations, request } from "./shared"
+import { createClient, loadPolicies, loadIntegrations, request } from "./shared"
 import { chooseCredential, chooseIntegration } from "./account"
 
 export default Runtime.handler(
@@ -16,18 +16,31 @@ export default Runtime.handler(
   ),
 )
 
-const logout = Effect.fn("cli.auth.logout.run")(function* (input: {
-  target?: string
-  credential?: string
-}) {
+const logout = Effect.fn("cli.auth.logout.run")(function* (input: { target?: string; credential?: string }) {
   if (!input.target)
     yield* requireInteractive("Pass an integration ID or name when running without an interactive terminal")
-  if (!input.credential)
-    yield* requireInteractive("Pass a credential ID or label when running without an interactive terminal")
   intro("Log out of an account")
   const client = yield* createClient()
-  const integrations = yield* loadIntegrations(client)
+  const policies = yield* loadPolicies(client)
+  // A protected integration may not register at all (its feature flag is off), so match it by ID as export does.
+  const id = input.target?.replace(/\/+$/, "").toLowerCase()
+  const direct = policies.find((policy) => policy.integrationID === id && policy.logout)
+  if (direct) {
+    yield* request((signal) =>
+      client.experimental.credential.logout({ integrationID: direct.integrationID }, { signal }),
+    )
+    outro("Done")
+    return
+  }
+  const integrations = yield* loadIntegrations(client, input.target)
   const integration = yield* chooseIntegration(integrations, input.target)
+  if (policies.some((policy) => policy.integrationID === integration.id && policy.logout)) {
+    yield* request((signal) => client.experimental.credential.logout({ integrationID: integration.id }, { signal }))
+    outro("Done")
+    return
+  }
+  if (!input.credential)
+    yield* requireInteractive("Pass a credential ID or label when running without an interactive terminal")
   const credentialID = yield* chooseCredential(integration, "log out", input.credential)
   const progress = spinner()
   progress.start("Removing credential...")

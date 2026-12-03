@@ -8254,6 +8254,176 @@
         "x-websocket": true
       }
     },
+    "/api/experimental/credential/policies": {
+      "get": {
+        "tags": ["credential"],
+        "operationId": "experimental.credential.policies",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Credential.ManagedPolicy"
+                      }
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Experimental: may change without compatibility guarantees. Returns host-owned credential capabilities independently of plugin activation.",
+        "summary": "List managed credential policies"
+      }
+    },
+    "/api/experimental/credential/{integrationID}/preflight": {
+      "post": {
+        "tags": ["credential"],
+        "operationId": "experimental.credential.preflight",
+        "parameters": [
+          {
+            "name": "integrationID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Integration.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Credential.Preflight"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Experimental: may change without compatibility guarantees. Initializes a new store or returns a backup path and opaque migration challenge. Submit that challenge only after explicit confirmation.",
+        "summary": "Prepare managed credential login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirmation": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/credential/{integrationID}": {
+      "delete": {
+        "tags": ["credential"],
+        "operationId": "experimental.credential.logout",
+        "parameters": [
+          {
+            "name": "integrationID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Integration.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "<No Content>"
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Experimental: may change without compatibility guarantees. Clears an initialized managed integration without requiring a visible credential. Existing account data cannot be removed before migration preflight is confirmed.",
+        "summary": "Sign out a managed integration"
+      }
+    },
     "/api/credential": {
       "get": {
         "tags": ["credential"],
@@ -8302,7 +8472,7 @@
             }
           }
         },
-        "description": "List every stored integration credential, including its secret value.",
+        "description": "List exportable integration credentials, including their secret values. Host-managed credentials with secret export disabled are omitted.",
         "summary": "List credentials"
       },
       "post": {
@@ -19077,6 +19247,9 @@
               "all_flags": {
                 "type": "boolean"
               },
+              "jolli_login": {
+                "type": "boolean"
+              },
               "todo": {
                 "type": "boolean"
               },
@@ -19991,6 +20164,31 @@
         "required": ["type", "key"],
         "additionalProperties": false
       },
+      "Credential.ManagedPolicy": {
+        "type": "object",
+        "properties": {
+          "integrationID": {
+            "$ref": "#/components/schemas/Integration.ID"
+          },
+          "single": {
+            "type": "boolean"
+          },
+          "export": {
+            "type": "boolean"
+          },
+          "create": {
+            "type": "boolean"
+          },
+          "import": {
+            "type": "boolean"
+          },
+          "logout": {
+            "type": "boolean"
+          }
+        },
+        "required": ["integrationID", "single", "export", "create", "import", "logout"],
+        "additionalProperties": false
+      },
       "Credential.OAuth": {
         "type": "object",
         "properties": {
@@ -20017,6 +20215,26 @@
           }
         },
         "required": ["type", "methodID", "refresh", "access", "expires"],
+        "additionalProperties": false
+      },
+      "Credential.Preflight": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["ready", "confirmation-required"]
+          },
+          "challenge": {
+            "type": "string"
+          },
+          "backupPath": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["status"],
         "additionalProperties": false
       },
       "Credential.Value": {
@@ -22445,6 +22663,18 @@
           "metadata": {
             "type": "object"
           },
+          "experimental": {
+            "type": "object",
+            "properties": {
+              "modelCatalog": {
+                "$ref": "#/components/schemas/Integration.ModelCatalog"
+              },
+              "credentialPolicy": {
+                "$ref": "#/components/schemas/Credential.ManagedPolicy"
+              }
+            },
+            "additionalProperties": false
+          },
           "methods": {
             "type": "array",
             "items": {
@@ -22499,6 +22729,39 @@
       },
       "Integration.MethodID": {
         "type": "string"
+      },
+      "Integration.ModelCatalog": {
+        "type": "object",
+        "properties": {
+          "providerIDs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "generation": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["loading", "ready", "empty", "failed"]
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["code", "message"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["providerIDs", "generation", "status"],
+        "additionalProperties": false
       },
       "Integration.OAuthMethod": {
         "type": "object",

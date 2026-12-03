@@ -20,6 +20,10 @@ test("run --archived archives the new session before subscribing to its prompt",
       if (url.pathname === "/api/info")
         return Response.json({ version: "test", pid: 0, urls: [], paths: { tmp: directory.path } })
       if (request.method === "GET" && url.pathname === "/api/location") return Response.json(location)
+      if (url.pathname === "/api/config") return Response.json([])
+      if (url.pathname === "/api/experimental/flag") return Response.json({ location, data: { jolli_login: false } })
+      if (url.pathname === "/api/agent") return Response.json({ location, data: [] })
+      if (url.pathname === "/api/model/default") return Response.json({ location })
       if (request.method === "POST" && url.pathname === "/api/session")
         return Response.json({
           data: {

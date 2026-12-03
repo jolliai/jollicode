@@ -1063,6 +1063,31 @@ pub fn experimental_mcp_client_token(
     call
 }
 
+/// `GET /api/experimental/credential/policies` (`policies`)
+pub fn experimental_credential_policies() -> Call<ExperimentalCredentialPoliciesOutput> {
+    Call::new("GET", "/api/experimental/credential/policies".to_owned(), Reply::Data, 200, &[400, 401])
+}
+
+/// `POST /api/experimental/credential/:integrationID/preflight` (`preflight`)
+pub fn experimental_credential_preflight(
+    input: &ExperimentalCredentialPreflightInput,
+) -> Call<ExperimentalCredentialPreflightOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Data, 200, &[400, 401]);
+    call.path = format!("/api/experimental/credential/{}/preflight", call.param(&input.integration_id));
+    call.object();
+    if let Some(value) = &input.confirmation {
+        call.field("confirmation", value);
+    }
+    call
+}
+
+/// `DELETE /api/experimental/credential/:integrationID` (`logout`)
+pub fn experimental_credential_logout(input: &ExperimentalCredentialLogoutInput) -> Call<()> {
+    let mut call = Call::new("DELETE", String::new(), Reply::Empty, 204, &[400, 401]);
+    call.path = format!("/api/experimental/credential/{}", call.param(&input.integration_id));
+    call
+}
+
 /// `GET /api/credential` (`list`)
 pub fn credential_list() -> Call<CredentialListOutput> {
     Call::new("GET", "/api/credential".to_owned(), Reply::Data, 200, &[400, 401])
@@ -2793,6 +2818,20 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 location: field(input, "location")?,
                 name: field(input, "name")?,
                 x_opencode_ticket: field(input, "x-opencode-ticket")?,
+            })
+            .cast())
+        })()),
+        "experimental.credential.policies" => Some((|| Ok(experimental_credential_policies().cast()))()),
+        "experimental.credential.preflight" => Some((|| {
+            Ok(experimental_credential_preflight(&ExperimentalCredentialPreflightInput {
+                integration_id: field(input, "integrationID")?,
+                confirmation: field(input, "confirmation")?,
+            })
+            .cast())
+        })()),
+        "experimental.credential.logout" => Some((|| {
+            Ok(experimental_credential_logout(&ExperimentalCredentialLogoutInput {
+                integration_id: field(input, "integrationID")?,
             })
             .cast())
         })()),

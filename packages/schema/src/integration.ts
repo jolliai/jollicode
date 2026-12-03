@@ -8,6 +8,7 @@ import { ascending } from "./identifier.js"
 import { statics } from "./schema.js"
 import { IntegrationID, IntegrationMethodID } from "./integration-id.js"
 import { Form } from "./form.js"
+import { Credential } from "./credential.js"
 
 export const ID = IntegrationID
 export type ID = typeof ID.Type
@@ -64,17 +65,32 @@ const Updated = ephemeral({
 })
 export const Event = { Updated, Definitions: inventory(Updated) }
 
+export interface ModelCatalog extends Schema.Schema.Type<typeof ModelCatalog> {}
+export const ModelCatalog = Schema.Struct({
+  providerIDs: Schema.Array(Schema.String),
+  generation: Schema.String,
+  status: Schema.Literals(["loading", "ready", "empty", "failed"]),
+  error: optional(Schema.Struct({ code: Schema.String, message: Schema.String })),
+}).annotate({ identifier: "Integration.ModelCatalog" })
+
+const Experimental = Schema.Struct({
+  modelCatalog: optional(ModelCatalog),
+  credentialPolicy: optional(Credential.ManagedPolicy),
+})
+
 export interface Ref extends Schema.Schema.Type<typeof Ref> {}
 export const Ref = Schema.Struct({
   id: ID,
   name: Schema.String,
   metadata: optional(Schema.Record(Schema.String, Schema.Any)),
+  experimental: optional(Experimental),
 }).annotate({ identifier: "Integration.Ref" })
 
 export const Info = Schema.Struct({
   id: ID,
   name: Schema.String,
   metadata: optional(Schema.Record(Schema.String, Schema.Any)),
+  experimental: optional(Experimental),
   methods: Schema.Array(Method),
   connections: Schema.Array(Connection.Info),
 }).annotate({ identifier: "Integration.Info" })

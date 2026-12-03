@@ -2,7 +2,7 @@ import path from "node:path"
 import { Database } from "bun:sqlite"
 import { expect } from "bun:test"
 import { sql } from "drizzle-orm"
-import { Cause, Effect } from "effect"
+import { Cause, Effect, Logger, Schedule } from "effect"
 import { SqlClient } from "effect/sql"
 import { EffectDrizzleSqlite } from "@opencode/core/database/drizzle"
 import { sqliteLayer } from "@opencode/core/database/sqlite.bun"
@@ -47,7 +47,7 @@ it.live("a full database is a storage failure for a statement and for a query", 
   }).pipe(Effect.provide(sqliteLayer({ filename: ":memory:" }))),
 )
 
-it.live("an extended result code is a storage failure by its primary code", () =>
+it.live("extended busy codes remain retryable storage failures with throttled warnings", () =>
   Effect.gen(function* () {
     const dir = yield* tmpdirScoped()
     const filename = path.join(dir.path, "probe.db")
@@ -66,6 +66,15 @@ it.live("an extended result code is a storage failure by its primary code", () =
       yield* client`ROLLBACK`
       expect(error.reason.cause).toMatchObject({ errno: 517 })
       expect(StorageFailure.fromSqlError(error)).toBe("Storage is in use by another process")
+      const messages: unknown[] = []
+      yield* Effect.gen(function* () {
+        const step = yield* Schedule.toStep(StorageFailure.startupRetry)
+        for (let attempt = 0; attempt < 121; attempt++) yield* step(attempt * 250, error)
+      }).pipe(Effect.provide(Logger.layer([Logger.make((entry) => messages.push(entry.message))])))
+      expect(messages).toEqual([
+        ["Storage is in use by another process; waiting for it to become available", { attempt: 1 }],
+        ["Storage is in use by another process; waiting for it to become available", { attempt: 120 }],
+      ])
     }).pipe(Effect.provide(sqliteLayer({ filename })))
   }),
 )

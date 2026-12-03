@@ -111,6 +111,15 @@ impl Client {
     endpoint!(" `POST /api/experimental/mcp/:server/connect` (`connect`)", experimental_mcp_connect, experimental_mcp_connect_call, empty, (), input: ExperimentalMcpConnectInput);
     endpoint!(" `POST /api/experimental/mcp/:server/disconnect` (`disconnect`)", experimental_mcp_disconnect, experimental_mcp_disconnect_call, empty, (), input: ExperimentalMcpDisconnectInput);
     endpoint!(" `POST /api/experimental/client-mcp/token` (`client.token`)", experimental_mcp_client_token, experimental_mcp_client_token_call, json, ExperimentalMcpClientTokenOutput, input: ExperimentalMcpClientTokenInput);
+    endpoint!(
+        " `GET /api/experimental/credential/policies` (`policies`)",
+        experimental_credential_policies,
+        experimental_credential_policies_call,
+        data,
+        ExperimentalCredentialPoliciesOutput
+    );
+    endpoint!(" `POST /api/experimental/credential/:integrationID/preflight` (`preflight`)", experimental_credential_preflight, experimental_credential_preflight_call, data, ExperimentalCredentialPreflightOutput, input: ExperimentalCredentialPreflightInput);
+    endpoint!(" `DELETE /api/experimental/credential/:integrationID` (`logout`)", experimental_credential_logout, experimental_credential_logout_call, empty, (), input: ExperimentalCredentialLogoutInput);
     endpoint!(" `GET /api/credential` (`list`)", credential_list, credential_list_call, data, CredentialListOutput);
     endpoint!(" `POST /api/credential` (`create`)", credential_create, credential_create_call, data, CredentialCreateOutput, input: CredentialCreateInput);
     endpoint!(" `PATCH /api/credential/:credentialID` (`update`)", credential_update, credential_update_call, empty, (), input: CredentialUpdateInput);

@@ -35,6 +35,8 @@ import { ConfigDiscovery } from "./config/discovery.js"
 import { ConfigWatch } from "./config/watch.js"
 import { ConfigIntegration } from "./config/integration.js"
 import { ConfigManaged } from "./config/managed.js"
+import { ConfigHost } from "./config/host.js"
+import { JolliHost } from "./plugin/jolli/host.js"
 import { ManagedPolicy } from "./managed-policy.js"
 import { Connection } from "@opencode/schema/connection"
 import { WellKnown } from "./wellknown.js"
@@ -156,6 +158,7 @@ export const layer = (options?: Options) =>
       const wellknown = yield* WellKnown.Service
       const processes = yield* AppProcess.Service
       const app = yield* App.Service
+      const host = yield* ConfigHost.Service
       const overrides = yield* FlagResolve.Overrides
       const integrations = new Map<string, ConfigIntegration.Document>()
       // Integrations set their documents from outside this layer, so their reloads run with its services.
@@ -427,12 +430,27 @@ export const layer = (options?: Options) =>
           ? yield* ConfigDiscovery.overlay(options)
           : undefined
         const effective = overlay ? { ...sources, project: [...sources.project, overlay] } : sources
+        const extra = overlay?.present
+          ? yield* loadDirectory(overlay.path, references, "project").pipe(Effect.orDie)
+          : []
+        const flags = FlagResolve.resolve({ entries: [...below, ...extra, ...above], channel: app.channel, overrides })
+        const documents = host
+          .documents()
+          .filter((entry) => !entry.flag || flags[entry.flag].enabled)
+          .map((entry) => entry.document)
+        const defaults = host
+          .defaults()
+          .filter((entry) => !entry.flag || flags[entry.flag].enabled)
+          .map((entry) => entry.document)
         return {
           integrationResults: new Map(integrated.map((result) => [result.document.integrationID, result])),
           configs: [
-            ...below,
-            ...(overlay?.present ? yield* loadDirectory(overlay.path, references, "project").pipe(Effect.orDie) : []),
+            ...managedPolicies,
+            ...documents,
+            ...below.slice(managedPolicies.length),
+            ...extra,
             ...above,
+            ...defaults,
           ],
           sources: effective,
           isInput: yield* ConfigWatch.inputs(effective, references),
@@ -638,6 +656,8 @@ export function configured(options?: Options) {
       WellKnown.node,
       AppProcess.node,
       App.node,
+      ConfigHost.node,
+      JolliHost.node,
     ],
   })
 }

@@ -295,6 +295,10 @@ const UPGRADE_METHODS: &[&str] = &["curl", "npm", "pnpm", "bun", "yarn", "vp", "
 const LOGIN: &[Param] = &[
     Param::Arg(optional("target", "Integration ID, name, or well-known provider URL")),
     Param::Flag(string("method", "Authentication method ID")),
+    Param::Flag(boolean(
+        "confirm-migration",
+        "Confirm legacy credential migration after stopping all old clients; prints the backup path before importing",
+    )),
     Param::Flag(string("answer", "Provider form answer (key=value; repeat for multiple fields)").count(AT_MOST_100)),
 ];
 const MCP_NAME: &str = "Name of the MCP server";
@@ -720,6 +724,7 @@ pub struct AuthListArgs {
 pub struct AuthLoginArgs {
     pub target: Option<String>,
     pub method: Option<String>,
+    pub confirm_migration: bool,
     pub answer: Vec<String>,
 }
 
@@ -1151,7 +1156,12 @@ fn command(path: &[&str], v: &mut Values) -> Option<Command> {
 }
 
 fn login(values: &mut Values) -> AuthLoginArgs {
-    AuthLoginArgs { target: values.string("target"), method: values.string("method"), answer: values.list("answer") }
+    AuthLoginArgs {
+        target: values.string("target"),
+        method: values.string("method"),
+        confirm_migration: values.flag("confirm-migration"),
+        answer: values.list("answer"),
+    }
 }
 
 fn account(values: &mut Values) -> AuthAccountArgs {
