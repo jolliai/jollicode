@@ -12,6 +12,7 @@ import { groupChatID, parseGroupChatID } from "../src/jolli/org-scoped-id"
 import { JolliSignedOut } from "../src/jolli/session"
 import {
   accessRevoked,
+  assignmentViewer,
   groupChatFailure,
   groupEnvironment,
   groupJson,
@@ -1024,6 +1025,44 @@ describe("the home org", () => {
     expect(await knownGroupHome(request)).toBeUndefined()
     await groupEnvironment(request)
     expect(await knownGroupHome(request)).toEqual(org)
+  })
+})
+
+describe("the viewer of a group assignment", () => {
+  test("is the credential's user id, with no profile read", async () => {
+    const seen: string[] = []
+    const request = start((req) => {
+      seen.push(new URL(req.url).pathname)
+      return json({ userId: 9 })
+    })
+    expect(await assignmentViewer(request, "4")).toBe(4)
+    expect(seen).toEqual([])
+  })
+
+  test("is read from the profile once, when the credential names no user id", async () => {
+    let reads = 0
+    const request = start(() => {
+      reads++
+      return json({ userId: 9 })
+    })
+    expect(await assignmentViewer(request, "google|abc")).toBe(9)
+    expect(await assignmentViewer(request, "google|abc")).toBe(9)
+    expect(reads).toBe(1)
+  })
+
+  // The dialog works without a viewer, so a failing profile read neither fails it nor holds every open of it.
+  test("is unknown when the profile can't be read, and not asked again for a minute", async () => {
+    let reads = 0
+    const request = start(() => {
+      reads++
+      return json({ error: "down" }, 503)
+    })
+    expect(await assignmentViewer(request, null)).toBeUndefined()
+    expect(await assignmentViewer(request, null)).toBeUndefined()
+    expect(reads).toBe(1)
+    setSystemTime(new Date(Date.now() + 61_000))
+    expect(await assignmentViewer(request, null)).toBeUndefined()
+    expect(reads).toBe(2)
   })
 })
 

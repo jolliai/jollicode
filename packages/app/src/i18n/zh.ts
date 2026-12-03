@@ -1355,6 +1355,7 @@ export const dict = {
   "dialog.assignment.task.inProgress": "进行中",
   "dialog.assignment.task.handedIn": "{{date}} 已交",
   "dialog.assignment.task.handedInBy": "{{date}} 由 {{name}} 交",
+  "dialog.assignment.task.handedInByMember": "{{date}} 由一位组员交",
   "dialog.assignment.group": "{{group}}：{{members}}",
   "dialog.assignment.task.submitted": "{{date}} 已提交",
   "dialog.assignment.task.notOwed": "无需再做",

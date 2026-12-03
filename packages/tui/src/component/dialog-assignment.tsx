@@ -66,10 +66,10 @@ export function taskStatus(task: Jolli.AssignmentTask, at: (instant: string) => 
     const copy = taskOrderCopy(task.orderWait.taskName, locale)
     return standing.optional ? copy.optionalSubmitFirst : copy.submitFirst
   }
-  // At group work, any member may hand a task in for the group: say who did.
+  // At group work, any member may hand a task in for the group: a classmate's says who, or that a classmate did.
   const label =
-    standing.kind === "handed-in" && task.handedInByName
-      ? `Handed in by ${task.handedInByName}`
+    (standing.kind === "handed-in" || standing.kind === "submitted") && task.handedInByClassmate
+      ? `Handed in by ${task.handedInByName ?? "a group member"}`
       : STANDING[standing.kind]
   const words = task.handedInAt ? `${label} ${at(task.handedInAt)}` : label
   return standing.optional ? `Optional · ${words}` : words

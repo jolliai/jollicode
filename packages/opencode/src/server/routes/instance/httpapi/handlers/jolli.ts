@@ -1,7 +1,7 @@
 import {
+  assignmentViewer,
   createChat,
   groupChatFailure,
-  groupViewer,
   knownGroupHome,
   listChats,
   openChat,
@@ -425,11 +425,7 @@ export const jolliHandlers = HttpApiBuilder.group(RootHttpApi, "jolli", (handler
       // At group work, each member's sessions are their own: only the signed-in member's count here. Read only then,
       // since naming the viewer may cost a profile read.
       const viewerId = assignment.group
-        ? yield* Effect.promise(() =>
-            credentialSubject()
-              .then((subject) => groupViewer(request, subject))
-              .catch(() => undefined),
-          )
+        ? yield* Effect.promise(async () => assignmentViewer(request, await credentialSubject().catch(() => undefined)))
         : undefined
       const locals = yield* localSessions(taskSessionIDs(assignment, viewerId))
       return { status: "ok" as const, assignment: projectAssignment(course, assignment, locals, Date.now(), viewerId) }
