@@ -15,10 +15,15 @@ export const STANDING = {
 
 /**
  * The key for a task's standing. At group work, any member may hand a task in for the group: a classmate's hand-in
- * says who ("Handed in by Ben"); the viewer's own carries no name and reads as any hand-in does.
+ * says who ("Handed in by Ben"), or that a classmate did when the gateway can't name them; the viewer's own carries no
+ * name and reads as any hand-in does.
  */
-export function standingKey(kind: TaskStandingKind, task: Pick<Jolli.AssignmentTask, "handedInByName">) {
-  return kind === "handed-in" && task.handedInByName ? "dialog.assignment.task.handedInBy" : STANDING[kind]
+export function standingKey(
+  kind: TaskStandingKind,
+  task: Pick<Jolli.AssignmentTask, "handedInByClassmate" | "handedInByName">,
+) {
+  if ((kind !== "handed-in" && kind !== "submitted") || !task.handedInByClassmate) return STANDING[kind]
+  return task.handedInByName ? "dialog.assignment.task.handedInBy" : "dialog.assignment.task.handedInByMember"
 }
 
 /** The group line under the title, "Team 3: Ana, Ben"; the group's name alone when none of its members is named. */

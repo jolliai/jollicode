@@ -211,8 +211,9 @@ export type LocalSession = { readonly directory: string; readonly updated: numbe
  *
  * ⚠ AT GROUP WORK, ONLY THE VIEWER'S OWN SESSIONS ARE THEIRS TO CONTINUE. The gateway lists only the viewer's own
  * sessions at a group's task, and the handed-in one only when it is theirs, so `handedInSessionID` is null when a
- * classmate handed in: `handedInByName` says who. The viewer filter here is a second guard, for a gateway that lists
- * more. `viewerId` is the signed-in user's id; without it, every listed session counts and every hand-in is named.
+ * classmate handed in: `handedInByClassmate` says so, and `handedInByName` who. The viewer filter here is a second guard,
+ * for a gateway that lists more. `viewerId` is the signed-in user's id; without it, every listed session counts, and a
+ * hand-in is a classmate's only when the gateway marks it as another member's session.
  */
 export function projectAssignment(
   course: StudentCourse,
@@ -258,21 +259,26 @@ export function projectAssignment(
     const completionKind = part.submission?.completionKind ?? "hand_in"
     const handedIn =
       completionKind === "hand_in" && part.submission
-        ? part.attempts.find((attempt) => attempt.id === part.submission?.attemptId)
+        ? part.attempts.find((attempt) => attempt.id === part.submission?.attemptId && isOwnAttempt(attempt, viewerId))
         : undefined
     const sessions =
       place === "jolli_code"
         ? part.attempts.filter((attempt) => isOwnAttempt(attempt, viewerId)).map((attempt) => attempt.conversationId)
         : []
-    // Who handed it in, at group work. Named only when it was someone else: the viewer's own reads "Handed in". The
-    // gateway names the member, who may have left the group since; the group's list is the fallback for an older one.
+    // Whether a classmate handed it in, at group work, and who: the viewer's own reads "Handed in". The gateway's
+    // `othersSession` says so outright for a member's own Jolli Code session; otherwise the viewer's id decides, and an
+    // unknown viewer (their profile could not be read) is told of no classmate rather than shown their own as one. The
+    // gateway names the member, who may have left the group since; the group's list is the fallback for an older one. A
+    // classmate it can't name (deactivated, or purged) still reads as a classmate's hand-in, never as the viewer's.
     const submittedBy = assignment.group ? part.submission?.submittedBy : undefined
-    const handedInByName =
-      submittedBy === undefined || submittedBy === null || submittedBy === viewerId
-        ? undefined
-        : part.submission?.submittedByName !== undefined
-          ? (part.submission.submittedByName ?? undefined)
-          : memberName(assignment.group, submittedBy)
+    const byClassmate =
+      part.submission?.othersSession === true ||
+      (viewerId !== undefined && submittedBy !== undefined && submittedBy !== null && submittedBy !== viewerId)
+    const handedInByName = !byClassmate
+      ? undefined
+      : part.submission?.submittedByName !== undefined
+        ? (part.submission.submittedByName ?? undefined)
+        : (assignment.group?.members.find((member) => member.id === submittedBy)?.name ?? undefined)
     const here = sessions
       .flatMap((sessionID) => {
         const found = locals.get(sessionID)
@@ -298,7 +304,7 @@ export function projectAssignment(
         : {}),
       handedInAt: part.submission?.submittedAt ?? null,
       handedInSessionID: place === "jolli_code" ? (handedIn?.conversationId ?? null) : null,
-      ...(submittedBy === undefined || submittedBy === null ? {} : { handedInByUserId: submittedBy }),
+      ...(byClassmate ? { handedInByClassmate: true as const } : {}),
       ...(handedInByName === undefined ? {} : { handedInByName }),
       owed: part.owed,
       ...(part.optional && { optional: true }),
@@ -367,12 +373,6 @@ function isOwnAttempt(attempt: { readonly startedBy?: number | null }, viewerId:
     attempt.startedBy === null ||
     attempt.startedBy === viewerId
   )
-}
-
-/** A group member's name by id, when the group names them. */
-function memberName(group: StudentAssignment["group"], id: number | null | undefined) {
-  if (!group || id === undefined || id === null) return undefined
-  return group.members.find((member) => member.id === id)?.name ?? undefined
 }
 
 /** The current task mode comes from its delivery settings, independently of a prior receipt. */

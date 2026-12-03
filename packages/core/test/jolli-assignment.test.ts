@@ -309,7 +309,9 @@ describe("projectAssignment", () => {
    * Team 3's task as the gateway answers Ana (1): her own session only, though Ben (2) handed in his, which is on his
    * machine and never listed to her.
    */
-  function groupRead(submission: Partial<{ submittedBy: number | null; submittedByName: string | null }> = {}) {
+  function groupRead(
+    submission: Partial<{ submittedBy: number | null; submittedByName: string | null; othersSession: true }> = {},
+  ) {
     return assignment(
       [
         part({
@@ -335,7 +337,7 @@ describe("projectAssignment", () => {
       local: { sessionID: "ses_ana", directory: "/work/lab" },
       elsewhere: false,
       handedInSessionID: null,
-      handedInByUserId: 2,
+      handedInByClassmate: true,
       handedInByName: "Ben",
     })
     expect(taskSessionIDs(groupRead(), 1)).toEqual(["ses_ana"])
@@ -345,15 +347,29 @@ describe("projectAssignment", () => {
   // Ben handed in, then moved to another group: the gateway still names him; an older one leaves the group's list.
   test("names a submitter who left the group, and falls back to the group's list for an older gateway", () => {
     const left = projectAssignment(CS310, groupRead({ submittedBy: 9, submittedByName: "Chen" }), new Map(), NOW, 1)
-    expect(left.tasks[0]).toMatchObject({ handedInByUserId: 9, handedInByName: "Chen" })
+    expect(left.tasks[0]).toMatchObject({ handedInByClassmate: true, handedInByName: "Chen" })
     const older = projectAssignment(CS310, groupRead({ submittedByName: undefined }), new Map(), NOW, 1)
     expect(older.tasks[0]?.handedInByName).toBe("Ben")
     const nameless = projectAssignment(CS310, groupRead({ submittedBy: 3, submittedByName: null }), new Map(), NOW, 1)
-    expect(nameless.tasks[0]).toMatchObject({ handedInByUserId: 3 })
+    expect(nameless.tasks[0]).toMatchObject({ handedInByClassmate: true })
     // The gateway's null — a nameless or deactivated account — is its word, not a gap the group's list fills.
     expect(nameless.tasks[0]).not.toHaveProperty("handedInByName")
     const deactivated = projectAssignment(CS310, groupRead({ submittedByName: null }), new Map(), NOW, 1)
+    expect(deactivated.tasks[0]).toMatchObject({ handedInByClassmate: true })
     expect(deactivated.tasks[0]).not.toHaveProperty("handedInByName")
+  })
+
+  // Ben was purged after handing in his own session: nobody is recorded, but it is still never read as Ana's.
+  test("reads a purged classmate's hand-in as a classmate's, unnamed", () => {
+    const purged = projectAssignment(
+      CS310,
+      groupRead({ submittedBy: null, submittedByName: null, othersSession: true }),
+      new Map(),
+      NOW,
+      1,
+    )
+    expect(purged.tasks[0]).toMatchObject({ handedInByClassmate: true, handedInSessionID: null })
+    expect(purged.tasks[0]).not.toHaveProperty("handedInByName")
   })
 
   test("names nobody for the viewer's own hand-in", () => {
@@ -367,8 +383,44 @@ describe("projectAssignment", () => {
       { group: TEAM_3 },
     )
     const projected = projectAssignment(CS310, own, new Map(), NOW, 1)
-    expect(projected.tasks[0]).toMatchObject({ handedInSessionID: "ses_ana", handedInByUserId: 1 })
+    expect(projected.tasks[0]).toMatchObject({ handedInSessionID: "ses_ana" })
     expect(projected.tasks[0]).not.toHaveProperty("handedInByName")
+    expect(projected.tasks[0]).not.toHaveProperty("handedInByClassmate")
+  })
+
+  // Ana's profile could not be read, so the viewer is unknown: only the gateway's othersSession names a classmate.
+  test("with the viewer unknown, names the submitter only when the gateway says the session is another's", () => {
+    const own = assignment(
+      [
+        part({
+          attempts: [{ id: 1, conversationId: "ses_ana", countedAt: null, startedBy: 1 }],
+          submission: { attemptId: 1, submittedAt: "2026-10-22T10:00:00Z", submittedBy: 1, submittedByName: "Ana" },
+        }),
+      ],
+      { group: TEAM_3 },
+    )
+    expect(projectAssignment(CS310, own, new Map(), NOW).tasks[0]).not.toHaveProperty("handedInByName")
+    const others = projectAssignment(CS310, groupRead({ othersSession: true }), new Map(), NOW)
+    expect(others.tasks[0]).toMatchObject({ handedInByName: "Ben" })
+  })
+
+  test("never names a classmate's listed session as the one handed in", () => {
+    const listed = assignment(
+      [
+        part({
+          attempts: [
+            { id: 1, conversationId: "ses_ana", countedAt: null, startedBy: 1 },
+            { id: 2, conversationId: "ses_ben", countedAt: null, startedBy: 2 },
+          ],
+          submission: { attemptId: 2, submittedAt: "2026-10-22T10:00:00Z", submittedBy: 2, submittedByName: "Ben" },
+        }),
+      ],
+      { group: TEAM_3 },
+    )
+    expect(projectAssignment(CS310, listed, new Map(), NOW, 1).tasks[0]).toMatchObject({
+      handedInSessionID: null,
+      handedInByName: "Ben",
+    })
   })
 
   // A second guard: a gateway that lists a classmate's session never has it counted as the viewer's.
@@ -393,7 +445,7 @@ describe("projectAssignment", () => {
     const individual = projectAssignment(CS310, assignment([part()]), new Map(), NOW, 1)
     expect(individual).not.toHaveProperty("group")
     expect(individual.tasks[0]).not.toHaveProperty("handedInByName")
-    expect(individual.tasks[0]).not.toHaveProperty("handedInByUserId")
+    expect(individual.tasks[0]).not.toHaveProperty("handedInByClassmate")
   })
 
   test("retains ordered waits for Code and every web task kind through both schema layers", async () => {

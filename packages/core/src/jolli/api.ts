@@ -477,6 +477,8 @@ const StudentAssignmentSubmission = Schema.Struct({
   submittedBy: Schema.optional(Schema.NullOr(Schema.Number)),
   /** That member's name, even after they left the group; null when nameless. Absent from an older gateway. */
   submittedByName: Schema.optional(Schema.NullOr(Schema.String)),
+  /** At group work, the handed-in chat is another member's own Jolli Code session. Absent otherwise. */
+  othersSession: Schema.optional(Schema.Literal(true)),
 })
 
 /** One agent part, from the student's side. jolliedu `StudentAgentTask`, trimmed. */

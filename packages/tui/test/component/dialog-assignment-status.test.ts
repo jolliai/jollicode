@@ -72,9 +72,11 @@ test("counts optional tasks apart from the ones to hand in", () => {
 })
 
 test("at group work, says who handed a task in, and names the group in the title", () => {
-  expect(taskStatus(task({ handedInAt: "2026-10-21T10:00:00Z", handedInByName: "Ben" }), when)).toBe(
-    "Handed in by Ben 2026-10-21",
-  )
+  const handedIn = { handedInAt: "2026-10-21T10:00:00Z", handedInByClassmate: true as const }
+  expect(taskStatus(task({ ...handedIn, handedInByName: "Ben" }), when)).toBe("Handed in by Ben 2026-10-21")
+  // A classmate the gateway can't name (deactivated, purged) is still never read as the viewer.
+  expect(taskStatus(task(handedIn), when)).toBe("Handed in by a group member 2026-10-21")
+  expect(taskStatus(task({ handedInAt: "2026-10-21T10:00:00Z" }), when)).toBe("Handed in 2026-10-21")
   const assignment = {
     id: "40",
     courseId: "7",

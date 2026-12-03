@@ -733,11 +733,11 @@ export const AssignmentTask = Schema.Struct({
   handedInAt: Schema.NullOr(Schema.String),
   /** The session handed in for it, when that was a Jolli Code session. */
   handedInSessionID: Schema.NullOr(Schema.String),
-  /** At group work, the member who handed it in, by user id. Absent at an individual's, or when nobody is recorded. */
-  handedInByUserId: optional(Schema.Int),
+  /** At group work, another member of the group handed it in, not the viewer. Absent otherwise. */
+  handedInByClassmate: optional(Schema.Literal(true)),
   /**
-   * At group work, the member who handed it in, by name, when that was not the viewer. Absent at an individual's, for
-   * the viewer's own hand-in, or when nobody is named.
+   * That member's name, when the gateway has one. Absent at an individual's, for the viewer's own hand-in, or for a
+   * classmate who can't be named (deactivated, or purged): `handedInByClassmate` still says it was theirs.
    */
   handedInByName: optional(Schema.String),
   /** Whether the student owes it: a task whose agent was deleted, never handed in, is owed by nobody. */

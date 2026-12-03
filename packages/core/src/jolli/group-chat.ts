@@ -205,6 +205,32 @@ export async function groupViewer(request: GatewayRequest, subject?: string | nu
   return viewer
 }
 
+/** When a profile read that failed for a group assignment's dialog may be tried again, by credential. */
+const assignmentViewerMisses = new Map<string, number>()
+
+/**
+ * {@link groupViewer} for a group assignment's dialog, which works without it: undefined, never thrown, when the
+ * viewer can't be read. The profile read is bounded to a few seconds, and one that failed is not tried again for a
+ * minute, so a slow or failing gateway never holds every open of the dialog — cached reads included. The failure is
+ * logged: without a viewer the dialog counts every listed session and names only classmates the gateway marks.
+ */
+export async function assignmentViewer(request: GatewayRequest, subject?: string | null) {
+  const missedUntil = assignmentViewerMisses.get(request.identity)
+  if (missedUntil !== undefined) {
+    if (missedUntil > Date.now()) return undefined
+    assignmentViewerMisses.delete(request.identity)
+  }
+  try {
+    return await groupViewer(request, subject, AbortSignal.timeout(3_000))
+  } catch (cause) {
+    assignmentViewerMisses.set(request.identity, Date.now() + 60_000)
+    await Effect.runPromise(
+      Effect.logWarning("Jolli: the signed-in member could not be read for a group assignment", { cause }),
+    )
+    return undefined
+  }
+}
+
 const MessageItem = Schema.Struct({ kind: Schema.Literal("message") })
 const Detail = Schema.Struct({
   title: Schema.String.pipe(Schema.optional),

@@ -4199,7 +4199,7 @@ export type JolliAssignmentTask = {
   orderWait?: JolliTaskOrderWait
   handedInAt: string
   handedInSessionID: string
-  handedInByUserId?: number
+  handedInByClassmate?: true
   handedInByName?: string
   owed: boolean
   optional?: boolean
