@@ -9,6 +9,41 @@ const consoleForm = [
 ] satisfies FormFields
 
 describe("auth command", () => {
+  test("exports ordinary credentials from old servers without exposing managed credentials", async () => {
+    using server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        const url = new URL(request.url)
+        if (url.pathname === "/api/info") return status()
+        if (url.pathname === "/api/credential")
+          return Response.json({
+            data: [
+              {
+                id: "cred_managed",
+                integrationID: "jolli",
+                label: "Student",
+                active: true,
+                value: { type: "key", key: "managed-fixture" },
+              },
+              {
+                id: "cred_ordinary",
+                integrationID: "ordinary",
+                label: "Work",
+                active: true,
+                value: { type: "key", key: "ordinary-fixture" },
+              },
+            ],
+          })
+        return new Response("Not found", { status: 404 })
+      },
+    })
+    const result = await cli(["auth", "export", "--server", server.url.toString()])
+    expect(result.exitCode).toBe(0)
+    expect(JSON.parse(result.stdout).map((entry: { integrationID: string }) => entry.integrationID)).toEqual([
+      "ordinary",
+    ])
+    expect(result.stdout).not.toContain("managed-fixture")
+  })
   test("registers authentication commands", async () => {
     const [auth, list, login, logout] = await Promise.all([
       cli(["auth", "--help"]),
@@ -326,6 +361,30 @@ describe("auth command", () => {
     expect(removed).toEqual(["cred_test"])
   })
 
+  test("signs out a managed integration by its ID in any case or with a trailing slash, before it registers", async () => {
+    const requests: string[] = []
+    using server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        const url = new URL(request.url)
+        requests.push(`${request.method} ${url.pathname}`)
+        if (url.pathname === "/api/info") return status()
+        if (url.pathname === "/api/experimental/credential/policies")
+          return Response.json({
+            data: [{ integrationID: "jolli", single: true, export: false, create: false, import: false, logout: true }],
+          })
+        if (url.pathname === "/api/experimental/credential/jolli" && request.method === "DELETE")
+          return new Response(null, { status: 204 })
+        return new Response("Not found", { status: 404 })
+      },
+    })
+
+    const result = await cli(["auth", "logout", "Jolli/", "--server", server.url.toString()])
+    expect({ exitCode: result.exitCode, stderr: result.stderr }).toEqual({ exitCode: 0, stderr: "" })
+    expect(requests).toContain("DELETE /api/experimental/credential/jolli")
+    expect(requests.filter((entry) => entry.includes("/api/integration"))).toEqual([])
+  })
+
   test("requires a target outside an interactive terminal, including through acp --login", async () => {
     const [result, acp] = await Promise.all([cli(["auth", "login"]), cli(["acp", "--login"])])
     expect(result.exitCode).toBe(1)
@@ -353,6 +412,9 @@ function authServer(fetch: (request: Request, url: URL) => Response | Promise<Re
       const url = new URL(request.url)
       requests?.push(url.pathname)
       if (url.pathname === "/api/info") return status()
+      if (url.pathname === "/api/plugin") return Response.json(located([{ id: "fixture" }]))
+      if (url.pathname === "/api/experimental/flag") return Response.json(located({}))
+      if (url.pathname === "/api/experimental/credential/policies") return Response.json({ data: [] })
       if (url.pathname === "/api/model/default") return Response.json(located(null))
       return fetch(request, url)
     },

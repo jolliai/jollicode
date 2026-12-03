@@ -236,6 +236,13 @@ export type VoiceWebSocketTransport = { type: "websocket"; url: string; token: s
 
 export type IntegrationID = string
 
+export type IntegrationModelCatalog = {
+  providerIDs: Array<string>
+  generation: string
+  status: "loading" | "ready" | "empty" | "failed"
+  error?: { code: string; message: string }
+}
+
 export type IntegrationMethodID = string
 
 export type IntegrationEnvMethod = { type: "env"; names: Array<string> }
@@ -293,6 +300,13 @@ export type McpResourceTemplate = {
 }
 
 export type PtyTicketConnectToken = { ticket: string; expires_in: number }
+
+export type CredentialPreflight = {
+  status: "ready" | "confirmation-required"
+  challenge?: string
+  backupPath?: string
+  message?: string
+}
 
 export type CredentialKey = { type: "key"; key: string; metadata?: { [x: string]: JsonValue } }
 
@@ -808,6 +822,15 @@ export type VoiceModel = {
 }
 
 export type VoiceTransport = VoiceWebRTCTransport | VoiceWebSocketTransport
+
+export type CredentialManagedPolicy = {
+  integrationID: IntegrationID
+  single: boolean
+  export: boolean
+  create: boolean
+  import: boolean
+  logout: boolean
+}
 
 export type IntegrationCommandMethod = {
   id: IntegrationMethodID
@@ -2774,6 +2797,7 @@ export type ConfigEntry =
           portable_shell_scanner?: boolean
           codemode_vm?: boolean
           all_flags?: boolean
+          jolli_login?: boolean
           todo?: boolean
           media_blob?: boolean
           artifacts?: boolean
@@ -3048,6 +3072,7 @@ export type IntegrationInfo = {
   id: IntegrationID
   name: string
   metadata?: { [x: string]: any }
+  experimental?: { modelCatalog?: IntegrationModelCatalog; credentialPolicy?: CredentialManagedPolicy }
   methods: Array<IntegrationMethod>
   connections: Array<ConnectionInfo>
 }
@@ -4499,6 +4524,19 @@ export type ExperimentalMcpClientTokenInput = {
 }
 
 export type ExperimentalMcpClientTokenOutput = { location: LocationPublicRef; data: PtyTicketConnectToken }
+
+export type ExperimentalCredentialPoliciesOutput = { data: Array<CredentialManagedPolicy> }["data"]
+
+export type ExperimentalCredentialPreflightInput = {
+  readonly integrationID: string
+  readonly confirmation?: string | undefined
+}
+
+export type ExperimentalCredentialPreflightOutput = { data: CredentialPreflight }["data"]
+
+export type ExperimentalCredentialLogoutInput = { readonly integrationID: string }
+
+export type ExperimentalCredentialLogoutOutput = void
 
 export type CredentialListOutput = { data: Array<CredentialEntry> }["data"]
 

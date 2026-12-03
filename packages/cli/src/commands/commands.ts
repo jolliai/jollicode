@@ -64,6 +64,12 @@ const LoginParams = {
     Argument.optional,
   ),
   method: Flag.String("method").pipe(Flag.withDescription("Authentication method ID"), Flag.optional),
+  confirmMigration: Flag.Boolean("confirm-migration").pipe(
+    Flag.withDescription(
+      "Confirm legacy credential migration after stopping all old clients; prints the backup path before importing",
+    ),
+    Flag.withDefault(false),
+  ),
   answer: Flag.String("answer").pipe(
     Flag.withDescription("Provider form answer (key=value; repeat for multiple fields)"),
     Flag.atMost(100),

@@ -127,6 +127,9 @@ export const httpError = (input: {
   readonly operation: HttpOperation
   readonly http?: HttpContext
 }) => {
+  if (input.error instanceof AIError) return input.error
+  const source = rootCause(input.error)
+  if (source instanceof AIError) return source
   const request = HttpClientError.isHttpClientError(input.error) ? input.error.request : input.request
   const transportError = (failure: { readonly message: string; readonly code?: string | undefined }) =>
     new AIError({
@@ -141,7 +144,6 @@ export const httpError = (input: {
       }),
     })
 
-  const source = rootCause(input.error)
   const native = nativeTransportFailure(source)
   const code = native?.code
   const detail =

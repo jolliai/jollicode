@@ -2,11 +2,12 @@ import type { ConnectionInfo } from "@opencode/client"
 import type { IntegrationApi } from "@opencode/client/effect/api"
 import { Connection } from "@opencode/schema/connection"
 import { Credential } from "@opencode/schema/credential"
+import { Integration } from "@opencode/schema/integration"
 import { Form } from "@opencode/schema/form"
-import type { Effect, Scope } from "effect"
+import type { Effect, Scope, Types } from "effect"
 import type { Transform } from "./registration.js"
 
-type IntegrationRef = { id: string; name: string }
+type IntegrationRef = Types.DeepMutable<Omit<Integration.Ref, "id">> & { id: string }
 
 export interface IntegrationOAuthMethod {
   readonly id: string

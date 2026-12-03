@@ -136,7 +136,7 @@ fn auth(context: &Context, args: &McpAuthArgs) -> error::Result<()> {
     }
     prompt::intro("Authenticate an MCP server");
     let server = Server::connect(context)?;
-    let integrations = load_integrations(&server)?;
+    let integrations = load_integrations(&server, None, None)?;
     let servers = servers(&server)?;
     let choices = auth_choices(&servers, &integrations);
     if name.is_none() && choices.is_empty() {

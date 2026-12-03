@@ -20,7 +20,7 @@ pub fn before_logger(cli: &Cli) {
 pub fn run(context: &Context, args: &AcpArgs) -> error::Result<()> {
     if args.login {
         // TS runs the `auth login` handler with no target, method, or answers.
-        let login = AuthLoginArgs { target: None, method: None, answer: Vec::new() };
+        let login = AuthLoginArgs { target: None, method: None, confirm_migration: false, answer: Vec::new() };
         return super::auth::run(context, &AuthArgs { command: Some(AuthCommand::Login(login)) });
     }
     let print_logs = std::env::var("OPENCODE_PRINT_LOGS").as_deref() == Ok("1");

@@ -1,4 +1,4 @@
-use crate::args::{Command, LogLevel, McpCommand, ServerFlags, SessionCommand, Shell};
+use crate::args::{AuthCommand, Command, LogLevel, McpCommand, ServerFlags, SessionCommand, Shell};
 use crate::parse::{self, Invocation, Outcome};
 
 fn outcome(line: &[&str]) -> Outcome {
@@ -150,7 +150,19 @@ fn login_parses_like_auth_login() {
     };
     let login = parsed([&["login"][..], &args].concat());
     assert_eq!(login, parsed([&["auth", "login"][..], &args].concat()));
-    assert!(login.contains(r#"target: Some("openai"), method: Some("api"), answer: ["key=value"]"#), "{login}");
+    let Some(Command::Auth(auth)) = parse(&[&["login"][..], &args].concat()).unwrap().cli.command else {
+        panic!("expected auth login")
+    };
+    let Some(AuthCommand::Login(auth)) = auth.command else { panic!("expected login arguments") };
+    assert_eq!(auth.target.as_deref(), Some("openai"));
+    assert_eq!(auth.method.as_deref(), Some("api"));
+    assert_eq!(auth.answer, ["key=value"]);
+    assert!(!auth.confirm_migration);
+    let Some(Command::Auth(auth)) = parse(&["login", "openai", "--confirm-migration"]).unwrap().cli.command else {
+        panic!("expected auth login")
+    };
+    let Some(AuthCommand::Login(auth)) = auth.command else { panic!("expected login arguments") };
+    assert!(auth.confirm_migration);
     assert!(login.contains(r#"server: Some("http://127.0.0.1:4096")"#), "{login}");
 }
 

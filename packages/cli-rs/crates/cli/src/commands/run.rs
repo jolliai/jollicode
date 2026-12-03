@@ -1,5 +1,5 @@
 use opencode_api::generated::{SessionID, SessionUpdateInput};
-use opencode_store::target::{self, Prepared, TargetInput};
+use opencode_store::target::{self, TargetInput};
 use opencode_util::error;
 use serde_json::json;
 use std::cell::Cell;
@@ -118,7 +118,7 @@ async fn execute(
             agent: args.agent.clone(),
             environment: server.is_service().then(opencode_store::environment::session_environment),
         },
-        |next| async move { Ok(Prepared { model: next.model, agent: next.agent }) },
+        |next| opencode_store::catalog::prepare(client, next),
     )
     .await?;
     let session = target.session.id.0.clone();

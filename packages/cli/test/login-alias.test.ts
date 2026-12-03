@@ -23,7 +23,12 @@ test("login parses into the same input as auth login", async () => {
   const args = ["openai", "--method", "api", "--answer", "key=value", "--server", url]
   const [login, auth] = await Promise.all([run(["login", ...args]), run(["auth", "login", ...args])])
   const parsed = {
-    input: { target: Option.some("openai"), method: Option.some("api"), answer: ["key=value"] },
+    input: {
+      target: Option.some("openai"),
+      method: Option.some("api"),
+      answer: ["key=value"],
+      confirmMigration: false,
+    },
     server: Option.some(url),
   }
 

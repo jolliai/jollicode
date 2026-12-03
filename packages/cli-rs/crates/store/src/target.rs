@@ -113,7 +113,7 @@ where
     .await?;
     let resume = selected.is_some();
     let session = match selected {
-        Some(session) => session,
+        Some(session) => fork_if(client, session, input.fork).await?,
         None => client
             .session_create(&SessionCreateInput {
                 id: input.session.clone().map(Some),
@@ -144,7 +144,7 @@ async fn select_session(
             }
             return Ok((None, None));
         };
-        return Ok((Some(fork_if(client, explicit, input.fork).await?), None));
+        return Ok((Some(explicit), None));
     }
     if !input.continue_latest {
         return Ok((None, None));
@@ -153,7 +153,7 @@ async fn select_session(
     let Some(selected) = latest_session(client, &location).await.map_err(TargetError::Request)? else {
         return Ok((None, Some(location)));
     };
-    Ok((Some(fork_if(client, selected, input.fork).await?), None))
+    Ok((Some(selected), None))
 }
 
 async fn fork_if(client: &Client, session: SessionInfo, fork: bool) -> Result<SessionInfo, TargetError> {

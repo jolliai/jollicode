@@ -170,6 +170,11 @@ import type {
   ExperimentalMcpDisconnectOutput,
   ExperimentalMcpClientTokenInput,
   ExperimentalMcpClientTokenOutput,
+  ExperimentalCredentialPoliciesOutput,
+  ExperimentalCredentialPreflightInput,
+  ExperimentalCredentialPreflightOutput,
+  ExperimentalCredentialLogoutInput,
+  ExperimentalCredentialLogoutOutput,
   CredentialListOutput,
   CredentialCreateInput,
   CredentialCreateOutput,
@@ -1264,6 +1269,40 @@ const adaptGroupExperimentalMcp = (raw: RawClient["server.mcp"]) => ({
   client: { token: EndpointExperimentalMcpClientToken(raw) },
 })
 
+const EndpointExperimentalCredentialPolicies = (raw: RawClient["server.credential"]) => () =>
+  preserveEffect<ExperimentalCredentialPoliciesOutput>()(
+    raw["credential.policies"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExperimentalCredentialPreflight =
+  (raw: RawClient["server.credential"]) => (input: ExperimentalCredentialPreflightInput) =>
+    preserveEffect<ExperimentalCredentialPreflightOutput>()(
+      raw["credential.preflight"]({
+        params: { integrationID: input["integrationID"] },
+        payload: { confirmation: input["confirmation"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalCredentialLogout =
+  (raw: RawClient["server.credential"]) => (input: ExperimentalCredentialLogoutInput) =>
+    preserveEffect<ExperimentalCredentialLogoutOutput>()(
+      raw["credential.logout"]({ params: { integrationID: input["integrationID"] } }).pipe(
+        Effect.mapError(mapClientError),
+      ),
+    )
+
+const adaptGroupExperimentalCredential = (raw: RawClient["server.credential"]) => ({
+  policies: EndpointExperimentalCredentialPolicies(raw),
+  preflight: EndpointExperimentalCredentialPreflight(raw),
+  logout: EndpointExperimentalCredentialLogout(raw),
+})
+
 const EndpointCredentialList = (raw: RawClient["server.credential"]) => () =>
   preserveEffect<CredentialListOutput>()(
     raw["credential.list"]({}).pipe(
@@ -2234,6 +2273,7 @@ const adaptClient = (raw: RawClient) => {
       voice: adaptGroupExperimentalVoice(raw["server.voice"]),
       integration: adaptGroupExperimentalIntegration(raw["server.integration"]),
       mcp: adaptGroupExperimentalMcp(raw["server.mcp"]),
+      credential: adaptGroupExperimentalCredential(raw["server.credential"]),
       file: adaptGroupExperimentalFile(raw["server.fs"]),
       migration: adaptGroupExperimentalMigration(raw["server.migration"]),
       usage: adaptGroupExperimentalUsage(raw["server.usage"]),

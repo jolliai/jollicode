@@ -1,6 +1,7 @@
 //! The store's integration tests, one module per area, linked into one binary. Select an area with
 //! `cargo test -p opencode-store --test all <module>::`.
 
+mod catalog;
 mod common;
 
 mod compaction;

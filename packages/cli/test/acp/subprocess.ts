@@ -187,6 +187,7 @@ function verifierConfig(llmUrl: string) {
   return {
     update: "disable",
     model: "test/test-model",
+    enabled_providers: ["test"],
     providers: {
       test: {
         name: "Test",

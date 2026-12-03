@@ -180,6 +180,7 @@ export const layer = Layer.effect(
             // Gateways require session attribution even for a stateless call; no Session is stored.
             headers: { "x-opencode-session": SessionID.create() },
           }),
+          resolved.http ? { http: resolved.http } : undefined,
         )
         .pipe(
           ModelRetry.retryOneShot,

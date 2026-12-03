@@ -7,6 +7,9 @@ import { Automation } from "@opencode/core/automation"
 import { Command } from "@opencode/core/command"
 import { Config } from "@opencode/core/config"
 import { Credential } from "@opencode/core/credential"
+import { JolliAuth } from "@opencode/core/plugin/jolli/auth"
+import { JolliHost } from "@opencode/core/plugin/jolli/host"
+import { ManagedCredential } from "@opencode/core/managed-credential"
 import { Database } from "@opencode/core/database/database"
 import { Environment } from "@opencode/core/environment/index"
 import { FileAccess } from "@opencode/core/file-access"
@@ -27,6 +30,7 @@ import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
 import { Mcp } from "@opencode/core/mcp/index"
 import { Model } from "@opencode/core/model"
+import { ModelResolver } from "@opencode/core/model-resolver"
 import { ModelsDev } from "@opencode/core/models-dev"
 import { Npm } from "@opencode/util/npm"
 import { Plugin } from "@opencode/core/plugin"
@@ -116,6 +120,9 @@ export const makePluginTestLayer = (
       Location.node,
       Npm.node,
       Credential.node,
+      JolliAuth.node,
+      JolliHost.node,
+      ManagedCredential.node,
       Config.node,
       Flag.node,
       Database.node,
@@ -134,6 +141,7 @@ export const makePluginTestLayer = (
       BlobStore.node,
       Provider.node,
       Model.node,
+      ModelResolver.node,
       ModelsDev.node,
       Command.node,
       InstructionDiscovery.node,

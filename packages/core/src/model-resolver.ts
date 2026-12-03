@@ -13,7 +13,7 @@ import {
   VideoModel,
   VideoModelSchema,
 } from "@opencode/ai/effect"
-import { Auth, mergeTransport } from "@opencode/ai/route"
+import { Auth, mergeTransport, type HttpMiddleware } from "@opencode/ai/route"
 import { Context, Effect, Layer, Schema, Struct } from "effect"
 import { AISDK } from "./aisdk.js"
 import { Credential } from "./credential.js"
@@ -119,6 +119,8 @@ export type Error =
   | Integration.AuthorizationError
 
 export interface Resolved {
+  /** Private per-request authentication; never projected into provider settings or public models. */
+  readonly http?: HttpMiddleware
   /** Route-level model for provider requests; its id is the provider API model id, which may differ from the catalog id. */
   readonly model: LanguageModel
   /** Selected catalog identity. Durable records and displays must use this, never the API model id. */
@@ -521,20 +523,30 @@ export const layer = Layer.effect(
     }
     const prepare = Effect.fn("ModelResolver.prepare")(function* (selected: Info, variant?: VariantID) {
       const provider = yield* providers.get(selected.providerID)
-      const connection = yield* integrations.connection.active(
-        provider?.integrationID ?? Integration.ID.make(selected.providerID),
-      )
-      const credential = connection ? yield* integrations.connection.resolve(connection) : undefined
+      const integrationID = provider?.integrationID ?? Integration.ID.make(selected.providerID)
+      const connection = yield* integrations.connection.active(integrationID)
+      const http = yield* integrations.http(integrationID)
+      const credential = http
+        ? Credential.Key.make({ type: "key", key: "managed" })
+        : connection
+          ? yield* integrations.connection.resolve(connection)
+          : undefined
       const selectedVariant = yield* withVariant(selected, variant)
       const runtimeInfo: RuntimeInfo = {
         ...selectedVariant,
         settings: Provider.mergeOverlay(provider?.settings, Provider.modelSettings(selectedVariant.settings)),
       }
-      return { provider, credential, runtimeInfo }
+      return { provider, credential, runtimeInfo, http }
     })
     const load = Effect.fn("ModelResolver.resolveModel")(function* (selected: Info, variant?: VariantID) {
-      const { provider, credential, runtimeInfo } = yield* prepare(selected, variant)
-      const model = yield* fromCatalogModel(runtimeInfo, credential, dependencies)
+      const { provider, credential, runtimeInfo, http } = yield* prepare(selected, variant)
+      // A private transport supplies authentication at send time. Model packages and cached route auth receive
+      // only a placeholder, including packages a local provider overlay selects.
+      const model = yield* fromCatalogModel(
+        runtimeInfo,
+        http ? Credential.Key.make({ type: "key", key: "managed" }) : credential,
+        dependencies,
+      )
       const runtime =
         provider?.activation === "enabled" &&
         credential === undefined &&
@@ -544,6 +556,7 @@ export const layer = Layer.effect(
           : model
       return {
         model: runtime,
+        http,
         ref: Ref.make({
           id: selected.id,
           providerID: selected.providerID,
@@ -554,8 +567,8 @@ export const layer = Layer.effect(
         limit: selected.limit,
         compaction: runtimeInfo.settings?.compaction,
         cache: runtimeInfo.settings?.cache,
-        // The WebSocket transport can't present a client certificate, so `tls` keeps the model on HTTP.
-        transport: Provider.tls(provider?.settings ?? {}) ? "http" : provider?.settings?.transport,
+        // Private HTTP authentication and client certificates must not be bypassed by a configured WebSocket route.
+        transport: http || Provider.tls(provider?.settings ?? {}) ? "http" : provider?.settings?.transport,
         chunkTimeout: Provider.timeout(provider?.settings?.chunkTimeout),
       }
     })
@@ -568,7 +581,14 @@ export const layer = Layer.effect(
         (model) => model.providerID === ref.providerID && model.id === ref.id,
       )
       if (!info) return undefined
-      const { provider, credential, runtimeInfo } = yield* prepare(info, ref.variant)
+      const { provider, credential, runtimeInfo, http } = yield* prepare(info, ref.variant)
+      if (http)
+        return yield* new ModelConfigurationError({
+          providerID: info.providerID,
+          modelID: info.id,
+          package: runtimeInfo.package ?? "",
+          detail: "This integration's private HTTP authentication currently supports chat models only",
+        })
       // Same no-key rule as chat in `load`. A built image or decision model can't have its auth swapped like chat,
       // so the package gets `apiKey: false` up front and builds the model without auth.
       const keyless =

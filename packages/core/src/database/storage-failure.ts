@@ -2,7 +2,7 @@ export * as StorageFailure from "./storage-failure.js"
 
 import { resultCode } from "#sqlite"
 import { EffectDrizzleQueryError } from "drizzle-orm/effect-core/errors"
-import { Cause, Schedule } from "effect"
+import { Cause, Effect, Schedule } from "effect"
 import { isSqlError, type SqlError } from "effect/sql/SqlError"
 
 // SQLite primary result codes that mean storage itself can't be used, as opposed to a bad statement or a constraint,
@@ -48,6 +48,11 @@ function isBusy(error: unknown): boolean {
 export const startupRetry = Schedule.spaced("250 millis").pipe(
   Schedule.jittered,
   Schedule.while(({ input }) => isBusy(input)),
+  Schedule.tap(({ attempt }) =>
+    attempt === 1 || attempt % 120 === 0
+      ? Effect.logWarning("Storage is in use by another process; waiting for it to become available", { attempt })
+      : Effect.void,
+  ),
 )
 
 // A failed transaction boundary is a SqlError; a failed query is a query error holding the Cause of its SqlError.

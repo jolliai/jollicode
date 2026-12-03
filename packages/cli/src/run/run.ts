@@ -7,7 +7,12 @@ import { open } from "node:fs/promises"
 import path from "node:path"
 import { readStdin, readStdinIfReady } from "../util/io"
 import { ServerConnection } from "../services/server-connection"
-import { createWorktreeLocation, parseSessionTargetModel, resolveSessionTarget } from "../session-target"
+import {
+  createWorktreeLocation,
+  parseSessionTargetModel,
+  resolveSessionTarget,
+  type SessionTargetPreparation,
+} from "../session-target"
 import { toolInlineInfo } from "@opencode/tui/mini/tool"
 import { runNonInteractivePrompt } from "./noninteractive"
 import { UI } from "./ui"
@@ -52,11 +57,11 @@ const ATTACH_FILE_MAX_BYTES = 10 * 1024 * 1024
 const PIPED_INPUT_GRACE_MS = 1000
 
 /** `signal` aborts on SIGINT or SIGTERM; the run then cancels its Session and background jobs and returns. */
-export function runNonInteractive(input: RunCommandInput, signal: AbortSignal) {
-  return run(input, signal).catch((error) => reportRunError(input, errorMessage(error)))
+export function runNonInteractive(input: RunCommandInput, signal: AbortSignal, prepare: SessionTargetPreparation) {
+  return run(input, signal, prepare).catch((error) => reportRunError(input, errorMessage(error)))
 }
 
-async function run(input: RunCommandInput, signal: AbortSignal) {
+async function run(input: RunCommandInput, signal: AbortSignal, prepare: SessionTargetPreparation) {
   if (input.fork && !input.continue && !input.session) fail("--fork requires --continue or --session")
   if (input.worktree !== undefined && (input.continue || input.session))
     fail("--worktree starts a new session and cannot be combined with --continue or --session")
@@ -72,10 +77,16 @@ async function run(input: RunCommandInput, signal: AbortSignal) {
   const message = mergeInput(argument, piped)
   if (!message?.trim()) fail("You must provide a message")
   const files = await Promise.all(input.file.map((file) => prepareFile(file, directory)))
-  return execute(input, { directory, message, files }, input.server.endpoint, signal)
+  return execute(input, { directory, message, files }, input.server.endpoint, signal, prepare)
 }
 
-async function execute(input: RunCommandInput, prepared: Prepared, endpoint: Endpoint, signal: AbortSignal) {
+async function execute(
+  input: RunCommandInput,
+  prepared: Prepared,
+  endpoint: Endpoint,
+  signal: AbortSignal,
+  prepare: SessionTargetPreparation,
+) {
   const client = OpenCode.make({
     baseUrl: endpoint.url,
     headers: Service.headers(endpoint),
@@ -103,11 +114,12 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
       ? { providerID: explicit.model.providerID, id: explicit.model.modelID, variant: explicit.variant }
       : undefined,
     agent: input.agent,
+    signal,
     environment: input.server.service ? Env.session() : undefined,
     prepare: async (next) => {
       if (explicit?.variant && !next.model)
         throw new RunTargetError("Cannot select a variant before selecting a model", next.session?.id)
-      return { model: next.model, agent: next.agent }
+      return prepare(next)
     },
   }).catch((error) => {
     if (!(error instanceof RunTargetError)) throw error

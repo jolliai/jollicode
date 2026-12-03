@@ -45,6 +45,7 @@ const models = Layer.mock(Model.Service, {
   get: () => Effect.succeed(selected),
 })
 const integrations = Layer.mock(Integration.Service, {
+  http: () => Effect.undefined,
   revision: () => 0,
   connection: {
     active: () => Effect.undefined,
@@ -323,7 +324,7 @@ describe("image and decision generation", () => {
         Provider.Info.make({
           ...Provider.Info.empty(providerID),
           activation: "enabled",
-          settings: 
+          settings:
             // A local host like LM Studio is enabled with no key.
             providerID === "lmstudio"
               ? { baseURL: "http://127.0.0.1:1234/v1", provider: "lmstudio", apiKey: "" }
@@ -342,6 +343,7 @@ describe("image and decision generation", () => {
   })
   // An OpenCode Console login keeps its server and organization as credential metadata.
   const mediaIntegrations = Layer.mock(Integration.Service, {
+    http: () => Effect.undefined,
     revision: () => 0,
     connection: {
       active: (id) =>

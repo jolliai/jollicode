@@ -99,6 +99,7 @@ export const integration = (
   transform: Integration.Interface["transform"] = () => Effect.succeed({ dispose: Effect.void }),
 ) =>
   Layer.mock(Integration.Service, {
+    http: () => Effect.undefined,
     revision: () => 0,
     transform,
     connection: {

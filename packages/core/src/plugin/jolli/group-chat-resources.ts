@@ -1,18 +1,19 @@
 import { safeChatFilename } from "@opencode/jolli/group-chat-rules"
-import { Effect, Option, Schema } from "effect"
+import { Clock, Duration, Effect, Option, Schema } from "effect"
 import type { HttpClient } from "effect/http"
 import { Jolli } from "@opencode/schema/jolli"
 import { fetchAssistantChoices, fetchModelIndex, JolliApiError, scopedRequest, type GatewayRequest } from "./api.js"
 import { JolliGroupChat, groupJson, requestHeaders, STREAM_IDLE_MS } from "./group-chat.js"
 import { parseOrgScopedId } from "@opencode/jolli/org-scoped-id"
 
-const VOICE_IDLE = "15 seconds"
+const VOICE_IDLE_NANOS = 15_000_000_000n
 
 export const make = Effect.fn("JolliGroupChatResources.make")(function* (options: {
   readonly chat: JolliGroupChat.Interface
   readonly send: typeof fetch
 }) {
   const context = yield* Effect.context<HttpClient.HttpClient>()
+  const clock = yield* Clock.Clock
   const run = Effect.runPromiseWith(context)
   /** Node requires duplex for streamed request bodies; Bun accepts the same option. */
   function streamed(init: RequestInit): RequestInit {
@@ -225,10 +226,14 @@ export const make = Effect.fn("JolliGroupChatResources.make")(function* (options
         }),
       )
       .catch((cause) => {
+        cancelBody(body, cause)
         throw mismatch ? sizeMismatch() : cause
       })
     await uploaded.body?.cancel()
-    if (!uploaded.ok) throw new Error("Attachment upload failed")
+    if (!uploaded.ok) {
+      cancelBody(body)
+      throw new Error("Attachment upload failed")
+    }
     const attachment = await call(`/api/attachments/${ticket.ticket.attachmentId}/register`, {
       objectKey: ticket.ticket.objectKey,
     })
@@ -350,36 +355,32 @@ export const make = Effect.fn("JolliGroupChatResources.make")(function* (options
     const path = `/api/voice${suffix}`
     incoming.signal.throwIfAborted()
     const narration = operation === "read-aloud" ? await narrationPayload(incoming, path, conversationId) : undefined
-    const response = await waitForVoice(path, incoming.signal, (signal, progress) =>
-      options.send(
+    const transfer = new AbortController()
+    const signal = AbortSignal.any([incoming.signal, transfer.signal])
+    const recording =
+      operation === "transcription" && incoming.body
+        ? voiceBody(incoming.body, path, signal, (cause) => transfer.abort(cause))
+        : undefined
+    // Synthesis can take the backend's full TTS budget before headers arrive. Only body reads
+    // have an idle deadline; the caller still cancels an upload or a wait for headers.
+    const response = await options
+      .send(
         new URL(path, request.origin),
         streamed({
           method: operation === "poll" ? "GET" : operation === "release" ? "DELETE" : "POST",
           headers,
-          body:
-            operation === "transcription"
-              ? incoming.body?.pipeThrough(
-                  new TransformStream<Uint8Array, Uint8Array>({
-                    transform(chunk, controller) {
-                      if (chunk.byteLength > 0) progress()
-                      controller.enqueue(chunk)
-                    },
-                    flush() {
-                      progress()
-                    },
-                  }),
-                  { signal },
-                )
-              : narration,
+          body: recording ?? narration,
           signal,
           redirect: "error",
         }),
-      ),
-    ).catch((cause: unknown) => {
-      incoming.signal.throwIfAborted()
-      if (cause instanceof JolliApiError) throw cause
-      throw new JolliApiError({ path, status: 502, message: "Voice service could not be reached", cause })
-    })
+      )
+      .catch((cause: unknown) => {
+        if (recording) cancelBody(recording, cause)
+        incoming.signal.throwIfAborted()
+        if (transfer.signal.reason instanceof JolliApiError) throw transfer.signal.reason
+        if (cause instanceof JolliApiError) throw cause
+        throw new JolliApiError({ path, status: 502, message: "Voice service could not be reached", cause })
+      })
     const output = new Headers()
     for (const name of ["content-type", "x-voice-narration-version", "x-voice-segment-count", "retry-after"]) {
       const value = response.headers.get(name)
@@ -409,75 +410,83 @@ export const make = Effect.fn("JolliGroupChatResources.make")(function* (options
     }
   }
 
-  // Reset the deadline when a recording makes progress. End the deadline at the response headers.
-  // Response bodies have their own idle guards while a consumer waits for the next chunk.
-  async function waitForVoice<A>(
+  function voiceBody(
+    source: ReadableStream<Uint8Array>,
     path: string,
-    caller: AbortSignal,
-    work: (signal: AbortSignal, progress: () => void) => Promise<A>,
+    signal: AbortSignal,
+    failed?: (cause: unknown) => void,
   ) {
-    caller.throwIfAborted()
-    const deadline = new AbortController()
-    const signal = AbortSignal.any([caller, deadline.signal])
-    let timer: AbortController | undefined
-    let finished = false
-    const progress = () => {
-      if (finished || signal.aborted) return
-      timer?.abort()
-      const alarm = new AbortController()
-      timer = alarm
-      void run(Effect.sleep(VOICE_IDLE), { signal: alarm.signal }).then(
-        () => {
-          if (timer === alarm && !signal.aborted)
-            deadline.abort(new JolliApiError({ path, status: 504, message: "Voice request timed out" }))
-        },
-        () => undefined,
-      )
-    }
-    const interrupted = Promise.withResolvers<never>()
-    const abort = () => interrupted.reject(signal.reason)
-    signal.addEventListener("abort", abort, { once: true })
-    try {
-      progress()
-      return await Promise.race([
-        interrupted.promise,
-        Promise.resolve().then(() => {
-          signal.throwIfAborted()
-          return work(signal, progress)
-        }),
-      ])
-    } finally {
-      finished = true
-      timer?.abort()
-      timer = undefined
-      signal.removeEventListener("abort", abort)
-    }
-  }
-
-  function voiceBody(source: ReadableStream<Uint8Array>, path: string, signal: AbortSignal) {
     const reader = source.getReader()
-    let canceled = false
+    const timer = new AbortController()
+    let finished = false
+    let waiting = false
+    let started = false
+    let deadline = 0n
     return new ReadableStream<Uint8Array>(
       {
+        start(controller) {
+          const stop = () => {
+            if (finished) return
+            finished = true
+            timer.abort()
+            cancelBody(reader, signal.reason)
+            reader.releaseLock()
+            controller.error(signal.reason)
+          }
+          signal.addEventListener("abort", stop, { once: true, signal: timer.signal })
+          if (signal.aborted) stop()
+        },
         async pull(controller) {
+          waiting = true
+          deadline = clock.monotonicTimeNanosUnsafe() + VOICE_IDLE_NANOS
+          if (!started) {
+            started = true
+            // One monitor owns the stream's timer. Chunks move its deadline without allocating
+            // another fiber or abort signal, and backpressure is never treated as a stalled source.
+            void run(
+              Effect.gen(function* () {
+                while (!finished) {
+                  const remaining = deadline - clock.monotonicTimeNanosUnsafe()
+                  yield* Effect.sleep(Duration.nanos(remaining > 0n ? remaining : VOICE_IDLE_NANOS))
+                  if (!waiting || clock.monotonicTimeNanosUnsafe() < deadline) continue
+                  const cause = new JolliApiError({ path, status: 504, message: "Voice request timed out" })
+                  finished = true
+                  timer.abort()
+                  cancelBody(reader, cause)
+                  reader.releaseLock()
+                  controller.error(cause)
+                  failed?.(cause)
+                }
+              }),
+              { signal: timer.signal },
+            ).catch(() => undefined)
+          }
           try {
-            const chunk = await waitForVoice(path, signal, () => reader.read())
-            if (canceled) return
+            const chunk = await reader.read()
+            if (finished) return
             if (chunk.done) {
+              finished = true
+              timer.abort()
               reader.releaseLock()
               controller.close()
             } else {
               controller.enqueue(chunk.value)
             }
           } catch (cause) {
-            if (canceled) return
+            if (finished) return
+            finished = true
+            timer.abort()
             cancelBody(reader, cause)
             reader.releaseLock()
             controller.error(cause)
+            failed?.(cause)
+          } finally {
+            waiting = false
           }
         },
         cancel(reason: unknown) {
-          canceled = true
+          finished = true
+          timer.abort()
           cancelBody(reader, reason)
           reader.releaseLock()
         },

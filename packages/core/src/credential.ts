@@ -11,6 +11,8 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { EffectFlock } from "@opencode/util/effect-flock"
 import { CredentialTable } from "./credential/sql.js"
 import { ErrorSummary } from "./util/error-summary.js"
+import { ManagedCredential } from "./managed-credential.js"
+import type { CredentialPolicy } from "./credential-policy.js"
 
 export const ID = Credential.ID
 export type ID = Credential.ID
@@ -77,7 +79,7 @@ export interface Interface {
   /** Updates the label or secret value of a stored credential. */
   readonly update: (id: ID, updates: Partial<Pick<Info, "label" | "value">>) => Effect.Effect<void>
   /** Removes a stored credential. */
-  readonly remove: (id: ID) => Effect.Effect<void>
+  readonly remove: (id: ID) => Effect.Effect<void, CredentialPolicy.MigrationRequiredError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Credential") {}
@@ -87,9 +89,11 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const db = (yield* Database.Service).db
     const bus = yield* Bus.Service
+    const managed = yield* ManagedCredential.Service
     const flock = yield* EffectFlock.Service
     const scope = yield* Effect.scope
     const pending = new Map<ID, Fiber.Fiber<OAuth | undefined, unknown>>()
+    const owners = new Map<ID, Integration.ID>()
     // Rows written before v2.1 may carry the old key credential shape.
     const decode = Schema.decodeUnknownSync(CredentialLegacy.Value)
     const stored = (row: typeof CredentialTable.$inferSelect) => {
@@ -108,12 +112,32 @@ const layer = Layer.effect(
       })
     const rows = (where?: SQL) =>
       db
-        .select()
-        .from(CredentialTable)
-        .where(where)
-        .orderBy(asc(CredentialTable.active), asc(CredentialTable.time_created), asc(CredentialTable.id))
-        .all()
-        .pipe(Effect.orDie, Effect.map(storedRows))
+        .transaction(
+          (tx) =>
+            Effect.gen(function* () {
+              const items = yield* tx
+                .select()
+                .from(CredentialTable)
+                .where(where)
+                .orderBy(asc(CredentialTable.active), asc(CredentialTable.time_created), asc(CredentialTable.id))
+                .all()
+              const readable = new Map<Integration.ID, boolean>()
+              return storedRows(
+                yield* Effect.filter(items, (item) =>
+                  Effect.gen(function* () {
+                    if (!item.integration_id) return false
+                    const adapter = managed.adapters.get(item.integration_id)
+                    if (!adapter) return true
+                    if (!readable.has(item.integration_id))
+                      readable.set(item.integration_id, yield* adapter.readable(tx))
+                    return readable.get(item.integration_id) === true
+                  }),
+                ),
+              )
+            }),
+          { behavior: "deferred" },
+        )
+        .pipe(Effect.orDie)
     type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0]
     const currentActive = (tx: Transaction, integrationID: Integration.ID) =>
       tx
@@ -139,35 +163,112 @@ const layer = Layer.effect(
           Effect.orDie,
         )
 
+    const join = (id: ID, fiber: Fiber.Fiber<OAuth | undefined, unknown>) =>
+      Fiber.join(fiber).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? db
+                .select({ id: CredentialTable.id })
+                .from(CredentialTable)
+                .where(eq(CredentialTable.id, id))
+                .get()
+                .pipe(
+                  Effect.orDie,
+                  Effect.flatMap((row) => (row ? Effect.failCause(cause) : Effect.undefined)),
+                )
+            : Effect.failCause(cause),
+        ),
+      )
     const lock = (id: ID, operation: Effect.Effect<OAuth | undefined, unknown>) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const current = pending.get(id)
-          if (current) return yield* restore(Fiber.join(current))
+          if (current) return yield* restore(join(id, current))
           // The global scope owns the operation, not the first Session or Location waiting for it.
           // The file lock extends this to other processes sharing the database.
           const fiber = yield* operation.pipe(
             flock.withLock(`credential-refresh:${id}`),
-            Effect.ensuring(Effect.sync(() => pending.delete(id))),
+            Effect.ensuring(
+              Effect.sync(() => {
+                pending.delete(id)
+                owners.delete(id)
+              }),
+            ),
             Effect.forkIn(scope),
           )
           pending.set(id, fiber)
-          return yield* restore(Fiber.join(fiber))
+          return yield* restore(join(id, fiber))
         }),
       )
+
+    yield* managed.onChange((integrationID) =>
+      Effect.gen(function* () {
+        const caller = yield* Effect.fiberId
+        const refreshing = [...pending].filter(([id]) => owners.get(id) === integrationID)
+        const selected = yield* db
+          .select({ id: CredentialTable.id })
+          .from(CredentialTable)
+          .where(eq(CredentialTable.integration_id, integrationID))
+          .all()
+          .pipe(Effect.orDie)
+        // A refresh can itself change generation. Keep the current owner so invalidation cannot interrupt its own
+        // callback; a retired credential no longer needs its network refresh to finish.
+        yield* Effect.forEach(
+          refreshing,
+          ([id, fiber]) =>
+            fiber.id !== caller && !selected.some((row) => row.id === id)
+              ? Fiber.interrupt(fiber).pipe(Effect.forkIn(scope), Effect.asVoid)
+              : Effect.void,
+          { discard: true },
+        )
+      }),
+    )
 
     const service: Interface = Service.of({
       refresh: Effect.fn("Credential.refresh")((id, input) =>
         lock(
           id,
           Effect.gen(function* () {
+            const row = yield* db
+              .select()
+              .from(CredentialTable)
+              .where(eq(CredentialTable.id, id))
+              .get()
+              .pipe(Effect.orDie)
+            if (row?.integration_id && !(yield* managed.check(row.integration_id))) return undefined
             const current = yield* service.get(id)
             if (current?.value.type !== "oauth") return undefined
+            owners.set(id, current.integrationID)
+            if (managed.policy(current.integrationID) && !current.value.refresh) return current.value
             if (!input.stale(current.value, yield* Clock.currentTimeMillis)) {
               yield* Effect.logInfo("credential refresh skipped", { credentialID: id, reason: "already_refreshed" })
               return current.value
             }
             const value = yield* input.refresh(current.value).pipe(Effect.timeout("30 seconds"))
+            const adapter = managed.adapters.get(current.integrationID)
+            if (adapter) {
+              // A temporary failure hands back the token it was given. Rewriting it would commit and broadcast
+              // on every request until the provider recovers.
+              if (
+                value.access === current.value.access &&
+                value.refresh === current.value.refresh &&
+                value.expires === current.value.expires
+              )
+                return current.value
+              const refreshed = yield* db
+                .transaction((tx) => adapter.refresh(tx, { current, value }))
+                .pipe(Effect.orDie)
+              // An invalidation inside the adapter changes the generation, which `changed` announces as a switch.
+              yield* managed.changed(current.integrationID)
+              // A lost race hands back the winner's token, which the winner has already announced.
+              if (refreshed?.access === value.access)
+                yield* bus.publish(
+                  Event.Updated,
+                  { integrationID: current.integrationID, credentialID: id },
+                  { global: true },
+                )
+              return refreshed
+            }
             const latest = yield* service.get(id)
             if (latest?.value.type !== "oauth") return undefined
             if (latest.value.access !== current.value.access || latest.value.refresh !== current.value.refresh) {
@@ -184,11 +285,26 @@ const layer = Layer.effect(
       ),
       all: () => rows(),
       list: Effect.fn("Credential.list")((integrationID) => rows(eq(CredentialTable.integration_id, integrationID))),
-      get: Effect.fn("Credential.get")(function* (id) {
-        const row = yield* db.select().from(CredentialTable).where(eq(CredentialTable.id, id)).get().pipe(Effect.orDie)
-        return row ? stored(row) : undefined
-      }),
+      get: Effect.fn("Credential.get")((id) =>
+        db
+          .transaction(
+            (tx) =>
+              Effect.gen(function* () {
+                const row = yield* tx.select().from(CredentialTable).where(eq(CredentialTable.id, id)).get()
+                if (!row?.integration_id) return undefined
+                const adapter = managed.adapters.get(row.integration_id)
+                if (adapter && !(yield* adapter.readable(tx))) return undefined
+                return stored(row)
+              }),
+            { behavior: "deferred" },
+          )
+          .pipe(Effect.orDie),
+      ),
       create: Effect.fn("Credential.create")(function* (input) {
+        if (managed.policy(input.integrationID)?.create === false)
+          return yield* Effect.die(
+            new Error(`Credentials for ${input.integrationID} must be created through its login flow`),
+          )
         const credential = new Info({
           id: input.id ?? ID.create(),
           integrationID: input.integrationID,
@@ -243,11 +359,26 @@ const layer = Layer.effect(
         return credential
       }),
       activate: Effect.fn("Credential.activate")(function* (id) {
+        const target = yield* db
+          .select({ integrationID: CredentialTable.integration_id })
+          .from(CredentialTable)
+          .where(eq(CredentialTable.id, id))
+          .get()
+          .pipe(Effect.orDie)
+        if (target?.integrationID && managed.policy(target.integrationID)) {
+          yield* managed.check(target.integrationID)
+          return
+        }
         const integrationID = yield* db
           .transaction((tx) =>
             Effect.gen(function* () {
               const credential = yield* tx.select().from(CredentialTable).where(eq(CredentialTable.id, id)).get()
               if (!credential?.integration_id) return
+              const adapter = managed.adapters.get(credential.integration_id)
+              if (adapter) {
+                yield* adapter.check(tx)
+                return
+              }
               const active = yield* currentActive(tx, credential.integration_id)
               if (active?.id === id) return
               yield* switchActive(tx, credential.integration_id, id)
@@ -272,6 +403,10 @@ const layer = Layer.effect(
           yield* Effect.logWarning("credential update skipped", { credentialID: id, reason: "credential_missing" })
           return
         }
+        if (updates.value !== undefined && managed.policy(credential.integrationID)?.create === false)
+          return yield* Effect.die(
+            new Error(`Credential values for ${credential.integrationID} are managed by its login flow`),
+          )
         if (updates.label === credential.label && updates.value === undefined) return
         const updated = yield* db
           .update(CredentialTable)
@@ -298,6 +433,16 @@ const layer = Layer.effect(
           )
       }),
       remove: Effect.fn("Credential.remove")(function* (id) {
+        const entry = yield* db
+          .select()
+          .from(CredentialTable)
+          .where(eq(CredentialTable.id, id))
+          .get()
+          .pipe(Effect.orDie)
+        if (entry?.integration_id && managed.policy(entry.integration_id)?.logout) {
+          yield* managed.logout(entry.integration_id)
+          return
+        }
         const removed = yield* db
           .transaction((tx) =>
             Effect.gen(function* () {
@@ -347,4 +492,8 @@ const layer = Layer.effect(
   }),
 )
 
-export const node = makeGlobalNode({ service: Service, layer, deps: [Database.node, Bus.node, EffectFlock.node] })
+export const node = makeGlobalNode({
+  service: Service,
+  layer,
+  deps: [Database.node, Bus.node, EffectFlock.node, ManagedCredential.node],
+})

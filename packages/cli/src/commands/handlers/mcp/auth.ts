@@ -66,7 +66,7 @@ const authenticate = Effect.fn("cli.mcp.auth.run")(function* (name?: string) {
   // keeps the active one's label, and the old ones are only removed once it is stored, so a failed
   // attempt keeps them.
   const previous = integration.connections.filter((connection) => connection.type === "credential")
-  yield* oauthLogin(client, integration, method, yield* answerForm(method.form), previous[0]?.label)
+  yield* oauthLogin(client, endpoint.url, integration, method, yield* answerForm(method.form), previous[0]?.label)
   yield* Effect.forEach(
     previous,
     (connection) => request((signal) => client.credential.remove({ credentialID: connection.id }, { signal })),

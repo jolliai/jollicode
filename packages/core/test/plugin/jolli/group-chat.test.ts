@@ -561,27 +561,51 @@ describe("voice proxy waits", () => {
     })
   })
 
-  it.effect("waiting for poll headers times out and aborts the transport", () =>
+  it.effect("backend processing may exceed the body idle deadline before headers arrive", () =>
+    Effect.gen(function* () {
+      for (const operation of ["poll", "read-aloud", "release"] as const) {
+        const sent = Promise.withResolvers<AbortSignal>()
+        const reply = Promise.withResolvers<Response>()
+        const voice = yield* makeVoice(async (_url, init) => {
+          sent.resolve(init!.signal!)
+          return reply.promise
+        })
+        const result = voice.voiceRequest(gateway, id, incoming(undefined, narration), operation, "job")
+        const signal = yield* Effect.promise(() => sent.promise)
+        yield* TestClock.adjust("30 seconds")
+        expect(signal.aborted).toBe(false)
+        reply.resolve(new Response("answer"))
+        const response = yield* Effect.promise(() => result)
+        expect(yield* Effect.promise(() => response.text())).toBe("answer")
+      }
+    }),
+  )
+
+  it.effect("caller cancellation still aborts a wait for response headers", () =>
     Effect.gen(function* () {
       const sent = Promise.withResolvers<AbortSignal>()
-      const voice = yield* makeVoice(async (_url, init) => {
-        sent.resolve(init!.signal!)
-        return new Promise(() => {})
-      })
-      const result = voice.voiceRequest(gateway, id, incoming(), "poll", "job").catch((error: unknown) => error)
+      const voice = yield* makeVoice(
+        async (_url, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true })
+            sent.resolve(init!.signal!)
+          }),
+      )
+      const caller = new AbortController()
+      const result = voice.voiceRequest(gateway, id, incoming(caller.signal), "poll").catch((error: unknown) => error)
       const signal = yield* Effect.promise(() => sent.promise)
-      yield* TestClock.adjust("15 seconds")
-
-      expect(yield* Effect.promise(() => result)).toMatchObject({ _tag: "Jolli.ApiError", status: 504 })
+      caller.abort(new DOMException("Caller stopped", "AbortError"))
+      expect(yield* Effect.promise(() => result)).toBe(caller.signal.reason)
       expect(signal.aborted).toBe(true)
     }),
   )
 
-  it.effect("recording progress and EOF each renew the deadline", () =>
+  it.effect("recording progress resets body idle time and EOF ends its deadline", () =>
     Effect.gen(function* () {
       const firstChunk = Promise.withResolvers<void>()
       const uploaded = Promise.withResolvers<AbortSignal>()
       const sent = Promise.withResolvers<AbortSignal>()
+      const reply = Promise.withResolvers<Response>()
       const voice = yield* makeVoice(async (_url, init) => {
         sent.resolve(init!.signal!)
         if (!(init?.body instanceof ReadableStream)) throw new Error("Expected a streamed recording")
@@ -591,7 +615,7 @@ describe("voice proxy waits", () => {
         expect((await reader.read()).done).toBe(true)
         reader.releaseLock()
         uploaded.resolve(init.signal!)
-        return new Promise(() => {})
+        return reply.promise
       })
       const recording = new TransformStream<Uint8Array, Uint8Array>()
       const writer = recording.writable.getWriter()
@@ -605,10 +629,105 @@ describe("voice proxy waits", () => {
       yield* TestClock.adjust("10 seconds")
       yield* Effect.promise(() => writer.close())
       const signal = yield* Effect.promise(() => uploaded.promise)
-      yield* TestClock.adjust("14 seconds")
+      yield* TestClock.adjust("30 seconds")
       expect(signal.aborted).toBe(false)
-      yield* TestClock.adjust("1 second")
+      reply.resolve(Response.json({ text: "transcript" }))
+      const response = yield* Effect.promise(() => result)
+      expect(response).toBeInstanceOf(Response)
+      if (!(response instanceof Response)) throw response
+      expect(yield* Effect.promise(() => response.json())).toEqual({ text: "transcript" })
+    }),
+  )
+
+  it.effect("a stalled recording aborts the upload with its idle timeout", () =>
+    Effect.gen(function* () {
+      const sent = Promise.withResolvers<AbortSignal>()
+      const voice = yield* makeVoice(async (_url, init) => {
+        sent.resolve(init!.signal!)
+        await new Response(init!.body).arrayBuffer()
+        return new Response()
+      })
+      const recording = new ReadableStream<Uint8Array>({ pull() {} }, { highWaterMark: 0 })
+      const result = voice
+        .voiceRequest(gateway, id, incoming(undefined, recording), "transcription")
+        .catch((error: unknown) => error)
+      const signal = yield* Effect.promise(() => sent.promise)
+      yield* TestClock.adjust("15 seconds")
       expect(yield* Effect.promise(() => result)).toMatchObject({ _tag: "Jolli.ApiError", status: 504 })
+      expect(signal.aborted).toBe(true)
+      expect(recording.locked).toBe(false)
+    }),
+  )
+
+  test("a recording source failure keeps the transport error contract", async () => {
+    const voice = await Effect.runPromise(
+      makeVoice(async (_url, init) => {
+        await new Response(init!.body).arrayBuffer()
+        return new Response()
+      }),
+    )
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new Error("Recording source failed"))
+      },
+    })
+    await expect(voice.voiceRequest(gateway, id, incoming(undefined, source), "transcription")).rejects.toMatchObject({
+      _tag: "Jolli.ApiError",
+      status: 502,
+    })
+  })
+
+  it.effect("one monitor covers many audio chunks and stops at EOF", () =>
+    Effect.gen(function* () {
+      const sleeps = yield* trackSleeps
+      let chunks = 0
+      const voice = yield* makeVoice(
+        async () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              pull(controller) {
+                if (chunks++ < 256) controller.enqueue(new Uint8Array([1]))
+                else controller.close()
+              },
+            }),
+          ),
+      ).pipe(Effect.provideService(Clock.Clock, sleeps.clock))
+      const response = yield* Effect.promise(() => voice.voiceRequest(gateway, id, incoming(), "poll"))
+      expect((yield* Effect.promise(() => response.arrayBuffer())).byteLength).toBe(256)
+      yield* TestClock.adjust("1 millis")
+      expect(sleeps.total()).toBe(1)
+      expect(sleeps.pending()).toBe(0)
+    }),
+  )
+
+  it.effect("consumer backpressure pauses idle enforcement until the next read", () =>
+    Effect.gen(function* () {
+      const pulling = Promise.withResolvers<void>()
+      let chunks = 0
+      const voice = yield* makeVoice(
+        async () =>
+          new Response(
+            new ReadableStream<Uint8Array>(
+              {
+                pull(controller) {
+                  if (chunks++ === 0) controller.enqueue(new Uint8Array([1]))
+                  else pulling.resolve()
+                },
+              },
+              { highWaterMark: 0 },
+            ),
+          ),
+      )
+      const response = yield* Effect.promise(() => voice.voiceRequest(gateway, id, incoming(), "poll"))
+      const reader = response.body!.getReader()
+      expect((yield* Effect.promise(() => reader.read())).value).toEqual(new Uint8Array([1]))
+      yield* TestClock.adjust("30 seconds")
+      const next = reader.read().catch((error: unknown) => error)
+      yield* Effect.promise(() => pulling.promise)
+      yield* TestClock.adjust("14 seconds")
+      yield* TestClock.adjust("1 second")
+      expect(yield* Effect.promise(() => next)).toMatchObject({ _tag: "Jolli.ApiError", status: 504 })
+      reader.releaseLock()
     }),
   )
 
@@ -939,6 +1058,7 @@ describe("group chat answers", () => {
 
   test("an open read is joined only under the same token, and is cancelled once every caller has left", async () => {
     const tokens: (string | null)[] = []
+    const arrivals = Array.from({ length: 4 }, () => Promise.withResolvers<void>())
     let cancelled = 0
     const answers: (() => void)[] = []
     const request = start((incoming) => {
@@ -946,14 +1066,16 @@ describe("group chat answers", () => {
       if (path === "/api/me/courses") return json(environment)
       if (path !== "/api/agent/convos/chat-1/open") return json({ error: "Not found" }, 404)
       tokens.push(incoming.headers.get("authorization"))
+      arrivals[tokens.length - 1]?.resolve()
       incoming.signal.addEventListener("abort", () => cancelled++)
       return new Promise<Response>((resolve) => answers.push(() => resolve(json({ access: "participant", detail }))))
     })
     await groupClient.groupEnvironment(request)
     // A 401 retry carries the renewed token, and never takes the answer to the one that was refused.
     const refused = groupClient.readChatOpen(request, id)
+    await arrivals[0].promise
     const renewed = groupClient.readChatOpen({ ...request, token: "renewed-token" }, id)
-    await Bun.sleep(30)
+    await arrivals[1].promise
     expect(tokens).toEqual(["Bearer test-token", "Bearer renewed-token"])
     answers.forEach((answer) => answer())
     await Promise.all([refused, renewed])
@@ -962,7 +1084,7 @@ describe("group chat answers", () => {
     const left = callers.map((caller) =>
       groupClient.readChatOpen(request, id, caller.signal).catch((error: unknown) => error),
     )
-    await Bun.sleep(30)
+    await arrivals[2].promise
     expect(tokens).toHaveLength(3)
     callers[0].abort(new Error("left"))
     await Bun.sleep(30)
@@ -974,7 +1096,7 @@ describe("group chat answers", () => {
     expect(cancelled).toBe(1)
     // The cancelled read is gone: the next caller asks afresh rather than joining it.
     const next = groupClient.readChatOpen(request, id)
-    await Bun.sleep(30)
+    await arrivals[3].promise
     expect(tokens).toHaveLength(4)
     answers.at(-1)!()
     expect(await next).toMatchObject({ access: "participant" })
@@ -1289,6 +1411,38 @@ describe("attachment uploads", () => {
       status: 400,
       code: "size_mismatch",
     })
+  })
+
+  test.each(["connection failure", "HTTP refusal"])("cancels the transformed upload after %s", async (failure) => {
+    const request = start(() =>
+      json({
+        kind: "upload",
+        ticket: { url: "http://127.0.0.1:1/storage", objectKey: "key", requiredHeaders: {}, attachmentId: 3 },
+      }),
+    )
+    const canceled = Promise.withResolvers<void>()
+    const source = new ReadableStream<Uint8Array>({ cancel: () => canceled.resolve() })
+    const resources = await Effect.runPromise(
+      JolliGroupChatResources.make({
+        chat: groupClient,
+        send: Object.assign(
+          async () => {
+            if (failure === "connection failure") throw new Error("Connection refused")
+            return new Response(null, { status: 403 })
+          },
+          { preconnect: fetch.preconnect },
+        ),
+      }).pipe(Effect.provide(FetchHttpClient.layer)),
+    )
+    const upload = new Request("http://renderer.test/attachment", {
+      method: "POST",
+      body: source,
+      headers: { "x-file-size": "1" },
+      duplex: "half",
+    } as RequestInit)
+    await expect(resources.uploadChatAttachment((run) => run(request), id, upload)).rejects.toThrow()
+    await canceled.promise
+    expect(source.locked).toBe(false)
   })
 
   test.each([413, 403, 401, undefined])(

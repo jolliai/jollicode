@@ -105,6 +105,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             version: OPENCODE_VERSION,
             channel: OPENCODE_CHANNEL,
           },
+          experimental: { jolli: { mode: "cli" } },
           hostname,
           port,
           cors: options.cors ?? config.cors,

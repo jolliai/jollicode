@@ -65,6 +65,66 @@ describe("session target resolver", () => {
     expect(create).not.toHaveBeenCalled()
   })
 
+  test.each(["explicit", "continue"])(
+    "prepares the %s parent before forking and setting its environment",
+    async (kind) => {
+      const client = OpenCode.make({ baseUrl: "https://opencode.test" })
+      const parent = session("ses_parent", "/session", { providerID: "gateway", id: "chosen" })
+      const order: string[] = []
+      spyOn(client.session, "get").mockResolvedValue(parent)
+      spyOn(client.session, "list").mockResolvedValue({ data: [parent], cursor: {} })
+      spyOn(client.location, "get").mockResolvedValue(location("/session"))
+      spyOn(client.session, "fork").mockImplementation(async () => {
+        order.push("fork")
+        return { ...parent, id: "ses_fork" }
+      })
+      const environment = spyOn(client.session, "environment").mockImplementation(async () => {
+        order.push("environment")
+      })
+      const target = await resolveSessionTarget({
+        client,
+        ...(kind === "explicit" ? { session: parent.id } : { continue: true, location: { directory: "/session" } }),
+        fork: true,
+        environment: { PATH: "/bin" },
+        prepare: async (input) => {
+          order.push("prepare")
+          expect(input.session?.id).toBe(parent.id)
+          expect(input.location.directory).toBe("/session")
+          expect(input.model).toEqual(parent.model)
+          return { model: input.model, agent: input.agent }
+        },
+      })
+      expect(order).toEqual(["prepare", "fork", "environment"])
+      expect(target).toMatchObject({ session: { id: "ses_fork" }, resume: true })
+      expect(environment).toHaveBeenCalledWith({ sessionID: "ses_fork", variables: { PATH: "/bin" } })
+    },
+  )
+
+  test.each(["explicit", "continue"])("preparation failure does not fork the %s parent", async (kind) => {
+    const client = OpenCode.make({ baseUrl: "https://opencode.test" })
+    const parent = session("ses_parent", "/session")
+    spyOn(client.session, "get").mockResolvedValue(parent)
+    spyOn(client.session, "list").mockResolvedValue({ data: [parent], cursor: {} })
+    spyOn(client.location, "get").mockResolvedValue(location("/session"))
+    const fork = spyOn(client.session, "fork")
+    const create = spyOn(client.session, "create")
+    const environment = spyOn(client.session, "environment")
+    await expect(
+      resolveSessionTarget({
+        client,
+        ...(kind === "explicit" ? { session: parent.id } : { continue: true, location: { directory: "/session" } }),
+        fork: true,
+        environment: { PATH: "/bin" },
+        prepare: async () => {
+          throw new Error("Model catalog failed")
+        },
+      }),
+    ).rejects.toThrow("Model catalog failed")
+    expect(fork).not.toHaveBeenCalled()
+    expect(create).not.toHaveBeenCalled()
+    expect(environment).not.toHaveBeenCalled()
+  })
+
   test("paginates to continue the exact directory", async () => {
     const client = OpenCode.make({ baseUrl: "https://opencode.test" })
     spyOn(client.location, "get").mockResolvedValue(location("/project"))

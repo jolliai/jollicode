@@ -1491,9 +1491,9 @@ export function createData(config: CreateDataInput) {
         const ref = JSON.parse(key) as [string, string | null]
         const location = { directory: ref[0], workspaceID: ref[1] ?? undefined }
         refreshUsageLimits(location)
-        if (event.type === "credential.updated") {
+        if (event.type === "credential.updated" || event.data.credentialID === null) {
           refreshLocation("integration", result.location.integration, location)
-          return
+          if (event.type === "credential.updated") return
         }
         if (store.location[key]?.integration)
           setStore("location", key, (data) => ({

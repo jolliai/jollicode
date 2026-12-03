@@ -76,3 +76,21 @@ export const CreateInput = Schema.Struct({
   value: Value,
   activate: optional(Schema.Boolean),
 }).annotate({ identifier: "Credential.CreateInput" })
+
+export interface ManagedPolicy extends Schema.Schema.Type<typeof ManagedPolicy> {}
+export const ManagedPolicy = Schema.Struct({
+  integrationID: IntegrationID,
+  single: Schema.Boolean,
+  export: Schema.Boolean,
+  create: Schema.Boolean,
+  import: Schema.Boolean,
+  logout: Schema.Boolean,
+}).annotate({ identifier: "Credential.ManagedPolicy" })
+
+export interface Preflight extends Schema.Schema.Type<typeof Preflight> {}
+export const Preflight = Schema.Struct({
+  status: Schema.Literals(["ready", "confirmation-required"]),
+  challenge: optional(Schema.String),
+  backupPath: optional(Schema.String),
+  message: optional(Schema.String),
+}).annotate({ identifier: "Credential.Preflight" })

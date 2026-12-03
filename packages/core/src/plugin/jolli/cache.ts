@@ -25,7 +25,7 @@ import {
 
 export const STARTUP_DEADLINE = Duration.seconds(20)
 
-export const CATALOG_SCHEMA = 4
+export const CATALOG_SCHEMA = 5
 
 export interface CatalogSnapshot {
   readonly schema?: number
@@ -40,6 +40,8 @@ export interface CatalogSnapshot {
   readonly unavailable?: readonly OrgRef[]
 
   readonly assistantsKept?: readonly string[]
+  /** Failed choices without a previously verified answer, persisted across retries and restarts. */
+  readonly assistantsUnknown?: readonly string[]
 
   readonly incompleteRuns?: number
 
@@ -74,7 +76,7 @@ type Refreshed =
   | { readonly ok: false; readonly error: JolliApiError }
 
 const CatalogFile = Schema.Struct({
-  schema: Schema.Literals([3, CATALOG_SCHEMA]),
+  schema: Schema.Literals([3, 4, CATALOG_SCHEMA]),
   courses: Schema.Array(Schema.Struct({ ...CourseListItem.fields, org: Schema.optional(OrgRef) })),
   home: Schema.optional(OrgRef),
   assistants: Schema.Record(Schema.String, Schema.Array(CourseAssistantChoice)),
@@ -83,11 +85,19 @@ const CatalogFile = Schema.Struct({
   ),
   unavailable: Schema.optional(Schema.Array(OrgRef)),
   assistantsKept: Schema.optional(Schema.Array(Schema.String)),
+  assistantsUnknown: Schema.optional(Schema.Array(Schema.String)),
   incompleteRuns: Schema.optional(Schema.Number),
   fetchedAt: Schema.optional(Schema.Number),
   cacheEpoch: Schema.optional(Schema.String),
 })
 const decodeSnapshot = Schema.decodeUnknownOption(Schema.fromJsonString(CatalogFile))
+
+export function unknownAssistants(snapshot: CatalogSnapshot): ReadonlySet<string> {
+  // Older partial caches did not distinguish an empty retained answer from a failed first lookup.
+  return new Set(
+    snapshot.assistantsUnknown ?? snapshot.assistantsKept?.filter((id) => !snapshot.assistants[id]?.length) ?? [],
+  )
+}
 const decodeMcp = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -101,6 +111,7 @@ const decodeMcp = Schema.decodeUnknownOption(
 export const make = Effect.fn("JolliCatalog.make")(function* (input: {
   readonly directory: string
   readonly lockDirectory: string
+  readonly validate?: (request: GatewayRequest) => Effect.Effect<void, JolliApiError>
 }) {
   const http = yield* HttpClient.HttpClient
   const scope = yield* Effect.scope
@@ -197,6 +208,7 @@ export const make = Effect.fn("JolliCatalog.make")(function* (input: {
     previous: CatalogSnapshot | undefined,
     started: string,
   ) {
+    if (input.validate) yield* input.validate(request)
     const fetchedAt = yield* Clock.currentTimeMillis
     const file = catalogCachePath(request)
     const [listed, models] = yield* Effect.all([listCourses(request, previous), fetchModelIndex(request)], {
@@ -205,6 +217,7 @@ export const make = Effect.fn("JolliCatalog.make")(function* (input: {
     const home = listed.home
 
     const prior = previous && (!previous.home || sameOrg(previous.home, home)) ? previous : undefined
+    const unknown = prior ? unknownAssistants(prior) : new Set<string>()
     const fetched = listed.courses.filter(isVisibleCourse)
     const answers = yield* Effect.forEach(
       fetched,
@@ -212,13 +225,18 @@ export const make = Effect.fn("JolliCatalog.make")(function* (input: {
         const org = addressOf(course, home)
         const id = orgScopedId(org, course.id)
         return fetchAssistantChoices(scopedRequest(request, org), course.id).pipe(
-          Effect.map((choices) => ({ id, choices, kept: false })),
+          Effect.map((choices) => ({ id, choices, kept: false, unknown: false })),
           Effect.catch((error) =>
             Effect.logDebug("Jolli: could not list a course's assistants", { course: id, error }).pipe(
               Effect.as(
                 error.status === 404
-                  ? { id, choices: [] as readonly CourseAssistantChoice[], kept: false }
-                  : { id, choices: prior?.assistants[id] ?? [], kept: true },
+                  ? { id, choices: [] as readonly CourseAssistantChoice[], kept: false, unknown: false }
+                  : {
+                      id,
+                      choices: prior?.assistants[id] ?? [],
+                      kept: true,
+                      unknown: prior?.assistants[id] === undefined || unknown.has(id),
+                    },
               ),
             ),
           ),
@@ -240,6 +258,10 @@ export const make = Effect.fn("JolliCatalog.make")(function* (input: {
       courses: [...fetched, ...kept.courses],
       ...(home ? { home } : {}),
       assistants: { ...kept.assistants, ...Object.fromEntries(answers.map((answer) => [answer.id, answer.choices])) },
+      assistantsUnknown: [
+        ...Object.keys(kept.assistants).filter((id) => unknown.has(id)),
+        ...answers.filter((answer) => answer.unknown).map((answer) => answer.id),
+      ],
       models: Array.from(models.values()),
       ...(listed.unavailable.length > 0 ? { unavailable: listed.unavailable } : {}),
       ...(assistantsKept.length > 0 ? { assistantsKept } : {}),
@@ -247,6 +269,7 @@ export const make = Effect.fn("JolliCatalog.make")(function* (input: {
       fetchedAt,
     }
 
+    if (input.validate) yield* input.validate(request)
     const written = yield* writeCacheFile(file, snapshot, started)
     if (written) yield* Effect.logWarning("Jolli: could not write the catalogue snapshot", { file, cause: written })
     yield* sweepOrphans(file, started)
@@ -539,6 +562,7 @@ export const make = Effect.fn("JolliCatalog.make")(function* (input: {
       Effect.timeout(options?.timeout ?? REFRESH_DEADLINE),
       Effect.catchCause((cause) => Effect.succeed(refreshFailed(file, cause))),
     )
+    if (input.validate) yield* input.validate(request)
     // An answer the lock found standing rather than fetched may still be behind a retry that failed.
     if (refreshed.ok)
       return {
@@ -558,6 +582,7 @@ export const make = Effect.fn("JolliCatalog.make")(function* (input: {
 
   const loadCatalog = Effect.fn("Jolli.loadCatalog")(
     function* (request: GatewayRequest, options?: LoadOptions) {
+      if (input.validate) yield* input.validate(request)
       const file = catalogCachePath(request)
       const started = yield* generation
       const loaded = yield* loadCatalogEffect(request, file, started, options)
@@ -566,17 +591,21 @@ export const make = Effect.fn("JolliCatalog.make")(function* (input: {
       return loaded
     },
     Effect.provideService(HttpClient.HttpClient, http),
+    Effect.catch((error) => Effect.succeed({ kind: "unreachable" as const, error })),
   )
 
   const readCatalog = (request: GatewayRequest): Effect.Effect<CatalogSnapshot | undefined> =>
-    readSnapshot(catalogCachePath(request))
+    readSnapshot(catalogCachePath(request)).pipe(
+      Effect.tap(() => (input.validate ? input.validate(request) : Effect.void)),
+      Effect.orElseSucceed(() => undefined),
+    )
 
   const advanceEpoch = Effect.gen(function* () {
     const failed = yield* Effect.promise(() => atomicWrite(epochFile, randomUUID()))
     if (failed) yield* Effect.logWarning("Jolli: could not invalidate the shared catalogue cache", { cause: failed })
   })
 
-  const clearCatalogCache = Effect.fn("Jolli.clearCatalogCache")(function* () {
+  const clearCatalogCache = Effect.fn("Jolli.clearCatalogCache")(function* (options: { readonly wait?: boolean } = {}) {
     const pending = yield* Effect.gen(function* () {
       localGeneration++
       shared.clear()
@@ -603,6 +632,14 @@ export const make = Effect.fn("JolliCatalog.make")(function* (input: {
       )
       return active
     }).pipe(Effect.uninterruptible)
+    // Credential checks can invalidate from a refresh's own HTTP child. Joining that refresh here
+    // would wait for this child to finish the very check that is clearing it.
+    if (options.wait === false) {
+      yield* Effect.forEach(pending, (fiber) => Fiber.interrupt(fiber).pipe(Effect.forkIn(scope), Effect.asVoid), {
+        discard: true,
+      })
+      return
+    }
     // A canceled refresh can be waiting for the file lease. Release it before joining old fibers.
     yield* Effect.forEach(pending, Fiber.interrupt, { concurrency: "unbounded" })
   })

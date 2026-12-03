@@ -13,6 +13,11 @@ export const AppOptions = Schema.Struct({
       channel: Schema.optional(Schema.String),
     }),
   ),
+  experimental: Schema.optionalKey(
+    Schema.Struct({
+      jolli: Schema.optionalKey(Schema.Struct({ mode: Schema.Literals(["cli", "desktop"]) })),
+    }),
+  ),
   database: Schema.optional(Database.Options),
   pty: Schema.optional(PersistentPty.Options),
   events: Schema.optional(

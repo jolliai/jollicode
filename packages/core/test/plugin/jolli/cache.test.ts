@@ -34,7 +34,7 @@ import { FetchHttpClient, HttpClientError, HttpClient, HttpClientRequest, HttpCl
 import { Flock } from "@opencode/util/flock"
 import { CATALOG_SCHEMA, JolliCatalog } from "../../../src/plugin/jolli/cache.js"
 import type { GatewayRequest } from "../../../src/plugin/jolli/api.js"
-import { trackSleeps } from "../../lib/clock.js"
+import { advance, trackSleeps } from "../../lib/clock.js"
 import { it } from "../../lib/effect.js"
 
 /**
@@ -1500,3 +1500,56 @@ describe("refreshCatalog sweeps orphaned snapshots", () => {
     expect(await Bun.file(cacheFile(origin)).exists()).toBe(true)
   })
 })
+
+test("old partial empty grants are unknown while verified empty grants remain unrestricted", async () => {
+  const origin = "https://grant-provenance.invalid"
+  await seed(origin, {
+    schema: 4,
+    courses: [course()],
+    home,
+    assistants: { "7": [] },
+    assistantsKept: ["7"],
+    models: [],
+  })
+  const old = await Effect.runPromise(cache.readCatalog(req(origin)))
+  expect(old && [...JolliCatalog.unknownAssistants(old)]).toEqual(["7"])
+  await seed(origin, {
+    courses: [course()],
+    home,
+    assistants: { "7": [] },
+    assistantsKept: ["7"],
+    assistantsUnknown: [],
+    models: [],
+  })
+  const verified = await Effect.runPromise(cache.readCatalog(req(origin)))
+  expect(verified && [...JolliCatalog.unknownAssistants(verified)]).toEqual([])
+})
+
+it.effect("unknown grants survive failed retries and disk reload until a successful answer", () =>
+  Effect.gen(function* () {
+    const origin = "https://cold-grants.invalid"
+    let available = false
+    const http = stub((url) =>
+      url.endsWith("/api/me/courses")
+        ? json(listed([course()]))
+        : url.endsWith("/api/agent/models")
+          ? json(providers)
+          : available
+            ? json([])
+            : json({ message: "Unavailable" }, 503),
+    )
+    written.push(cacheFile(origin))
+    for (const recovered of [false, false, true]) {
+      available = recovered
+      const pending = yield* refreshCatalog(req(origin)).pipe(
+        Effect.provide(http.layer),
+        Effect.forkChild({ startImmediately: true }),
+      )
+      yield* advance(() => pending.pollUnsafe() !== undefined)
+      const snapshot = yield* Fiber.join(pending)
+      expect(snapshot.assistantsUnknown).toEqual(recovered ? [] : ["7"])
+      const loaded = yield* cache.readCatalog(req(origin))
+      expect(loaded && [...JolliCatalog.unknownAssistants(loaded)]).toEqual(recovered ? [] : ["7"])
+    }
+  }),
+)

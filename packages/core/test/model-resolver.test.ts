@@ -393,6 +393,7 @@ describe("ModelResolver", () => {
       get: () => Effect.succeed(selected),
     })
     const integrations = Layer.mock(Integration.Service, {
+      http: () => Effect.undefined,
       revision: () => 0,
       connection: {
         active: (id) => {
@@ -1653,6 +1654,7 @@ describe("ModelResolver", () => {
         ),
         Layer.provide(
           Layer.mock(Integration.Service, {
+            http: () => Effect.undefined,
             revision: () => 0,
             connection: {
               active: () => Effect.undefined,

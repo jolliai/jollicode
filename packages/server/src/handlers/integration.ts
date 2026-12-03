@@ -1,4 +1,5 @@
 import { Integration } from "@opencode/core/integration"
+import { CredentialPolicy } from "@opencode/core/credential-policy"
 import { Effect } from "effect"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { Api } from "../api"
@@ -42,7 +43,10 @@ const authorize = <A, R>(effect: Effect.Effect<A, Integration.AuthorizationError
         new InvalidRequestError({
           message:
             error.cause instanceof Error && error.cause.message.trim() ? error.cause.message : "Authentication failed",
-          kind: "integration_authorization",
+          kind:
+            error.cause instanceof CredentialPolicy.MigrationRequiredError
+              ? "credential_migration"
+              : "integration_authorization",
         }),
     ),
   )

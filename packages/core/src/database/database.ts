@@ -29,7 +29,7 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/st
 
 // Only a database file the user opens imports their legacy auth.json; in-memory and injected databases belong to
 // embedders and tests, which must not pick up the user's credentials.
-const databaseLayer = (legacyCredentials = false) =>
+const databaseLayer = (legacyCredentials = false, path?: string) =>
   Layer.effect(
     Service,
     Effect.gen(function* () {
@@ -50,7 +50,7 @@ const databaseLayer = (legacyCredentials = false) =>
       if (supportsTuningPragmas && !durableObject) yield* db.run("PRAGMA busy_timeout = 5000")
 
       return { db }
-    }).pipe(Effect.orDie),
+    }).pipe(Effect.annotateLogs(path ? { databasePath: path } : {}), Effect.orDie),
   )
 
 export function layer(options: Options = { path: ":memory:" }) {
@@ -69,11 +69,15 @@ export function layer(options: Options = { path: ":memory:" }) {
                 sqliteLayerOpen({ filename: file, busyTimeout: STARTUP_BUSY_TIMEOUT_MS }),
                 attempt,
               ).pipe(Effect.onError((cause) => Scope.close(attempt, Exit.failCause(cause)))),
-            ).pipe(Effect.retry(StorageFailure.startupRetry), Effect.orDie),
+            ).pipe(
+              Effect.retry(StorageFailure.startupRetry),
+              Effect.annotateLogs({ databasePath: file }),
+              Effect.orDie,
+            ),
           ),
         ),
       )
-      return databaseLayer(true).pipe(Layer.provide(connection))
+      return databaseLayer(true, file).pipe(Layer.provide(connection))
     }),
   )
 }

@@ -11,6 +11,8 @@ import { Bus } from "@opencode/core/bus"
 import { EventLogger } from "@opencode/core/event-logger"
 import { FileSystemSearch } from "@opencode/core/filesystem/search"
 import { Credential } from "@opencode/core/credential"
+import { ManagedCredential } from "@opencode/core/managed-credential"
+import { JolliHost } from "@opencode/core/plugin/jolli/host"
 import { Config } from "@opencode/core/config"
 import { PermissionSaved } from "@opencode/core/permission/saved"
 import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel"
@@ -98,6 +100,7 @@ const applicationServiceNodes = [
   PtyTicket.node,
   BrowserTunnelGateway.node,
   Credential.node,
+  ManagedCredential.node,
   WellKnown.node,
   ServerPairing.node,
   SpaceStore.node,
@@ -180,6 +183,9 @@ function makeRoutes(
         }),
       ),
     ),
+    ...(options.experimental?.jolli
+      ? [JolliHost.node.replace(JolliHost.configured({ ...options.experimental.jolli, defaults: true }))]
+      : []),
     Database.node.replace(Database.configured(options.database)),
     WorkspaceConnector.node.replace(Workspace.connectorNode),
     PersistentPty.node.replace(PersistentPty.configured(options.pty)),
@@ -235,6 +241,7 @@ function makeRoutes(
           Context.pick(
             Database.Service,
             Credential.Service,
+            ManagedCredential.Service,
             PermissionSaved.Service,
             PluginUpdate.Service,
             Project.Service,
