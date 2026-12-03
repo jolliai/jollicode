@@ -17,7 +17,8 @@
  * know a task was handed in on the web a moment ago.
  */
 
-import { createMemo, createResource, createSignal, For, Match, Show, Switch } from "solid-js"
+import { createMemo, createResource, For, Match, Show, Switch } from "solid-js"
+import { createStore } from "solid-js/store"
 import type { Jolli } from "@opencode-ai/schema/jolli"
 import type { Session } from "@opencode-ai/sdk/v2/client"
 import { useDialog } from "@opencode-ai/ui/context/dialog"
@@ -38,34 +39,53 @@ import { AssignmentIntent } from "@/jolli/assignment-intent"
 import { readAssignment, turnIn, useTaskTitle, type AssignmentRead } from "@/jolli/assignments"
 import { courseIntentRouteKey } from "@/jolli/course-intent"
 import { groupLine, standingKey } from "./dialog-assignment-lines"
+import { openAssignmentGroupChat } from "./dialog-assignment-chat"
 import { assignmentsGeneration } from "@/jolli/assignment-refresh"
+import { useGroupChatAccount } from "@/jolli/group-chat"
+import { ServerConnection, useServer } from "@/context/server"
+import { showToast } from "@/utils/toast"
+import { useNavigate } from "@solidjs/router"
 import type { HomeLocalSessionRecord } from "@/pages/home/home-sessions-controller"
 
-export function DialogAssignment(props: { courseId: string; assignmentId: string; title: string }) {
+export function DialogAssignment(props: {
+  courseId: string
+  assignmentId: string
+  title: string
+  lifetime: AbortSignal
+}) {
   const language = useLanguage()
   const dialog = useDialog()
   const layout = useLayout()
   const serverSDK = useServerSDK()
+  const server = useServer()
+  const navigate = useNavigate()
+  const account = useGroupChatAccount()
   const { sessions } = useHomeData()
-  const [attempt, setAttempt] = createSignal(0)
-  const [answer, setAnswer] = createSignal<AssignmentRead>()
+  const [state, setState] = createStore<{
+    attempt: number
+    answer?: AssignmentRead
+    confirming: boolean
+    turning: boolean
+    turnInRefusal?: string
+    openingChat?: string
+  }>({ attempt: 0, confirming: false, turning: false })
   /** Reads begun so far, and how many had begun when the standing turn-in was sent. */
   let reads = 0
   let answeredAfter = 0
   const [read] = createResource(
-    () => ({ attempt: attempt(), generation: assignmentsGeneration() }),
+    () => ({ attempt: state.attempt, generation: assignmentsGeneration() }),
     // Annotated because `info.value` would otherwise make the resource's type refer to itself.
     async (_, info): Promise<Awaited<ReturnType<typeof readAssignment>>> => {
       const begun = ++reads
       const result = await readAssignment(serverSDK().client, props.courseId, props.assignmentId, true)
       // A failed refresh keeps what is on screen; only a read begun after the turn-in supersedes its answer.
       if (result.status !== "ok") return info.value?.status === "ok" ? info.value : result
-      if (begun > answeredAfter) setAnswer(undefined)
+      if (begun > answeredAfter) setState("answer", undefined)
       return result
     },
   )
   /** The latest word on the assignment: a turn-in's answer once there is one, else the read's. */
-  const current = () => answer() ?? read.latest ?? { status: "loading" as const }
+  const current = () => state.answer ?? read.latest ?? { status: "loading" as const }
   const loaded = () => {
     const now = current()
     return now.status === "ok" ? now.assignment : undefined
@@ -77,10 +97,6 @@ export function DialogAssignment(props: { courseId: string; assignmentId: string
       ? language.t("dialog.assignment.unreachable")
       : undefined
   }
-  const [confirming, setConfirming] = createSignal(false)
-  const [turning, setTurning] = createSignal(false)
-  const [turnInRefusal, setTurnInRefusal] = createSignal<string>()
-
   const when = (instant: string) =>
     new Date(instant).toLocaleString(language.intl(), {
       month: "short",
@@ -133,18 +149,56 @@ export function DialogAssignment(props: { courseId: string; assignmentId: string
     sessions.session.open(record?.session ?? ({ id: local.sessionID, directory: local.directory } as Session))
   }
 
+  /**
+   * Go to the group's task chat at a Jolli Code task. The first member to open it makes it, so until then the task
+   * names no chat and the gateway is asked for one; asked again, it answers the chat that is there.
+   */
+  const openGroupChat = async (task: Jolli.AssignmentTask) => {
+    if (state.openingChat !== undefined || props.lifetime.aborted) return
+    const active = dialog.active
+    const sdk = serverSDK()
+    const selectedServer = server.key
+    const key = ServerConnection.key(sdk.server)
+    setState("openingChat", task.partId)
+    await openAssignmentGroupChat({
+      server: key,
+      chatID: task.groupChatID,
+      current: () => !props.lifetime.aborted && dialog.active === active && server.key === selectedServer,
+      read: () =>
+        sdk.client.jolli
+          .groupTaskChatOpen({
+            courseId: props.courseId,
+            assignmentId: props.assignmentId,
+            partId: task.partId,
+          })
+          .then((response) => response.data),
+      signOut: account.signOut,
+      notify(failure) {
+        showToast({
+          variant: "error",
+          title: failure.message ?? language.t(failure.key, { title: language.t("dialog.assignment.task.groupChat") }),
+        })
+      },
+      close: () => dialog.close(),
+      navigate,
+    }).finally(() => setState("openingChat", undefined))
+  }
+
   const confirmTurnIn = async () => {
-    setTurning(true)
-    setTurnInRefusal(undefined)
+    setState("turning", true)
+    setState("turnInRefusal", undefined)
     const issued = reads
-    const result = await turnIn(serverSDK().client, props.courseId, props.assignmentId).finally(() => setTurning(false))
+    const result = await turnIn(serverSDK().client, props.courseId, props.assignmentId).finally(() =>
+      setState("turning", false),
+    )
     if (result.status === "ok") {
       answeredAfter = issued
-      setAnswer(result)
-      setConfirming(false)
+      setState("answer", result)
+      setState("confirming", false)
       return
     }
-    setTurnInRefusal(
+    setState(
+      "turnInRefusal",
       result.status === "refused" && result.message ? result.message : language.t("dialog.assignment.unreachable"),
     )
   }
@@ -166,7 +220,7 @@ export function DialogAssignment(props: { courseId: string; assignmentId: string
               <p data-component="dialog-assignment-failed" class="min-w-0 flex-1 text-[13px] text-v2-text-text-muted">
                 {failure()}
               </p>
-              <ButtonV2 variant="neutral" size="normal" onClick={() => setAttempt((count) => count + 1)}>
+              <ButtonV2 variant="neutral" size="normal" onClick={() => setState("attempt", (count) => count + 1)}>
                 {language.t("dialog.assignment.retry")}
               </ButtonV2>
             </div>
@@ -273,6 +327,17 @@ export function DialogAssignment(props: { courseId: string; assignmentId: string
                                 </ButtonV2>
                               </Match>
                             </Switch>
+                            <Show when={task.groupChatID !== undefined}>
+                              <ButtonV2
+                                variant="neutral"
+                                size="normal"
+                                data-action="dialog-assignment-group-chat"
+                                disabled={state.openingChat !== undefined}
+                                onClick={() => void openGroupChat(task)}
+                              >
+                                {language.t("dialog.assignment.task.groupChat")}
+                              </ButtonV2>
+                            </Show>
                             <Show when={actions().canRestart}>
                               <ButtonV2
                                 variant="neutral"
@@ -304,7 +369,7 @@ export function DialogAssignment(props: { courseId: string; assignmentId: string
                     </p>
                   )}
                 </Show>
-                <Show when={confirming()}>
+                <Show when={state.confirming}>
                   <div
                     data-component="dialog-assignment-turn-in-confirm"
                     class="flex flex-col gap-1 rounded-lg bg-v2-background-bg-base px-3 py-2.5 text-[13px] leading-5 shadow-[var(--v2-elevation-raised)]"
@@ -329,7 +394,7 @@ export function DialogAssignment(props: { courseId: string; assignmentId: string
                         </For>
                       </div>
                     </Show>
-                    <Show when={turnInRefusal()}>
+                    <Show when={state.turnInRefusal}>
                       {(message) => (
                         <span role="alert" class="text-v2-text-text-muted">
                           {message()}
@@ -366,15 +431,20 @@ export function DialogAssignment(props: { courseId: string; assignmentId: string
                   {language.t("common.close")}
                 </ButtonV2>
               </Match>
-              <Match when={confirming()}>
-                <ButtonV2 variant="neutral" size="normal" disabled={turning()} onClick={() => setConfirming(false)}>
+              <Match when={state.confirming}>
+                <ButtonV2
+                  variant="neutral"
+                  size="normal"
+                  disabled={state.turning}
+                  onClick={() => setState("confirming", false)}
+                >
                   {language.t("common.cancel")}
                 </ButtonV2>
                 <ButtonV2
                   variant="contrast"
                   size="normal"
                   data-action="dialog-assignment-turn-in-confirm"
-                  disabled={turning()}
+                  disabled={state.turning}
                   onClick={() => void confirmTurnIn()}
                 >
                   {language.t("dialog.assignment.turnIn")}
@@ -388,7 +458,7 @@ export function DialogAssignment(props: { courseId: string; assignmentId: string
                   variant="contrast"
                   size="normal"
                   data-action="dialog-assignment-turn-in"
-                  onClick={() => setConfirming(true)}
+                  onClick={() => setState("confirming", true)}
                 >
                   {language.t("dialog.assignment.turnIn")}
                 </ButtonV2>

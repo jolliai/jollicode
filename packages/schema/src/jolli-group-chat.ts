@@ -26,8 +26,30 @@ export const ChatTurn = Schema.Struct({
   askerId: Schema.Int,
   triggerSeq: Schema.NullOr(Schema.Int),
 })
+/**
+ * Assignment metadata supplied by the gateway. A refusal object means the task chat takes no messages,
+ * even when the gateway supplies only its code.
+ */
+export const AssignmentChat = Schema.Struct({
+  /** "task" today; other values are kept rather than failing the whole read. */
+  kind: Schema.String.pipe(optional),
+  courseId: Schema.Int.pipe(optional),
+  assignmentId: Schema.Int.pipe(optional),
+  assignmentTitle: Schema.NullOr(Schema.String).pipe(optional),
+  partId: Schema.Int.pipe(optional),
+  taskName: Schema.NullOr(Schema.String).pipe(optional),
+  groupName: Schema.NullOr(Schema.String).pipe(optional),
+  writeRefusal: Schema.NullOr(
+    Schema.Struct({ code: Schema.String, error: Schema.NullOr(Schema.String).pipe(optional) }),
+  ).pipe(optional),
+  /** Delay until the next scheduled write-access change, relative to this read. */
+  writeRefreshAfterMs: Schema.NullOr(Schema.Int).pipe(optional),
+}).annotate({ identifier: "Jolli.AssignmentChat" })
+export interface AssignmentChat extends Schema.Schema.Type<typeof AssignmentChat> {}
 export const GroupChatInfo = Schema.Struct({
   assignmentGroupId: Schema.Int.pipe(optional),
+  /** Present only on a group's task chat at a Jolli Code task; absent from a server that predates them. */
+  assignmentChat: AssignmentChat.pipe(optional),
   ownerId: Schema.Int.pipe(optional),
   participants: Schema.Array(ChatPerson),
   formerPeople: Schema.Array(ChatPerson),
@@ -196,6 +218,16 @@ export const GroupChatAnswer = Schema.Struct({
   owner: Schema.String.pipe(optional),
 })
 export type GroupChatAnswer = typeof GroupChatAnswer.Type
+export const GroupTaskChatAnswer = Schema.Struct({
+  status: GroupChatAnswer.fields.status,
+  code: GroupChatAnswer.fields.code,
+  httpStatus: GroupChatAnswer.fields.httpStatus,
+  message: GroupChatAnswer.fields.message,
+  createdId: GroupChatAnswer.fields.createdId,
+  /** Browser destination of a group task chat opened by this request. */
+  createdUrl: Schema.String.pipe(optional),
+})
+export interface GroupTaskChatAnswer extends Schema.Schema.Type<typeof GroupTaskChatAnswer> {}
 /**
  * Who the composer asks: the agent `assistantId` names, or the whole group when it is absent. Absent
  * rather than null, because the generated SDK drops `null` from body fields; core sends the server's

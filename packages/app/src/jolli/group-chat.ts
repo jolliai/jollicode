@@ -13,6 +13,7 @@ import { useNavigate } from "@solidjs/router"
 import { useDialog } from "@opencode-ai/ui/context/dialog"
 import { groupChatHref, groupChatRouteId } from "@/utils/session-route"
 import type { GROUP_CHAT_ENGLISH } from "@/i18n/group-chat-en"
+import type { GROUP_ASSIGNMENT_ENGLISH } from "@/i18n/group-assignment-en"
 import { HomeCourseSelection } from "./home-selection"
 import { catalogGeneration } from "./catalog"
 import {
@@ -27,7 +28,11 @@ import {
 } from "./group-chat-state"
 import { showToast } from "@/utils/toast"
 
-export type GroupChatMessageKey = keyof typeof GROUP_CHAT_ENGLISH
+export type GroupChatMessageKey =
+  | keyof typeof GROUP_CHAT_ENGLISH
+  | Extract<keyof typeof GROUP_ASSIGNMENT_ENGLISH, `dialog.assignment.refusal.${string}`>
+  | "dialog.assignment.task.groupChatInstructorsOnly"
+  | "prompt.jolli.refusal.gone"
 
 export function decodeChatAnswer(value: unknown) {
   return Schema.decodeUnknownSync(Jolli.GroupChatAnswer)(value)
@@ -95,6 +100,8 @@ export function groupChatRefusalKey(
   if (answer.status === "unsupported") return "groupChat.unsupported"
   if (answer.status === "unreachable" && request === "action") return "groupChat.unavailable"
   if (answer.status !== "refused") return fallback
+  const task = answer.code === undefined ? undefined : TASK_CHAT_REFUSALS.get(answer.code)
+  if (task) return task
   switch (answer.code) {
     case "agent_busy":
       return "groupChat.busy"
@@ -103,6 +110,7 @@ export function groupChatRefusalKey(
     case "chat_moved_on":
       return "groupChat.refusal.movedOn"
     case "not_allowed":
+    case "not_task_session":
       return request === "send" ? "groupChat.refusal.notAllowed" : "groupChat.refusal.notAllowedAction"
     case "conversation_submitted":
       return "groupChat.locked"
@@ -131,6 +139,21 @@ export function groupChatRefusalKey(
 /** How a refusal is told: the app's own wording, or the server's sentence for a code the app has none for. */
 export type GroupChatRefusal = { key: GroupChatMessageKey; message?: string }
 
+export function groupChatReadOnlyNotice(
+  chat: Pick<Jolli.GroupChat, "locked" | "group" | "access">,
+): GroupChatRefusal | undefined {
+  if (chat.locked) return { key: "groupChat.locked" }
+  const refusal = chat.group.assignmentChat?.writeRefusal
+  if (refusal) {
+    const key = groupChatRefusalKey({ status: "refused", code: refusal.code ?? undefined }, "send")
+    return key === "groupChat.sendFailed"
+      ? { key: "groupChat.refusal.notAllowed", message: refusal.error || undefined }
+      : { key }
+  }
+  if (chat.access === "reader") return { key: "groupChat.readOnly" }
+  return undefined
+}
+
 export function groupChatRefusal(
   answer: { status: string; code?: string; httpStatus?: number; message?: string },
   request: "send" | "action" | "open",
@@ -138,7 +161,8 @@ export function groupChatRefusal(
 ): GroupChatRefusal {
   const key = groupChatRefusalKey(answer, request, carried)
   const generic = key === "groupChat.sendFailed" || key === "groupChat.actionFailed" || key === "groupChat.unavailable"
-  return generic && answer.status === "refused" && answer.message ? { key, message: answer.message } : { key }
+  const explained = answer.status === "refused" || (request === "open" && answer.status === "revoked")
+  return generic && explained && answer.message ? { key, message: answer.message } : { key }
 }
 
 /**
@@ -193,17 +217,27 @@ export function groupChatMarkerSettled(answer: { status: string; code?: string; 
   return answer.status === "ok" || (answer.status === "refused" && !groupChatRefusalPasses(answer))
 }
 
-/**
- * A refusal that may mean the chat changed under the reader: lost access (the open read decides
- * whether it is gone or now read-only), a submitted chat, or an agent taken off the list.
- */
+const TASK_CHAT_REFUSALS = new Map<string, GroupChatMessageKey>([
+  ["assignment_closed", "dialog.assignment.refusal.closed"],
+  ["assignment_not_open", "dialog.assignment.refusal.notOpen"],
+  ["submissions_stopped", "dialog.assignment.refusal.stopped"],
+  ["part_removed", "dialog.assignment.refusal.taskRemoved"],
+  ["part_submitted", "dialog.assignment.refusal.taskSubmitted"],
+  ["work_mode_changed", "dialog.assignment.refusal.workModeChanged"],
+  ["assistant_unavailable", "prompt.jolli.refusal.gone"],
+  ["assistant_instructors_only", "dialog.assignment.task.groupChatInstructorsOnly"],
+])
+
+/** A refusal that may mean the chat's access, submission, task availability or agent list changed. */
 export function groupChatRefusalNeedsRead(answer: { status: string; code?: string; httpStatus?: number }) {
   return (
     answer.status === "refused" &&
     (answer.httpStatus === 403 ||
       answer.httpStatus === 404 ||
       answer.code === "conversation_submitted" ||
-      answer.code === "assistant_not_mentionable")
+      answer.code === "assistant_not_mentionable" ||
+      answer.code === "not_task_session" ||
+      (answer.code !== undefined && TASK_CHAT_REFUSALS.has(answer.code)))
   )
 }
 

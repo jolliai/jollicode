@@ -502,6 +502,11 @@ export const StudentAssignmentAgentPart = Schema.Struct({
   optional: Schema.optional(Schema.Boolean),
   /** Null reads as no wait, so a defensive gateway default does not make the assignment unreadable. */
   orderWait: Schema.optional(Schema.NullOr(Jolli.TaskOrderWait)),
+  /**
+   * At group work, a Jolli Code task's group chat by its public id; null until a member opens it. Absent on any other
+   * task, and from a gateway that predates task chats.
+   */
+  groupChatId: Schema.optional(Schema.NullOr(Schema.String)),
 }).annotate({ identifier: "JolliApi.StudentAssignmentAgentPart" })
 export interface StudentAssignmentAgentPart extends Schema.Schema.Type<typeof StudentAssignmentAgentPart> {}
 

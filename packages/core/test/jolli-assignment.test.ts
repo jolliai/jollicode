@@ -344,6 +344,50 @@ describe("projectAssignment", () => {
     expect(Schema.decodeUnknownSync(Jolli.Assignment)(projected).group?.name).toBe("Team 3")
   })
 
+  // The group's task chat: named in the course's org once a member opened it, null until then, absent elsewhere.
+  test("carries a group Jolli Code task's group chat, null until a member opens it", () => {
+    const course = { id: "school:cs:7", code: "CS 310" }
+    const opened = projectAssignment(
+      course,
+      assignment([part({ groupChatId: "chat-9" })], { group: TEAM_3 }),
+      new Map(),
+      NOW,
+      1,
+      "https://school.jolli.ai",
+    )
+    expect(opened.tasks[0]?.groupChatID).toBe("school:cs:chat-9")
+    expect(opened.tasks[0]?.groupChatUrl).toBe("https://school.jolli.ai/t/school/o/cs/chat/chat-9")
+    expect(Schema.decodeUnknownSync(Jolli.Assignment)(opened).tasks[0]?.groupChatID).toBe("school:cs:chat-9")
+    const unopened = projectAssignment(
+      course,
+      assignment([part({ groupChatId: null })], { group: TEAM_3 }),
+      new Map(),
+      NOW,
+      1,
+    )
+    expect(unopened.tasks[0]?.groupChatID).toBeNull()
+    const malformed = projectAssignment(
+      course,
+      assignment([part({ groupChatId: "abc.def" }), part({ id: 2 })], { group: TEAM_3 }),
+      new Map(),
+      NOW,
+      1,
+    )
+    expect(malformed.tasks).toHaveLength(2)
+    expect(malformed.tasks[0]).toHaveProperty("groupChatID", null)
+    // A course its org can't be read from: opening asks the gateway, which answers the chat that is there.
+    const unscoped = projectAssignment(
+      CS310,
+      assignment([part({ groupChatId: "chat-9" })], { group: TEAM_3 }),
+      new Map(),
+      NOW,
+      1,
+    )
+    expect(unscoped.tasks[0]?.groupChatID).toBeNull()
+    // An individual's task, or a gateway that predates task chats, names none.
+    expect(projectAssignment(course, assignment([part()]), new Map(), NOW).tasks[0]).not.toHaveProperty("groupChatID")
+  })
+
   // Ben handed in, then moved to another group: the gateway still names him; an older one leaves the group's list.
   test("names a submitter who left the group, and falls back to the group's list for an older gateway", () => {
     const left = projectAssignment(CS310, groupRead({ submittedBy: 9, submittedByName: "Chen" }), new Map(), NOW, 1)

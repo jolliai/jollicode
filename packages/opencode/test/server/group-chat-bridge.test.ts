@@ -294,6 +294,25 @@ describe("group chat sidecar relay", () => {
     ])
   })
 
+  test("submit and reopen notices refresh the watched chat without restarting the conversation stream", async () => {
+    start()
+    groupChatAccess(id, "participant")
+    await watchGroupChat(id, "window-1", true)
+    const refreshes = () => events.filter((event) => event.type === "jolli.groupChat.changed")
+    await until(() => baselines === 1 && refreshes().length === 1)
+    events.length = 0
+
+    conversation!.enqueue(record({ type: "group_governance_changed" }))
+    await until(() => refreshes().length === 1)
+    conversation!.enqueue(record({ type: "conversation_frames", frames: [{ type: "group_governance_changed" }] }))
+    await until(() => refreshes().length === 2)
+
+    expect(refreshes().map((event) => event.properties.chatID)).toEqual([id, id])
+    expect(events.filter((event) => event.properties.chatID === id)).toEqual(refreshes())
+    expect(streams).toBe(1)
+    expect(baselines).toBe(1)
+  })
+
   test("readers subscribe without calling a baseline or forwarding answer text", async () => {
     start()
     // Settled first, as the open read that tells a reader apart always is.

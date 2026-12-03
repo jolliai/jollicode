@@ -3945,6 +3945,21 @@ export type ConfigV2ExperimentalPolicy = {
 
 export type JolliGroupChatId = string
 
+export type JolliAssignmentChat = {
+  kind?: string
+  courseId?: number
+  assignmentId?: number
+  assignmentTitle?: string | null
+  partId?: number
+  taskName?: string | null
+  groupName?: string | null
+  writeRefusal?: {
+    code: string
+    error?: string | null
+  } | null
+  writeRefreshAfterMs?: number | null
+}
+
 export type JolliReferenceTarget =
   | {
       kind: "group"
@@ -4201,6 +4216,8 @@ export type JolliAssignmentTask = {
   handedInSessionID: string
   handedInByClassmate?: true
   handedInByName?: string
+  groupChatID?: string | null
+  groupChatUrl?: string
   owed: boolean
   optional?: boolean
   local: JolliAssignmentTaskSession
@@ -7987,6 +8004,7 @@ export type JolliGroupChatCancelResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -8103,6 +8121,7 @@ export type JolliGroupChatResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -8221,6 +8240,7 @@ export type JolliGroupChatRenameResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -8339,6 +8359,7 @@ export type JolliGroupChatAddPeopleResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -8456,6 +8477,7 @@ export type JolliGroupChatRemovePersonResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -8575,6 +8597,7 @@ export type JolliGroupChatReadResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -8693,6 +8716,7 @@ export type JolliGroupChatTargetResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -8809,6 +8833,7 @@ export type JolliGroupChatFeaturesResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -8923,6 +8948,7 @@ export type JolliReferenceResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -9039,6 +9065,7 @@ export type JolliGroupChatMaterialsResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -9155,6 +9182,7 @@ export type JolliGroupChatShareResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -9278,6 +9306,7 @@ export type JolliGroupChatShareAddResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -9395,6 +9424,7 @@ export type JolliGroupChatShareRemoveResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -9514,6 +9544,7 @@ export type JolliGroupChatShareGroupRemoveResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -9633,6 +9664,7 @@ export type JolliGroupChatAttachmentStatusResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -9911,6 +9943,7 @@ export type JolliGroupChatsResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -10030,6 +10063,7 @@ export type JolliGroupChatCreateResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -10101,6 +10135,42 @@ export type JolliGroupChatCreateResponses = {
 
 export type JolliGroupChatCreateResponse = JolliGroupChatCreateResponses[keyof JolliGroupChatCreateResponses]
 
+export type JolliGroupTaskChatOpenData = {
+  body?: never
+  path: {
+    courseId: string
+    assignmentId: string
+    partId: string
+  }
+  query?: never
+  url: "/jolli/course/{courseId}/assignment/{assignmentId}/task/{partId}/group-chat"
+}
+
+export type JolliGroupTaskChatOpenErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type JolliGroupTaskChatOpenError = JolliGroupTaskChatOpenErrors[keyof JolliGroupTaskChatOpenErrors]
+
+export type JolliGroupTaskChatOpenResponses = {
+  /**
+   * Success
+   */
+  200: {
+    status: "ok" | "unreachable" | "refused" | "revoked" | "unsupported" | "signed-out"
+    code?: string
+    httpStatus?: number
+    message?: string
+    createdId?: JolliGroupChatId
+    createdUrl?: string
+  }
+}
+
+export type JolliGroupTaskChatOpenResponse = JolliGroupTaskChatOpenResponses[keyof JolliGroupTaskChatOpenResponses]
+
 export type JolliGroupChatPeopleData = {
   body?: never
   path: {
@@ -10146,6 +10216,7 @@ export type JolliGroupChatPeopleResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -10271,6 +10342,7 @@ export type JolliGroupChatPostResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number
@@ -10390,6 +10462,7 @@ export type JolliGroupChatWatchResponses = {
       shareBlocked?: boolean
       group: {
         assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
         ownerId?: number
         participants: Array<{
           userId: number

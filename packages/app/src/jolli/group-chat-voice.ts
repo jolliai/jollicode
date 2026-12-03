@@ -1,9 +1,8 @@
 import { voiceWav } from "./voice-wav"
 import { createStore } from "solid-js/store"
-import { onCleanup } from "solid-js"
+import { createEffect, on, onCleanup } from "solid-js"
 import { Option, Schema } from "effect"
 import type { Jolli } from "@opencode-ai/schema/jolli"
-import type { ServerSDK } from "@/context/server-sdk"
 import { groupChatFetch } from "./group-chat-media"
 
 type VoiceHolder = { sessionId: string; stop: () => void; release: (sessionId: string) => Promise<unknown> }
@@ -55,9 +54,10 @@ const sessions = createVoiceSessions()
 const VoiceError = Schema.Struct({ code: Schema.String })
 
 export function useGroupChatVoice(input: {
-  sdk: () => ServerSDK
+  sdk: () => Parameters<typeof groupChatFetch>[0]
   id: () => Jolli.GroupChatID
   locale: () => string
+  canDictate: () => boolean
   append: (text: string) => void
 }) {
   const [state, setState] = createStore<{
@@ -65,8 +65,14 @@ export function useGroupChatVoice(input: {
     error?: "permission" | "failed" | "refresh"
     playingId?: number
   }>({ mode: "idle" })
-  /** The voice session of this page's current activity; empty while it holds none. */
-  let activity: string | undefined
+  let activity:
+    | {
+        sessionId: string
+        sdk: Parameters<typeof groupChatFetch>[0]
+        query: string
+        release: VoiceHolder["release"]
+      }
+    | undefined
   let abort = new AbortController()
   let media: MediaStream | undefined
   let context: AudioContext | undefined
@@ -77,22 +83,20 @@ export function useGroupChatVoice(input: {
   let chunks: Float32Array[] = []
   let disposed = false
   let generation = 0
-  const query = () => `?chatID=${encodeURIComponent(input.id())}`
   const headers = (sessionId: string, requestId = crypto.randomUUID()) => ({
     "X-Request-Id": requestId,
     "X-Voice-Session": sessionId,
     "X-Voice-Locale": input.locale().toLowerCase().startsWith("es") ? "es" : "en",
   })
-  const release = (sessionId: string) =>
-    groupChatFetch(input.sdk(), `/jolli/voice/session${query()}`, { method: "DELETE", headers: headers(sessionId) })
   const clearRecording = async () => {
     clearTimeout(clock)
     processor?.disconnect()
     processor = undefined
     media?.getTracks().forEach((track) => track.stop())
     media = undefined
-    await context?.close().catch(() => undefined)
+    const recordingContext = context
     context = undefined
+    await recordingContext?.close().catch(() => undefined)
   }
   /** Stops this page's local voice work without touching the server session. */
   const end = () => {
@@ -107,42 +111,49 @@ export function useGroupChatVoice(input: {
     chunks = []
     setState({ mode: "idle", playingId: undefined })
   }
-  const stop = async () => {
+  const stop = () => {
     end()
-    const sessionId = activity
+    const previous = activity
     activity = undefined
-    if (sessionId) sessions.release(sessionId, release)
+    if (previous) sessions.release(previous.sessionId, previous.release)
   }
   const acquire = async () => {
-    await stop()
+    stop()
+    const sdk = input.sdk()
+    const query = `?chatID=${encodeURIComponent(input.id())}`
+    const release = (sessionId: string) =>
+      groupChatFetch(sdk, `/jolli/voice/session${query}`, { method: "DELETE", headers: headers(sessionId) })
     const sessionId = sessions.claim(() => {
       end()
       activity = undefined
     }, release)
-    activity = sessionId
+    activity = { sessionId, sdk, query, release }
     setState("error", undefined)
     const run = generation
     await sessions.settled()
-    return { run, sessionId }
+    return { run, sessionId, sdk, query }
   }
-  const current = (run: number, sessionId: string) => !disposed && generation === run && activity === sessionId
+  const current = (run: number, sessionId: string) =>
+    !disposed && generation === run && activity?.sessionId === sessionId
   const finish = async () => {
-    const sessionId = activity
-    if (state.mode !== "recording" || !sessionId) return
-    if (!media || !context) {
-      await stop()
+    if (state.mode !== "recording" || !activity) return
+    if (!media || !context || !input.canDictate()) {
+      stop()
       return
     }
+    const { sessionId, sdk, query } = activity
     const rate = context.sampleRate
-    await clearRecording()
-    setState("mode", "transcribing")
-    const requestId = crypto.randomUUID()
     const signal = abort.signal
     const run = generation
+    const clearing = clearRecording()
+    setState("mode", "transcribing")
+    await clearing
+    if (!current(run, sessionId) || signal.aborted) return
+    const requestId = crypto.randomUUID()
     const body = voiceWav(chunks, rate)
     chunks = []
     const text = await (async () => {
-      let response = await groupChatFetch(input.sdk(), `/jolli/voice/transcription${query()}`, {
+      let response = await groupChatFetch(sdk, `/jolli/voice/transcription${query}`, {
         method: "POST",
         headers: { ...headers(sessionId, requestId), "Content-Type": "audio/wav" },
         body,
@@ -161,7 +172,8 @@ export function useGroupChatVoice(input: {
             { once: true },
           )
         })
-        response = await groupChatFetch(input.sdk(), `/jolli/voice/transcription/${requestId}${query()}`, {
+        if (signal.aborted) return undefined
+        response = await groupChatFetch(sdk, `/jolli/voice/transcription/${requestId}${query}`, {
           headers: headers(sessionId, requestId),
           signal,
         })
@@ -175,26 +187,36 @@ export function useGroupChatVoice(input: {
       if (text === undefined) setState("error", "failed")
       if (text !== undefined) input.append(text)
     }
-    if (run === generation) await stop()
+    if (run === generation) stop()
   }
+  createEffect(() => {
+    // Stop live capture when writing is unavailable. The server checks access for recordings already awaiting a transcript.
+    if (!input.canDictate() && state.mode === "recording") stop()
+  })
+  createEffect(on([input.sdk, input.id], stop, { defer: true }))
   onCleanup(() => {
     disposed = true
-    void stop()
+    stop()
   })
   return {
     state,
     stop,
     finish,
     async record() {
+      if (!input.canDictate()) return
       const lease = await acquire()
       if (!current(lease.run, lease.sessionId)) return
+      if (!input.canDictate()) {
+        stop()
+        return
+      }
       setState("mode", "recording")
       const stream = await navigator.mediaDevices
         .getUserMedia({ audio: { channelCount: 1, echoCancellation: true }, video: false })
         .catch((error: unknown) => error)
       if (!(stream instanceof MediaStream)) {
         if (!current(lease.run, lease.sessionId)) return
-        await stop()
+        stop()
         setState("error", stream instanceof DOMException && stream.name === "NotAllowedError" ? "permission" : "failed")
         return
       }
@@ -220,7 +242,7 @@ export function useGroupChatVoice(input: {
       let count = 1
       let outcome: "done" | "failed" | "refresh" = "done"
       for (let segment = 0; segment < count && current(lease.run, lease.sessionId) && !signal.aborted; segment++) {
-        const response = await groupChatFetch(input.sdk(), `/jolli/voice/read-aloud${query()}`, {
+        const response = await groupChatFetch(lease.sdk, `/jolli/voice/read-aloud${lease.query}`, {
           method: "POST",
           headers: { ...headers(lease.sessionId), "Content-Type": "application/json" },
           body: JSON.stringify({ messageId, segment, ...(version ? { narrationVersion: version } : {}) }),
@@ -273,11 +295,11 @@ export function useGroupChatVoice(input: {
       }
       // A changed narration stops for good: version and count are dropped and nothing restarts by itself.
       if (outcome !== "done" && current(lease.run, lease.sessionId) && !signal.aborted) setState("error", outcome)
-      if (lease.run === generation) await stop()
+      if (lease.run === generation) stop()
     },
     dispose() {
       disposed = true
-      void stop()
+      stop()
     },
   }
 }

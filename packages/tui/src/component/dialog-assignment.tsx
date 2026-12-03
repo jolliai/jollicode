@@ -14,7 +14,7 @@
  * staged on the home screen, whose composer then offers Start.
  */
 
-import type { Jolli } from "@opencode-ai/schema/jolli"
+import { Jolli } from "@opencode-ai/schema/jolli"
 import {
   isParticipation,
   firstHandInAction,
@@ -25,7 +25,11 @@ import {
   type TaskStandingKind,
 } from "@opencode-ai/core/jolli/assignment-actions"
 import { taskDraftOf, toRead } from "@opencode-ai/core/jolli/assignment"
-import { createMemo, createResource } from "solid-js"
+import { parseGroupChatID } from "@opencode-ai/core/jolli/org-scoped-id"
+import { isJolliOriginAllowed } from "@opencode-ai/core/jolli/origin"
+import { Schema } from "effect"
+import open from "open"
+import { createMemo, createResource, createSignal, onCleanup } from "solid-js"
 import { useAssignmentRead } from "../context/assignments"
 import { useJolli } from "../context/jolli"
 import { useRoute } from "../context/route"
@@ -135,7 +139,7 @@ export function DialogAssignments() {
   )
 }
 
-type TaskChoice = { kind: "task" | "restart"; task: Jolli.AssignmentTask } | { kind: "turn-in" }
+type TaskChoice = { kind: "task" | "restart" | "group-chat"; task: Jolli.AssignmentTask } | { kind: "turn-in" }
 
 export function DialogAssignmentTasks(props: { courseId: string; assignmentId: string }) {
   const sdk = useSDK()
@@ -146,6 +150,11 @@ export function DialogAssignmentTasks(props: { courseId: string; assignmentId: s
   const toast = useToast()
   const { theme } = useTheme()
   const read = useAssignmentRead(props)
+  const [openingChat, setOpeningChat] = createSignal(false)
+  let mounted = true
+  onCleanup(() => {
+    mounted = false
+  })
   const assignment = () => {
     const answer = read()
     return answer?.status === "ok" ? answer.assignment : undefined
@@ -193,6 +202,17 @@ export function DialogAssignmentTasks(props: { courseId: string; assignmentId: s
               },
             ]
           : []),
+        // At group work, the group's task chat: the terminal has no group chat of its own, so it opens on the web.
+        ...(task.groupChatID !== undefined
+          ? [
+              {
+                value: { kind: "group-chat", task } as TaskChoice,
+                title: `Open group chat · ${task.name}`,
+                description: "Talk it over with your group in the browser",
+                disabled: openingChat(),
+              },
+            ]
+          : []),
       ]
     })
     const skipped = openOptionalTasks(found).length
@@ -213,9 +233,11 @@ export function DialogAssignmentTasks(props: { courseId: string; assignmentId: s
   })
 
   const choose = async (choice: TaskChoice) => {
+    if (openingChat()) return
     const found = assignment()
     if (!found) return
     if (choice.kind === "turn-in") return turnIn(found)
+    if (choice.kind === "group-chat") return openGroupChat(choice.task)
     const task = choice.task
     if (task.place === "web") return
     if (choice.kind !== "restart" && task.local) {
@@ -253,6 +275,67 @@ export function DialogAssignmentTasks(props: { courseId: string; assignmentId: s
     dialog.clear()
     if (route.data.type !== "home") route.navigate({ type: "home" })
     jolli.draft.setTask(draft)
+  }
+
+  /**
+   * Opens the group's task chat on the web. The first member to open it makes it, so until then the task names no chat
+   * and the gateway is asked for one. The sidecar provides its browser destination in either case.
+   */
+  const openGroupChat = async (task: Jolli.AssignmentTask) => {
+    if (openingChat()) return
+    setOpeningChat(true)
+    const existing = Schema.is(Jolli.GroupChatID)(task.groupChatID) ? task.groupChatID : undefined
+    const answer =
+      task.groupChatUrl || existing
+        ? undefined
+        : (
+            await sdk.client.jolli
+              .groupTaskChatOpen({ courseId: props.courseId, assignmentId: props.assignmentId, partId: task.partId })
+              .catch(() => undefined)
+          )?.data
+    if (!mounted) return
+
+    const destination = task.groupChatUrl ?? (answer?.status === "ok" ? answer.createdUrl : undefined)
+    const opened = existing ?? (answer?.status === "ok" ? answer.createdId : undefined)
+    const chatID = Schema.is(Jolli.GroupChatID)(opened) ? opened : undefined
+    // An older sidecar reached via attach may provide only the ID.
+    const legacy =
+      !destination && chatID ? (await sdk.client.jolli.groupChat({ chatID }).catch(() => undefined))?.data : undefined
+    if (!mounted) return
+
+    const url =
+      destination ??
+      (chatID && legacy?.chat?.webBaseUrl
+        ? `${legacy.chat.webBaseUrl}/chat/${encodeURIComponent(parseGroupChatID(chatID).publicId)}`
+        : undefined)
+    if (!url || !isJolliOriginAllowed(url)) {
+      setOpeningChat(false)
+      const refusal = legacy ?? answer
+      const message =
+        refusal?.status === "signed-out"
+          ? "Signed out. Press /login to sign in again."
+          : refusal?.status === "refused" && refusal.code === "assistant_instructors_only"
+            ? "The agent for this task is only available to instructors. Please contact your teacher."
+            : refusal?.status === "revoked"
+              ? refusal.message || "You no longer have access to this group chat."
+              : refusal?.status === "refused" && refusal.httpStatus === 404 && !refusal.code
+                ? "The group chat for this task isn't available."
+                : refusal?.status === "refused" && refusal.message
+                  ? refusal.message
+                  : "Couldn't open the group chat. Try again."
+      toast.show({ message, variant: "warning", duration: 8000 })
+      return
+    }
+    await open(url).then(
+      () => {
+        if (mounted) dialog.clear()
+      },
+      () => {
+        if (!mounted) return
+        setOpeningChat(false)
+        toast.show({ message: "Couldn't open the browser. Try again.", variant: "warning", duration: 8000 })
+      },
+    )
   }
 
   /**

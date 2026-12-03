@@ -5,6 +5,7 @@ import {
   knownGroupHome,
   listChats,
   openChat,
+  openTaskChat,
   people,
   performAction,
 } from "@opencode-ai/core/jolli/group-chat"
@@ -67,6 +68,7 @@ import { JolliAssignmentCache } from "@opencode-ai/core/jolli/assignment-cache"
 import { isGatewayId } from "@opencode-ai/core/jolli/binding"
 import {
   bindingOrg,
+  groupChatWebUrl,
   orgScopedId,
   parseGroupChatID,
   parseOrgScopedId,
@@ -428,7 +430,10 @@ export const jolliHandlers = HttpApiBuilder.group(RootHttpApi, "jolli", (handler
         ? yield* Effect.promise(async () => assignmentViewer(request, await credentialSubject().catch(() => undefined)))
         : undefined
       const locals = yield* localSessions(taskSessionIDs(assignment, viewerId))
-      return { status: "ok" as const, assignment: projectAssignment(course, assignment, locals, Date.now(), viewerId) }
+      return {
+        status: "ok" as const,
+        assignment: projectAssignment(course, assignment, locals, Date.now(), viewerId, request.origin),
+      }
     })
 
     /** The course an assignment is in, as the catalogue names it; one it does not hold goes unnamed. */
@@ -863,6 +868,20 @@ export const jolliHandlers = HttpApiBuilder.group(RootHttpApi, "jolli", (handler
             createdId: await Effect.runPromise(createChat(request, { ...ctx.payload, courseId: ctx.params.courseId })),
           })),
         )
+        .handle("groupTaskChatOpen", (ctx) => {
+          if (!isGatewayId(ctx.params.assignmentId) || !isGatewayId(ctx.params.partId))
+            return Effect.succeed({ status: "refused" as const, httpStatus: 400, code: "invalid_request" })
+          return groupCall(async (request) => {
+            const createdId = await Effect.runPromise(
+              openTaskChat(request, ctx.params.courseId, Number(ctx.params.assignmentId), Number(ctx.params.partId)),
+            )
+            return {
+              status: "ok",
+              createdId,
+              createdUrl: groupChatWebUrl(request.origin, createdId),
+            }
+          })
+        })
         .handle("groupChatPeople", (ctx) =>
           groupCall(async (request) => ({
             status: "ok",
