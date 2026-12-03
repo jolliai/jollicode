@@ -208,6 +208,21 @@ export const JolliApi = HttpApi.make("jolli").add(
       ),
     )
     .add(
+      HttpApiEndpoint.post(
+        "groupTaskChatOpen",
+        "/jolli/course/:courseId/assignment/:assignmentId/task/:partId/group-chat",
+        {
+          params: { courseId: Schema.String, assignmentId: Schema.String, partId: Schema.String },
+          success: Jolli.GroupTaskChatAnswer,
+        },
+      ).annotateMerge(
+        OpenApi.annotations({
+          identifier: "jolli.groupTaskChatOpen",
+          summary: "Open the group's task chat at a Jolli Code task, making it the first time",
+        }),
+      ),
+    )
+    .add(
       HttpApiEndpoint.get("groupChatPeople", JolliPaths.groupChatPeople, {
         params: { courseId: Schema.String },
         success: Jolli.GroupChatAnswer,

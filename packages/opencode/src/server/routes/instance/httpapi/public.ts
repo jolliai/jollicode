@@ -271,6 +271,16 @@ function applyLegacySchemaOverrides(spec: OpenApiSpec) {
   }
   if (schemas.GlobalSession?.properties?.project)
     schemas.GlobalSession.properties.project = nullable(schemas.GlobalSession.properties.project)
+  const assignmentChat = schemas.JolliAssignmentChat?.properties
+  if (assignmentChat) {
+    const refusal = assignmentChat.writeRefusal?.properties
+    if (refusal?.error) refusal.error = nullable(refusal.error)
+    for (const field of ["assignmentTitle", "taskName", "groupName", "writeRefusal", "writeRefreshAfterMs"]) {
+      if (assignmentChat[field]) assignmentChat[field] = nullable(assignmentChat[field])
+    }
+  }
+  const assignmentTask = schemas.JolliAssignmentTask?.properties
+  if (assignmentTask?.groupChatID) assignmentTask.groupChatID = nullable(assignmentTask.groupChatID)
   const providerOptions = schemas.ProviderConfig?.properties?.options
   if (providerOptions) providerOptions.additionalProperties = {}
   const model = schemas.ProviderConfig?.properties?.models?.additionalProperties

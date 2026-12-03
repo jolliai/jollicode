@@ -84,3 +84,12 @@ export function parseGroupChatID(value: GroupChatID): { scope: OrgScope; publicI
   const [tenantSlug, orgSlug, publicId] = valid.split(":")
   return { scope: { tenantSlug, orgSlug }, publicId }
 }
+
+export function groupChatWebBaseUrl(origin: string, scope: OrgScope) {
+  return `${origin}/t/${encodeURIComponent(scope.tenantSlug)}/o/${encodeURIComponent(scope.orgSlug)}`
+}
+
+export function groupChatWebUrl(origin: string, id: GroupChatID) {
+  const chat = parseGroupChatID(id)
+  return `${groupChatWebBaseUrl(origin, chat.scope)}/chat/${encodeURIComponent(chat.publicId)}`
+}

@@ -922,11 +922,17 @@ describe("jolli HttpApi — an assignment", () => {
 
 /** What a fake gateway was asked to point each composer at. */
 const targets: unknown[] = []
+const taskChatRequests: unknown[] = []
 const groupGateway = Bun.serve({
   port: 0,
   hostname: "127.0.0.1",
   async fetch(request) {
-    if (new URL(request.url).pathname !== "/api/agent/convos/chat-1/composer-target")
+    const path = new URL(request.url).pathname
+    if (path === "/api/courses/7/group-chats/task-chat") {
+      taskChatRequests.push(await request.json())
+      return Response.json({ publicSessionId: "task-chat-1" })
+    }
+    if (path !== "/api/agent/convos/chat-1/composer-target")
       return Response.json({ error: "Unexpected fake route" }, { status: 404 })
     targets.push(await request.json())
     return new Response(null, { status: 204 })
@@ -940,6 +946,38 @@ const groupChats = testEffect(
     identity: IDENTITY,
   }),
 )
+
+describe("jolli HttpApi — assignment task chat", () => {
+  const path = (assignment: string, task: string) =>
+    `/jolli/course/school:org:7/assignment/${assignment}/task/${task}/group-chat`
+
+  groupChats.live("opens with canonical IDs and returns the web destination without reading the chat", () =>
+    Effect.gen(function* () {
+      const response = yield* HttpClientRequest.post(path("41", "42")).pipe(HttpClient.execute)
+      expect(yield* response.json).toEqual({
+        status: "ok",
+        createdId: "school:org:task-chat-1",
+        createdUrl: `${groupGateway.url.origin}/t/school/o/org/chat/task-chat-1`,
+      })
+      expect(taskChatRequests).toEqual([{ assignmentId: 41, partId: 42 }])
+    }),
+  )
+
+  groupChats.live("refuses noncanonical numeric IDs before contacting the gateway", () =>
+    Effect.gen(function* () {
+      const calls = taskChatRequests.length
+      for (const [assignment, task] of [
+        ["0x29", "42"],
+        ["41", "4e1"],
+        ["41", "0"],
+      ]) {
+        const response = yield* HttpClientRequest.post(path(assignment, task)).pipe(HttpClient.execute)
+        expect(yield* response.json).toEqual({ status: "refused", httpStatus: 400, code: "invalid_request" })
+      }
+      expect(taskChatRequests).toHaveLength(calls)
+    }),
+  )
+})
 
 describe("jolli HttpApi — group chat composer target", () => {
   const path = `/jolli/group-chat/${encodeURIComponent("school:org:chat-1")}/composer-target`

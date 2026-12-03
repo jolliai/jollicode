@@ -740,6 +740,14 @@ export const AssignmentTask = Schema.Struct({
    * classmate who can't be named (deactivated, or purged): `handedInByClassmate` still says it was theirs.
    */
   handedInByName: optional(Schema.String),
+  /**
+   * At group work, a Jolli Code task's group chat, where the group talks it over and asks its agent: null until a
+   * member opens it (the first to open it makes it). Absent on any other task, and from a gateway that predates
+   * task chats. A `Jolli.GroupChatID` on the wire, kept a plain string here as every id the generated client reads is.
+   */
+  groupChatID: optional(Schema.NullOr(Schema.String)),
+  /** Browser destination for an existing group chat, constructed from the authenticated gateway origin. */
+  groupChatUrl: optional(Schema.String),
   /** Whether the student owes it: a task whose agent was deleted, never handed in, is owed by nobody. */
   owed: Schema.Boolean,
   /** Students may skip it: not needed to turn in. Absent for a required task. */
@@ -842,7 +850,9 @@ export {
   GroupChatFeatures,
   GroupChatRefusalCode,
   GroupChatAnswer,
+  GroupTaskChatAnswer,
   GroupChatTarget,
   GroupChatAction,
   GroupChatCreate,
+  AssignmentChat,
 } from "./jolli-group-chat"

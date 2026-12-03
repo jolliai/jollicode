@@ -17,6 +17,7 @@ import {
   groupChatMarkerSettled,
   groupChatMentionNotice,
   groupChatOutcomeUnknown,
+  groupChatReadOnlyNotice,
   groupChatRefusal,
   groupChatRefusalKey,
   groupChatRefusalNeedsRead,
@@ -199,6 +200,12 @@ describe("group chat refusals", () => {
     expect(groupChatRefusalKey({ status: "refused", code: "assistant_not_mentionable" }, "send")).toBe(
       "groupChat.refusal.notMentionable",
     )
+    expect(groupChatRefusalKey({ status: "refused", code: "assistant_instructors_only" }, "send")).toBe(
+      "dialog.assignment.task.groupChatInstructorsOnly",
+    )
+    expect(groupChatRefusalKey({ status: "refused", code: "assistant_unavailable" }, "send")).toBe(
+      "prompt.jolli.refusal.gone",
+    )
     expect(groupChatRefusalKey({ status: "refused", code: "agent_busy" }, "send")).toBe("groupChat.busy")
     expect(groupChatRefusalKey({ status: "refused", code: "sso_required", httpStatus: 403 }, "open")).toBe(
       "groupChat.refusal.sso",
@@ -207,6 +214,12 @@ describe("group chat refusals", () => {
     expect(groupChatRefusalKey({ status: "refused", code: "something_new" }, "action")).toBe("groupChat.actionFailed")
     expect(groupChatRefusalKey({ status: "unreachable" }, "send")).toBe("groupChat.sendFailed")
     expect(groupChatRefusalKey({ status: "signed-out" }, "action")).toBe("groupChat.signedOut")
+  })
+  test("an assignment membership refusal describes the action that failed", () => {
+    const refused = { status: "refused", code: "not_task_session", httpStatus: 409 }
+    expect(groupChatRefusalKey(refused, "send")).toBe("groupChat.refusal.notAllowed")
+    expect(groupChatRefusalKey(refused, "action")).toBe("groupChat.refusal.notAllowedAction")
+    expect(groupChatRefusalNeedsRead(refused)).toBe(true)
   })
   test("the server's own sentence stands in only where the app has no wording of its own", () => {
     expect(groupChatRefusal({ status: "refused", code: "course_archived", message: "Archived." }, "send")).toEqual({
@@ -284,6 +297,70 @@ describe("group chat refusals", () => {
     expect(groupChatRefusalNeedsRead({ status: "refused", code: "conversation_submitted", httpStatus: 409 })).toBe(true)
     expect(groupChatRefusalNeedsRead({ status: "refused", code: "agent_busy", httpStatus: 409 })).toBe(false)
     expect(groupChatRefusalNeedsRead({ status: "signed-out", httpStatus: 401 })).toBe(false)
+  })
+
+  test("a known task chat refusal refreshes its state and displays its localized reason", () => {
+    const refused = { status: "refused", code: "assignment_closed", httpStatus: 409, message: "The assignment closed." }
+    expect(groupChatRefusalNeedsRead(refused)).toBe(true)
+    expect(groupChatRefusalNeedsRead({ ...refused, httpStatus: 422 })).toBe(true)
+    expect(groupChatRefusal(refused, "send")).toEqual({ key: "dialog.assignment.refusal.closed" })
+  })
+
+  test("a read-only task chat shows the active rule and becomes writable when that rule clears", () => {
+    const assignmentChat = {
+      kind: "task",
+      courseId: 7,
+      assignmentId: 10,
+      assignmentTitle: "Lab",
+      partId: 11,
+      taskName: "Practice",
+      groupName: "Team",
+      writeRefusal: { code: "assignment_not_open", error: "This assignment has not opened yet." },
+    }
+    const chat = {
+      access: "participant",
+      group: { assignmentChat, participants: [], formerPeople: [], aliases: [] },
+    } as const
+    expect(groupChatReadOnlyNotice(chat)).toEqual({ key: "dialog.assignment.refusal.notOpen" })
+    expect(groupChatReadOnlyNotice({ ...chat, locked: true })).toEqual({ key: "groupChat.locked" })
+    expect(
+      groupChatReadOnlyNotice({
+        ...chat,
+        group: { ...chat.group, assignmentChat: { ...assignmentChat, writeRefusal: { code: "unknown" } } },
+      }),
+    ).toEqual({ key: "groupChat.refusal.notAllowed", message: undefined })
+    expect(
+      groupChatReadOnlyNotice({
+        ...chat,
+        group: {
+          ...chat.group,
+          assignmentChat: { ...assignmentChat, writeRefusal: { code: "unknown", error: "Unavailable." } },
+        },
+      }),
+    ).toEqual({ key: "groupChat.refusal.notAllowed", message: "Unavailable." })
+    expect(
+      groupChatReadOnlyNotice({
+        ...chat,
+        group: { ...chat.group, assignmentChat: { ...assignmentChat, writeRefusal: null } },
+      }),
+    ).toBeUndefined()
+  })
+
+  test.each([
+    ["conversation_submitted", "groupChat.locked"],
+    ["sso_required", "groupChat.refusal.sso"],
+  ] as const)("a read-only notice localizes the shared refusal %s", (code, key) => {
+    expect(
+      groupChatReadOnlyNotice({
+        access: "participant",
+        group: {
+          assignmentChat: { writeRefusal: { code, error: "English explanation." } },
+          participants: [],
+          formerPeople: [],
+          aliases: [],
+        },
+      }),
+    ).toEqual({ key })
   })
 })
 

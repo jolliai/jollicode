@@ -22,7 +22,7 @@ import { DialogAssignmentTasks } from "../../src/component/dialog-assignment"
 import { TuiConfigProvider } from "../../src/config"
 import { OpencodeKeymapProvider, registerOpencodeKeymap } from "../../src/keymap"
 import { DialogProvider, useDialog } from "../../src/ui/dialog"
-import { ToastProvider } from "../../src/ui/toast"
+import { ToastProvider, useToast } from "../../src/ui/toast"
 import { tmpdir } from "../fixture/fixture"
 import { TestTuiContexts } from "../fixture/tui-environment"
 import { createEventSource, createFetch, directory, json } from "../fixture/tui-sdk"
@@ -43,7 +43,7 @@ const session = {
   },
 }
 
-function answer(blocked: boolean, webOnly = false) {
+function answer(blocked: boolean, webOnly = false, taskChat = false) {
   const normal = {
     status: "ok",
     assignment: {
@@ -70,6 +70,7 @@ function answer(blocked: boolean, webOnly = false) {
           handedInAt: blocked ? null : "2026-11-21T10:00:00Z",
           handedInSessionID: blocked ? null : sessionID,
           owed: true,
+          ...(taskChat ? { groupChatID: null } : {}),
           local: { sessionID, directory },
           elsewhere: false,
         },
@@ -154,6 +155,11 @@ test("an open modal follows hand-in, refusal refresh, and settlement without sta
   const state = {
     blocked: true,
     webOnly: false,
+    taskChat: false,
+    chatCalls: 0,
+    legacyReads: 0,
+    chatRefusal: undefined as "missing" | "revoked" | undefined,
+    releaseChat: undefined as (() => void) | undefined,
     hold: false,
     release: undefined as (() => void) | undefined,
     calls: 0,
@@ -165,12 +171,31 @@ test("an open modal follows hand-in, refusal refresh, and settlement without sta
     if (url.pathname === "/session") return json([session])
     if (url.pathname === "/provider") return json({ all: [], default: {}, connected: [providerIdFor("anthropic")] })
     if (url.pathname === "/jolli/course") return json({ status: "ok", courses: [], assistants: [], modelTiers: {} })
+    if (url.pathname === "/jolli/course/1/assignment/3/task/4/group-chat") {
+      if (state.chatRefusal === "missing") {
+        state.chatCalls++
+        return json({ status: "refused", message: "Not found.", httpStatus: 404 })
+      }
+      if (state.chatRefusal === "revoked") {
+        state.chatCalls++
+        return json({ status: "revoked", message: "Your course group can no longer open this chat.", httpStatus: 404 })
+      }
+      if (++state.chatCalls === 2) return json({ status: "ok", createdId: "school:org:task-chat" })
+      return new Promise<Response>((resolve) => {
+        state.releaseChat = () =>
+          resolve(json({ status: "refused", code: "assistant_instructors_only", httpStatus: 403 }))
+      })
+    }
+    if (decodeURIComponent(url.pathname) === "/jolli/group-chat/school:org:task-chat") {
+      state.legacyReads++
+      return json({ status: "signed-out" })
+    }
     if (url.pathname !== "/jolli/assignment/1/3") return undefined
     return (async () => {
       state.calls++
       state.active++
       state.maxActive = Math.max(state.maxActive, state.active)
-      const snapshot = answer(state.blocked, state.webOnly)
+      const snapshot = answer(state.blocked, state.webOnly, state.taskChat)
       if (state.hold) {
         state.hold = false
         await new Promise<void>((resolve) => {
@@ -184,6 +209,7 @@ test("an open modal follows hand-in, refusal refresh, and settlement without sta
   let sdk!: ReturnType<typeof useSDK>
   let jolli!: ReturnType<typeof useJolli>
   let dialog!: ReturnType<typeof useDialog>
+  let toast!: ReturnType<typeof useToast>
   let mounted!: () => void
   const ready = new Promise<void>((resolve) => {
     mounted = resolve
@@ -192,6 +218,7 @@ test("an open modal follows hand-in, refusal refresh, and settlement without sta
     sdk = useSDK()
     jolli = useJolli()
     dialog = useDialog()
+    toast = useToast()
     onCleanup(useEvent().subscribe((evt) => delivered.add(evt.id)))
     onMount(() => {
       dialog.replace(() => <DialogAssignmentTasks courseId="1" assignmentId="3" />)
@@ -296,11 +323,46 @@ test("an open modal follows hand-in, refusal refresh, and settlement without sta
     expect(jolli.draft.task).toBeUndefined()
     expect(dialog.stack).toHaveLength(1)
     state.webOnly = false
+    state.taskChat = true
     await refreshAssignment(sdk.client, "1", "3")
-    await app.waitFor(() => app.captureCharFrame().includes("Statements Coach"))
+    await app.waitFor(() => app.captureCharFrame().includes("Open group chat"))
 
-    app.mockInput.pressArrow("down")
+    const chatRow = app
+      .captureCharFrame()
+      .split("\n")
+      .findIndex((line) => line.includes("Open group chat"))
+    await app.mockMouse.click(30, chatRow)
+    await wait(() => state.chatCalls === 1)
     app.mockInput.pressEnter()
+    await app.mockMouse.click(30, chatRow)
+    expect(state.chatCalls).toBe(1)
+    state.releaseChat?.()
+    await wait(() => toast.currentToast?.message.includes("only available to instructors") === true)
+    expect(jolli.draft.task).toBeUndefined()
+    expect(dialog.stack).toHaveLength(1)
+    expect(state.legacyReads).toBe(0)
+
+    await app.mockMouse.click(30, chatRow)
+    await wait(() => toast.currentToast?.message.includes("Press /login") === true)
+    expect(state.legacyReads).toBe(1)
+
+    state.chatRefusal = "missing"
+    await app.mockMouse.click(30, chatRow)
+    await wait(() => toast.currentToast?.message === "The group chat for this task isn't available.")
+
+    state.chatRefusal = "revoked"
+    await app.mockMouse.click(30, chatRow)
+    await wait(() => toast.currentToast?.message === "Your course group can no longer open this chat.")
+    expect(state.legacyReads).toBe(1)
+    expect(dialog.stack).toHaveLength(1)
+
+    await app.waitFor(() => app.captureCharFrame().includes("Statements Coach"))
+    const secondTaskRow = app
+      .captureCharFrame()
+      .split("\n")
+      .findIndex((line) => line.includes("Statements Coach"))
+    expect(secondTaskRow).toBeGreaterThan(0)
+    await app.mockMouse.click(30, secondTaskRow)
     await wait(() => jolli.draft.task?.partId === "5")
     expect(dialog.stack).toHaveLength(0)
     events.emit(toolCompleted("evt_after_close"))
@@ -308,6 +370,7 @@ test("an open modal follows hand-in, refusal refresh, and settlement without sta
     expect(state.calls).toBe(7)
   } finally {
     state.release?.()
+    state.releaseChat?.()
     app.renderer.destroy()
   }
 })

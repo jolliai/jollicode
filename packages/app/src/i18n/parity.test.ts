@@ -153,6 +153,30 @@ describe("i18n parity", () => {
     }
   })
 
+  test("Traditional Chinese translates the task group chat action and its opening errors", async () => {
+    const source = await dictionary("./en.ts")
+    const target = await dictionary("./zht.ts")
+    for (const key of [
+      "dialog.assignment.task.groupChat",
+      "dialog.assignment.task.groupChatFailed",
+      "dialog.assignment.task.groupChatNotAvailable",
+      "dialog.assignment.task.groupChatInstructorsOnly",
+    ]) {
+      expect(target[key]).toBeDefined()
+      expect(target[key]).not.toBe(source[key])
+    }
+  })
+
+  test("Chinese and Spanish translate the assignment refusal reasons used by task chats", async () => {
+    const source = await dictionary("./en.ts")
+    const keys = Object.keys(source).filter((key) => key.startsWith("dialog.assignment.refusal."))
+    expect(keys).not.toHaveLength(0)
+    for (const locale of ["es", "zh", "zht"]) {
+      const target = await dictionary(`./${locale}.ts`)
+      for (const key of keys) expect(target[key]).not.toBe(source[key])
+    }
+  })
+
   test("changed-file summary keys preserve rendered English copy and localize complete phrases", async () => {
     const source = await dictionary("../../../ui/src/i18n/en.ts")
     expect(source["ui.sessionTurn.diffs.changed.one"].replace("{{count}}", "1")).toBe("1 Changed file")

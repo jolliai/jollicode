@@ -5,6 +5,7 @@ import { readCatalog } from "./cache"
 import { onJolliSessionChanged } from "./session"
 import {
   groupChatID,
+  groupChatWebBaseUrl,
   parseGroupChatID,
   orgScopedId,
   orgScopeHeaders,
@@ -231,12 +232,39 @@ export async function assignmentViewer(request: GatewayRequest, subject?: string
   }
 }
 
+// The gateway can send incomplete task metadata. Keep the rest of the chat and any write refusal.
+function omitInvalidAssignmentField<S extends Schema.Top>(field: S) {
+  return field.pipe(Schema.catchDecoding<S>(() => Effect.succeed(Option.none())))
+}
+const OpenedAssignmentChat = Jolli.AssignmentChat.mapFields((fields) => ({
+  kind: fields.kind.pipe(omitInvalidAssignmentField),
+  courseId: fields.courseId.pipe(omitInvalidAssignmentField),
+  assignmentId: fields.assignmentId.pipe(omitInvalidAssignmentField),
+  assignmentTitle: fields.assignmentTitle.pipe(omitInvalidAssignmentField),
+  partId: fields.partId.pipe(omitInvalidAssignmentField),
+  taskName: fields.taskName.pipe(omitInvalidAssignmentField),
+  groupName: fields.groupName.pipe(omitInvalidAssignmentField),
+  writeRefreshAfterMs: fields.writeRefreshAfterMs.pipe(omitInvalidAssignmentField),
+  writeRefusal: Schema.NullOr(
+    Schema.Struct({
+      code: Schema.String.pipe(
+        Schema.withDecodingDefault(Effect.succeed("")),
+        Schema.catchDecoding(() => Effect.succeed(Option.some(""))),
+      ),
+      error: Schema.NullOr(Schema.String).pipe(Schema.optional, omitInvalidAssignmentField),
+    }),
+  ).pipe(
+    Schema.optional,
+    Schema.catchDecoding(() => Effect.succeed(Option.some({ code: "" }))),
+  ),
+})).pipe(Schema.optional, omitInvalidAssignmentField)
+
 const MessageItem = Schema.Struct({ kind: Schema.Literal("message") })
 const Detail = Schema.Struct({
   title: Schema.String.pipe(Schema.optional),
   spaceId: Schema.NullOr(Schema.Number).pipe(Schema.optional),
   kind: Schema.String.pipe(Schema.optional),
-  group: Jolli.GroupChatInfo,
+  group: Jolli.GroupChatInfo.mapFields((fields) => ({ ...fields, assignmentChat: OpenedAssignmentChat })),
   /** Only messages are read. Other items, including kinds added later, are skipped. */
   timeline: Schema.Array(Schema.Unknown),
   runtime: Schema.Struct({ isProcessing: Schema.Boolean }).pipe(Schema.optional),
@@ -398,7 +426,7 @@ export const openChat = Effect.fn("Jolli.groupChat.open")(function* (
       return {
         id,
         viewerId,
-        webBaseUrl: `${request.origin}/t/${encodeURIComponent(scope.tenantSlug)}/o/${encodeURIComponent(scope.orgSlug)}`,
+        webBaseUrl: groupChatWebBaseUrl(request.origin, scope),
         title: opened.detail.title ?? "",
         // Without a known home a home course comes out scoped ("t:o:42") where the catalogue and the
         // chat list name it "42". The scoped form still names the course exactly to the server, so
@@ -674,6 +702,35 @@ export const createChat = Effect.fn("Jolli.groupChat.create")(function* (
             { participantIds: body.participantIds, ...(body.title ? { title: body.title } : {}) },
             signal,
           ),
+          path,
+        ),
+      )
+      return groupChatID(org, result.publicSessionId)
+    },
+    catch: asError,
+  })
+})
+
+/**
+ * Opens the caller's group's task chat at a Jolli Code task of a group assignment, the gateway making it the first time a
+ * member opens it; answers its id. Anyone who is no member of a group in the assignment's set is answered 404.
+ */
+export const openTaskChat = Effect.fn("Jolli.groupChat.openTaskChat")(function* (
+  request: GatewayRequest,
+  courseId: string,
+  assignmentId: number,
+  partId: number,
+) {
+  const course = parseOrgScopedId(courseId)
+  if (!course) return yield* new JolliApiError({ path: "group-chat", status: 400, message: "Invalid course ID" })
+  return yield* Effect.tryPromise({
+    try: async (signal) => {
+      // Learned before the write, so a chat that was made is never answered as a failure.
+      const org = course.org ?? (await groupHome(request, signal))
+      const path = `/api/courses/${course.id}/group-chats/task-chat`
+      const result = Schema.decodeUnknownSync(Schema.Struct({ publicSessionId: Schema.String }))(
+        await groupJson(
+          await fetchGroupResource(scopedRequest(request, course.org), path, "POST", { assignmentId, partId }, signal),
           path,
         ),
       )

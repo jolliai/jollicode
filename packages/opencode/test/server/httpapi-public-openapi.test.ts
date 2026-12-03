@@ -70,6 +70,23 @@ function isBuiltInEndpointError(name: string) {
 }
 
 describe("PublicApi OpenAPI v2 errors", () => {
+  test("preserves nullable and optional task chat fields in the legacy SDK contract", () => {
+    const spec = OpenApi.fromApi(PublicApi) as OpenApiSpec
+
+    const chat = spec.components.schemas.JolliAssignmentChat
+    expect(chat.required ?? []).toEqual([])
+    for (const field of ["assignmentTitle", "taskName", "groupName", "writeRefusal", "writeRefreshAfterMs"]) {
+      expect(chat.properties?.[field]?.anyOf).toContainEqual({ type: "null" })
+    }
+    const refusal = chat.properties?.writeRefusal?.anyOf?.find((variant) => variant.type === "object")
+    expect(refusal?.required).toEqual(["code"])
+    expect(refusal?.properties?.error?.anyOf).toContainEqual({ type: "null" })
+
+    const task = spec.components.schemas.JolliAssignmentTask
+    expect(task.required).not.toContain("groupChatID")
+    expect(task.properties?.groupChatID?.anyOf).toContainEqual({ type: "null" })
+  })
+
   test("includes plugin-facing core schemas", () => {
     const spec = OpenApi.fromApi(PublicApi) as OpenApiSpec
 

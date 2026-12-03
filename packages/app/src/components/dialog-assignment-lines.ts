@@ -1,5 +1,6 @@
 import type { Jolli } from "@opencode-ai/schema/jolli"
 import type { TaskStandingKind } from "@opencode-ai/core/jolli/assignment-actions"
+import { groupChatRefusal } from "@/jolli/group-chat"
 
 /** The words for each standing a task can be in, by translation key. */
 export const STANDING = {
@@ -34,4 +35,21 @@ export function groupLine(
   return group.members.length > 0
     ? t("dialog.assignment.group", { group: group.name, members: group.members.join(", ") })
     : group.name
+}
+
+/** Opening a task chat uses the chat's localized refusals and a fallback for an unanswered request. */
+export function taskGroupChatFailure(
+  answer?: Pick<Jolli.GroupChatAnswer, "status" | "code" | "httpStatus" | "message">,
+) {
+  if (answer?.status === "revoked") {
+    return { key: "groupChat.revoked", message: undefined } as const
+  }
+  if (answer?.status === "refused" && answer.httpStatus === 404 && !answer.code) {
+    return { key: "dialog.assignment.task.groupChatNotAvailable", message: undefined } as const
+  }
+  if (answer) {
+    const refusal = groupChatRefusal(answer, "open")
+    if (refusal.key !== "groupChat.unavailable" || refusal.message) return refusal
+  }
+  return { key: "dialog.assignment.task.groupChatFailed", message: undefined } as const
 }

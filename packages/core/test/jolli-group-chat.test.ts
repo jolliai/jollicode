@@ -19,6 +19,7 @@ import {
   knownGroupHome,
   listChats,
   openChat,
+  openTaskChat,
   performAction,
   postMessage,
   readChatOpen,
@@ -112,6 +113,125 @@ describe("server-owned group chats", () => {
       postMessage(request, id, { message: "Help", clientRequestId: "busy", mentionedAssistantId: 21 }),
     ).rejects.toMatchObject({ status: 409, code: "agent_busy" })
     expect(calls).toBe(1)
+  })
+
+  test("opens the group's task chat at a task through the course's scoped route, answering its id", async () => {
+    const seen: unknown[] = []
+    const request = start(async (request) => {
+      expect(new URL(request.url).pathname).toBe("/api/courses/7/group-chats/task-chat")
+      expect(request.method).toBe("POST")
+      expect(request.headers.get("x-tenant-slug")).toBe(org.tenantSlug)
+      expect(request.headers.get("x-org-slug")).toBe(org.orgSlug)
+      seen.push(await request.json())
+      return json({ publicSessionId: "task-chat-1" })
+    })
+    const opened = await Effect.runPromise(openTaskChat(request, `${org.tenantSlug}:${org.orgSlug}:7`, 40, 42))
+    expect(opened).toBe(groupChatID(org, "task-chat-1"))
+    expect(seen).toEqual([{ assignmentId: 40, partId: 42 }])
+  })
+
+  test("refuses to open a task chat in a course it cannot name, asking nothing", async () => {
+    let calls = 0
+    const request = start(() => {
+      calls++
+      return json({})
+    })
+    const error = await Effect.runPromise(openTaskChat(request, "not a course", 40, 42).pipe(Effect.flip))
+    expect(error).toMatchObject({ status: 400 })
+    expect(calls).toBe(0)
+  })
+
+  test("reads a task chat's assignment, and a chat from a server that predates them", () => {
+    const assignmentChat = {
+      kind: "task",
+      courseId: 7,
+      assignmentId: 40,
+      assignmentTitle: "Lab 4",
+      partId: 42,
+      taskName: "Tutor",
+      groupName: "Team 3",
+      writeRefusal: { code: "assignment_closed", error: "This assignment is closed." },
+    }
+    expect(
+      Schema.decodeUnknownSync(Jolli.GroupChatInfo)({ ...group, assignmentGroupId: 3, assignmentChat }),
+    ).toMatchObject({ assignmentChat })
+    const writable = { ...assignmentChat, writeRefusal: null, writeRefreshAfterMs: 1_000 }
+    expect(
+      Schema.decodeUnknownSync(Jolli.GroupChatInfo)({ ...group, assignmentGroupId: 3, assignmentChat: writable }),
+    ).toMatchObject({ assignmentChat: writable })
+    expect(Schema.decodeUnknownSync(Jolli.GroupChatInfo)(group)).not.toHaveProperty("assignmentChat")
+    // A task chat follows its group: nobody manages its people from here.
+    expect(isAttemptChat({ ...group, assignmentGroupId: 3, assignmentChat })).toBe(true)
+  })
+
+  test.each([
+    [{}, {}],
+    [
+      { assignmentTitle: null, taskName: null, groupName: null, writeRefreshAfterMs: null },
+      { assignmentTitle: null, taskName: null, groupName: null, writeRefreshAfterMs: null },
+    ],
+    [
+      { taskName: null, writeRefusal: { code: "assignment_closed" } },
+      { taskName: null, writeRefusal: { code: "assignment_closed" } },
+    ],
+    [
+      { writeRefusal: { code: "assignment_closed", error: null } },
+      { writeRefusal: { code: "assignment_closed", error: null } },
+    ],
+    [
+      {
+        courseId: "7",
+        assignmentId: 40.5,
+        partId: null,
+        taskName: "Tutor",
+        writeRefreshAfterMs: 1.5,
+        writeRefusal: null,
+      },
+      { taskName: "Tutor", writeRefusal: null },
+    ],
+    [
+      { groupName: 3, writeRefusal: { code: "assignment_closed", error: "Closed" } },
+      { writeRefusal: { code: "assignment_closed", error: "Closed" } },
+    ],
+    [
+      { writeRefusal: { error: "The assignment is closed." }, writeRefreshAfterMs: 1_000 },
+      { writeRefusal: { code: "", error: "The assignment is closed." }, writeRefreshAfterMs: 1_000 },
+    ],
+    [{ writeRefusal: { code: 9, error: true } }, { writeRefusal: { code: "" } }],
+    [{ writeRefusal: true }, { writeRefusal: { code: "" } }],
+    ["invalid metadata", undefined],
+  ] as const)("opens a task chat with partial or invalid assignment metadata: %j", async (assignmentChat, expected) => {
+    const request = start((request) => {
+      const path = new URL(request.url).pathname
+      if (path === "/api/me/courses") return json(environment)
+      if (path === "/api/profile") return json({ userId: 1 })
+      expect(path).toBe("/api/agent/convos/chat-1/open")
+      return json({
+        access: "participant",
+        detail: {
+          publicSessionId: "chat-1",
+          kind: "group",
+          title: "Lab",
+          spaceId: 7,
+          group: { ...group, assignmentGroupId: 3, assignmentChat },
+          timeline: [
+            {
+              kind: "message",
+              id: 1,
+              seq: 1,
+              turnId: 1,
+              role: "user",
+              content: "Ready",
+              timestamp: "2026-11-20T10:00:00Z",
+            },
+          ],
+        },
+      })
+    })
+    const chat = await Effect.runPromise(openChat(request, id))
+    expect(chat.title).toBe("Lab")
+    expect(chat.messages[0]?.content).toBe("Ready")
+    expect(chat.group.assignmentChat).toEqual(expected)
   })
 
   test("stops the server-owned group answer through its scoped cancel route", async () => {

@@ -40,15 +40,20 @@ export function AppSidebarAssignments(props: { assignments: readonly Jolli.Assig
             type="button"
             data-action="app-sidebar-assignment"
             title={`${assignment.courseCode} · ${assignment.title}`}
-            onClick={() =>
-              void dialog.show(() => (
-                <DialogAssignment
-                  courseId={assignment.courseId}
-                  assignmentId={assignment.id}
-                  title={assignment.title}
-                />
-              ))
-            }
+            onClick={() => {
+              const lifetime = new AbortController()
+              void dialog.show(
+                () => (
+                  <DialogAssignment
+                    courseId={assignment.courseId}
+                    assignmentId={assignment.id}
+                    title={assignment.title}
+                    lifetime={lifetime.signal}
+                  />
+                ),
+                () => lifetime.abort(),
+              )
+            }}
           >
             <IconV2 name="check" size="small" class="shrink-0 text-v2-icon-icon-muted" />
             <span class={APP_SIDEBAR_ROW_LABEL}>{assignment.title}</span>

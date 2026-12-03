@@ -46,7 +46,7 @@ const FOLLOW_LIMIT_MS = 10 * 60_000
  * The route is joined below the server's address, as the generated SDK joins its own, so a server
  * reached under a path prefix keeps it.
  */
-export function groupChatFetch(sdk: ServerSDK, path: string, init: RequestInit = {}) {
+export function groupChatFetch(sdk: Pick<ServerSDK, "url" | "server">, path: string, init: RequestInit = {}) {
   if (!path.startsWith("/jolli/")) throw new Error("Invalid group chat route")
   const headers = new Headers(init.headers)
   if (sdk.server.http.password)

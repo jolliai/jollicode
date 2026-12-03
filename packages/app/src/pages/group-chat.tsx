@@ -33,6 +33,7 @@ import {
   groupChatActionRefused,
   groupChatMarkerSettled,
   groupChatOutcomeUnknown,
+  groupChatReadOnlyNotice,
   groupChatRefusal,
   groupChatRefusalNeedsRead,
   groupChatRefusalPasses,
@@ -141,10 +142,11 @@ function GroupChatPage(props: { id: Jolli.GroupChatID; serverKey: string }) {
   const offline = () => state.answer?.source === "cache"
   /** Nothing new can be sent: the copy is offline, the server is out of reach, or it will not let the reader in. */
   const halted = () => offline() || state.failed || state.refusal !== undefined
-  const writable = () => {
+  const readOnlyNotice = createMemo(() => {
     const value = chat()
-    return value !== undefined && value.access !== "reader" && !value.locked && !halted()
-  }
+    return value ? groupChatReadOnlyNotice(value) : undefined
+  })
+  const writable = () => chat() !== undefined && !readOnlyNotice() && !halted()
   const title = () => {
     const value = chat()
     if (!value) return language.t("groupChat.title")
@@ -199,6 +201,7 @@ function GroupChatPage(props: { id: Jolli.GroupChatID; serverKey: string }) {
     sdk,
     id,
     locale: language.intl,
+    canDictate: () => chat() !== undefined && readOnlyNotice() === undefined,
     append: (text) => draft()[1]("prompt", (prompt) => groupChatDictation(prompt, text)),
   })
   // The agent this reader last asked, as the server remembers it; `saving` holds off reads that predate a change.
@@ -332,7 +335,7 @@ function GroupChatPage(props: { id: Jolli.GroupChatID; serverKey: string }) {
     dialog.close()
     setReferences({ items: [], active: undefined, expanded: false })
     attachments.clear()
-    void voice.stop()
+    voice.stop()
     setState({ answer: undefined, stream: "", asking: undefined })
   }
   const loseAccess = () => {
@@ -383,7 +386,7 @@ function GroupChatPage(props: { id: Jolli.GroupChatID; serverKey: string }) {
       answer.status !== "unreachable" &&
       answer.source !== "cache" &&
       !groupChatRefusalPasses(answer)
-    follow.read({ reached })
+    follow.read({ reached, chat: answer?.status === "ok" ? answer.chat : undefined })
     if (!answer || answer.status === "unreachable") {
       setState("failed", true)
       return
@@ -409,7 +412,7 @@ function GroupChatPage(props: { id: Jolli.GroupChatID; serverKey: string }) {
     // Becoming a reader drops what only a participant could send, once the server itself says so: an
     // offline copy may be older than the access it shows. Later reads leave a read-aloud playing.
     if (reached && answer.chat.access === "reader" && confirmedAccess !== "reader") {
-      void voice.stop()
+      voice.stop()
       attachments.clear()
       clearDraft()
     }
@@ -1087,14 +1090,28 @@ function GroupChatPage(props: { id: Jolli.GroupChatID; serverKey: string }) {
               </p>
             )}
           </Show>
+          <Show when={voice.state.mode === "recording" || voice.state.mode === "transcribing"}>
+            <div class="group-chat-busy" role="status">
+              <span>
+                {language.t(voice.state.mode === "recording" ? "groupChat.recording" : "groupChat.transcribing")}
+              </span>
+              <ButtonV2
+                variant="outline"
+                size="small"
+                onClick={() => (voice.state.mode === "recording" ? void voice.finish() : voice.stop())}
+              >
+                {language.t(voice.state.mode === "recording" ? "groupChat.stopRecording" : "groupChat.cancel")}
+              </ButtonV2>
+            </div>
+          </Show>
           <Show when={chat()}>
             {(value) => (
               <Show
-                when={value().access !== "reader" && !value().locked}
+                when={!readOnlyNotice()}
                 fallback={
-                  <p class="group-chat-readonly">
-                    {language.t(value().locked ? "groupChat.locked" : "groupChat.readOnly")}
-                  </p>
+                  <Show when={readOnlyNotice()}>
+                    {(notice) => <p class="group-chat-readonly">{notice().message ?? language.t(notice().key)}</p>}
+                  </Show>
                 }
               >
                 <Show when={pausedTarget() !== undefined}>
@@ -1185,22 +1202,6 @@ function GroupChatPage(props: { id: Jolli.GroupChatID; serverKey: string }) {
                       event.currentTarget.value = ""
                     }}
                   />
-                  <Show when={voice.state.mode === "recording" || voice.state.mode === "transcribing"}>
-                    <div class="group-chat-busy" role="status">
-                      <span>
-                        {language.t(
-                          voice.state.mode === "recording" ? "groupChat.recording" : "groupChat.transcribing",
-                        )}
-                      </span>
-                      <ButtonV2
-                        variant="outline"
-                        size="small"
-                        onClick={() => (voice.state.mode === "recording" ? void voice.finish() : void voice.stop())}
-                      >
-                        {language.t(voice.state.mode === "recording" ? "groupChat.stopRecording" : "groupChat.cancel")}
-                      </ButtonV2>
-                    </div>
-                  </Show>
                   <Show when={attachments.state.error}>
                     <p class="group-chat-error" role="alert">
                       {language.t("groupChat.fileLimit")}

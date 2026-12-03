@@ -147,6 +147,8 @@ import type {
   JolliGroupChatVoiceReleaseResponses,
   JolliGroupChatWatchErrors,
   JolliGroupChatWatchResponses,
+  JolliGroupTaskChatOpenErrors,
+  JolliGroupTaskChatOpenResponses,
   JolliReferenceErrors,
   JolliReferenceRequest,
   JolliReferenceResponses,
@@ -2032,6 +2034,40 @@ export class Jolli extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Open the group's task chat at a Jolli Code task, making it the first time
+   */
+  public groupTaskChatOpen<ThrowOnError extends boolean = false>(
+    parameters: {
+      courseId: string
+      assignmentId: string
+      partId: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "courseId" },
+            { in: "path", key: "assignmentId" },
+            { in: "path", key: "partId" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      JolliGroupTaskChatOpenResponses,
+      JolliGroupTaskChatOpenErrors,
+      ThrowOnError
+    >({
+      url: "/jolli/course/{courseId}/assignment/{assignmentId}/task/{partId}/group-chat",
+      ...options,
+      ...params,
     })
   }
 

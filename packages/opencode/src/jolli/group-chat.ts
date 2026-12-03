@@ -530,7 +530,8 @@ async function connect(watch: Watch, signal: AbortSignal) {
         if (hub) reconnect()
         return
       }
-      if (frame.type === "group_message_added") return changed(watch)
+      // Governance can change without a message or a turn. Read the current chat through the usual refresh path.
+      if (frame.type === "group_message_added" || frame.type === "group_governance_changed") return changed(watch)
       if (hold) {
         hold.push(frame)
         return
