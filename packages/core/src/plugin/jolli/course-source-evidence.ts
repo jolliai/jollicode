@@ -13,6 +13,7 @@ import { SessionAdmission } from "../../session/admission.js"
 import { SessionHistory } from "../../session/history.js"
 import { SessionMessageTable } from "../../session/sql.js"
 import { projectedMessageBytes } from "./course-egress-history.js"
+import { JolliCourseToolEvidence } from "./course-tool-evidence.js"
 import type { JolliCourseToolReturns } from "./course-tool-returns.js"
 
 /** Read only the settled part of this student turn hidden by ordinary compaction. */
@@ -97,10 +98,13 @@ export function collect(input: {
     seen.flatMap((message) =>
       message.content.flatMap((part) => {
         if (part.type !== "tool-result") return []
-        if (part.result.type === "text" && typeof part.result.value === "string")
-          return [[part.id, { name: part.name, text: part.result.value }] as const]
-        const first = part.result.type === "content" ? part.result.value[0] : undefined
-        return first?.type === "text" ? [[part.id, { name: part.name, text: first.text }] as const] : []
+        const texts =
+          part.result.type === "text" && typeof part.result.value === "string"
+            ? [part.result.value]
+            : part.result.type === "content"
+              ? part.result.value.filter((item) => item.type === "text").map((item) => item.text)
+              : []
+        return texts.length > 0 ? [[part.id, { name: part.name, texts }] as const] : []
       }),
     ),
   )
@@ -126,9 +130,9 @@ export function collect(input: {
     message.content.flatMap((part): JolliSources.TurnPart[] => {
       if (part.type !== "tool" || part.state.status !== "completed") return []
       const result = results.get(part.id)
-      const first = part.state.content[0]
-      if (first?.type !== "text") return []
-      if (!compactedIDs.has(message.id) && (!result || result.name !== part.name || first.text !== result.text))
+      const first = part.state.content.find((item) => item.type === "text")
+      if (!first) return []
+      if (!compactedIDs.has(message.id) && (!result || result.name !== part.name || !result.texts.includes(first.text)))
         return []
       if (part.name === "execute")
         calls.push({ messageID: message.id, id: Tool.CallID.make(part.id), hash: Hash.sha256(first.text) })
@@ -148,8 +152,8 @@ export function collect(input: {
 
 export function toolEvidence(part: SessionMessage.AssistantTool): JolliSources.TurnPart[] {
   if (part.state.status !== "completed") return []
-  const first = part.state.content[0]
-  if (first?.type !== "text") return []
+  const first = part.state.content.find((item) => item.type === "text")
+  if (!first) return []
   if (!JolliSources.isEvidenceTool(part.name) && !JolliSources.WEB_TOOLS.some((name) => name === part.name)) return []
   return [
     {
@@ -159,7 +163,9 @@ export function toolEvidence(part: SessionMessage.AssistantTool): JolliSources.T
         status: "completed",
         input: part.state.input,
         output: first.text,
-        metadata: { evidence: JolliSources.evidenceOf(part.name, { content: [first] }) },
+        metadata: {
+          evidence: JolliCourseToolEvidence.read(part) ?? JolliSources.evidenceOf(part.name, { content: [first] }),
+        },
       },
     },
   ]

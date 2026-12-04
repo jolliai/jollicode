@@ -28,6 +28,7 @@ import { McpTool } from "../tool/mcp.js"
 import { ReferenceInstructions } from "../reference/instructions.js"
 import { SkillInstructions } from "../skill/instructions.js"
 import { Tool } from "../tool.js"
+import { JolliCourseTools } from "../plugin/jolli/course-tools.js"
 import { JolliCourseSkills } from "../plugin/jolli/course-skills.js"
 import { modelTools } from "../tool/model-policy.js"
 import { SUBMIT_TASK_PERMISSION } from "@opencode/jolli/assignment"
@@ -100,6 +101,7 @@ const layer = Layer.effect(
     const discovery = yield* InstructionDiscovery.Service
     const entries = yield* InstructionEntry.Service
     const courseSkills = yield* JolliCourseSkills.Service
+    const courseTools = yield* JolliCourseTools.Service
     const courseTasks = yield* JolliCourseTaskBinding.Service
     const flags = yield* Flag.Service
     const environment = yield* Environment.Service
@@ -168,7 +170,6 @@ const layer = Layer.effect(
       if (session.location.directory !== location.directory || session.location.workspaceID !== location.workspaceID)
         return yield* Effect.interrupt
 
-      yield* mcpTools.flush
       const agent = yield* agents.select(session.agent)
       if (!agent.info) return yield* new AgentNotFoundError({ sessionID: session.id, agent: session.agent ?? agent.id })
       // Session permissions narrow discovery the same way they narrow the tool snapshot.
@@ -194,6 +195,9 @@ const layer = Layer.effect(
       // Student confirmation is a distinct model tool call, outside Code Mode programs.
       const submitTaskPlacement = (yield* courseTasks(sessionID)) ? placement.direct : placement.hidden
       submitTaskPlacement.add(SUBMIT_TASK_PERMISSION)
+      // JOLLI: course tools remain direct and share the permission gate's allowed set.
+      yield* courseTools.place(sessionID, placement)
+      yield* mcpTools.flush
       const tools = yield* registry.snapshot(policy, {
         services,
         api: Context.make(CodeModeApi.Service, opencodeApi ? api : CodeModeApi.disabled).pipe(
@@ -296,6 +300,7 @@ export const node = makeLocationNode({
     InstructionDiscovery.node,
     InstructionEntry.node,
     JolliCourseSkills.node,
+    JolliCourseTools.node,
     JolliCourseTaskBinding.node,
     Location.node,
     MachineInstructions.node,

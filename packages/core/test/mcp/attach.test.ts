@@ -3,6 +3,7 @@ import { InMemoryTransport, type JSONRPCMessage, type Transport } from "@modelco
 import { McpEvent } from "@opencode/schema/mcp-event"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { Mcp } from "@opencode/core/mcp/index"
+import { McpBuiltin } from "@opencode/core/mcp/builtin"
 import { Effect, Exit, Layer, Scope } from "effect"
 import { testEffect } from "../lib/effect"
 import { make } from "./fixture/server"
@@ -30,6 +31,39 @@ const changes = (place: Place) =>
   place.published(McpEvent.ToolsChanged).filter((event) => event.data.server === "client").length
 
 describe("MCP attached clients", () => {
+  it.live("reserves built-in namespaces before activation and refreshes only their owner's connection", () =>
+    Effect.gen(function* () {
+      const place = yield* (yield* world).open({
+        servers: {
+          jolliedu: new ConfigMCP.Remote({ type: "remote", url: "https://fixture.jolli.ai/mcp" }),
+          "jolliedu.get": new ConfigMCP.Remote({ type: "remote", url: "https://fixture.jolli.ai/mcp" }),
+        },
+      })
+      expect(yield* place.mcp.servers()).toEqual([])
+      for (const name of ["jolliedu", "jolliedu_x", "jolliedu.get"]) {
+        const [client] = InMemoryTransport.createLinkedPair()
+        expect(yield* place.mcp.attach(name, client).pipe(Effect.flip)).toHaveProperty(
+          "message",
+          "MCP namespace is reserved by the host",
+        )
+      }
+      const [client, transport] = InMemoryTransport.createLinkedPair()
+      const state = { added: ["original"] }
+      const server = make({}, state, () => {})
+      yield* Effect.promise(() => server.connect(transport))
+      yield* place.mcp.attach("jolliedu", client, { owner: McpBuiltin.jolliedu, executionTimeout: 30_000 })
+      expect(yield* place.mcp.servedBy("jolliedu")).toBe(McpBuiltin.jolliedu)
+      state.added.push("deployed")
+      yield* place.mcp.relist("jolliedu", {})
+      expect((yield* place.mcp.tools()).some((tool) => tool.name === "deployed")).toBe(false)
+      yield* place.mcp.relist("jolliedu", McpBuiltin.jolliedu)
+      expect((yield* place.mcp.tools()).some((tool) => tool.name === "deployed")).toBe(true)
+      expect((yield* place.mcp.callTool({ server: "jolliedu", name: "deployed" })).content).toEqual([
+        { type: "text", text: "deployed" },
+      ])
+    }),
+  )
+
   it.live("stack under one name: the newest serves, and the one below takes over when it goes", () =>
     Effect.gen(function* () {
       const place = yield* (yield* world).open({})

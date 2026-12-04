@@ -11,6 +11,7 @@ import {
 } from "@opencode/ai/effect"
 import { AnthropicMessages, Gemini, OpenAIChat, OpenAIResponses } from "@opencode/ai/protocols"
 import { Auth, RequestExecutor } from "@opencode/ai/route"
+import { JolliSources } from "@opencode/jolli/sources"
 import { EGRESS_HEADER } from "@opencode/jolli/egress-step"
 import { Agent } from "@opencode/core/agent"
 import { Tool } from "@opencode/core/tool"
@@ -598,6 +599,23 @@ it.effect(
           messages: [Message.make({ id, role: "user", content: text })],
         }
         if (fixture.protocol === "anthropic") yield* verifyUnsignedCourseHistory(input, requests, client, sent)
+        const withMcp = yield* requests.primary({
+          ...input,
+          tools: {
+            definitions: [
+              new ToolDefinition({
+                name: JolliSources.MEMBERS_TOOL,
+                description: "Members",
+                inputSchema: { type: "object", properties: {} },
+              }),
+            ],
+            execute: () => Effect.die("No tool calls in this wire fixture"),
+          },
+        })
+        expect((yield* client.generate(withMcp.request, withMcp.options).pipe(Effect.flip)).message).toContain("403")
+        expect(sent.at(-1)?.headers["x-jolli-mcp-servers"]).toBe("jolliedu")
+        expect(sent.at(-1)?.headers["x-jolli-mcp-tool-overrides"]).toBeUndefined()
+        expect(sent.at(-1)?.headers["x-jolli-tool-errors"]).toBe("none")
         // The fixture exercises on-wire provenance, not image decoding by the upstream model.
         const image = Buffer.alloc(6 * 1024 * 1024, 7).toString("base64")
         const mediaInput = {
@@ -619,6 +637,7 @@ it.effect(
           const mediaWire = sent.pop()
           expect(mediaWire?.headers["x-jolli-input-text"]).toBe(jolliInputTextHash(text))
           expect(mediaWire?.headers["x-jolli-agent-text"]).toBe(prepared === primaryMedia ? "none" : undefined)
+          expect(mediaWire?.headers["x-jolli-tool-errors"]).toBe(prepared === primaryMedia ? "none" : undefined)
           if (mediaWire?.body._tag !== "Uint8Array") return yield* Effect.die("Expected encoded media request")
           expect(mediaWire.body.body.byteLength).toBeGreaterThan(image.length)
           const bytes = Buffer.from(
@@ -759,6 +778,21 @@ it.effect(
             )
           }
         }
+        const failedCall = {
+          sessionID: commandSession.id,
+          assistantMessageID,
+          id: "course-tool-error",
+          name: JolliSources.MATERIAL_TOOLS[0],
+          executed: false,
+        }
+        yield* bus.publishAll([
+          [SessionEvent.Tool.Input.Started, failedCall],
+          [SessionEvent.Tool.Called, { ...failedCall, input: {} }],
+          [
+            SessionEvent.Tool.Failed,
+            { ...failedCall, error: { type: "tool.failure", message: "Fixture MCP failure" } },
+          ],
+        ])
         yield* bus.publish(SessionEvent.Step.Ended, {
           sessionID: commandSession.id,
           assistantMessageID,
@@ -769,7 +803,10 @@ it.effect(
         expect(yield* SessionFeedback.read(database.db, commandSession.id)).toHaveLength(2)
         const feedbackInput = {
           ...commandInput,
-          messages: toLLMMessages(yield* store.context(commandSession.id), model.ref),
+          messages: [
+            ...toLLMMessages(yield* store.context(commandSession.id), model.ref),
+            Message.assistant("Final step: answer using the completed tools."),
+          ],
         }
         const header = [
           commandHeader,
@@ -784,6 +821,10 @@ it.effect(
           expect(sent.length).toBe(beforeFeedback + 1)
           expect(sent.at(-1)?.headers["x-jolli-input-text"]).toBe(header)
           expect(sent.at(-1)?.headers["x-jolli-input-text"]).not.toContain("学生")
+          expect(sent.at(-1)?.headers["x-jolli-tool-errors"]).toBe(
+            prepared.event.envelope?.kind === "primary" ? JolliSources.MATERIAL_TOOLS[0] : undefined,
+          )
+          expect(sent.at(-1)?.headers["x-jolli-mcp-servers"]).toBeUndefined()
         }
         const changedFeedback = yield* requests.primary({
           ...feedbackInput,

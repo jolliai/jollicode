@@ -326,6 +326,8 @@ export interface Skills {
 export interface Attached {
   readonly type: "attached"
   readonly transport: Transport
+  /** JOLLI: host-owned attachments can keep their server's execution deadline. */
+  readonly executionTimeout?: number
   /** Defaults to "legacy": attached clients run ordinary SDK servers over the initialize handshake. */
   readonly protocol?: ConfigMCP.Protocol
 }
@@ -359,7 +361,9 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
   // The SDK takes list-changed handlers at construction, but consumers register after connect. On a
   // modern connection the SDK opens the subscriptions/listen stream behind these itself.
   const timeout: (typeof ConfigMCP.Server.Type)["timeout"] =
-    target.type === "attached" ? { execution: ATTACHED_EXECUTION_TIMEOUT } : target.config.timeout
+    target.type === "attached"
+      ? { execution: target.executionTimeout ?? ATTACHED_EXECUTION_TIMEOUT }
+      : target.config.timeout
   const protocol = target.type === "attached" ? (target.protocol ?? "legacy") : (target.config.protocol ?? "auto")
   const changed = { tools: () => {}, prompts: () => {}, resources: () => {} }
   const listChanged = (key: keyof typeof changed) => ({
@@ -532,7 +536,11 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
   }
 
   const exit = yield* Effect.gen(function* () {
-    if (target.type === "attached") return yield* initialize(target.transport, protocol)
+    if (target.type === "attached") {
+      // JOLLI: host-attached HTTP transports retain legacy session expiry and termination semantics.
+      if (target.transport instanceof StreamableHTTPClientTransport) session.transport = target.transport
+      return yield* initialize(target.transport, protocol)
+    }
     if (target.type === "local") {
       const command = target.command
       const spawn = (protocol: ConfigMCP.Protocol) =>

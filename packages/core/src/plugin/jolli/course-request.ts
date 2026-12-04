@@ -10,6 +10,7 @@ import { today, projectCatalog, runnableModels } from "@opencode/jolli/catalog"
 import { courseById, isModelAllowed, windowPhase } from "@opencode/jolli/lookup"
 import { CourseSkillHistory } from "@opencode/jolli/skill-history"
 import { TypedText } from "@opencode/jolli/typed-text"
+import { JolliCourseToolRules } from "@opencode/jolli/course-tools"
 import { isRecord } from "@opencode/util/record"
 import { isDeepStrictEqual } from "node:util"
 import type { Model } from "@opencode/schema/model"
@@ -562,7 +563,20 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
   const egress = options.egress
   const egressGuard =
     egress?.service.declaration && (yield* egress.service.declaration(options.identity, binding.selection))
+  const offeredTools = current.request.tools.map((tool) => tool.name)
+  const mcp = JolliCourseToolRules.mcpReport(
+    offeredTools,
+    new Map(
+      offeredTools.filter((name) => JolliCourseToolRules.COURSE_TOOL_IDS.has(name)).map((name) => [name, "jolliedu"]),
+    ),
+  )
+  const lastAssistant = current.request.messages.findLast((message) => message.role === "assistant" && message.id)
+  const previous = lastAssistant?.id
+    ? yield* options.store.messageWithRefs(SessionMessage.ID.make(lastAssistant.id))
+    : undefined
   const headers = jolliCodingAgentHeaders({
+    ...mcp,
+    toolErrors: JolliCourseToolRules.toolErrors(previous?.message.type === "assistant" ? previous.message : undefined),
     ...target,
     parentSessionID: envelope.session.parentID,
     turnID,

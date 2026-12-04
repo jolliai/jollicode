@@ -6,6 +6,8 @@ import type { SessionRequestAdmit } from "@opencode/plugin/effect/session"
 import { SessionRequest } from "@opencode/schema/session-request"
 import type { Session } from "@opencode/schema/session"
 import { Effect } from "effect"
+import { JolliCourseToolRules } from "@opencode/jolli/course-tools"
+import { JolliCourseToolPolicy } from "./course-tool-policy.js"
 import { Database } from "../../database/database.js"
 import { Flag } from "../../flag.js"
 import type { PermissionConstraints } from "../../permission/constraints.js"
@@ -41,6 +43,14 @@ export function outlet(db: Database.Interface["db"], input: PermissionConstraint
   return Effect.gen(function* (): Effect.fn.Return<PermissionConstraints.Constraint> {
     if (localActions.has(input.action) && input.execution?.type !== "fetch") return { effect: "allow" }
     if (!(yield* JolliSessionBinding.isProtected(db, input.sessionID))) return { effect: "allow" }
+    const permit = yield* JolliCourseToolPolicy.Current
+    if (
+      JolliCourseToolRules.COURSE_TOOL_IDS.has(input.action) &&
+      permit?.sessionID === input.sessionID &&
+      permit.action === input.action &&
+      (yield* permit.valid)
+    )
+      return { effect: "allow" }
     return {
       effect: "mandatory-deny",
       message: "课程会话的联网和提交功能尚未开放。",

@@ -25,9 +25,11 @@ import { crc32 } from "node:zlib"
 import { isolatedEnv } from "../test/fixture/environment"
 import { verifyRemoteLogin } from "./jolli-remote-smoke"
 import { makeHandInFixture, verifyHandIn } from "./jolli-hand-in-smoke"
+import { makeMcpFixture, verifyMcp } from "./jolli-mcp-fixture"
 
 const managedHandIn = process.argv.includes("--managed-course-hand-in")
 const handInFixture = managedHandIn || process.argv.includes("--course-hand-in") ? makeHandInFixture() : undefined
+const mcpFixture = process.argv.includes("--course-mcp") ? makeMcpFixture() : undefined
 
 process.env.NO_PROXY = [process.env.NO_PROXY, "localhost", "127.0.0.1", "::1", "jolli-local.me", ".jolli-local.me"]
   .filter(Boolean)
@@ -168,7 +170,8 @@ smoke: try {
     no_proxy: "localhost,127.0.0.1,::1,jolli-local.me,.jolli-local.me",
   })
   const courseEgress = process.argv.includes("--course-egress")
-  const courseOnly = process.argv.includes("--course-only") || courseEgress || handInFixture !== undefined
+  const courseOnly =
+    process.argv.includes("--course-only") || courseEgress || handInFixture !== undefined || mcpFixture !== undefined
   if (courseOnly) {
     directory.mode = "granted"
     releaseCatalog.resolve()
@@ -209,6 +212,42 @@ smoke: try {
 
   if (courseOnly) {
     await stopServer()
+    if (mcpFixture) {
+      const course = await openCourseService(environment)
+      try {
+        await verifyMcp({
+          ...course,
+          directory: root,
+          fixture: mcpFixture,
+          until,
+          record,
+          relogin: async () => {
+            const login = launch(["auth", "login", "jolli", "--method", "oauth", "--server", course.endpoint.baseUrl], {
+              ...environment,
+              JOLLICODE_PASSWORD: course.password,
+            })
+            const url = await until(() => {
+              const match = login
+                .stdout()
+                .replace(/\x1b\[[0-9;]*m/g, "")
+                .match(/https:\/\/jolli-local\.me:\d+\/login\?[^\s│]+/)
+              if (match) return match[0]
+              assert.equal(login.process.exitCode, null, "Reauthorization exited before publishing its URL")
+            }, "compiled MCP reauthorization URL")
+            const browser = await fetch(url, { redirect: "manual", tls: { ca } })
+            const callback = browser.headers.get("location")
+            assert(callback)
+            assert((await fetch(callback)).ok)
+            assert.equal((await login.result).code, 0)
+          },
+        })
+      } finally {
+        await course.stop()
+      }
+      assert.deepEqual(networkErrors, [])
+      diagnostics.forEach(assertNoSecrets)
+      break smoke
+    }
     await verifyCourseSession(environment)
     record("compiled signed course command, screenshot, durable completion, title ordering and closed outlets")
     if (courseEgress) await verifyLiveCourseOutlets(environment)
@@ -757,7 +796,7 @@ async function openCourseService(environment: Record<string, string | undefined>
         model: { providerID: "jolli-google", id: "fixture-google" },
         metadata: { jolli: { courseId: "school:math:1", assistantId: "school:math:1" } },
       })
-    return { ordinary, signed, create, stop }
+    return { ordinary, signed, create, stop, endpoint: options, password: secret }
   } catch (error) {
     await stop()
     throw error
@@ -1141,7 +1180,7 @@ async function stopServer() {
 function launch(args: string[], environment: Record<string, string | undefined>) {
   const process = Bun.spawn([binary, ...args], {
     cwd: root,
-    env: { ...environment, ...(password ? { JOLLICODE_PASSWORD: password } : {}) },
+    env: { ...environment, ...(password && !environment.JOLLICODE_PASSWORD ? { JOLLICODE_PASSWORD: password } : {}) },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -1243,12 +1282,14 @@ async function handleFixture(request: Request) {
       access_token: token,
       refresh_token: refresh,
       expires_in: 3_600,
-      sub: "fixture-student",
+      sub: mcpFixture?.state.subject ?? "fixture-student",
       email: "fixture@example.invalid",
       baseUrl: `${url.origin}/school`,
     })
   }
   const token = request.headers.get("authorization")?.replace(/^Bearer /, "")
+  const mcpResponse = await mcpFixture?.route(request, !!token && issued.has(token))
+  if (mcpResponse) return mcpResponse
   if (!token || !issued.has(token) || request.headers.get("x-tenant-slug") !== "school") {
     networkErrors.push(`Unauthenticated or incorrectly scoped fixture request: ${url.pathname}`)
     return Response.json({ error: "invalid fixture authorization" }, { status: 401 })
@@ -1325,7 +1366,7 @@ async function handleFixture(request: Request) {
           accent: 1,
           worksThroughProblems: false,
           answersFromMaterialsOnly: false,
-          showCitations: false,
+          showCitations: mcpFixture !== undefined,
           modelId: "fixture-google",
           allowedModelIds: [directory.mode === "granted" ? "fixture-google" : "missing-model"],
         },
@@ -1437,6 +1478,8 @@ async function handleFixture(request: Request) {
       "/api/v1beta/models/fixture-upstream-google:streamGenerateContent",
     ].includes(url.pathname)
   ) {
+    const mcpModel = await mcpFixture?.model(request.clone())
+    if (mcpModel) return mcpModel
     const body = Schema.decodeUnknownSync(
       Schema.Struct({
         model: Schema.optional(Schema.String),

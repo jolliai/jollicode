@@ -89,6 +89,7 @@ import { VideoGenerateTool } from "../tool/plugin/video-generate.js"
 import { CdTool } from "../tool/plugin/cd.js"
 import { MachineTools } from "../tool/plugin/machine.js"
 import { McpEventTools } from "../tool/plugin/mcp-events.js"
+import { McpTool } from "../tool/mcp.js"
 import { McpResourceTools } from "../tool/plugin/mcp-resource.js"
 import { OpenCodeTools } from "../tool/plugin/opencode.js"
 import { QuestionTool } from "../tool/plugin/question.js"
@@ -134,6 +135,9 @@ import { JolliCourseSources } from "./jolli/course-sources.js"
 import { JolliCourseEgress } from "./jolli/course-egress.js"
 import { JolliCourseTaskEntry } from "./jolli/course-task-entry.js"
 import { JolliCourseTaskBinding } from "./jolli/course-task-binding.js"
+import { JolliCourseMcp } from "./jolli/course-mcp.js"
+import { JolliCourseTools } from "./jolli/course-tools.js"
+import { JolliGroupChatFeed } from "./jolli/group-chat-feed.js"
 import { JolliSubmitTask } from "../tool/plugin/jolli-submit-task.js"
 import { PermissionConstraints } from "../permission/constraints.js"
 import { SessionStore } from "../session/store.js"
@@ -172,6 +176,9 @@ const nodes = [
   JolliCourseEgress.node,
   JolliCourseTaskEntry.node,
   JolliCourseTaskBinding.node,
+  JolliCourseMcp.node,
+  JolliCourseTools.node,
+  JolliGroupChatFeed.node,
   PermissionConstraints.node,
   SessionStore.node,
   Bus.node,
@@ -198,6 +205,7 @@ const nodes = [
   Machines.node,
   ModelsDev.node,
   Mcp.node,
+  McpTool.node,
   Npm.node,
   Permission.node,
   Form.node,
@@ -274,6 +282,7 @@ const pre = [
   ShellTool.Plugin,
   SkillTool.Plugin,
   JolliCourseSkills.Plugin,
+  JolliCourseTools.Plugin,
   JolliCourseSources.Plugin,
   JolliCourseTaskEntry.Plugin,
   JolliSubmitTask.Plugin,
@@ -312,7 +321,12 @@ const post = [
 
 // Repository config must not switch off policy enforcement or the Console connection that delivers
 // organization statements, so plugin remove operations skip these IDs.
-export const guarded: ReadonlySet<string> = new Set([OpencodePlugin.id, JolliPlugin.id, ConfigPolicyPlugin.Plugin.id])
+export const guarded: ReadonlySet<string> = new Set([
+  OpencodePlugin.id,
+  JolliPlugin.id,
+  JolliCourseTools.Plugin.id,
+  ConfigPolicyPlugin.Plugin.id,
+])
 
 export const list = Effect.fn("PluginInternal.list")(function* () {
   // Capture only services; activation supplies the child Scope and batching context.
