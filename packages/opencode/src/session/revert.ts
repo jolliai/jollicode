@@ -1,6 +1,7 @@
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { Effect, Layer, Context, Schema } from "effect"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
+import { revertedFromAfterUndo } from "@opencode-ai/core/jolli/reverted-from"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Snapshot } from "../snapshot"
 import { Storage } from "@/storage/storage"
@@ -111,6 +112,13 @@ const layer = Layer.effect(
       if (!session.revert) return
       const sessionID = session.id
       const msgs = yield* sessions.messages({ sessionID }).pipe(Effect.orDie)
+      // Recorded before anything is removed: the history it is read from is about to go, and a crash
+      // between the two must not lose where the gateway's transcript now ends.
+      const revert = session.revert
+      yield* sessions.setMetadata({
+        sessionID,
+        metadata: (metadata) => revertedFromAfterUndo({ sessionID, metadata, messages: msgs, revert }),
+      })
       const reverted = range(msgs, session.revert)
       for (const msg of reverted.remove) {
         yield* sessions.removeMessage({ sessionID, messageID: msg.info.id })

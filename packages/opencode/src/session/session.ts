@@ -26,7 +26,7 @@ import { inArray } from "drizzle-orm"
 import { lt } from "drizzle-orm"
 import { or } from "drizzle-orm"
 import type { SQL } from "drizzle-orm"
-import { PartTable, SessionTable } from "@opencode-ai/core/session/sql"
+import { PartTable, SessionInputTable, SessionMessageTable, SessionTable } from "@opencode-ai/core/session/sql"
 import { EventSequenceTable } from "@opencode-ai/core/event/sql"
 import { ProjectTable } from "@opencode-ai/core/project/sql"
 import { MessageV2 } from "./message-v2"
@@ -279,10 +279,10 @@ export const SetArchivedInput = Schema.Struct({
   sessionID: SessionID,
   time: Schema.optional(ArchivedTimestamp),
 })
-export const SetMetadataInput = Schema.Struct({
-  sessionID: SessionID,
-  metadata: Metadata,
-})
+type SetMetadataInput = {
+  readonly sessionID: SessionID
+  readonly metadata: Info["metadata"] | ((current: Info["metadata"]) => Info["metadata"])
+}
 export const SetPermissionInput = Schema.Struct({
   sessionID: SessionID,
   permission: PermissionV1.Ruleset,
@@ -436,7 +436,7 @@ export interface Interface {
   readonly get: (id: SessionID) => Effect.Effect<Info, NotFound>
   readonly setTitle: (input: { sessionID: SessionID; title: string }) => Effect.Effect<void>
   readonly setArchived: (input: { sessionID: SessionID; time?: number }) => Effect.Effect<void>
-  readonly setMetadata: (input: typeof SetMetadataInput.Type) => Effect.Effect<void>
+  readonly setMetadata: (input: SetMetadataInput) => Effect.Effect<void>
   readonly setAgentModel: (input: {
     sessionID: SessionID
     agent: string
@@ -455,7 +455,7 @@ export interface Interface {
   readonly setWorkspace: (input: { sessionID: SessionID; workspaceID: Info["workspaceID"] }) => Effect.Effect<void>
   readonly diff: (sessionID: SessionID) => Effect.Effect<Snapshot.FileDiff[]>
   readonly messages: (input: { sessionID: SessionID; limit?: number }) => Effect.Effect<SessionV1.WithParts[], NotFound>
-  /** Whether the conversation has begun. Cheaper than `messages` — see `MessageV2.exists`. */
+  /** Whether a message or admitted prompt has started the conversation in either runtime. */
   readonly hasMessages: (input: { sessionID: SessionID }) => Effect.Effect<boolean>
   readonly children: (parentID: SessionID) => Effect.Effect<Info[]>
   readonly remove: (sessionID: SessionID) => Effect.Effect<void, NotFound>
@@ -495,7 +495,7 @@ export const use = serviceUse(Service)
 
 export type Patch = Omit<Partial<Info>, "time" | "share" | "summary" | "revert" | "permission"> & {
   time?: Partial<Info["time"]>
-  share?: Partial<NonNullable<Info["share"]>> | null
+  share?: Info["share"] | null
   summary?: Info["summary"] | null
   revert?: Info["revert"] | null
   permission?: Info["permission"] | null
@@ -827,20 +827,26 @@ const layer: Layer.Layer<
       return session
     })
 
-    const patch = (sessionID: SessionID, info: Patch) =>
-      Effect.gen(function* () {
-        const current = yield* get(sessionID)
-        const next = {
-          ...current,
-          ...info,
-          time: info.time ? { ...current.time, ...info.time } : current.time,
-          share: info.share === null ? undefined : info.share ? { ...current.share, ...info.share } : current.share,
-          summary: info.summary === null ? undefined : (info.summary ?? current.summary),
-          revert: info.revert === null ? undefined : (info.revert ?? current.revert),
-          permission: info.permission === null ? undefined : (info.permission ?? current.permission),
-        } as Info
-        yield* events.publish(SessionV1.Event.Updated, { sessionID, info: next })
-      })
+    const patch = (sessionID: SessionID, changes: Patch | ((current: Info) => Patch | undefined)) =>
+      // The V1 event writes the full session row. Read and project it in one transaction so even a
+      // title or permission write cannot overwrite metadata changed by another runtime.
+      events.batch(
+        Effect.gen(function* () {
+          const current = yield* get(sessionID).pipe(Effect.orDie)
+          const info = typeof changes === "function" ? changes(current) : changes
+          if (!info) return
+          const next: Info = {
+            ...current,
+            ...info,
+            time: info.time ? { ...current.time, ...info.time } : current.time,
+            share: info.share === null ? undefined : (info.share ?? current.share),
+            summary: info.summary === null ? undefined : (info.summary ?? current.summary),
+            revert: info.revert === null ? undefined : (info.revert ?? current.revert),
+            permission: info.permission === null ? undefined : (info.permission ?? current.permission),
+          }
+          yield* events.publish(SessionV1.Event.Updated, { sessionID, info: next })
+        }),
+      )
 
     const touch = Effect.fn("Session.touch")(function* (sessionID: SessionID) {
       yield* patch(sessionID, { time: { updated: Date.now() } }).pipe(Effect.orDie)
@@ -854,8 +860,11 @@ const layer: Layer.Layer<
       yield* patch(input.sessionID, { time: { archived: input.time } }).pipe(Effect.orDie)
     })
 
-    const setMetadata = Effect.fn("Session.setMetadata")(function* (input: typeof SetMetadataInput.Type) {
-      yield* patch(input.sessionID, { metadata: input.metadata, time: { updated: Date.now() } }).pipe(Effect.orDie)
+    const setMetadata = Effect.fn("Session.setMetadata")(function* (input: SetMetadataInput) {
+      yield* patch(input.sessionID, (current) => {
+        const metadata = typeof input.metadata === "function" ? input.metadata(current.metadata) : input.metadata
+        return metadata === undefined ? undefined : { metadata, time: { updated: Date.now() } }
+      })
     })
 
     const setAgentModel = Effect.fn("Session.setAgentModel")(function* (input: {
@@ -922,9 +931,27 @@ const layer: Layer.Layer<
     })
 
     const hasMessages: Interface["hasMessages"] = Effect.fn("Session.hasMessages")(function* (input) {
-      return yield* MessageV2.exists({ sessionID: input.sessionID }).pipe(
+      const legacy = yield* MessageV2.exists({ sessionID: input.sessionID }).pipe(
         Effect.provideService(Database.Service, database),
       )
+      if (legacy) return true
+      // The V2 runner may already be using the binding when it promotes its first admitted prompt.
+      const admitted = yield* db
+        .select({ id: SessionInputTable.id })
+        .from(SessionInputTable)
+        .where(eq(SessionInputTable.session_id, input.sessionID))
+        .limit(1)
+        .get()
+        .pipe(Effect.orDie)
+      if (admitted) return true
+      const projected = yield* db
+        .select({ id: SessionMessageTable.id })
+        .from(SessionMessageTable)
+        .where(eq(SessionMessageTable.session_id, input.sessionID))
+        .limit(1)
+        .get()
+        .pipe(Effect.orDie)
+      return projected !== undefined
     })
 
     const messages: Interface["messages"] = Effect.fn("Session.messages")(function* (input) {

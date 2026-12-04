@@ -15,6 +15,7 @@ import {
   type JolliEgressGuard,
   type JolliRequestKind,
 } from "@opencode-ai/core/jolli/coding-headers"
+import type { RevertRequest } from "@opencode-ai/core/jolli/reverted-from"
 import { Effect, Record } from "effect"
 import { jsonSchema, tool as aiTool, type ModelMessage, type Tool } from "ai"
 import type { Plugin } from "@/plugin"
@@ -43,6 +44,8 @@ type PrepareInput = {
   /** Names of the tools whose results this request carries for the first time and that failed. */
   readonly toolErrors?: ReadonlyArray<string>
   readonly skillMessageIds?: ReadonlyArray<number>
+  /** A step can carry committed undo positions. Helper requests carry none. */
+  readonly revert?: RevertRequest
   readonly model: Provider.Model
   readonly agent: Agent.Info
   readonly permission?: PermissionV1.Ruleset
@@ -307,6 +310,7 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
               toolErrors: input.toolErrors,
               skillMessageIds: input.skillMessageIds,
               egressGuard: input.egressGuard,
+              revert: input.revert,
               ...jolliMcpReport({
                 toolNames: Object.keys(tools),
                 mcpToolServers: input.mcpToolServers,

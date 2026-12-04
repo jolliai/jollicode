@@ -27,8 +27,12 @@ import { isContextOverflow } from "../provider-error"
 export interface Interface {
   readonly execute: (
     request: HttpClientRequest.HttpClientRequest,
+    onResponseHeaders?: ObserveResponseHeaders,
   ) => Effect.Effect<HttpClientResponse.HttpClientResponse, LLMError>
 }
+
+/** Best-effort observation before the response is interpreted by the transport. */
+export type ObserveResponseHeaders = (headers: Readonly<Record<string, string>>, status: number) => Effect.Effect<void>
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/LLM/RequestExecutor") {}
 
@@ -367,15 +371,26 @@ export const layer: Layer.Layer<Service, never, HttpClient.HttpClient> = Layer.e
   Service,
   Effect.gen(function* () {
     const http = yield* HttpClient.HttpClient
-    const executeOnce = (request: HttpClientRequest.HttpClientRequest) =>
+    const executeOnce = (request: HttpClientRequest.HttpClientRequest, observe?: ObserveResponseHeaders) =>
       Effect.gen(function* () {
         const redactedNames = yield* Headers.CurrentRedactedNames
-        return yield* http
-          .execute(request)
-          .pipe(Effect.mapError(toHttpError(redactedNames)), Effect.flatMap(statusError(request, redactedNames)))
+        return yield* http.execute(request).pipe(
+          Effect.mapError(toHttpError(redactedNames)),
+          Effect.tap((response) =>
+            observe
+              ? Effect.suspend(() => observe(response.headers, response.status)).pipe(
+                  Effect.catchCauseIf(
+                    (cause) => !Cause.hasInterrupts(cause),
+                    () => Effect.logWarning("Could not observe HTTP response headers", { status: response.status }),
+                  ),
+                )
+              : Effect.void,
+          ),
+          Effect.flatMap(statusError(request, redactedNames)),
+        )
       })
     return Service.of({
-      execute: (request) => retryStatusFailures(executeOnce(request)),
+      execute: (request, observe) => retryStatusFailures(executeOnce(request, observe)),
     })
   }),
 )

@@ -1,11 +1,28 @@
 import { describe, expect, test } from "bun:test"
-import { Effect } from "effect"
+import { Database } from "@opencode-ai/core/database/database"
+import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { ModelV2 } from "@opencode-ai/core/model"
+import { ProviderV2 } from "@opencode-ai/core/provider"
+import { SessionInput } from "@opencode-ai/core/session/input"
+import { SessionMessage } from "@opencode-ai/core/session/message"
+import { SessionProjector } from "@opencode-ai/core/session/projector"
+import { Prompt } from "@opencode-ai/core/session/prompt"
+import { EventV2Bridge } from "@/event-v2-bridge"
+import { MessageID } from "@/session/schema"
+import { Session } from "@/session/session"
+import { Effect, Result } from "effect"
 import { HttpApiError } from "effect/unstable/httpapi"
 import {
+  applySessionUpdate,
   preserveBinding,
   refuseBindingOutsideStart,
   refuseRebindingAfterFirstMessage,
 } from "../../src/server/routes/instance/httpapi/handlers/session"
+import { testEffect } from "../lib/effect"
+
+const it = testEffect(
+  LayerNode.compile(LayerNode.group([Database.node, EventV2Bridge.node, Session.node, SessionProjector.node])),
+)
 
 const bound = (courseId: string, assistantId: string, sharing = { staff: false, everyone: false }) => ({
   jolli: { courseId, assistantId, sharing },
@@ -223,6 +240,70 @@ describe("refuseBindingOutsideStart", () => {
   })
 })
 
+describe("applySessionUpdate", () => {
+  it.instance("rejects the whole PATCH if the first V1 message commits during the catalogue read", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const events = yield* EventV2Bridge.Service
+      const chat = yield* sessions.create({ title: "Original", metadata: bound("7", "12") })
+      const result = yield* applySessionUpdate(
+        sessions,
+        events,
+        chat.id,
+        {
+          title: "Changed",
+          metadata: bound("8", "20"),
+          permission: [{ permission: "edit", pattern: "*", action: "allow" }],
+        },
+        () =>
+          Effect.gen(function* () {
+            yield* sessions.updateMessage({
+              id: MessageID.ascending(),
+              sessionID: chat.id,
+              role: "user",
+              agent: "build",
+              model: { providerID: ProviderV2.ID.make("test"), modelID: ModelV2.ID.make("test") },
+              time: { created: Date.now() },
+            })
+            return false
+          }),
+      ).pipe(Effect.result)
+      expect(Result.isFailure(result) && result.failure instanceof HttpApiError.BadRequest).toBe(true)
+      expect(yield* sessions.hasMessages({ sessionID: chat.id })).toBe(true)
+      const current = yield* sessions.get(chat.id)
+      expect(current.title).toBe(chat.title)
+      expect(current.metadata).toEqual(chat.metadata)
+      expect(current.permission).toEqual(chat.permission)
+    }),
+  )
+
+  it.instance("refuses a stale binding after a concurrent update and a durable V2 prompt admission", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const events = yield* EventV2Bridge.Service
+      const { db } = yield* Database.Service
+      const chat = yield* sessions.create({ metadata: bound("7", "12") })
+      const latestMetadata = bound("8", "20")
+      const result = yield* applySessionUpdate(sessions, events, chat.id, { metadata: bound("7", "12") }, () =>
+        Effect.gen(function* () {
+          yield* applySessionUpdate(sessions, events, chat.id, { metadata: latestMetadata }, () =>
+            Effect.succeed(false),
+          ).pipe(Effect.orDie)
+          yield* SessionInput.admit(db, events, {
+            id: SessionMessage.ID.create(),
+            sessionID: chat.id,
+            prompt: Prompt.make({ text: "First message" }),
+            delivery: "steer",
+          })
+          return false
+        }),
+      ).pipe(Effect.result)
+      expect(Result.isFailure(result) && result.failure instanceof HttpApiError.BadRequest).toBe(true)
+      expect((yield* sessions.get(chat.id)).metadata).toEqual(latestMetadata)
+    }),
+  )
+})
+
 describe("preserveBinding", () => {
   /**
    * ⚠ `setMetadata` REPLACES THE WHOLE BAG, so a feature writing its own key would unbind every
@@ -272,6 +353,22 @@ describe("preserveBinding", () => {
     expect(preserveBinding(before, { ...bound("7", "12"), jolliTask: { ...task, partId: "42" } })).toEqual(before)
     expect(preserveBinding(before, { other: 1 })).toEqual({ other: 1, ...before })
     expect(preserveBinding(bound("7", "12"), { ...bound("7", "12"), jolliTask: task })).toEqual(bound("7", "12"))
+  })
+
+  // Where an undo cut the conversation is recorded locally; dropped, the gateway would keep the undone rows.
+  test("a write cannot replace, remove or invent where an undo cut the conversation", () => {
+    const undo = { sessionID: "ses_1", from: "msg_2", after: "msg_1" }
+    const before = { ...bound("7", "12"), jolliRevertedFrom: undo }
+    expect(preserveBinding(before, bound("7", "12", { staff: true, everyone: false }))).toEqual({
+      ...bound("7", "12", { staff: true, everyone: false }),
+      jolliRevertedFrom: undo,
+    })
+    expect(preserveBinding(before, { ...bound("7", "12"), jolliRevertedFrom: { ...undo, from: "msg_1" } })).toEqual(
+      before,
+    )
+    expect(preserveBinding(bound("7", "12"), { ...bound("7", "12"), jolliRevertedFrom: undo })).toEqual(
+      bound("7", "12"),
+    )
   })
 
   test("an unbound session gains nothing", () => {

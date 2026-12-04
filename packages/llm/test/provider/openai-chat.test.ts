@@ -30,6 +30,75 @@ const request = LLM.request({
 })
 
 describe("OpenAI Chat route", () => {
+  it.effect("keeps streaming after an observer fails on successful HTTP response headers", () =>
+    Effect.gen(function* () {
+      let receipt: string | undefined
+      yield* LLMClient.stream(request, {
+        onResponseHeaders: (headers) =>
+          Effect.sync(() => {
+            receipt = headers["x-test-receipt"]
+            throw new Error("Local receipt write failed")
+          }),
+      }).pipe(
+        Stream.runForEach(() => Effect.sync(() => expect(receipt).toBe("1"))),
+        Effect.provide(
+          fixedResponse(sseEvents(deltaChunk({}, "stop")), {
+            headers: { "content-type": "text/event-stream", "X-Test-Receipt": "1" },
+          }),
+        ),
+      )
+      expect(receipt).toBe("1")
+    }),
+  )
+
+  it.effect("preserves the HTTP 409 response when saving its receipt fails", () =>
+    Effect.gen(function* () {
+      const body = '{"code":"jolli_model_switch","provider":"openai","model":"replacement"}'
+      const responses: Array<{ status: number; receipt: string }> = []
+      const failure = yield* LLMClient.stream(request, {
+        onResponseHeaders: (headers, status) =>
+          Effect.sync(() => {
+            responses.push({ receipt: headers["x-test-receipt"], status })
+            throw new Error("Local receipt write failed")
+          }),
+      }).pipe(
+        Stream.runDrain,
+        Effect.provide(
+          fixedResponse(body, {
+            status: 409,
+            headers: { "content-type": "application/json", "x-test-receipt": "1" },
+          }),
+        ),
+        Effect.flip,
+      )
+      expect(failure.reason).toMatchObject({ _tag: "InvalidRequest", http: { body, response: { status: 409 } } })
+      expect(responses).toEqual([{ status: 409, receipt: "1" }])
+    }),
+  )
+
+  it.effect("observes response headers before a 503 becomes a stream error", () =>
+    Effect.gen(function* () {
+      const responses: Array<{ status: number; receipt: string }> = []
+      const failure = yield* LLMClient.stream(request, {
+        onResponseHeaders: (headers, status) =>
+          Effect.sync(() => {
+            responses.push({ receipt: headers["x-test-receipt"], status })
+          }),
+      }).pipe(
+        Stream.runDrain,
+        Effect.provide(
+          fixedResponse('{"error":{"message":"Gateway unavailable"}}', {
+            status: 503,
+            headers: { "content-type": "application/json", "x-test-receipt": "1", "retry-after": "0" },
+          }),
+        ),
+        Effect.flip,
+      )
+      expect(failure.reason).toMatchObject({ status: 503 })
+      expect(responses).toContainEqual({ status: 503, receipt: "1" })
+    }),
+  )
+
   it.effect("prepares OpenAI Chat payload", () =>
     Effect.gen(function* () {
       // Pass the OpenAIChat payload type so `prepared.body` is statically

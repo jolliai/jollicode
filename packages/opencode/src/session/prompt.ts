@@ -65,6 +65,11 @@ import { SessionTools } from "./tools"
 import { LLMEvent } from "@opencode-ai/llm"
 import { courseBindingOf } from "@opencode-ai/core/jolli/binding"
 import { bindingOrg } from "@opencode-ai/core/jolli/org-scoped-id"
+import {
+  codingAttemptCancellation,
+  codingAttemptTracker,
+  takeCodingAttemptStop,
+} from "@opencode-ai/core/jolli/coding-attempt-stop"
 import { JolliCourseGuardrails } from "@opencode-ai/core/jolli/course-guardrails"
 import { CourseServer } from "./course-server"
 import { CourseSources } from "./course-sources"
@@ -73,6 +78,11 @@ import { JolliSession } from "@opencode-ai/core/jolli/session"
 import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
 import { EgressGuard } from "@/jolli/egress-guard"
 import { syncTitle } from "@opencode-ai/core/jolli/title"
+import {
+  acknowledgedRevertRevisions,
+  revertRequestOf,
+  withoutAcknowledgedReverts,
+} from "@opencode-ai/core/jolli/reverted-from"
 import { FetchHttpClient } from "effect/unstable/http"
 import { randomUUID } from "node:crypto"
 
@@ -229,6 +239,7 @@ const layer = Layer.effect(
 
     const cancel = Effect.fn("SessionPrompt.cancel")(function* (sessionID: SessionID) {
       yield* Effect.logInfo("cancel", { "session.id": sessionID })
+      yield* takeCodingAttemptStop(sessionID).pipe(Effect.forkDetach({ startImmediately: true }))
       yield* state.cancel(sessionID)
     })
 
@@ -1405,6 +1416,10 @@ const layer = Layer.effect(
         let providerStepIndex = 0
         const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
         const clientAttemptID = randomUUID()
+        const attempt = yield* Effect.acquireRelease(
+          Effect.sync(() => codingAttemptTracker(sessionID)),
+          (tracker) => Effect.sync(() => tracker.clear()),
+        )
         const courseBinding = courseBindingOf(session)
         // A course server that failed since the last message gets its chance to come back before the
         // tool list is read; see `CourseServer`.
@@ -1634,6 +1649,14 @@ const layer = Layer.effect(
               isJolliProviderId(model.providerID) && EgressGuard.ready
                 ? yield* egressRules.prepare(bindingOrg(session))
                 : undefined
+            const carried = isJolliProviderId(model.providerID)
+              ? revertRequestOf(yield* sessions.get(sessionID).pipe(Effect.orDie))
+              : undefined
+            if (isJolliProviderId(model.providerID)) {
+              attempt.record(
+                codingAttemptCancellation(jolli, bindingOrg(session), sessionID, lastUser.id, clientAttemptID),
+              )
+            }
             const result = yield* handle.process({
               ...prepared,
               agent,
@@ -1653,8 +1676,19 @@ const layer = Layer.effect(
               skillMessageIds: SessionCompaction.courseSkillReferences(msgs).map((reference) => reference.messageId),
               model,
               toolChoice: format.type === "json_schema" ? "required" : undefined,
+              revert: carried,
               onModelSwitchPrepare: prepareForModel,
               onJolliAdmitted: () => askTitle,
+              onJolliRevertResponse: carried
+                ? (headers) => {
+                    const revisions = acknowledgedRevertRevisions(carried, headers)
+                    if (revisions.size === 0) return Effect.void
+                    return sessions.setMetadata({
+                      sessionID,
+                      metadata: (metadata) => withoutAcknowledgedReverts({ id: sessionID, metadata }, revisions),
+                    })
+                  }
+                : undefined,
             })
             providerStepIndex++
 
@@ -1741,6 +1775,7 @@ const layer = Layer.effect(
         }
         return answered
       },
+      Effect.scoped,
     )
 
     const loop: (input: LoopInput) => Effect.Effect<SessionV1.WithParts> = Effect.fn("SessionPrompt.loop")(function* (

@@ -30,6 +30,7 @@ import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { LayerNodePlatform } from "@opencode-ai/core/effect/app-node-platform"
 import { ProviderError } from "@/provider/error"
 import { EgressSteps } from "@opencode-ai/core/jolli/egress-step"
+import { JOLLI_REVERT_RESULTS_HEADER } from "@opencode-ai/core/jolli/reverted-from"
 
 type ConfigModel = NonNullable<NonNullable<ConfigV1.Info["provider"]>[string]["models"]>[string]
 
@@ -1608,23 +1609,27 @@ describe("session.llm.stream", () => {
   }
 
   it.instance(
-    "follows a 409 model switch onto an OpenAI-compatible model through Chat Completions",
+    "follows the original 409 model switch when saving the revert receipt fails",
     () =>
       Effect.gen(function* () {
         const source = loadFixture("openai", "gpt-4o").model
         const targetCatalogID = "switch-compatible-model"
+        const receipt = encodeURIComponent(JSON.stringify([{ revision: "undo", status: "applied" }]))
         const first = waitRequest(
           "/responses",
           new Response(
             JSON.stringify({ code: "jolli_model_switch", provider: "openai-compatible", model: targetCatalogID }),
-            { status: 409, headers: { "Content-Type": "application/json" } },
+            {
+              status: 409,
+              headers: { "Content-Type": "application/json", [JOLLI_REVERT_RESULTS_HEADER]: receipt },
+            },
           ),
         )
         const second = waitRequest(
           "/chat/completions",
           new Response(createChatStream("Hello"), {
             status: 200,
-            headers: { "Content-Type": "text/event-stream" },
+            headers: { "Content-Type": "text/event-stream", [JOLLI_REVERT_RESULTS_HEADER]: receipt },
           }),
         )
         const resolved = yield* Provider.use.getModel(ProviderV2.ID.make("jolli-openai"), ModelV2.ID.make(source.id))
@@ -1632,6 +1637,8 @@ describe("session.llm.stream", () => {
         const user = switchUser(sessionID, resolved)
         const proposed: string[] = []
         const prepared: string[] = []
+        const observedReceipts: Array<string | undefined> = []
+        let admitted = 0
 
         yield* drain({
           user,
@@ -1641,6 +1648,15 @@ describe("session.llm.stream", () => {
           system: ["You are a helpful assistant."],
           messages: [{ role: "user", content: "Hello" }],
           tools: {},
+          onJolliAdmitted: () =>
+            Effect.sync(() => {
+              admitted++
+            }),
+          onJolliRevertResponse: (headers) =>
+            Effect.sync(() => {
+              observedReceipts.push(headers?.[JOLLI_REVERT_RESULTS_HEADER])
+              throw new Error("Local receipt write failed")
+            }),
           onModelSwitchProposal: (next) =>
             Effect.sync(() => {
               proposed.push(`${next.providerID}/${next.id}`)
@@ -1664,6 +1680,8 @@ describe("session.llm.stream", () => {
         expect(switched.body.model).toBe(targetCatalogID)
         expect(proposed).toEqual([`jolli-openai-compatible/${targetCatalogID}`])
         expect(prepared).toEqual([`jolli-openai-compatible/${targetCatalogID}`])
+        expect(observedReceipts).toEqual([receipt, receipt])
+        expect(admitted).toBe(1)
       }),
     { config: () => openAiAndCompatibleConfig("switch-compatible-model") },
   )

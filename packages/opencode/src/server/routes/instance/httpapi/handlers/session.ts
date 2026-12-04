@@ -1,4 +1,5 @@
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
+import type { EventV2 } from "@opencode-ai/core/event"
 import { Agent } from "@/agent/agent"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { EventV2Bridge } from "@/event-v2-bridge"
@@ -27,6 +28,7 @@ import {
   startTaskSession,
 } from "@opencode-ai/core/jolli/api"
 import { TASK_KEY, taskBindingOf, taskRecord } from "@opencode-ai/core/jolli/assignment"
+import { REVERTED_FROM_KEY } from "@opencode-ai/core/jolli/reverted-from"
 import { courseBindingOf, isGatewayId, type CourseBinding } from "@opencode-ai/core/jolli/binding"
 import { JolliClosedAssistants } from "@opencode-ai/core/jolli/closed-assistants"
 import { JolliCourseGuardrails } from "@opencode-ai/core/jolli/course-guardrails"
@@ -68,12 +70,8 @@ const tryParseJson = (text: string) =>
 /**
  * CARRY A SESSION'S BINDING ACROSS A METADATA WRITE THAT SAYS NOTHING ABOUT IT.
  *
- * ⚠ `setMetadata` REPLACES THE WHOLE BAG, WHICH MAKES "NOT MENTIONING THE BINDING" AND "ERASING IT"
- * THE SAME REQUEST. Today this repo has exactly one writer of session metadata, so nothing has been
- * lost yet — but the guard below is written as though the bag is shared, and the first feature to
- * write its own key would silently unbind every session it touched. Re-attaching the existing
- * binding is what makes both statements true at once: an unrelated write keeps it, and a write that
- * carries a DIFFERENT binding still reaches the guard and is judged on its merits.
+ * A metadata PATCH replaces the bag. Preserve server-owned metadata and keep the current binding
+ * when the request leaves it out. An explicitly supplied binding is checked by the route.
  */
 export function preserveBinding(
   before: Record<string, unknown> | undefined,
@@ -89,12 +87,17 @@ export function preserveBinding(
   const opener = before?.["jolliOpener"]
   /** ⚠ A TASK'S RECORD IS THE SERVER'S FOR THE SAME REASON: see `TASK_KEY`. */
   const task = before?.[TASK_KEY]
-  const rest = Object.fromEntries(Object.entries(after).filter(([key]) => key !== "jolliOpener" && key !== TASK_KEY))
+  /** ⚠ SO IS WHERE AN UNDO CUT THE CONVERSATION: dropped, the gateway would keep the undone rows. */
+  const revertedFrom = before?.[REVERTED_FROM_KEY]
+  const rest = Object.fromEntries(
+    Object.entries(after).filter(([key]) => key !== "jolliOpener" && key !== TASK_KEY && key !== REVERTED_FROM_KEY),
+  )
   return {
     ...rest,
     ...(previous === undefined || "jolli" in after ? {} : { jolli: previous }),
     ...(opener === undefined ? {} : { jolliOpener: opener }),
     ...(task === undefined ? {} : { [TASK_KEY]: task }),
+    ...(revertedFrom === undefined ? {} : { [REVERTED_FROM_KEY]: revertedFrom }),
   }
 }
 
@@ -234,6 +237,47 @@ export const refuseBindingOutsideStart = Effect.fn("SessionHttpApi.refuseBinding
   if (!(yield* opens(next))) return
   yield* Effect.logWarning("Jolli: refused to bind a session to an assistant that speaks first", { binding: next })
   return yield* Effect.fail(new HttpApiError.BadRequest({}))
+})
+
+export const applySessionUpdate = Effect.fn("SessionHttpApi.applySessionUpdate")(function* (
+  session: Session.Interface,
+  events: Pick<EventV2.Interface, "batch">,
+  sessionID: SessionID,
+  payload: typeof UpdatePayload.Type,
+  opensConversation: (binding: CourseBinding) => Effect.Effect<boolean | undefined>,
+) {
+  const requestedMetadata = payload.metadata
+  const binding = boundTo(requestedMetadata)
+  const opens = binding && parseCourseBinding(binding) ? yield* opensConversation(binding) : undefined
+  const saved = yield* events.batch(
+    Effect.gen(function* () {
+      const current = yield* SessionError.mapStorageNotFound(session.get(sessionID))
+      // The catalogue was read outside the transaction. Judge that result against the current binding
+      // and check for the first message inside the same transaction as every field of the PATCH.
+      const metadata =
+        requestedMetadata === undefined ? undefined : preserveBinding(current.metadata, requestedMetadata)
+      if (metadata !== undefined) {
+        yield* refuseRebindingAfterFirstMessage(
+          current.metadata,
+          metadata,
+          () => session.hasMessages({ sessionID }),
+          sessionID,
+        )
+        yield* refuseBindingOutsideStart(current.metadata, metadata, () => Effect.succeed(opens))
+      }
+      if (payload.title !== undefined) yield* session.setTitle({ sessionID, title: payload.title })
+      if (metadata !== undefined) yield* session.setMetadata({ sessionID, metadata })
+      if (payload.permission !== undefined) {
+        yield* session.setPermission({
+          sessionID,
+          permission: Permission.merge(current.permission ?? [], payload.permission),
+        })
+      }
+      if (payload.time?.archived !== undefined) yield* session.setArchived({ sessionID, time: payload.time.archived })
+      return yield* session.get(sessionID).pipe(Effect.orDie)
+    }).pipe(Effect.result),
+  )
+  return yield* Effect.fromResult(saved)
 })
 
 /**
@@ -620,55 +664,16 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID }
       payload: typeof UpdatePayload.Type
     }) {
-      const current = yield* requireSession(ctx.params.sessionID)
-      /**
-       * ⚠ THE BINDING IS JUDGED BEFORE ANYTHING IS WRITTEN, AND THE ORDER IS THE POINT. This
-       * handler applies four independent fields in sequence with no transaction around them, so a
-       * guard placed next to the field it guards lets the earlier ones land on a request that then
-       * answers 400 — a rename that happened on a `PATCH` the API reports as rejected. Deciding
-       * first is the cheapest way to make the refusal mean "nothing changed".
-       */
-      const metadata =
-        ctx.payload.metadata !== undefined ? preserveBinding(current.metadata, ctx.payload.metadata) : undefined
-      if (metadata !== undefined) {
-        yield* refuseRebindingAfterFirstMessage(
-          current.metadata,
-          metadata,
-          () => session.hasMessages({ sessionID: ctx.params.sessionID }),
-          ctx.params.sessionID,
+      const updated = yield* applySessionUpdate(session, events, ctx.params.sessionID, ctx.payload, opensConversation)
+      // The first admitted Jolli step can push the title for a session that has not prompted yet.
+      if (ctx.payload.title !== undefined && updated.model && isJolliProviderId(updated.model.providerID)) {
+        yield* syncTitle(updated, ctx.payload.title).pipe(
+          Effect.provideService(JolliSession.Service, jolli),
+          Effect.provide(FetchHttpClient.layer),
+          Effect.forkIn(scope),
         )
-        yield* refuseBindingOutsideStart(current.metadata, metadata, opensConversation)
       }
-
-      if (ctx.payload.title !== undefined) {
-        yield* session.setTitle({ sessionID: ctx.params.sessionID, title: ctx.payload.title })
-        /**
-         * ⚠ ONLY A SESSION THAT HAS PROMPTED A JOLLI MODEL HAS A CONVERSATION TO RENAME. `model` is
-         * written by the first prompt, so its absence means nothing reached the gateway yet — the
-         * first turn pushes that title instead (`SessionPrompt.ensureTitle`). Forked so a slow or
-         * absent gateway never holds up the rename the student is looking at.
-         */
-        if (current.model && isJolliProviderId(current.model.providerID)) {
-          yield* syncTitle(current, ctx.payload.title).pipe(
-            Effect.provideService(JolliSession.Service, jolli),
-            Effect.provide(FetchHttpClient.layer),
-            Effect.forkIn(scope),
-          )
-        }
-      }
-      if (metadata !== undefined) {
-        yield* session.setMetadata({ sessionID: ctx.params.sessionID, metadata })
-      }
-      if (ctx.payload.permission !== undefined) {
-        yield* session.setPermission({
-          sessionID: ctx.params.sessionID,
-          permission: Permission.merge(current.permission ?? [], ctx.payload.permission),
-        })
-      }
-      if (ctx.payload.time?.archived !== undefined) {
-        yield* session.setArchived({ sessionID: ctx.params.sessionID, time: ctx.payload.time.archived })
-      }
-      return yield* requireSession(ctx.params.sessionID)
+      return updated
     })
 
     const fork = Effect.fn("SessionHttpApi.fork")(function* (ctx: {

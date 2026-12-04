@@ -3,6 +3,7 @@ import { Effect, Fiber, Layer } from "effect"
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import { TestClock } from "effect/testing"
 import {
+  cancelCodingAttempt,
   fetchAssistantChoices,
   fetchConversationShares,
   fetchConversationVisibility,
@@ -522,6 +523,21 @@ describe("a request's org scope", () => {
     expect(sent?.headers["x-jolli-org-scope"]).toBe("1")
     expect(sent?.headers["x-tenant-slug"]).toBe("acme")
     expect(sent?.headers["x-org-slug"]).toBe("main")
+  })
+
+  test("cancels the exact scoped coding attempt and accepts an empty 204 response", async () => {
+    const http = stub(() => new Response(null, { status: 204 }))
+    const attempt = { turnId: "msg_1", clientAttemptId: "attempt-2" }
+    await Effect.runPromise(
+      cancelCodingAttempt(scopedRequest(home, acme), "ses_1", attempt).pipe(Effect.provide(http.layer)),
+    )
+    const sent = http.seen[0]
+    expect(sent?.method).toBe("POST")
+    expect(sent?.url).toBe("https://jolli-local.me/api/agent/convos/ses_1/coding-attempts/cancel")
+    expect(sent?.headers["x-tenant-slug"]).toBe("acme")
+    expect(sent?.headers["x-org-slug"]).toBe("main")
+    const body = sent?.body
+    expect(JSON.parse(new TextDecoder().decode(body?._tag === "Uint8Array" ? body.body : undefined))).toEqual(attempt)
   })
 
   test("the catalogue cache path ignores the scope", () => {

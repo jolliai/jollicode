@@ -16,6 +16,8 @@ import { provideTmpdirInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
+import { providerIdFor } from "@opencode-ai/core/jolli/gateway-config"
+import { revertedFromQueueOf } from "@opencode-ai/core/jolli/reverted-from"
 
 const it = testEffect(
   LayerNode.compile(
@@ -23,14 +25,18 @@ const it = testEffect(
   ),
 )
 
-const user = Effect.fn("test.user")(function* (sessionID: SessionID, agent = "default") {
+const user = Effect.fn("test.user")(function* (
+  sessionID: SessionID,
+  agent = "default",
+  providerID = ProviderV2.ID.make("openai"),
+) {
   const session = yield* Session.Service
   return yield* session.updateMessage({
     id: MessageID.ascending(),
     role: "user" as const,
     sessionID,
     agent,
-    model: { providerID: ProviderV2.ID.make("openai"), modelID: ModelV2.ID.make("gpt-4") },
+    model: { providerID, modelID: ModelV2.ID.make("gpt-4") },
     time: { created: Date.now() },
   })
 })
@@ -47,7 +53,12 @@ const userAt = Effect.fn("test.userAt")(function* (sessionID: SessionID, id: str
   })
 })
 
-const assistant = Effect.fn("test.assistant")(function* (sessionID: SessionID, parentID: MessageID, dir: string) {
+const assistant = Effect.fn("test.assistant")(function* (
+  sessionID: SessionID,
+  parentID: MessageID,
+  dir: string,
+  providerID = ProviderV2.ID.make("openai"),
+) {
   const session = yield* Session.Service
   return yield* session.updateMessage({
     id: MessageID.ascending(),
@@ -59,7 +70,7 @@ const assistant = Effect.fn("test.assistant")(function* (sessionID: SessionID, p
     cost: 0,
     tokens: { output: 0, input: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     modelID: ModelV2.ID.make("gpt-4"),
-    providerID: ProviderV2.ID.make("openai"),
+    providerID,
     parentID,
     time: { created: Date.now() },
     finish: "end_turn",
@@ -676,6 +687,41 @@ describe("revert + compact workflow", () => {
           })
           expect((yield* session.get(sid)).revert).toBeUndefined()
           expect(yield* read(path.join(dir, "a.txt"))).toBe("a3")
+        }),
+      { git: true },
+    ),
+  )
+})
+
+describe("an undo on a Jolli session records where the gateway's transcript now ends", () => {
+  const jolli = ProviderV2.ID.make(providerIdFor("openai"))
+
+  it.live(
+    "in the session row when the undo is committed, keeping both cuts in order",
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const revert = yield* SessionRevert.Service
+          const sid = (yield* session.create({})).id
+          const u1 = yield* user(sid, "default", jolli)
+          yield* text(sid, u1.id, "hello")
+          const a1 = yield* assistant(sid, u1.id, dir, jolli)
+          yield* text(sid, a1.id, "looking")
+          const call = yield* tool(sid, a1.id)
+
+          yield* revert.revert({ sessionID: sid, messageID: a1.id, partID: call.id })
+          // A pending undo can still be taken back, so nothing is recorded before it is committed.
+          expect(revertedFromQueueOf(yield* session.get(sid))).toEqual([])
+          yield* revert.cleanup(yield* session.get(sid))
+          const pending = revertedFromQueueOf(yield* session.get(sid))
+          expect(pending[0].anchors[0]).toMatchObject({ from: `${a1.id}:call-1` })
+
+          yield* revert.revert({ sessionID: sid, messageID: u1.id })
+          yield* revert.cleanup(yield* session.get(sid))
+          const cuts = revertedFromQueueOf(yield* session.get(sid))
+          expect(cuts[0]).toEqual(pending[0])
+          expect(cuts[1].anchors[0]).toMatchObject({ from: u1.id })
         }),
       { git: true },
     ),

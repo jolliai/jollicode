@@ -726,9 +726,11 @@ const send = Effect.fn("Jolli.send")(function* <A, I>(
     Effect.mapError((cause) => failed(cause)),
   )
   if (response.status >= 200 && response.status < 300) {
-    return yield* HttpClientResponse.schemaBodyJson(schema)(response).pipe(
-      Effect.mapError((cause) => failed(cause, response.status)),
-    )
+    const decode =
+      response.status === 204
+        ? Schema.decodeUnknownEffect(schema)(undefined)
+        : HttpClientResponse.schemaBodyJson(schema)(response)
+    return yield* decode.pipe(Effect.mapError((cause) => failed(cause, response.status)))
   }
   const refusal = yield* response.json.pipe(
     Effect.map(refusalOf),
@@ -1001,6 +1003,20 @@ export const fetchConversationShares = (request: GatewayRequest, sessionID: stri
 export const renameConversation = (request: GatewayRequest, sessionID: string, title: string) =>
   send(request, "PATCH", `/api/agent/convos/${encodeURIComponent(sessionID)}`, Schema.Unknown, { title }).pipe(
     Effect.asVoid,
+  )
+
+export const cancelCodingAttempt = (
+  request: GatewayRequest,
+  sessionID: string,
+  attempt: { readonly turnId: string; readonly clientAttemptId: string },
+) =>
+  send(
+    request,
+    "POST",
+    `/api/agent/convos/${encodeURIComponent(sessionID)}/coding-attempts/cancel`,
+    Schema.Void,
+    attempt,
+    "5 seconds",
   )
 
 /** Everybody seated in one course, staff and students both. */

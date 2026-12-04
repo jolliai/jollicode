@@ -7,7 +7,6 @@ import {
   Model,
   TransportReason,
   InvalidRequestReason,
-  type LLMClientShape,
   type LLMRequest,
 } from "@opencode-ai/llm"
 import * as OpenAIChat from "@opencode-ai/llm/protocols/openai-chat"
@@ -52,6 +51,12 @@ import { SessionStore } from "@opencode-ai/core/session/store"
 import { SystemContext } from "@opencode-ai/core/system-context"
 import { SystemContextRegistry } from "@opencode-ai/core/system-context/registry"
 import { providerIdFor } from "@opencode-ai/core/jolli/gateway-config"
+import {
+  JOLLI_REVERT_QUEUE_HEADER,
+  JOLLI_REVERT_RESULTS_HEADER,
+  JOLLI_REVERTED_FROM_HEADER,
+} from "@opencode-ai/core/jolli/coding-headers"
+import { revertedFromQueueOf } from "@opencode-ai/core/jolli/reverted-from"
 import { SkillGuidance } from "@opencode-ai/core/skill/guidance"
 import { CourseSkillHistory } from "@opencode-ai/core/jolli/skill-history"
 import { ReferenceGuidance } from "@opencode-ai/core/reference/guidance"
@@ -65,6 +70,7 @@ import { testEffect } from "./lib/effect"
 const requests: LLMRequest[] = []
 let response: LLMEvent[] = []
 let responses: LLMEvent[][] | undefined
+let responseHeaders: Readonly<Record<string, string>>[] | undefined
 let responseStream: Stream.Stream<LLMEvent, LLMError> | undefined
 let streamGate: Deferred.Deferred<void> | undefined
 let streamStarted: Deferred.Deferred<void> | undefined
@@ -78,24 +84,29 @@ const client = Layer.succeed(
   LLMClient.Service,
   LLMClient.Service.of({
     prepare: () => Effect.die("unused"),
-    stream: ((request: LLMRequest) => {
+    stream(request, options) {
       requests.push(request)
       if (responseStream) {
         const stream = responseStream
         responseStream = undefined
         return stream
       }
+      const headers = responseHeaders?.shift()
       const events = streamFailure
         ? Stream.fail(streamFailure)
         : Stream.fromIterable(responses === undefined ? response : (responses.shift() ?? []))
-      if (!streamGate) return events
+      if (!streamGate) {
+        return headers && options?.onResponseHeaders
+          ? Stream.unwrap(options.onResponseHeaders(headers, 200).pipe(Effect.as(events)))
+          : events
+      }
       return Stream.unwrap(
         (streamStarted ? Deferred.succeed(streamStarted, undefined) : Effect.void).pipe(
           Effect.andThen(Deferred.await(streamGate)),
           Effect.as(events),
         ),
       )
-    }) as unknown as LLMClientShape["stream"],
+    },
     generate: () => Effect.die("unused"),
   }),
 )
@@ -323,6 +334,7 @@ const setup = Effect.gen(function* () {
   currentModel = model
   skillBaselines.clear()
   responses = undefined
+  responseHeaders = undefined
   streamFailure = undefined
   responseStream = undefined
   streamGate = undefined
@@ -764,6 +776,88 @@ describe("SessionRunnerLLM", () => {
       expect(resumed?.["x-jolli-input-text"]).toBe("none")
       expect(resumed?.["x-jolli-attempt-id"]).not.toBe(first?.["x-jolli-attempt-id"])
       expect(resumed?.["x-jolli-request-id"]).not.toBe(first?.["x-jolli-request-id"])
+    }),
+  )
+
+  it.effect("retries a committed V2 undo with later anchors after a disconnected reply", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const database = yield* Database.Service
+      yield* database.db
+        .update(SessionTable)
+        .set({ metadata: { jolli: { courseId: "7", assistantId: "11" } } })
+        .where(eq(SessionTable.id, sessionID))
+        .run()
+        .pipe(Effect.orDie)
+      currentModel = Model.make({ id: "course-model", provider: providerIdFor("openai"), route: OpenAIChat.route })
+      const session = yield* SessionV2.Service
+      streamFailure = providerUnavailable()
+      const retained = yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Keep" }), resume: false })
+      expect(Exit.isFailure(yield* session.resume(sessionID).pipe(Effect.exit))).toBe(true)
+      const disconnected = requests.at(-1)?.http?.headers?.["x-jolli-assistant-message-id"]
+      if (!disconnected) throw new Error("Expected the gateway request to identify its projected assistant message")
+      streamFailure = undefined
+      response = fragmentFixture("text", "text-remove", ["Remove"]).completeEvents
+      const removed = yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Remove" }), resume: false })
+      yield* session.resume(sessionID)
+      const boundary = retained.id
+      const events = yield* EventV2.Service
+      yield* events.publish(SessionEvent.RevertEvent.Staged, {
+        sessionID,
+        timestamp: yield* DateTime.now,
+        revert: { messageID: boundary },
+      })
+      expect(revertedFromQueueOf(yield* session.get(sessionID))).toEqual([])
+      yield* session.revert.commit(sessionID)
+      const queue = revertedFromQueueOf(yield* session.get(sessionID))
+      expect(queue[0].anchors.slice(0, 2)).toEqual([
+        { from: disconnected, sourceTurnId: retained.id },
+        { from: removed.id },
+      ])
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Use a tool" }), resume: false })
+      requests.length = 0
+      responses = [
+        [
+          LLMEvent.stepStart({ index: 0 }),
+          LLMEvent.toolCall({ id: "call-undo", name: "echo", input: { text: "Continue" } }),
+          LLMEvent.stepFinish({ index: 0, reason: "tool-calls" }),
+          LLMEvent.finish({ reason: "tool-calls" }),
+        ],
+        [
+          LLMEvent.stepStart({ index: 0 }),
+          LLMEvent.toolCall({ id: "call-retry-undo", name: "echo", input: { text: "Continue again" } }),
+          LLMEvent.stepFinish({ index: 0, reason: "tool-calls" }),
+          LLMEvent.finish({ reason: "tool-calls" }),
+        ],
+        fragmentFixture("text", "text-undo", ["Done"]).completeEvents,
+      ]
+      responseHeaders = [
+        {},
+        {
+          [JOLLI_REVERT_RESULTS_HEADER]: encodeURIComponent(
+            JSON.stringify([{ revision: queue[0].revision, status: "applied" }]),
+          ),
+        },
+      ]
+      yield* session.resume(sessionID)
+      expect(requests.map((request) => request.http?.headers?.[JOLLI_REVERTED_FROM_HEADER])).toEqual([
+        disconnected,
+        disconnected,
+        undefined,
+      ])
+      const encoded = encodeURIComponent(JSON.stringify(queue))
+      expect(requests.map((request) => request.http?.headers?.[JOLLI_REVERT_QUEUE_HEADER])).toEqual([
+        encoded,
+        encoded,
+        undefined,
+      ])
+      const row = yield* database.db
+        .select({ metadata: SessionTable.metadata })
+        .from(SessionTable)
+        .where(eq(SessionTable.id, sessionID))
+        .get()
+        .pipe(Effect.orDie)
+      expect(row?.metadata).toEqual({ jolli: { courseId: "7", assistantId: "11" } })
     }),
   )
 

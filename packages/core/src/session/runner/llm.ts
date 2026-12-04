@@ -13,11 +13,15 @@ import { JolliCourseGuardrails } from "../../jolli/course-guardrails"
 import { JolliSession } from "../../jolli/session"
 import { JolliSources } from "../../jolli/sources"
 import { courseBindingOf } from "../../jolli/binding"
+import { codingAttemptCancellation, codingAttemptTracker } from "../../jolli/coding-attempt-stop"
+import { bindingOrg } from "../../jolli/org-scoped-id"
 import { inTaskSession } from "../../jolli/assignment"
 import { JOLLI_INPUT_TEXT_HEADER, jolliCodingAgentHeaders, jolliInputTextHeader } from "../../jolli/coding-headers"
+import { acknowledgedRevertRevisions, revertRequestOf, withoutAcknowledgedReverts } from "../../jolli/reverted-from"
 import { CourseSkillHistory } from "../../jolli/skill-history"
 import { isJolliProviderId } from "../../jolli/gateway-config"
 import { Cause, DateTime, Effect, FiberSet, Layer, Option, Semaphore, Stream } from "effect"
+import { eq } from "drizzle-orm"
 import { AgentV2 } from "../../agent"
 import { Config } from "../../config"
 import { Database } from "../../database/database"
@@ -38,8 +42,10 @@ import { SessionCompaction } from "../compaction"
 import { SessionEvent } from "../event"
 import { SessionHistory } from "../history"
 import { SessionInput } from "../input"
+import { SessionMessage } from "../message"
 import { SessionSchema } from "../schema"
 import { SessionStore } from "../store"
+import { SessionTable } from "../sql"
 import { type RunError, Service } from "./index"
 import { SessionRunnerModel } from "./model"
 import { createLLMEventPublisher } from "./publish-llm-event"
@@ -123,6 +129,31 @@ const layer = Layer.effect(
       return session
     })
 
+    const forgetRevertedFrom = Effect.fn("SessionRunner.forgetRevertedFrom")(function* (
+      sessionID: SessionSchema.ID,
+      revisions: ReadonlySet<string>,
+    ) {
+      if (revisions.size === 0) return
+      yield* db
+        .transaction(
+          (tx) =>
+            Effect.gen(function* () {
+              const row = yield* tx
+                .select({ metadata: SessionTable.metadata })
+                .from(SessionTable)
+                .where(eq(SessionTable.id, sessionID))
+                .get()
+              const metadata = withoutAcknowledgedReverts(
+                { id: sessionID, metadata: row?.metadata ?? undefined },
+                revisions,
+              )
+              if (metadata) yield* tx.update(SessionTable).set({ metadata }).where(eq(SessionTable.id, sessionID)).run()
+            }),
+          { behavior: "immediate" },
+        )
+        .pipe(Effect.orDie)
+    })
+
     const getContext = Effect.fn("SessionRunner.getContext")(function* (sessionID: SessionSchema.ID) {
       return yield* store.context(sessionID)
     })
@@ -188,7 +219,12 @@ const layer = Layer.effect(
         },
       ).pipe(Effect.map(SystemContext.combine))
 
-    type RequestIdentity = { turnID?: string; attemptID: string; stepIndex: number }
+    type RequestIdentity = {
+      turnID?: string
+      attemptID: string
+      stepIndex: number
+      stop: ReturnType<typeof codingAttemptTracker>
+    }
 
     const runTurnAttempt = Effect.fn("SessionRunner.runTurn")(function* (
       sessionID: SessionSchema.ID,
@@ -237,6 +273,9 @@ const layer = Layer.effect(
         identity.stepIndex = 0
       }
       const binding = courseBindingOf(session)
+      const jolliStep = isJolliProviderId(model.provider)
+      const revert = jolliStep && turnID !== undefined ? revertRequestOf(session) : undefined
+      const assistantMessageID = SessionMessage.ID.create()
       const continuesTurn =
         isJolliProviderId(model.provider) &&
         context.some((message) => message.type === "compaction") &&
@@ -271,10 +310,12 @@ const layer = Layer.effect(
               turnID,
               clientAttemptID: identity.attemptID,
               stepIndex: identity.stepIndex,
+              assistantMessageID,
               courseID: binding?.courseId,
               courseAssistantID: binding?.assistantId,
               modelID: session.model?.id,
               continuesTurn,
+              revert,
               skillMessageIds: CourseSkillHistory.merge(
                 context
                   .filter((message) => message.type === "compaction")
@@ -319,6 +360,7 @@ const layer = Layer.effect(
           providerID: ProviderV2.ID.make(model.provider),
           ...(session.model?.variant === undefined ? {} : { variant: session.model.variant }),
         },
+        messageID: assistantMessageID,
         snapshot: startSnapshot,
       })
       const withPublication = Semaphore.makeUnsafe(1).withPermit
@@ -326,7 +368,24 @@ const layer = Layer.effect(
         withPublication(publisher.publish(event, outputPaths))
       let overflowFailure: ProviderErrorEvent | undefined
       identity.stepIndex++
-      const providerStream = llm.stream(request).pipe(
+      if (jolliStep && turnID !== undefined) {
+        identity.stop.record(
+          codingAttemptCancellation(jolli, bindingOrg(session), session.id, turnID, identity.attemptID),
+        )
+      }
+      const stream = llm.stream(
+        request,
+        revert
+          ? {
+              onResponseHeaders: (headers, status) =>
+                forgetRevertedFrom(
+                  session.id,
+                  acknowledgedRevertRevisions(revert, headers, status >= 200 && status < 300),
+                ),
+            }
+          : undefined,
+      )
+      const providerStream = stream.pipe(
         Stream.runForEach((event) =>
           Effect.gen(function* () {
             if (overflowFailure || publisher.hasProviderError()) return
@@ -489,7 +548,11 @@ const layer = Layer.effect(
       const hasQueue = hasSteer ? false : yield* SessionInput.hasPending(db, input.sessionID, "queue")
       if (!input.force && !hasSteer && !hasQueue) return
       yield* failInterruptedTools(input.sessionID)
-      const identity: RequestIdentity = { attemptID: randomUUID(), stepIndex: 0 }
+      const stop = yield* Effect.acquireRelease(
+        Effect.sync(() => codingAttemptTracker(input.sessionID)),
+        (tracker) => Effect.sync(() => tracker.clear()),
+      )
+      const identity: RequestIdentity = { attemptID: randomUUID(), stepIndex: 0, stop }
       let promotion: SessionInput.Delivery | undefined = hasSteer ? "steer" : hasQueue ? "queue" : undefined
       let shouldRun = input.force || hasSteer || hasQueue
       while (shouldRun) {
@@ -505,7 +568,7 @@ const layer = Layer.effect(
         shouldRun = yield* SessionInput.hasPending(db, input.sessionID, "queue")
         promotion = shouldRun ? "queue" : undefined
       }
-    })
+    }, Effect.scoped)
 
     return Service.of({
       run,

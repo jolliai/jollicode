@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto"
 import { isJolliProviderId } from "./gateway-config"
 import { orgScopeHeaders, parseCourseBinding } from "./org-scoped-id"
+import { JOLLI_REVERT_QUEUE_HEADER, type RevertRequest } from "./reverted-from"
+
+export { JOLLI_REVERT_APPLIED_HEADER, JOLLI_REVERT_QUEUE_HEADER, JOLLI_REVERT_RESULTS_HEADER } from "./reverted-from"
 
 /**
  * What this client knows of assignment tasks, sent on a task session's start, preview, hand-in and model calls. Each
@@ -26,6 +29,16 @@ export const JOLLI_EGRESS_GUARD_HEADER = "x-jolli-egress-guard"
  * background task's result — so the gateway reads them as sources rather than as the student's words.
  */
 export const JOLLI_AGENT_TEXT_HEADER = "x-jolli-agent-text"
+
+/**
+ * Where the conversation the gateway holds now ends, sent on the first step after an undo: everything
+ * from `<messageId>`, or from the tool call `<messageId>:<toolCallId>` within it, is undone. A message
+ * id is a user message's turn id or an assistant message's id as earlier steps sent them; the call id
+ * is percent-encoded. See `REVERTED_FROM_KEY` for how long it is sent.
+ */
+export const JOLLI_REVERTED_FROM_HEADER = "x-jolli-reverted-from"
+/** The tool's zero-based position in its reply, for providers whose gateway call IDs differ. */
+export const JOLLI_REVERT_TOOL_INDEX_HEADER = "x-jolli-revert-tool-index"
 
 export function jolliInputTextHash(text: string) {
   return createHash("sha256").update(text, "utf8").digest("hex")
@@ -81,6 +94,8 @@ type JolliTurnFields = {
   readonly skillMessageIds?: ReadonlyArray<number>
   /** The device's egress guard, given only while it is ready; see {@link JOLLI_EGRESS_GUARD_HEADER}. */
   readonly egressGuard?: JolliEgressGuard
+  /** Where an undo cut the conversation, until the gateway confirms it; see {@link JOLLI_REVERTED_FROM_HEADER}. */
+  readonly revert?: RevertRequest
 }
 
 type JolliRequestTarget = {
@@ -123,6 +138,8 @@ export function jolliCodingAgentHeaders(input: JolliHelperRequest | JolliTurnReq
       ...orgScopeHeaders(scope?.org),
     }
   if (input.turnID === undefined || input.clientAttemptID === undefined || input.stepIndex === undefined) return {}
+  const firstAnchor = input.revert?.markers[0].anchors[0]
+  const legacyAnchor = firstAnchor && /^[!-~]+$/.test(firstAnchor.from) ? firstAnchor : undefined
   return {
     [JOLLI_CODE_PARTICIPATION_HEADER]: JOLLI_CODE_PARTICIPATION_VERSION,
     "x-jolli-conversation-id": input.sessionID,
@@ -132,6 +149,11 @@ export function jolliCodingAgentHeaders(input: JolliHelperRequest | JolliTurnReq
     "x-jolli-step-index": String(input.stepIndex),
     ...(input.assistantMessageID ? { "x-jolli-assistant-message-id": input.assistantMessageID } : {}),
     ...(input.skillMessageIds?.length ? { "x-jolli-skill-message-ids": input.skillMessageIds.join(",") } : {}),
+    ...(input.revert ? { [JOLLI_REVERT_QUEUE_HEADER]: input.revert.value } : {}),
+    ...(legacyAnchor ? { [JOLLI_REVERTED_FROM_HEADER]: legacyAnchor.from } : {}),
+    ...(legacyAnchor?.toolIndex !== undefined
+      ? { [JOLLI_REVERT_TOOL_INDEX_HEADER]: String(legacyAnchor.toolIndex) }
+      : {}),
     ...(input.egressGuard
       ? {
           [JOLLI_EGRESS_GUARD_HEADER]: `engine=${input.egressGuard.engine}; schema=${input.egressGuard.schema}; rules=${input.egressGuard.rules}`,
