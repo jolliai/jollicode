@@ -1,6 +1,6 @@
 import { safeChatFilename } from "@opencode/jolli/group-chat-rules"
 import { Clock, Duration, Effect, Option, Schema } from "effect"
-import type { HttpClient } from "effect/http"
+import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
 import { Jolli } from "@opencode/schema/jolli"
 import { fetchAssistantChoices, fetchModelIndex, JolliApiError, scopedRequest, type GatewayRequest } from "./api.js"
 import { JolliGroupChat, groupJson, requestHeaders, STREAM_IDLE_MS } from "./group-chat.js"
@@ -15,6 +15,15 @@ export const make = Effect.fn("JolliGroupChatResources.make")(function* (options
   const context = yield* Effect.context<HttpClient.HttpClient>()
   const clock = yield* Clock.Clock
   const run = Effect.runPromiseWith(context)
+  // Retain the API decoders while sending composer reads through the same account-bound transport as chat reads.
+  const outbound = HttpClient.make((request) =>
+    Effect.tryPromise({
+      try: (signal) =>
+        options.send(request.url, { method: request.method, headers: request.headers, signal, redirect: "error" }),
+      catch: (cause) =>
+        new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request, cause }) }),
+    }).pipe(Effect.map((response) => HttpClientResponse.fromWeb(request, response))),
+  )
   /** Node requires duplex for streamed request bodies; Bun accepts the same option. */
   function streamed(init: RequestInit): RequestInit {
     return Object.assign(init, { duplex: "half" })
@@ -68,10 +77,14 @@ export const make = Effect.fn("JolliGroupChatResources.make")(function* (options
     const target = options.chat.chatRequest(request, id)
     const spaceId = opened?.detail.spaceId
     const [models, assistants] = await Promise.all([
-      run(fetchModelIndex(target.request)).catch(() => undefined),
+      run(fetchModelIndex(target.request).pipe(Effect.provideService(HttpClient.HttpClient, outbound))).catch(
+        () => undefined,
+      ),
       spaceId === undefined || spaceId === null
         ? undefined
-        : run(fetchAssistantChoices(target.request, spaceId)).catch(() => undefined),
+        : run(
+            fetchAssistantChoices(target.request, spaceId).pipe(Effect.provideService(HttpClient.HttpClient, outbound)),
+          ).catch(() => undefined),
     ])
     return {
       models: models ? Array.from(models.values(), (model) => ({ id: model.id, name: model.name })) : [],

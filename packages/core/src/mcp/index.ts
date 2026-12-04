@@ -48,6 +48,7 @@ import { McpConnection } from "./connection.js"
 import type { McpError } from "./errors.js"
 import { McpPool } from "./pool.js"
 import { McpTarget } from "./target.js"
+import { McpBuiltin } from "./builtin.js"
 
 export const ServerName = Schema.String.pipe(Schema.brand("MCP.ServerName"))
 export type ServerName = typeof ServerName.Type
@@ -250,6 +251,7 @@ const offline = (phase: Phase): Offline => {
 type AttachedEntry = {
   readonly scope: Scope.Closeable
   readonly client: McpClient.Connection
+  readonly owner?: object
   tools: ReadonlyArray<Tool>
 }
 
@@ -303,7 +305,14 @@ export interface Interface extends State.Transformable<Editor> {
    * `name` like any server's. Attaching a name again stacks the new connection on top: it serves the
    * name until it closes, then the most recent remaining connection takes over.
    */
-  readonly attach: (name: string, transport: Transport) => Effect.Effect<void, McpClient.ConnectError, Scope.Scope>
+  readonly attach: (
+    name: string,
+    transport: Transport,
+    options?: { readonly owner?: object; readonly executionTimeout?: number },
+  ) => Effect.Effect<void, McpClient.ConnectError, Scope.Scope>
+  /** JOLLI: private host capability checks and refresh; absent from the plugin API. */
+  readonly servedBy: (server: string) => Effect.Effect<object | undefined>
+  readonly relist: (server: string, owner: object) => Effect.Effect<void>
   readonly tools: () => Effect.Effect<Tool[]>
   /**
    * Waits for servers that are still connecting, each until it settles or until its startup grace
@@ -1003,8 +1012,18 @@ export const layer = (options?: Options) =>
 
       // The handshake runs interruptibly and outside the lock, so a stalled client never blocks detach or
       // fallback for its name; the lock only guards adding the finished connection to the stack.
-      const attach = Effect.fnUntraced(function* (name: ServerName, transport: Transport) {
+      const attach = Effect.fnUntraced(function* (
+        name: ServerName,
+        transport: Transport,
+        attachment?: { readonly owner?: object; readonly executionTimeout?: number },
+      ) {
         const { McpClient } = yield* Effect.promise(() => import("./client.js"))
+        // JOLLI: a client-supplied name is never authority to serve a built-in namespace.
+        const owner = McpBuiltin.reserved(name)
+        if (owner && owner !== attachment?.owner) {
+          yield* Effect.promise(() => transport.close()).pipe(Effect.ignore)
+          return yield* new McpClient.ConnectError({ server: name, message: "MCP namespace is reserved by the host" })
+        }
         const scope = yield* Effect.acquireRelease(Scope.fork(root), (scope) => Scope.close(scope, Exit.void))
         // The client registers its own close only once initialized; closing the scope mid-handshake (caller
         // interruption or Location shutdown) must still close the transport right away.
@@ -1012,7 +1031,7 @@ export const layer = (options?: Options) =>
         let closed = false
         const result = yield* McpClient.connect({
           server: name,
-          target: { type: "attached", transport },
+          target: { type: "attached", transport, executionTimeout: attachment?.executionTimeout },
           directory: location.directory,
           elicitation,
           clientInfo: options?.clientInfo,
@@ -1039,11 +1058,18 @@ export const layer = (options?: Options) =>
             yield* Scope.close(scope, Exit.void)
             return yield* new McpClient.ConnectError({ server: name, message: "Connection closed" })
           }
-          const entry: AttachedEntry = { scope, client: result.connection, tools: toAttachedTools(name, result.tools) }
+          const entry: AttachedEntry = {
+            scope,
+            client: result.connection,
+            owner: attachment?.owner,
+            tools: toAttachedTools(name, result.tools),
+          }
           attached.set(name, [...(attached.get(name) ?? []), entry])
           const locked = <E>(effect: Effect.Effect<void, E>) =>
             fork(effect.pipe(attachedLocks.withLock(name), Effect.ignore))
           result.connection.onClose(() => locked(detach(name, entry)))
+          // JOLLI: a restarted legacy HTTP server invalidates an attachment without closing its socket.
+          result.connection.onSessionExpired(() => locked(detach(name, entry)))
           // Bounded like fallback so a connection that stalls after announcing a change cannot hold the lock.
           const refresh = result.connection.tools().pipe(
             Effect.timeout(FALLBACK_LIST_TIMEOUT),
@@ -1068,7 +1094,14 @@ export const layer = (options?: Options) =>
       const overrides = new Map<ServerName, Mcp.ServerConfig | false>()
       const reconcileLock = Semaphore.makeUnsafe(1)
       const reconcile = Effect.fnUntraced(function* () {
-        const servers = state.get()
+        // JOLLI: filter before registration, including OAuth integration registration.
+        const configured = Array.from(state.get())
+        yield* Effect.forEach(
+          configured.filter(([name]) => McpBuiltin.reserved(name)),
+          ([server]) => Effect.logWarning("ignoring configured MCP server in a reserved namespace", { server }),
+          { discard: true },
+        )
+        const servers = new Map(configured.filter(([name]) => !McpBuiltin.reserved(name)))
         if (!booted) {
           booted = true
           const started = yield* Clock.currentTimeMillis
@@ -1204,8 +1237,20 @@ export const layer = (options?: Options) =>
           overrides.set(name, false)
           yield* state.reload()
         }),
-        attach: Effect.fn("MCP.attach")(function* (client, transport) {
-          yield* attach(ServerName.make(client), transport)
+        attach: Effect.fn("MCP.attach")(function* (client, transport, attachment) {
+          yield* attach(ServerName.make(client), transport, attachment)
+        }),
+        servedBy: (server) => Effect.sync(() => attached.get(ServerName.make(server))?.at(-1)?.owner),
+        relist: Effect.fn("MCP.relist")(function* (server, owner) {
+          const name = ServerName.make(server)
+          yield* Effect.gen(function* () {
+            const entry = attached.get(name)?.at(-1)
+            if (!entry || entry.owner !== owner) return
+            const listed = yield* entry.client.tools().pipe(Effect.timeout(FALLBACK_LIST_TIMEOUT), Effect.option)
+            if (listed._tag === "None" || attached.get(name)?.at(-1) !== entry) return
+            entry.tools = toAttachedTools(name, listed.value)
+            yield* bus.publish(McpEvent.ToolsChanged, { server: name })
+          }).pipe(attachedLocks.withLock(name))
         }),
         // Reads report what is connected now; servers still starting contribute once they publish a change.
         tools: Effect.fn("MCP.tools")(function* () {

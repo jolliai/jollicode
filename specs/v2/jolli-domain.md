@@ -173,7 +173,7 @@ CI 的 Linux 单元测试任务直接运行 Jolli 编译探针，覆盖 PR 和�
 
 - 阶段 3 的来源与约束见 [凭据桥接草案](./jolli-credential-bridge.md)。真实 integration/OAuth、原生 Credential 桥接、锁与双表事务尚未由当前领域测试验收。
 - 阶段 4 的候选设计见 [可信准入草案](./jolli-admission.md)。服务端 provenance、Inbox/投递关系、全局顺序、Bus commit 和命令稳定 ID 仍待设计验证，不成为阶段 2 的实现门槛。公开契约一旦修改，在修改所属阶段即时执行 client codegen。
-- 阶段 5–6 负责群聊传输、MCP client、EventFeed、资源读取和 Jolli HTTP 路由。当前群聊 event inventory 没有自动成为公开协议。
+- 阶段 5 的课程 MCP、工具门禁与群聊 Core feed 见 [实施记录](./jolli-mcp.md)。阶段 6 继续负责 EventFeed、公开资源读取与 Jolli HTTP 路由；群聊 event inventory 不自动成为公开协议。
 - Windows 已安装旧客户端为 `@jolli.ai/jollicode` 0.0.1，其两个样本到 `20260922032558_jolli_credential`，没有后来的群聊/admission 表及两列。它们能验证旧凭据结构和历史升级，不能替代固定源完整 schema 的 admission 回归。隔离脱敏副本已通过真实升级验证，分别保留 5/1 个会话及 74/2 条消息，外键检查均为 0。结果仅代表这两个旧结构，不能代表后来的 admission 数据或其他平台。
 - 第一阶段已用回归测试覆盖仅投影和混合会话正文导入，以及删除会话时的归档清理。支持版本的真实历史样本、旧 Desktop/回滚 CLI 共存及跨平台包装仍需各自验收。
 - 正式冻结点、受支持版本边界、产品裁剪和 jolliedu 服务端契约继续由迁移交接登记。无依赖的规则迁移不等待这些外部工作，相关 SQL、登录和端到端承诺则按各自证据关闭。
@@ -195,4 +195,4 @@ CI 的 Linux 单元测试任务直接运行 Jolli 编译探针，覆盖 PR 和�
 - 阶段 4 在宿主侧将 v2 工具名 `shell` 映射为 `bash`，出口识别和秘密匹配都使用映射后的名字。领域引擎和网关共享向量保留 `bash`。验收覆盖原生 `shell` 工具调用，并单独验证 CodeMode `fetch` 的实际出站 URL、请求头、请求体及重定向请求。CodeMode 当前执行原生 `webfetch` 权限检查，Jolli 出站检查由阶段 4 接入。
 - 阶段 4 构建 `createJolliInput` 时，`hash` 使用 `C/coding-hash.ts` 的 `jolliInputTextHash`，对 UTF-8 输入返回 SHA-256 hex；`closingNote` 使用 `packages/core/src/session/runner/max-steps.ts` 的实际 `MAX_STEPS_PROMPT`。
 - 阶段 5–6 由凭据生命周期在登出和切换账号时调用正在使用的 `JolliGroupChat.reset()`，清除 home、tenant 功能开关、环境和未完成的读取。新身份开始服务前完成重置，并断开旧身份的通知流。迟到的旧列表保持不完整，不能触发离线副本删除。
-- 阶段 5 的 MCP transport 接线调用 `jolliMcpFetch` 并提供同一次读取的 token、账号身份和可选的可信 home tenant，以及会话组织 scope 和实际 transport。路由头由该组织 scope 或可信 home tenant 生成。凭据续期须绑定原请求的账号，真实网关须验收组织访问控制。MCP 发现请求开始时从目录缓存读取代次，写入时传回同一代次。登出或切换账号时，清理目录缓存应先使已有 egress 和 MCP 结果失效。当前只有领域测试调用 MCP transport。
+- 阶段 5 的 MCP transport 接线调用 `jolliMcpFetch` 并提供同一次读取的 token、账号身份和可选的可信 home tenant，以及会话组织 scope 和实际 transport。路由头由该组织 scope 或可信 home tenant 生成。凭据续期须绑定原请求的账号，真实网关须验收组织访问控制。MCP 发现请求开始时从目录缓存读取代次，写入时传回同一代次。登出或切换账号时，清理目录缓存应先使已有 egress 和 MCP 结果失效。同账号重新登录依据 credential ID 的变化释放旧连接；工具发送前还核验原主请求身份和 Session 账号归属。

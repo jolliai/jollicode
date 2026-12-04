@@ -25,6 +25,8 @@ export const name = (server: string, tool: string) =>
   effectiveName({ name: tool, options: { namespace: namespace(server) } })
 
 export interface Interface {
+  /** Initial registry transform is installed, without waiting for external MCP servers. */
+  readonly ready: Effect.Effect<void>
   /**
    * Wait for the initial MCP tool registration, give servers still connecting a bounded chance to
    * finish, then bring the registry up to date without waiting for the debounced reload.
@@ -140,6 +142,7 @@ export const layer = Layer.effect(
       Effect.forkScoped({ startImmediately: true }),
     )
     return Service.of({
+      ready: Fiber.await(initial).pipe(Effect.asVoid),
       flush: Effect.gen(function* () {
         yield* Fiber.await(initial)
         yield* mcp.awaitStartup()

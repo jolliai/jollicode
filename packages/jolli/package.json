@@ -26,6 +26,7 @@
     "./coding-headers": "./src/coding-headers.ts",
     "./command-template": "./src/command-template.ts",
     "./course-guardrails": "./src/course-guardrails.ts",
+    "./course-tools": "./src/course-tools.ts",
     "./credential-error": "./src/credential-error.ts",
     "./egress-outlets": "./src/egress-outlets.ts",
     "./egress-report": "./src/egress-report.ts",

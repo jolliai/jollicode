@@ -119,6 +119,7 @@ const scenarios = {
   "before-checkpoint": "keeps the settled answer and evidence hidden by ordinary compaction",
   overflow: "excludes answers and evidence outside the overflow replay window",
   delegated: "attributes a foreground child's evidence only when the parent returned its exact result",
+  mixed: "attributes course evidence following an image in the model-visible tool result",
 }
 
 for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scenarios>) {
@@ -370,7 +371,18 @@ for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scen
             assistantMessageID: toolMessage,
             id,
             executed: false,
-            content: [{ type: "text", text: delivery === "delegated" ? result : handout }],
+            content: [
+              ...(delivery === "mixed"
+                ? [
+                    {
+                      type: "file" as const,
+                      uri: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6N0AAAAASUVORK5CYII=",
+                      mime: "image/png",
+                    },
+                  ]
+                : []),
+              { type: "text", text: delivery === "delegated" ? result : handout },
+            ],
           },
         ],
         [SessionEvent.Text.Started, { sessionID, assistantMessageID: toolMessage, ordinal: 1 }],

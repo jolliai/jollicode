@@ -28,8 +28,10 @@ import { Jolli } from "@opencode/schema/jolli"
 import { Location } from "@opencode/schema/location"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { SessionMessage } from "@opencode/schema/session-message"
+import { verifyGroupFeed } from "./jolli-group-feed-probe.js"
 
 export async function probe() {
+  await verifyGroupFeed()
   const directory = process.cwd()
   const database = Database.layer({ path: path.join(directory, "probe.db") }).pipe(
     // Use an isolated Global even when the compiled executable is run independently.
