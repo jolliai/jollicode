@@ -7476,6 +7476,1231 @@ pub struct CredentialRemoveInput {
     pub credential_id: CredentialID,
 }
 
+/// Input of `Client::experimental_jolli_course_list`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliCourseListInput {
+    pub fresh: Option<bool>,
+}
+
+literal_enum! {
+/// `Jolli.CatalogStatus`
+JolliCatalogStatus {
+    Ok => "ok",
+    Unreachable => "unreachable",
+}
+}
+
+literal_enum! {
+/// `Jolli.CourseKind`
+JolliCourseKind {
+    Standard => "standard",
+    Code => "code",
+}
+}
+
+literal_enum! {
+JolliCourseStatus {
+    Draft => "draft",
+    Published => "published",
+    Archived => "archived",
+}
+}
+
+literal_enum! {
+/// `Jolli.CourseEntryState`
+JolliCourseEntryState {
+    Open => "open",
+    Draft => "draft",
+    NotYet => "not-yet",
+    Ended => "ended",
+    Archived => "archived",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliCourseOrg {
+    #[serde(rename = "institutionName")]
+    pub institution_name: String,
+    #[serde(rename = "orgName")]
+    pub org_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JolliCourse {
+    pub id: String,
+    pub code: String,
+    pub title: String,
+    pub kind: JolliCourseKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub accent: i64,
+    #[serde(rename = "assistantIds")]
+    pub assistant_ids: Vec<String>,
+    pub status: JolliCourseStatus,
+    #[serde(rename = "entryState")]
+    pub entry_state: JolliCourseEntryState,
+    #[serde(rename = "endsOn", default)]
+    pub ends_on: Option<String>,
+    #[serde(rename = "isStaff", default, skip_serializing_if = "Option::is_none")]
+    pub is_staff: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org: Option<JolliCourseOrg>,
+}
+
+literal_enum! {
+/// `Jolli.AssistantKind`
+JolliAssistantKind {
+    Standard => "standard",
+    Code => "code",
+}
+}
+
+literal_enum! {
+/// `Jolli.AssistantIcon`
+JolliAssistantIcon {
+    Sparkles => "Sparkles",
+    Gavel => "Gavel",
+    FlaskConical => "FlaskConical",
+    Clock => "Clock",
+    GitPullRequest => "GitPullRequest",
+    Terminal => "Terminal",
+    MessageCircleQuestion => "MessageCircleQuestion",
+    Presentation => "Presentation",
+    UserCheck => "UserCheck",
+    BookOpen => "BookOpen",
+    Compass => "Compass",
+    Lightbulb => "Lightbulb",
+    Microscope => "Microscope",
+    PenLine => "PenLine",
+    Scale => "Scale",
+    Users => "Users",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliAssistantGuardrails {
+    #[serde(rename = "neverGiveDirectAnswers")]
+    pub never_give_direct_answers: bool,
+    #[serde(rename = "restrictToMaterials")]
+    pub restrict_to_materials: bool,
+    #[serde(rename = "showCitations")]
+    pub show_citations: bool,
+    #[serde(rename = "weeklyTokenCap", serialize_with = "crate::ser::number")]
+    pub weekly_token_cap: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliCoachingRubric {
+    #[serde(rename = "coachTheQuestion")]
+    pub coach_the_question: bool,
+    #[serde(rename = "coachTheProcess")]
+    pub coach_the_process: bool,
+    #[serde(rename = "coachTheModelChoice")]
+    pub coach_the_model_choice: bool,
+    pub instructions: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliAssistantSkill {
+    #[serde(rename = "skillId")]
+    pub skill_id: String,
+    pub name: String,
+    pub instructions: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+literal_enum! {
+JolliAssistantStatus {
+    Draft => "draft",
+    Live => "live",
+    Paused => "paused",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JolliAssistant {
+    pub id: String,
+    #[serde(rename = "courseId")]
+    pub course_id: String,
+    pub name: String,
+    pub kind: JolliAssistantKind,
+    pub blurb: String,
+    pub icon: JolliAssistantIcon,
+    pub accent: i64,
+    #[serde(rename = "isDefault", default, skip_serializing_if = "Option::is_none")]
+    pub is_default: Option<bool>,
+    pub instructions: String,
+    #[serde(rename = "allowedModelIds")]
+    pub allowed_model_ids: Vec<String>,
+    #[serde(rename = "modelId", default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    pub guardrails: JolliAssistantGuardrails,
+    pub coaching: JolliCoachingRubric,
+    pub skills: Vec<JolliAssistantSkill>,
+    pub status: JolliAssistantStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
+    #[serde(
+        rename = "startsAt",
+        default,
+        deserialize_with = "crate::de::double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub starts_at: Option<Option<String>>,
+    #[serde(
+        rename = "endsAt",
+        default,
+        deserialize_with = "crate::de::double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ends_at: Option<Option<String>>,
+    #[serde(rename = "directChatEnabled", default, skip_serializing_if = "Option::is_none")]
+    pub direct_chat_enabled: Option<bool>,
+    #[serde(rename = "opensConversation", default, skip_serializing_if = "Option::is_none")]
+    pub opens_conversation: Option<bool>,
+    #[serde(rename = "includeAssignments", default, skip_serializing_if = "Option::is_none")]
+    pub include_assignments: Option<bool>,
+}
+
+literal_enum! {
+/// `Jolli.ModelTier`
+JolliModelTier {
+    Premium => "premium",
+    Economy => "economy",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliViewer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JolliCatalog {
+    pub status: JolliCatalogStatus,
+    pub courses: Vec<JolliCourse>,
+    pub assistants: Vec<JolliAssistant>,
+    #[serde(rename = "modelTiers")]
+    pub model_tiers: IndexMap<String, JolliModelTier>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewer: Option<JolliViewer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+/// Output of `Client::experimental_jolli_course_list`.
+pub type ExperimentalJolliCourseListOutput = JolliCatalog;
+
+/// Input of `Client::experimental_jolli_session_start`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliSessionStartInput {
+    pub id: Option<SessionID>,
+    pub title: Option<String>,
+    pub agent: Option<AgentID>,
+    pub model: Option<ModelRef>,
+    pub location: Option<LocationPublicRef>,
+    pub course_id: String,
+    pub assistant_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliStartResultStarted {
+    pub status: tag::Started,
+    pub session: SessionInfo,
+    pub opener: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliStartResultRefused {
+    pub status: tag::Refused,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliStartResultUnreachable {
+    pub status: tag::Unreachable,
+}
+
+/// `Jolli.StartResult`, tagged by `status`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum JolliStartResult {
+    Started(JolliStartResultStarted),
+    Refused(JolliStartResultRefused),
+    Unreachable(JolliStartResultUnreachable),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for JolliStartResult {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl JolliStartResult {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("status").as_str() {
+            Some("started") => raw.variant().map(Self::Started),
+            Some("refused") => raw.variant().map(Self::Refused),
+            Some("unreachable") => raw.variant().map(Self::Unreachable),
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl JolliStartResult {
+    /// The `status` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::Started(value) => value.status.as_str(),
+            Self::Refused(value) => value.status.as_str(),
+            Self::Unreachable(value) => value.status.as_str(),
+            Self::Unknown(value) => value.get("status").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+}
+
+/// Output of `Client::experimental_jolli_session_start`.
+pub type ExperimentalJolliSessionStartOutput = JolliStartResult;
+
+/// Input of `Client::experimental_jolli_session_get`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliSessionGetInput {
+    pub session_id: SessionID,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliSessionState {
+    pub opened: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opener: Option<String>,
+}
+
+/// Output of `Client::experimental_jolli_session_get`.
+pub type ExperimentalJolliSessionGetOutput = JolliSessionState;
+
+/// Input of `Client::experimental_jolli_share_get`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliShareGetInput {
+    pub session_id: SessionID,
+}
+
+literal_enum! {
+/// `Jolli.ShareStatus`
+JolliShareStatus {
+    Ok => "ok",
+    Unsynced => "unsynced",
+    Unreachable => "unreachable",
+    Refused => "refused",
+}
+}
+
+literal_enum! {
+/// `Jolli.ShareAccess`
+JolliShareAccess {
+    View => "view",
+    Comment => "comment",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JolliSessionReaderPerson {
+    pub kind: tag::Person,
+    #[serde(rename = "userId")]
+    pub user_id: i64,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub access: JolliShareAccess,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JolliSessionReaderClass {
+    pub kind: tag::Class,
+    #[serde(rename = "classSize")]
+    pub class_size: i64,
+    pub access: JolliShareAccess,
+}
+
+/// `Jolli.SessionReader`, tagged by `kind`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum JolliSessionReader {
+    Person(JolliSessionReaderPerson),
+    Class(JolliSessionReaderClass),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for JolliSessionReader {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl JolliSessionReader {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("kind").as_str() {
+            Some("person") => raw.variant().map(Self::Person),
+            Some("class") => raw.variant().map(Self::Class),
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl JolliSessionReader {
+    /// The `kind` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::Person(value) => value.kind.as_str(),
+            Self::Class(value) => value.kind.as_str(),
+            Self::Unknown(value) => value.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+
+    /// The `access` field, of the members that have it.
+    pub fn access(&self) -> Option<&JolliShareAccess> {
+        match self {
+            Self::Person(value) => Some(&value.access),
+            Self::Class(value) => Some(&value.access),
+            Self::Unknown(_) => None,
+        }
+    }
+}
+
+literal_enum! {
+JolliShareMemberKind {
+    Staff => "staff",
+    Student => "student",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JolliShareMember {
+    #[serde(rename = "userId")]
+    pub user_id: i64,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub kind: JolliShareMemberKind,
+}
+
+literal_enum! {
+JolliSessionShareRoster {
+    Ok => "ok",
+    Unavailable => "unavailable",
+}
+}
+
+literal_enum! {
+/// `Jolli.ShareRefusal`
+JolliShareRefusal {
+    AccessNotWritable => "access_not_writable",
+    SubjectNotInCourse => "subject_not_in_course",
+    SubjectIsOwner => "subject_is_owner",
+    ConversationHasNoCourse => "conversation_has_no_course",
+    Unknown2 => "unknown",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JolliSessionShare {
+    pub status: JolliShareStatus,
+    #[serde(rename = "courseId", default)]
+    pub course_id: Option<String>,
+    #[serde(rename = "courseCode", default)]
+    pub course_code: Option<String>,
+    pub readers: Vec<JolliSessionReader>,
+    pub members: Vec<JolliShareMember>,
+    #[serde(rename = "classSize")]
+    pub class_size: i64,
+    pub roster: JolliSessionShareRoster,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<JolliShareRefusal>,
+}
+
+/// Output of `Client::experimental_jolli_share_get`.
+pub type ExperimentalJolliShareGetOutput = JolliSessionShare;
+
+/// Input of `Client::experimental_jolli_share_readers`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliShareReadersInput {
+    pub session_id: SessionID,
+}
+
+/// Output of `Client::experimental_jolli_share_readers`.
+pub type ExperimentalJolliShareReadersOutput = JolliSessionShare;
+
+/// `Jolli.ShareSubject`
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum JolliShareSubject {
+    Number(i64),
+    String(String),
+    /// A shape this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for JolliShareSubject {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl JolliShareSubject {
+    fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::Number(member));
+        }
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::String(member));
+        }
+        raw.unknown().map(Self::Unknown)
+    }
+}
+
+/// Input of `Client::experimental_jolli_share_add`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExperimentalJolliShareAddInput {
+    pub session_id: SessionID,
+    pub subject: JolliShareSubject,
+}
+
+/// Output of `Client::experimental_jolli_share_add`.
+pub type ExperimentalJolliShareAddOutput = JolliSessionShare;
+
+/// Input of `Client::experimental_jolli_share_remove`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliShareRemoveInput {
+    pub session_id: SessionID,
+    pub subject: String,
+}
+
+/// Output of `Client::experimental_jolli_share_remove`.
+pub type ExperimentalJolliShareRemoveOutput = JolliSessionShare;
+
+string_type!(JolliGroupChatID, "`Jolli.GroupChatID`");
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliReferenceTargetGroup {
+    pub kind: tag::Group,
+    #[serde(rename = "chatID")]
+    pub chat_id: JolliGroupChatID,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliReferenceTargetCourse {
+    pub kind: tag::Course,
+    #[serde(rename = "courseId")]
+    pub course_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliReferenceTargetAccount {
+    pub kind: tag::Account,
+}
+
+/// `Jolli.ReferenceTarget`, tagged by `kind`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum JolliReferenceTarget {
+    Group(JolliReferenceTargetGroup),
+    Course(JolliReferenceTargetCourse),
+    Account(JolliReferenceTargetAccount),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for JolliReferenceTarget {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl JolliReferenceTarget {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("kind").as_str() {
+            Some("group") => raw.variant().map(Self::Group),
+            Some("course") => raw.variant().map(Self::Course),
+            Some("account") => raw.variant().map(Self::Account),
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl JolliReferenceTarget {
+    /// The `kind` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::Group(value) => value.kind.as_str(),
+            Self::Course(value) => value.kind.as_str(),
+            Self::Account(value) => value.kind.as_str(),
+            Self::Unknown(value) => value.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliReferenceMaterial {
+    pub kind: tag::Material,
+    #[serde(rename = "materialId")]
+    pub material_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliReferenceAssignment {
+    pub kind: tag::Assignment,
+    #[serde(rename = "courseId")]
+    pub course_id: i64,
+    #[serde(rename = "assignmentId")]
+    pub assignment_id: i64,
+    #[serde(rename = "staffView")]
+    pub staff_view: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliReferenceArtifact {
+    pub kind: tag::Artifact,
+    #[serde(rename = "artifactId")]
+    pub artifact_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliReferenceAttachment {
+    pub kind: tag::Attachment,
+    #[serde(rename = "attachmentId")]
+    pub attachment_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliReferenceAssignmentFile {
+    pub kind: tag::AssignmentFile,
+    #[serde(rename = "courseId")]
+    pub course_id: i64,
+    #[serde(rename = "assignmentId")]
+    pub assignment_id: i64,
+    #[serde(rename = "taskId")]
+    pub task_id: i64,
+    #[serde(rename = "fileId")]
+    pub file_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliReferenceAssignmentDoc {
+    pub kind: tag::AssignmentDoc,
+    #[serde(rename = "courseId")]
+    pub course_id: i64,
+    #[serde(rename = "assignmentId")]
+    pub assignment_id: i64,
+    #[serde(rename = "taskId")]
+    pub task_id: i64,
+    #[serde(rename = "docId")]
+    pub doc_id: i64,
+    pub submitted: bool,
+}
+
+/// `Jolli.Reference`, tagged by `kind`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum JolliReference {
+    Material(JolliReferenceMaterial),
+    Assignment(JolliReferenceAssignment),
+    Artifact(JolliReferenceArtifact),
+    Attachment(JolliReferenceAttachment),
+    AssignmentFile(JolliReferenceAssignmentFile),
+    AssignmentDoc(JolliReferenceAssignmentDoc),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for JolliReference {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl JolliReference {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("kind").as_str() {
+            Some("material") => raw.variant().map(Self::Material),
+            Some("assignment") => raw.variant().map(Self::Assignment),
+            Some("artifact") => raw.variant().map(Self::Artifact),
+            Some("attachment") => raw.variant().map(Self::Attachment),
+            Some("assignmentFile") => raw.variant().map(Self::AssignmentFile),
+            Some("assignmentDoc") => raw.variant().map(Self::AssignmentDoc),
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl JolliReference {
+    /// The `kind` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::Material(value) => value.kind.as_str(),
+            Self::Assignment(value) => value.kind.as_str(),
+            Self::Artifact(value) => value.kind.as_str(),
+            Self::Attachment(value) => value.kind.as_str(),
+            Self::AssignmentFile(value) => value.kind.as_str(),
+            Self::AssignmentDoc(value) => value.kind.as_str(),
+            Self::Unknown(value) => value.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+
+    /// The `courseId` field, of the members that have it.
+    pub fn course_id(&self) -> Option<i64> {
+        match self {
+            Self::Assignment(value) => Some(value.course_id),
+            Self::AssignmentFile(value) => Some(value.course_id),
+            Self::AssignmentDoc(value) => Some(value.course_id),
+            Self::Material(_) | Self::Artifact(_) | Self::Attachment(_) | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `assignmentId` field, of the members that have it.
+    pub fn assignment_id(&self) -> Option<i64> {
+        match self {
+            Self::Assignment(value) => Some(value.assignment_id),
+            Self::AssignmentFile(value) => Some(value.assignment_id),
+            Self::AssignmentDoc(value) => Some(value.assignment_id),
+            Self::Material(_) | Self::Artifact(_) | Self::Attachment(_) | Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `taskId` field, of the members that have it.
+    pub fn task_id(&self) -> Option<i64> {
+        match self {
+            Self::AssignmentFile(value) => Some(value.task_id),
+            Self::AssignmentDoc(value) => Some(value.task_id),
+            Self::Material(_) | Self::Assignment(_) | Self::Artifact(_) | Self::Attachment(_) | Self::Unknown(_) => {
+                None
+            }
+        }
+    }
+}
+
+literal_enum! {
+ExperimentalJolliReferenceReadInputOperation {
+    Read => "read",
+    Content => "content",
+    Page => "page",
+    Map => "map",
+    Plan => "plan",
+}
+}
+
+/// Input of `Client::experimental_jolli_reference_read`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExperimentalJolliReferenceReadInput {
+    pub target: JolliReferenceTarget,
+    pub reference: JolliReference,
+    pub operation: ExperimentalJolliReferenceReadInputOperation,
+}
+
+literal_enum! {
+JolliGroupChatResultStatus {
+    Ok => "ok",
+    Unreachable => "unreachable",
+    Refused => "refused",
+    Revoked => "revoked",
+    Unsupported => "unsupported",
+    SignedOut => "signed-out",
+}
+}
+
+literal_enum! {
+JolliGroupChatResultSource {
+    Server => "server",
+    Cache => "cache",
+}
+}
+
+literal_enum! {
+JolliGroupChatAccess {
+    Owner => "owner",
+    Participant => "participant",
+    Reader => "reader",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliChatPerson {
+    #[serde(rename = "userId")]
+    pub user_id: i64,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub role: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliChatAlias {
+    pub alias: String,
+    #[serde(rename = "userId")]
+    pub user_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliChatAssistant {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliChatTurn {
+    #[serde(rename = "turnId")]
+    pub turn_id: i64,
+    pub mode: String,
+    #[serde(rename = "assistantId", default)]
+    pub assistant_id: Option<i64>,
+    #[serde(rename = "askerId")]
+    pub asker_id: i64,
+    #[serde(rename = "triggerSeq", default)]
+    pub trigger_seq: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliGroupChatInfo {
+    #[serde(rename = "assignmentGroupId", default, skip_serializing_if = "Option::is_none")]
+    pub assignment_group_id: Option<i64>,
+    #[serde(rename = "ownerId", default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<i64>,
+    pub participants: Vec<JolliChatPerson>,
+    #[serde(rename = "formerPeople")]
+    pub former_people: Vec<JolliChatPerson>,
+    pub aliases: Vec<JolliChatAlias>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mentionable: Option<Vec<JolliChatAssistant>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turns: Option<Vec<JolliChatTurn>>,
+    #[serde(
+        rename = "composerTargetAssistantId",
+        default,
+        deserialize_with = "crate::de::double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub composer_target_assistant_id: Option<Option<i64>>,
+    #[serde(
+        rename = "lastReadSeq",
+        default,
+        deserialize_with = "crate::de::double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_read_seq: Option<Option<i64>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliChatMessage {
+    pub kind: String,
+    pub id: i64,
+    pub seq: i64,
+    #[serde(rename = "turnId")]
+    pub turn_id: i64,
+    pub role: String,
+    pub content: String,
+    #[serde(rename = "authorId", default, skip_serializing_if = "Option::is_none")]
+    pub author_id: Option<i64>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub payload: Option<Option<serde_json::Value>>,
+    pub timestamp: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incomplete: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JolliGroupChat {
+    pub id: JolliGroupChatID,
+    pub title: String,
+    #[serde(rename = "viewerId", default)]
+    pub viewer_id: Option<i64>,
+    #[serde(rename = "webBaseUrl", default, skip_serializing_if = "Option::is_none")]
+    pub web_base_url: Option<String>,
+    #[serde(rename = "courseId")]
+    pub course_id: String,
+    pub access: JolliGroupChatAccess,
+    pub processing: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
+    #[serde(rename = "shareBlocked", default, skip_serializing_if = "Option::is_none")]
+    pub share_blocked: Option<bool>,
+    pub group: JolliGroupChatInfo,
+    pub messages: Vec<JolliChatMessage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliGroupChatSummary {
+    pub id: JolliGroupChatID,
+    pub title: String,
+    #[serde(rename = "courseId")]
+    pub course_id: String,
+    #[serde(rename = "courseCode")]
+    pub course_code: String,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: String,
+    #[serde(rename = "participantCount")]
+    pub participant_count: i64,
+    #[serde(rename = "unreadCount")]
+    pub unread_count: i64,
+    pub processing: bool,
+    pub ownership: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JolliGroupChatResult {
+    pub status: JolliGroupChatResultStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(rename = "httpStatus", default, skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complete: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<JolliGroupChatResultSource>,
+    #[serde(rename = "validatedAt", default, skip_serializing_if = "Option::is_none")]
+    pub validated_at: Option<SessionMessageShellExit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+    #[serde(rename = "enabledCourseIds", default, skip_serializing_if = "Option::is_none")]
+    pub enabled_course_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<JolliGroupChat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chats: Option<Vec<JolliGroupChatSummary>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub people: Option<Vec<JolliChatPerson>>,
+    #[serde(rename = "createdId", default, skip_serializing_if = "Option::is_none")]
+    pub created_id: Option<JolliGroupChatID>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+}
+
+/// Output of `Client::experimental_jolli_reference_read`.
+pub type ExperimentalJolliReferenceReadOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_list`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatListInput {
+    pub course_id: Option<String>,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_list`.
+pub type ExperimentalJolliGroupChatListOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_get`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatGetInput {
+    pub chat_id: JolliGroupChatID,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_get`.
+pub type ExperimentalJolliGroupChatGetOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_create`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatCreateInput {
+    pub course_id: String,
+    pub participant_ids: Vec<i64>,
+    pub title: Option<String>,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_create`.
+pub type ExperimentalJolliGroupChatCreateOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_people`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatPeopleInput {
+    pub course_id: String,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_people`.
+pub type ExperimentalJolliGroupChatPeopleOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_materials`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatMaterialsInput {
+    pub course_id: String,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_materials`.
+pub type ExperimentalJolliGroupChatMaterialsOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_post`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatPostInput {
+    pub chat_id: JolliGroupChatID,
+    pub message: String,
+    pub client_request_id: String,
+    pub mentioned_assistant_id: Option<i64>,
+    pub mentioned_user_ids: Option<Vec<i64>>,
+    pub mentions_all: Option<bool>,
+    pub attachment_ids: Option<Vec<i64>>,
+    pub pinned_material_ids: Option<Vec<i64>>,
+    pub model_id: Option<String>,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_post`.
+pub type ExperimentalJolliGroupChatPostOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_subscribe`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatSubscribeInput {
+    pub stream: String,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_subscribe`.
+pub type ExperimentalJolliGroupChatSubscribeOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_unsubscribe`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatUnsubscribeInput {
+    pub stream: String,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_unsubscribe`.
+pub type ExperimentalJolliGroupChatUnsubscribeOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_watch`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatWatchInput {
+    pub chat_id: JolliGroupChatID,
+    pub stream: String,
+    pub active: bool,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_watch`.
+pub type ExperimentalJolliGroupChatWatchOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_cancel`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatCancelInput {
+    pub chat_id: JolliGroupChatID,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_cancel`.
+pub type ExperimentalJolliGroupChatCancelOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_rename`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatRenameInput {
+    pub chat_id: JolliGroupChatID,
+    pub title: String,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_rename`.
+pub type ExperimentalJolliGroupChatRenameOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_add_people`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatAddPeopleInput {
+    pub chat_id: JolliGroupChatID,
+    pub user_ids: Vec<i64>,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_add_people`.
+pub type ExperimentalJolliGroupChatAddPeopleOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_remove_person`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatRemovePersonInput {
+    pub chat_id: JolliGroupChatID,
+    pub user_id: String,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_remove_person`.
+pub type ExperimentalJolliGroupChatRemovePersonOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_read`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatReadInput {
+    pub chat_id: JolliGroupChatID,
+    pub seq: i64,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_read`.
+pub type ExperimentalJolliGroupChatReadOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_target`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatTargetInput {
+    pub chat_id: JolliGroupChatID,
+    pub assistant_id: Option<i64>,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_target`.
+pub type ExperimentalJolliGroupChatTargetOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_features`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatFeaturesInput {
+    pub chat_id: JolliGroupChatID,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_features`.
+pub type ExperimentalJolliGroupChatFeaturesOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_share_get`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatShareGetInput {
+    pub chat_id: JolliGroupChatID,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_share_get`.
+pub type ExperimentalJolliGroupChatShareGetOutput = JolliGroupChatResult;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalJolliGroupChatShareAddInputSubjectObject {
+    #[serde(rename = "groupId")]
+    pub group_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ExperimentalJolliGroupChatShareAddInputSubject {
+    Number(i64),
+    String(String),
+    Object(ExperimentalJolliGroupChatShareAddInputSubjectObject),
+    /// A shape this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for ExperimentalJolliGroupChatShareAddInputSubject {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl ExperimentalJolliGroupChatShareAddInputSubject {
+    fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::Number(member));
+        }
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::String(member));
+        }
+        if let Ok(member) = raw.decode() {
+            return Ok(Self::Object(member));
+        }
+        raw.unknown().map(Self::Unknown)
+    }
+}
+
+/// Input of `Client::experimental_jolli_group_chat_share_add`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExperimentalJolliGroupChatShareAddInput {
+    pub chat_id: JolliGroupChatID,
+    pub subject: ExperimentalJolliGroupChatShareAddInputSubject,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_share_add`.
+pub type ExperimentalJolliGroupChatShareAddOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_share_remove`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatShareRemoveInput {
+    pub chat_id: JolliGroupChatID,
+    pub subject: String,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_share_remove`.
+pub type ExperimentalJolliGroupChatShareRemoveOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_share_remove_group`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatShareRemoveGroupInput {
+    pub chat_id: JolliGroupChatID,
+    pub group_id: String,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_share_remove_group`.
+pub type ExperimentalJolliGroupChatShareRemoveGroupOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_attachment_status`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatAttachmentStatusInput {
+    pub chat_id: JolliGroupChatID,
+    pub attachment_id: String,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_attachment_status`.
+pub type ExperimentalJolliGroupChatAttachmentStatusOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_attachment_upload`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatAttachmentUploadInput {
+    pub chat_id: JolliGroupChatID,
+    pub x_filename: String,
+    pub x_file_size: String,
+    pub payload: bytes::Bytes,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_attachment_upload`.
+pub type ExperimentalJolliGroupChatAttachmentUploadOutput = serde_json::Value;
+
+/// Input of `Client::experimental_jolli_group_chat_attachment_download`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatAttachmentDownloadInput {
+    pub chat_id: JolliGroupChatID,
+    pub attachment_id: String,
+    pub filename: String,
+}
+
+/// Input of `Client::experimental_jolli_group_chat_voice_transcribe`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatVoiceTranscribeInput {
+    pub chat_id: JolliGroupChatID,
+    pub x_request_id: Option<String>,
+    pub x_voice_session: Option<String>,
+    pub x_voice_locale: Option<String>,
+    pub payload: bytes::Bytes,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_voice_transcribe`.
+pub type ExperimentalJolliGroupChatVoiceTranscribeOutput = serde_json::Value;
+
+/// Input of `Client::experimental_jolli_group_chat_voice_poll`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatVoicePollInput {
+    pub chat_id: JolliGroupChatID,
+    pub request_id: String,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_voice_poll`.
+pub type ExperimentalJolliGroupChatVoicePollOutput = serde_json::Value;
+
+/// Input of `Client::experimental_jolli_group_chat_voice_read_aloud`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatVoiceReadAloudInput {
+    pub chat_id: JolliGroupChatID,
+    pub message_id: i64,
+    pub segment: i64,
+    pub narration_version: Option<String>,
+}
+
+/// Input of `Client::experimental_jolli_group_chat_voice_release`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatVoiceReleaseInput {
+    pub chat_id: JolliGroupChatID,
+    pub x_voice_session: Option<String>,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_voice_release`.
+pub type ExperimentalJolliGroupChatVoiceReleaseOutput = serde_json::Value;
+
 /// Input of `Client::project_list`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProjectListInput {
@@ -9305,6 +10530,119 @@ pub struct ExperimentalSpaceDeleted {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliGroupChatChangedData {
+    #[serde(rename = "chatID", default, skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliGroupChatChanged {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: tag::JolliGroupChatChanged,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: JolliGroupChatChangedData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliGroupChatRevokedData {
+    #[serde(rename = "chatID")]
+    pub chat_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliGroupChatRevoked {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: tag::JolliGroupChatRevoked,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: JolliGroupChatRevokedData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliGroupChatAnswerData {
+    #[serde(rename = "chatID")]
+    pub chat_id: String,
+    pub r#type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seq: Option<i64>,
+    #[serde(rename = "frameSeq", default, skip_serializing_if = "Option::is_none")]
+    pub frame_seq: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliGroupChatAnswer {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: tag::JolliGroupChatAnswer,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: JolliGroupChatAnswerData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliGroupChatMention {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: tag::JolliGroupChatMention,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: JolliGroupChatRevokedData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliGroupChatListChanged {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: tag::JolliGroupChatListChanged,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: JolliGroupChatChangedData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliGroupChatResetData {
+    #[serde(rename = "sameAccount", default, skip_serializing_if = "Option::is_none")]
+    pub same_account: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliGroupChatReset {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: tag::JolliGroupChatReset,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: JolliGroupChatResetData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct V2EventRpc {
     pub id: EventID,
     #[serde(serialize_with = "crate::ser::number")]
@@ -9441,6 +10779,12 @@ pub enum V2Event {
     ExperimentalSpaceResync(ExperimentalSpaceResync),
     ExperimentalSpaceUpdated(ExperimentalSpaceUpdated),
     ExperimentalSpaceDeleted(ExperimentalSpaceDeleted),
+    JolliGroupChatChanged(JolliGroupChatChanged),
+    JolliGroupChatRevoked(JolliGroupChatRevoked),
+    JolliGroupChatAnswer(JolliGroupChatAnswer),
+    JolliGroupChatMention(JolliGroupChatMention),
+    JolliGroupChatListChanged(JolliGroupChatListChanged),
+    JolliGroupChatReset(JolliGroupChatReset),
     Rpc(V2EventRpc),
     ServerConnected(V2EventServerConnected),
     /// A member this client does not know, kept as it arrived.
@@ -9562,6 +10906,12 @@ impl V2Event {
             Some("experimental.space.resync") => raw.variant().map(Self::ExperimentalSpaceResync),
             Some("experimental.space.updated") => raw.variant().map(Self::ExperimentalSpaceUpdated),
             Some("experimental.space.deleted") => raw.variant().map(Self::ExperimentalSpaceDeleted),
+            Some("jolli.groupChat.changed") => raw.variant().map(Self::JolliGroupChatChanged),
+            Some("jolli.groupChat.revoked") => raw.variant().map(Self::JolliGroupChatRevoked),
+            Some("jolli.groupChat.answer") => raw.variant().map(Self::JolliGroupChatAnswer),
+            Some("jolli.groupChat.mention") => raw.variant().map(Self::JolliGroupChatMention),
+            Some("jolli.groupChat.listChanged") => raw.variant().map(Self::JolliGroupChatListChanged),
+            Some("jolli.groupChat.reset") => raw.variant().map(Self::JolliGroupChatReset),
             Some("server.connected") => raw.variant().map(Self::ServerConnected),
             Some(tag) if tag.starts_with("rpc.") => raw.variant().map(Self::Rpc),
             _ => raw.unknown().map(Self::Unknown),
@@ -9677,6 +11027,12 @@ impl V2Event {
             Self::ExperimentalSpaceResync(value) => value.r#type.as_str(),
             Self::ExperimentalSpaceUpdated(value) => value.r#type.as_str(),
             Self::ExperimentalSpaceDeleted(value) => value.r#type.as_str(),
+            Self::JolliGroupChatChanged(value) => value.r#type.as_str(),
+            Self::JolliGroupChatRevoked(value) => value.r#type.as_str(),
+            Self::JolliGroupChatAnswer(value) => value.r#type.as_str(),
+            Self::JolliGroupChatMention(value) => value.r#type.as_str(),
+            Self::JolliGroupChatListChanged(value) => value.r#type.as_str(),
+            Self::JolliGroupChatReset(value) => value.r#type.as_str(),
             Self::Rpc(value) => value.r#type.as_str(),
             Self::ServerConnected(value) => value.r#type.as_str(),
             Self::Unknown(value) => value.get("type").and_then(serde_json::Value::as_str).unwrap_or_default(),
@@ -9790,6 +11146,12 @@ impl V2Event {
             Self::ExperimentalSpaceResync(value) => value.id.as_str(),
             Self::ExperimentalSpaceUpdated(value) => value.id.as_str(),
             Self::ExperimentalSpaceDeleted(value) => value.id.as_str(),
+            Self::JolliGroupChatChanged(value) => value.id.as_str(),
+            Self::JolliGroupChatRevoked(value) => value.id.as_str(),
+            Self::JolliGroupChatAnswer(value) => value.id.as_str(),
+            Self::JolliGroupChatMention(value) => value.id.as_str(),
+            Self::JolliGroupChatListChanged(value) => value.id.as_str(),
+            Self::JolliGroupChatReset(value) => value.id.as_str(),
             Self::Rpc(value) => value.id.as_str(),
             Self::ServerConnected(value) => value.id.as_str(),
             Self::Unknown(value) => value.get("id").and_then(serde_json::Value::as_str).unwrap_or_default(),
@@ -9903,6 +11265,12 @@ impl V2Event {
             Self::ExperimentalSpaceResync(value) => Some(value.created),
             Self::ExperimentalSpaceUpdated(value) => Some(value.created),
             Self::ExperimentalSpaceDeleted(value) => Some(value.created),
+            Self::JolliGroupChatChanged(value) => Some(value.created),
+            Self::JolliGroupChatRevoked(value) => Some(value.created),
+            Self::JolliGroupChatAnswer(value) => Some(value.created),
+            Self::JolliGroupChatMention(value) => Some(value.created),
+            Self::JolliGroupChatListChanged(value) => Some(value.created),
+            Self::JolliGroupChatReset(value) => Some(value.created),
             Self::Rpc(value) => Some(value.created),
             Self::ServerConnected(_) | Self::Unknown(_) => None,
         }
@@ -10015,6 +11383,12 @@ impl V2Event {
             Self::ExperimentalSpaceResync(value) => value.metadata.as_ref(),
             Self::ExperimentalSpaceUpdated(value) => value.metadata.as_ref(),
             Self::ExperimentalSpaceDeleted(value) => value.metadata.as_ref(),
+            Self::JolliGroupChatChanged(value) => value.metadata.as_ref(),
+            Self::JolliGroupChatRevoked(value) => value.metadata.as_ref(),
+            Self::JolliGroupChatAnswer(value) => value.metadata.as_ref(),
+            Self::JolliGroupChatMention(value) => value.metadata.as_ref(),
+            Self::JolliGroupChatListChanged(value) => value.metadata.as_ref(),
+            Self::JolliGroupChatReset(value) => value.metadata.as_ref(),
             Self::Rpc(value) => value.metadata.as_ref(),
             Self::ServerConnected(value) => value.metadata.as_ref(),
             Self::Unknown(_) => None,
@@ -10128,6 +11502,12 @@ impl V2Event {
             | Self::ExperimentalSpaceResync(_)
             | Self::ExperimentalSpaceUpdated(_)
             | Self::ExperimentalSpaceDeleted(_)
+            | Self::JolliGroupChatChanged(_)
+            | Self::JolliGroupChatRevoked(_)
+            | Self::JolliGroupChatAnswer(_)
+            | Self::JolliGroupChatMention(_)
+            | Self::JolliGroupChatListChanged(_)
+            | Self::JolliGroupChatReset(_)
             | Self::Rpc(_)
             | Self::ServerConnected(_)
             | Self::Unknown(_) => None,
@@ -10241,6 +11621,12 @@ impl V2Event {
             | Self::ExperimentalSpaceResync(_)
             | Self::ExperimentalSpaceUpdated(_)
             | Self::ExperimentalSpaceDeleted(_)
+            | Self::JolliGroupChatChanged(_)
+            | Self::JolliGroupChatRevoked(_)
+            | Self::JolliGroupChatAnswer(_)
+            | Self::JolliGroupChatMention(_)
+            | Self::JolliGroupChatListChanged(_)
+            | Self::JolliGroupChatReset(_)
             | Self::Rpc(_)
             | Self::ServerConnected(_)
             | Self::Unknown(_) => None,
@@ -10354,6 +11740,12 @@ impl V2Event {
             | Self::ExperimentalSpaceResync(_)
             | Self::ExperimentalSpaceUpdated(_)
             | Self::ExperimentalSpaceDeleted(_)
+            | Self::JolliGroupChatChanged(_)
+            | Self::JolliGroupChatRevoked(_)
+            | Self::JolliGroupChatAnswer(_)
+            | Self::JolliGroupChatMention(_)
+            | Self::JolliGroupChatListChanged(_)
+            | Self::JolliGroupChatReset(_)
             | Self::Rpc(_)
             | Self::ServerConnected(_)
             | Self::Unknown(_) => None,
@@ -10469,6 +11861,12 @@ pub enum EventKind {
     ExperimentalSpaceResync,
     ExperimentalSpaceUpdated,
     ExperimentalSpaceDeleted,
+    JolliGroupChatChanged,
+    JolliGroupChatRevoked,
+    JolliGroupChatAnswer,
+    JolliGroupChatMention,
+    JolliGroupChatListChanged,
+    JolliGroupChatReset,
     Rpc,
     ServerConnected,
     Unknown,
@@ -10476,7 +11874,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// How many kinds there are, `Unknown` included.
-    pub const COUNT: usize = 107;
+    pub const COUNT: usize = 113;
 
     /// The kind an event whose `type` is `tag` decodes to.
     pub fn from_tag(tag: &str) -> Self {
@@ -10585,6 +11983,12 @@ impl EventKind {
             "experimental.space.resync" => Self::ExperimentalSpaceResync,
             "experimental.space.updated" => Self::ExperimentalSpaceUpdated,
             "experimental.space.deleted" => Self::ExperimentalSpaceDeleted,
+            "jolli.groupChat.changed" => Self::JolliGroupChatChanged,
+            "jolli.groupChat.revoked" => Self::JolliGroupChatRevoked,
+            "jolli.groupChat.answer" => Self::JolliGroupChatAnswer,
+            "jolli.groupChat.mention" => Self::JolliGroupChatMention,
+            "jolli.groupChat.listChanged" => Self::JolliGroupChatListChanged,
+            "jolli.groupChat.reset" => Self::JolliGroupChatReset,
             "server.connected" => Self::ServerConnected,
             tag if tag.starts_with("rpc.") => Self::Rpc,
             _ => Self::Unknown,
@@ -10705,6 +12109,12 @@ impl V2Event {
             Self::ExperimentalSpaceResync(_) => EventKind::ExperimentalSpaceResync,
             Self::ExperimentalSpaceUpdated(_) => EventKind::ExperimentalSpaceUpdated,
             Self::ExperimentalSpaceDeleted(_) => EventKind::ExperimentalSpaceDeleted,
+            Self::JolliGroupChatChanged(_) => EventKind::JolliGroupChatChanged,
+            Self::JolliGroupChatRevoked(_) => EventKind::JolliGroupChatRevoked,
+            Self::JolliGroupChatAnswer(_) => EventKind::JolliGroupChatAnswer,
+            Self::JolliGroupChatMention(_) => EventKind::JolliGroupChatMention,
+            Self::JolliGroupChatListChanged(_) => EventKind::JolliGroupChatListChanged,
+            Self::JolliGroupChatReset(_) => EventKind::JolliGroupChatReset,
             Self::Rpc(_) => EventKind::Rpc,
             Self::ServerConnected(_) => EventKind::ServerConnected,
             Self::Unknown(_) => EventKind::Unknown,
@@ -13465,6 +14875,8 @@ pub struct ConfigEntryDocumentInfoExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jolli_login: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jolli_group_chat: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todo: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_blob: Option<bool>,
@@ -14063,6 +15475,32 @@ impl crate::TaggedError for ForbiddenError {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliGroupChatSignedOutError {
+    #[serde(rename = "_tag")]
+    pub tag: String,
+    pub message: String,
+}
+
+impl crate::TaggedError for JolliGroupChatSignedOutError {
+    const TAG: &'static str = "JolliGroupChatSignedOutError";
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliGroupChatUpstreamError {
+    #[serde(rename = "_tag")]
+    pub tag: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(rename = "upstreamStatus", default, skip_serializing_if = "Option::is_none")]
+    pub upstream_status: Option<i64>,
+}
+
+impl crate::TaggedError for JolliGroupChatUpstreamError {
+    const TAG: &'static str = "JolliGroupChatUpstreamError";
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ProjectNotFoundError {
     #[serde(rename = "_tag")]
     pub tag: String,
@@ -14455,37 +15893,43 @@ impl SessionCompactionDeltaView<'_> {
 /// Union members' tags. Each serializes as its literal and decodes from any string, since the union has picked the member.
 pub mod tag {
     tags! {
-        Active = "active", AgentSwitched = "agent-switched", AgentUpdated = "agent.updated", Answered = "answered",
-        ArtifactUpdated = "artifact.updated", Assistant = "assistant", At = "at", Before = "before",
-        Boolean = "boolean", Builtin = "builtin", Busy = "busy", Cancelled = "cancelled", Choice = "choice",
-        Code = "code", Codemode = "codemode", Command = "command", CommandUpdated = "command.updated",
-        Compaction = "compaction", Complete = "complete", Completed = "completed", ConfigUpdated = "config.updated",
-        Connected = "connected", Credential = "credential", CredentialSwitched = "credential.switched",
-        CredentialUpdated = "credential.updated", Cron = "cron", Delta = "delta", Detail = "detail",
-        Directory = "directory", Disabled = "disabled", Document = "document", Env = "env", Error = "error",
-        Event = "event", Every = "every", ExperimentalJobUpdated = "experimental.job.updated",
-        ExperimentalMcpEvent = "experimental.mcp.event", ExperimentalPushUpdated = "experimental.push.updated",
+        Account = "account", Active = "active", AgentSwitched = "agent-switched", AgentUpdated = "agent.updated",
+        Answered = "answered", Artifact = "artifact", ArtifactUpdated = "artifact.updated", Assignment = "assignment",
+        AssignmentDoc = "assignmentDoc", AssignmentFile = "assignmentFile", Assistant = "assistant", At = "at",
+        Attachment = "attachment", Before = "before", Boolean = "boolean", Builtin = "builtin", Busy = "busy",
+        Cancelled = "cancelled", Choice = "choice", Class = "class", Code = "code", Codemode = "codemode",
+        Command = "command", CommandUpdated = "command.updated", Compaction = "compaction", Complete = "complete",
+        Completed = "completed", ConfigUpdated = "config.updated", Connected = "connected", Course = "course",
+        Credential = "credential", CredentialSwitched = "credential.switched", CredentialUpdated = "credential.updated",
+        Cron = "cron", Delta = "delta", Detail = "detail", Directory = "directory", Disabled = "disabled",
+        Document = "document", Env = "env", Error = "error", Event = "event", Every = "every",
+        ExperimentalJobUpdated = "experimental.job.updated", ExperimentalMcpEvent = "experimental.mcp.event",
+        ExperimentalPushUpdated = "experimental.push.updated",
         ExperimentalSessionCommandCompleted = "experimental.session.command.completed",
         ExperimentalSpaceDeleted = "experimental.space.deleted", ExperimentalSpaceResync = "experimental.space.resync",
         ExperimentalSpaceUpdated = "experimental.space.updated", Expired = "expired", External = "external",
         Failed = "failed", File = "file", FilesystemChanged = "filesystem.changed", FormCancelled = "form.cancelled",
-        FormCreated = "form.created", FormReplied = "form.replied", Git = "git", Idle = "idle", Image = "image",
-        Incompatible = "incompatible", Inline = "inline", InstallationUpdateAvailable = "installation.update-available",
-        InstallationUpdated = "installation.updated", Integer = "integer", IntegrationUpdated = "integration.updated",
-        Iroh = "iroh", Json = "json", Key = "key", Local = "local", LocationShutdown = "location.shutdown",
-        LocationSwitched = "location-switched", LogSynced = "log.synced", McpResourcesChanged = "mcp.resources.changed",
+        FormCreated = "form.created", FormReplied = "form.replied", Git = "git", Group = "group", Idle = "idle",
+        Image = "image", Incompatible = "incompatible", Inline = "inline",
+        InstallationUpdateAvailable = "installation.update-available", InstallationUpdated = "installation.updated",
+        Integer = "integer", IntegrationUpdated = "integration.updated", Iroh = "iroh",
+        JolliGroupChatAnswer = "jolli.groupChat.answer", JolliGroupChatChanged = "jolli.groupChat.changed",
+        JolliGroupChatListChanged = "jolli.groupChat.listChanged", JolliGroupChatMention = "jolli.groupChat.mention",
+        JolliGroupChatReset = "jolli.groupChat.reset", JolliGroupChatRevoked = "jolli.groupChat.revoked", Json = "json",
+        Key = "key", Local = "local", LocationShutdown = "location.shutdown", LocationSwitched = "location-switched",
+        LogSynced = "log.synced", Material = "material", McpResourcesChanged = "mcp.resources.changed",
         McpStatusChanged = "mcp.status.changed", ModelSwitched = "model-switched", ModelUpdated = "model.updated",
         ModelsDevRefreshed = "models-dev.refreshed", Move = "move", Multiselect = "multiselect", Native = "native",
         NeedsAuth = "needs_auth", None = "none", Number = "number", Oauth = "oauth", Offline = "offline",
         Online = "online", Package = "package", Pending = "pending", PermissionAsked = "permission.asked",
         PermissionReplied = "permission.replied", PersistentPtyAdded = "persistent-pty.added",
         PersistentPtyRemoved = "persistent-pty.removed", PersistentPtyUpdated = "persistent-pty.updated",
-        PluginUpdated = "plugin.updated", Predicate = "predicate", ProjectUpdated = "project.updated",
-        Prompt = "prompt", ProtocolError = "protocol-error", ProtocolMismatch = "protocol-mismatch",
-        ProviderUpdated = "provider.updated", PtyCreated = "pty.created", PtyDeleted = "pty.deleted",
-        PtyExited = "pty.exited", PtyUpdated = "pty.updated", Reasoning = "reasoning",
-        ReferenceUpdated = "reference.updated", Remote = "remote", Retry = "retry", Running = "running",
-        Score = "score", Sdk = "sdk", ServerConnected = "server.connected",
+        Person = "person", PluginUpdated = "plugin.updated", Predicate = "predicate",
+        ProjectUpdated = "project.updated", Prompt = "prompt", ProtocolError = "protocol-error",
+        ProtocolMismatch = "protocol-mismatch", ProviderUpdated = "provider.updated", PtyCreated = "pty.created",
+        PtyDeleted = "pty.deleted", PtyExited = "pty.exited", PtyUpdated = "pty.updated", Reasoning = "reasoning",
+        ReferenceUpdated = "reference.updated", Refused = "refused", Remote = "remote", Retry = "retry",
+        Running = "running", Score = "score", Sdk = "sdk", ServerConnected = "server.connected",
         SessionAgentSelected = "session.agent.selected", SessionArchived = "session.archived",
         SessionCompactionDelta = "session.compaction.delta", SessionCompactionEnded = "session.compaction.ended",
         SessionCompactionFailed = "session.compaction.failed", SessionCompactionStarted = "session.compaction.started",
@@ -14518,12 +15962,13 @@ pub mod tag {
         SessionUnarchived = "session.unarchived", SessionUsageRecorded = "session.usage.recorded",
         SessionUsageUpdated = "session.usage.updated", SessionViewed = "session.viewed", Shell = "shell",
         ShellCreated = "shell.created", ShellDeleted = "shell.deleted", ShellExited = "shell.exited", Skill = "skill",
-        SkillUpdated = "skill.updated", Snapshot = "snapshot", Streaming = "streaming", String = "string",
-        Subagent = "subagent", Summary = "summary", Synthetic = "synthetic", System = "system", Text = "text",
-        Through = "through", Tool = "tool", TuiCommandExecute = "tui.command.execute",
+        SkillUpdated = "skill.updated", Snapshot = "snapshot", Started = "started", Streaming = "streaming",
+        String = "string", Subagent = "subagent", Summary = "summary", Synthetic = "synthetic", System = "system",
+        Text = "text", Through = "through", Tool = "tool", TuiCommandExecute = "tui.command.execute",
         TuiPromptAppend = "tui.prompt.append", TuiSessionSelect = "tui.session.select", TuiToastShow = "tui.toast.show",
-        Unpaired = "unpaired", Uri = "uri", Url = "url", User = "user", VcsBranchUpdated = "vcs.branch.updated",
-        Video = "video", Webrtc = "webrtc", WebsearchUpdated = "websearch.updated", Websocket = "websocket",
-        WorktreeResolved = "worktree.resolved", WorktreeUpdated = "worktree.updated",
+        Unpaired = "unpaired", Unreachable = "unreachable", Uri = "uri", Url = "url", User = "user",
+        VcsBranchUpdated = "vcs.branch.updated", Video = "video", Webrtc = "webrtc",
+        WebsearchUpdated = "websearch.updated", Websocket = "websocket", WorktreeResolved = "worktree.resolved",
+        WorktreeUpdated = "worktree.updated",
     }
 }

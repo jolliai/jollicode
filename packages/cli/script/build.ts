@@ -15,6 +15,7 @@ import { buildAppArchive } from "./app-assets"
 import { verifyArtifact, verifySimulationGraph } from "./verify-artifact"
 import { embedOpencodePty, resolveOpencodePty } from "./opencode-pty"
 import { NativeArch } from "../../../script/native-arch"
+import { verifyOpenTuiNative } from "./opentui-native"
 import { bundledModelsSnapshot, modelsSnapshotPlugin } from "../../core/script/models-snapshot"
 
 const dir = path.resolve(import.meta.dirname, "..")
@@ -230,6 +231,8 @@ for (const item of targets) {
   }
   verifySimulationGraph(simulationInputs)
   await NativeArch.verify(path.join(outdir, name, "bin", item.os === "win32" ? `${binary}.exe` : binary), item.arch)
+  // JOLLI: an executable without the embedded OpenTUI library builds but cannot start the TUI.
+  await verifyOpenTuiNative(path.join(outdir, name, "bin", item.os === "win32" ? `${binary}.exe` : binary), item.os)
 
   await Bun.write(
     path.join(outdir, name, "package.json"),

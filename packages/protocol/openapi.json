@@ -9268,11 +9268,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -9339,11 +9339,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -9400,11 +9400,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -9459,11 +9459,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -9537,11 +9537,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -9623,11 +9623,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -9684,11 +9684,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -9745,11 +9745,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -9807,11 +9807,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -9876,11 +9876,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -9954,11 +9954,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -10035,11 +10035,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -10096,11 +10096,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -10187,11 +10187,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -10248,11 +10248,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -10328,11 +10328,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -10399,11 +10399,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -10460,11 +10460,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -10519,11 +10519,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -10627,11 +10627,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -10696,11 +10696,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -10765,11 +10765,11 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Jolli.GroupChatAnswer",
+            "description": "Jolli.GroupChatResult",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                  "$ref": "#/components/schemas/Jolli.GroupChatResult"
                 }
               }
             }
@@ -26323,77 +26323,6 @@
         "required": ["id", "title", "viewerId", "courseId", "access", "processing", "group", "messages"],
         "additionalProperties": false
       },
-      "Jolli.GroupChatAnswer": {
-        "type": "object",
-        "properties": {
-          "status": {
-            "type": "string",
-            "enum": ["ok", "unreachable", "refused", "revoked", "unsupported", "signed-out"]
-          },
-          "code": {
-            "type": "string"
-          },
-          "httpStatus": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
-          },
-          "message": {
-            "type": "string"
-          },
-          "complete": {
-            "type": "boolean"
-          },
-          "resource": {},
-          "source": {
-            "type": "string",
-            "enum": ["server", "cache"]
-          },
-          "validatedAt": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "enum": ["Infinity", "-Infinity", "NaN"]
-              }
-            ]
-          },
-          "truncated": {
-            "type": "boolean"
-          },
-          "enabledCourseIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "chat": {
-            "$ref": "#/components/schemas/Jolli.GroupChat"
-          },
-          "chats": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Jolli.GroupChatSummary"
-            }
-          },
-          "people": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Jolli.ChatPerson"
-            }
-          },
-          "createdId": {
-            "$ref": "#/components/schemas/Jolli.GroupChatID"
-          },
-          "owner": {
-            "type": "string"
-          }
-        },
-        "required": ["status"],
-        "additionalProperties": false
-      },
       "Jolli.GroupChatID": {
         "type": "string"
       },
@@ -26514,6 +26443,77 @@
           }
         },
         "required": ["message", "clientRequestId"],
+        "additionalProperties": false
+      },
+      "Jolli.GroupChatResult": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["ok", "unreachable", "refused", "revoked", "unsupported", "signed-out"]
+          },
+          "code": {
+            "type": "string"
+          },
+          "httpStatus": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "message": {
+            "type": "string"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "resource": {},
+          "source": {
+            "type": "string",
+            "enum": ["server", "cache"]
+          },
+          "validatedAt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "enabledCourseIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "chat": {
+            "$ref": "#/components/schemas/Jolli.GroupChat"
+          },
+          "chats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jolli.GroupChatSummary"
+            }
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jolli.ChatPerson"
+            }
+          },
+          "createdId": {
+            "$ref": "#/components/schemas/Jolli.GroupChatID"
+          },
+          "owner": {
+            "type": "string"
+          }
+        },
+        "required": ["status"],
         "additionalProperties": false
       },
       "Jolli.GroupChatSummary": {

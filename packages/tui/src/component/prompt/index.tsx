@@ -19,7 +19,7 @@ import { EmptyBorder, SplitBorder } from "../../ui/border"
 import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
 import { useClipboard } from "../../context/clipboard"
 import { Spinner } from "../spinner"
-import { useClient } from "../../context/client"
+import { useClient, useHostExtension } from "../../context/client"
 import { useRoute } from "../../context/route"
 import { usePromptRef } from "../../context/prompt"
 import { useSessionTabs } from "../../context/session-tabs"
@@ -317,6 +317,7 @@ export function Prompt(props: PromptProps) {
   }))
   const [cursorVersion, setCursorVersion] = createSignal(0)
   const connected = useConnected()
+  const hostExtension = useHostExtension()
 
   function promptModelWarning() {
     toast.show({
@@ -1181,8 +1182,24 @@ export function Prompt(props: PromptProps) {
     if (move.creating()) return false
     if (auto()?.visible) return false
     const trimmed = store.prompt.text.trim()
-    if (!trimmed && (!props.sessionID || store.mode === "shell" || delivery === "queue"))
+    if (!trimmed && (!props.sessionID || store.mode === "shell" || delivery === "queue")) {
+      // JOLLI: an assistant that opens the conversation starts its session on an empty Enter at home.
+      const agent = local.agent.current()
+      const selection = local.model.selection()
+      const opened =
+        delivery === "steer" && !props.sessionID && store.mode === "normal" && !move.pending() && agent && selection
+          ? hostExtension.hooks().emptySubmit?.({
+              location: currentLocation.ref ?? data.location.default(),
+              agent: agent.id,
+              model: { providerID: selection.providerID, id: selection.modelID, variant: selection.variant },
+              takeID: args.takeNewSessionID,
+              restoreID: args.restoreNewSessionID,
+              interactive,
+            })
+          : undefined
+      if (opened) return opened
       return delivery === "steer" ? (await props.onEmptySubmit?.()) === true : false
+    }
     const exitWord = trimmed === "exit" || trimmed === "quit" || trimmed === ":q"
     const inputText = expandTrackedPastedText(
       store.prompt.text,
@@ -1217,6 +1234,17 @@ export function Prompt(props: PromptProps) {
     const pendingEditorSelection = editorSelection && editor.labelState() === "pending" ? editorSelection : undefined
     if (delivery === "queue" && pendingEditorSelection) {
       toast.show({ message: "Editor context cannot be queued", variant: "warning" })
+      return false
+    }
+    // JOLLI: the course gate answers before the model check, so a signed-out student hears "sign in"
+    // rather than "connect an integration".
+    const blocked = hostExtension.hooks().submitBlocker?.({
+      sessionID: props.sessionID,
+      mode: store.mode,
+      model: local.model.selection(),
+    })
+    if (blocked) {
+      toast.show({ message: blocked, variant: "warning", duration: 5000 })
       return false
     }
     const agent = local.agent.current()
@@ -1292,17 +1320,38 @@ export function Prompt(props: PromptProps) {
       // a local session record synchronously, so the navigation below happens
       // immediately — enter feels sent even while the create round-trip is in
       // flight. Sends against the new session gate on the request.
-      const newSessionID = args.takeNewSessionID()
-      const created = data.session.create({
-        id: newSessionID,
-        location: directory ? { directory } : location,
-        agent: agent.id,
-        model: {
-          providerID: selection.providerID,
-          id: selection.modelID,
-          variant,
-        },
-      })
+      // JOLLI: a course session is opened on the gateway first; the rest of this branch then treats it
+      // as created. See feature-plugins/jolli/start.ts.
+      const model = { providerID: selection.providerID, id: selection.modelID, variant }
+      const courseStart =
+        currentMode === "normal"
+          ? hostExtension.hooks().sessionStart?.({
+              location: directory ? { directory } : location,
+              agent: agent.id,
+              model,
+              takeID: args.takeNewSessionID,
+              restoreID: args.restoreNewSessionID,
+              interactive,
+            })
+          : undefined
+      const startedID = courseStart && (await courseStart)
+      const started = startedID ? data.session.get(startedID) : undefined
+      if (courseStart && !started) {
+        // A worktree created for this attempt becomes the destination, so a retry reuses it.
+        if (finishMoveProgress) move.finishSubmit()
+        if (finishMoveProgress && directory) move.setDirectory(directory, false)
+        restoreEntry()
+        return false
+      }
+      const newSessionID = started ? undefined : args.takeNewSessionID()
+      const created = started
+        ? { id: started.id, request: Promise.resolve(started) }
+        : data.session.create({
+            id: newSessionID,
+            location: directory ? { directory } : location,
+            agent: agent.id,
+            model,
+          })
       if (newSessionID !== undefined) created.request.catch(() => args.restoreNewSessionID(newSessionID))
       sessionID = created.id
       session = data.session.get(created.id)

@@ -1992,6 +1992,7 @@ export type ConfigInfoEncoded = {
         jolli_session: boolean?,
         jolli_course_egress: boolean?,
         jolli_login: boolean?,
+        jolli_group_chat: boolean?,
         todo: boolean?,
         media_blob: boolean?,
         artifacts: boolean?,
@@ -2946,6 +2947,318 @@ export type JobVideo = {
     title: string?,
     time: JobTime,
     path: string,
+}
+
+export type JolliAccent = number
+
+export type JolliAssistant = {
+    id: string,
+    courseId: string,
+    name: string,
+    kind: JolliAssistantKind,
+    blurb: string,
+    icon: JolliAssistantIcon,
+    accent: JolliAccent,
+    isDefault: boolean?,
+    instructions: string,
+    allowedModelIds: { string },
+    modelId: string?,
+    guardrails: JolliAssistantGuardrails,
+    coaching: JolliCoachingRubric,
+    skills: { JolliAssistantSkill },
+    status: ("draft" | "live" | "paused"),
+    brief: string?,
+    startsAt: string?,
+    endsAt: string?,
+    directChatEnabled: boolean?,
+    opensConversation: boolean?,
+    includeAssignments: boolean?,
+}
+
+export type JolliAssistantGuardrails = {
+    neverGiveDirectAnswers: boolean,
+    restrictToMaterials: boolean,
+    showCitations: boolean,
+    weeklyTokenCap: number,
+}
+
+export type JolliAssistantIcon = ("Sparkles" | "Gavel" | "FlaskConical" | "Clock" | "GitPullRequest" | "Terminal" | "MessageCircleQuestion" | "Presentation" | "UserCheck" | "BookOpen" | "Compass" | "Lightbulb" | "Microscope" | "PenLine" | "Scale" | "Users")
+
+export type JolliAssistantKind = ("standard" | "code")
+
+export type JolliAssistantSkill = {
+    skillId: string,
+    name: string,
+    instructions: string,
+    description: string?,
+}
+
+export type JolliCatalog = {
+    status: JolliCatalogStatus,
+    courses: { JolliCourse },
+    assistants: { JolliAssistant },
+    modelTiers: { [string]: JolliModelTier },
+    viewer: JolliViewer?,
+    account: string?,
+}
+
+export type JolliCatalogStatus = ("ok" | "unreachable")
+
+export type JolliChatAlias = {
+    alias: string,
+    userId: number,
+}
+
+export type JolliChatAssistant = {
+    id: number,
+    name: string,
+}
+
+export type JolliChatMessage = {
+    kind: "message",
+    id: number,
+    seq: number,
+    turnId: number,
+    role: string,
+    content: string,
+    authorId: number?,
+    payload: any,
+    timestamp: string,
+    incomplete: boolean?,
+}
+
+export type JolliChatPerson = {
+    userId: number,
+    name: string,
+    picture: string?,
+    role: string?,
+    creator: boolean?,
+}
+
+export type JolliChatTurn = {
+    turnId: number,
+    mode: string,
+    assistantId: number?,
+    askerId: number,
+    triggerSeq: number?,
+}
+
+export type JolliCoachingRubric = {
+    coachTheQuestion: boolean,
+    coachTheProcess: boolean,
+    coachTheModelChoice: boolean,
+    instructions: string,
+}
+
+export type JolliCourse = {
+    id: string,
+    code: string,
+    title: string,
+    kind: JolliCourseKind,
+    description: string?,
+    accent: JolliAccent,
+    assistantIds: { string },
+    status: ("draft" | "published" | "archived"),
+    entryState: JolliCourseEntryState,
+    endsOn: string?,
+    isStaff: boolean?,
+    org: {
+        institutionName: string,
+        orgName: string,
+    }?,
+}
+
+export type JolliCourseEntryState = ("open" | "draft" | "not-yet" | "ended" | "archived")
+
+export type JolliCourseKind = ("standard" | "code")
+
+export type JolliGroupChat = {
+    id: JolliGroupChatID,
+    title: string,
+    viewerId: number?,
+    webBaseUrl: string?,
+    courseId: string,
+    access: ("owner" | "participant" | "reader"),
+    processing: boolean,
+    locked: boolean?,
+    shareBlocked: boolean?,
+    group: JolliGroupChatInfo,
+    messages: { JolliChatMessage },
+}
+
+export type JolliGroupChatAnswer = _Event1<"jolli.groupChat.answer", {
+    chatID: string,
+    type: string,
+    content: string?,
+    seq: number?,
+    frameSeq: number?,
+    reset: boolean?,
+    truncated: boolean?,
+}>
+
+export type JolliGroupChatChanged = _Event1<"jolli.groupChat.changed", {
+    chatID: string?,
+}>
+
+export type JolliGroupChatID = string
+
+export type JolliGroupChatInfo = {
+    assignmentGroupId: number?,
+    ownerId: number?,
+    participants: { JolliChatPerson },
+    formerPeople: { JolliChatPerson },
+    aliases: { JolliChatAlias },
+    mentionable: { JolliChatAssistant }?,
+    turns: { JolliChatTurn }?,
+    composerTargetAssistantId: number?,
+    lastReadSeq: number?,
+}
+
+export type JolliGroupChatListChanged = _Event1<"jolli.groupChat.listChanged", {
+    chatID: string?,
+}>
+
+export type JolliGroupChatMention = _Event1<"jolli.groupChat.mention", {
+    chatID: string,
+}>
+
+export type JolliGroupChatReset = _Event1<"jolli.groupChat.reset", {
+    sameAccount: boolean?,
+}>
+
+export type JolliGroupChatResult = {
+    status: ("ok" | "unreachable" | "refused" | "revoked" | "unsupported" | "signed-out"),
+    code: string?,
+    httpStatus: number?,
+    message: string?,
+    complete: boolean?,
+    resource: any,
+    source: ("server" | "cache")?,
+    validatedAt: (number | ("Infinity" | "-Infinity" | "NaN"))?,
+    truncated: boolean?,
+    enabledCourseIds: { string }?,
+    chat: JolliGroupChat?,
+    chats: { JolliGroupChatSummary }?,
+    people: { JolliChatPerson }?,
+    createdId: JolliGroupChatID?,
+    owner: string?,
+}
+
+export type JolliGroupChatRevoked = _Event1<"jolli.groupChat.revoked", {
+    chatID: string,
+}>
+
+export type JolliGroupChatSummary = {
+    id: JolliGroupChatID,
+    title: string,
+    courseId: string,
+    courseCode: string,
+    updatedAt: string,
+    participantCount: number,
+    unreadCount: number,
+    processing: boolean,
+    ownership: string,
+}
+
+export type JolliModelTier = ("premium" | "economy")
+
+export type JolliReference = ({
+    kind: "material",
+    materialId: number,
+} | {
+    kind: "assignment",
+    courseId: number,
+    assignmentId: number,
+    staffView: boolean,
+} | {
+    kind: "artifact",
+    artifactId: string,
+    version: number?,
+} | {
+    kind: "attachment",
+    attachmentId: number,
+} | {
+    kind: "assignmentFile",
+    courseId: number,
+    assignmentId: number,
+    taskId: number,
+    fileId: number,
+} | {
+    kind: "assignmentDoc",
+    courseId: number,
+    assignmentId: number,
+    taskId: number,
+    docId: number,
+    submitted: boolean,
+})
+
+export type JolliReferenceTarget = ({
+    kind: "group",
+    chatID: JolliGroupChatID,
+} | {
+    kind: "course",
+    courseId: string,
+} | {
+    kind: "account",
+})
+
+export type JolliSessionReader = ({
+    kind: "person",
+    userId: number,
+    name: string,
+    detail: string?,
+    access: JolliShareAccess,
+} | {
+    kind: "class",
+    classSize: number,
+    access: JolliShareAccess,
+})
+
+export type JolliSessionShare = {
+    status: JolliShareStatus,
+    courseId: string?,
+    courseCode: string?,
+    readers: { JolliSessionReader },
+    members: { JolliShareMember },
+    classSize: number,
+    roster: ("ok" | "unavailable"),
+    refusal: JolliShareRefusal?,
+}
+
+export type JolliSessionState = {
+    opened: boolean,
+    opener: string?,
+}
+
+export type JolliShareAccess = ("view" | "comment")
+
+export type JolliShareMember = {
+    userId: number,
+    name: string,
+    detail: string?,
+    kind: ("staff" | "student"),
+}
+
+export type JolliShareRefusal = ("access_not_writable" | "subject_not_in_course" | "subject_is_owner" | "conversation_has_no_course" | "unknown")
+
+export type JolliShareStatus = ("ok" | "unsynced" | "unreachable" | "refused")
+
+export type JolliShareSubject = (number | "everyone")
+
+export type JolliStartResult = ({
+    status: "started",
+    session: SessionInfo,
+    opener: boolean,
+} | {
+    status: "refused",
+    code: string?,
+} | {
+    status: "unreachable",
+})
+
+export type JolliViewer = {
+    name: string?,
+    email: string?,
 }
 
 export type LocationPublicInfo = {
@@ -4717,7 +5030,7 @@ export type UsageLimitsMeter = {
     resetsAt: number,
 }
 
-export type V2Event = (LocationShutdown | ModelsDevRefreshed | CredentialUpdated | CredentialSwitched | IntegrationUpdated | ProviderUpdated | ModelUpdated | AgentUpdated | SessionCreated | SessionAgentSelected | SessionModelSelected | SessionMoved | SessionRenamed | SessionMetadataUpdated | SessionPermissions | SessionViewed | SessionArchived | SessionUnarchived | SessionUsageUpdated | SessionDeleted | SessionForked | SessionInboxDelivered | SessionInboxEnqueued | SessionInboxCancelled | SessionInboxDeliveryChanged | SessionExecutionStarted | SessionExecutionSucceeded | SessionExecutionFailed | SessionExecutionInterrupted | SessionInstructionsUpdated | SessionSynthetic | SessionSkillActivated | SessionShellStarted | SessionShellEnded | SessionStepStarted | SessionStepFirstToken | SessionStepStreamed | SessionStepEnded | SessionStepFailed | ExperimentalSessionCommandCompleted | SessionTextStarted | SessionTextDelta | SessionTextEnded | SessionReasoningStarted | SessionReasoningDelta | SessionReasoningEnded | SessionToolInputStarted | SessionToolInputDelta | SessionToolInputEnded | SessionToolCalled | SessionToolProgress | SessionToolSuccess | SessionToolFailed | SessionRetryScheduled | SessionCompactionStarted | SessionCompactionDelta | SessionCompactionEnded | SessionCompactionFailed | SessionRevertStaged | SessionRevertCleared | SessionRevertCommitted | FilesystemChanged | ReferenceUpdated | PermissionAsked | PermissionReplied | PluginUpdated | ProjectUpdated | WorktreeUpdated | WorktreeResolved | CommandUpdated | ConfigUpdated | SkillUpdated | PtyCreated | PtyUpdated | PtyExited | PtyDeleted | PersistentPtyAdded | PersistentPtyRemoved | PersistentPtyUpdated | ShellCreated | ShellExited | ShellDeleted | ExperimentalJobUpdated | FormCreated | FormReplied | FormCancelled | WebsearchUpdated | ExperimentalPushUpdated | ArtifactUpdated | SessionStatusUpdated | SessionIdle | TuiPromptAppend | TuiCommandExecute | TuiToastShow | TuiSessionSelect | InstallationUpdated | InstallationUpdateAvailable | VcsBranchUpdated | McpStatusChanged | McpResourcesChanged | ExperimentalMcpEvent | ExperimentalSpaceResync | ExperimentalSpaceUpdated | ExperimentalSpaceDeleted | V2EventRpc | V2EventServerConnected)
+export type V2Event = (LocationShutdown | ModelsDevRefreshed | CredentialUpdated | CredentialSwitched | IntegrationUpdated | ProviderUpdated | ModelUpdated | AgentUpdated | SessionCreated | SessionAgentSelected | SessionModelSelected | SessionMoved | SessionRenamed | SessionMetadataUpdated | SessionPermissions | SessionViewed | SessionArchived | SessionUnarchived | SessionUsageUpdated | SessionDeleted | SessionForked | SessionInboxDelivered | SessionInboxEnqueued | SessionInboxCancelled | SessionInboxDeliveryChanged | SessionExecutionStarted | SessionExecutionSucceeded | SessionExecutionFailed | SessionExecutionInterrupted | SessionInstructionsUpdated | SessionSynthetic | SessionSkillActivated | SessionShellStarted | SessionShellEnded | SessionStepStarted | SessionStepFirstToken | SessionStepStreamed | SessionStepEnded | SessionStepFailed | ExperimentalSessionCommandCompleted | SessionTextStarted | SessionTextDelta | SessionTextEnded | SessionReasoningStarted | SessionReasoningDelta | SessionReasoningEnded | SessionToolInputStarted | SessionToolInputDelta | SessionToolInputEnded | SessionToolCalled | SessionToolProgress | SessionToolSuccess | SessionToolFailed | SessionRetryScheduled | SessionCompactionStarted | SessionCompactionDelta | SessionCompactionEnded | SessionCompactionFailed | SessionRevertStaged | SessionRevertCleared | SessionRevertCommitted | FilesystemChanged | ReferenceUpdated | PermissionAsked | PermissionReplied | PluginUpdated | ProjectUpdated | WorktreeUpdated | WorktreeResolved | CommandUpdated | ConfigUpdated | SkillUpdated | PtyCreated | PtyUpdated | PtyExited | PtyDeleted | PersistentPtyAdded | PersistentPtyRemoved | PersistentPtyUpdated | ShellCreated | ShellExited | ShellDeleted | ExperimentalJobUpdated | FormCreated | FormReplied | FormCancelled | WebsearchUpdated | ExperimentalPushUpdated | ArtifactUpdated | SessionStatusUpdated | SessionIdle | TuiPromptAppend | TuiCommandExecute | TuiToastShow | TuiSessionSelect | InstallationUpdated | InstallationUpdateAvailable | VcsBranchUpdated | McpStatusChanged | McpResourcesChanged | ExperimentalMcpEvent | ExperimentalSpaceResync | ExperimentalSpaceUpdated | ExperimentalSpaceDeleted | JolliGroupChatChanged | JolliGroupChatRevoked | JolliGroupChatAnswer | JolliGroupChatMention | JolliGroupChatListChanged | JolliGroupChatReset | V2EventRpc | V2EventServerConnected)
 
 export type V2EventRpc = {
     id: EventID,
@@ -5390,6 +5703,176 @@ export type Client = {
                 status: ("running" | "completed" | "error" | "cancelled")?,
                 descendants: boolean?,
             }?) -> ({ JobInfo }?, string?),
+        },
+        jolli: {
+            course: {
+                list: (input: {
+                    fresh: boolean?,
+                }?) -> (JolliCatalog?, string?),
+            },
+            groupChat: {
+                addPeople: (input: {
+                    chatID: string,
+                    userIds: { number },
+                }) -> (JolliGroupChatResult?, string?),
+                attachment: {
+                    download: (input: {
+                        chatID: string,
+                        attachmentId: string,
+                        filename: string,
+                    }) -> (string?, string?),
+                    status: (input: {
+                        chatID: string,
+                        attachmentId: string,
+                    }) -> (JolliGroupChatResult?, string?),
+                    upload: (input: {
+                        chatID: string,
+                        ["x-filename"]: string,
+                        ["x-file-size"]: string,
+                        payload: string,
+                    }) -> (any?, string?),
+                },
+                cancel: (input: {
+                    chatID: string,
+                }) -> (JolliGroupChatResult?, string?),
+                create: (input: {
+                    courseId: string,
+                    participantIds: { number },
+                    title: string?,
+                }) -> (JolliGroupChatResult?, string?),
+                features: (input: {
+                    chatID: string,
+                }) -> (JolliGroupChatResult?, string?),
+                get: (input: {
+                    chatID: string,
+                }) -> (JolliGroupChatResult?, string?),
+                list: (input: {
+                    courseId: string?,
+                }?) -> (JolliGroupChatResult?, string?),
+                materials: (input: {
+                    courseId: string,
+                }) -> (JolliGroupChatResult?, string?),
+                people: (input: {
+                    courseId: string,
+                }) -> (JolliGroupChatResult?, string?),
+                post: (input: {
+                    chatID: string,
+                    message: string,
+                    clientRequestId: string,
+                    mentionedAssistantId: number?,
+                    mentionedUserIds: { number }?,
+                    mentionsAll: boolean?,
+                    attachmentIds: { number }?,
+                    pinnedMaterialIds: { number }?,
+                    modelId: string?,
+                }) -> (JolliGroupChatResult?, string?),
+                read: (input: {
+                    chatID: string,
+                    seq: number,
+                }) -> (JolliGroupChatResult?, string?),
+                removePerson: (input: {
+                    chatID: string,
+                    userId: string,
+                }) -> (JolliGroupChatResult?, string?),
+                rename: (input: {
+                    chatID: string,
+                    title: string,
+                }) -> (JolliGroupChatResult?, string?),
+                share: {
+                    add: (input: {
+                        chatID: string,
+                        subject: (number | "everyone" | {
+                            groupId: number,
+                        }),
+                    }) -> (JolliGroupChatResult?, string?),
+                    get: (input: {
+                        chatID: string,
+                    }) -> (JolliGroupChatResult?, string?),
+                    remove: (input: {
+                        chatID: string,
+                        subject: string,
+                    }) -> (JolliGroupChatResult?, string?),
+                    removeGroup: (input: {
+                        chatID: string,
+                        groupId: string,
+                    }) -> (JolliGroupChatResult?, string?),
+                },
+                subscribe: (input: {
+                    stream: string,
+                }) -> (JolliGroupChatResult?, string?),
+                target: (input: {
+                    chatID: string,
+                    assistantId: number?,
+                }) -> (JolliGroupChatResult?, string?),
+                unsubscribe: (input: {
+                    stream: string,
+                }) -> (JolliGroupChatResult?, string?),
+                voice: {
+                    poll: (input: {
+                        chatID: string,
+                        requestId: string,
+                    }) -> (any?, string?),
+                    readAloud: (input: {
+                        chatID: string,
+                        messageId: number,
+                        segment: number,
+                        narrationVersion: string?,
+                    }) -> (string?, string?),
+                    release: (input: {
+                        chatID: string,
+                        ["x-voice-session"]: string?,
+                    }) -> (any?, string?),
+                    transcribe: (input: {
+                        chatID: string,
+                        ["x-request-id"]: string?,
+                        ["x-voice-session"]: string?,
+                        ["x-voice-locale"]: string?,
+                        payload: string,
+                    }) -> (any?, string?),
+                },
+                watch: (input: {
+                    chatID: string,
+                    stream: string,
+                    active: boolean,
+                }) -> (JolliGroupChatResult?, string?),
+            },
+            reference: {
+                read: (input: {
+                    target: JolliReferenceTarget,
+                    reference: JolliReference,
+                    operation: ("read" | "content" | "page" | "map" | "plan"),
+                }) -> (JolliGroupChatResult?, string?),
+            },
+            session: {
+                get: (input: {
+                    sessionID: string,
+                }) -> (JolliSessionState?, string?),
+                start: (input: {
+                    id: SessionID?,
+                    title: string?,
+                    agent: AgentID?,
+                    model: ModelRef?,
+                    location: LocationPublicRef?,
+                    courseId: string,
+                    assistantId: string,
+                }) -> (JolliStartResult?, string?),
+            },
+            share: {
+                add: (input: {
+                    sessionID: string,
+                    subject: JolliShareSubject,
+                }) -> (JolliSessionShare?, string?),
+                get: (input: {
+                    sessionID: string,
+                }) -> (JolliSessionShare?, string?),
+                readers: (input: {
+                    sessionID: string,
+                }) -> (JolliSessionShare?, string?),
+                remove: (input: {
+                    sessionID: string,
+                    subject: string,
+                }) -> (JolliSessionShare?, string?),
+            },
         },
         machine: {
             add: (input: {

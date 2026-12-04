@@ -56,6 +56,50 @@ const rules = [
     replacements: [pairingCommand],
     exceptions: [],
   },
+  // JOLLI: TUI text a student reads; the wording comes from Brand, so these only guard against upstream syncs.
+  ...[
+    "packages/tui/src/attention.ts",
+    "packages/tui/src/util/presentation.ts",
+    "packages/tui/src/util/error-details.ts",
+    "packages/tui/src/component/dialog-update.tsx",
+    "packages/tui/src/mini/footer.permission.tsx",
+    "packages/tui/src/routes/session/permission.tsx",
+    "packages/tui/src/mini/footer.prompt.tsx",
+    "packages/tui/src/component/terminal-pane.tsx",
+  ].map((file) => ({ file, replacements: [], exceptions: [] })),
+  {
+    file: "packages/tui/src/mini/runtime.lifecycle.ts",
+    replacements: [],
+    exceptions: [],
+    forbidden: [/\bOC \| /],
+  },
+  {
+    file: "packages/tui/src/app.tsx",
+    scope: /^.*setTerminalTitle.*$/gm,
+    replacements: [],
+    exceptions: [],
+    forbidden: [/\bOC \| /],
+  },
+  {
+    file: "packages/tui/src/config/index.tsx",
+    replacements: [],
+    exceptions: [{ pattern: /"opencode\.default"/g, count: 1, reason: "Attention sound pack ID" }],
+  },
+  {
+    file: "packages/tui/src/feature-plugins/system/stats.tsx",
+    replacements: [],
+    exceptions: [{ pattern: /"opencode\.stats"/g, count: 1, reason: "Builtin plugin ID" }],
+  },
+  {
+    file: "packages/tui/src/feature-plugins/sidebar/footer.tsx",
+    replacements: [],
+    exceptions: [{ pattern: /"opencode\.sidebar\.footer"/g, count: 1, reason: "Builtin plugin ID" }],
+  },
+  {
+    file: "packages/tui/src/component/error-component.tsx",
+    replacements: [],
+    exceptions: [{ pattern: /theme\/assets\/opencode\.json/g, count: 1, reason: "Theme asset path in a comment" }],
+  },
   ...localeFiles("packages/app/src/runtime/i18n").map((file) => ({
     file,
     scope: /["']server\.connect\.[^"']+["']\s*:\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/g,
@@ -108,7 +152,8 @@ for (const rule of rules) {
   for (const region of regions) {
     const firstLine = remaining.slice(0, region.index).split("\n").length
     for (const [index, line] of region[0].split("\n").entries()) {
-      if (!/\b(?:OpenCode|opencode)\b/.test(line)) continue
+      const forbidden = "forbidden" in rule ? (rule.forbidden ?? []) : []
+      if (!/\b(?:OpenCode|opencode)\b/.test(line) && !forbidden.some((pattern) => pattern.test(line))) continue
       console.error(`${rule.file}:${firstLine + index} unexpected OpenCode reference`)
       failed = true
     }

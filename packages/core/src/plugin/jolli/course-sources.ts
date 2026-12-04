@@ -10,7 +10,7 @@ import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Hash } from "@opencode/util/hash"
-import { Cause, Context, Effect, FiberMap, Layer, Option, Schema, Scope, Stream } from "effect"
+import { Cause, Context, Effect, FiberMap, Layer, Option, PubSub, Schema, Scope, Stream } from "effect"
 import { Database } from "../../database/database.js"
 import { llmClient } from "../../effect/app-node-platform.js"
 import { Flag } from "../../flag.js"
@@ -34,6 +34,16 @@ const sourceList = Schema.Array(JolliSources.AnswerSource)
 const resultCodec = Schema.toCodecJson(Schema.Struct({ version: Schema.Literal(1), sources: sourceList }))
 const decodeStored = Schema.decodeUnknownOption(resultCodec)
 const encodeStored = Schema.encodeSync(resultCodec)
+// Where a turn's answer lives, keyed by the turn's terminal message: the answer may sit on an earlier message of
+// the turn when the last step wrote no text, while clients draw a turn's footer under its terminal message.
+const turnCodec = Schema.toCodecJson(
+  Schema.Struct({ version: Schema.Literal(1), messageID: SessionMessage.ID, part: Schema.Int }),
+)
+const decodeTurn = Schema.decodeUnknownOption(turnCodec)
+const encodeTurn = Schema.encodeSync(turnCodec)
+
+/** The most turn footers one `answers` call reads; clients batch larger transcripts. */
+export const MAX_ANSWERS = 100
 
 export const Definition = Rpc.define({
   id: "jolli.course-sources",
@@ -46,11 +56,35 @@ export const Definition = Rpc.define({
       }),
       output: sourceList,
     },
+    // Finds, for each of a Session's turn footers, the answer the selection judged, asked with the turn's terminal
+    // message or the answer's own message, so a client reads a whole transcript in one call without knowing which
+    // part was chosen. `answer` is null while no selection has finished for that turn.
+    answers: {
+      input: Schema.Struct({
+        sessionID: Session.ID,
+        messageIDs: Schema.Array(SessionMessage.ID).check(Schema.isMaxLength(MAX_ANSWERS)),
+      }),
+      output: Schema.Array(
+        Schema.Struct({
+          messageID: SessionMessage.ID,
+          answer: Schema.NullOr(Schema.Struct({ messageID: SessionMessage.ID, part: Schema.Int, sources: sourceList })),
+        }),
+      ),
+    },
   },
-  events: {},
+  events: {
+    // A selection for a turn finished, with sources, with none, or without a result; `messageID` is the turn's
+    // terminal message.
+    settled: {
+      schema: Schema.Struct({ sessionID: Session.ID, messageID: SessionMessage.ID }),
+    },
+  },
 })
 
+type Settled = Schema.Schema.Type<typeof Definition.events.settled.schema>
+
 type Lookup = Schema.Schema.Type<typeof Definition.methods.get.input>
+type Answers = Schema.Schema.Type<typeof Definition.methods.answers.output>
 
 interface Interface {
   readonly completed: (input: {
@@ -61,6 +95,12 @@ interface Interface {
     readonly history: ReadonlyArray<SessionMessage.Info>
   }) => Effect.Effect<void>
   readonly get: (input: Lookup) => Effect.Effect<ReadonlyArray<JolliSources.AnswerSource>>
+  readonly answers: (input: {
+    readonly sessionID: Session.ID
+    readonly messageIDs: ReadonlyArray<SessionMessage.ID>
+  }) => Effect.Effect<Answers>
+  /** Selections that finished, for the plugin to publish as `settled`. */
+  readonly settled: PubSub.PubSub<Settled>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/JolliCourseSources") {}
@@ -78,6 +118,7 @@ export const layer = Layer.effect(
     const llm = yield* LLMClient.Service
     const requests = yield* SessionModelRequest.Service
     const jobs = yield* FiberMap.make<string, void, never>()
+    const settled = yield* PubSub.unbounded<Settled>()
     const attempted = new Set<string>()
     const here = (session: Pick<Session.Info, "location">) =>
       session.location.directory === location.directory && session.location.workspaceID === location.workspaceID
@@ -86,14 +127,42 @@ export const layer = Layer.effect(
         .enabled("jolli_login")
         .pipe(Effect.flatMap((enabled) => (enabled ? flags.enabled("jolli_session") : Effect.succeed(false))))
     const key = (input: Lookup, account: AccountIdentity, text: string) =>
-      `jolli:course-sources:${Hash.sha256(
+      `${JolliSessionBinding.courseSourcesPrefix(input.sessionID)}${Hash.sha256(
         JSON.stringify([JolliCourseOwner.fingerprint(account), input.sessionID, input.messageID, input.part, text]),
+      )}`
+    const turnKey = (sessionID: string, terminal: string, account: AccountIdentity) =>
+      `${JolliSessionBinding.courseSourcesTurnPrefix(sessionID)}${Hash.sha256(
+        JSON.stringify([JolliCourseOwner.fingerprint(account), sessionID, terminal]),
       )}`
     const readAnswer = Effect.fnUntraced(function* (input: Lookup) {
       const stored = yield* store.messageWithRefs(input.messageID)
       if (stored?.sessionID !== input.sessionID || stored.message.type !== "assistant" || stored.message.error) return
       const part = stored.message.content[input.part]
       if (part?.type === "text") return part.text
+    })
+    // The selection keys its result by the exact text of the part it judged; the latest stored part wins. A turn whose
+    // last step wrote no text keeps its answer on an earlier message, found through the terminal message's pointer.
+    const answerOf = Effect.fnUntraced(function* (
+      sessionID: Session.ID,
+      messageID: SessionMessage.ID,
+      account: AccountIdentity,
+    ) {
+      const stored = yield* store.messageWithRefs(messageID)
+      if (stored?.sessionID !== sessionID || stored.message.type !== "assistant" || stored.message.error) return null
+      const parts = stored.message.content.flatMap((part, index) =>
+        part.type === "text" ? [{ index, text: part.text }] : [],
+      )
+      for (const part of parts.toReversed()) {
+        const result = decodeStored(yield* kv.get(key({ sessionID, messageID, part: part.index }, account, part.text)))
+        if (Option.isSome(result)) return { messageID, part: part.index, sources: result.value.sources }
+      }
+      const pointer = Option.getOrUndefined(decodeTurn(yield* kv.get(turnKey(sessionID, messageID, account))))
+      if (!pointer) return null
+      const target = { sessionID, messageID: pointer.messageID, part: pointer.part }
+      const text = yield* readAnswer(target)
+      if (!text) return null
+      const result = Option.getOrUndefined(decodeStored(yield* kv.get(key(target, account, text))))
+      return result ? { messageID: pointer.messageID, part: pointer.part, sources: result.sources } : null
     })
 
     return Service.of({
@@ -129,6 +198,18 @@ export const layer = Layer.effect(
         if (binding.type !== "course") return
         const target = { sessionID: session.id, messageID: answer.messageID, part: answer.part }
         const resultKey = key(target, accepted.identity, answer.text)
+        const terminal = envelope.assistantMessageID
+        const save = (sources: ReadonlyArray<JolliSources.AnswerSource>) =>
+          db.transaction(() =>
+            Effect.gen(function* () {
+              if (!(yield* current)) return
+              yield* kv.set(resultKey, encodeStored({ version: 1, sources }))
+              yield* kv.set(
+                turnKey(session.id, terminal, accepted.identity),
+                encodeTurn({ version: 1, messageID: target.messageID, part: target.part }),
+              )
+            }),
+          )
         if (attempted.has(resultKey) || (yield* FiberMap.has(jobs, resultKey))) return
         const current = Effect.gen(function* () {
           const active = yield* auth.current()
@@ -172,14 +253,16 @@ export const layer = Layer.effect(
             session.id,
             answer.calls,
           ).pipe(
+            Effect.map(Option.some),
             Effect.catchCauseIf(
               (cause) => !Cause.hasInterruptsOnly(cause),
-              () => Effect.succeed([]),
+              () => Effect.succeed(Option.none()),
             ),
             Effect.orDie,
           )
-          const candidates = JolliSources.turnCandidates([...answer.evidence, ...delegated])
-          if (candidates.length === 0) return
+          const candidates = JolliSources.turnCandidates([...answer.evidence, ...Option.getOrElse(delegated, () => [])])
+          // No candidates is an answer too, so a client can tell "none" from "not yet"; a failed child lookup is not.
+          if (candidates.length === 0) return Option.isSome(delegated) ? yield* save([]) : undefined
           const selected = yield* JolliSources.select({
             answer: answer.answer,
             candidates,
@@ -218,11 +301,7 @@ export const layer = Layer.effect(
                 }),
               ),
           })
-          yield* db.transaction(() =>
-            Effect.gen(function* () {
-              if (yield* current) yield* kv.set(resultKey, encodeStored({ version: 1, sources: selected.sources }))
-            }),
-          )
+          yield* save(selected.sources)
         }).pipe(
           Effect.timeout("25 seconds"),
           Effect.catchCauseIf(
@@ -230,6 +309,7 @@ export const layer = Layer.effect(
             () => Effect.logDebug("Jolli course source selection ended without a result", { sessionID: session.id }),
           ),
           Effect.orDie,
+          Effect.ensuring(PubSub.publish(settled, { sessionID: session.id, messageID: terminal })),
           Effect.ensuring(
             Effect.sync(() => {
               attempted.add(resultKey)
@@ -253,6 +333,19 @@ export const layer = Layer.effect(
         const result = decodeStored(yield* kv.get(key(input, account, text)))
         return Option.getOrUndefined(result)?.sources ?? []
       }),
+      answers: Effect.fn("JolliCourseSources.answers")(function* (input) {
+        const none = input.messageIDs.map((messageID) => ({ messageID, answer: null }))
+        if (!(yield* enabled())) return none
+        const session = yield* store.get(input.sessionID)
+        if (!session || !here(session)) return none
+        if ((yield* JolliSessionBinding.read(store, session.id)).type !== "course") return none
+        const account = yield* auth.current()
+        if (!account || !(yield* owners.allows(session.id, account))) return none
+        return yield* Effect.forEach(input.messageIDs, (messageID) =>
+          answerOf(input.sessionID, messageID, account).pipe(Effect.map((answer) => ({ messageID, answer }))),
+        )
+      }),
+      settled,
     })
   }),
 )
@@ -277,6 +370,14 @@ export const Plugin = define<Service | Scope.Scope>({
   id: "jolli.course-sources",
   effect: Effect.fn(function* (ctx) {
     const sources = yield* Service
-    yield* ctx.rpc.register(Definition, { get: sources.get }).pipe(Effect.orDie)
+    const rpc = yield* ctx.rpc.register(Definition, { get: sources.get, answers: sources.answers }).pipe(Effect.orDie)
+    yield* Stream.fromPubSub(sources.settled).pipe(
+      Stream.runForEach((event) =>
+        rpc.events
+          .emit("settled", event)
+          .pipe(Effect.catchCause((cause) => Effect.logWarning("failed to publish a source selection", { cause }))),
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    )
   }),
 })

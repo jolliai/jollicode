@@ -120,6 +120,8 @@ describe("Session.remove", () => {
         `jolli:course-owner:${id}`,
         `jolli:course-title-admission:${id}`,
         `jolli:course-skill-fork:${id}:prefix_`,
+        `jolli:course-sources:${id}:result`,
+        `jolli:course-sources-turn:${id}:pointer`,
       ]
       yield* db
         .insert(KVTable)

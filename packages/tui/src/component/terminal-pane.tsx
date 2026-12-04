@@ -4,6 +4,7 @@ import { rgbToOklch, type ResolvedThemeTokens } from "@opencode/theme/tui"
 import { extend, useRenderer } from "@opentui/solid"
 import { Option } from "effect"
 import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js"
+import { Brand } from "@opencode/util/brand"
 import { useClient } from "../context/client"
 import { Keymap } from "../context/keymap"
 import { useSessionTerminals } from "../context/session-terminals"
@@ -235,7 +236,8 @@ export function TerminalPane(props: {
       }
       if (message.type !== "attached") return
       if (message.inputProtocol !== 1) {
-        setFailure("Persistent terminal server is out of date; restart OpenCode")
+        // JOLLI: the product name comes from Brand.
+        setFailure(`Persistent terminal server is out of date; restart ${Brand.name}`)
         next.close()
         return
       }

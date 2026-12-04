@@ -2442,7 +2442,7 @@ fn every_operation_is_one_request_in_luau_rust_and_the_generated_client() {
         }
     }
     // Every generated operation is exercised; only event streams, byte uploads and ticket headers are refused.
-    assert_eq!((samples.len(), refused.len()), (193, 6), "refused: {refused:?}");
+    assert_eq!((samples.len(), refused.len()), (228, 9), "refused: {refused:?}");
 }
 
 #[test]

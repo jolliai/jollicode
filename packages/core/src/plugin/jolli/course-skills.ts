@@ -8,6 +8,8 @@ import type { Session } from "@opencode/schema/session"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { Tool } from "@opencode/schema/tool"
 import { isJolliProviderId } from "@opencode/jolli/gateway-config"
+import type { JolliApiError } from "@opencode/jolli/gateway-wire"
+import { CourseSkillHistory } from "@opencode/jolli/skill-history"
 import { JolliSignedOut, JolliUnavailable } from "@opencode/jolli/credential-error"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { httpClient } from "@opencode/util/effect/app-node-platform"
@@ -244,8 +246,20 @@ export const layer = Layer.effect(
           )
         )
           return yield* unavailable()
+        // The student sees one sentence for every refusal; the log keeps which request failed and why.
+        const refused = (step: string) => (error: JolliApiError) =>
+          Effect.logWarning("Jolli: course skill unavailable", {
+            sessionID: call.sessionID,
+            skill: name,
+            step,
+            path: error.path,
+            status: error.status,
+            code: error.code,
+            message: error.message,
+          })
         const selected = yield* skills.select(session, name).pipe(
           Effect.provideService(Account, identity),
+          Effect.tapError(refused("catalog")),
           Effect.mapError(() => unavailable()),
         )
         yield* authorize
@@ -253,10 +267,21 @@ export const layer = Layer.effect(
         const turn = envelope.sources.findLast((source) => source.role === "user" && source.origin === "interactive")
         const reference = yield* skills.invoke(session, selected, call.id, turn?.messageID).pipe(
           Effect.provideService(Account, identity),
+          Effect.tapError(refused("invocation")),
           Effect.mapError(() => unavailable()),
         )
         yield* auth.assertCurrent(identity).pipe(Effect.mapError(() => unavailable()))
-        if (reference.toolCallId !== call.id) return yield* unavailable()
+        // The gateway may name the call itself (Gemini); it then says which of the client's calls it means.
+        if (CourseSkillHistory.callID(reference) !== call.id) {
+          yield* Effect.logWarning("Jolli: course skill reference names another tool call", {
+            sessionID: call.sessionID,
+            skill: name,
+            toolCallId: call.id,
+            referenced: reference.toolCallId,
+            clientToolCallId: reference.clientToolCallId,
+          })
+          return yield* unavailable()
+        }
         const content = JSON.stringify(reference)
         return {
           output: { directory: "", content },

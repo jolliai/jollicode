@@ -21,3 +21,13 @@ test("preserves permission roots and self-contained metadata", () => {
     },
   )
 })
+
+test("names a course backup model instead of its key", () => {
+  expect(
+    permissionPresentation(
+      { action: "jolli.model-switch", resources: ["jolli-openai/0b7a"], confirmation: true },
+      (value) => value,
+      (key) => (key === "jolli-openai/0b7a" ? "GPT Backup" : key),
+    ),
+  ).toEqual({ icon: "⇄", title: "Switch course model", lines: ["Retry this request with GPT Backup"] })
+})

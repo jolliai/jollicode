@@ -31,6 +31,11 @@ export function getOpenCodeTheme() {
   return opencodeTheme
 }
 
+// JOLLI: Jolli Code's default theme name. Unless a theme of that name is installed it names the classic palette,
+// which is what Jolli Code v1 shipped as "jollicode".
+export const DEFAULT_THEME_NAME = "jollicode"
+export const DEFAULT_THEME_SOURCE = "opencode-classic"
+
 /** The previous "opencode" theme, offered as "opencode-classic". */
 export function getOpenCodeClassicTheme() {
   opencodeClassicTheme ??= parseThemeDocument(opencodeClassic, "opencode-classic") as BothModes

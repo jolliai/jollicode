@@ -22,7 +22,13 @@ export const CourseSkillReference = Schema.Struct({
   ),
   name: Schema.String,
   command: Schema.String,
+  /** The gateway's ID for the call; its own reads, restores and forks match references by it. */
   toolCallId: Schema.String,
+  /**
+   * The client's ID for the same call, when the gateway sends it. They differ where the gateway names calls itself,
+   * as for Gemini; older gateways leave it out and the two are the same.
+   */
+  clientToolCallId: Schema.String.pipe(optional),
 }).annotate({ identifier: "Jolli.CourseSkillReference" })
 export interface CourseSkillReference extends Schema.Schema.Type<typeof CourseSkillReference> {}
 
@@ -790,12 +796,39 @@ export const AssignmentSummary = Schema.Struct({
   optionalTotal: optional(Schema.Int),
 }).annotate({ identifier: "Jolli.AssignmentSummary" })
 
+/** Where a task stands for the student, as `@opencode/jolli/assignment-actions` decides; clients word it. */
+export const CourseTaskStanding = Schema.Struct({
+  kind: Schema.Literals([
+    "submitted",
+    "handed-in",
+    "not-owed",
+    "web",
+    "waiting",
+    "in-progress",
+    "elsewhere",
+    "not-started",
+  ]),
+  optional: Schema.Boolean,
+  handedInAt: Schema.optionalKey(Schema.String),
+  orderWait: Schema.optionalKey(TaskOrderWait),
+})
 export const CourseTaskChoice = Schema.Struct({
   title: Schema.String,
   assistantId: Schema.String,
   partId: Schema.String,
   model: Schema.Struct({ providerID: Schema.String, id: Schema.String }),
   sessionID: Schema.optionalKey(Schema.String),
+  standing: Schema.optionalKey(CourseTaskStanding),
+  /** A participation task with its own session that may also begin a new practice session. */
+  restartable: Schema.optionalKey(Schema.Boolean),
+})
+/** A task listed for its standing only: done, on the web, waiting on order, or otherwise not startable here. */
+export const CourseTaskListing = Schema.Struct({
+  title: Schema.String,
+  partId: Schema.String,
+  standing: CourseTaskStanding,
+  /** It can no longer be worked on; otherwise it is only unavailable for now (a closed assistant, an order wait). */
+  readOnly: Schema.Boolean,
 })
 export const CourseAssignmentChoice = Schema.Struct({
   ...AssignmentSummary.fields,

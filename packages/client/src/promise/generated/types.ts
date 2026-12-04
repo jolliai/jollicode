@@ -3185,7 +3185,7 @@ export type CredentialEntry = {
   value: CredentialValue
 }
 
-export type JolliGroupChatAnswer2 = {
+export type JolliGroupChatResult = {
   status: "ok" | "unreachable" | "refused" | "revoked" | "unsupported" | "signed-out"
   code?: string
   httpStatus?: number
@@ -4962,15 +4962,15 @@ export type ExperimentalJolliReferenceReadInput = {
   readonly operation: "read" | "content" | "page" | "map" | "plan"
 }
 
-export type ExperimentalJolliReferenceReadOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliReferenceReadOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatListInput = { readonly courseId?: string | undefined }
 
-export type ExperimentalJolliGroupChatListOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatListOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatGetInput = { readonly chatID: string }
 
-export type ExperimentalJolliGroupChatGetOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatGetOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatCreateInput = {
   readonly courseId: string
@@ -4978,15 +4978,15 @@ export type ExperimentalJolliGroupChatCreateInput = {
   readonly title?: string | undefined
 }
 
-export type ExperimentalJolliGroupChatCreateOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatCreateOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatPeopleInput = { readonly courseId: string }
 
-export type ExperimentalJolliGroupChatPeopleOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatPeopleOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatMaterialsInput = { readonly courseId: string }
 
-export type ExperimentalJolliGroupChatMaterialsOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatMaterialsOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatPostInput = {
   readonly chatID: string
@@ -5000,15 +5000,15 @@ export type ExperimentalJolliGroupChatPostInput = {
   readonly modelId?: string | undefined
 }
 
-export type ExperimentalJolliGroupChatPostOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatPostOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatSubscribeInput = { readonly stream: string }
 
-export type ExperimentalJolliGroupChatSubscribeOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatSubscribeOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatUnsubscribeInput = { readonly stream: string }
 
-export type ExperimentalJolliGroupChatUnsubscribeOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatUnsubscribeOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatWatchInput = {
   readonly chatID: string
@@ -5016,64 +5016,64 @@ export type ExperimentalJolliGroupChatWatchInput = {
   readonly active: boolean
 }
 
-export type ExperimentalJolliGroupChatWatchOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatWatchOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatCancelInput = { readonly chatID: string }
 
-export type ExperimentalJolliGroupChatCancelOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatCancelOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatRenameInput = { readonly chatID: string; readonly title: string }
 
-export type ExperimentalJolliGroupChatRenameOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatRenameOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatAddPeopleInput = {
   readonly chatID: string
   readonly userIds: ReadonlyArray<number>
 }
 
-export type ExperimentalJolliGroupChatAddPeopleOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatAddPeopleOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatRemovePersonInput = { readonly chatID: string; readonly userId: string }
 
-export type ExperimentalJolliGroupChatRemovePersonOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatRemovePersonOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatReadInput = { readonly chatID: string; readonly seq: number }
 
-export type ExperimentalJolliGroupChatReadOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatReadOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatTargetInput = {
   readonly chatID: string
   readonly assistantId?: number | undefined
 }
 
-export type ExperimentalJolliGroupChatTargetOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatTargetOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatFeaturesInput = { readonly chatID: string }
 
-export type ExperimentalJolliGroupChatFeaturesOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatFeaturesOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatShareGetInput = { readonly chatID: string }
 
-export type ExperimentalJolliGroupChatShareGetOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatShareGetOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatShareAddInput = {
   readonly chatID: string
   readonly subject: number | "everyone" | { readonly groupId: number }
 }
 
-export type ExperimentalJolliGroupChatShareAddOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatShareAddOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatShareRemoveInput = { readonly chatID: string; readonly subject: string }
 
-export type ExperimentalJolliGroupChatShareRemoveOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatShareRemoveOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatShareRemoveGroupInput = { readonly chatID: string; readonly groupId: string }
 
-export type ExperimentalJolliGroupChatShareRemoveGroupOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatShareRemoveGroupOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatAttachmentStatusInput = { readonly chatID: string; readonly attachmentId: string }
 
-export type ExperimentalJolliGroupChatAttachmentStatusOutput = JolliGroupChatAnswer2
+export type ExperimentalJolliGroupChatAttachmentStatusOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatAttachmentUploadInput = {
   readonly chatID: string

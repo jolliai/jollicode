@@ -27,6 +27,7 @@ import { useData } from "./data"
 import { usePermission } from "./permission"
 import { useLocation } from "./location"
 import { parse } from "../util/model"
+import { useHostExtension } from "./client"
 
 export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
   name: "Local",
@@ -41,6 +42,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     const event = useEvent()
     const permission = usePermission()
     const location = useLocation()
+    const hostExtension = useHostExtension()
 
     const models = () => data.location.model.list(location.ref)
     const providers = () => data.location.provider.list(location.ref)
@@ -58,7 +60,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     }
 
     function isModelValid(model: ModelPreferenceModel) {
-      return !!findModel(model)
+      // JOLLI: a host extension may narrow the catalogue, such as a course assistant's grant.
+      return !!findModel(model) && (hostExtension.hooks().modelFilter?.(model) ?? true)
     }
 
     // A model that is another model served faster or slower ("gpt-5.5-fast") is offered as a speed of that model
@@ -237,7 +240,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           }
         }
 
-        const model = models()?.[0]
+        const model = models()?.find((item) => isModelValid({ providerID: item.providerID, modelID: item.id }))
         if (!model) return undefined
         return {
           providerID: model.providerID,
@@ -249,6 +252,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         const a = agent.current()
         return getFirstValidModel(
           () => a && selectionState.newSessionModelByLocationAgent[locationAgentKey(a.id)],
+          // JOLLI: a host-preferred model (a course assistant's default) follows the student's own pick for it and an
+          // explicit --model, and leads the agent default and remembered picks.
+          () => (args.model ? undefined : hostExtension.hooks().preferredModel?.()),
           () => a?.model && { providerID: a.model.providerID, modelID: a.model.id },
           fallbackModel,
         )
@@ -269,7 +275,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
 
       function locationAgentKey(agentID: string) {
         const ref = location.ref ?? data.location.default()
-        return `${JSON.stringify([ref.directory, ref.workspaceID])}:${agentID}`
+        // JOLLI: a host extension may narrow the remembered pick, such as to the course assistant it was made for.
+        const scope = hostExtension.hooks().modelSelectionScope?.()
+        return `${JSON.stringify([ref.directory, ref.workspaceID])}:${agentID}${scope === undefined ? "" : `:${scope}`}`
       }
 
       function preferredSelection(model: ModelPreferenceModel): ModelSelection {
@@ -455,9 +463,11 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         parsed: createMemo(() => {
           const value = currentSelection()
           if (!value) {
+            // JOLLI: a host extension may say how to get a model, such as signing in to a course account.
+            const empty = hostExtension.hooks().emptyModelLabel?.()
             return {
-              provider: "Connect a provider",
-              model: "No provider selected",
+              provider: empty?.provider ?? "Connect a provider",
+              model: empty?.model ?? "No provider selected",
               reasoning: false,
             }
           }

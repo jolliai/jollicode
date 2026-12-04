@@ -184,7 +184,7 @@ metadata 绑定保护有意不加 feature flag：它是始终生效的数据完�
 | 6 | map 中同步 JSON schema 解码会把非 JSON JS 值变成 defect；普通坏 JSON 已在 authorized 内转为失败。后续统一使用带错误通道的解码。 |
 | 7 | 已删除第一次 knownGroupHome 预热，避免目录缓存读取故障直接阻止在线聊天；openChat 自己会读取并补齐 home，打开后的读取仍供缓存准入使用。未知 home 不覆盖已有离线副本，恢复 home 后再以正确课程 ID 更新。 |
 | 8 | group share.remove 当前用 HTTP 200 与业务 status 表达拒绝。SDK 仅按 HTTP 状态决定是否 reject，smoke 显式检查 body status；阶段七至八的产品调用方接入时必须遵守该契约。Session share 使用不同既有 schema，不能单凭字段差异认定回归。 |
-| 9 | 群聊 JSON 端点共用 `GroupChatAnswer`（v1 兼容层）。按端点拆分成功形状，留到阶段八 App 接入后按实际用法再定。 |
+| 9 | 群聊 JSON 端点共用 `GroupChatAnswer`（v1 兼容层，OpenAPI 名 `Jolli.GroupChatResult`，以免与事件 `jolli.groupChat.answer` 在生成客户端中同名）。按端点拆分成功形状，留到阶段八 App 接入后按实际用法再定。 |
 | 10 | 懒加载 feed 节点手写 11 个接口成员的转发，包含后台目录完成通知 refreshList；接口新增成员时要同步补上，类型检查会报出遗漏。 |
 | 11 | 历史会话缺少 owner 时，重新认领需 gateway 核验；已有会话展示不以 start 为前置。阶段八须保留离线历史和显式重试 ID。相比修复前的第六阶段实现，该分支原本是 refused，并非离线直接 started；v1 的历史 opener 快返才不检查归属。 |
 | 12 | 已增加一秒异常恢复窗口：首次立即 Reset，重复故障合并并尾随补发；尾随重新核验身份，账号切换及同账号重新授权仍立即通知。 |

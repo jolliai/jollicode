@@ -1,0 +1,142 @@
+import { describe, expect, test } from "bun:test"
+import type { InteractiveCourseTask } from "../../src/context/client"
+import { headingLabel, readTaskHeading } from "../../src/feature-plugins/jolli/task-header"
+import { assignmentDescription, standingLabel, taskOrderCopy } from "../../src/feature-plugins/jolli/task-copy"
+
+const location = { directory: "/work" }
+
+function request(answers: { get: unknown; tasks?: unknown }) {
+  const calls: string[] = []
+  const call: InteractiveCourseTask = async (input) => {
+    calls.push(input.method)
+    if (input.method === "get") return { output: answers.get } as never
+    return { output: answers.tasks } as never
+  }
+  return { call, calls }
+}
+
+describe("task header", () => {
+  test("a task being worked on reads as its standing and title", async () => {
+    const fixture = request({
+      get: { assignmentId: "org:3", partId: "org:30" },
+      tasks: {
+        tasks: [
+          {
+            title: "Task 1 · Proof",
+            assistantId: "7",
+            partId: "org:30",
+            model: { providerID: "jolli-anthropic", id: "m" },
+            standing: { kind: "in-progress", optional: false },
+          },
+        ],
+      },
+    })
+    const heading = await readTaskHeading({ request: fixture.call, sessionID: "ses_1", courseId: "org:42", location })
+    expect(heading).toEqual({
+      title: "Task 1 · Proof",
+      standing: { kind: "in-progress", optional: false },
+      access: "workable",
+    })
+    expect(headingLabel(heading!)).toBe("In progress · Task 1 · Proof")
+    expect(fixture.calls).toEqual(["get", "tasks"])
+  })
+
+  test("a handed-in task is read-only", async () => {
+    const fixture = request({
+      get: { assignmentId: "org:3", partId: "org:30" },
+      tasks: {
+        tasks: [],
+        unavailable: [
+          {
+            title: "Task 1 · Proof",
+            partId: "org:30",
+            standing: { kind: "submitted", optional: false, handedInAt: "2026-10-12T10:00:00Z" },
+            readOnly: true,
+          },
+        ],
+      },
+    })
+    const heading = await readTaskHeading({ request: fixture.call, sessionID: "ses_1", courseId: "org:42", location })
+    expect(heading?.access).toBe("read-only")
+    expect(headingLabel(heading!)).toStartWith("Submitted ")
+  })
+
+  test("a started task whose assistant closed is unavailable for now, not read-only", async () => {
+    const fixture = request({
+      get: { assignmentId: "org:3", partId: "org:30" },
+      tasks: {
+        tasks: [],
+        unavailable: [
+          {
+            title: "Task 1 · Proof",
+            partId: "org:30",
+            standing: { kind: "in-progress", optional: false },
+            readOnly: false,
+          },
+        ],
+      },
+    })
+    const heading = await readTaskHeading({ request: fixture.call, sessionID: "ses_1", courseId: "org:42", location })
+    expect(heading?.access).toBe("unavailable")
+  })
+
+  test("a session that is not a task has no header and asks nothing more", async () => {
+    const fixture = request({ get: null })
+    expect(
+      await readTaskHeading({ request: fixture.call, sessionID: "ses_1", courseId: "org:42", location }),
+    ).toBeNull()
+    expect(fixture.calls).toEqual(["get"])
+  })
+
+  test("Core's error reply for a failed gateway is a failed read, not a session without a task", async () => {
+    // Core answers a gateway failure with `{ error }` rather than rejecting; the header must keep what it showed.
+    const fixture = request({ get: { assignmentId: "org:3", partId: "org:30" }, tasks: { error: "网关不可达" } })
+    await expect(
+      readTaskHeading({ request: fixture.call, sessionID: "ses_1", courseId: "org:42", location }),
+    ).rejects.toThrow()
+    await expect(
+      readTaskHeading({
+        request: request({ get: { error: "x" } }).call,
+        sessionID: "ses_1",
+        courseId: "org:42",
+        location,
+      }),
+    ).rejects.toThrow()
+  })
+})
+
+describe("task copy", () => {
+  test("words each standing, optional tasks and order waits in English and Spanish", () => {
+    expect(standingLabel({ kind: "web", optional: false })).toBe("Do this task on the web")
+    expect(standingLabel({ kind: "not-started", optional: true })).toBe("Optional · Not started")
+    expect(
+      standingLabel({ kind: "waiting", optional: false, orderWait: { taskId: 1, taskName: "Proof 1" } }, "en_US"),
+    ).toBe("Submit Proof 1 first")
+    expect(
+      standingLabel({ kind: "waiting", optional: true, orderWait: { taskId: 1, taskName: "Proof 1" } }, "es_ES.UTF-8"),
+    ).toBe("Opcional · Envía primero Proof 1")
+    expect(standingLabel({ kind: "handed-in", optional: false, handedInAt: "x" }, "en", () => "Oct 12")).toBe(
+      "Handed in Oct 12",
+    )
+    expect(taskOrderCopy("Proof 1", "en").refusal).toBe("Tasks in this assignment go in order. Submit Proof 1 first.")
+  })
+
+  test("describes an assignment by course, due date and progress", () => {
+    const summary = {
+      id: "3",
+      courseId: "42",
+      courseCode: "CS",
+      title: "Practice",
+      dueAt: "2026-10-20T23:59:00Z",
+      stopAtDue: false,
+      tasksHandedIn: 1,
+      tasksTotal: 2,
+      optionalHandedIn: 0,
+      optionalTotal: 1,
+    }
+    expect(assignmentDescription(summary, () => "Oct 20")).toBe("CS · Due Oct 20 · 1/2 tasks handed in · 0/1 optional")
+    expect(assignmentDescription({ ...summary, dueAt: null, tasksTotal: 0, tasksHandedIn: 0 })).toBe(
+      "CS · 0/1 optional tasks handed in",
+    )
+  })
+})

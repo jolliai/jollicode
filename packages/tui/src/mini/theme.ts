@@ -1,7 +1,16 @@
 import { RGBA, SyntaxStyle, type CliRenderer, type ColorInput, type TerminalColors } from "@opentui/core"
 import { generateSyntax, resolveThemeDocument, themeModes, type ResolvedTheme } from "@opencode/theme/tui"
 import { BrandEnv } from "@opencode/util/brand-env"
-import { allThemes, getOpenCodeTheme, isThemeSource, parseTheme, type ThemeDocumentSource } from "../theme"
+import {
+  allThemes,
+  DEFAULT_THEME_NAME,
+  DEFAULT_THEME_SOURCE,
+  getOpenCodeClassicTheme,
+  getOpenCodeTheme,
+  isThemeSource,
+  parseTheme,
+  type ThemeDocumentSource,
+} from "../theme"
 import { ansiToRgba } from "../theme/color"
 import { discoverThemes } from "../theme/discovery"
 import { generateSystem, terminalMode } from "../theme/system"
@@ -287,7 +296,7 @@ export async function resolveRunTheme(
     renderer.themeMode ??
     (colors && terminalMode(colors)) ??
     (config?.mode === "light" ? "light" : "dark")
-  const name = config?.name ?? "opencode"
+  const name = config?.name ?? DEFAULT_THEME_NAME
   if (name === "system" && !colors) {
     return mode === "light" ? RUN_THEME_FALLBACK_LIGHT : RUN_THEME_FALLBACK
   }
@@ -299,7 +308,8 @@ export async function resolveRunTheme(
       if (themeModes(document).includes(mode)) return resolveThemeDocument(document, mode)
     })
     .catch(() => undefined)
-  const theme = resolved ?? resolveThemeDocument(parseTheme(getOpenCodeTheme()), mode)
+  // JOLLI: an unknown or broken theme falls back to the default's built-in palette, as in the full TUI.
+  const theme = resolved ?? resolveThemeDocument(parseTheme(getOpenCodeClassicTheme()), mode)
   const indexed = colors
     ? ansiPalette.map((color, index) => (colors.palette[index] ? RGBA.fromIndex(index, colors.palette[index]!) : color))
     : ansiPalette
@@ -324,6 +334,8 @@ async function themeSource(
   const custom = await discoverThemes(
     configDirectories(BrandEnv.get("CONFIG_DIR") ?? Global.Path.config, process.cwd()),
   )
-  const source = custom[name] ?? allThemes()[name] ?? getOpenCodeTheme()
-  return isThemeSource(source) ? source : getOpenCodeTheme()
+  // JOLLI: the default name resolves to its built-in palette unless a theme of that name is installed.
+  const source =
+    custom[name] ?? allThemes()[name === DEFAULT_THEME_NAME ? DEFAULT_THEME_SOURCE : name] ?? getOpenCodeClassicTheme()
+  return isThemeSource(source) ? source : getOpenCodeClassicTheme()
 }

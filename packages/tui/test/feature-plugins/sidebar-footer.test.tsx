@@ -8,7 +8,7 @@ import { SidebarOnboarding } from "../../src/feature-plugins/sidebar/footer"
 
 function context(options?: {
   dismissed?: boolean
-  integrations?: Array<{ connections: unknown[] }>
+  integrations?: Array<{ id?: string; connections: unknown[] }>
   providers?: Array<{ id: string }>
   models?: Array<{ providerID: string; status: string }>
   dispatched?: string[]
@@ -90,9 +90,23 @@ test("sidebar shows onboarding without a connected integration", async () => {
   try {
     const frame = app.captureCharFrame()
     expect(frame).toContain("Getting started")
-    expect(frame).toContain("OpenCode includes free models")
+    expect(frame).toContain("Jolli Code includes free models")
     expect(frame).toContain("Connect provider")
     expect(frame).toContain("/connect")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("sidebar onboarding asks a student to sign in to Jolli when Jolli is offered", async () => {
+  const app = await render(context({ integrations: [{ id: "jolli", connections: [] }] }))
+
+  try {
+    const frame = app.captureCharFrame()
+    expect(frame).toContain("Sign in with your school account")
+    expect(frame).toContain("Sign in to Jolli")
+    expect(frame).toContain("/login")
+    expect(frame).not.toContain("free models")
   } finally {
     app.renderer.destroy()
   }

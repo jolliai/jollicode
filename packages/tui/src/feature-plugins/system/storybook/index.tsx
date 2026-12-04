@@ -9,6 +9,8 @@ import { oneCellSpinnerStory } from "./one-cell-spinner"
 import { linkClicksStory } from "./link-clicks"
 import { highlightsStory } from "./highlights"
 import { todoStory } from "./todo"
+// JOLLI: course picker, assistant picker and course gate.
+import { jolliCoursesStory } from "./jolli-courses"
 
 /**
  * A story is a full-screen, fixture-driven simulation of a real production component. Stories own
@@ -28,6 +30,7 @@ const stories: Story[] = [
   linkClicksStory,
   highlightsStory,
   todoStory,
+  jolliCoursesStory,
 ]
 
 function Commands(props: { context: Plugin.Context }) {

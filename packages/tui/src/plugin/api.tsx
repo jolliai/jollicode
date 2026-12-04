@@ -174,7 +174,10 @@ export function createPluginContext(input: {
     },
     app: { version: host.app.version, channel: host.app.channel },
     renderer: host.renderer,
-    client: host.client.api,
+    // JOLLI: read on each access; a managed-service reconnect swaps the host client.
+    get client() {
+      return host.client.api
+    },
     data: host.data,
     attention: host.attention,
     get theme() {

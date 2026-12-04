@@ -1137,6 +1137,452 @@ pub fn credential_remove(input: &CredentialRemoveInput) -> Call<()> {
     call
 }
 
+/// `GET /api/experimental/jolli/course` (`course.list`)
+pub fn experimental_jolli_course_list(
+    input: &ExperimentalJolliCourseListInput,
+) -> Call<ExperimentalJolliCourseListOutput> {
+    let mut call = Call::new("GET", "/api/experimental/jolli/course".to_owned(), Reply::Json, 200, &[400, 401, 403]);
+    if let Some(value) = &input.fresh {
+        call.query("fresh", value);
+    }
+    call
+}
+
+/// `POST /api/experimental/jolli/session` (`session.start`)
+pub fn experimental_jolli_session_start(
+    input: &ExperimentalJolliSessionStartInput,
+) -> Call<ExperimentalJolliSessionStartOutput> {
+    let mut call =
+        Call::new("POST", "/api/experimental/jolli/session".to_owned(), Reply::Json, 200, &[400, 401, 403, 404]);
+    call.object();
+    if let Some(value) = &input.id {
+        call.field("id", value);
+    }
+    if let Some(value) = &input.title {
+        call.field("title", value);
+    }
+    if let Some(value) = &input.agent {
+        call.field("agent", value);
+    }
+    if let Some(value) = &input.model {
+        call.field("model", value);
+    }
+    if let Some(value) = &input.location {
+        call.field("location", value);
+    }
+    call.field("courseId", &input.course_id);
+    call.field("assistantId", &input.assistant_id);
+    call
+}
+
+/// `GET /api/experimental/jolli/session/:sessionID` (`session.get`)
+pub fn experimental_jolli_session_get(
+    input: &ExperimentalJolliSessionGetInput,
+) -> Call<ExperimentalJolliSessionGetOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 403, 404]);
+    call.path = format!("/api/experimental/jolli/session/{}", call.param(&input.session_id));
+    call
+}
+
+/// `GET /api/experimental/jolli/session/:sessionID/share` (`share.get`)
+pub fn experimental_jolli_share_get(input: &ExperimentalJolliShareGetInput) -> Call<ExperimentalJolliShareGetOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 403, 404]);
+    call.path = format!("/api/experimental/jolli/session/{}/share", call.param(&input.session_id));
+    call
+}
+
+/// `GET /api/experimental/jolli/session/:sessionID/share/readers` (`share.readers`)
+pub fn experimental_jolli_share_readers(
+    input: &ExperimentalJolliShareReadersInput,
+) -> Call<ExperimentalJolliShareReadersOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 403, 404]);
+    call.path = format!("/api/experimental/jolli/session/{}/share/readers", call.param(&input.session_id));
+    call
+}
+
+/// `POST /api/experimental/jolli/session/:sessionID/share` (`share.add`)
+pub fn experimental_jolli_share_add(input: &ExperimentalJolliShareAddInput) -> Call<ExperimentalJolliShareAddOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 403, 404]);
+    call.path = format!("/api/experimental/jolli/session/{}/share", call.param(&input.session_id));
+    call.object();
+    call.field("subject", &input.subject);
+    call
+}
+
+/// `DELETE /api/experimental/jolli/session/:sessionID/share/:subject` (`share.remove`)
+pub fn experimental_jolli_share_remove(
+    input: &ExperimentalJolliShareRemoveInput,
+) -> Call<ExperimentalJolliShareRemoveOutput> {
+    let mut call = Call::new("DELETE", String::new(), Reply::Json, 200, &[400, 401, 403, 404]);
+    call.path = format!(
+        "/api/experimental/jolli/session/{}/share/{}",
+        call.param(&input.session_id),
+        call.param(&input.subject)
+    );
+    call
+}
+
+/// `POST /api/experimental/jolli/reference` (`reference.read`)
+pub fn experimental_jolli_reference_read(
+    input: &ExperimentalJolliReferenceReadInput,
+) -> Call<ExperimentalJolliReferenceReadOutput> {
+    let mut call =
+        Call::new("POST", "/api/experimental/jolli/reference".to_owned(), Reply::Json, 200, &[400, 401, 403]);
+    call.object();
+    call.field("target", &input.target);
+    call.field("reference", &input.reference);
+    call.field("operation", &input.operation);
+    call
+}
+
+/// `GET /api/experimental/jolli/group-chat` (`groupChat.list`)
+pub fn experimental_jolli_group_chat_list(
+    input: &ExperimentalJolliGroupChatListInput,
+) -> Call<ExperimentalJolliGroupChatListOutput> {
+    let mut call =
+        Call::new("GET", "/api/experimental/jolli/group-chat".to_owned(), Reply::Json, 200, &[400, 401, 403]);
+    if let Some(value) = &input.course_id {
+        call.query("courseId", value);
+    }
+    call
+}
+
+/// `GET /api/experimental/jolli/group-chat/:chatID` (`groupChat.get`)
+pub fn experimental_jolli_group_chat_get(
+    input: &ExperimentalJolliGroupChatGetInput,
+) -> Call<ExperimentalJolliGroupChatGetOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!("/api/experimental/jolli/group-chat/{}", call.param(&input.chat_id));
+    call
+}
+
+/// `POST /api/experimental/jolli/course/:courseId/group-chat` (`groupChat.create`)
+pub fn experimental_jolli_group_chat_create(
+    input: &ExperimentalJolliGroupChatCreateInput,
+) -> Call<ExperimentalJolliGroupChatCreateOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!("/api/experimental/jolli/course/{}/group-chat", call.param(&input.course_id));
+    call.object();
+    call.field("participantIds", &input.participant_ids);
+    if let Some(value) = &input.title {
+        call.field("title", value);
+    }
+    call
+}
+
+/// `GET /api/experimental/jolli/course/:courseId/group-chat/people` (`groupChat.people`)
+pub fn experimental_jolli_group_chat_people(
+    input: &ExperimentalJolliGroupChatPeopleInput,
+) -> Call<ExperimentalJolliGroupChatPeopleOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!("/api/experimental/jolli/course/{}/group-chat/people", call.param(&input.course_id));
+    call
+}
+
+/// `GET /api/experimental/jolli/course/:courseId/material` (`groupChat.materials`)
+pub fn experimental_jolli_group_chat_materials(
+    input: &ExperimentalJolliGroupChatMaterialsInput,
+) -> Call<ExperimentalJolliGroupChatMaterialsOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!("/api/experimental/jolli/course/{}/material", call.param(&input.course_id));
+    call
+}
+
+/// `POST /api/experimental/jolli/group-chat/:chatID/messages` (`groupChat.post`)
+pub fn experimental_jolli_group_chat_post(
+    input: &ExperimentalJolliGroupChatPostInput,
+) -> Call<ExperimentalJolliGroupChatPostOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!("/api/experimental/jolli/group-chat/{}/messages", call.param(&input.chat_id));
+    call.object();
+    call.field("message", &input.message);
+    call.field("clientRequestId", &input.client_request_id);
+    if let Some(value) = &input.mentioned_assistant_id {
+        call.field("mentionedAssistantId", value);
+    }
+    if let Some(value) = &input.mentioned_user_ids {
+        call.field("mentionedUserIds", value);
+    }
+    if let Some(value) = &input.mentions_all {
+        call.field("mentionsAll", value);
+    }
+    if let Some(value) = &input.attachment_ids {
+        call.field("attachmentIds", value);
+    }
+    if let Some(value) = &input.pinned_material_ids {
+        call.field("pinnedMaterialIds", value);
+    }
+    if let Some(value) = &input.model_id {
+        call.field("modelId", value);
+    }
+    call
+}
+
+/// `POST /api/experimental/jolli/group-chat/subscribe` (`groupChat.subscribe`)
+pub fn experimental_jolli_group_chat_subscribe(
+    input: &ExperimentalJolliGroupChatSubscribeInput,
+) -> Call<ExperimentalJolliGroupChatSubscribeOutput> {
+    let mut call = Call::new(
+        "POST",
+        "/api/experimental/jolli/group-chat/subscribe".to_owned(),
+        Reply::Json,
+        200,
+        &[400, 401, 403],
+    );
+    call.object();
+    call.field("stream", &input.stream);
+    call
+}
+
+/// `POST /api/experimental/jolli/group-chat/unsubscribe` (`groupChat.unsubscribe`)
+pub fn experimental_jolli_group_chat_unsubscribe(
+    input: &ExperimentalJolliGroupChatUnsubscribeInput,
+) -> Call<ExperimentalJolliGroupChatUnsubscribeOutput> {
+    let mut call = Call::new(
+        "POST",
+        "/api/experimental/jolli/group-chat/unsubscribe".to_owned(),
+        Reply::Json,
+        200,
+        &[400, 401, 403],
+    );
+    call.object();
+    call.field("stream", &input.stream);
+    call
+}
+
+/// `POST /api/experimental/jolli/group-chat/:chatID/watch` (`groupChat.watch`)
+pub fn experimental_jolli_group_chat_watch(
+    input: &ExperimentalJolliGroupChatWatchInput,
+) -> Call<ExperimentalJolliGroupChatWatchOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!("/api/experimental/jolli/group-chat/{}/watch", call.param(&input.chat_id));
+    call.object();
+    call.field("stream", &input.stream);
+    call.field("active", &input.active);
+    call
+}
+
+/// `POST /api/experimental/jolli/group-chat/:chatID/cancel` (`groupChat.cancel`)
+pub fn experimental_jolli_group_chat_cancel(
+    input: &ExperimentalJolliGroupChatCancelInput,
+) -> Call<ExperimentalJolliGroupChatCancelOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!("/api/experimental/jolli/group-chat/{}/cancel", call.param(&input.chat_id));
+    call
+}
+
+/// `PATCH /api/experimental/jolli/group-chat/:chatID` (`groupChat.rename`)
+pub fn experimental_jolli_group_chat_rename(
+    input: &ExperimentalJolliGroupChatRenameInput,
+) -> Call<ExperimentalJolliGroupChatRenameOutput> {
+    let mut call = Call::new("PATCH", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!("/api/experimental/jolli/group-chat/{}", call.param(&input.chat_id));
+    call.object();
+    call.field("title", &input.title);
+    call
+}
+
+/// `POST /api/experimental/jolli/group-chat/:chatID/participants` (`groupChat.addPeople`)
+pub fn experimental_jolli_group_chat_add_people(
+    input: &ExperimentalJolliGroupChatAddPeopleInput,
+) -> Call<ExperimentalJolliGroupChatAddPeopleOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!("/api/experimental/jolli/group-chat/{}/participants", call.param(&input.chat_id));
+    call.object();
+    call.field("userIds", &input.user_ids);
+    call
+}
+
+/// `DELETE /api/experimental/jolli/group-chat/:chatID/participants/:userId` (`groupChat.removePerson`)
+pub fn experimental_jolli_group_chat_remove_person(
+    input: &ExperimentalJolliGroupChatRemovePersonInput,
+) -> Call<ExperimentalJolliGroupChatRemovePersonOutput> {
+    let mut call = Call::new("DELETE", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!(
+        "/api/experimental/jolli/group-chat/{}/participants/{}",
+        call.param(&input.chat_id),
+        call.param(&input.user_id)
+    );
+    call
+}
+
+/// `POST /api/experimental/jolli/group-chat/:chatID/read` (`groupChat.read`)
+pub fn experimental_jolli_group_chat_read(
+    input: &ExperimentalJolliGroupChatReadInput,
+) -> Call<ExperimentalJolliGroupChatReadOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!("/api/experimental/jolli/group-chat/{}/read", call.param(&input.chat_id));
+    call.object();
+    call.field("seq", &input.seq);
+    call
+}
+
+/// `PUT /api/experimental/jolli/group-chat/:chatID/composer-target` (`groupChat.target`)
+pub fn experimental_jolli_group_chat_target(
+    input: &ExperimentalJolliGroupChatTargetInput,
+) -> Call<ExperimentalJolliGroupChatTargetOutput> {
+    let mut call = Call::new("PUT", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!("/api/experimental/jolli/group-chat/{}/composer-target", call.param(&input.chat_id));
+    call.object();
+    if let Some(value) = &input.assistant_id {
+        call.field("assistantId", value);
+    }
+    call
+}
+
+/// `GET /api/experimental/jolli/group-chat/:chatID/features` (`groupChat.features`)
+pub fn experimental_jolli_group_chat_features(
+    input: &ExperimentalJolliGroupChatFeaturesInput,
+) -> Call<ExperimentalJolliGroupChatFeaturesOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!("/api/experimental/jolli/group-chat/{}/features", call.param(&input.chat_id));
+    call
+}
+
+/// `GET /api/experimental/jolli/group-chat/:chatID/share` (`groupChat.share.get`)
+pub fn experimental_jolli_group_chat_share_get(
+    input: &ExperimentalJolliGroupChatShareGetInput,
+) -> Call<ExperimentalJolliGroupChatShareGetOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!("/api/experimental/jolli/group-chat/{}/share", call.param(&input.chat_id));
+    call
+}
+
+/// `POST /api/experimental/jolli/group-chat/:chatID/share` (`groupChat.share.add`)
+pub fn experimental_jolli_group_chat_share_add(
+    input: &ExperimentalJolliGroupChatShareAddInput,
+) -> Call<ExperimentalJolliGroupChatShareAddOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!("/api/experimental/jolli/group-chat/{}/share", call.param(&input.chat_id));
+    call.object();
+    call.field("subject", &input.subject);
+    call
+}
+
+/// `DELETE /api/experimental/jolli/group-chat/:chatID/share/:subject` (`groupChat.share.remove`)
+pub fn experimental_jolli_group_chat_share_remove(
+    input: &ExperimentalJolliGroupChatShareRemoveInput,
+) -> Call<ExperimentalJolliGroupChatShareRemoveOutput> {
+    let mut call = Call::new("DELETE", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!(
+        "/api/experimental/jolli/group-chat/{}/share/{}",
+        call.param(&input.chat_id),
+        call.param(&input.subject)
+    );
+    call
+}
+
+/// `DELETE /api/experimental/jolli/group-chat/:chatID/share/groups/:groupId` (`groupChat.share.removeGroup`)
+pub fn experimental_jolli_group_chat_share_remove_group(
+    input: &ExperimentalJolliGroupChatShareRemoveGroupInput,
+) -> Call<ExperimentalJolliGroupChatShareRemoveGroupOutput> {
+    let mut call = Call::new("DELETE", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!(
+        "/api/experimental/jolli/group-chat/{}/share/groups/{}",
+        call.param(&input.chat_id),
+        call.param(&input.group_id)
+    );
+    call
+}
+
+/// `GET /api/experimental/jolli/group-chat/:chatID/attachment/:attachmentId` (`groupChat.attachment.status`)
+pub fn experimental_jolli_group_chat_attachment_status(
+    input: &ExperimentalJolliGroupChatAttachmentStatusInput,
+) -> Call<ExperimentalJolliGroupChatAttachmentStatusOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 403]);
+    call.path = format!(
+        "/api/experimental/jolli/group-chat/{}/attachment/{}",
+        call.param(&input.chat_id),
+        call.param(&input.attachment_id)
+    );
+    call
+}
+
+/// `POST /api/experimental/jolli/group-chat/:chatID/attachment` (`groupChat.attachment.upload`)
+pub fn experimental_jolli_group_chat_attachment_upload(
+    input: &ExperimentalJolliGroupChatAttachmentUploadInput,
+) -> Call<ExperimentalJolliGroupChatAttachmentUploadOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 403, 502]);
+    call.path = format!("/api/experimental/jolli/group-chat/{}/attachment", call.param(&input.chat_id));
+    call.header("x-filename", &input.x_filename);
+    call.header("x-file-size", &input.x_file_size);
+    call.bytes(input.payload.clone());
+    call
+}
+
+/// `GET /api/experimental/jolli/group-chat/:chatID/attachment/:attachmentId/content` (`groupChat.attachment.download`)
+pub fn experimental_jolli_group_chat_attachment_download(
+    input: &ExperimentalJolliGroupChatAttachmentDownloadInput,
+) -> Call<bytes::Bytes> {
+    let mut call = Call::new("GET", String::new(), Reply::Binary, 200, &[400, 401, 403, 502]);
+    call.path = format!(
+        "/api/experimental/jolli/group-chat/{}/attachment/{}/content",
+        call.param(&input.chat_id),
+        call.param(&input.attachment_id)
+    );
+    call.query("filename", &input.filename);
+    call
+}
+
+/// `POST /api/experimental/jolli/group-chat/:chatID/voice/transcription` (`groupChat.voice.transcribe`)
+pub fn experimental_jolli_group_chat_voice_transcribe(
+    input: &ExperimentalJolliGroupChatVoiceTranscribeInput,
+) -> Call<ExperimentalJolliGroupChatVoiceTranscribeOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 403, 502]);
+    call.path = format!("/api/experimental/jolli/group-chat/{}/voice/transcription", call.param(&input.chat_id));
+    if let Some(value) = &input.x_request_id {
+        call.header("x-request-id", value);
+    }
+    if let Some(value) = &input.x_voice_session {
+        call.header("x-voice-session", value);
+    }
+    if let Some(value) = &input.x_voice_locale {
+        call.header("x-voice-locale", value);
+    }
+    call.bytes(input.payload.clone());
+    call
+}
+
+/// `GET /api/experimental/jolli/group-chat/:chatID/voice/transcription/:requestId` (`groupChat.voice.poll`)
+pub fn experimental_jolli_group_chat_voice_poll(
+    input: &ExperimentalJolliGroupChatVoicePollInput,
+) -> Call<ExperimentalJolliGroupChatVoicePollOutput> {
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 403, 502]);
+    call.path = format!(
+        "/api/experimental/jolli/group-chat/{}/voice/transcription/{}",
+        call.param(&input.chat_id),
+        call.param(&input.request_id)
+    );
+    call
+}
+
+/// `POST /api/experimental/jolli/group-chat/:chatID/voice/read-aloud` (`groupChat.voice.readAloud`)
+pub fn experimental_jolli_group_chat_voice_read_aloud(
+    input: &ExperimentalJolliGroupChatVoiceReadAloudInput,
+) -> Call<bytes::Bytes> {
+    let mut call = Call::new("POST", String::new(), Reply::Binary, 200, &[400, 401, 403, 502]);
+    call.path = format!("/api/experimental/jolli/group-chat/{}/voice/read-aloud", call.param(&input.chat_id));
+    call.object();
+    call.field("messageId", &input.message_id);
+    call.field("segment", &input.segment);
+    if let Some(value) = &input.narration_version {
+        call.field("narrationVersion", value);
+    }
+    call
+}
+
+/// `DELETE /api/experimental/jolli/group-chat/:chatID/voice/session` (`groupChat.voice.release`)
+pub fn experimental_jolli_group_chat_voice_release(
+    input: &ExperimentalJolliGroupChatVoiceReleaseInput,
+) -> Call<ExperimentalJolliGroupChatVoiceReleaseOutput> {
+    let mut call = Call::new("DELETE", String::new(), Reply::Json, 200, &[400, 401, 403, 502]);
+    call.path = format!("/api/experimental/jolli/group-chat/{}/voice/session", call.param(&input.chat_id));
+    if let Some(value) = &input.x_voice_session {
+        call.header("x-voice-session", value);
+    }
+    call
+}
+
 /// `GET /api/project` (`list`)
 pub fn project_list(input: &ProjectListInput) -> Call<ProjectListOutput> {
     let mut call = Call::new("GET", "/api/project".to_owned(), Reply::Json, 200, &[400, 401]);
@@ -2862,6 +3308,240 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
         })()),
         "credential.remove" => Some((|| {
             Ok(credential_remove(&CredentialRemoveInput { credential_id: field(input, "credentialID")? }).cast())
+        })()),
+        "experimental.jolli.course.list" => Some((|| {
+            Ok(experimental_jolli_course_list(&ExperimentalJolliCourseListInput { fresh: field(input, "fresh")? })
+                .cast())
+        })()),
+        "experimental.jolli.session.start" => Some((|| {
+            Ok(experimental_jolli_session_start(&ExperimentalJolliSessionStartInput {
+                id: field(input, "id")?,
+                title: field(input, "title")?,
+                agent: field(input, "agent")?,
+                model: field(input, "model")?,
+                location: field(input, "location")?,
+                course_id: field(input, "courseId")?,
+                assistant_id: field(input, "assistantId")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.session.get" => Some((|| {
+            Ok(experimental_jolli_session_get(&ExperimentalJolliSessionGetInput {
+                session_id: field(input, "sessionID")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.share.get" => Some((|| {
+            Ok(experimental_jolli_share_get(&ExperimentalJolliShareGetInput { session_id: field(input, "sessionID")? })
+                .cast())
+        })()),
+        "experimental.jolli.share.readers" => Some((|| {
+            Ok(experimental_jolli_share_readers(&ExperimentalJolliShareReadersInput {
+                session_id: field(input, "sessionID")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.share.add" => Some((|| {
+            Ok(experimental_jolli_share_add(&ExperimentalJolliShareAddInput {
+                session_id: field(input, "sessionID")?,
+                subject: field(input, "subject")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.share.remove" => Some((|| {
+            Ok(experimental_jolli_share_remove(&ExperimentalJolliShareRemoveInput {
+                session_id: field(input, "sessionID")?,
+                subject: field(input, "subject")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.reference.read" => Some((|| {
+            Ok(experimental_jolli_reference_read(&ExperimentalJolliReferenceReadInput {
+                target: field(input, "target")?,
+                reference: field(input, "reference")?,
+                operation: field(input, "operation")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.list" => Some((|| {
+            Ok(experimental_jolli_group_chat_list(&ExperimentalJolliGroupChatListInput {
+                course_id: field(input, "courseId")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.get" => Some((|| {
+            Ok(experimental_jolli_group_chat_get(&ExperimentalJolliGroupChatGetInput {
+                chat_id: field(input, "chatID")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.create" => Some((|| {
+            Ok(experimental_jolli_group_chat_create(&ExperimentalJolliGroupChatCreateInput {
+                course_id: field(input, "courseId")?,
+                participant_ids: field(input, "participantIds")?,
+                title: field(input, "title")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.people" => Some((|| {
+            Ok(experimental_jolli_group_chat_people(&ExperimentalJolliGroupChatPeopleInput {
+                course_id: field(input, "courseId")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.materials" => Some((|| {
+            Ok(experimental_jolli_group_chat_materials(&ExperimentalJolliGroupChatMaterialsInput {
+                course_id: field(input, "courseId")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.post" => Some((|| {
+            Ok(experimental_jolli_group_chat_post(&ExperimentalJolliGroupChatPostInput {
+                chat_id: field(input, "chatID")?,
+                message: field(input, "message")?,
+                client_request_id: field(input, "clientRequestId")?,
+                mentioned_assistant_id: field(input, "mentionedAssistantId")?,
+                mentioned_user_ids: field(input, "mentionedUserIds")?,
+                mentions_all: field(input, "mentionsAll")?,
+                attachment_ids: field(input, "attachmentIds")?,
+                pinned_material_ids: field(input, "pinnedMaterialIds")?,
+                model_id: field(input, "modelId")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.subscribe" => Some((|| {
+            Ok(experimental_jolli_group_chat_subscribe(&ExperimentalJolliGroupChatSubscribeInput {
+                stream: field(input, "stream")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.unsubscribe" => Some((|| {
+            Ok(experimental_jolli_group_chat_unsubscribe(&ExperimentalJolliGroupChatUnsubscribeInput {
+                stream: field(input, "stream")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.watch" => Some((|| {
+            Ok(experimental_jolli_group_chat_watch(&ExperimentalJolliGroupChatWatchInput {
+                chat_id: field(input, "chatID")?,
+                stream: field(input, "stream")?,
+                active: field(input, "active")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.cancel" => Some((|| {
+            Ok(experimental_jolli_group_chat_cancel(&ExperimentalJolliGroupChatCancelInput {
+                chat_id: field(input, "chatID")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.rename" => Some((|| {
+            Ok(experimental_jolli_group_chat_rename(&ExperimentalJolliGroupChatRenameInput {
+                chat_id: field(input, "chatID")?,
+                title: field(input, "title")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.addPeople" => Some((|| {
+            Ok(experimental_jolli_group_chat_add_people(&ExperimentalJolliGroupChatAddPeopleInput {
+                chat_id: field(input, "chatID")?,
+                user_ids: field(input, "userIds")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.removePerson" => Some((|| {
+            Ok(experimental_jolli_group_chat_remove_person(&ExperimentalJolliGroupChatRemovePersonInput {
+                chat_id: field(input, "chatID")?,
+                user_id: field(input, "userId")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.read" => Some((|| {
+            Ok(experimental_jolli_group_chat_read(&ExperimentalJolliGroupChatReadInput {
+                chat_id: field(input, "chatID")?,
+                seq: field(input, "seq")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.target" => Some((|| {
+            Ok(experimental_jolli_group_chat_target(&ExperimentalJolliGroupChatTargetInput {
+                chat_id: field(input, "chatID")?,
+                assistant_id: field(input, "assistantId")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.features" => Some((|| {
+            Ok(experimental_jolli_group_chat_features(&ExperimentalJolliGroupChatFeaturesInput {
+                chat_id: field(input, "chatID")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.share.get" => Some((|| {
+            Ok(experimental_jolli_group_chat_share_get(&ExperimentalJolliGroupChatShareGetInput {
+                chat_id: field(input, "chatID")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.share.add" => Some((|| {
+            Ok(experimental_jolli_group_chat_share_add(&ExperimentalJolliGroupChatShareAddInput {
+                chat_id: field(input, "chatID")?,
+                subject: field(input, "subject")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.share.remove" => Some((|| {
+            Ok(experimental_jolli_group_chat_share_remove(&ExperimentalJolliGroupChatShareRemoveInput {
+                chat_id: field(input, "chatID")?,
+                subject: field(input, "subject")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.share.removeGroup" => Some((|| {
+            Ok(experimental_jolli_group_chat_share_remove_group(&ExperimentalJolliGroupChatShareRemoveGroupInput {
+                chat_id: field(input, "chatID")?,
+                group_id: field(input, "groupId")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.attachment.status" => Some((|| {
+            Ok(experimental_jolli_group_chat_attachment_status(&ExperimentalJolliGroupChatAttachmentStatusInput {
+                chat_id: field(input, "chatID")?,
+                attachment_id: field(input, "attachmentId")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.attachment.upload" => Some(Err("a byte body".to_owned())),
+        "experimental.jolli.groupChat.attachment.download" => Some((|| {
+            Ok(experimental_jolli_group_chat_attachment_download(&ExperimentalJolliGroupChatAttachmentDownloadInput {
+                chat_id: field(input, "chatID")?,
+                attachment_id: field(input, "attachmentId")?,
+                filename: field(input, "filename")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.voice.transcribe" => Some(Err("a byte body".to_owned())),
+        "experimental.jolli.groupChat.voice.poll" => Some((|| {
+            Ok(experimental_jolli_group_chat_voice_poll(&ExperimentalJolliGroupChatVoicePollInput {
+                chat_id: field(input, "chatID")?,
+                request_id: field(input, "requestId")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.voice.readAloud" => Some((|| {
+            Ok(experimental_jolli_group_chat_voice_read_aloud(&ExperimentalJolliGroupChatVoiceReadAloudInput {
+                chat_id: field(input, "chatID")?,
+                message_id: field(input, "messageId")?,
+                segment: field(input, "segment")?,
+                narration_version: field(input, "narrationVersion")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.groupChat.voice.release" => Some((|| {
+            Ok(experimental_jolli_group_chat_voice_release(&ExperimentalJolliGroupChatVoiceReleaseInput {
+                chat_id: field(input, "chatID")?,
+                x_voice_session: field(input, "x-voice-session")?,
+            })
+            .cast())
         })()),
         "project.list" => {
             Some((|| Ok(project_list(&ProjectListInput { archived: field(input, "archived")? }).cast()))())

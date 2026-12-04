@@ -24,6 +24,7 @@ export type PermissionPresentationInput = {
 export function permissionPresentation(
   source: PermissionPresentationInput,
   formatPath: (value: string) => string = (value) => value,
+  formatModel: (key: string) => string = (key) => key,
 ): PermissionPresentation {
   const action = canonicalToolName(source.action)
   const input = normalizeInput(action, source.input)
@@ -139,6 +140,15 @@ export function permissionPresentation(
 
   if (action === "jolli_submit_task" && source.confirmation) {
     return { icon: "↑", title: "Submit course task", lines: resources }
+  }
+
+  // JOLLI: the course gateway offers a backup model when the course's own is unavailable.
+  if (action === "jolli.model-switch") {
+    return {
+      icon: "⇄",
+      title: "Switch course model",
+      lines: resources.map((key) => `Retry this request with ${formatModel(key)}`),
+    }
   }
 
   return {

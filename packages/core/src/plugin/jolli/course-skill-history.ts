@@ -21,7 +21,9 @@ export function references(messages: ReadonlyArray<SessionMessage.MediaInfo>) {
     return message.content.flatMap((part) => {
       if (part.type !== "tool") return []
       return (courseResult(part)?.content ?? []).flatMap((item) =>
-        item.type === "text" ? CourseSkillHistory.parse(item.text).filter((ref) => ref.toolCallId === part.id) : [],
+        item.type === "text"
+          ? CourseSkillHistory.parse(item.text).filter((ref) => CourseSkillHistory.callID(ref) === part.id)
+          : [],
       )
     })
   })
@@ -44,7 +46,12 @@ export function restore(
         ...message,
         metadata: {
           ...message.metadata,
-          ...CourseSkillHistory.metadata(refs.map((ref) => copies.get(ref.messageId) ?? ref)),
+          ...CourseSkillHistory.metadata(
+            refs.map((ref) => {
+              const copy = copies.get(ref.messageId)
+              return copy ? CourseSkillHistory.carry(copy, ref) : ref
+            }),
+          ),
         },
       }
     }
@@ -55,8 +62,8 @@ export function restore(
       const remap = (item: (typeof state.content)[number]) => {
         if (item.type !== "text") return item
         const [ref] = CourseSkillHistory.parse(item.text)
-        const copy = ref?.toolCallId === part.id ? copies.get(ref.messageId) : undefined
-        return copy ? { ...item, text: JSON.stringify(copy) } : item
+        const copy = ref && CourseSkillHistory.callID(ref) === part.id ? copies.get(ref.messageId) : undefined
+        return copy ? { ...item, text: JSON.stringify(CourseSkillHistory.carry(copy, ref)) } : item
       }
       return {
         ...part,

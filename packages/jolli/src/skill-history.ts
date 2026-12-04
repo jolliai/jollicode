@@ -39,6 +39,17 @@ export function metadata(references: ReadonlyArray<CourseSkillReference>): Recor
   return { [KEY]: JSON.stringify(merge([references])) }
 }
 
+/** The client's ID for the call that loaded a reference, which is the gateway's when it sent no other. */
+export function callID(reference: CourseSkillReference) {
+  return reference.clientToolCallId ?? reference.toolCallId
+}
+
+/** A gateway copy that names no client call keeps the one of the reference it replaces. */
+export function carry(copy: CourseSkillReference, original: CourseSkillReference): CourseSkillReference {
+  if (copy.clientToolCallId !== undefined || original.clientToolCallId === undefined) return copy
+  return { ...copy, clientToolCallId: original.clientToolCallId }
+}
+
 export function remap(
   reference: CourseSkillReference,
   copies: ReadonlyArray<{ readonly sourceMessageId: number; readonly reference: CourseSkillReference }>,
@@ -51,5 +62,5 @@ export function remap(
       copy.reference.name === reference.name &&
       copy.reference.toolCallId === reference.toolCallId,
   )
-  return copy?.reference ?? reference
+  return copy ? carry(copy.reference, reference) : reference
 }

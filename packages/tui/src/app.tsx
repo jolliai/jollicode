@@ -1,3 +1,4 @@
+import { Brand } from "@opencode/util/brand"
 import { existsSync } from "fs"
 import path from "path"
 import { render, useRenderer, useTerminalDimensions } from "@opentui/solid"
@@ -53,7 +54,7 @@ import { ErrorComponent } from "./component/error-component"
 import { PluginRouteMissing } from "./component/plugin-route-missing"
 import { EditorContextProvider } from "./context/editor"
 import { useEvent } from "./context/event"
-import { ClientProvider, useClient, type InteractiveCourseTask } from "./context/client"
+import { ClientProvider, useClient, type InteractiveCourseTask, useHostExtension } from "./context/client"
 import { StartupLoading } from "./component/startup-loading"
 import { DevToolsBar } from "./component/devtools-bar"
 import { Reconnecting } from "./component/reconnecting"
@@ -77,7 +78,6 @@ import { DialogThemeList } from "./component/dialog-theme-list"
 import { DialogHelp } from "./ui/dialog-help"
 import { DialogAgent } from "./component/dialog-agent"
 import { DialogSessionList } from "./component/dialog-session-list"
-import { DialogCourseAssignments } from "./component/dialog-course-assignments"
 import { DialogOpen, DialogOpenKey, moveOpenSession } from "./component/dialog-open"
 import { SessionTabs } from "./component/session-tabs"
 import { clampSessionTabsWidth, sessionTabsFitVertically, SESSION_SIDEBAR_WIDTH } from "./ui/layout"
@@ -670,24 +670,25 @@ function App() {
     if (session) active = { id: session.id, title: session.title }
     if (!terminalTitleEnabled()) return
 
+    // JOLLI: the product name and its "JC" short form come from the brand, not "OpenCode"/"OC".
     if (route.data.type === "home") {
-      setTerminalTitle(renderer, "OpenCode")
+      setTerminalTitle(renderer, Brand.name)
       return
     }
 
     if (route.data.type === "session") {
       const title = session?.title
       if (!title || isFallbackTitle(title)) {
-        setTerminalTitle(renderer, "OpenCode")
+        setTerminalTitle(renderer, Brand.name)
         return
       }
 
-      setTerminalTitle(renderer, `OC | ${title.length > 40 ? title.slice(0, 37) + "…" : title}`)
+      setTerminalTitle(renderer, `JC | ${title.length > 40 ? title.slice(0, 37) + "…" : title}`)
       return
     }
 
     if (route.data.type === "plugin") {
-      setTerminalTitle(renderer, `OC | ${route.data.name}`)
+      setTerminalTitle(renderer, `JC | ${route.data.name}`)
     }
   })
 
@@ -781,6 +782,7 @@ function App() {
   })
 
   const connected = useConnected()
+  const hostExtension = useHostExtension()
   const appCommands = createMemo(() =>
     [
       {
@@ -829,27 +831,6 @@ function App() {
           dialog.clear()
         },
       },
-      ...(client.interactiveCourseTask && data.location.flag("jolli_session", location.ref)
-        ? [
-            {
-              name: "jolli.assignments",
-              title: "Course assignments",
-              category: "Session",
-              slash: { name: "assignments" },
-              run: () => {
-                const request = client.interactiveCourseTask
-                if (!request) return
-                dialog.replace(() => (
-                  <DialogCourseAssignments
-                    request={request}
-                    location={location.ref ?? data.location.default()}
-                    open={(sessionID) => route.navigate({ type: "session", sessionID })}
-                  />
-                ))
-              },
-            },
-          ]
-        : []),
       {
         name: "session.clear",
         title: "Clear session",
@@ -1096,6 +1077,8 @@ function App() {
         suggested: !connected(),
         slash: { name: "connect", aliases: ["login", "auth"] },
         run: () => {
+          // JOLLI: a host extension may open one integration directly.
+          if (hostExtension.hooks().connect?.()) return
           dialog.replace(() => (
             <DialogIntegration
               onConnected={(integrationID) => dialog.replace(() => <DialogModel integrationID={integrationID} />)}
@@ -1138,7 +1121,8 @@ function App() {
         ? [
             {
               name: "opencode.update",
-              title: "Update OpenCode",
+              // JOLLI: the product name comes from Brand.
+              title: `Update ${Brand.name}`,
               slash: { name: "update" },
               run: () => updater.open?.("manual"),
               category: "System",
@@ -1244,7 +1228,8 @@ function App() {
         name: "docs.open",
         title: "Open docs",
         run: () => {
-          openUrl("https://opencode.ai/docs").catch(() => {})
+          // JOLLI: Jolli Code's own docs.
+          openUrl(Brand.docsUrl).catch(() => {})
           dialog.clear()
         },
         category: "System",

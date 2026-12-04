@@ -1,4 +1,6 @@
+import { Brand } from "@opencode/util/brand"
 import { Plugin } from "@opencode/plugin/tui"
+import { JOLLI_INTEGRATION } from "../jolli/integration"
 import { createMemo, Show } from "solid-js"
 import { useTerminalDimensions } from "@opentui/solid"
 import { FilePath } from "../../ui/file-path"
@@ -21,6 +23,14 @@ export function SidebarOnboarding(props: { context: Plugin.Context; sessionID: s
     if (!integrations || !providers || !models) return false
     return !onboarding.dismissed && !hasConnectedProvider({ integrations, providers, models })
   })
+
+  // JOLLI: students sign in to Jolli when its integration is offered (the `jolli_login` flag); otherwise the
+  // upstream onboarding applies.
+  const jolli = createMemo(() =>
+    (props.context.data.location.integration.list(session()?.location ?? props.context.location) ?? []).some(
+      (integration) => integration.id === JOLLI_INTEGRATION,
+    ),
+  )
 
   return (
     <Show when={showOnboarding()}>
@@ -54,10 +64,22 @@ export function SidebarOnboarding(props: { context: Plugin.Context; sessionID: s
               ✕
             </text>
           </box>
-          <text fg={props.context.theme.text.muted}>OpenCode includes free models so you can start immediately.</text>
-          <text fg={props.context.theme.text.muted}>
-            Connect from 75+ providers to use other models, including Claude, GPT, Gemini etc
-          </text>
+          <Show
+            when={jolli()}
+            fallback={
+              <>
+                <text fg={props.context.theme.text.muted}>
+                  {Brand.name} includes free models so you can start immediately.
+                </text>
+                <text fg={props.context.theme.text.muted}>
+                  Connect from 75+ providers to use other models, including Claude, GPT, Gemini etc
+                </text>
+              </>
+            }
+          >
+            <text fg={props.context.theme.text.muted}>Sign in with your school account to use your course models.</text>
+            <text fg={props.context.theme.text.muted}>Your courses decide which models and assistants you can use.</text>
+          </Show>
           <box
             id="sidebar.footer.getting-started.connect"
             flexDirection="row"
@@ -65,8 +87,8 @@ export function SidebarOnboarding(props: { context: Plugin.Context; sessionID: s
             justifyContent="space-between"
             onMouseUp={() => props.context.keymap.dispatch("provider.connect")}
           >
-            <text fg={props.context.theme.text.base}>Connect provider</text>
-            <text fg={props.context.theme.text.muted}>/connect</text>
+            <text fg={props.context.theme.text.base}>{jolli() ? `Sign in to ${Brand.platform}` : "Connect provider"}</text>
+            <text fg={props.context.theme.text.muted}>{jolli() ? "/login" : "/connect"}</text>
           </box>
         </box>
       </box>
