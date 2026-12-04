@@ -2,7 +2,15 @@ import { Schema } from "effect"
 import { Jolli } from "@opencode/schema/jolli"
 import { groupChatID, sameOrg, type OrgScope } from "@opencode/jolli/org-scoped-id"
 import { scopedRequest, JolliApiError, type GatewayRequest } from "./api.js"
-import { JolliGroupChat, MercureConfig, MercureToken, groupJson, readFrames, type Frame } from "./group-chat.js"
+import {
+  JolliGroupChat,
+  MercureConfig,
+  MercureToken,
+  STREAM_IDLE_MS,
+  groupJson,
+  readFrames,
+  type Frame,
+} from "./group-chat.js"
 import { SignedOutError } from "./auth.js"
 
 /** An account-wide stream's envelope, rather than its transport or topic, identifies the organization. */
@@ -33,6 +41,8 @@ export async function openHub(
   request: GatewayRequest,
   subject: object,
   signal: AbortSignal,
+  send: typeof fetch,
+  later: (ms: number, callback: () => void) => AbortController,
 ) {
   const config = await chat
     .fetchGroupResource(request, "/api/mercure/config", "GET", undefined, signal)
@@ -57,17 +67,23 @@ export async function openHub(
   )
     return
   token.topics.forEach((topic) => url.searchParams.append("topic", topic))
-  const response = await fetch(url, {
-    signal,
+  const deadline = new AbortController()
+  const timer = later(15_000, () => deadline.abort())
+  const response = await send(url, {
+    signal: AbortSignal.any([signal, deadline.signal]),
     redirect: "error",
     headers: { Authorization: `Bearer ${token.token}`, Accept: "text/event-stream" },
-  }).catch(() => undefined)
+  })
+    .catch(() => undefined)
+    // Only response headers have a deadline; the normal stream keeps its idle timeout.
+    .finally(() => timer.abort())
   if (response?.ok) return { response, token }
   await response?.body?.cancel()
 }
 
 export function notifications(input: {
   readonly chat: JolliGroupChat.Interface
+  readonly send: typeof fetch
   readonly request: () => Promise<GatewayRequest>
   readonly current: () => Promise<boolean>
   readonly refresh: (token: string) => Promise<unknown>
@@ -84,9 +100,9 @@ export function notifications(input: {
     nudge = input.later(250, () => input.event("listChanged"))
   }
   const consume = async (response: Response, allowed: ReadonlySet<string>) => {
-    for await (const frame of readFrames(response)) {
+    for await (const frame of readFrames(response, STREAM_IDLE_MS, input.later)) {
       if (signal.aborted) return
-      if (!(await input.current())) continue
+      if (!(await input.current()) || signal.aborted) return
       if (frame.type === "session_revoked") return reopened()
       const event = notificationChat(frame, allowed)
       if (event) input.event(event.type, event.id)
@@ -151,12 +167,17 @@ export function notifications(input: {
         )
         const allowed = new Set(orgs.keys())
         const hub = orgs.size
-          ? await openHub(input.chat, request, { type: "notifications", allOrgs: true }, active).catch(
-              (cause: unknown) => {
-                if (cause instanceof JolliApiError && cause.status === 401) throw cause
-                return undefined
-              },
-            )
+          ? await openHub(
+              input.chat,
+              request,
+              { type: "notifications", allOrgs: true },
+              active,
+              input.send,
+              input.later,
+            ).catch((cause: unknown) => {
+              if (cause instanceof JolliApiError && cause.status === 401) throw cause
+              return undefined
+            })
           : undefined
         opened = true
         if (!orgs.size) return input.pause(4 * 60_000, active)

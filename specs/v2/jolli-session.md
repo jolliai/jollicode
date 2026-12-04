@@ -362,6 +362,8 @@ SDK 安装包通过 Bun、Node 和 workerd 的入口导入、Wrangler dry-run、
 
 ## 4b 仍需外部交付的验收
 
+普通会话的 coding-agent headers 与遥测仍有相对 v1 的历史差异。第五阶段此次修订只开放普通账号 MCP 工具并校验逐调用身份，不扩展普通模型请求的 coding headers；后续单独核对。
+
 - 同步发布教师端、gateway 和支持能力版本 2 的客户端。用启用 Jolli Code 的真实课程、一名教师及至少两名同组学生复验创建发布、提交、送审、收件和评阅。此前的 `previewToken` 与名单核验仍是正式发布的依赖。
 - 部署 gateway 的 `/receipts`、能力声明和审计列后，用真实学生课程验证 guard 声明、shadow 对照、enforce 闭锁及重启。课程联网和作业提交工具仍处于发布关闭状态。
 - Windows 正式签名包的安装与升级、ARM64 真机运行和第二个 Windows 登录账号的隔离需要另行验收。macOS 需要原生安装包验收。阶段 6–8 的引用渲染、真实课程及当前提交的官方 TypeScript CI 仍待交付或验证。

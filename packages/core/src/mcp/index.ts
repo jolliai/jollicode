@@ -308,7 +308,7 @@ export interface Interface extends State.Transformable<Editor> {
   readonly attach: (
     name: string,
     transport: Transport,
-    options?: { readonly owner?: object; readonly executionTimeout?: number },
+    options?: { readonly owner?: object; readonly executionTimeout?: number; readonly manageSession?: boolean },
   ) => Effect.Effect<void, McpClient.ConnectError, Scope.Scope>
   /** JOLLI: private host capability checks and refresh; absent from the plugin API. */
   readonly servedBy: (server: string) => Effect.Effect<object | undefined>
@@ -1015,7 +1015,7 @@ export const layer = (options?: Options) =>
       const attach = Effect.fnUntraced(function* (
         name: ServerName,
         transport: Transport,
-        attachment?: { readonly owner?: object; readonly executionTimeout?: number },
+        attachment?: { readonly owner?: object; readonly executionTimeout?: number; readonly manageSession?: boolean },
       ) {
         const { McpClient } = yield* Effect.promise(() => import("./client.js"))
         // JOLLI: a client-supplied name is never authority to serve a built-in namespace.
@@ -1024,6 +1024,7 @@ export const layer = (options?: Options) =>
           yield* Effect.promise(() => transport.close()).pipe(Effect.ignore)
           return yield* new McpClient.ConnectError({ server: name, message: "MCP namespace is reserved by the host" })
         }
+        const manageSession = attachment?.owner === McpBuiltin.jolliedu && attachment.manageSession === true
         const scope = yield* Effect.acquireRelease(Scope.fork(root), (scope) => Scope.close(scope, Exit.void))
         // The client registers its own close only once initialized; closing the scope mid-handshake (caller
         // interruption or Location shutdown) must still close the transport right away.
@@ -1031,7 +1032,7 @@ export const layer = (options?: Options) =>
         let closed = false
         const result = yield* McpClient.connect({
           server: name,
-          target: { type: "attached", transport, executionTimeout: attachment?.executionTimeout },
+          target: { type: "attached", transport, executionTimeout: attachment?.executionTimeout, manageSession },
           directory: location.directory,
           elicitation,
           clientInfo: options?.clientInfo,
@@ -1069,7 +1070,7 @@ export const layer = (options?: Options) =>
             fork(effect.pipe(attachedLocks.withLock(name), Effect.ignore))
           result.connection.onClose(() => locked(detach(name, entry)))
           // JOLLI: a restarted legacy HTTP server invalidates an attachment without closing its socket.
-          result.connection.onSessionExpired(() => locked(detach(name, entry)))
+          if (manageSession) result.connection.onSessionExpired(() => locked(detach(name, entry)))
           // Bounded like fallback so a connection that stalls after announcing a change cannot hold the lock.
           const refresh = result.connection.tools().pipe(
             Effect.timeout(FALLBACK_LIST_TIMEOUT),
@@ -1292,6 +1293,27 @@ export const layer = (options?: Options) =>
           // An attached client owns the tools it lists, even when a configured server shares its name, and
           // owns its name outright when no configured server has it.
           const client = attached.get(server)?.at(-1)
+          // JOLLI: authorize the invocation against this concrete connection before the SDK starts its request.
+          const owner = McpBuiltin.reserved(server)
+          if (owner) {
+            const invocation = yield* McpBuiltin.Invocation
+            if (
+              !client ||
+              client.owner !== owner ||
+              !invocation ||
+              invocation.server !== server ||
+              invocation.action !== `${server}_${input.name}` ||
+              invocation.sessionID !== input.sessionID ||
+              !(yield* invocation.valid)
+            )
+              return yield* new ToolCallError({
+                server,
+                tool: input.name,
+                message: "Built-in MCP invocation was refused",
+              })
+            // Keep the selected connection: an account replacement cannot redirect this invocation to its client.
+            return yield* call(client.client).pipe(failed("client"))
+          }
           if (client && (client.tools.some((tool) => tool.name === input.name) || !entries.has(server)))
             return yield* call(client.client).pipe(failed("client"))
           const target = yield* connected(server)

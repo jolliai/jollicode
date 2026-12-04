@@ -12,6 +12,7 @@ import { ConfigIntegration } from "../../config/integration.js"
 import { Database } from "../../database/database.js"
 import { Flag } from "../../flag.js"
 import { Integration } from "../../integration.js"
+import { Mcp } from "../../mcp/index.js"
 import type { PermissionConstraints } from "../../permission/constraints.js"
 import { JolliAuth } from "../jolli/auth.js"
 import { JolliCatalog } from "../jolli/cache.js"
@@ -36,6 +37,7 @@ export const JolliPlugin = define<
   | Flag.Service
   | Database.Service
   | Integration.Service
+  | Mcp.Service
   | JolliAuth.Service
   | JolliHost.Service
   | Config.Service
@@ -54,6 +56,7 @@ export const JolliPlugin = define<
     const flags = yield* Flag.Service
     if (!(yield* flags.enabled("jolli_login"))) return
     const integration = yield* Integration.Service
+    const mcp = yield* Mcp.Service
     const auth = yield* JolliAuth.Service
     const host = yield* JolliHost.Service
     const store = yield* SessionStore.Service
@@ -109,6 +112,7 @@ export const JolliPlugin = define<
                     host,
                     store,
                     owners,
+                    mcp,
                     egress: { service: egress, current },
                     title: {
                       current,

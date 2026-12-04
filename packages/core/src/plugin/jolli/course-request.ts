@@ -23,6 +23,7 @@ import { Cause, Clock, Effect } from "effect"
 import type { HttpClientRequest } from "effect/http"
 import type { Database } from "../../database/database.js"
 import type { Flag } from "../../flag.js"
+import type { Mcp } from "../../mcp/index.js"
 import { SessionAdmission } from "../../session/admission.js"
 import { SessionRequestContext } from "../../session/request-context.js"
 import type { SessionStore } from "../../session/store.js"
@@ -361,6 +362,7 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
     readonly host: Pick<JolliHost.Service["Service"], "load">
     readonly identity: AccountIdentity
     readonly owners: JolliCourseOwner.Service["Service"]
+    readonly mcp?: Pick<Mcp.Interface, "tools">
     readonly egress?: {
       readonly service: Pick<JolliCourseEgress.Service["Service"], "accepted"> &
         Partial<Pick<JolliCourseEgress.Service["Service"], "declaration">>
@@ -564,11 +566,12 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
   const egressGuard =
     egress?.service.declaration && (yield* egress.service.declaration(options.identity, binding.selection))
   const offeredTools = current.request.tools.map((tool) => tool.name)
+  const catalog = options.mcp ? yield* options.mcp.tools() : []
+  // The Tool runtime imports this module through Code Mode; resolve its naming helpers after startup.
+  const { McpTool } = yield* Effect.promise(() => import("../../tool/mcp.js"))
   const mcp = JolliCourseToolRules.mcpReport(
     offeredTools,
-    new Map(
-      offeredTools.filter((name) => JolliCourseToolRules.COURSE_TOOL_IDS.has(name)).map((name) => [name, "jolliedu"]),
-    ),
+    new Map(catalog.map((tool) => [McpTool.name(tool.server, tool.name), McpTool.namespace(tool.server)])),
   )
   const lastAssistant = current.request.messages.findLast((message) => message.role === "assistant" && message.id)
   const previous = lastAssistant?.id

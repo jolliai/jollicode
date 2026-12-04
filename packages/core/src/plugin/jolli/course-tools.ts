@@ -7,7 +7,6 @@ import type { SessionHooks, SessionRequestEnvelope } from "@opencode/plugin/effe
 import type { ToolHooks } from "@opencode/plugin/effect/tool"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Session } from "@opencode/schema/session"
-import { Tool } from "@opencode/schema/tool"
 import { isRecord } from "@opencode/util/record"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { httpClient } from "@opencode/util/effect/app-node-platform"
@@ -16,9 +15,11 @@ import { HttpClient } from "effect/http"
 import { Database } from "../../database/database.js"
 import { Flag } from "../../flag.js"
 import { Mcp } from "../../mcp/index.js"
+import { McpBuiltin } from "../../mcp/builtin.js"
 import { SessionAdmission } from "../../session/admission.js"
 import { SessionRequestContext } from "../../session/request-context.js"
 import { SessionStore } from "../../session/store.js"
+import { Tool } from "../../tool.js"
 import type { ModelTools } from "../../tool/model-policy.js"
 import { McpTool } from "../../tool/mcp.js"
 import { JolliAccountMemory } from "./account-memory.js"
@@ -38,8 +39,9 @@ import { JolliSessionBinding } from "./session-binding.js"
 
 export interface Interface {
   readonly allowed: (sessionID: Session.ID) => Effect.Effect<ReadonlySet<string>>
-  readonly place: (sessionID: Session.ID, placement: ModelTools) => Effect.Effect<void>
+  readonly place: (sessionID: Session.ID, placement: ModelTools) => Effect.Effect<Tool.Policy>
   readonly context: (event: SessionHooks["context"]) => Effect.Effect<void>
+  readonly admit: (event: SessionHooks["experimental.request.admit"]) => Effect.Effect<void>
   readonly retry: (event: SessionHooks["retry"]) => Effect.Effect<void>
   readonly before: (event: ToolHooks["execute.before"]) => Effect.Effect<void, Tool.Error>
   readonly after: (event: ToolHooks["execute.after"]) => Effect.Effect<void>
@@ -48,6 +50,7 @@ export interface Interface {
     original: Tool.Info["execute"],
     input: unknown,
     call: Tool.Context,
+    schema?: unknown,
   ) => Effect.Effect<Tool.Result, Tool.Error>
 }
 
@@ -65,6 +68,7 @@ export const layer = Layer.effect(
     const auth = yield* JolliAuth.Service
     const memory = yield* JolliAccountMemory.Service
     const requestAccounts = new WeakMap<SessionRequestEnvelope, AccountIdentity>()
+    const admittedAccounts = new WeakMap<SessionRequestEnvelope, AccountIdentity>()
     const owners = yield* JolliCourseOwner.Service
     const mcp = yield* Mcp.Service
     const courseMcp = yield* JolliCourseMcp.Service
@@ -72,6 +76,7 @@ export const layer = Layer.effect(
     const host = yield* JolliHost.Service
     const http = yield* HttpClient.HttpClient
     const pages = JolliCourseToolRules.pagination()
+    const citations = yield* JolliCourseToolEvidence.citationSwitch()
     const guardrails = yield* JolliCourseGuardrails.make({
       auth: {
         localRequest: () =>
@@ -94,6 +99,7 @@ export const layer = Layer.effect(
     const allowed = Effect.fn("JolliCourseTools.allowed")(function* (sessionID: Session.ID) {
       if (!(yield* enabled)) return new Set<string>()
       const binding = yield* JolliSessionBinding.read(store, sessionID)
+      if (binding.type === "ordinary") return new Set<string>(JolliCourseToolRules.ACCOUNT_TOOLS)
       if (binding.type !== "course") return new Set<string>()
       const seen = new Set<Session.ID>()
       let root = yield* store.get(sessionID)
@@ -108,23 +114,50 @@ export const layer = Layer.effect(
         includeAssignments: yield* guardrails.assignmentsIncluded(binding.selection),
         taskSession,
       })
-      return new Set(JolliSources.COURSE_TOOLS.filter((name) => !withheld.includes(name)))
+      return new Set([
+        ...JolliSources.COURSE_TOOLS.filter((name) => !withheld.includes(name)),
+        ...JolliCourseToolRules.ACCOUNT_TOOLS,
+      ])
     })
     const authorize = Effect.fn("JolliCourseTools.authorize")(function* (
       action: string,
       call: Pick<Tool.Context, "sessionID" | "messageID" | "codemode" | "automation">,
     ) {
-      if (call.codemode || call.automation || !(yield* courseMcp.owned)) return yield* refused()
+      if (call.automation || !(yield* courseMcp.owned)) return yield* refused()
       const envelope = yield* SessionRequestContext.ToolOrigin
       if (!envelope || envelope.session.id !== call.sessionID || envelope.assistantMessageID !== call.messageID)
         return yield* refused()
-      const identity = JolliCourseRequest.accepted(envelope)
-      if (!identity || !(yield* owners.allows(call.sessionID, identity))) return yield* refused()
+      const binding = yield* JolliSessionBinding.read(store, call.sessionID)
+      if (binding.type !== "course" && binding.type !== "ordinary") return yield* refused()
+      if (binding.type === "course" && call.codemode) return yield* refused()
+      const identity =
+        binding.type === "course" ? JolliCourseRequest.accepted(envelope) : admittedAccounts.get(envelope)
+      if (!identity || (binding.type === "course" && !(yield* owners.allows(call.sessionID, identity))))
+        return yield* refused()
       yield* auth.assertCurrent(identity).pipe(Effect.mapError(() => refused()))
       if (JolliCredentialLifecycle.key(yield* auth.current()) !== JolliCredentialLifecycle.key(identity))
         return yield* refused()
       if (!(yield* allowed(call.sessionID)).has(action)) return yield* refused()
       return identity
+    })
+    const prepare = Effect.fn("JolliCourseTools.prepare")(function* (
+      action: string,
+      input: unknown,
+      call: Pick<Tool.Context, "sessionID" | "messageID" | "codemode" | "automation">,
+      schema?: unknown,
+    ) {
+      const identity = yield* authorize(action, call)
+      if (!isRecord(input)) return yield* new Tool.Error({ message: "Course tool arguments must be an object." })
+      const binding = yield* JolliSessionBinding.read(store, call.sessionID)
+      if (binding.type !== "course" && binding.type !== "ordinary") return yield* refused()
+      // The registered snapshot owns validation; a concurrent relist cannot change this call's schema.
+      const args =
+        JolliCourseToolRules.COURSE_TOOL_IDS.has(action) && binding.type === "course"
+          ? JolliCourseToolRules.inject(input, binding.target, call.sessionID, schema)
+          : { ...input }
+      const failure = pages.check(call.sessionID, action, args, schema)
+      if (failure) return yield* new Tool.Error({ message: failure })
+      return { identity, binding, args }
     })
     type MemberRead = {
       readonly account: string
@@ -134,30 +167,50 @@ export const layer = Layer.effect(
     }
     const members = new Map<Session.ID, MemberRead>()
     const memberDefinition = Effect.fn("JolliCourseTools.memberDefinition")(function* (event: SessionHooks["context"]) {
-      const identity = event.envelope && JolliCourseRequest.accepted(event.envelope)
-      const account = identity ?? (yield* auth.current().pipe(Effect.orElseSucceed(() => undefined)))
-      if (!account || !(yield* owners.allows(event.sessionID, account)) || !(yield* courseMcp.owned)) return
+      const envelope = event.experimental?.envelope
+      const current = yield* auth.current().pipe(Effect.orElseSucceed(() => undefined))
+      if (!current) {
+        members.delete(event.sessionID)
+        return
+      }
+      const account = (envelope && JolliCourseRequest.accepted(envelope)) ?? current
+      const accountKey = JolliCredentialLifecycle.key(account) ?? "signed-out"
       if (
+        JolliCredentialLifecycle.key(current) !== accountKey ||
         !(yield* auth.assertCurrent(account).pipe(
           Effect.as(true),
           Effect.orElseSucceed(() => false),
         ))
-      )
+      ) {
+        members.delete(event.sessionID)
         return
-      if (JolliCredentialLifecycle.key(yield* auth.current()) !== JolliCredentialLifecycle.key(account)) return
+      }
+      if (!(yield* owners.allows(event.sessionID, account)) || !(yield* courseMcp.owned)) return
       const binding = yield* JolliSessionBinding.read(store, event.sessionID)
       if (binding.type !== "course") return
-      const delegated = event.envelope ? yield* delegatedInputs(database.db, event.envelope) : []
-      const source = event.envelope?.sources.findLast(
+      const valid = Effect.gen(function* () {
+        yield* auth.assertCurrent(account)
+        if (JolliCredentialLifecycle.key(yield* auth.current()) !== accountKey) return false
+        if (!(yield* owners.allows(event.sessionID, account))) return false
+        const current = yield* JolliSessionBinding.read(store, event.sessionID)
+        return (
+          current.type === "course" &&
+          current.target.courseId === binding.target.courseId &&
+          current.target.assistantId === binding.target.assistantId
+        )
+      }).pipe(Effect.orElseSucceed(() => false))
+      const delegated = envelope ? yield* delegatedInputs(database.db, envelope) : []
+      const source = envelope?.sources.findLast(
         (source) => source.origin === "interactive" || delegated.some((item) => item.messageID === source.messageID),
       )
       const latest =
         source?.messageID ?? (yield* SessionAdmission.latestInteractive(database.db, event.sessionID))?.messageID
-      const turn = latest ?? event.envelope?.requestID ?? "unknown"
-      const accountKey = JolliCredentialLifecycle.key(account) ?? "signed-out"
+      const turn = latest ?? envelope?.requestID ?? "unknown"
       const previous = members.get(event.sessionID)
-      if (previous?.account === accountKey && previous.turn === turn)
-        return yield* Fiber.join(yield* previous.read.pipe(Effect.forkIn(scope)))
+      if (previous?.account === accountKey && previous.turn === turn) {
+        const definition = yield* Fiber.join(yield* previous.read.pipe(Effect.forkIn(scope)))
+        return (yield* valid) ? definition : undefined
+      }
       const now = yield* Clock.currentTimeMillis
       const resting =
         previous?.account === accountKey && previous.failedAt !== undefined && now - previous.failedAt < 10_000
@@ -166,35 +219,51 @@ export const layer = Layer.effect(
         const listed = (yield* mcp.tools()).find(
           (tool) => tool.server === "jolliedu" && tool.name === "get_course_members",
         )
-        if (!listed || !("describeOnly" in JolliCourseToolRules.properties(listed.inputSchema))) return
-        const result = yield* mcp.callTool({
-          server: "jolliedu",
-          name: "get_course_members",
-          sessionID: event.sessionID,
-          args: {
-            courseId: binding.target.courseId,
-            assistantId: binding.target.assistantId,
-            ...("sessionId" in JolliCourseToolRules.properties(listed.inputSchema)
-              ? { sessionId: event.sessionID }
-              : {}),
-            describeOnly: true,
-          },
-        })
-        if (result.isError) return
-        yield* auth.assertCurrent(account)
-        if (JolliCredentialLifecycle.key(yield* auth.current()) !== accountKey) return
+        if (!listed) return "failed" as const
+        if (!("describeOnly" in JolliCourseToolRules.properties(listed.inputSchema))) {
+          yield* Effect.logWarning("Jolli: course member definitions do not support describeOnly")
+          return
+        }
+        const result = yield* mcp
+          .callTool({
+            server: "jolliedu",
+            name: "get_course_members",
+            sessionID: event.sessionID,
+            args: {
+              courseId: binding.target.courseId,
+              assistantId: binding.target.assistantId,
+              ...("sessionId" in JolliCourseToolRules.properties(listed.inputSchema)
+                ? { sessionId: event.sessionID }
+                : {}),
+              describeOnly: true,
+            },
+          })
+          .pipe(
+            Effect.provideService(McpBuiltin.Invocation, {
+              server: "jolliedu",
+              action: JolliSources.MEMBERS_TOOL,
+              sessionID: event.sessionID,
+              valid,
+            }),
+          )
+        if (result.isError) return "failed" as const
+        if (!(yield* valid)) return
         const text = JolliSources.firstText(result)
-        return text === undefined ? undefined : Option.getOrUndefined(JolliCourseToolRules.decodeMemberDefinition(text))
+        const definition =
+          text === undefined ? undefined : Option.getOrUndefined(JolliCourseToolRules.decodeMemberDefinition(text))
+        if (!definition) yield* Effect.logWarning("Jolli: course member definition response is unsupported")
+        return definition
       }).pipe(
         Effect.timeout("5 seconds"),
-        Effect.orElseSucceed(() => undefined),
-        Effect.tap((definition) =>
+        Effect.orElseSucceed(() => "failed" as const),
+        Effect.tap((result) =>
           Effect.gen(function* () {
             const entry = members.get(event.sessionID)
-            if (!resting && !definition && entry?.account === accountKey && entry.turn === turn)
+            if (result === "failed" && entry?.account === accountKey && entry.turn === turn)
               entry.failedAt = yield* Clock.currentTimeMillis
           }),
         ),
+        Effect.map((result) => (result === "failed" ? undefined : result)),
       )
       const cached = yield* Effect.cached(read)
       const entry: MemberRead = {
@@ -209,7 +278,8 @@ export const layer = Layer.effect(
         const oldest = members.keys().next()
         if (!oldest.done) members.delete(oldest.value)
       }
-      return yield* Fiber.join(yield* cached.pipe(Effect.forkIn(scope)))
+      const definition = yield* Fiber.join(yield* cached.pipe(Effect.forkIn(scope)))
+      return (yield* valid) ? definition : undefined
     })
     return Service.of({
       allowed,
@@ -217,17 +287,26 @@ export const layer = Layer.effect(
         const binding = yield* JolliSessionBinding.read(store, sessionID)
         if (binding.type === "course" && (yield* enabled)) yield* courseMcp.ensure(sessionID)
         const names = yield* allowed(sessionID)
-        for (const tool of yield* mcp.tools()) {
-          if (tool.server !== "jolliedu") continue
-          const name = `jolliedu_${tool.name.replace(/[^a-zA-Z0-9_-]/g, "_")}`
-          if (names.has(name)) placement.direct.add(name)
-          else placement.hidden.add(name)
+        if (binding.type === "course") names.forEach((name) => placement.direct.add(name))
+        return {
+          direct: placement.direct,
+          // Match the snapshot's actual tools, including tools attached or relisted after preparation.
+          hidden: {
+            has: (name) =>
+              placement.hidden.has(name) || (name.startsWith(JolliSources.COURSE_TOOL_PREFIX) && !names.has(name)),
+          },
         }
+      }),
+      admit: Effect.fn("JolliCourseTools.admit")(function* (event) {
+        if (event.envelope.kind !== "primary" || !(yield* enabled) || admittedAccounts.has(event.envelope)) return
+        const account = yield* auth.current().pipe(Effect.orElseSucceed(() => undefined))
+        if (account) admittedAccounts.set(event.envelope, account)
       }),
       context: Effect.fn("JolliCourseTools.context")(function* (event) {
         if (!(yield* enabled)) return
+        const envelope = event.experimental?.envelope
         const account = yield* auth.current().pipe(Effect.orElseSucceed(() => undefined))
-        if (account && event.envelope) requestAccounts.set(event.envelope, account)
+        if (account && envelope) requestAccounts.set(envelope, account)
         const visible = event.tools[JolliSources.MEMBERS_TOOL]
         if (visible) {
           const definition = (yield* memberDefinition(event)) ?? JolliCourseToolRules.SUMMARY_MEMBER_DEFINITION
@@ -237,20 +316,19 @@ export const layer = Layer.effect(
         Object.entries(event.tools).forEach(([name, tool]) => {
           if (!JolliCourseToolRules.COURSE_TOOL_IDS.has(name)) return
           const projected = JolliCourseToolRules.projectDefinition(name, tool.description, tool.input)
-          tool.description = projected.description
           tool.input = projected.input
         })
       }),
       retry: Effect.fn("JolliCourseTools.retry")(function* (event) {
+        const envelope = event.experimental?.envelope
         if (
           !(yield* enabled) ||
-          event.envelope?.kind !== "primary" ||
-          !event.envelope ||
-          event.envelope.session.id !== event.sessionID ||
+          envelope?.kind !== "primary" ||
+          envelope.session.id !== event.sessionID ||
           refusalCodeOf(event.error.response?.body) !== "assistant_closed"
         )
           return
-        const account = requestAccounts.get(event.envelope)
+        const account = requestAccounts.get(envelope)
         const current = yield* auth.current().pipe(Effect.orElseSucceed(() => undefined))
         if (
           !account ||
@@ -262,29 +340,48 @@ export const layer = Layer.effect(
         if (binding.type === "course") memory.closedAssistants.record(binding.selection.assistantId)
       }),
       before: Effect.fn("JolliCourseTools.before")(function* (event) {
-        if (!JolliCourseToolRules.COURSE_TOOL_IDS.has(event.tool)) return
-        yield* authorize(event.tool, event)
-        if (!isRecord(event.input))
-          return yield* new Tool.Error({ message: "Course tool arguments must be an object." })
-        const binding = yield* JolliSessionBinding.read(store, event.sessionID)
-        if (binding.type !== "course") return yield* refused()
-        // The registered snapshot owns validation; a concurrent relist cannot change this call's schema.
-        const args = JolliCourseToolRules.inject(event.input, binding.target, event.sessionID, event.info?.input)
-        event.input = args
-        const failure = pages.check(event.sessionID, event.tool, args, event.info?.input)
-        if (failure) return yield* new Tool.Error({ message: failure })
+        if (!event.tool.startsWith(JolliSources.COURSE_TOOL_PREFIX)) return
+        const prepared = yield* prepare(event.tool, event.input, event, event.info?.input)
+        event.input = prepared.args
+        const binding = prepared.binding
+        if (binding.type === "course" && JolliSources.isEvidenceTool(event.tool)) {
+          const account = JolliCredentialLifecycle.key(prepared.identity)
+          yield* citations.prefetch(
+            JSON.stringify([account, binding.selection]),
+            Effect.gen(function* () {
+              yield* auth.assertCurrent(prepared.identity)
+              if (JolliCredentialLifecycle.key(yield* auth.current()) !== account) return
+              const included = (yield* guardrails.ofBinding(binding.selection))?.showCitations
+              yield* auth.assertCurrent(prepared.identity)
+              return JolliCredentialLifecycle.key(yield* auth.current()) === account ? included : undefined
+            }).pipe(Effect.orElseSucceed(() => undefined)),
+          )
+        }
       }),
       after: Effect.fn("JolliCourseTools.after")(function* (event) {
-        if (!JolliCourseToolRules.COURSE_TOOL_IDS.has(event.tool)) return
+        if (
+          !JolliCourseToolRules.COURSE_TOOL_IDS.has(event.tool) &&
+          !JolliCourseToolRules.ACCOUNT_TOOL_IDS.has(event.tool)
+        )
+          return
         if (event.status === "completed" && isRecord(event.input)) {
           pages.record(event.sessionID, event.tool, event.input, event.result)
-          const evidence = JolliCourseToolEvidence.capture(event.tool, event.id, event.result)
+        }
+        if (event.status === "completed" && JolliSources.isEvidenceTool(event.tool)) {
+          const binding = yield* JolliSessionBinding.read(store, event.sessionID)
+          const account = yield* auth.current().pipe(Effect.orElseSucceed(() => undefined))
+          const included =
+            binding.type === "course"
+              ? yield* citations.read(JSON.stringify([JolliCredentialLifecycle.key(account), binding.selection]))
+              : undefined
+          const evidence =
+            included === false ? undefined : JolliCourseToolEvidence.capture(event.tool, event.id, event.result)
           if (evidence)
             event.result = {
               ...event.result,
               metadata: {
                 ...event.result.metadata,
-                jolliEvidence: evidence,
+                ...evidence,
               },
             }
         }
@@ -294,22 +391,26 @@ export const layer = Layer.effect(
           failed: event.status === "error",
         })
       }),
-      execute: Effect.fn("JolliCourseTools.execute")(function* (action, original, input, call) {
-        const identity = yield* authorize(action, call)
-        const valid = Effect.gen(function* () {
-          if (!(yield* courseMcp.owned) || !(yield* owners.allows(call.sessionID, identity))) return false
-          const current = yield* auth.assertCurrent(identity).pipe(
-            Effect.as(true),
-            Effect.orElseSucceed(() => false),
-          )
-          return (
-            current &&
-            JolliCredentialLifecycle.key(yield* auth.current()) === JolliCredentialLifecycle.key(identity) &&
-            (yield* allowed(call.sessionID)).has(action)
-          )
-        })
-        const result = yield* original(input, call).pipe(
-          Effect.provideService(JolliCourseToolPolicy.Current, { action, sessionID: call.sessionID, valid }),
+      execute: Effect.fn("JolliCourseTools.execute")(function* (action, original, input, call, schema) {
+        // Qualified Code Mode names can enter the captured executor without the canonical before hook.
+        const prepared = yield* prepare(action, input, call, schema)
+        const valid = authorize(action, call).pipe(
+          Effect.map(
+            (current) => JolliCredentialLifecycle.key(current) === JolliCredentialLifecycle.key(prepared.identity),
+          ),
+          Effect.orElseSucceed(() => false),
+        )
+        const result = yield* original(prepared.args, call).pipe(
+          Effect.provideService(McpBuiltin.Invocation, {
+            server: "jolliedu",
+            action,
+            sessionID: call.sessionID,
+            valid,
+          }),
+          Effect.provideService(
+            JolliCourseToolPolicy.Current,
+            prepared.binding.type === "course" ? { action, sessionID: call.sessionID, valid } : undefined,
+          ),
         )
         if (!(yield* valid)) return yield* refused()
         return result
@@ -345,6 +446,7 @@ export const Plugin = define({
     const mcpTools = yield* McpTool.Service
     yield* mcpTools.ready
     yield* ctx.session.hook("context", service.context)
+    yield* ctx.session.hook("experimental.request.admit", service.admit)
     yield* ctx.session.hook("retry", service.retry)
     yield* ctx.tool.hook("execute.before", service.before)
     yield* ctx.tool.hook("execute.after", service.after)
@@ -364,11 +466,16 @@ export const Plugin = define({
       .transform((editor) => {
         editor
           .list()
-          .filter((tool) => JolliCourseToolRules.COURSE_TOOL_IDS.has(tool.id))
+          .filter(
+            (tool) =>
+              JolliCourseToolRules.COURSE_TOOL_IDS.has(tool.id) || JolliCourseToolRules.ACCOUNT_TOOL_IDS.has(tool.id),
+          )
           .forEach((entry) => {
             editor.update(entry.id, (tool) => {
+              tool.description = JolliCourseToolRules.paginationDescription(entry.id, tool.description)
               const original = tool.execute
-              tool.execute = (input, call) => service.execute(entry.id, original, input, call)
+              const schema = tool.input
+              tool.execute = (input, call) => service.execute(entry.id, original, input, call, schema)
             })
           })
       })

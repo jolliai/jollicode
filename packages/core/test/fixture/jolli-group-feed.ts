@@ -56,7 +56,9 @@ export const id = groupChatID(org, "chat-1")
 export const record = (frame: object) => new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`)
 
 /** A real credential owner and loopback gateway; this fixture is also compiled into the CLI probe. */
-export const make = Effect.fn("JolliGroupFeedFixture.make")(function* (options: { readonly mercure?: boolean } = {}) {
+export const make = Effect.fn("JolliGroupFeedFixture.make")(function* (
+  options: { readonly mercure?: boolean; readonly send?: typeof fetch; readonly clock?: Clock.Clock } = {},
+) {
   const managed = yield* ManagedCredential.Service
   const credentials = yield* Credential.Service
   const database = yield* Database.Service
@@ -72,6 +74,7 @@ export const make = Effect.fn("JolliGroupFeedFixture.make")(function* (options: 
     closed: 0,
     baselines: 0,
     checks: 0,
+    hub: (_request: Request): Response | Promise<Response> | undefined => undefined,
     accessCurrent: true,
     incomplete: false,
     uploaded: "",
@@ -160,7 +163,7 @@ export const make = Effect.fn("JolliGroupFeedFixture.make")(function* (options: 
               incomplete: state.incomplete,
             })
           }
-          if (path === "/hub") return stream(url.searchParams.get("topic") ?? "unknown")
+          if (path === "/hub") return (await state.hub(request)) ?? stream(url.searchParams.get("topic") ?? "unknown")
           if (path === "/api/mercure/conversation-access") {
             state.checks++
             return Response.json({ current: state.accessCurrent })
@@ -224,7 +227,14 @@ export const make = Effect.fn("JolliGroupFeedFixture.make")(function* (options: 
           ),
         ),
   }
-  const feed = yield* JolliGroupChatFeed.make({ auth, bus, cache, readCatalog: async () => ({ home: org }) })
+  const clock = options.clock ?? (yield* Clock.Clock)
+  const feed = yield* JolliGroupChatFeed.make({
+    auth,
+    bus,
+    cache,
+    send: options.send,
+    readCatalog: async () => ({ home: org }),
+  }).pipe(Effect.provideService(Clock.Clock, clock))
   const events: JolliGroupChatFeed.FeedEvent[] = []
   yield* Stream.runForEach(feed.events, (event) =>
     Effect.sync(() => {

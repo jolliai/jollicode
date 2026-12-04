@@ -1,18 +1,21 @@
 import { describe, expect } from "bun:test"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
+import { JolliSources } from "@opencode/jolli/sources"
 import { Credential } from "@opencode/schema/credential"
 import { Session } from "@opencode/schema/session"
 import { Integration } from "@opencode/schema/integration"
 import { McpBuiltin } from "@opencode/core/mcp/builtin"
+import type { Mcp } from "@opencode/core/mcp/index"
 import { JolliCourseMcp } from "@opencode/core/plugin/jolli/course-mcp"
 import { JolliCredentialLifecycle } from "@opencode/core/plugin/jolli/credential-lifecycle"
 import { JolliCatalog } from "@opencode/core/plugin/jolli/cache"
 import type { AccountIdentity, ManagedGatewayAuth } from "@opencode/core/plugin/jolli/gateway-auth"
-import { Deferred, Effect, Exit, Fiber, Schema, Scope } from "effect"
+import { Clock, Deferred, Effect, Exit, Fiber, Schema, Scope } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { TestClock } from "effect/testing"
 import { utimes } from "node:fs/promises"
 import { testEffect } from "../../lib/effect"
+import { trackSleeps } from "../../lib/clock"
 import { tmpdirScoped } from "../../fixture/tmpdir"
 import { serve } from "../../mcp/fixture/http"
 import { until, world } from "../../mcp/harness"
@@ -44,6 +47,7 @@ const fixture = Effect.gen(function* () {
   const host = yield* world
   const place = yield* host.open({ unconfigured: true })
   const server = yield* serve({ era: "legacy" })
+  server.state.added.push("get_course_members", "list_user_attachments")
   const directory = yield* tmpdirScoped()
   const live = yield* HttpClient.HttpClient
   const http = HttpClient.make((request) =>
@@ -53,16 +57,26 @@ const fixture = Effect.gen(function* () {
     directory: directory.path,
     lockDirectory: `${directory.path}/locks`,
   }).pipe(Effect.provideService(HttpClient.HttpClient, http))
-  const state: { identity: AccountIdentity | undefined; token: string; refreshes: number; status: number } = {
+  const state: {
+    identity: AccountIdentity | undefined
+    token: string
+    tenantSlug: string | undefined
+    refreshes: number
+    status: number
+    discovery: ((request: Request) => Response | Promise<Response>) | undefined
+  } = {
     identity,
     token: "token-a",
+    tenantSlug: undefined,
     refreshes: 0,
     status: 200,
+    discovery: undefined,
   }
   const request = () => ({
     origin: "https://school.jolli.ai",
     token: state.token,
     identity: state.identity?.cacheIdentity ?? "none",
+    ...(state.tenantSlug ? { tenantSlug: state.tenantSlug } : {}),
   })
   const auth: ManagedGatewayAuth = {
     current: () => Effect.sync(() => state.identity),
@@ -85,23 +99,34 @@ const fixture = Effect.gen(function* () {
     ["ses_a", session("ses_a", "math")],
     ["ses_b", session("ses_b", "science")],
     ["ses_ordinary", session("ses_ordinary", "math", false)],
+    ["ses_unavailable", { ...session("ses_unavailable", "math"), metadata: { jolli: {} } }],
   ])
   const store = { get: (id: Session.ID) => Effect.sync(() => sessions.get(id)) }
   const owners = {
     allows: (_id: Session.ID, account: AccountIdentity) => Effect.succeed(account.cacheIdentity === "account-a"),
   }
-  const calls: Array<{ method: string; token: string | null; org: string | null; body?: Record<string, unknown> }> = []
+  const calls: Array<{
+    method: string
+    token: string | null
+    tenant: string | null
+    org: string | null
+    body?: Record<string, unknown>
+  }> = []
   server.intercept((req, body) => {
     calls.push({
       method: String(body?.method ?? req.method),
       token: req.headers.get("authorization"),
+      tenant: req.headers.get("x-tenant-slug"),
       org: req.headers.get("x-org-slug"),
       body,
     })
     if (new URL(req.url).pathname === "/api/jollicode/mcp-config")
-      return Response.json(state.status === 200 ? { mcp: configuration } : { error: "fixture" }, {
-        status: state.status,
-      })
+      return (
+        state.discovery?.(req) ??
+        Response.json(state.status === 200 ? { mcp: configuration } : { error: "fixture" }, {
+          status: state.status,
+        })
+      )
   })
   const send = (url: string | URL, init?: RequestInit) => fetch(new URL(new URL(url).pathname, server.url), init)
   const attach = Effect.gen(function* () {
@@ -110,13 +135,153 @@ const fixture = Effect.gen(function* () {
       new StreamableHTTPClientTransport(new URL(endpoint), {
         fetch: yield* JolliCourseMcp.transportFetch({ auth, identity, store, owners, send }),
       }),
-      { owner: McpBuiltin.jolliedu, executionTimeout: 30_000 },
+      { owner: McpBuiltin.jolliedu, executionTimeout: 30_000, manageSession: true },
     )
   })
-  return { host, place, server, catalog, state, request, auth, store, owners, calls, http, send, attach }
+  const call = (input: Parameters<Mcp.Interface["callTool"]>[0], expected = identity) =>
+    place.mcp.callTool(input).pipe(
+      Effect.provideService(McpBuiltin.Invocation, {
+        server: String(input.server),
+        action: `${input.server}_${input.name}`,
+        sessionID: input.sessionID ?? Session.ID.make("ses_missing"),
+        valid: auth.assertCurrent(expected).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        ),
+      }),
+    )
+  return { host, place, server, catalog, state, request, auth, store, owners, calls, http, send, attach, call }
 })
 
 describe("Jolli course MCP connection", () => {
+  for (const tenantSlug of [undefined, "home"]) {
+    it.live(
+      `account tools use home scope ${tenantSlug ? "with" : "without"} a tenant hint and course scope when bound`,
+      () =>
+        Effect.gen(function* () {
+          const f = yield* fixture
+          f.state.tenantSlug = tenantSlug
+          yield* f.attach
+          const args = { catalog: "uploads", cursor: "returned-cursor" }
+          yield* f.call({
+            server: "jolliedu",
+            name: "list_user_attachments",
+            sessionID: Session.ID.make("ses_ordinary"),
+            args,
+          })
+          yield* f.call({
+            server: "jolliedu",
+            name: "list_user_attachments",
+            sessionID: Session.ID.make("ses_a"),
+            args,
+          })
+          const calls = f.calls.filter((call) => call.method === "tools/call")
+          expect(calls.map((call) => call.org)).toEqual([null, "math"])
+          expect(calls.map((call) => call.tenant)).toEqual([tenantSlug ?? null, "school"])
+          expect(
+            f.calls
+              .filter((call) => call.method !== "tools/call")
+              .every((call) => call.org === null && call.tenant === (tenantSlug ?? null)),
+          ).toBe(true)
+          expect(calls.map((call) => call.body?.params)).toEqual([
+            expect.objectContaining({ arguments: args }),
+            expect.objectContaining({ arguments: args }),
+          ])
+          const count = f.server.seen.calls.length
+          for (const id of ["ses_missing", "ses_unavailable"]) {
+            expect(
+              yield* f
+                .call({ server: "jolliedu", name: "list_user_attachments", sessionID: Session.ID.make(id) })
+                .pipe(Effect.flip),
+            ).toHaveProperty("_tag", "MCP.ToolCallError")
+          }
+          expect(
+            yield* f
+              .call({ server: "jolliedu", name: "echo", sessionID: Session.ID.make("ses_ordinary") })
+              .pipe(Effect.flip),
+          ).toHaveProperty("_tag", "MCP.ToolCallError")
+          expect(f.server.seen.calls.length).toBe(count)
+        }),
+    )
+  }
+
+  it.live("an ordinary invocation never borrows the replacement account's connection", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture
+      yield* f.attach
+      const selected = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const call = yield* f.place.mcp
+        .callTool({
+          server: "jolliedu",
+          name: "list_user_attachments",
+          sessionID: Session.ID.make("ses_ordinary"),
+        })
+        .pipe(
+          Effect.provideService(McpBuiltin.Invocation, {
+            server: "jolliedu",
+            action: "jolliedu_list_user_attachments",
+            sessionID: Session.ID.make("ses_ordinary"),
+            valid: f.auth.assertCurrent(identity).pipe(
+              Effect.andThen(Deferred.succeed(selected, undefined)),
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            ),
+          }),
+          Effect.forkScoped,
+        )
+      yield* Deferred.await(selected)
+      const other: AccountIdentity = { ...identity, generation: "generation-b", cacheIdentity: "account-b" }
+      f.state.identity = other
+      f.state.token = "token-b"
+      yield* f.place.mcp.attach(
+        "jolliedu",
+        new StreamableHTTPClientTransport(new URL(endpoint), {
+          fetch: yield* JolliCourseMcp.transportFetch({ ...f, identity: other }),
+        }),
+        { owner: McpBuiltin.jolliedu },
+      )
+      yield* Deferred.succeed(release, undefined)
+      expect(yield* Fiber.join(call).pipe(Effect.flip)).toHaveProperty("_tag", "MCP.ToolCallError")
+      expect(f.server.seen.calls).toHaveLength(0)
+      expect(
+        yield* f
+          .call({ server: "jolliedu", name: "list_user_attachments", sessionID: Session.ID.make("ses_ordinary") })
+          .pipe(Effect.flip),
+      ).toHaveProperty("_tag", "MCP.ToolCallError")
+      expect(f.server.seen.calls).toHaveLength(0)
+      yield* f.call(
+        { server: "jolliedu", name: "list_user_attachments", sessionID: Session.ID.make("ses_ordinary") },
+        other,
+      )
+      expect(f.calls.filter((call) => call.method === "tools/call").map((call) => call.token)).toEqual([
+        "Bearer token-b",
+      ])
+    }),
+  )
+
+  it.live("ordinary Session preparation discovers native tools without claiming course ownership", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture
+      const service = yield* JolliCourseMcp.make({
+        ...f,
+        owners: { allows: () => Effect.succeed(false) },
+        host: { catalog: f.catalog, options: { mode: "cli" } },
+        mcp: f.place.mcp,
+        bus: f.host.bus,
+        flags: { enabled: () => Effect.succeed(true) },
+      })
+      yield* service.ensure(Session.ID.make("ses_missing"))
+      yield* service.ensure(Session.ID.make("ses_unavailable"))
+      expect(f.server.seen.initializations).toBe(0)
+      yield* service.ensure(Session.ID.make("ses_ordinary"))
+      expect(yield* service.owned).toBe(true)
+      yield* f.call({ server: "jolliedu", name: "list_user_attachments", sessionID: Session.ID.make("ses_ordinary") })
+      expect(f.calls.filter((call) => call.method === "tools/call").map((call) => call.org)).toEqual([null])
+    }),
+  )
+
   it.live("a replacement account's valid new connection cannot serve the old account's Session", () =>
     Effect.gen(function* () {
       const f = yield* fixture
@@ -137,7 +302,9 @@ describe("Jolli course MCP connection", () => {
       )
       expect(yield* f.place.mcp.servedBy("jolliedu")).toBe(McpBuiltin.jolliedu)
       expect(
-        yield* f.place.mcp.callTool({ server: "jolliedu", name: "echo", sessionID: Session.ID.make("ses_a") }).pipe(Effect.flip),
+        yield* f
+          .call({ server: "jolliedu", name: "get_course_members", sessionID: Session.ID.make("ses_a") }, other)
+          .pipe(Effect.flip),
       ).toHaveProperty("_tag", "MCP.ToolCallError")
       expect(f.server.seen.calls).toEqual([])
       expect(f.server.seen.initializations).toBe(1)
@@ -151,9 +318,9 @@ describe("Jolli course MCP connection", () => {
       expect(f.calls.filter((call) => call.method !== "tools/call").every((call) => call.org === null)).toBe(true)
       yield* Effect.all(
         ["ses_a", "ses_b"].map((id) =>
-          f.place.mcp.callTool({
+          f.call({
             server: "jolliedu",
-            name: "echo",
+            name: "get_course_members",
             sessionID: Session.ID.make(id),
             args: { text: id },
           }),
@@ -169,15 +336,15 @@ describe("Jolli course MCP connection", () => {
       const count = f.server.seen.calls.length
       for (const id of [undefined, "ses_missing", "ses_ordinary"]) {
         expect(
-          yield* f.place.mcp
-            .callTool({ server: "jolliedu", name: "echo", ...(id ? { sessionID: Session.ID.make(id) } : {}) })
+          yield* f
+            .call({ server: "jolliedu", name: "get_course_members", ...(id ? { sessionID: Session.ID.make(id) } : {}) })
             .pipe(Effect.flip),
         ).toHaveProperty("_tag", "MCP.ToolCallError")
       }
       f.state.identity = { ...identity, cacheIdentity: "account-b", generation: "generation-b" }
       expect(
-        yield* f.place.mcp
-          .callTool({ server: "jolliedu", name: "echo", sessionID: Session.ID.make("ses_a") })
+        yield* f
+          .call({ server: "jolliedu", name: "get_course_members", sessionID: Session.ID.make("ses_a") })
           .pipe(Effect.flip),
       ).toHaveProperty("_tag", "MCP.ToolCallError")
       expect(f.server.seen.calls.length).toBe(count)
@@ -194,7 +361,7 @@ describe("Jolli course MCP connection", () => {
           ? Response.json({}, { status: 401 })
           : undefined,
       )
-      yield* f.place.mcp.callTool({ server: "jolliedu", name: "echo", sessionID: Session.ID.make("ses_a") })
+      yield* f.call({ server: "jolliedu", name: "get_course_members", sessionID: Session.ID.make("ses_a") })
       expect(f.state.refreshes).toBe(1)
       expect(f.server.seen.initializations).toBe(1)
       expect(f.calls.filter((call) => call.method === "tools/call").map((call) => call.token)).toEqual([
@@ -221,8 +388,8 @@ describe("Jolli course MCP connection", () => {
         })
       })
       yield* f.attach
-      const call = yield* f.place.mcp
-        .callTool({ server: "jolliedu", name: "echo", sessionID: Session.ID.make("ses_a") })
+      const call = yield* f
+        .call({ server: "jolliedu", name: "get_course_members", sessionID: Session.ID.make("ses_a") })
         .pipe(Effect.forkScoped)
       yield* Deferred.await(arrived)
       f.state.identity = {
@@ -238,7 +405,7 @@ describe("Jolli course MCP connection", () => {
     Effect.gen(function* () {
       const f = yield* fixture
       const input = { ...f, identity, gatewayURL: undefined }
-      yield* f.catalog.writeMcpConfigCache(f.request(), configuration, f.catalog.generation())
+      yield* f.catalog.writeMcpConfigCache(f.request(), configuration, yield* f.catalog.generation)
       expect(yield* JolliCourseMcp.discover(input)).toEqual(configuration)
       expect(f.calls).toHaveLength(0)
       yield* Effect.promise(() => utimes(f.catalog.mcpConfigCachePath(f.request()), new Date(0), new Date(0)))
@@ -254,7 +421,7 @@ describe("Jolli course MCP connection", () => {
     Effect.gen(function* () {
       const f = yield* fixture
       const input = { ...f, identity }
-      yield* f.catalog.writeMcpConfigCache(f.request(), configuration, f.catalog.generation())
+      yield* f.catalog.writeMcpConfigCache(f.request(), configuration, yield* f.catalog.generation)
       yield* Effect.promise(() => utimes(f.catalog.mcpConfigCachePath(f.request()), new Date(0), new Date(0)))
       f.state.status = 503
       expect(yield* JolliCourseMcp.discover(input)).toEqual(configuration)
@@ -276,6 +443,87 @@ describe("Jolli course MCP connection", () => {
       expect(yield* f.catalog.readMcpConfigCache(f.request())).toBeUndefined()
     }),
   )
+
+  it.effect("uses stale discovery when a rate-limit retry ends in a network failure", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture
+      yield* TestClock.adjust("6 minutes")
+      yield* f.catalog.writeMcpConfigCache(f.request(), configuration, yield* f.catalog.generation)
+      yield* Effect.promise(() => utimes(f.catalog.mcpConfigCachePath(f.request()), new Date(0), new Date(0)))
+      expect((yield* f.catalog.readMcpConfigCache(f.request()))?.fresh).toBe(false)
+      const tokens: Array<string | null> = []
+      const release = Promise.withResolvers<Response>()
+      yield* Effect.addFinalizer(() => Effect.sync(() => release.resolve(Response.json({}))))
+      f.state.discovery = (request) => {
+        tokens.push(request.headers.get("authorization"))
+        if (tokens.length === 1) return Response.json({}, { status: 429, headers: { "retry-after": "1" } })
+        void f.server.close()
+        return release.promise
+      }
+      const sleeps = yield* trackSleeps
+      const attempts = { settled: 0 }
+      const http = HttpClient.make((request) =>
+        f.http.execute(request).pipe(Effect.ensuring(Effect.sync(() => attempts.settled++))),
+      )
+      const discovery = yield* JolliCourseMcp.discover({ ...f, http, identity }).pipe(
+        Effect.provideService(Clock.Clock, sleeps.clock),
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      yield* until(
+        "rate-limit retry scheduled",
+        Effect.sync(() => attempts.settled === 1 && sleeps.pending() === 2),
+        (ready) => ready,
+      )
+      yield* TestClock.adjust("999 millis")
+      expect(tokens).toEqual(["Bearer token-a"])
+      yield* TestClock.adjust("1 millis")
+      yield* Effect.forEach(
+        [2, 3],
+        (settled) =>
+          Effect.gen(function* () {
+            yield* until(
+              "network retry scheduled",
+              Effect.sync(() => attempts.settled === settled && sleeps.pending() === 2),
+              (ready) => ready,
+            )
+            yield* TestClock.adjust("1 second")
+          }),
+        { concurrency: 1, discard: true },
+      )
+      expect(yield* Fiber.join(discovery)).toEqual(configuration)
+      expect(attempts.settled).toBe(4)
+      expect(tokens).toEqual(["Bearer token-a", "Bearer token-a"])
+      expect(f.state.refreshes).toBe(0)
+    }),
+  )
+
+  Array.of<"network" | number>("network", 401, 403, 404).forEach((failure) => {
+    it.live(`classifies discovery by the final ${failure} failure after a recovered 401`, () =>
+      Effect.gen(function* () {
+        const f = yield* fixture
+        yield* f.catalog.writeMcpConfigCache(f.request(), configuration, yield* f.catalog.generation)
+        yield* Effect.promise(() => utimes(f.catalog.mcpConfigCachePath(f.request()), new Date(0), new Date(0)))
+        expect((yield* f.catalog.readMcpConfigCache(f.request()))?.fresh).toBe(false)
+        const tokens: Array<string | null> = []
+        const release = Promise.withResolvers<Response>()
+        yield* Effect.addFinalizer(() => Effect.sync(() => release.resolve(Response.json({}))))
+        f.state.discovery = (request) => {
+          tokens.push(request.headers.get("authorization"))
+          if (tokens.length === 1) return Response.json({}, { status: 401 })
+          if (failure === "network") {
+            void f.server.close()
+            return release.promise
+          }
+          return Response.json({}, { status: failure })
+        }
+        const discovered = yield* JolliCourseMcp.discover({ ...f, identity })
+        expect(discovered).toEqual(failure === "network" ? configuration : undefined)
+        expect(tokens).toEqual(["Bearer token-a", "Bearer refreshed-token"])
+        expect(f.state.refreshes).toBe(1)
+        if (failure === 404) expect(yield* f.catalog.readMcpConfigCache(f.request())).toBeUndefined()
+      }),
+    )
+  })
 
   it.live("reauthorization replaces a connection while token refresh preserves it, and logout closes it", () =>
     Effect.gen(function* () {
@@ -381,8 +629,8 @@ describe("Jolli course MCP connection", () => {
         expect(f.server.seen.lists).toBe(before)
         yield* f.server.restart()
         expect(
-          yield* f.place.mcp
-            .callTool({ server: "jolliedu", name: "echo", sessionID: Session.ID.make("ses_a") })
+          yield* f
+            .call({ server: "jolliedu", name: "get_course_members", sessionID: Session.ID.make("ses_a") })
             .pipe(Effect.flip),
         ).toHaveProperty("_tag", "MCP.ToolCallError")
         yield* until("expired attachment removed", service.owned, (owned) => !owned)
@@ -438,13 +686,84 @@ describe("Jolli course MCP connection", () => {
     }),
   )
 
+  it.effect("bounds preparation while credential cleanup waits on a native relist lock", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture
+      JolliSources.COURSE_TOOLS.forEach((name) => {
+        const tool = name.slice(JolliSources.COURSE_TOOL_PREFIX.length)
+        if (!f.server.state.added.includes(tool)) f.server.state.added.push(tool)
+      })
+      const service = yield* JolliCourseMcp.make({
+        ...f,
+        host: { catalog: f.catalog, options: { mode: "cli" } },
+        mcp: f.place.mcp,
+        bus: f.host.bus,
+        flags: { enabled: () => Effect.succeed(true) },
+      })
+      yield* service.ensure(Session.ID.make("ses_a"))
+      expect(yield* service.owned).toBe(true)
+      const relisting = yield* Deferred.make<void>()
+      const replacing = yield* Deferred.make<void>()
+      const release = Promise.withResolvers<void>()
+      yield* Effect.addFinalizer(() => Effect.sync(() => release.resolve()))
+      const run = Effect.runPromiseWith(yield* Effect.context<never>())
+      f.server.intercept(async (_request, body) => {
+        if (body?.method === "tools/list") {
+          await run(Deferred.succeed(relisting, undefined))
+          await release.promise
+        }
+        if (body?.method === "initialize") {
+          await run(Deferred.succeed(replacing, undefined))
+          await release.promise
+        }
+      })
+      const relist = yield* f.place.mcp.relist("jolliedu", McpBuiltin.jolliedu).pipe(Effect.forkScoped)
+      yield* Deferred.await(relisting)
+      f.state.identity = {
+        ...identity,
+        connection: { type: "credential", id: Credential.ID.make("cred_replacement"), label: "A", method: "oauth" },
+      }
+      const changed = yield* f.host.bus
+        .publish(Credential.Event.Updated, {
+          integrationID: Integration.ID.make("jolli"),
+          credentialID: Credential.ID.make("cred_replacement"),
+        })
+        .pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* Effect.yieldNow
+      const started = yield* Clock.currentTimeMillis
+      const waiting = yield* service
+        .ensure(Session.ID.make("ses_a"))
+        .pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* TestClock.adjust("4999 millis")
+      expect(waiting.pollUnsafe()).toBeUndefined()
+      yield* TestClock.adjust("1 millis")
+      expect(waiting.pollUnsafe()).toBeDefined()
+      yield* Fiber.join(waiting)
+      expect((yield* Clock.currentTimeMillis) - started).toBe(5_000)
+      yield* Fiber.join(relist)
+      yield* Fiber.join(changed)
+      yield* Deferred.await(replacing)
+      expect(yield* service.owned).toBe(false)
+      const repeated = yield* service
+        .ensure(Session.ID.make("ses_a"))
+        .pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* TestClock.adjust("5 seconds")
+      expect(repeated.pollUnsafe()).toBeDefined()
+      yield* Fiber.join(repeated)
+      expect(f.server.seen.initializations).toBe(2)
+      release.resolve()
+      yield* until("credential replacement connected after preparation returned", service.owned, (owned) => owned)
+      expect(f.server.seen.initializations).toBe(2)
+    }),
+  )
+
   it.live("never attaches a discovered server outside the Jolli origin allowlist", () =>
     Effect.gen(function* () {
       const f = yield* fixture
       yield* f.catalog.writeMcpConfigCache(
         f.request(),
         { jolliedu: { type: "remote", url: "https://foreign.example/mcp" } },
-        f.catalog.generation(),
+        yield* f.catalog.generation,
       )
       const service = yield* JolliCourseMcp.make({
         ...f,
@@ -517,10 +836,10 @@ describe("Jolli course MCP connection", () => {
       )
       yield* f.attach
       expect(
-        yield* f.place.mcp
-          .callTool({
+        yield* f
+          .call({
             server: "jolliedu",
-            name: "echo",
+            name: "get_course_members",
             sessionID: Session.ID.make("ses_a"),
             args: { private: "course body" },
           })

@@ -5,13 +5,14 @@ import {
   PTY_CONNECT_TOKEN_HEADER,
   PTY_CONNECT_TOKEN_HEADER_VALUE,
 } from "../../protocol/src/groups/pty"
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 import assert from "node:assert/strict"
 
 const search = "jolliedu_search_remote_course_materials"
 const members = "jolliedu_get_course_members"
 const list = "jolliedu_list_all_materials_in_remote_course"
 const read = "jolliedu_get_remote_material_content"
+const attachments = "jolliedu_list_user_attachments"
 
 const rpc = Schema.Struct({
   id: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number])),
@@ -39,7 +40,17 @@ const input = (properties: Readonly<Record<string, unknown>> = {}) => ({
 /** The compiled product reaches this fixture through its normal discovery, model and MCP transports. */
 export function makeMcpFixture() {
   const calls: Array<{ name: string; sessionID: string; arguments: Readonly<Record<string, unknown>> }> = []
-  const turns = new Map<string, { step: number; seen: number; hold: boolean; release?: () => void }>()
+  const turns = new Map<
+    string,
+    {
+      step: number
+      seen: number
+      hold: boolean
+      mode: "course" | "direct" | "codemode"
+      finished: boolean
+      release?: () => void
+    }
+  >()
   const descriptions = new Map<string, number>()
   const state = { lists: 0, connections: 0, subject: "fixture-student" }
   const tools = [
@@ -57,14 +68,15 @@ export function makeMcpFixture() {
     calls,
     descriptions,
     state,
-    register(sessionID: string, hold = false) {
-      turns.set(sessionID, { step: 0, seen: 0, hold })
+    register(sessionID: string, hold = false, mode: "course" | "direct" | "codemode" = "course") {
+      turns.set(sessionID, { step: 0, seen: 0, hold, mode, finished: false })
+      return `JOLLI_MCP_ORDINARY_${sessionID}`
     },
     pending(sessionID: string) {
       return turns.get(sessionID)?.release !== undefined
     },
     finished(sessionID: string) {
-      return (turns.get(sessionID)?.step ?? 0) > 6
+      return turns.get(sessionID)?.finished === true
     },
     release(sessionID: string) {
       turns.get(sessionID)?.release?.()
@@ -104,15 +116,20 @@ export function makeMcpFixture() {
         return answer(message.id, { tools })
       }
       assert.equal(message.method, "tools/call")
-      assert.equal(request.headers.get("x-tenant-slug"), "school")
-      assert.equal(request.headers.get("x-org-slug"), "math")
       const sessionID = message.params?._meta?.["ai.opencode/sessionID"]
       assert.equal(typeof sessionID, "string")
+      assert.equal(request.headers.get("x-tenant-slug"), "school")
+      assert.equal(request.headers.get("x-org-slug"), turns.get(String(sessionID))?.mode === "course" ? "math" : null)
       const args = message.params?.arguments ?? {}
+      const name = message.params?.name ?? ""
+      if (name === "list_user_attachments") {
+        for (const name of ["courseId", "assistantId", "sessionId", "describeOnly"]) assert.equal(args[name], undefined)
+        calls.push({ name, sessionID: String(sessionID), arguments: args })
+        return answer(message.id, text({ attachments: [{ id: "fixture-attachment" }] }))
+      }
       assert.equal(args.courseId, 1)
       assert.equal(args.assistantId, 1)
       assert.equal(args.sessionId, sessionID)
-      const name = message.params?.name ?? ""
       if (name === "get_course_members" && args.describeOnly === true) {
         descriptions.set(String(sessionID), (descriptions.get(String(sessionID)) ?? 0) + 1)
         return answer(
@@ -151,11 +168,9 @@ export function makeMcpFixture() {
       )
     },
     async model(request: Request) {
-      const sessionID = request.headers.get("x-jolli-conversation-id") ?? ""
-      const turn = turns.get(sessionID)
-      if (!turn) return
+      const conversation = request.headers.get("x-jolli-conversation-id")
       const kind = request.headers.get("x-jolli-request-kind") ?? "primary"
-      if (kind === "course_sources") {
+      if (kind === "course_sources" && conversation && turns.has(conversation)) {
         for (const name of ["x-jolli-mcp-servers", "x-jolli-mcp-tool-overrides", "x-jolli-tool-errors"])
           assert.equal(request.headers.get(name), null)
         return new Response(
@@ -164,19 +179,22 @@ export function makeMcpFixture() {
         )
       }
       if (kind !== "primary") return
-      const body = Schema.decodeUnknownSync(
+      const parsed = Schema.decodeUnknownOption(
         Schema.Struct({
-          tools: Schema.Array(
-            Schema.Struct({
-              functionDeclarations: Schema.optionalKey(
-                Schema.Array(Schema.Struct({ name: Schema.String, parametersJsonSchema: Schema.Unknown })),
-              ),
-            }),
+          tools: Schema.optionalKey(
+            Schema.Array(
+              Schema.Struct({
+                functionDeclarations: Schema.optionalKey(
+                  Schema.Array(Schema.Struct({ name: Schema.String, parametersJsonSchema: Schema.Unknown })),
+                ),
+              }),
+            ),
           ),
           contents: Schema.Array(
             Schema.Struct({
               parts: Schema.Array(
                 Schema.Struct({
+                  text: Schema.optionalKey(Schema.String),
                   functionResponse: Schema.optionalKey(
                     Schema.Struct({ name: Schema.String, response: Schema.Unknown }),
                   ),
@@ -186,18 +204,41 @@ export function makeMcpFixture() {
           ),
         }),
       )(await request.json())
-      const offered = body.tools.flatMap((group) => group.functionDeclarations ?? [])
+      if (Option.isNone(parsed)) return
+      const body = parsed.value
+      const sessionID =
+        conversation ??
+        [...turns.keys()].find(
+          (id) =>
+            turns.get(id)?.mode !== "course" &&
+            body.contents.some((content) =>
+              content.parts.some((part) => part.text?.includes(`JOLLI_MCP_ORDINARY_${id}`)),
+            ),
+        )
+      const turn = sessionID ? turns.get(sessionID) : undefined
+      if (!turn) return
+      const offered = (body.tools ?? []).flatMap((group) => group.functionDeclarations ?? [])
+      if (offered.length === 0) return
       const names = offered.map((tool) => tool.name)
-      for (const name of [search, members, list, read])
-        assert(names.includes(name), `Course tool was not offered: ${name}`)
-      assert(!names.includes("jolliedu_list_user_attachments"))
       assert(!names.includes("jolliedu_unknown_future_tool"))
-      const member = offered.find((tool) => tool.name === members)
-      assert(member)
-      const memberInput = JSON.stringify(member.parametersJsonSchema)
-      for (const name of ["courseId", "assistantId", "sessionId", "describeOnly"]) assert(!memberInput.includes(name))
-      assert.equal(request.headers.get("x-jolli-mcp-servers"), "jolliedu")
-      assert(request.headers.has("x-jolli-tool-errors"))
+      if (turn.mode === "course") {
+        for (const name of [search, members, list, read, attachments])
+          assert(names.includes(name), `Course tool was not offered: ${name}`)
+        const member = offered.find((tool) => tool.name === members)
+        assert(member)
+        const memberInput = JSON.stringify(member.parametersJsonSchema)
+        for (const name of ["courseId", "assistantId", "sessionId", "describeOnly"]) assert(!memberInput.includes(name))
+        assert.equal(request.headers.get("x-jolli-mcp-servers"), "jolliedu")
+        assert.equal(request.headers.get("x-jolli-mcp-tool-overrides"), null)
+        assert(request.headers.has("x-jolli-tool-errors"))
+      }
+      if (turn.mode !== "course") {
+        assert.equal(conversation, null)
+        for (const name of [search, members, list, read])
+          assert(!names.includes(name), `Ordinary Session offered ${name}`)
+        assert(names.includes(turn.mode === "direct" ? attachments : "execute"))
+        assert.equal(names.includes(attachments), turn.mode === "direct")
+      }
       turn.seen++
       const actions = [
         { name: search, args: { question: "Fixture proof", courseId: 999, assistantId: 999 } },
@@ -206,9 +247,18 @@ export function makeMcpFixture() {
         { name: list, args: { cursor: "returned-page" } },
         { name: list, args: { cursor: "forged-page" } },
         { name: read, args: { id: 7 } },
+        { name: attachments, args: {} },
       ]
-      const call = actions[turn.step++]
-      if (turn.step === 6) assert.notEqual(request.headers.get("x-jolli-tool-errors"), "none")
+      const call =
+        turn.mode === "course"
+          ? actions[turn.step++]
+          : turn.step++ === 0
+            ? turn.mode === "direct"
+              ? { name: attachments, args: {} }
+              : { name: "execute", args: { code: "return await tools.jolliedu.list_user_attachments({})" } }
+            : undefined
+      if (!call) turn.finished = true
+      if (turn.mode === "course" && turn.step === 6) assert.notEqual(request.headers.get("x-jolli-tool-errors"), "none")
       const frame = {
         candidates: [
           {
@@ -282,10 +332,9 @@ export async function verifyMcp(input: {
   assert.match(failures[0].state.error.message, /cursor|游标|Pagination/i)
   const large = tools.find((part) => part.state.status === "completed" && part.state.metadata?.truncated === true)
   assert(large?.state.status === "completed", "The large material output was not bounded")
-  const evidence = Schema.decodeUnknownSync(Schema.Struct({ evidence: Schema.Array(Schema.Unknown) }))(
-    large.state.metadata?.jolliEvidence,
-  )
-  assert(evidence.evidence.length > 0, "Truncation lost the material evidence")
+  const evidence = Schema.decodeUnknownSync(Schema.Array(Schema.Unknown))(large.state.metadata?.evidence)
+  assert(evidence.length > 0, "Truncation lost the material evidence")
+  assert(large.state.metadata?.jolliEvidenceProof, "Truncation lost the private call binding")
   assert.deepEqual(
     input.fixture.calls.filter((call) => call.sessionID === session.id).map((call) => call.name),
     [
@@ -294,6 +343,7 @@ export async function verifyMcp(input: {
       "list_all_materials_in_remote_course",
       "list_all_materials_in_remote_course",
       "get_remote_material_content",
+      "list_user_attachments",
     ],
   )
   assert.equal(input.fixture.descriptions.get(session.id), 1, "Member definition should be read once per student turn")
@@ -314,6 +364,45 @@ export async function verifyMcp(input: {
   }, "compiled answer source selection after truncated material")
   assert.equal(sources[0].materialId, "7")
   input.record("compiled MCP workflow, truncated material evidence and answer sources")
+  const accountSession = async (mode: "direct" | "codemode", hold = false) => {
+    const session = await input.ordinary.session.create({
+      location: { directory: input.directory },
+      title: `Compiled ordinary account ${mode}${hold ? " held" : ""}`,
+      model: { providerID: "jolli-google", id: "fixture-google" },
+      permissions: [
+        { action: "*", resource: "*", effect: "allow" },
+        ...(mode === "direct" ? [{ action: "execute", resource: "*", effect: "deny" as const }] : []),
+      ],
+    })
+    const marker = input.fixture.register(session.id, hold, mode)
+    await input.signed.session.prompt({
+      sessionID: session.id,
+      id: `msg_compiled_mcp_account_${mode}${hold ? "_held" : ""}`,
+      text: `${marker} Use the account attachment tool.`,
+    })
+    return session
+  }
+  for (const mode of ["direct", "codemode"] as const) {
+    const session = await accountSession(mode)
+    await input.until(() => input.fixture.finished(session.id), `ordinary account ${mode} workflow completion`)
+    await input.ordinary.experimental.session.wait({ sessionID: session.id }, { signal: AbortSignal.timeout(60_000) })
+    const messages = (await input.ordinary.message.list({ sessionID: session.id, order: "asc", limit: 100 })).data
+    const tools = messages.flatMap((message) =>
+      message.type === "assistant" ? message.content.filter((part) => part.type === "tool") : [],
+    )
+    assert(
+      tools.some(
+        (tool) => tool.name === (mode === "direct" ? attachments : "execute") && tool.state.status === "completed",
+      ),
+      `Ordinary account ${mode} tool did not complete: ${JSON.stringify(tools).slice(0, 1600)}`,
+    )
+    assert.deepEqual(
+      input.fixture.calls.filter((call) => call.sessionID === session.id).map((call) => [call.name, call.arguments]),
+      [["list_user_attachments", {}]],
+    )
+    assert.equal(input.fixture.descriptions.get(session.id), undefined, "Ordinary Session read course members")
+  }
+  input.record("compiled ordinary account tools in direct and Code Mode with home organization scope")
   const url = new URL("/api/experimental/client-mcp", input.endpoint.baseUrl)
   url.searchParams.set("name", "jolliedu")
   url.searchParams.set("location[directory]", input.directory)
@@ -364,6 +453,14 @@ export async function verifyMcp(input: {
       (message) => message.type === "assistant" && message.content.some((part) => part.type === "text"),
     )
   }, "accepted old-account model stream")
+  const oldAccount = await accountSession("codemode", true)
+  await input.until(() => input.fixture.pending(oldAccount.id), "ordinary old-account model response headers")
+  await input.until(async () => {
+    const messages = (await input.ordinary.message.list({ sessionID: oldAccount.id, type: "assistant" })).data
+    return messages.some(
+      (message) => message.type === "assistant" && message.content.some((part) => part.type === "text"),
+    )
+  }, "accepted ordinary old-account model stream")
   const beforeSwitch = input.fixture.state.connections
   input.fixture.state.subject = "fixture-student-b"
   try {
@@ -371,6 +468,7 @@ export async function verifyMcp(input: {
     await input.until(() => input.fixture.state.connections > beforeSwitch, "new-account MCP reconnection")
   } finally {
     input.fixture.release(old.id)
+    input.fixture.release(oldAccount.id)
   }
   await input.until(async () => {
     const messages = (await input.ordinary.message.list({ sessionID: old.id, type: "assistant" })).data
@@ -387,6 +485,44 @@ export async function verifyMcp(input: {
   )
   // Stop the old Session after observing the required denial; later model retry policy is outside this fixture.
   await input.ordinary.session.interrupt({ sessionID: old.id })
+  await input.until(async () => {
+    const messages = (await input.ordinary.message.list({ sessionID: oldAccount.id, type: "assistant" })).data
+    return messages.some(
+      (message) =>
+        message.type === "assistant" &&
+        message.content.some((part) => {
+          if (part.type !== "tool" || part.name !== "execute") return false
+          if (part.state.status === "error") return true
+          if (part.state.status !== "completed") return false
+          // Native Code Mode publishes program failures as completed results with a diagnostic.
+          const failure = Schema.decodeUnknownOption(
+            Schema.Struct({
+              error: Schema.Literal(true),
+              toolCalls: Schema.Array(Schema.Struct({ tool: Schema.String, status: Schema.String })),
+            }),
+          )(part.state.metadata)
+          assert(
+            Option.isSome(failure) &&
+              failure.value.toolCalls.some(
+                (call) => call.tool === "jolliedu.list_user_attachments" && call.status === "error",
+              ) &&
+              part.state.content.some(
+                (content) =>
+                  content.type === "text" && /valid session course and assistant binding/i.test(content.text),
+              ),
+            `Held ordinary Code Mode did not report the account denial: ${JSON.stringify(part).slice(0, 1600)}`,
+          )
+          return true
+        }),
+    )
+  }, "ordinary old-account tool failure after switching")
+  assert.equal(
+    input.fixture.calls.filter((call) => call.sessionID === oldAccount.id).length,
+    0,
+    "Old ordinary model used the new account's MCP connection",
+  )
+  await input.ordinary.session.interrupt({ sessionID: oldAccount.id })
+  input.record("compiled ordinary and course held model responses cannot use a replacement account connection")
   input.record(
     "compiled course MCP owner attachment, organization scope, binding injection, member schema, pagination, telemetry and bounded evidence",
   )

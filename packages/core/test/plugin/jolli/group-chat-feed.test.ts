@@ -1,12 +1,117 @@
 import { expect } from "bun:test"
-import { Effect, Exit, Fiber, Scope, Stream } from "effect"
+import { Clock, Duration, Effect, Exit, Fiber, Layer, Logger, Scope, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { Jolli } from "@opencode/schema/jolli"
+import { fetchLayer, httpFetch } from "@opencode/util/effect/app-node-platform"
+import { Global } from "@opencode/util/global"
 import { testEffect } from "../../lib/effect.js"
 import { id, layer, make, org, other, record, until } from "../../fixture/jolli-group-feed.js"
+import { AppNodeBuilder } from "../../../src/effect/app-node-builder.js"
+import { JolliAuth } from "../../../src/plugin/jolli/auth.js"
+import { JolliGroupChatFeed } from "../../../src/plugin/jolli/group-chat-feed.js"
 import { notificationChat } from "../../../src/plugin/jolli/group-chat-notifications.js"
+import { advance } from "../../lib/clock.js"
 
 const it = testEffect(layer)
 const wait = (condition: () => boolean) => Effect.promise(() => until(condition))
+const recordSleeps = Effect.gen(function* () {
+  const clock = yield* Clock.Clock
+  const sleeps: number[] = []
+  return {
+    sleeps,
+    clock: Object.assign(Object.create(Object.getPrototypeOf(clock)), clock, {
+      sleep: (duration: Duration.Duration) => {
+        sleeps.push(Duration.toMillis(duration))
+        return clock.sleep(duration)
+      },
+    }),
+  }
+})
+
+it.live("the production feed node routes streams, messages and composer reads through injected fetch", () =>
+  Effect.gen(function* () {
+    const fixture = yield* make({ mercure: true })
+    const global = yield* Global.Service
+    const sent: string[] = []
+    yield* Effect.gen(function* () {
+      const feed = yield* JolliGroupChatFeed.Service
+      yield* feed.connect("injected-fetch")
+      yield* feed.watch("injected-fetch", id, true)
+      yield* wait(() => fixture.state.baselines === 1 && fixture.state.checks === 1 && fixture.state.active >= 2)
+      yield* feed.sendMessage(id, { message: "routed message", clientRequestId: "injected-fetch" })
+      expect(yield* feed.authorized((request, _chat, resources) => resources.chatFeatures(request, id))).toEqual({
+        input: false,
+        readAloud: false,
+        composer: { models: [], assistants: [] },
+      })
+      expect(sent).toEqual(
+        expect.arrayContaining([
+          "/api/mercure/config",
+          "/api/mercure/token",
+          "/hub",
+          "/api/agent/convos/chat-1/turn-baseline",
+          "/api/agent/convos/chat-1/messages",
+          "/api/agent/models",
+          "/api/courses/7/assistant-choices",
+        ]),
+      )
+    }).pipe(
+      Effect.provide(
+        AppNodeBuilder.build(JolliGroupChatFeed.node, [
+          Global.node.replace(Layer.succeed(Global.Service, global)),
+          JolliAuth.node.replace(Layer.succeed(JolliAuth.Service, fixture.auth)),
+          httpFetch.replace(
+            fetchLayer((input, init) => {
+              const path = new URL(input instanceof Request ? input.url : input).pathname
+              sent.push(path)
+              if (path === "/api/agent/models" || path === "/api/courses/7/assistant-choices")
+                return Promise.resolve(Response.json([]))
+              if (path === "/api/agent/convos/chat-1/open")
+                return Promise.resolve(
+                  Response.json({
+                    access: "participant",
+                    detail: {
+                      kind: "group",
+                      spaceId: 7,
+                      group: { participants: [], formerPeople: [], aliases: [] },
+                      timeline: [],
+                    },
+                  }),
+                )
+              return fetch(input, init)
+            }),
+          ),
+        ]),
+      ),
+    )
+    yield* wait(() => fixture.state.active === 0)
+  }),
+)
+
+for (const signedOut of [true, false]) {
+  it.live(`client connections ${signedOut ? "skip signed-out" : "report unexpected"} background warnings`, () =>
+    Effect.gen(function* () {
+      const warnings: unknown[] = []
+      const unavailable = new Error("Credential storage is temporarily unavailable")
+      yield* Effect.gen(function* () {
+        const fixture = yield* make()
+        if (signedOut) yield* fixture.logout()
+        if (!signedOut) fixture.auth.request = () => Effect.fail(unavailable)
+        yield* fixture.feed.connect("connect-warning")
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Logger.layer([
+            Logger.make(({ logLevel, message }) => {
+              if (logLevel === "Warn") warnings.push(message)
+            }),
+          ]),
+        ),
+      )
+      expect(warnings).toEqual(signedOut ? [] : [["Group chat background task failed", { error: unavailable }]])
+    }),
+  )
+}
 
 it.live("scoped EventFeed-shaped connections release their upstream leases", () =>
   Effect.gen(function* () {
@@ -416,17 +521,179 @@ it.live("frame sequences restart for the next turn and orphaned turns refresh th
     const fixture = yield* make()
     yield* fixture.openClient()
     yield* fixture.feed.watch("window-1", id, true)
-    yield* wait(() => fixture.state.baselines === 1)
+    yield* wait(
+      () => fixture.state.baselines === 1 && fixture.events.some((event) => event.type === "jolli.groupChat.changed"),
+    )
     fixture.push("convo", { type: "turn_start", turnId: "first", frameSeq: 1 })
     fixture.push("convo", { type: "content_chunk", content: "first", frameSeq: 2 })
     fixture.push("convo", { type: "turn_start", turnId: "next", frameSeq: 1 })
     fixture.push("convo", { type: "content_chunk", content: "next", frameSeq: 2 })
-    fixture.push("convo", { type: "agent_turn_orphaned" })
-    yield* wait(
-      () =>
-        fixture.contents().includes("next") && fixture.events.some((event) => event.type === "jolli.groupChat.changed"),
-    )
+    yield* wait(() => fixture.contents().includes("next"))
     expect(fixture.contents()).toEqual(["first", "next"])
+    const changed = fixture.events.filter((event) => event.type === "jolli.groupChat.changed").length
+    fixture.push("convo", { type: "agent_turn_orphaned" })
+    yield* wait(() => fixture.events.filter((event) => event.type === "jolli.groupChat.changed").length > changed)
+  }),
+)
+
+for (const opened of [false, true])
+  it.effect(`${opened ? "short-lived" : "failed"} conversation connections retry with exponential backoff`, () =>
+    Effect.gen(function* () {
+      const timing = yield* recordSleeps
+      const fixture = yield* make({ clock: timing.clock })
+      fixture.state.streamRefusal = () =>
+        opened
+          ? new Response(record({ type: "connected" }), { headers: { "content-type": "text/event-stream" } })
+          : Response.json({ error: "temporarily unavailable" }, { status: 503 })
+      yield* fixture.openClient()
+      yield* fixture.feed.watch("window-1", id, true)
+      const requests = () =>
+        fixture.state.requests.filter((request) => request.path === "/api/agent/convos/chat-1/stream").length
+      yield* wait(() => requests() === 1 && timing.sleeps.includes(1000))
+      yield* TestClock.adjust("999 millis")
+      expect(requests()).toBe(1)
+      yield* TestClock.adjust("1 millis")
+      yield* wait(() => requests() === 2 && timing.sleeps.includes(2000))
+      yield* TestClock.adjust("1999 millis")
+      expect(requests()).toBe(2)
+      yield* TestClock.adjust("1 millis")
+      yield* wait(() => requests() === 3 && timing.sleeps.includes(4000))
+    }),
+  )
+
+it.live("an ambiguous baseline refusal resets the answer before later text arrives", () =>
+  Effect.gen(function* () {
+    const fixture = yield* make()
+    fixture.state.baseline = () => Response.json({ code: "tenant_resolution_failed" }, { status: 403 })
+    yield* fixture.openClient()
+    yield* fixture.feed.watch("window-1", id, true)
+    yield* wait(() => fixture.events.some((event) => event.type === "jolli.groupChat.changed"))
+    const reset = fixture.events.findIndex((event) => event.type === "jolli.groupChat.answer")
+    expect(fixture.events[reset]).toMatchObject({
+      type: "jolli.groupChat.answer",
+      data: { type: "baseline", reset: true, truncated: true },
+    })
+    fixture.push("convo", { type: "content_chunk", content: "after refused baseline" })
+    yield* wait(() => fixture.contents().includes("after refused baseline"))
+    expect(
+      fixture.events.findIndex(
+        (event) => event.type === "jolli.groupChat.answer" && event.data.content === "after refused baseline",
+      ),
+    ).toBeGreaterThan(reset)
+    expect(fixture.events.some((event) => event.type === "jolli.groupChat.revoked")).toBe(false)
+  }),
+)
+
+it.effect("a silent conversation stream expires after the keepalive deadline and reconnects", () =>
+  Effect.gen(function* () {
+    const timing = yield* recordSleeps
+    const fixture = yield* make({ clock: timing.clock })
+    yield* fixture.openClient()
+    yield* fixture.feed.watch("window-1", id, true)
+    const requests = () =>
+      fixture.state.requests.filter((request) => request.path === "/api/agent/convos/chat-1/stream").length
+    yield* wait(() => fixture.state.baselines === 1 && timing.sleeps.includes(90_000))
+    yield* TestClock.adjust("89 seconds")
+    expect(requests()).toBe(1)
+    yield* TestClock.adjust("1 second")
+    yield* advance(() => requests() === 2 && fixture.state.baselines === 2)
+    fixture.push("convo", { type: "content_chunk", content: "after idle reconnect" })
+    yield* wait(() => fixture.contents().includes("after idle reconnect"))
+    expect(fixture.state.closed).toBeGreaterThan(0)
+    expect(fixture.events.some((event) => event.type === "jolli.groupChat.revoked")).toBe(false)
+  }),
+)
+
+for (const complete of [false, true])
+  it.effect(
+    `an oversized ${complete ? "complete" : "incomplete"} conversation frame is cancelled and the feed reconnects`,
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* make()
+        const cancelled = { value: false }
+        fixture.state.streamRefusal = () => {
+          fixture.state.streamRefusal = undefined
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(
+                  complete
+                    ? record({ type: "content_chunk", content: "x".repeat(3 * 1024 * 1024) })
+                    : new TextEncoder().encode(`data: ${"x".repeat(3 * 1024 * 1024)}`),
+                )
+              },
+              cancel() {
+                cancelled.value = true
+              },
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          )
+        }
+        yield* fixture.openClient()
+        yield* fixture.feed.watch("window-1", id, true)
+        yield* wait(() => cancelled.value)
+        yield* advance(
+          () =>
+            fixture.state.requests.filter((request) => request.path === "/api/agent/convos/chat-1/stream").length >=
+              2 && fixture.state.active >= 3,
+        )
+        fixture.push("convo", { type: "content_chunk", content: "after oversized frame" })
+        yield* wait(() => fixture.contents().includes("after oversized frame"))
+        expect(fixture.events.some((event) => event.type === "jolli.groupChat.revoked")).toBe(false)
+      }),
+  )
+
+it.live("without a hub, notifications subscribe in every course organization", () =>
+  Effect.gen(function* () {
+    const fixture = yield* make()
+    yield* fixture.openClient()
+    yield* wait(
+      () => fixture.state.requests.filter((request) => request.path === "/api/notifications/stream").length === 2,
+    )
+    expect(
+      fixture.state.requests
+        .filter((request) => request.path === "/api/notifications/stream")
+        .map((request) => request.org)
+        .sort(),
+    ).toEqual([null, other.orgSlug])
+    expect(fixture.state.requests.some((request) => request.path === "/hub")).toBe(false)
+    fixture.push("notifications", {
+      type: "notification:created",
+      org: other,
+      notification: { type: "group-chat-mention", payload: { recordId: "other-chat" } },
+    })
+    yield* wait(() =>
+      fixture.events.some(
+        (event) => event.type === "jolli.groupChat.mention" && event.data.chatID === "school:other:other-chat",
+      ),
+    )
+  }),
+)
+
+it.live("a reader rewatch after reauthorization restarts fallback mention notifications", () =>
+  Effect.gen(function* () {
+    const fixture = yield* make()
+    yield* fixture.openClient()
+    yield* fixture.feed.access(id, "reader")
+    yield* fixture.feed.watch("window-1", id, true)
+    yield* wait(
+      () => fixture.events.some((event) => event.type === "jolli.groupChat.changed") && fixture.state.active >= 3,
+    )
+    yield* fixture.login("student", "reauthorized-reader-token")
+    yield* wait(() => fixture.state.active === 0)
+    const before = fixture.events.length
+    yield* fixture.feed.watch("window-1", id, true)
+    yield* wait(
+      () => fixture.state.requests.filter((request) => request.path === "/api/notifications/stream").length === 4,
+    )
+    fixture.push("notifications", {
+      type: "notification:created",
+      org,
+      notification: { type: "group-chat-mention", payload: { recordId: "chat-1" } },
+    })
+    yield* wait(() => fixture.events.slice(before).some((event) => event.type === "jolli.groupChat.mention"))
+    expect(fixture.state.baselines).toBe(0)
+    expect(fixture.contents()).toEqual([])
   }),
 )
 

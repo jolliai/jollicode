@@ -196,7 +196,7 @@ const layer = Layer.effect(
       const submitTaskPlacement = (yield* courseTasks(sessionID)) ? placement.direct : placement.hidden
       submitTaskPlacement.add(SUBMIT_TASK_PERMISSION)
       // JOLLI: course tools remain direct and share the permission gate's allowed set.
-      yield* courseTools.place(sessionID, placement)
+      const coursePlacement = yield* courseTools.place(sessionID, placement)
       yield* mcpTools.flush
       const tools = yield* registry.snapshot(policy, {
         services,
@@ -204,7 +204,7 @@ const layer = Layer.effect(
           Context.add(Location.Service, location),
         ),
         ...(codeModeAgents ? { agents: Context.make(CodeModeAgents.Service, agentRunner) } : {}),
-        tools: placement,
+        tools: coursePlacement,
       })
       const cwd = yield* sessionCwd.current(session.id)
       const loaded = yield* Effect.all(

@@ -2,8 +2,10 @@ import { expect } from "bun:test"
 import { LLMClient } from "@opencode/ai/effect"
 import { OpenAIResponses } from "@opencode/ai/protocols"
 import { Auth, RequestExecutor } from "@opencode/ai/route"
+import { InMemoryTransport } from "@modelcontextprotocol/client"
 import { projectCatalog } from "@opencode/jolli/catalog"
 import { JolliSources } from "@opencode/jolli/sources"
+import { JolliCourseToolRules } from "@opencode/jolli/course-tools"
 import { Bus } from "@opencode/core/bus"
 import { SessionEvent } from "@opencode/core/session/event"
 import { Credential } from "@opencode/core/credential"
@@ -11,6 +13,8 @@ import { Database } from "@opencode/core/database/database"
 import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
 import { Mcp } from "@opencode/core/mcp/index"
+import { McpBuiltin } from "@opencode/core/mcp/builtin"
+import { Permission } from "@opencode/core/permission"
 import { JolliAccountMemory } from "@opencode/core/plugin/jolli/account-memory"
 import { JolliAuth } from "@opencode/core/plugin/jolli/auth"
 import { JolliHost } from "@opencode/core/plugin/jolli/host"
@@ -20,6 +24,7 @@ import { JolliCourseRequest } from "@opencode/core/plugin/jolli/course-request"
 import { JolliCourseSourceEvidence } from "@opencode/core/plugin/jolli/course-source-evidence"
 import { JolliCourseTaskBinding } from "@opencode/core/plugin/jolli/course-task-binding"
 import { JolliCourseTools } from "@opencode/core/plugin/jolli/course-tools"
+import { JolliCourseToolPolicy } from "@opencode/core/plugin/jolli/course-tool-policy"
 import { JolliSessionGate } from "@opencode/core/plugin/jolli/session-gate"
 import { JolliTransport } from "@opencode/core/plugin/jolli/transport"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -32,11 +37,12 @@ import { SessionRequestContext } from "@opencode/core/session/request-context"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
 import { SessionStore } from "@opencode/core/session/store"
+import { Tool } from "@opencode/core/tool"
 import { ToolOutput } from "@opencode/core/tool-output"
+import { McpTool } from "@opencode/core/tool/mcp"
 import { Agent } from "@opencode/schema/agent"
 import { Model } from "@opencode/schema/model"
 import { SessionMessage } from "@opencode/schema/session-message"
-import { Tool } from "@opencode/schema/tool"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
 import type { ToolHooks } from "@opencode/plugin/effect/tool"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -49,7 +55,11 @@ import type { CatalogSnapshot } from "../../../src/plugin/jolli/cache.js"
 import { emptyMcp } from "../../fixture/mcp.js"
 import { withTempDir } from "../../fixture/tmpdir.js"
 import { testEffect } from "../../lib/effect.js"
+import { drain } from "../../lib/clock.js"
+import { world } from "../../mcp/harness.js"
+import { make } from "../../mcp/fixture/server.js"
 import { PluginTestLayer } from "../fixture.js"
+import { host } from "../host.js"
 
 const it = testEffect(PluginTestLayer)
 const binding = { courseId: "shared:math:7", assistantId: "shared:math:8" }
@@ -97,7 +107,7 @@ const catalog: CatalogSnapshot = {
   models: [{ id: "grant", name: "upstream", protocol: "openai", category: null, description: null, isActive: true }],
 }
 
-const fixture = Effect.fnUntraced(function* () {
+const fixture = Effect.fnUntraced(function* (nativeMcp?: Mcp.Interface) {
   const sessions = yield* Session.Service
   const store = yield* SessionStore.Service
   const owners = yield* JolliCourseOwner.Service
@@ -110,19 +120,29 @@ const fixture = Effect.fnUntraced(function* () {
   const baseFlags = yield* Flag.Service
   const state = {
     account: identity,
+    accountReadable: true,
     enabled: true,
     owned: true,
     memberReads: 0,
     staff: true,
     memberFails: false,
+    memberPresent: true,
+    memberSupported: true,
+    memberDecodable: true,
     assignmentReads: 0,
+    citationReads: 0,
+    citations: true as boolean | undefined,
+    citationFails: false,
     calls: 0,
+    ensureReads: 0,
   }
   const auth = JolliAuth.Service.of({
     ...baseAuth,
-    current: () => Effect.succeed(state.account),
+    current: () => Effect.succeed(state.accountReadable ? state.account : undefined),
     assertCurrent: (account) =>
-      account.generation === state.account.generation ? Effect.void : Effect.fail(new Error("account changed")),
+      state.accountReadable && account.generation === state.account.generation
+        ? Effect.void
+        : Effect.fail(new Error("account changed")),
     localRequest: () =>
       Effect.succeed({
         identity: state.account,
@@ -136,20 +156,29 @@ const fixture = Effect.fnUntraced(function* () {
   })
   const flags = { ...baseFlags, enabled: () => Effect.succeed(state.enabled) }
   const memberPause = { effect: Effect.void }
+  const citationPause = { effect: Effect.void }
+  const ensurePause = { effect: Effect.void }
   const mcp = Mcp.Service.of({
     ...emptyMcp,
     tools: () =>
       Effect.succeed(
-        [...JolliSources.COURSE_TOOLS, "jolliedu_list_user_attachments"].map(
-          (name): Mcp.Tool => ({
-            server: Mcp.ServerName.make("jolliedu"),
-            name: name.slice("jolliedu_".length),
-            inputSchema: {
-              type: "object",
-              properties: { courseId: {}, assistantId: {}, sessionId: {}, describeOnly: {} },
-            },
-          }),
-        ),
+        [...JolliSources.COURSE_TOOLS, "jolliedu_list_user_attachments"]
+          .filter((name) => state.memberPresent || name !== JolliSources.MEMBERS_TOOL)
+          .map(
+            (name): Mcp.Tool => ({
+              server: Mcp.ServerName.make("jolliedu"),
+              name: name.slice("jolliedu_".length),
+              inputSchema: {
+                type: "object",
+                properties: {
+                  courseId: {},
+                  assistantId: {},
+                  sessionId: {},
+                  ...(state.memberSupported ? { describeOnly: {} } : {}),
+                },
+              },
+            }),
+          ),
       ),
     callTool: (input) =>
       Effect.gen(function* () {
@@ -161,14 +190,18 @@ const fixture = Effect.fnUntraced(function* () {
           content: [
             {
               type: "text",
-              text: JSON.stringify({
-                description: state.staff ? "Roster" : "Summary",
-                parameters: {
-                  type: "object",
-                  properties: state.staff ? { query: { type: "string" } } : {},
-                  additionalProperties: false,
-                },
-              }),
+              text: JSON.stringify(
+                state.memberDecodable
+                  ? {
+                      description: state.staff ? "Roster" : "Summary",
+                      parameters: {
+                        type: "object",
+                        properties: state.staff ? { query: { type: "string" } } : {},
+                        additionalProperties: false,
+                      },
+                    }
+                  : { unsupported: true },
+              ),
             },
           ],
         }
@@ -179,9 +212,41 @@ const fixture = Effect.fnUntraced(function* () {
       Effect.provideService(JolliAuth.Service, auth),
       Effect.provideService(JolliAccountMemory.Service, memory),
       Effect.provideService(Flag.Service, flags),
-      Effect.provideService(Mcp.Service, mcp),
+      Effect.provideService(JolliHost.Service, {
+        ...host,
+        catalog: {
+          ...host.catalog,
+          loadCatalog: () =>
+            Effect.gen(function* () {
+              state.citationReads++
+              yield* citationPause.effect
+              if (state.citationFails) return yield* Effect.die(new Error("catalog unavailable"))
+              return {
+                kind: "ok" as const,
+                error: undefined,
+                snapshot: {
+                  ...catalog,
+                  assistants:
+                    state.citations === undefined
+                      ? {}
+                      : {
+                          [binding.courseId]: (catalog.assistants[binding.courseId] ?? []).map((assistant) => ({
+                            ...assistant,
+                            showCitations: state.citations ?? false,
+                          })),
+                        },
+                },
+              }
+            }),
+        },
+      }),
+      Effect.provideService(Mcp.Service, nativeMcp ?? mcp),
       Effect.provideService(JolliCourseMcp.Service, {
-        ensure: () => Effect.void,
+        ensure: () =>
+          Effect.gen(function* () {
+            state.ensureReads++
+            yield* ensurePause.effect
+          }),
         owned: Effect.sync(() => state.owned),
         relist: Effect.void,
       }),
@@ -294,7 +359,7 @@ const fixture = Effect.fnUntraced(function* () {
     ),
   )
   yield* llm.generate(prepared.request, prepared.options)
-  const envelope = prepared.event.envelope
+  const envelope = prepared.event.experimental?.envelope
   if (!envelope || !envelope.assistantMessageID) return yield* Effect.die("Expected accepted primary envelope")
   expect(JolliCourseRequest.accepted(envelope)).toEqual(identity)
   return {
@@ -310,6 +375,8 @@ const fixture = Effect.fnUntraced(function* () {
     host,
     memory,
     memberPause,
+    citationPause,
+    ensurePause,
     context: (turn = String(inputID)): SessionHooks["context"] => ({
       sessionID: session.id,
       agent: Agent.ID.make("build"),
@@ -317,9 +384,11 @@ const fixture = Effect.fnUntraced(function* () {
       system: [],
       messages: [],
       options: {},
-      envelope: {
-        ...envelope,
-        sources: [{ messageID: turn, role: "user", texts: ["Question"], origin: "interactive" }],
+      experimental: {
+        envelope: {
+          ...envelope,
+          sources: [{ messageID: turn, role: "user", texts: ["Question"], origin: "interactive" }],
+        },
       },
       tools: {
         [JolliSources.MEMBERS_TOOL]: {
@@ -347,7 +416,7 @@ it.effect("records assistant_closed from the native retry hook only for the requ
         sessionID: f.session.id,
         agent: Agent.ID.make("build"),
         model: modelRef,
-        envelope: context.envelope,
+        experimental: context.experimental,
         error: { type: "api", message: "refused", response: { body: JSON.stringify({ code }) } },
         attempt: 1,
         decision: { retry: false },
@@ -367,21 +436,141 @@ it.effect("records assistant_closed from the native retry hook only for the requ
 it.effect("offers only the allowed direct course tools and fails closed with flags disabled", () =>
   Effect.gen(function* () {
     const f = yield* fixture()
-    const placement = { hidden: new Set<string>(), direct: new Set<string>() }
-    yield* f.service.place(f.session.id, placement)
-    expect(placement.direct.has(JolliSources.MEMBERS_TOOL)).toBe(true)
-    expect(placement.direct.has(JolliSources.ASSIGNMENT_LIST_TOOL)).toBe(true)
-    expect(placement.hidden.has("jolliedu_list_user_attachments")).toBe(true)
+    const placement = yield* f.service.place(f.session.id, {
+      hidden: new Set<string>(["websearch"]),
+      direct: new Set<string>(),
+    })
+    expect(placement.direct?.has(JolliSources.MEMBERS_TOOL)).toBe(true)
+    expect(placement.direct?.has(JolliSources.ASSIGNMENT_LIST_TOOL)).toBe(true)
+    expect(placement.direct?.has("jolliedu_list_user_attachments")).toBe(true)
+    expect(placement.hidden?.has("jolliedu_list_user_attachments")).toBe(false)
+    expect(placement.hidden?.has("websearch")).toBe(true)
     expect(f.state.assignmentReads).toBe(1)
     const ordinary = yield* f.sessions.create({ location: f.session.location })
-    const hidden = { hidden: new Set<string>(), direct: new Set<string>() }
-    yield* f.service.place(ordinary.id, hidden)
-    expect(hidden.direct.size).toBe(0)
-    expect(hidden.hidden.has(JolliSources.MEMBERS_TOOL)).toBe(true)
+    const hidden = yield* f.service.place(ordinary.id, { hidden: new Set<string>(), direct: new Set<string>() })
+    expect(hidden.direct?.size).toBe(0)
+    expect(hidden.hidden?.has(JolliSources.MEMBERS_TOOL)).toBe(true)
+    expect(hidden.hidden?.has("jolliedu_list_user_attachments")).toBe(false)
     f.state.enabled = false
     expect((yield* f.service.allowed(f.session.id)).size).toBe(0)
     yield* f.service.context(f.context())
     expect(f.state.memberReads).toBe(0)
+  }),
+)
+
+it.effect("waits for discovery only when preparing a course request", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture()
+    const release = yield* Deferred.make<void>()
+    f.ensurePause.effect = Deferred.await(release)
+    const ordinary = yield* f.sessions.create({ location: f.session.location })
+    const pending = yield* f.service
+      .place(ordinary.id, { hidden: new Set<string>(), direct: new Set<string>() })
+      .pipe(Effect.forkChild({ startImmediately: true }))
+    yield* drain
+    expect(pending.pollUnsafe()).toBeDefined()
+    expect(f.state.ensureReads).toBe(0)
+    expect((yield* Fiber.join(pending)).hidden?.has("jolliedu_list_user_attachments")).toBe(false)
+    const course = yield* f.service
+      .place(f.session.id, { hidden: new Set<string>(), direct: new Set<string>() })
+      .pipe(Effect.forkChild({ startImmediately: true }))
+    yield* drain
+    expect(course.pollUnsafe()).toBeUndefined()
+    expect(f.state.ensureReads).toBe(1)
+    yield* Deferred.succeed(release, undefined)
+    expect((yield* Fiber.join(course)).direct?.has(JolliSources.MEMBERS_TOOL)).toBe(true)
+  }),
+)
+
+it.live("applies prepared course placement to tools attached and relisted before the registry snapshot", () =>
+  Effect.gen(function* () {
+    const worldHost = yield* world
+    const place = yield* worldHost.open({})
+    yield* place.mcpTool.ready
+    const f = yield* fixture(place.mcp)
+    const hooks = yield* PluginHooks.Service
+    yield* JolliCourseTools.Plugin.effect(
+      host({
+        session: { hook: (name, hook) => hooks.register("session", name, hook) },
+        permission: { ...host().permission, hook: (name, hook) => hooks.register("permission", name, hook) },
+        tool: {
+          ...host().tool,
+          transform: place.tools.transform,
+          hook: (name, hook) => hooks.register("tool", name, hook),
+        },
+      }),
+    ).pipe(
+      Effect.provideService(JolliCourseTools.Service, f.service),
+      Effect.provideService(McpTool.Service, place.mcpTool),
+    )
+    const ordinary = yield* f.sessions.create({ location: f.session.location })
+    const course = yield* f.service.place(f.session.id, { hidden: new Set<string>(), direct: new Set<string>() })
+    const hidden = yield* f.service.place(ordinary.id, { hidden: new Set<string>(), direct: new Set<string>() })
+    f.state.enabled = false
+    const disabled = yield* f.service.place(f.session.id, { hidden: new Set<string>(), direct: new Set<string>() })
+    f.state.enabled = true
+
+    const [client, transport] = InMemoryTransport.createLinkedPair()
+    const state = { added: ["get_course_members", "list_user_attachments", "unknown_future_tool"] }
+    const server = make({}, state, () => {})
+    yield* Effect.promise(() => server.connect(transport))
+    yield* place.mcp.attach("jolliedu", client, { owner: McpBuiltin.jolliedu })
+
+    for (const stage of ["attach", "relist"]) {
+      if (stage === "relist") {
+        state.added.push("get_remote_material_content", "unknown_relisted_tool")
+        yield* place.mcp.relist("jolliedu", McpBuiltin.jolliedu)
+      }
+      yield* place.mcpTool.flush
+      const attachments = (yield* place.tools.list()).find((tool) => tool.id === "jolliedu_list_user_attachments")
+      expect(attachments?.description.match(/When hasMore is true/g)).toHaveLength(1)
+      const snapshot = yield* place.tools.snapshot(Permission.Policy.empty, { tools: course })
+      expect(snapshot.definitions.filter((tool) => tool.name.startsWith("jolliedu_")).map((tool) => tool.name)).toEqual(
+        stage === "attach"
+          ? [JolliSources.MEMBERS_TOOL, ...JolliCourseToolRules.ACCOUNT_TOOLS]
+          : [JolliSources.MEMBERS_TOOL, JolliSources.MATERIAL_TOOLS[1], ...JolliCourseToolRules.ACCOUNT_TOOLS],
+      )
+      expect(snapshot.codeModeCatalog?.tools.some((tool) => tool.name === "jolliedu")).toBe(false)
+      const ordinary = yield* place.tools.snapshot(Permission.Policy.empty, { tools: hidden })
+      expect(ordinary.definitions.some((tool) => tool.name.startsWith("jolliedu_"))).toBe(false)
+      expect(ordinary.codeModeCatalog?.tools.some((tool) => tool.name === "jolliedu")).toBe(true)
+      expect(JSON.stringify(ordinary.codeModeCatalog)).toContain("When hasMore is true")
+      for (const policy of [disabled]) {
+        const snapshot = yield* place.tools.snapshot(Permission.Policy.empty, { tools: policy })
+        expect(snapshot.definitions.some((tool) => tool.name.startsWith("jolliedu_"))).toBe(false)
+        expect(snapshot.codeModeCatalog?.tools.some((tool) => tool.name === "jolliedu")).toBe(false)
+      }
+    }
+
+    const denied = yield* place.tools.snapshot(
+      Permission.Policy.fromRules([{ action: JolliSources.MEMBERS_TOOL, resource: "*", effect: "deny" }]),
+      { tools: course },
+    )
+    expect(denied.definitions.filter((tool) => tool.name.startsWith("jolliedu_")).map((tool) => tool.name)).toEqual([
+      JolliSources.MATERIAL_TOOLS[1],
+      ...JolliCourseToolRules.ACCOUNT_TOOLS,
+    ])
+    expect(denied.codeModeCatalog?.tools.some((tool) => tool.name === "jolliedu")).toBe(false)
+    const direct = yield* place.tools.snapshot(
+      Permission.Policy.fromRules([{ action: "execute", resource: "*", effect: "deny" }]),
+      { tools: course },
+    )
+    expect(direct.codeModeCatalog).toBeUndefined()
+    expect(direct.definitions.map((tool) => tool.name)).toEqual([
+      JolliSources.MEMBERS_TOOL,
+      JolliSources.MATERIAL_TOOLS[1],
+      ...JolliCourseToolRules.ACCOUNT_TOOLS,
+    ])
+    yield* place.tools.transform((editor) =>
+      editor.update("jolliedu_list_user_attachments", (tool) => {
+        tool.description = "User pagination instructions"
+      }),
+    )
+    yield* place.mcp.relist("jolliedu", McpBuiltin.jolliedu)
+    yield* place.mcpTool.flush
+    expect((yield* place.tools.list()).find((tool) => tool.id === "jolliedu_list_user_attachments")?.description).toBe(
+      "User pagination instructions",
+    )
   }),
 )
 
@@ -441,6 +630,135 @@ it.effect("drops an in-flight member definition on reauthorization and reads ane
     expect(f.state.memberReads).toBe(2)
   }),
 )
+
+it.effect("retries unsupported member definitions on the next turn without a failure cooldown", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture()
+    f.state.memberSupported = false
+    const unsupported = f.context("unsupported-schema")
+    yield* f.service.context(unsupported)
+    expect(unsupported.tools[JolliSources.MEMBERS_TOOL]?.description).toContain("instructor list")
+    expect(f.state.memberReads).toBe(0)
+    f.state.memberSupported = true
+    yield* f.service.context(f.context("supported-schema"))
+    expect(f.state.memberReads).toBe(1)
+    f.state.memberDecodable = false
+    const undecodable = f.context("unsupported-response")
+    yield* f.service.context(undecodable)
+    expect(undecodable.tools[JolliSources.MEMBERS_TOOL]?.description).toContain("instructor list")
+    f.state.memberDecodable = true
+    yield* f.service.context(f.context("unsupported-response"))
+    expect(f.state.memberReads).toBe(2)
+    const recovered = f.context("supported-response")
+    yield* f.service.context(recovered)
+    expect(recovered.tools[JolliSources.MEMBERS_TOOL]?.description).toBe("Roster")
+    expect(f.state.memberReads).toBe(3)
+  }),
+)
+
+it.effect("cools down missing member tools without reusing a prior privileged definition", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture()
+    yield* f.service.context(f.context())
+    expect(f.state.memberReads).toBe(1)
+    f.state.memberPresent = false
+    const absent = f.context("missing-member-tool")
+    yield* f.service.context(absent)
+    expect(absent.tools[JolliSources.MEMBERS_TOOL]?.description).toContain("instructor list")
+    f.state.memberPresent = true
+    yield* TestClock.adjust("9 seconds")
+    const cooling = f.context("member-tool-cooldown")
+    yield* f.service.context(cooling)
+    expect(cooling.tools[JolliSources.MEMBERS_TOOL]?.description).toContain("instructor list")
+    expect(f.state.memberReads).toBe(1)
+    yield* TestClock.adjust("1 second")
+    yield* f.service.context(f.context("member-tool-restored"))
+    expect(f.state.memberReads).toBe(2)
+  }),
+)
+
+it.effect("clears a turn's member cache when the account cannot be read", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture()
+    const first = f.context()
+    yield* f.service.context(first)
+    expect(first.tools[JolliSources.MEMBERS_TOOL]?.description).toBe("Roster")
+    f.state.accountReadable = false
+    const unreadable = f.context()
+    yield* f.service.context(unreadable)
+    expect(unreadable.tools[JolliSources.MEMBERS_TOOL]?.description).toContain("instructor list")
+    f.state.accountReadable = true
+    f.state.staff = false
+    const restored = f.context()
+    yield* f.service.context(restored)
+    expect(restored.tools[JolliSources.MEMBERS_TOOL]?.description).toBe("Summary")
+    expect(f.state.memberReads).toBe(2)
+  }),
+)
+
+const unansweredMemberServer = Effect.fnUntraced(function* (executionTimeout?: number) {
+  const place = yield* (yield* world).open({})
+  const [client, transport] = InMemoryTransport.createLinkedPair()
+  const server = make({}, { added: [] }, () => {})
+  const started = Promise.withResolvers<void>()
+  const unanswered = Promise.withResolvers<{ content: [] }>()
+  const failures: string[] = []
+  server.server.setRequestHandler("tools/list", () =>
+    Promise.resolve({
+      tools: [{ name: "get_course_members", inputSchema: { type: "object", properties: { describeOnly: {} } } }],
+    }),
+  )
+  server.server.setRequestHandler("tools/call", () => {
+    started.resolve()
+    return unanswered.promise
+  })
+  yield* Effect.acquireRelease(
+    Effect.promise(() => server.connect(transport)),
+    () => Effect.promise(() => server.close()),
+  )
+  yield* place.mcp.attach("jolliedu", client, { owner: McpBuiltin.jolliedu, executionTimeout })
+  return {
+    started: Effect.promise(() => started.promise),
+    failures,
+    mcp: Mcp.Service.of({
+      ...place.mcp,
+      callTool: (input) =>
+        place.mcp.callTool(input).pipe(Effect.tapError((error) => Effect.sync(() => failures.push(error.message)))),
+    }),
+  }
+})
+
+it.live("uses a one-second native execution deadline for member definitions", () =>
+  Effect.gen(function* () {
+    const server = yield* unansweredMemberServer(1_000)
+    const f = yield* fixture(server.mcp)
+    const context = f.context()
+    yield* f.service.context(context)
+    expect(context.tools[JolliSources.MEMBERS_TOOL]?.description).toContain("instructor list")
+    expect(server.failures).toHaveLength(1)
+    expect(server.failures[0]).toContain("Request timed out")
+  }),
+)
+
+for (const executionTimeout of [undefined, 30_000]) {
+  it.effect(`caps member definition reads at five seconds with native timeout ${executionTimeout ?? "default"}`, () =>
+    Effect.gen(function* () {
+      const server = yield* unansweredMemberServer(executionTimeout)
+      const f = yield* fixture(server.mcp)
+      const context = f.context("member-timeout")
+      const pending = yield* f.service.context(context).pipe(Effect.forkChild({ startImmediately: true }))
+      yield* server.started
+      yield* TestClock.adjust("4999 millis")
+      expect(context.tools[JolliSources.MEMBERS_TOOL]?.description).toBe("Transport definition")
+      yield* TestClock.adjust("1 millis")
+      yield* Fiber.join(pending)
+      expect(context.tools[JolliSources.MEMBERS_TOOL]?.description).toContain("instructor list")
+      expect(server.failures).toEqual([])
+      yield* f.service.context(f.context("member-timeout-cooldown"))
+      expect(server.failures).toEqual([])
+    }),
+  )
+}
 
 it.effect("injects captured binding parameters, permits the native outlet, and rejects stale executions", () =>
   Effect.gen(function* () {
@@ -674,4 +992,357 @@ it.live("keeps image and resource-only results valid through after, truncation a
       })
     }),
   ),
+)
+
+it.effect(
+  "authorizes ordinary account tools from admitted requests in direct and Code Mode without approving permissions",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture()
+      const hooks = yield* PluginHooks.Service
+      yield* JolliCourseTools.Plugin.effect(
+        host({
+          session: { hook: (name, hook) => hooks.register("session", name, hook) },
+          permission: { ...host().permission, hook: (name, hook) => hooks.register("permission", name, hook) },
+          tool: {
+            ...host().tool,
+            transform: () => Effect.succeed({ dispose: Effect.void }),
+            hook: (name, hook) => hooks.register("tool", name, hook),
+          },
+        }),
+      ).pipe(
+        Effect.provideService(JolliCourseTools.Service, f.service),
+        Effect.provideService(McpTool.Service, { ready: Effect.void, flush: Effect.void }),
+      )
+      const session = yield* f.sessions.create({ location: f.session.location })
+      const envelope = { ...f.envelope, session, assistantMessageID: SessionMessage.ID.create() }
+      const action = "jolliedu_list_user_attachments"
+      const args = { courseId: 999, assistantId: 998, sessionId: "unchanged", describeOnly: true }
+      const event: ToolHooks["execute.before"] = {
+        sessionID: session.id,
+        messageID: envelope.assistantMessageID,
+        agent: Agent.ID.make("build"),
+        tool: action,
+        id: Tool.CallID.make("ordinary-account"),
+        codemode: false,
+        input: args,
+      }
+      expect(
+        (yield* f.service
+          .before(event)
+          .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope), Effect.result))._tag,
+      ).toBe("Failure")
+      yield* hooks.trigger("session", "experimental.request.admit", {
+        sessionID: session.id,
+        agent: event.agent,
+        model: modelRef,
+        kind: "primary",
+        envelope,
+        system: [],
+        messages: [],
+      })
+      for (const codemode of [false, true]) {
+        const current = { ...event, codemode }
+        yield* f.service.before(current).pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope))
+        expect(current.input).toEqual(args)
+        yield* f.service
+          .execute(
+            action,
+            () =>
+              Effect.gen(function* () {
+                expect(yield* JolliCourseToolPolicy.Current).toBeUndefined()
+                const invocation = yield* McpBuiltin.Invocation
+                expect(invocation).toMatchObject({ server: "jolliedu", action, sessionID: session.id })
+                expect(invocation && (yield* invocation.valid)).toBe(true)
+                for (const effect of ["ask", "deny"] as const) {
+                  const evaluation = yield* hooks.trigger("permission", "evaluate", {
+                    sessionID: session.id,
+                    action,
+                    resources: ["*"],
+                    effect,
+                  })
+                  expect(evaluation.effect).toBe(effect)
+                }
+                f.state.calls++
+                return { content: "attachments" }
+              }),
+            current.input,
+            { ...current, progress: () => Effect.void, tool: { call: () => Effect.die("unused") } },
+          )
+          .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope))
+      }
+      expect(f.state.calls).toBe(2)
+      yield* f.service.after({
+        ...event,
+        status: "completed",
+        result: {
+          content: [{ type: "text", text: '{"hasMore":true,"nextCursor":"attachment-next"}' }],
+        },
+      })
+      yield* f.service
+        .before({ ...event, input: { ...args, cursor: "attachment-next" } })
+        .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope))
+      expect(
+        (yield* f.service
+          .before({ ...event, input: { ...args, cursor: "forged" } })
+          .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope), Effect.result))._tag,
+      ).toBe("Failure")
+      expect(
+        (yield* f.service
+          .before({ ...event, tool: "jolliedu_unknown_future_tool" })
+          .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope), Effect.result))._tag,
+      ).toBe("Failure")
+      expect(
+        (yield* f.service
+          .before({ ...event, messageID: SessionMessage.ID.create() })
+          .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope), Effect.result))._tag,
+      ).toBe("Failure")
+    }),
+)
+
+it.live("validates qualified Code Mode pagination with the captured MCP schema", () =>
+  Effect.gen(function* () {
+    const worldHost = yield* world
+    const place = yield* worldHost.open({})
+    const [client, transport] = InMemoryTransport.createLinkedPair()
+    const server = make({}, { added: [] }, () => {})
+    const state = { cursor: "afterId" }
+    const sent: Record<string, unknown>[] = []
+    server.server.setRequestHandler("tools/list", () => ({
+      tools: [
+        {
+          name: "list_user_attachments",
+          inputSchema: {
+            type: "object",
+            properties: { filter: { type: "string" }, [state.cursor]: { type: "string" } },
+            additionalProperties: false,
+          },
+        },
+      ],
+    }))
+    server.server.setRequestHandler("tools/call", (request) => {
+      sent.push(request.params.arguments ?? {})
+      return {
+        content: [{ type: "text", text: JSON.stringify({ hasMore: true, nextCursor: "returned-by-server" }) }],
+      }
+    })
+    yield* Effect.acquireRelease(
+      Effect.promise(() => server.connect(transport)),
+      () => Effect.promise(() => server.close()),
+    )
+    yield* place.mcp.attach("jolliedu", client, { owner: McpBuiltin.jolliedu })
+    const f = yield* fixture(place.mcp)
+    const registry = yield* Tool.Service
+    const hooks = yield* PluginHooks.Service
+    const output = Context.get(yield* Layer.build(AppNodeBuilder.build(ToolOutput.node)), ToolOutput.Service)
+    const mcpTools = Context.get(
+      yield* Layer.build(McpTool.layer).pipe(
+        Effect.provideService(Mcp.Service, place.mcp),
+        Effect.provideService(ToolOutput.Service, output),
+      ),
+      McpTool.Service,
+    )
+    yield* JolliCourseTools.Plugin.effect(
+      host({
+        session: { hook: (name, hook) => hooks.register("session", name, hook) },
+        permission: { ...host().permission, hook: (name, hook) => hooks.register("permission", name, hook) },
+        tool: {
+          ...host().tool,
+          transform: registry.transform,
+          hook: (name, hook) => hooks.register("tool", name, hook),
+        },
+      }),
+    ).pipe(Effect.provideService(JolliCourseTools.Service, f.service), Effect.provideService(McpTool.Service, mcpTools))
+    const session = yield* f.sessions.create({ location: f.session.location })
+    const envelope = { ...f.envelope, session, assistantMessageID: SessionMessage.ID.create() }
+    yield* f.service.admit({
+      sessionID: session.id,
+      agent: Agent.ID.make("build"),
+      model: modelRef,
+      kind: "primary",
+      envelope,
+      system: [],
+      messages: [],
+    })
+    const snapshot = yield* registry.snapshot()
+    expect(snapshot.codeModeCatalog?.tools.some((tool) => tool.name === "jolliedu")).toBe(true)
+    const invoke = (name: string, input: Record<string, unknown>) =>
+      snapshot
+        .execute({
+          sessionID: session.id,
+          messageID: envelope.assistantMessageID,
+          agent: Agent.ID.make("build"),
+          call: { type: "tool-call", id: "qualified-pagination", name, input },
+        })
+        .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope))
+    const name = "jolliedu.list_user_attachments"
+    const forged = yield* invoke(name, { filter: "photos", afterId: "invented" }).pipe(Effect.flip)
+    expect(forged.message).toContain("Pagination cursor was not returned")
+    expect(sent).toEqual([])
+    yield* invoke(name, { filter: "photos" })
+    expect(sent).toEqual([{ filter: "photos" }])
+    // The in-flight snapshot keeps afterId even after a relist switches the server's advertised cursor name.
+    state.cursor = "cursor"
+    yield* place.mcp.relist("jolliedu", McpBuiltin.jolliedu)
+    yield* mcpTools.flush
+    yield* invoke(name, { filter: "photos", afterId: "returned-by-server" })
+    expect(sent.at(-1)).toEqual({ filter: "photos", afterId: "returned-by-server" })
+    const mismatched = yield* invoke(name, { filter: "documents", afterId: "returned-by-server" }).pipe(Effect.flip)
+    expect(mismatched.message).toContain("Pagination cursor was not returned")
+    expect(sent).toHaveLength(2)
+    const program = yield* invoke("execute", {
+      code: 'return await tools.jolliedu.list_user_attachments({filter: "photos", afterId: "returned-by-server"})',
+    })
+    expect(program).toBeDefined()
+    expect(sent).toHaveLength(3)
+    const direct = yield* registry.snapshot(
+      Permission.Policy.fromRules([{ action: "execute", resource: "*", effect: "deny" }]),
+    )
+    const rejected = yield* direct
+      .execute({
+        sessionID: session.id,
+        messageID: envelope.assistantMessageID,
+        agent: Agent.ID.make("build"),
+        call: {
+          type: "tool-call",
+          id: "direct-pagination",
+          name: "jolliedu_list_user_attachments",
+          input: { filter: "photos", cursor: "invented" },
+        },
+      })
+      .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope), Effect.flip)
+    expect(rejected.message).toContain("Pagination cursor was not returned")
+    expect(sent).toHaveLength(3)
+  }),
+)
+
+it.effect(
+  "drops ordinary account results after switching and permits a newly admitted request in the same Session",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture()
+      const session = yield* f.sessions.create({ location: f.session.location })
+      const envelope = { ...f.envelope, session, assistantMessageID: SessionMessage.ID.create() }
+      const admit = (value: typeof envelope) =>
+        f.service.admit({
+          sessionID: session.id,
+          agent: Agent.ID.make("build"),
+          model: modelRef,
+          kind: "primary",
+          envelope: value,
+          system: [],
+          messages: [],
+        })
+      yield* admit(envelope)
+      const action = "jolliedu_list_user_attachments"
+      const call = {
+        sessionID: session.id,
+        messageID: envelope.assistantMessageID,
+        agent: Agent.ID.make("build"),
+        id: Tool.CallID.make("ordinary-switch"),
+        progress: () => Effect.void,
+        tool: { call: () => Effect.die("unused") },
+      }
+      const result = yield* f.service
+        .execute(
+          action,
+          () =>
+            Effect.sync(() => {
+              f.state.account = { ...identity, generation: "ordinary-b", cacheIdentity: "other" }
+              return { content: "A's private result" }
+            }),
+          {},
+          call,
+        )
+        .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope), Effect.result)
+      expect(result._tag).toBe("Failure")
+      expect(
+        (yield* f.service
+          .execute(action, () => Effect.die("old request executed"), {}, call)
+          .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope), Effect.result))._tag,
+      ).toBe("Failure")
+      const next = { ...envelope, assistantMessageID: SessionMessage.ID.create() }
+      yield* admit(next)
+      const replacement = yield* f.service
+        .execute(
+          action,
+          () => Effect.succeed({ content: "B's attachments" }),
+          {},
+          {
+            ...call,
+            messageID: next.assistantMessageID,
+          },
+        )
+        .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, next))
+      expect(replacement.content).toBe("B's attachments")
+    }),
+)
+
+it.effect("captures evidence only when the prefetched citation switch permits it, without delaying the tool", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture()
+    f.state.citations = false
+    const tool = JolliSources.MATERIAL_TOOLS[1]
+    const before: ToolHooks["execute.before"] = {
+      tool,
+      sessionID: f.session.id,
+      messageID: f.messageID,
+      agent: Agent.ID.make("build"),
+      id: Tool.CallID.make("citation-switch"),
+      codemode: false,
+      input: { id: 11 },
+    }
+    const after = (): Extract<ToolHooks["execute.after"], { status: "completed" }> => ({
+      ...before,
+      status: "completed",
+      result: {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              id: 11,
+              title: "Handout",
+              lines: [{ text: "Course proof" }],
+            }),
+          },
+        ],
+      },
+    })
+    const started = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    f.citationPause.effect = Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)))
+    yield* f.service.before(before).pipe(Effect.provideService(SessionRequestContext.ToolOrigin, f.envelope))
+    yield* Deferred.await(started)
+    const pending = after()
+    yield* f.service.after(pending)
+    expect(pending.result.metadata?.evidence).toBeArray()
+    yield* Deferred.succeed(release, undefined)
+    yield* drain
+    const disabled = after()
+    yield* f.service.after(disabled)
+    expect(disabled.result.metadata?.evidence).toBeUndefined()
+    f.state.citations = true
+    yield* f.service.before(before).pipe(Effect.provideService(SessionRequestContext.ToolOrigin, f.envelope))
+    expect(f.state.citationReads).toBe(1)
+    yield* TestClock.adjust("61 seconds")
+    yield* f.service.before(before).pipe(Effect.provideService(SessionRequestContext.ToolOrigin, f.envelope))
+    yield* drain
+    const enabled = after()
+    yield* f.service.after(enabled)
+    expect(enabled.result.metadata?.evidence).toBeArray()
+    f.state.citationFails = true
+    yield* TestClock.adjust("61 seconds")
+    yield* f.service.before(before).pipe(Effect.provideService(SessionRequestContext.ToolOrigin, f.envelope))
+    yield* drain
+    const unknown = after()
+    yield* f.service.after(unknown)
+    expect(unknown.result.metadata?.evidence).toBeArray()
+    expect(f.state.citationReads).toBe(3)
+    yield* f.service.before(before).pipe(Effect.provideService(SessionRequestContext.ToolOrigin, f.envelope))
+    expect(f.state.citationReads).toBe(3)
+    yield* TestClock.adjust("11 seconds")
+    yield* f.service.before(before).pipe(Effect.provideService(SessionRequestContext.ToolOrigin, f.envelope))
+    yield* drain
+    expect(f.state.citationReads).toBe(4)
+  }),
 )

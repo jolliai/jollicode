@@ -135,8 +135,23 @@ describe("course tool rules", () => {
       time: { created: DateTime.makeUnsafe(0) },
       state: { status: "error", input: {}, error: { type, message: type } },
     })
-    expect(JolliCourseToolRules.toolErrors(undefined)).toEqual([])
-    expect(JolliCourseToolRules.toolErrors({ content: [] })).toEqual([])
+    expect(JolliCourseToolRules.toolErrors(undefined)).toBeUndefined()
+    expect(JolliCourseToolRules.toolErrors({ content: [] })).toBeUndefined()
+    expect(
+      JolliCourseToolRules.toolErrors({
+        content: [{ type: "text", text: "No tools in this assistant message." }],
+      }),
+    ).toBeUndefined()
+    expect(
+      JolliCourseToolRules.toolErrors({
+        content: [
+          {
+            ...call("success", "unknown"),
+            state: { status: "completed", input: {}, content: [{ type: "text", text: "done" }] },
+          },
+        ],
+      }),
+    ).toEqual([])
     expect(
       JolliCourseToolRules.toolErrors({ content: [call("abort", "aborted"), call("refused", "permission.rejected")] }),
     ).toEqual([])

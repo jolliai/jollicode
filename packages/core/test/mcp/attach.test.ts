@@ -1,12 +1,19 @@
 import { describe, expect } from "bun:test"
-import { InMemoryTransport, type JSONRPCMessage, type Transport } from "@modelcontextprotocol/client"
+import {
+  InMemoryTransport,
+  StreamableHTTPClientTransport,
+  type JSONRPCMessage,
+  type Transport,
+} from "@modelcontextprotocol/client"
 import { McpEvent } from "@opencode/schema/mcp-event"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
+import { Session } from "@opencode/schema/session"
 import { Mcp } from "@opencode/core/mcp/index"
 import { McpBuiltin } from "@opencode/core/mcp/builtin"
-import { Effect, Exit, Layer, Scope } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect"
 import { testEffect } from "../lib/effect"
 import { make } from "./fixture/server"
+import { serve } from "./fixture/http"
 import { until, world, type Place } from "./harness"
 
 const it = testEffect(Layer.empty)
@@ -30,7 +37,99 @@ const names = (place: Place) =>
 const changes = (place: Place) =>
   place.published(McpEvent.ToolsChanged).filter((event) => event.data.server === "client").length
 
+const builtin = (place: Place, name: string) =>
+  Effect.gen(function* () {
+    const [client, transport] = InMemoryTransport.createLinkedPair()
+    const calls: JSONRPCMessage[] = []
+    const watched: Transport = {
+      start: () => client.start(),
+      close: () => client.close(),
+      send: (message, options) => {
+        if ("method" in message && message.method === "tools/call") calls.push(message)
+        return client.send(message, options)
+      },
+    }
+    client.onmessage = (message, extra) => watched.onmessage?.(message, extra)
+    client.onclose = () => watched.onclose?.()
+    client.onerror = (error) => watched.onerror?.(error)
+    const server = make({}, { added: [name] }, () => {})
+    yield* Effect.promise(() => server.connect(transport))
+    yield* place.mcp.attach("jolliedu", watched, { owner: McpBuiltin.jolliedu })
+    return calls
+  })
+
 describe("MCP attached clients", () => {
+  Array.of(false, true).forEach((manageSession) => {
+    it.live(
+      `${manageSession ? "host-owned" : "public"} HTTP attachment ${manageSession ? "terminates" : "preserves"} its remote session on close`,
+      () =>
+        Effect.gen(function* () {
+          const place = yield* (yield* world).open({ unconfigured: true })
+          const server = yield* serve({ era: "legacy" })
+          const root = yield* Scope.Scope
+          const scope = yield* Scope.fork(root)
+          const deletions: string[] = []
+          server.intercept((request) => {
+            if (request.method === "DELETE") deletions.push(request.headers.get("mcp-session-id") ?? "")
+          })
+          yield* place.mcp
+            .attach(
+              manageSession ? "jolliedu" : "client",
+              new StreamableHTTPClientTransport(new URL(server.url)),
+              manageSession ? { owner: McpBuiltin.jolliedu, manageSession: true } : undefined,
+            )
+            .pipe(Scope.provide(scope))
+          expect(server.sessions()).toBe(1)
+          yield* Scope.close(scope, Exit.void)
+          expect(deletions).toHaveLength(manageSession ? 1 : 0)
+          expect(server.sessions()).toBe(manageSession ? 0 : 1)
+        }),
+    )
+
+    it.live(
+      `${manageSession ? "host-owned" : "public"} HTTP attachment ${manageSession ? "detaches" : "stays attached"} after a session 404`,
+      () =>
+        Effect.gen(function* () {
+          const place = yield* (yield* world).open({ unconfigured: true })
+          const server = yield* serve({ era: "legacy" })
+          const name = manageSession ? "jolliedu" : "client"
+          yield* place.mcp.attach(
+            name,
+            new StreamableHTTPClientTransport(new URL(server.url)),
+            manageSession ? { owner: McpBuiltin.jolliedu, manageSession: true } : undefined,
+          )
+          const restore = server.intercept((_request, body) =>
+            body?.method === "tools/call" ? Response.json({ error: "session expired" }, { status: 404 }) : undefined,
+          )
+          const call = place.mcp.callTool({
+            server: name,
+            name: "echo",
+            args: { text: "after refusal" },
+            sessionID: Session.ID.make("ses_a"),
+          })
+          const invoked = manageSession
+            ? call.pipe(
+                Effect.provideService(McpBuiltin.Invocation, {
+                  server: name,
+                  action: `${name}_echo`,
+                  sessionID: Session.ID.make("ses_a"),
+                  valid: Effect.succeed(true),
+                }),
+              )
+            : call
+          expect(yield* invoked.pipe(Effect.flip)).toBeInstanceOf(Mcp.ToolCallError)
+          restore()
+          if (manageSession) {
+            yield* until("expired host attachment removed", place.mcp.servedBy(name), (owner) => owner === undefined)
+            expect((yield* place.mcp.tools()).filter((tool) => tool.server === name)).toEqual([])
+            return
+          }
+          expect((yield* invoked).content).toEqual([{ type: "text", text: "after refusal" }])
+          expect((yield* place.mcp.tools()).some((tool) => tool.server === name)).toBe(true)
+        }),
+    )
+  })
+
   it.live("reserves built-in namespaces before activation and refreshes only their owner's connection", () =>
     Effect.gen(function* () {
       const place = yield* (yield* world).open({
@@ -58,9 +157,78 @@ describe("MCP attached clients", () => {
       expect((yield* place.mcp.tools()).some((tool) => tool.name === "deployed")).toBe(false)
       yield* place.mcp.relist("jolliedu", McpBuiltin.jolliedu)
       expect((yield* place.mcp.tools()).some((tool) => tool.name === "deployed")).toBe(true)
-      expect((yield* place.mcp.callTool({ server: "jolliedu", name: "deployed" })).content).toEqual([
-        { type: "text", text: "deployed" },
-      ])
+      expect(
+        (yield* place.mcp.callTool({ server: "jolliedu", name: "deployed", sessionID: Session.ID.make("ses_a") }).pipe(
+          Effect.provideService(McpBuiltin.Invocation, {
+            server: "jolliedu",
+            action: "jolliedu_deployed",
+            sessionID: Session.ID.make("ses_a"),
+            valid: Effect.succeed(true),
+          }),
+        )).content,
+      ).toEqual([{ type: "text", text: "deployed" }])
+    }),
+  )
+
+  it.live("requires a fresh built-in invocation capability matching the server, action and Session", () =>
+    Effect.gen(function* () {
+      const host = yield* world
+      const place = yield* host.open({ unconfigured: true })
+      const calls = yield* builtin(place, "original")
+      const input = { server: "jolliedu", name: "original", sessionID: Session.ID.make("ses_a") }
+      const permit = {
+        server: "jolliedu",
+        action: "jolliedu_original",
+        sessionID: input.sessionID,
+        valid: Effect.succeed(true),
+      }
+      for (const invocation of [
+        undefined,
+        { ...permit, server: "other" },
+        { ...permit, action: "jolliedu_other" },
+        { ...permit, sessionID: Session.ID.make("ses_b") },
+        { ...permit, valid: Effect.succeed(false) },
+      ]) {
+        expect(
+          yield* place.mcp.callTool(input).pipe(Effect.provideService(McpBuiltin.Invocation, invocation), Effect.flip),
+        ).toBeInstanceOf(Mcp.ToolCallError)
+      }
+      expect(calls).toHaveLength(0)
+      const active = { current: false }
+      const invocation = { ...permit, valid: Effect.sync(() => active.current) }
+      expect(
+        yield* place.mcp.callTool(input).pipe(Effect.provideService(McpBuiltin.Invocation, invocation), Effect.flip),
+      ).toBeInstanceOf(Mcp.ToolCallError)
+      active.current = true
+      yield* place.mcp.callTool(input).pipe(Effect.provideService(McpBuiltin.Invocation, invocation))
+      expect(calls).toHaveLength(1)
+    }),
+  )
+
+  it.live("keeps the selected built-in connection when another attaches during the invocation check", () =>
+    Effect.gen(function* () {
+      const host = yield* world
+      const place = yield* host.open({ unconfigured: true })
+      const first = yield* builtin(place, "original")
+      const selected = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const call = yield* place.mcp
+        .callTool({ server: "jolliedu", name: "original", sessionID: Session.ID.make("ses_a") })
+        .pipe(
+          Effect.provideService(McpBuiltin.Invocation, {
+            server: "jolliedu",
+            action: "jolliedu_original",
+            sessionID: Session.ID.make("ses_a"),
+            valid: Deferred.succeed(selected, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as(true)),
+          }),
+          Effect.forkScoped,
+        )
+      yield* Deferred.await(selected)
+      const second = yield* builtin(place, "replacement")
+      yield* Deferred.succeed(release, undefined)
+      expect((yield* Fiber.join(call)).content).toEqual([{ type: "text", text: "original" }])
+      expect(first).toHaveLength(1)
+      expect(second).toHaveLength(0)
     }),
   )
 
