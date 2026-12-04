@@ -1673,6 +1673,8 @@ export function Session(props: {
           paddingRight={dimensions().width < 44 ? 1 : 2}
         >
           <Show when={session()}>
+            {/* JOLLI: pinned above the transcript; a node inside the scrollbox would disturb history anchoring. */}
+            <Slot path="experimental.session.header" input={{ sessionID: route.sessionID }} />
             <box flexGrow={1} minHeight={0} position="relative">
               <scrollbox
                 ref={(r) => {
@@ -2234,6 +2236,8 @@ function AssistantFooter(props: { message: SessionMessageAssistant }) {
           </Show>
         </text>
       </box>
+      {/* JOLLI: inside the answer's row, such as the course sources it drew on. */}
+      <Slot path="experimental.session.answer" input={{ sessionID: ctx.sessionID, messageID: props.message.id }} />
     </>
   )
 }

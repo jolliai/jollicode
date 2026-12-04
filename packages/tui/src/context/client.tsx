@@ -1,8 +1,9 @@
 import type { OpenCodeClient, OpenCodeEvent } from "@opencode/client"
 import type { Jolli } from "@opencode/schema/jolli"
+import { createHostExtension, emptyHostExtension } from "./host-extension"
 import { createClientConnection, createPersistentPtyClient } from "@opencode/client/solid"
 import { createGlobalEmitter } from "@solid-primitives/event-bus"
-import { onCleanup } from "solid-js"
+import { onCleanup, useContext } from "solid-js"
 import { createSimpleContext } from "./helper"
 import { createMediaCache } from "../util/media"
 import { useLog } from "./log"
@@ -89,8 +90,15 @@ export const {
       interactivePermissionReply: props.interactivePermissionReply,
       interactiveFormReply: props.interactiveFormReply,
       interactiveCourseTask: props.interactiveCourseTask,
+      // JOLLI: extension points filled by builtin feature plugins; see host-extension.tsx.
+      hostExtension: createHostExtension(),
       media,
       restart: service?.restart,
     }
   },
 })
+
+/** JOLLI: the host extension registry of the client context; see host-extension.tsx. */
+export function useHostExtension() {
+  return useContext(ClientContext)?.hostExtension ?? emptyHostExtension
+}

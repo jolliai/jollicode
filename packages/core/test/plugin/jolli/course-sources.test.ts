@@ -121,6 +121,9 @@ const scenarios = {
   delegated: "attributes a foreground child's evidence only when the parent returned its exact result",
   mixed: "attributes course evidence following an image in the model-visible tool result",
   legacy: "attributes bounded v1 metadata only when its tool result reached the model",
+  "delegated-empty":
+    "records an empty result when a foreground child drew on nothing, so clients can tell none from pending",
+  "delegated-failed": "records nothing when the child's sources cannot be read, but still settles the turn",
 }
 
 for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scenarios>) {
@@ -129,6 +132,9 @@ for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scen
       const sessions = yield* Session.Service
       const store = yield* SessionStore.Service
       const database = yield* Database.Service
+      const delegates = delivery === "delegated" || delivery === "delegated-empty" || delivery === "delegated-failed"
+      // Reading the child fails only in the scenario that tests a failed child lookup.
+      const unreadable: { child?: string } = {}
       const flag = yield* Flag.Service
       const flags = { ...flag, enabled: () => Effect.succeed(true) }
       const plugin = yield* Plugin.Service
@@ -259,6 +265,10 @@ for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scen
           Effect.provideService(JolliAuth.Service, auth),
           Effect.provideService(SessionModelRequest.Service, requests),
           Effect.provideService(LLMClient.Service, llm),
+          Effect.provideService(SessionStore.Service, {
+            ...store,
+            get: (id) => (id === unreadable.child ? Effect.die("Child session unreadable") : store.get(id)),
+          }),
         ),
         JolliCourseSources.Service,
       )
@@ -278,7 +288,7 @@ for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scen
       const returned = { answer: "Area is length times width." }
       const result = JSON.stringify(returned)
       const hidesEvidence = delivery === "before-checkpoint" || delivery === "overflow"
-      if (delivery === "compacted" || delivery === "delegated" || hidesEvidence) {
+      if (delivery === "compacted" || delegates || hidesEvidence) {
         const initial = yield* requests.primary({
           session,
           model,
@@ -290,8 +300,9 @@ for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scen
           messages: toLLMMessages(yield* store.context(sessionID), model.ref),
         })
         yield* llm.stream(initial.request, initial.options).pipe(Stream.runDrain)
-        if (delivery === "delegated") {
+        if (delegates) {
           const child = yield* sessions.create({ parentID: sessionID })
+          if (delivery === "delegated-failed") unreadable.child = child.id
           const inputID = SessionMessage.ID.create()
           const answerID = SessionMessage.ID.create()
           const childID = Tool.CallID.make("child-course-material")
@@ -311,12 +322,17 @@ for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scen
           const childStep = { sessionID: child.id, assistantMessageID: answerID }
           yield* bus.publishAll([
             [SessionEvent.Step.Started, { ...childStep, agent, model: model.ref, started: 1 }],
-            [SessionEvent.Tool.Input.Started, { ...childStep, id: childID, name: material }],
-            [SessionEvent.Tool.Called, { ...childStep, id: childID, input: { id: 11 }, executed: false }],
-            [
-              SessionEvent.Tool.Success,
-              { ...childStep, id: childID, executed: false, content: [{ type: "text", text: handout }] },
-            ],
+            // The child that drew on nothing answers without reading a course material.
+            ...(delivery === "delegated-empty"
+              ? []
+              : ([
+                  [SessionEvent.Tool.Input.Started, { ...childStep, id: childID, name: material }],
+                  [SessionEvent.Tool.Called, { ...childStep, id: childID, input: { id: 11 }, executed: false }],
+                  [
+                    SessionEvent.Tool.Success,
+                    { ...childStep, id: childID, executed: false, content: [{ type: "text", text: handout }] },
+                  ],
+                ] as const)),
             [SessionEvent.Text.Started, { ...childStep, ordinal: 1 }],
             [SessionEvent.Text.Ended, { ...childStep, ordinal: 1, text: returned.answer }],
             [SessionEvent.Step.Ended, { ...childStep, finish: "stop", ...settlement }],
@@ -354,7 +370,7 @@ for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scen
         ])
       if (delivery === "compacted") yield* checkpoint()
 
-      const tool = delivery === "delegated" ? "execute" : material
+      const tool = delegates ? "execute" : material
       yield* bus.publishAll([
         [
           SessionEvent.Step.Started,
@@ -384,7 +400,7 @@ for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scen
                 : []),
               {
                 type: "text",
-                text: delivery === "delegated" ? result : delivery === "legacy" ? handout.slice(0, 50 * 1024) : handout,
+                text: delegates ? result : delivery === "legacy" ? handout.slice(0, 50 * 1024) : handout,
               },
             ],
             ...(delivery === "legacy"
@@ -544,6 +560,26 @@ for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scen
             final: answer.message,
           }),
         ).toBeUndefined()
+      if (delivery === "delegated-empty" || delivery === "delegated-failed") {
+        const settled = yield* Stream.fromPubSub(sources.settled).pipe(
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild({ startImmediately: true }),
+        )
+        yield* sources.completed({ envelope, model, agent, request: prepared.request, history })
+        expect(Array.from(yield* Fiber.join(settled).pipe(Effect.timeout("4 seconds")))).toEqual([
+          { sessionID, messageID: assistantMessageID },
+        ])
+        // Nothing to judge, so no selection request either way.
+        expect(calls).toEqual([])
+        expect(yield* sources.answers({ sessionID, messageIDs: [assistantMessageID] })).toEqual([
+          {
+            messageID: assistantMessageID,
+            answer: delivery === "delegated-empty" ? { messageID: toolMessage, part: 1, sources: [] } : null,
+          },
+        ])
+        return
+      }
       const complete = sources.completed({
         envelope,
         model,
@@ -578,10 +614,28 @@ for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scen
           { sessionID, assistantMessageID: failed, error: { type: "provider.failure", message: "B failed" } },
         ],
       ])
+      const settled = yield* Stream.fromPubSub(sources.settled).pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true }),
+      )
       yield* Deferred.succeed(release, undefined)
       expect(
         yield* eventually(sources.get({ sessionID, messageID: toolMessage, part: 1 }), (result) => result.length > 0),
       ).toEqual([{ kind: "material", materialId: "11", title: "Course handout" }])
+      // The turn's last step wrote no text: clients ask with its terminal message and find the earlier answer.
+      expect(Array.from(yield* Fiber.join(settled))).toEqual([{ sessionID, messageID: assistantMessageID }])
+      const found = {
+        messageID: toolMessage,
+        part: 1,
+        sources: [{ kind: "material" as const, materialId: "11", title: "Course handout" }],
+      }
+      // One call reads every footer of the transcript.
+      expect(yield* sources.answers({ sessionID, messageIDs: [assistantMessageID, toolMessage, failed] })).toEqual([
+        { messageID: assistantMessageID, answer: found },
+        { messageID: toolMessage, answer: found },
+        { messageID: failed, answer: null },
+      ])
       expect(yield* sources.get({ sessionID, messageID: failed, part: 0 })).toEqual([])
       expect(calls).toEqual(["course_sources"])
     }),

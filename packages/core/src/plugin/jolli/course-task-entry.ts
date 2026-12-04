@@ -1,7 +1,7 @@
 export * as JolliCourseTaskEntry from "./course-task-entry.js"
 
 import { orgScopedId, parseCourseBinding, parseOrgScopedId, sameOrg } from "@opencode/jolli/org-scoped-id"
-import { assignmentFromGateway, courseTaskChoices } from "./course-task-picker.js"
+import { assignmentFromGateway, courseTaskChoices, courseTaskListings } from "./course-task-picker.js"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Model } from "@opencode/schema/model"
 import { Jolli } from "@opencode/schema/jolli"
@@ -46,6 +46,7 @@ export const Definition = Rpc.define({
       output: Schema.Union([
         Schema.Struct({
           tasks: Schema.Array(Jolli.CourseTaskChoice),
+          unavailable: Schema.optionalKey(Schema.Array(Jolli.CourseTaskListing)),
           turnIn: Jolli.CourseTurnInStatus,
           group: Schema.optionalKey(Jolli.CourseAssignmentGroup),
         }),
@@ -236,10 +237,12 @@ export const layer = Layer.effect(
           const data = yield* details(input)
           if (!data) return { error: "无法确认当前课程作业。" }
           const group = data.assignment.group
+          const tasks = data.open
+            ? courseTaskChoices(data.projected, data.catalog, data.raw.models, data.org, data.now)
+            : []
           return {
-            tasks: data.open
-              ? courseTaskChoices(data.projected, data.catalog, data.raw.models, data.org, data.now)
-              : [],
+            tasks,
+            unavailable: courseTaskListings(data.projected, tasks, data.org, data.open),
             turnIn: yield* turnIn.status(input, data),
             ...(group
               ? {

@@ -9,6 +9,9 @@ import {
 } from "@opencode/theme/tui"
 import {
   allThemes,
+  DEFAULT_THEME_NAME,
+  DEFAULT_THEME_SOURCE,
+  getOpenCodeClassicTheme,
   hasTheme,
   parseTheme,
   setCustomThemes,
@@ -121,7 +124,7 @@ type ThemeContextValue = {
 const [store, setStore] = createStore<State>({
   mode: "dark",
   lock: undefined,
-  active: "opencode",
+  active: DEFAULT_THEME_NAME,
   ready: false,
 })
 const [themeSources, setThemeSources] = createSignal(allThemes())
@@ -144,7 +147,7 @@ const themeContext = createSimpleContext({
         const mode = lock ?? renderer.themeMode ?? props.mode
         draft.mode = mode
         draft.lock = lock
-        draft.active = config.theme?.name || "opencode"
+        draft.active = config.theme?.name || DEFAULT_THEME_NAME
         draft.ready = false
       }),
     )
@@ -153,7 +156,7 @@ const themeContext = createSimpleContext({
       on(
         () => config.theme?.name,
         (name) => {
-          const theme = name || "opencode"
+          const theme = name || DEFAULT_THEME_NAME
           if (store.active === theme) return
           setStore("active", theme)
           if (theme === "system") refreshPalette()
@@ -177,7 +180,7 @@ const themeContext = createSimpleContext({
         .then((themes) => {
           setCustomThemes(themes)
         })
-        .catch(() => setStore("active", "opencode"))
+        .catch(() => setStore("active", DEFAULT_THEME_NAME))
     }
 
     onMount(() => {
@@ -308,21 +311,32 @@ const themeContext = createSimpleContext({
 
     const available = themeSources
     // "opencode2" was the new theme's name before it became "opencode".
-    const alias = (name: string) => (name === "opencode2" && !available().opencode2 ? "opencode" : name)
+    // JOLLI: "jollicode" names the classic palette unless a theme of that name is installed.
+    const alias = (name: string) => {
+      if (name === "opencode2" && !available().opencode2) return "opencode"
+      if (name === DEFAULT_THEME_NAME && !available()[DEFAULT_THEME_NAME]) return DEFAULT_THEME_SOURCE
+      return name
+    }
     const has = (name: string) => Boolean(name) && available()[alias(name)] !== undefined
 
     const initStarted = performance.now()
+    // JOLLI: a broken theme named like the default stays selected, so report each broken source once.
+    const reported = new WeakSet<ThemeDocumentSource>()
     const selected = createMemo(() => {
       const sources = available()
       const active = alias(store.active)
-      const name = sources[active] ? active : "opencode"
+      // JOLLI: an unknown or broken theme falls back to the default's built-in palette.
+      const name = sources[active] ? active : DEFAULT_THEME_SOURCE
       try {
         return loadTheme(sources[name], name, store.mode, newDesigns())
       } catch (error) {
-        if (name === "opencode") throw error
-        themeErrors.emit(name, error)
-        setStore("active", "opencode")
-        return loadTheme(sources.opencode, "opencode", store.mode, newDesigns())
+        // JOLLI: fall back to the built-in classic palette, also when a broken custom theme replaced it.
+        const builtIn = getOpenCodeClassicTheme()
+        if (sources[name] === builtIn) throw error
+        if (!reported.has(sources[name])) themeErrors.emit(name, error)
+        reported.add(sources[name])
+        setStore("active", DEFAULT_THEME_NAME)
+        return loadTheme(builtIn, DEFAULT_THEME_SOURCE, store.mode, newDesigns())
       }
     })
     const modes = () => selected().modes

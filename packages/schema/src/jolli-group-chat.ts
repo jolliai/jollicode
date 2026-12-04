@@ -177,6 +177,9 @@ export type GroupChatRefusalCode = typeof GroupChatRefusalCode.Type
  *   route but opening a chat, a 403/404 here does not mean access is gone: read the chat again.
  * - `signed-out`: a 401 that survived one refresh and retry, or no credential.
  * - `unreachable`: no response, a 5xx, or a response that could not be read.
+ *
+ * Its OpenAPI name is `Jolli.GroupChatResult`: `jolli.groupChat.answer` is already the group chat answer event's,
+ * and generated clients that join name parts (`JolliGroupChatAnswer`) cannot tell the two apart.
  */
 export const GroupChatAnswer = Schema.Struct({
   status: Schema.Literals(["ok", "unreachable", "refused", "revoked", "unsupported", "signed-out"]),
@@ -203,7 +206,7 @@ export const GroupChatAnswer = Schema.Struct({
    * holds and drops them when they differ.
    */
   owner: Schema.String.pipe(optional),
-}).annotate({ identifier: "Jolli.GroupChatAnswer" })
+}).annotate({ identifier: "Jolli.GroupChatResult" })
 export interface GroupChatAnswer extends Schema.Schema.Type<typeof GroupChatAnswer> {}
 /**
  * Who the composer asks: the agent `assistantId` names, or the whole group when it is absent. Absent

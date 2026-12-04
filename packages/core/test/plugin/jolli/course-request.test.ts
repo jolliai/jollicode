@@ -2983,13 +2983,15 @@ const verifyCourseSkill = Effect.fn(function* (
   const name = "course:quiz"
   const id = Tool.CallID.make("course-call")
   const agent = Agent.ID.make("build")
+  // Shaped as the gateway answers a Gemini call: it names the call itself and says which client call it means.
   const reference = {
     type: "course_skill_ref" as const,
     messageId: 42,
     skillId: 8,
     name,
     command: "quiz",
-    toolCallId: id,
+    toolCallId: "google:quiz:0f3a:0",
+    clientToolCallId: id,
   }
   const other = { ...identity, cacheIdentity: "other-student", generation: "other-generation" }
   let active: AccountIdentity = identity
@@ -3017,7 +3019,15 @@ const verifyCourseSkill = Effect.fn(function* (
           Response.json(
             (partial ? input.references.slice(0, -1) : input.references).map((ref) => ({
               sourceMessageId: ref.messageId,
-              reference: { ...ref, messageId: ref.messageId + 1000 },
+              // A gateway that does not carry the client's call ID onto its copies yet.
+              reference: {
+                type: ref.type,
+                messageId: ref.messageId + 1000,
+                skillId: ref.skillId,
+                name: ref.name,
+                command: ref.command,
+                toolCallId: ref.toolCallId,
+              },
             })),
           ),
         )
@@ -3170,23 +3180,27 @@ const verifyCourseSkill = Effect.fn(function* (
   const laterRefs = Array.from({ length: 51 }, (_, index) => ({
     ...reference,
     messageId: 100 + index,
-    toolCallId: Tool.CallID.make(`fork-skill-${index}`),
+    toolCallId: `google:quiz:fork:${index}`,
+    clientToolCallId: Tool.CallID.make(`fork-skill-${index}`),
   }))
   yield* Effect.forEach(
     laterRefs,
     (ref) =>
       bus.publishAll([
-        [SessionEvent.Tool.Input.Started, { sessionID, assistantMessageID: later, id: ref.toolCallId, name: "skill" }],
+        [
+          SessionEvent.Tool.Input.Started,
+          { sessionID, assistantMessageID: later, id: ref.clientToolCallId, name: "skill" },
+        ],
         [
           SessionEvent.Tool.Called,
-          { sessionID, assistantMessageID: later, id: ref.toolCallId, input: { id: name }, executed: false },
+          { sessionID, assistantMessageID: later, id: ref.clientToolCallId, input: { id: name }, executed: false },
         ],
         [
           SessionEvent.Tool.Success,
           {
             sessionID,
             assistantMessageID: later,
-            id: ref.toolCallId,
+            id: ref.clientToolCallId,
             metadata: { name, source: "course" },
             content: [{ type: "text", text: JSON.stringify(ref) }],
             executed: false,

@@ -5,7 +5,7 @@ import { DialogButtons, DialogFooter, DialogHeader, DialogLayout, useDialog, typ
 import { Show, createEffect, createSignal, onMount, type JSX } from "solid-js"
 import { Spinner } from "../component/spinner"
 import { useCursorStyle, useNewDesigns } from "../config"
-import { useRenderer } from "@opentui/solid"
+import { useRenderer, useTerminalDimensions } from "@opentui/solid"
 
 export type DialogPromptAction = {
   title: string
@@ -34,6 +34,7 @@ export type DialogPromptProps = {
 export function DialogPrompt(props: DialogPromptProps) {
   const dialog = useDialog()
   const renderer = useRenderer()
+  const dimensions = useTerminalDimensions()
   const theme = useTheme().surface("dialog")
   const cursorStyle = useCursorStyle()
   const newDesigns = useNewDesigns()
@@ -155,7 +156,16 @@ export function DialogPrompt(props: DialogPromptProps) {
       }
     >
       <box gap={1}>
-        {props.description?.()}
+        {/* JOLLI: a long description, such as an OAuth link on a short terminal, scrolls like DialogConfirm's message,
+            so the field and its buttons stay on screen. Rows left: the dialog's top quarter, then header, gaps, field
+            and buttons (and the busy spinner). */}
+        <Show when={props.description}>
+          {(describe) => (
+            <scrollbox maxHeight={Math.max(1, Math.floor(dimensions().height * 0.75) - (props.busy ? 11 : 9))}>
+              {describe()()}
+            </scrollbox>
+          )}
+        </Show>
         <textarea
           height={1}
           wrapMode="none"

@@ -1,7 +1,7 @@
 # Jolli course assignments: `/assignments`
 
-TypeScript: the TUI registers `jolli.assignments` (`/assignments`, "Course assignments") after `session.new` when the
-client holds the local interactive transport and the `jolli_session` flag is on. It opens the course task picker
+TypeScript: the builtin `jolli.tui` plugin registers `jolli.assignments` (`/assignments`, "Course assignments") when
+the client holds the local interactive transport and the `jolli_session` flag is on. It opens the course task picker
 through the signed `jolli.course-task` RPC.
 
 Rust: `opencode-native` has neither the local interactive transport nor the course task picker, so it registers no

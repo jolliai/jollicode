@@ -1,3 +1,5 @@
+import { Brand } from "@opencode/util/brand"
+import { Lookup } from "@opencode/jolli/lookup"
 import { createStore } from "solid-js/store"
 import { createMemo, For, Match, Show, Switch } from "solid-js"
 import { Portal, useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
@@ -195,6 +197,14 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
               confirmation: requiresConfirmation(),
             },
             pathFormatter.format,
+            // JOLLI: name a course backup model rather than its opaque key.
+            (key) => {
+              const ref = Lookup.parseModelKey(key)
+              const found = (data.location.model.list(data.session.get(props.request.sessionID)?.location) ?? []).find(
+                (model) => model.providerID === ref?.providerID && model.id === ref.modelID,
+              )
+              return found?.name ?? key
+            },
           )
           const presentationBody = () =>
             props.request.action === "edit" ? (
@@ -378,7 +388,8 @@ function RejectPrompt(props: {
           <text fg={theme.text.base}>Reject permission</text>
         </box>
         <box paddingLeft={1}>
-          <text fg={theme.text.muted}>Tell OpenCode what to do differently</text>
+          {/* JOLLI: the product name comes from Brand. */}
+          <text fg={theme.text.muted}>Tell {Brand.name} what to do differently</text>
         </box>
       </box>
       <box

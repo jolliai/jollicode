@@ -201,6 +201,11 @@ export interface SlotMap {
   readonly "prompt.footer.status": PromptFooterInput
   readonly "prompt.footer.file": PromptFooterInput
   readonly "session.composer.top": { readonly sessionID: string }
+  // JOLLI: pinned above a session's transcript. Experimental: may change without compatibility guarantees.
+  readonly "experimental.session.header": { readonly sessionID: string }
+  // JOLLI: under the line that closes a turn's final assistant message. Experimental: may change without
+  // compatibility guarantees.
+  readonly "experimental.session.answer": { readonly sessionID: string; readonly messageID: string }
   readonly "session.panel": PanelInput
   readonly "sidebar.content": { readonly sessionID: string }
   readonly "sidebar.footer": { readonly sessionID: string }

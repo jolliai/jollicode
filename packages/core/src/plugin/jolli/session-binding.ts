@@ -19,10 +19,17 @@ export function marked(metadata: Session.Metadata | null | undefined) {
 }
 
 export const taskProofKey = (sessionID: Session.ID) => `jolli:verified-task:${sessionID}`
+/** Course source results and turn pointers carry their Session in the key, so deleting it removes them. */
+export const courseSourcesPrefix = (sessionID: string) => `jolli:course-sources:${sessionID}:`
+export const courseSourcesTurnPrefix = (sessionID: string) => `jolli:course-sources-turn:${sessionID}:`
 
 /** A replacement Session can reuse the ID, so nothing recorded under a deleted one may carry over to it. */
 export function removeSessionKeys(db: Database.Interface["db"], sessionID: Session.ID) {
-  const skillForks = `jolli:course-skill-fork:${sessionID}:`
+  const prefixes = [
+    `jolli:course-skill-fork:${sessionID}:`,
+    courseSourcesPrefix(sessionID),
+    courseSourcesTurnPrefix(sessionID),
+  ]
   return db
     .delete(KVTable)
     .where(
@@ -33,7 +40,7 @@ export function removeSessionKeys(db: Database.Interface["db"], sessionID: Sessi
           `jolli:course-title-admission:${sessionID}`,
           JolliSessionOpen.key(sessionID),
         ]),
-        sql`substr(${KVTable.key}, 1, ${skillForks.length}) = ${skillForks}`,
+        ...prefixes.map((prefix) => sql`substr(${KVTable.key}, 1, ${prefix.length}) = ${prefix}`),
       ),
     )
     .run()

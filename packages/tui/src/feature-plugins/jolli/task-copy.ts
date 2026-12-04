@@ -1,0 +1,74 @@
+// How tasks and assignments are worded in the terminal, ported from v1 `util/task-order.ts` and
+// `component/dialog-assignment.tsx`. The decisions come from Core as a `CourseTaskStanding`.
+import type { Jolli } from "@opencode/schema/jolli"
+
+type Standing = typeof Jolli.CourseTaskStanding.Type
+
+/** Order copy follows the terminal's process locale; the TUI has no shared UI dictionary. */
+export function taskOrderCopy(
+  task: string,
+  locale = process.env.LC_ALL ||
+    process.env.LC_MESSAGES ||
+    process.env.LANGUAGE ||
+    process.env.LANG ||
+    Intl.DateTimeFormat().resolvedOptions().locale,
+) {
+  if (locale.split(/[_.:@-]/)[0]?.toLowerCase() === "es")
+    return {
+      submitFirst: `Envía primero ${task}`,
+      optionalSubmitFirst: `Opcional · Envía primero ${task}`,
+      refusal: `Los ejercicios de esta tarea se hacen en orden. Envía primero ${task}.`,
+    }
+  return {
+    submitFirst: `Submit ${task} first`,
+    optionalSubmitFirst: `Optional · Submit ${task} first`,
+    refusal: `Tasks in this assignment go in order. Submit ${task} first.`,
+  }
+}
+
+const STANDING = {
+  submitted: "Submitted",
+  "handed-in": "Handed in",
+  "not-owed": "No longer needed",
+  web: "Do this task on the web",
+  waiting: "Waiting",
+  "in-progress": "In progress",
+  elsewhere: "Started on another computer",
+  "not-started": "Not started",
+} satisfies Record<Standing["kind"], string>
+
+/** "Oct 24, 11:59 PM", in the terminal's own locale. */
+export function shortTime(instant: string) {
+  return new Date(instant).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  })
+}
+
+/** Where a task stands, as its row says it: "Optional · Not started" for an optional task not begun. */
+export function standingLabel(standing: Standing, locale?: string, at = shortTime) {
+  if (standing.kind === "waiting" && standing.orderWait) {
+    const copy = taskOrderCopy(standing.orderWait.taskName, locale)
+    return standing.optional ? copy.optionalSubmitFirst : copy.submitFirst
+  }
+  const words = standing.handedInAt ? `${STANDING[standing.kind]} ${at(standing.handedInAt)}` : STANDING[standing.kind]
+  return standing.optional ? `Optional · ${words}` : words
+}
+
+/** How much of an assignment is handed in: "1/2 tasks handed in · 0/1 optional", or "1/2 optional tasks handed in". */
+export function taskCount(assignment: Jolli.AssignmentSummary) {
+  const optional = assignment.optionalTotal
+    ? `${assignment.optionalHandedIn ?? 0}/${assignment.optionalTotal} optional`
+    : undefined
+  if (assignment.tasksTotal === 0 && optional) return `${optional} tasks handed in`
+  return [`${assignment.tasksHandedIn}/${assignment.tasksTotal} tasks handed in`, optional].filter(Boolean).join(" · ")
+}
+
+/** The row under an assignment's title: course, due date and progress. */
+export function assignmentDescription(assignment: Jolli.AssignmentSummary, at = shortTime) {
+  return [assignment.courseCode, assignment.dueAt ? `Due ${at(assignment.dueAt)}` : undefined, taskCount(assignment)]
+    .filter(Boolean)
+    .join(" · ")
+}

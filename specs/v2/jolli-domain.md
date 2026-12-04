@@ -28,53 +28,53 @@
 
 表中的 `J` 表示 `packages/jolli/src`，`C` 表示 `packages/core/src/plugin/jolli`。后续阶段列说明尚未接入的宿主行为，不能据此认定旧全链路已经通过。
 
-| 固定源 `packages/core/src/jolli` | 当前去向或交接                                                                       | 后续阶段                                               |
-| -------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------ |
-| `api.ts`                         | `J/gateway-wire.ts` 共享 wire 契约，`C/api.ts` HTTP 边界                             | 3 注入真实凭据                                         |
-| `assignment-actions.ts`          | `J/assignment-actions.ts`                                                            | 4 任务工具，7–8 UI                                     |
-| `assignment-cache.ts`            | `J/assignment-cache.ts` 显式 cache factory                                           | 3–4 全局宿主管理实例与账号失效                         |
-| `assignment-watch.ts`            | `J/assignment-watch.ts` 注入 load/accept 的刷新协调                                  | 7–8 UI 计时器及订阅                                    |
-| `assignment.ts`                  | `J/assignment.ts`                                                                    | 4 工具策略，6 开聊路由                                 |
-| `binding.ts`                     | `J/binding.ts`                                                                       | 4 Session metadata 接入                                |
-| `cache.ts`                       | `C/cache.ts` HTTP/文件/锁适配                                                        | 3 真实账号和刷新生命周期                               |
-| `catalog.ts`                     | `J/catalog.ts`，wire 类型来自 gateway-wire                                           | 3 目录加载                                             |
-| `closed-assistants.ts`           | `J/closed-assistants.ts` 拒绝状态 factory                                            | 3–4 全局宿主实例及登录失效                             |
-| `coding-headers.ts`              | `J/coding-headers.ts` 组合，`C/coding-hash.ts` 同步 SHA-256                          | 4 实际请求及 turn identity                             |
-| `course-guardrails.ts`           | `J/course-guardrails.ts` 目录规则，`C/course-guardrails.ts` scoped DI 读策略 factory | 4 实际 Session context 与工具门禁 hooks                |
-| `egress-marker.ts`               | `C/egress-marker.ts` HMAC，领域包保留非秘密标记规则                                  | 4 实际拒绝输出                                         |
-| `egress-outlets.ts`              | `J/egress-outlets.ts`，移除 Buffer 依赖                                              | 4 permission/shell/codemode                            |
-| `egress-rule-store.ts`           | `C/egress-rule-store.ts` 注入请求、管理生命周期和引擎就绪闸门                        | 3–4 真实账号及组织刷新                                 |
-| `egress-rules.ts`                | `J/egress-rules.ts` 解析/规范化，`C/egress-rules.ts` 同步 revision hash              | 4 response revision 判定                               |
-| `egress-rules/schema-1.json`     | `C/egress-rules/schema-1.json`                                                       | 编译探针与规则加载                                     |
-| `egress-rules/vectors.json`      | `C/egress-rules/vectors.json`                                                        | 编译探针与共享向量                                     |
-| `egress-secrets.ts`              | `J/egress-secrets.ts`                                                                | 4 执行前扫描                                           |
-| `egress-step.ts`                 | `J/egress-step.ts` 解析，`C/egress-step.ts` 提供宿主全局、随 scope 释放的内存绑定    | 4 当前 provider step 的 HTTP 响应                      |
-| `egress-text.ts`                 | `J/egress-text.ts` 可移植字节解析                                                    | 4 实际模型输入                                         |
-| `exchange.ts`                    | `J/exchange.ts` 保留旧响应解码子用例；网络与错误行为规格交接                         | 3 原生 integration OAuth                               |
-| `gateway-config.ts`              | `J/gateway-config.ts` 协议、provider ID、模型规则                                    | 3 原生 provider/integration 配置替代旧 config assembly |
-| `group-chat-cache.ts`            | `C/group-chat-cache.ts` 远端授权快照 SQL 与全局 service                              | 5 凭据和流失效，6 路由已接入                           |
-| `group-chat-resources.ts`        | `C/group-chat-resources.ts` 注入 chat/send 的资源 adapter                            | 5 真实服务传输生命周期，6 raw 路由已接入               |
-| `group-chat-rules.ts`            | `J/group-chat-rules.ts`                                                              | 5–8 消费者                                             |
-| `group-chat.ts`                  | `C/group-chat.ts` 注入 send/readCatalog 的群聊 HTTP/SSE adapter 和实例状态           | 5 全局通知桥接，6 路由与 EventFeed 已接入              |
-| `identity.ts`                    | `J/identity.ts`，复用 util/encode                                                    | 3 凭据标签                                             |
-| `lookup.ts`                      | `J/lookup.ts`，时钟/调度注入                                                         | 7–8 界面                                               |
-| `loopback.ts`                    | 旧端口、取消及回调行为规格                                                           | 3 原生 OAuth 验证                                      |
-| `mcp.ts`                         | `J/mcp.ts` 注入 credential/send 的请求协调                                           | 5 MCP client 接线                                      |
-| `opener.ts`                      | `J/opener.ts`                                                                        | 6 KV 开聊记录与 session.get 已接入；7–8 UI             |
-| `org-scoped-id.ts`               | `J/org-scoped-id.ts`                                                                 | 3–6 请求作用域                                         |
-| `origin.ts`                      | `J/origin.ts`，环境值由宿主传入                                                      | 3 登录入口                                             |
-| `reference.ts`                   | `C/reference.ts` 注入 chat 的资源引用读取，公开 Schema 唯一                          | 4 引用选择，5–6 产品路由接线                           |
-| `refusal.ts`                     | `J/refusal.ts`                                                                       | 4–8 消费者                                             |
-| `reply-json.ts`                  | `J/reply-json.ts`                                                                    | 4 引用选择回复解析                                     |
-| `session.ts`                     | `C/legacy-credential.ts` 只读兼容，运行时改由阶段 3 原生模型承担                     | 3 登录、刷新、通知和兼容桥接                           |
-| `share.ts`                       | `J/share.ts`                                                                         | 6 分享路由已接入，8 UI                                 |
-| `skill-history.ts`               | `J/skill-history.ts` 解析、合并、remap                                               | 4 compaction 和持久快照                                |
-| `skills.ts`                      | `J/skills.ts` 独立规则，`C/skills.ts` auth/cache/Session 能力注入                    | 4 原生 skill/tool hook 与真实快照                      |
-| `sources.ts`                     | `J/sources.ts` 候选、turn 规则与注入 complete 的选择算法                             | 4 实际 idle/generate、持久引用                         |
-| `sql.ts`                         | `C/sql.ts` 兼容表定义                                                                | 3 凭据桥接，4 admission 新关系                         |
-| `store.ts`                       | 分为 `C/legacy-credential.ts` 与 `C/group-chat-cache.ts`                             | 3 token 写入、原子切号/登出                            |
-| `task-mode.ts`                   | `J/task-mode.ts` 规则，`C/task-mode.ts` DI factory 和自主策略刷新                    | 4 实际任务 Session 与工具确认                          |
-| `title.ts`                       | `C/title.ts` 注入 auth 的同步适配，404 backoff 与 401 拒绝语义                       | 4 原生 title hook                                      |
+| 固定源 `packages/core/src/jolli` | 当前去向或交接                                                                       | 后续阶段                                                |
+| -------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| `api.ts`                         | `J/gateway-wire.ts` 共享 wire 契约，`C/api.ts` HTTP 边界                             | 3 注入真实凭据                                          |
+| `assignment-actions.ts`          | `J/assignment-actions.ts`                                                            | 4 任务工具；7 TUI 经 Core 任务状态已接入；8 UI          |
+| `assignment-cache.ts`            | `J/assignment-cache.ts` 显式 cache factory                                           | 3–4 全局宿主管理实例与账号失效                          |
+| `assignment-watch.ts`            | `J/assignment-watch.ts` 注入 load/accept 的刷新协调                                  | 7 TUI 未用（任务头按空闲事件与 30 s 自刷）；8 UI        |
+| `assignment.ts`                  | `J/assignment.ts`                                                                    | 4 工具策略，6 开聊路由                                  |
+| `binding.ts`                     | `J/binding.ts`                                                                       | 4 Session metadata 接入                                 |
+| `cache.ts`                       | `C/cache.ts` HTTP/文件/锁适配                                                        | 3 真实账号和刷新生命周期                                |
+| `catalog.ts`                     | `J/catalog.ts`，wire 类型来自 gateway-wire                                           | 3 目录加载                                              |
+| `closed-assistants.ts`           | `J/closed-assistants.ts` 拒绝状态 factory                                            | 3–4 全局宿主实例及登录失效                              |
+| `coding-headers.ts`              | `J/coding-headers.ts` 组合，`C/coding-hash.ts` 同步 SHA-256                          | 4 实际请求及 turn identity                              |
+| `course-guardrails.ts`           | `J/course-guardrails.ts` 目录规则，`C/course-guardrails.ts` scoped DI 读策略 factory | 4 实际 Session context 与工具门禁 hooks                 |
+| `egress-marker.ts`               | `C/egress-marker.ts` HMAC，领域包保留非秘密标记规则                                  | 4 实际拒绝输出                                          |
+| `egress-outlets.ts`              | `J/egress-outlets.ts`，移除 Buffer 依赖                                              | 4 permission/shell/codemode                             |
+| `egress-rule-store.ts`           | `C/egress-rule-store.ts` 注入请求、管理生命周期和引擎就绪闸门                        | 3–4 真实账号及组织刷新                                  |
+| `egress-rules.ts`                | `J/egress-rules.ts` 解析/规范化，`C/egress-rules.ts` 同步 revision hash              | 4 response revision 判定                                |
+| `egress-rules/schema-1.json`     | `C/egress-rules/schema-1.json`                                                       | 编译探针与规则加载                                      |
+| `egress-rules/vectors.json`      | `C/egress-rules/vectors.json`                                                        | 编译探针与共享向量                                      |
+| `egress-secrets.ts`              | `J/egress-secrets.ts`                                                                | 4 执行前扫描                                            |
+| `egress-step.ts`                 | `J/egress-step.ts` 解析，`C/egress-step.ts` 提供宿主全局、随 scope 释放的内存绑定    | 4 当前 provider step 的 HTTP 响应                       |
+| `egress-text.ts`                 | `J/egress-text.ts` 可移植字节解析                                                    | 4 实际模型输入                                          |
+| `exchange.ts`                    | `J/exchange.ts` 保留旧响应解码子用例；网络与错误行为规格交接                         | 3 原生 integration OAuth                                |
+| `gateway-config.ts`              | `J/gateway-config.ts` 协议、provider ID、模型规则                                    | 3 原生 provider/integration 配置替代旧 config assembly  |
+| `group-chat-cache.ts`            | `C/group-chat-cache.ts` 远端授权快照 SQL 与全局 service                              | 5 凭据和流失效，6 路由已接入                            |
+| `group-chat-resources.ts`        | `C/group-chat-resources.ts` 注入 chat/send 的资源 adapter                            | 5 真实服务传输生命周期，6 raw 路由已接入                |
+| `group-chat-rules.ts`            | `J/group-chat-rules.ts`                                                              | 5–6 消费者；8 App（TUI 无群聊）                         |
+| `group-chat.ts`                  | `C/group-chat.ts` 注入 send/readCatalog 的群聊 HTTP/SSE adapter 和实例状态           | 5 全局通知桥接，6 路由与 EventFeed 已接入               |
+| `identity.ts`                    | `J/identity.ts`，复用 util/encode                                                    | 3 凭据标签                                              |
+| `lookup.ts`                      | `J/lookup.ts`，时钟/调度注入                                                         | 7 TUI 课程 store 已接入；8 界面                         |
+| `loopback.ts`                    | 旧端口、取消及回调行为规格                                                           | 3 原生 OAuth 验证                                       |
+| `mcp.ts`                         | `J/mcp.ts` 注入 credential/send 的请求协调                                           | 5 MCP client 接线                                       |
+| `opener.ts`                      | `J/opener.ts`                                                                        | 6 KV 开聊记录与 session.get；7 TUI 会话头部已接入；8 UI |
+| `org-scoped-id.ts`               | `J/org-scoped-id.ts`                                                                 | 3–6 请求作用域                                          |
+| `origin.ts`                      | `J/origin.ts`，环境值由宿主传入                                                      | 3 登录入口                                              |
+| `reference.ts`                   | `C/reference.ts` 注入 chat 的资源引用读取，公开 Schema 唯一                          | 4 引用选择，5–6 产品路由接线                            |
+| `refusal.ts`                     | `J/refusal.ts`                                                                       | 4–6 消费者；7 TUI 开聊拒绝已接入；8 UI                  |
+| `reply-json.ts`                  | `J/reply-json.ts`                                                                    | 4 引用选择回复解析                                      |
+| `session.ts`                     | `C/legacy-credential.ts` 只读兼容，运行时改由阶段 3 原生模型承担                     | 3 登录、刷新、通知和兼容桥接                            |
+| `share.ts`                       | `J/share.ts`                                                                         | 6 分享路由已接入，8 UI                                  |
+| `skill-history.ts`               | `J/skill-history.ts` 解析、合并、remap                                               | 4 compaction 和持久快照                                 |
+| `skills.ts`                      | `J/skills.ts` 独立规则，`C/skills.ts` auth/cache/Session 能力注入                    | 4 原生 skill/tool hook 与真实快照                       |
+| `sources.ts`                     | `J/sources.ts` 候选、turn 规则与注入 complete 的选择算法                             | 4 实际 idle/generate、持久引用                          |
+| `sql.ts`                         | `C/sql.ts` 兼容表定义                                                                | 3 凭据桥接，4 admission 新关系                          |
+| `store.ts`                       | 分为 `C/legacy-credential.ts` 与 `C/group-chat-cache.ts`                             | 3 token 写入、原子切号/登出                             |
+| `task-mode.ts`                   | `J/task-mode.ts` 规则，`C/task-mode.ts` DI factory 和自主策略刷新                    | 4 实际任务 Session 与工具确认                           |
+| `title.ts`                       | `C/title.ts` 注入 auth 的同步适配，404 backoff 与 401 拒绝语义                       | 4 原生 title hook                                       |
 
 ## 公共契约与额外源入口
 

@@ -3,6 +3,7 @@ export * as TuiKeybind from "./keybind"
 import type { KeyEvent, Renderable } from "@opentui/core"
 import type { Binding } from "@opentui/keymap"
 import type { BindingCommandMap, BindingConfig, BindingDefaults } from "@opentui/keymap/extras"
+import { Brand } from "@opencode/util/brand"
 import { Schema } from "effect"
 
 const KeyStroke = Schema.Struct({
@@ -138,6 +139,11 @@ export const Definitions = {
   model_cycle_favorite_reverse: keybind("none", "Previous favorite model"),
   mcp_list: keybind("none", "List MCP servers"),
   provider_connect: keybind("none", "Connect an integration"),
+  // JOLLI: keys shipped by Jolli Code v1.
+  provider_logout: keybind("none", `Sign out of ${Brand.platform}`),
+  jolli_course: keybind("none", "Switch course"),
+  jolli_assistant: keybind("none", "Switch assistant"),
+  jolli_assignment: keybind("none", "Open an assignment"),
   agent_list: keybind("<leader>a", "List agents"),
   agent_cycle: keybind("shift+tab", "Next agent"),
   agent_cycle_reverse: keybind("none", "Previous agent"),
@@ -339,6 +345,10 @@ export const CommandMap = {
   model_cycle_favorite_reverse: "model.cycle_favorite_reverse",
   mcp_list: "mcp.list",
   provider_connect: "provider.connect",
+  provider_logout: "jolli.logout",
+  jolli_course: "jolli.course",
+  jolli_assistant: "jolli.assistant",
+  jolli_assignment: "jolli.assignments",
   agent_list: "agent.list",
   agent_cycle: "agent.cycle",
   agent_cycle_reverse: "agent.cycle.reverse",

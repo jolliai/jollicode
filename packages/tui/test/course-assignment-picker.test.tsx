@@ -3,7 +3,17 @@ import { InputRenderable } from "@opentui/core"
 import { Schema } from "effect"
 import type { InteractiveCourseTask } from "../src/context/client"
 import { createAppFixture } from "./fixture/app"
-import { directory, json } from "./fixture/tui-client"
+import { directory, json, worktree } from "./fixture/tui-client"
+
+// The assignment picker belongs to the Jolli plugin, which offers it while course sessions are on.
+function jolliFlags(url: URL) {
+  const location = { directory, project: { id: "proj_test", directory: worktree, canonical: worktree } }
+  if (url.pathname === "/api/experimental/flag")
+    return json({ location, data: { jolli_login: true, jolli_session: true } })
+  if (url.pathname === "/api/experimental/jolli/course")
+    return json({ status: "unreachable", courses: [], assistants: [], modelTiers: {} })
+  return undefined
+}
 
 test.each([
   { name: "the course flag is disabled", enabled: false, interactive: true },
@@ -19,10 +29,13 @@ test.each([
         }
       : undefined,
     fetch(url) {
+      if (url.pathname === "/api/experimental/jolli/course")
+        return json({ status: "unreachable", courses: [], assistants: [], modelTiers: {} })
       if (url.pathname !== "/api/experimental/flag") return
       return json({
         location: { directory },
-        data: input.enabled === undefined ? {} : { jolli_session: input.enabled },
+        // Jolli login stays on, so each case differs only by the condition it names.
+        data: input.enabled === undefined ? { jolli_login: true } : { jolli_login: true, jolli_session: input.enabled },
       })
     },
   })
@@ -73,8 +86,8 @@ test("opens a course task through the private standalone assignment picker", asy
       return { output: { sessionID: "ses_course_fixture" } }
     },
     fetch(url) {
-      if (url.pathname === "/api/experimental/flag")
-        return json({ location: { directory }, data: { jolli_session: true } })
+      const flags = jolliFlags(url)
+      if (flags) return flags
       const read = /^\/api\/session\/ses_course_fixture\/(message|inbox|permission)$/.exec(url.pathname)
       if (read) {
         sessionReads.add(read[1])
@@ -156,10 +169,6 @@ test("shows the missing tasks and requires an explicit choice to turn in an assi
   await using setup = await createAppFixture({
     width: 84,
     height: 25,
-    fetch: (url) =>
-      url.pathname === "/api/experimental/flag"
-        ? json({ location: { directory }, data: { jolli_session: true } })
-        : undefined,
     interactiveCourseTask: async (call) => {
       sent.push(call)
       if (call.method === "list")
@@ -169,6 +178,14 @@ test("shows the missing tasks and requires an explicit choice to turn in an assi
           return {
             output: {
               tasks: [],
+              unavailable: [
+                {
+                  title: "Task 2 · Proof 2",
+                  partId: "school:math:6",
+                  standing: { kind: "waiting", optional: false, orderWait: { taskId: 1, taskName: "Proof 1" } },
+                  readOnly: false,
+                },
+              ],
               turnIn: { status: "blocked", message: "Still to hand in: Proof 1" },
             },
           }
@@ -195,6 +212,7 @@ test("shows the missing tasks and requires an explicit choice to turn in an assi
       }
       throw new Error("Unexpected task start")
     },
+    fetch: jolliFlags,
   })
   const outcomes = () => sent.filter((call) => call.method === "turnIn")
   const waitForPicker = (label: string) =>
@@ -209,7 +227,9 @@ test("shows the missing tasks and requires an explicit choice to turn in an assi
   await waitForPicker("Course assignments")
   setup.mockInput.pressEnter()
   await waitForPicker(missing.title)
+  expect(setup.captureCharFrame()).toContain("Math · 0/1 tasks handed in")
   setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("Task 2 · Proof 2") && frame.includes("Submit Proof 1 first"))
   await waitForPicker("Still to hand in: Proof 1")
   setup.mockInput.pressEnter()
   expect(outcomes()).toHaveLength(0)

@@ -4,12 +4,13 @@ import { Session } from "@opencode/schema/session"
 import { retry } from "@opencode/util/retry"
 import { Schema } from "effect"
 import { createResource, createSignal, Match, onCleanup, Show, Switch } from "solid-js"
-import type { InteractiveCourseTask } from "../context/client"
-import { useTheme } from "../context/theme"
-import { useDialog } from "../ui/dialog"
-import { DialogSelect } from "../ui/dialog-select"
-import { DialogConfirm } from "../ui/dialog-confirm"
-import { useToast } from "../ui/toast"
+import type { InteractiveCourseTask } from "../../context/client"
+import { useTheme } from "../../context/theme"
+import { useDialog } from "../../ui/dialog"
+import { DialogSelect } from "../../ui/dialog-select"
+import { DialogConfirm } from "../../ui/dialog-confirm"
+import { useToast } from "../../ui/toast"
+import { assignmentDescription, standingLabel } from "./task-copy"
 
 const error = Schema.Struct({ error: Schema.String })
 const list = Schema.decodeUnknownSync(
@@ -19,6 +20,7 @@ const choices = Schema.decodeUnknownSync(
   Schema.Union([
     Schema.Struct({
       tasks: Schema.Array(Jolli.CourseTaskChoice),
+      unavailable: Schema.optionalKey(Schema.Array(Jolli.CourseTaskListing)),
       turnIn: Jolli.CourseTurnInStatus,
       group: Schema.optionalKey(Jolli.CourseAssignmentGroup),
     }),
@@ -80,10 +82,15 @@ export function DialogCourseAssignments(props: {
     dialog.clear()
   }
 
-  async function start(selection: Assignment, task: typeof Jolli.CourseTaskChoice.Type, groupID?: number) {
+  async function start(
+    selection: Assignment,
+    task: typeof Jolli.CourseTaskChoice.Type,
+    groupID?: number,
+    restart = false,
+  ) {
     if (starting() || sending()) return
-    if (task.sessionID) return open(task.sessionID)
-    const retryKey = JSON.stringify([selection.id, task.partId, groupID])
+    if (task.sessionID && !restart) return open(task.sessionID)
+    const retryKey = JSON.stringify([selection.id, task.partId, groupID, restart])
     const sessionID = retryIDs.get(retryKey) ?? Session.ID.create()
     retryIDs.set(retryKey, sessionID)
     setStarting(true)
@@ -173,6 +180,12 @@ export function DialogCourseAssignments(props: {
             const value = result()
             return value && "error" in value ? value.error : "No available tasks"
           }
+          // Tasks that cannot be started here are listed under the choices, with the reason.
+          const listings = () => {
+            const value = result()
+            if (!value || !("tasks" in value) || status()?.status === "submitted") return []
+            return (value.unavailable ?? []).map((listing) => `${listing.title} · ${standingLabel(listing.standing)}`)
+          }
           const footer = () => {
             if (starting()) return { text: "Opening task…", fg: theme.text.muted }
             if (sending()) return { text: "Checking turn-in…", fg: theme.text.muted }
@@ -201,14 +214,34 @@ export function DialogCourseAssignments(props: {
                 const value = result()
                 if (!value || !("tasks" in value)) return []
                 return [
-                  ...value.tasks.map((task) => ({
-                    value: task.partId,
-                    title: task.title,
-                    description: task.sessionID ? "Continue" : "Start",
-                    onSelect: () => {
-                      void start(selection, task, value.group?.id)
+                  ...value.tasks.flatMap((task) => [
+                    {
+                      value: task.partId,
+                      title: task.title,
+                      description: [
+                        task.standing ? standingLabel(task.standing) : undefined,
+                        task.sessionID ? (task.restartable ? "Continue practicing" : "Continue") : "Start",
+                      ]
+                        .filter(Boolean)
+                        .join(" · "),
+                      onSelect: () => {
+                        void start(selection, task, value.group?.id)
+                      },
                     },
-                  })),
+                    ...(task.restartable
+                      ? [
+                          {
+                            value: `${task.partId}:restart`,
+                            title: `Restart ${task.title}`,
+                            description: "Start a new practice session",
+                            onSelect: () => {
+                              void start(selection, task, value.group?.id, true)
+                            },
+                          },
+                        ]
+                      : []),
+                  ]),
+
                   ...(turnIn?.status === "ready"
                     ? [
                         {
@@ -237,6 +270,11 @@ export function DialogCourseAssignments(props: {
               })()}
               footer={
                 <box flexDirection="column">
+                  <Show when={listings().length > 0}>
+                    <text fg={theme.text.muted} wrapMode="word">
+                      {listings().join("\n")}
+                    </text>
+                  </Show>
                   <Show when={status()?.status !== "submitted" && group()}>
                     {(details) => (
                       <text fg={theme.text.muted} wrapMode="word">
@@ -267,7 +305,7 @@ export function DialogCourseAssignments(props: {
                   value: `${entry.courseId}/${entry.id}`,
                   title: entry.title,
                   ...(entry.turnedInAt ? { category: "Turned in" } : {}),
-                  description: entry.courseCode,
+                  description: assignmentDescription(entry),
                   onSelect: () => selectAssignment(entry),
                 }))
               : []

@@ -13,6 +13,7 @@ import { useLocation } from "../context/location"
 import { useNewDesigns } from "../config"
 import { DialogFreeModels } from "./dialog-model-free"
 import { FavoriteMarker, isFreeModel, prioritizeFavorites, sortModelOptions } from "./model-options"
+import { useHostExtension } from "../context/client"
 
 export function DialogModel(props: { integrationID?: string }) {
   const local = useLocal()
@@ -61,6 +62,7 @@ function DialogConnectedModels(props: {
 }) {
   const local = useLocal()
   const newDesigns = useNewDesigns()
+  const hostExtension = useHostExtension()
   const data = useData()
   const location = useLocation()
   const [query, setQuery] = createSignal("")
@@ -83,7 +85,12 @@ function DialogConnectedModels(props: {
   const providers = createMemo(
     () => new Map((data.location.provider.list(location.ref) ?? []).map((item) => [item.id, item])),
   )
-  const models = createMemo(() => data.location.model.list(location.ref) ?? [])
+  // JOLLI: a host extension may narrow the catalogue, such as a course assistant's grant.
+  const models = createMemo(() => {
+    const list = data.location.model.list(location.ref) ?? []
+    const allowed = hostExtension.hooks().modelFilter
+    return allowed ? list.filter((model) => allowed({ providerID: model.providerID, modelID: model.id })) : list
+  })
 
   const showExtra = createMemo(() => connected() && !props.integrationID)
 
