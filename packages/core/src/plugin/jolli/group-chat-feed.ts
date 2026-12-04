@@ -1,8 +1,8 @@
 export * as JolliGroupChatFeed from "./group-chat-feed.js"
 
 import { Clock, Context, Effect, Layer, PubSub, Schema, Stream } from "effect"
-import { HttpClient } from "effect/http"
-import { httpClient } from "@opencode/util/effect/app-node-platform"
+import { FetchHttpClient, HttpClient } from "effect/http"
+import { httpClient, httpFetch } from "@opencode/util/effect/app-node-platform"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Event } from "@opencode/schema/event"
 import { Jolli } from "@opencode/schema/jolli"
@@ -49,6 +49,7 @@ type Watch = {
 type Adapter = {
   readonly identity: AccountIdentity
   readonly abort: AbortController
+  readonly send: typeof fetch
   readonly chat: JolliGroupChat.Interface
   readonly resources: Promise<JolliGroupChatResources.Interface>
   readonly reference: ReturnType<typeof JolliReference.make>
@@ -79,6 +80,7 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
   let adapter: Adapter | undefined
   let stopNotifications: (() => void) | undefined
   let relaying: Promise<unknown> = Promise.resolve()
+  let credentialUpdates: Promise<void> = Promise.resolve()
 
   const attempt = <A>(operation: () => Promise<A>) => Effect.tryPromise({ try: operation, catch: (cause) => cause })
   const now = () => run(Clock.currentTimeMillis)
@@ -115,8 +117,10 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
     )
     return abort
   }
-  async function emit(event: Notification) {
-    await run(PubSub.publish(events, { id: Event.ID.create(), created: await now(), ...event }))
+  async function emit(event: Notification, identity?: string) {
+    const created = await now()
+    if (identity !== undefined && (root.signal.aborted || identity !== JolliCredentialLifecycle.key(known))) return
+    await run(PubSub.publish(events, { id: Event.ID.create(), created, ...event }))
   }
   function stopStreams() {
     Array.from(watches.values()).forEach(dispose)
@@ -134,19 +138,36 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
     options.cache?.forget(current?.cacheIdentity)
     await emit({ type: JolliGroupChatEvent.Event.Reset.type, data: sameAccount ? { sameAccount: true } : {} })
   }
+  function reconcileCredentials() {
+    // A request result and a credential event may arrive in either order. Only a fresh, ordered read owns reset.
+    const next = credentialUpdates.then(async () => {
+      const current = await run(options.auth.current())
+      await credentialChanged(current, JolliCredentialLifecycle.sameAccount(known, current))
+      return current
+    })
+    credentialUpdates = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
   async function following(identity: string) {
     if (identity !== JolliCredentialLifecycle.key(known) || root.signal.aborted) return false
-    const result = await run(options.auth.current().pipe(Effect.result))
-    if (result._tag === "Failure") return false
-    if (JolliCredentialLifecycle.key(result.success) === identity) return true
-    await credentialChanged(result.success, JolliCredentialLifecycle.sameAccount(known, result.success))
-    return false
+    const current = await reconcileCredentials()
+    return (
+      !root.signal.aborted &&
+      JolliCredentialLifecycle.key(current) === identity &&
+      JolliCredentialLifecycle.key(known) === identity
+    )
   }
   async function assertCurrent(identity: AccountIdentity) {
     if (!(await following(JolliCredentialLifecycle.key(identity) ?? ""))) throw accountChanged()
-    await run(options.auth.assertCurrent(identity)).catch(() => {
+    await run(options.auth.assertCurrent(identity)).catch(async (error: unknown) => {
+      if (!(error instanceof SignedOutError)) throw error
+      await reconcileCredentials()
       throw accountChanged()
     })
+    if (JolliCredentialLifecycle.key(known) !== JolliCredentialLifecycle.key(identity)) throw accountChanged()
   }
   function makeAdapter(identity: AccountIdentity): Adapter {
     const abort = new AbortController()
@@ -161,7 +182,10 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
           ...(input instanceof Request ? [input.signal] : []),
         ])
         const response = await outbound(input, { ...init, signal })
-        await assertCurrent(identity)
+        await assertCurrent(identity).catch(async (error: unknown) => {
+          await response.body?.cancel().catch(() => undefined)
+          throw error
+        })
         // A response body can outlive its headers, including signed downloads and long voice responses.
         const body =
           response.body?.pipeThrough(
@@ -192,6 +216,7 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
     return {
       identity,
       abort,
+      send,
       chat,
       resources: run(JolliGroupChatResources.make({ chat, send })),
       reference: JolliReference.make({ chat }),
@@ -200,21 +225,17 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
   async function currentGroupChatRequest(): Promise<FeedRequest> {
     const snapshot = await run(options.auth.request()).catch(async (error: unknown) => {
       if (!(error instanceof SignedOutError)) throw error
-      await credentialChanged(undefined, false)
+      if (await reconcileCredentials()) throw accountChanged()
       throw new JolliApiError({ path: "group-chat", status: 401, message: "Sign in to Jolli" })
     })
+    const current = await reconcileCredentials()
     if (!snapshot) {
-      await credentialChanged(undefined, false)
+      if (current) throw accountChanged()
       throw new JolliApiError({ path: "group-chat", status: 401, message: "Sign in to Jolli" })
     }
     const key = JolliCredentialLifecycle.key(snapshot.identity)
-    if (!key) throw accountChanged()
-    if (known && JolliCredentialLifecycle.key(known) !== key) {
-      const sameAccount = JolliCredentialLifecycle.sameAccount(known, snapshot.identity)
-      await credentialChanged(snapshot.identity, sameAccount)
-      if (!sameAccount) throw accountChanged()
-    }
-    known = snapshot.identity
+    if (!key || key !== JolliCredentialLifecycle.key(current) || key !== JolliCredentialLifecycle.key(known))
+      throw accountChanged()
     adapter ??= makeAdapter(snapshot.identity)
     return { ...snapshot.request, key, credential: snapshot.identity, adapter }
   }
@@ -232,7 +253,7 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
   function relay(identity: string, event: Notification) {
     relaying = relaying
       .then(async () => {
-        if (await following(identity)) await emit(event)
+        if (await following(identity)) await emit(event, identity)
       })
       .catch((error: unknown) => warn("Group chat: could not relay an event", error))
   }
@@ -240,6 +261,7 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
     if (stopNotifications || !clients.size || root.signal.aborted) return
     const feed = notifications({
       chat: request.adapter.chat,
+      send: request.adapter.send,
       request: () => groupChatRequestAs(request.key),
       current: () => following(request.key),
       refresh: (token) => run(options.auth.refused({ identity: request.credential, token })),
@@ -301,7 +323,7 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
     watch.timer?.abort()
     if (watches.get(keyOf(watch)) === watch) {
       watches.delete(keyOf(watch))
-      for (const client of watch.clients) clients.get(client)?.delete(keyOf(watch))
+      watch.clients.forEach((client) => clients.get(client)?.delete(keyOf(watch)))
     }
   }
   /**
@@ -381,6 +403,7 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
       releaseLeases(clientID, [key])
       return true
     }
+    ensureNotifications(request)
     owned.add(key)
     if (existing) {
       existing.clients.add(clientID)
@@ -412,7 +435,8 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
     }, watch.identity).catch((error: unknown) => {
       if (!(error instanceof JolliApiError) || (error.status !== 403 && error.status !== 404)) return "failed" as const
       // Only participants join a running turn: the server just said this viewer reads the chat.
-      if (error.code === "not_allowed") readers.add(watch.id)
+      if (error.code !== "not_allowed") return "failed" as const
+      readers.add(watch.id)
       return "refused" as const
     })
   }
@@ -425,17 +449,24 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
     let streak = 0
     while (!signal.aborted) {
       const started = await now()
-      const outcome = await followConnection(watch, signal)
+      const outcome = await followConnection(watch, signal).catch((error: unknown) => {
+        warn("Group chat: subscription failed", error)
+        return "failed" as const
+      })
       if (signal.aborted) return
       if (outcome === "stop") {
         // Nothing to retry under this credential, which is no verdict on the chat: the next watch subscribes again.
         relay.abort()
         return
       }
-      failures = outcome === "failed" ? failures + 1 : 0
+      const duration = (await now()) - started
+      failures = outcome === "failed" || (outcome === "opened" && duration < 10_000) ? failures + 1 : 0
       // A reconnect the server asked for is immediate, unless new connections keep being turned away at once.
-      streak = outcome !== "reconnect" ? 0 : (await now()) - started < 10_000 ? streak + 1 : 1
-      await pause(outcome === "failed" ? backoff(failures) : outcome === "reconnect" && streak <= 3 ? 0 : 1000, signal)
+      streak = outcome !== "reconnect" ? 0 : duration < 10_000 ? streak + 1 : 1
+      await pause(
+        failures ? backoff(failures) : outcome === "reconnect" ? (streak <= 3 ? 0 : backoff(streak - 3)) : 1000,
+        signal,
+      )
     }
   }
 
@@ -509,7 +540,14 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
       token = request.token
       const target = chatRequest(request, watch.id)
       const publicId = parseGroupChatID(watch.id).publicId
-      const hub = await openHub(request.adapter.chat, target.request, { type: "convo", id: publicId }, attempt.signal)
+      const hub = await openHub(
+        request.adapter.chat,
+        target.request,
+        { type: "convo", id: publicId },
+        attempt.signal,
+        request.adapter.send,
+        later,
+      )
       if (hub && hub.token.topics.length !== 1) throw new Error("A conversation subscription must have one topic")
       const response =
         hub?.response ??
@@ -518,10 +556,10 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
       const receive = (frame: Frame): void => {
         if (attempt.signal.aborted) return
         if (frame.type === "conversation_frames") {
-          for (const item of frame.frames ?? []) {
+          frame.frames?.forEach((item) => {
             const decoded = frameOf(item)
             if (decoded) receive(decoded)
-          }
+          })
           return
         }
         if (frame.type === "session_revoked") {
@@ -592,7 +630,10 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
       }
       watch.rejoin = rejoin
       const drain = (async () => {
-        for await (const frame of readFrames(response)) receive(frame)
+        for await (const frame of readFrames(response, undefined, later)) {
+          if (!(await following(watch.identity)) || attempt.signal.aborted) break
+          receive(frame)
+        }
       })()
       // Once the stream is over, a baseline still in flight has nothing left to join.
       void drain.catch(() => undefined).finally(cancel)
@@ -639,7 +680,7 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
       }, request.key)
       const watch = watches.get(key)
       if (watch) return changed(watch)
-      return emit({ type: JolliGroupChatEvent.Event.Changed.type, data: { chatID: id } })
+      return emit({ type: JolliGroupChatEvent.Event.Changed.type, data: { chatID: id } }, request.key)
     }
     const watch = watches.get(key) ?? {
       identity: request.key,
@@ -682,7 +723,11 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
           }
           // No `conversation_frames` to unpack here: the server batches frames only when it publishes to
           // Mercure, and writes this response one frame at a time. The subscription unpacks the batches.
-          for await (const frame of readFrames(response)) {
+          for await (const frame of readFrames(response, undefined, later)) {
+            // A buffered chunk may outlive its credential while its frames are consumed.
+            root.signal.throwIfAborted()
+            if (!(await following(request.key))) throw accountChanged()
+            watch.abort.signal.throwIfAborted()
             if (frame.type === "message_received") {
               accepted = true
               timer.abort()
@@ -704,9 +749,15 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
         })()
           // Once admitted, a failure only ends the relay: the send itself has already been answered.
           .catch(async (error: unknown) => {
-            if (!accepted) reject((await following(request.key)) ? error : accountChanged())
+            if (!accepted)
+              reject(
+                await following(request.key).then(
+                  (current) => (current ? error : accountChanged()),
+                  () => error,
+                ),
+              )
           })
-          .then(async () => {
+          .finally(async () => {
             timer.abort()
             const settle = () => {
               watch.sending = false
@@ -727,17 +778,17 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
   }
 
   function releaseLeases(client: string, keys: Iterable<string>) {
-    for (const key of keys) {
+    Array.from(keys).forEach((key) => {
       const watch = watches.get(key)
-      if (!watch) continue
+      if (!watch) return
       watch.clients.delete(client)
-      if (watch.clients.size) continue
+      if (watch.clients.size) return
       watch.relay?.abort()
       if (!watch.sending) dispose(watch)
-    }
+    })
   }
-  yield* JolliCredentialLifecycle.watch(options.auth, options.bus, (change) =>
-    Effect.promise(() => credentialChanged(change.current, change.sameAccount)),
+  yield* JolliCredentialLifecycle.watch(options.auth, options.bus, () =>
+    Effect.promise(() => reconcileCredentials()).pipe(Effect.asVoid),
   )
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {
@@ -759,7 +810,13 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
           if (previous) releaseLeases(clientID, previous)
           const owned = new Set<string>()
           clients.set(clientID, owned)
-          spawn(currentGroupChatRequest().then(ensureNotifications))
+          spawn(
+            currentGroupChatRequest()
+              .then(ensureNotifications)
+              .catch((error: unknown) => {
+                if (!signedOut(error)) throw error
+              }),
+          )
           return owned
         }),
         (owned) =>
@@ -844,12 +901,14 @@ export const node = makeGlobalNode({
       const bus = yield* Bus.Service
       const cache = yield* JolliGroupChatCache.Service
       const host = yield* JolliHost.Service
+      const send = yield* FetchHttpClient.Fetch
       const context = yield* Effect.context<never>()
       const run = Effect.runPromiseWith(context)
       return yield* make({
         auth,
         bus,
         cache,
+        send,
         readCatalog: async (request) => {
           const snapshot = await run(host.cached())
           return snapshot?.identity.cacheIdentity === request.identity ? snapshot.catalog : undefined
@@ -857,5 +916,5 @@ export const node = makeGlobalNode({
       })
     }),
   ),
-  deps: [JolliAuth.node, Bus.node, JolliGroupChatCache.node, JolliHost.node, httpClient],
+  deps: [JolliAuth.node, Bus.node, JolliGroupChatCache.node, JolliHost.node, httpClient, httpFetch],
 })

@@ -231,11 +231,15 @@ export const TurnBaseline = Schema.Struct({
  * Consume complete SSE records, including CRLF, multi-line data, split UTF-8 characters and named
  * events. Throws once nothing at all, not even a keep-alive comment, has arrived for `idle` ms.
  */
-export async function* readFrames(response: Response, idle = STREAM_IDLE_MS): AsyncGenerator<Frame> {
+export async function* readFrames(
+  response: Response,
+  idle = STREAM_IDLE_MS,
+  later?: (ms: number, callback: () => void) => AbortController,
+): AsyncGenerator<Frame> {
   if (!response.body) return
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ""
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let clear: (() => void) | undefined
   // A finally, not a catch: the upstream is cancelled and its lock released however the consumer
   // leaves, including a `break` out of its loop, which throws nothing.
   try {
@@ -244,12 +248,20 @@ export async function* readFrames(response: Response, idle = STREAM_IDLE_MS): As
       const next = await Promise.race([
         reader.read(),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error("Group chat stream went silent")), idle)
+          const expired = () => reject(new Error("Group chat stream went silent"))
+          if (later) {
+            const timer = later(idle, expired)
+            clear = () => timer.abort()
+            return
+          }
+          const timer = setTimeout(expired, idle)
+          clear = () => clearTimeout(timer)
         }),
-      ]).finally(() => clearTimeout(timer))
+      ]).finally(() => clear?.())
       buffer += next.value ?? ""
       let match: RegExpExecArray | null
       while ((match = /\r?\n\r?\n/.exec(buffer))) {
+        if (match.index > 2 * 1024 * 1024) throw new Error("Group chat frame exceeds the size limit")
         const lines = buffer.slice(0, match.index).split(/\r?\n/)
         buffer = buffer.slice(match.index + match[0].length)
         const event = lines
@@ -275,7 +287,7 @@ export async function* readFrames(response: Response, idle = STREAM_IDLE_MS): As
       if (next.done) return
     }
   } finally {
-    clearTimeout(timer)
+    clear?.()
     await reader.cancel().catch(() => undefined)
     reader.releaseLock()
   }

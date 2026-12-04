@@ -62,7 +62,7 @@ type Data = {
 }
 
 export interface Policy {
-  readonly hidden?: ReadonlySet<string>
+  readonly hidden?: Pick<ReadonlySet<string>, "has">
   readonly direct?: ReadonlySet<string>
 }
 

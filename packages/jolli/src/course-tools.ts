@@ -6,6 +6,8 @@ import { Option, Schema, type JsonSchema } from "effect"
 import { JolliSources } from "./sources.js"
 
 export const COURSE_TOOL_IDS = new Set<string>(JolliSources.COURSE_TOOLS)
+export const ACCOUNT_TOOLS = [`${JolliSources.COURSE_TOOL_PREFIX}list_user_attachments`] as const
+export const ACCOUNT_TOOL_IDS = new Set<string>(ACCOUNT_TOOLS)
 export const LIST_TOOL_IDS = new Set([
   JolliSources.ASSIGNMENT_LIST_TOOL,
   JolliSources.MATERIAL_LIST_TOOL,
@@ -31,9 +33,7 @@ export function properties(schema: unknown): Record<string, unknown> {
 
 export function projectDefinition(tool: string, description: string, input: JsonSchema.JsonSchema) {
   return {
-    description: LIST_TOOL_IDS.has(tool)
-      ? `${description}\nWhen hasMore is true, this is only a partial list. For a complete list, follow every page until hasMore is false. Pass only the nextPage or nextCursor returned by this same list with the same filters; never invent a page number or cursor. If you stop early, tell the student that more results remain.`
-      : description,
+    description: paginationDescription(tool, description),
     input:
       COURSE_TOOL_IDS.has(tool) && isRecord(input)
         ? {
@@ -49,6 +49,12 @@ export function projectDefinition(tool: string, description: string, input: Json
           }
         : input,
   }
+}
+
+export function paginationDescription(tool: string, description: string) {
+  return LIST_TOOL_IDS.has(tool)
+    ? `${description}\nWhen hasMore is true, this is only a partial list. For a complete list, follow every page until hasMore is false. Pass only the nextPage or nextCursor returned by this same list with the same filters; never invent a page number or cursor. If you stop early, tell the student that more results remain.`
+    : description
 }
 
 export function inject(
@@ -155,6 +161,7 @@ export function mcpReport(names: readonly string[], servers: ReadonlyMap<string,
 /** Aborts and denied permissions are not failures of the MCP server. */
 export function toolErrors(message: Pick<SessionMessage.Assistant, "content"> | undefined) {
   const calls = message?.content.filter((part) => part.type === "tool") ?? []
+  if (calls.length === 0) return undefined
   return calls
     .filter(
       (part) =>

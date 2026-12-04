@@ -120,6 +120,7 @@ const scenarios = {
   overflow: "excludes answers and evidence outside the overflow replay window",
   delegated: "attributes a foreground child's evidence only when the parent returned its exact result",
   mixed: "attributes course evidence following an image in the model-visible tool result",
+  legacy: "attributes bounded v1 metadata only when its tool result reached the model",
 }
 
 for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scenarios>) {
@@ -268,7 +269,7 @@ for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scen
       const handout = JSON.stringify({
         id: 11,
         title: "Course handout",
-        lines: [{ text: "Area is length times width." }],
+        lines: [{ text: "Area is length times width.".repeat(delivery === "legacy" ? 2500 : 1) }],
       })
       const settlement = {
         cost: Money.USD.zero,
@@ -381,8 +382,18 @@ for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scen
                     },
                   ]
                 : []),
-              { type: "text", text: delivery === "delegated" ? result : handout },
+              {
+                type: "text",
+                text: delivery === "delegated" ? result : delivery === "legacy" ? handout.slice(0, 50 * 1024) : handout,
+              },
             ],
+            ...(delivery === "legacy"
+              ? {
+                  metadata: {
+                    evidence: JolliSources.evidenceOf(material, { content: [{ type: "text", text: handout }] }),
+                  },
+                }
+              : {}),
           },
         ],
         [SessionEvent.Text.Started, { sessionID, assistantMessageID: toolMessage, ordinal: 1 }],
@@ -519,6 +530,20 @@ for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scen
         request: prepared.request,
         final: answer.message,
       })
+      if (delivery === "legacy")
+        expect(
+          JolliCourseSourceEvidence.collect({
+            turnID: first,
+            history,
+            request: {
+              ...prepared.request,
+              messages: prepared.request.messages.filter(
+                (message) => !message.content.some((part) => part.type === "tool-result"),
+              ),
+            },
+            final: answer.message,
+          }),
+        ).toBeUndefined()
       const complete = sources.completed({
         envelope,
         model,

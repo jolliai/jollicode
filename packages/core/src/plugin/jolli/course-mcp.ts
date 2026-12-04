@@ -3,6 +3,7 @@ export * as JolliCourseMcp from "./course-mcp.js"
 import { jolliMcpFetch, JOLLI_MCP_SERVER } from "@opencode/jolli/mcp"
 import { isJolliOriginAllowed } from "@opencode/jolli/origin"
 import { COURSE_TOOLS } from "@opencode/jolli/sources"
+import { JolliCourseToolRules } from "@opencode/jolli/course-tools"
 import { Session } from "@opencode/schema/session"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { httpClient, httpFetch } from "@opencode/util/effect/app-node-platform"
@@ -46,7 +47,9 @@ const decodeRpc = Schema.decodeUnknownOption(
     }),
   ),
 )
-const decodeCall = Schema.decodeUnknownOption(Schema.Struct({ _meta: Schema.Record(Schema.String, Schema.Unknown) }))
+const decodeCall = Schema.decodeUnknownOption(
+  Schema.Struct({ name: Schema.String, _meta: Schema.Record(Schema.String, Schema.Unknown) }),
+)
 const decodeSession = Schema.decodeUnknownOption(Session.ID)
 
 /** One startup deadline and refusal recovery, with stale data used only for transient failures. */
@@ -60,7 +63,7 @@ export const discover = Effect.fn("JolliCourseMcp.discover")(function* (input: {
   const snapshot = yield* input.auth.request()
   if (!snapshot || JolliCredentialLifecycle.key(snapshot.identity) !== JolliCredentialLifecycle.key(input.identity))
     return undefined
-  const generation = input.catalog.generation()
+  const generation = yield* input.catalog.generation
   const cached = yield* input.catalog.readMcpConfigCache(snapshot.request)
   yield* input.auth.assertCurrent(input.identity)
   if (cached?.fresh) return cached.mcp
@@ -74,8 +77,10 @@ export const discover = Effect.fn("JolliCourseMcp.discover")(function* (input: {
       return input.auth.refused(request)
     },
   }
-  const http = HttpClient.make((request) =>
-    JolliTransport.middleware(auth, input.identity, { api: true, gatewayURL: input.gatewayURL })(
+  const http = HttpClient.make((request) => {
+    // A transport failure on a later retry must not inherit an earlier response's status.
+    responseStatus.value = undefined
+    return JolliTransport.middleware(auth, input.identity, { api: true, gatewayURL: input.gatewayURL })(
       request,
       input.http.execute,
     ).pipe(
@@ -90,8 +95,8 @@ export const discover = Effect.fn("JolliCourseMcp.discover")(function* (input: {
             reason: new HttpClientError.TransportError({ request, description: "Jolli MCP discovery failed" }),
           }),
       ),
-    ),
-  )
+    )
+  })
   const result = yield* fetchMcpConfig(snapshot.request).pipe(
     Effect.provideService(HttpClient.HttpClient, http),
     Effect.result,
@@ -130,17 +135,24 @@ export const transportFetch = Effect.fn("JolliCourseMcp.transportFetch")(functio
         if (rpc?.method !== "tools/call") return undefined
         const params = Option.getOrUndefined(decodeCall(rpc.params))
         const sessionID = Option.getOrUndefined(decodeSession(params?._meta["ai.opencode/sessionID"]))
-        if (!sessionID || !(yield* input.owners.allows(sessionID, input.identity)))
-          return yield* Effect.fail(new Error("Jolli MCP requires the Session's owning account"))
+        if (!sessionID) return yield* Effect.fail(new Error("Jolli MCP requires a valid Session"))
+        const action = `${JOLLI_MCP_SERVER}_${params?.name}`
+        if (!JolliCourseToolRules.COURSE_TOOL_IDS.has(action) && !JolliCourseToolRules.ACCOUNT_TOOL_IDS.has(action))
+          return yield* Effect.fail(new Error("Jolli MCP tool is not allowed"))
         const binding = yield* JolliSessionBinding.read(input.store, sessionID)
-        if (binding.type !== "course") return yield* Effect.fail(new Error("Jolli MCP requires a valid course binding"))
-        return binding.target.org
+        if (binding.type === "course") {
+          if (!(yield* input.owners.allows(sessionID, input.identity)))
+            return yield* Effect.fail(new Error("Jolli MCP requires the Session's owning account"))
+          return binding.target.org
+        }
+        if (binding.type === "ordinary" && JolliCourseToolRules.ACCOUNT_TOOL_IDS.has(action)) return undefined
+        return yield* Effect.fail(new Error("Jolli MCP requires a valid tool binding"))
       }),
       { signal: init?.signal ?? undefined },
     )
     const fetch = jolliMcpFetch(
       {
-        token: () =>
+        request: () =>
           run(
             Effect.gen(function* () {
               yield* current
@@ -150,18 +162,23 @@ export const transportFetch = Effect.fn("JolliCourseMcp.transportFetch")(functio
                 JolliCredentialLifecycle.key(authenticated.identity) !== JolliCredentialLifecycle.key(input.identity)
               )
                 return yield* Effect.fail(new Error("The Jolli MCP credential changed"))
-              return authenticated.request.token
+              return {
+                token: authenticated.request.token,
+                identity: authenticated.request.identity,
+                tenantSlug: authenticated.request.tenantSlug,
+              }
             }),
             { signal: init?.signal ?? undefined },
           ),
-        refused: (token) =>
+        refused: (previous) =>
           run(
-            current.pipe(
-              Effect.andThen(input.auth.refused({ identity: input.identity, token })),
-              Effect.flatMap((renewed) =>
-                renewed ? Effect.succeed(renewed) : Effect.fail(new Error("Jolli MCP credential was refused")),
-              ),
-            ),
+            Effect.gen(function* () {
+              yield* current
+              const renewed = yield* input.auth.refused({ identity: input.identity, token: previous.token })
+              yield* current
+              if (!renewed) return yield* Effect.fail(new Error("Jolli MCP credential was refused"))
+              return { ...previous, token: renewed }
+            }),
             { signal: init?.signal ?? undefined },
           ),
       },
@@ -258,7 +275,9 @@ export const make = Effect.fn("JolliCourseMcp.make")(function* (input: {
       state.scope = scope
       const { StreamableHTTPClientTransport } = yield* Effect.promise(() => import("@modelcontextprotocol/client"))
       const headers = new Headers(entry.headers)
-      for (const name of ["authorization", "x-jolli-org-scope", "x-tenant-slug", "x-org-slug"]) headers.delete(name)
+      Array.of("authorization", "x-jolli-org-scope", "x-tenant-slug", "x-org-slug").forEach((name) =>
+        headers.delete(name),
+      )
       yield* input.mcp
         .attach(
           JOLLI_MCP_SERVER,
@@ -266,7 +285,7 @@ export const make = Effect.fn("JolliCourseMcp.make")(function* (input: {
             fetch: yield* transportFetch({ ...input, identity }),
             requestInit: { headers },
           }),
-          { owner: McpBuiltin.jolliedu, executionTimeout: 30_000 },
+          { owner: McpBuiltin.jolliedu, executionTimeout: 30_000, manageSession: true },
         )
         .pipe(Scope.provide(scope))
     }).pipe(
@@ -292,11 +311,21 @@ export const make = Effect.fn("JolliCourseMcp.make")(function* (input: {
     relist,
     ensure: (sessionID) =>
       Effect.gen(function* () {
-        if ((yield* JolliSessionBinding.read(input.store, sessionID)).type !== "course") return
-        const attempt = yield* prepare
-        if (attempt) yield* Fiber.join(attempt).pipe(Effect.timeoutOption("5 seconds"))
+        const binding = yield* JolliSessionBinding.read(input.store, sessionID)
+        if (binding.type !== "course" && binding.type !== "ordinary") return
+        // Credential cleanup may wait on a relist lock; keep it running after this caller's deadline.
+        yield* prepare.pipe(
+          Effect.forkIn(root),
+          Effect.flatMap(Fiber.join),
+          Effect.flatMap((attempt) => (attempt ? Fiber.join(attempt) : Effect.void)),
+          Effect.timeoutOption("5 seconds"),
+        )
         const tools = yield* input.mcp.tools()
-        if (COURSE_TOOLS.some((name) => !tools.some((tool) => `${tool.server}_${tool.name}` === name))) yield* relist
+        const expected =
+          binding.type === "course"
+            ? [...COURSE_TOOLS, ...JolliCourseToolRules.ACCOUNT_TOOLS]
+            : JolliCourseToolRules.ACCOUNT_TOOLS
+        if (expected.some((name) => !tools.some((tool) => `${tool.server}_${tool.name}` === name))) yield* relist
       }),
   })
 })

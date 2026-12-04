@@ -12,9 +12,11 @@ import {
 import { AnthropicMessages, Gemini, OpenAIChat, OpenAIResponses } from "@opencode/ai/protocols"
 import { Auth, RequestExecutor } from "@opencode/ai/route"
 import { JolliSources } from "@opencode/jolli/sources"
+import { JolliCourseToolRules } from "@opencode/jolli/course-tools"
 import { EGRESS_HEADER } from "@opencode/jolli/egress-step"
 import { Agent } from "@opencode/core/agent"
 import { Tool } from "@opencode/core/tool"
+import { McpTool } from "@opencode/core/tool/mcp"
 import { Permission } from "@opencode/core/permission"
 import { JolliSubmitTask } from "@opencode/core/tool/plugin/jolli-submit-task"
 import { JolliCourseTaskBinding } from "@opencode/core/plugin/jolli/course-task-binding"
@@ -29,6 +31,7 @@ import { SessionMessage } from "@opencode/schema/session-message"
 import { Location } from "@opencode/core/location"
 import { KV } from "@opencode/core/kv"
 import { Database } from "@opencode/core/database/database"
+import { Mcp } from "@opencode/core/mcp/index"
 import { Instructions } from "@opencode/core/instructions/index"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Plugin } from "@opencode/core/plugin"
@@ -549,6 +552,22 @@ it.effect(
       )
       for (const fixture of protocols) {
         const snapshot = courseCatalog(fixture)
+        const directory = {
+          tools: [
+            { server: "jolliedu", name: "get_course_members" },
+            { server: "jolliedu", name: "list_user_attachments" },
+            { server: "github", name: "list" },
+            { server: "github", name: "enterprise_list" },
+            { server: "github_enterprise", name: "status" },
+            { server: "plan", name: "status" },
+            { server: "docs.source", name: "read.file" },
+            { server: "hidden", name: "secret" },
+          ].map((tool) => ({
+            server: Mcp.ServerName.make(tool.server),
+            name: tool.name,
+            inputSchema: { type: "object" as const },
+          })),
+        }
         let fallbackAvailable = true
         let sameTitleAccount = true
         const confirmations: number[] = []
@@ -558,6 +577,7 @@ it.effect(
               database: database.db,
               store,
               owners,
+              mcp: { tools: () => Effect.sync(() => directory.tools) },
               identity,
               flags,
               egress: { service: egress, current: Effect.succeed(true) },
@@ -599,23 +619,64 @@ it.effect(
           messages: [Message.make({ id, role: "user", content: text })],
         }
         if (fixture.protocol === "anthropic") yield* verifyUnsignedCourseHistory(input, requests, client, sent)
-        const withMcp = yield* requests.primary({
+        for (const telemetry of [
+          ...[
+            [JolliSources.MEMBERS_TOOL],
+            JolliCourseToolRules.ACCOUNT_TOOLS,
+            [JolliSources.MEMBERS_TOOL, ...JolliCourseToolRules.ACCOUNT_TOOLS],
+          ].map((names) => ({ names, servers: "jolliedu", overrides: undefined })),
+          {
+            names: [
+              JolliSources.MEMBERS_TOOL,
+              "github_list",
+              "github_enterprise_list",
+              "github_enterprise_status",
+              "plan_status",
+              "plan_exit",
+              "docs_source_read_file",
+            ],
+            servers: "docs_source,github,github_enterprise,jolliedu,plan",
+            overrides: "github_enterprise_list=github,plan_exit=",
+          },
+        ]) {
+          const withMcp = yield* requests.primary({
+            ...input,
+            tools: {
+              definitions: telemetry.names.map(
+                (name) =>
+                  new ToolDefinition({
+                    name,
+                    description: "Jolli tool",
+                    inputSchema: { type: "object", properties: {} },
+                  }),
+              ),
+              execute: () => Effect.die("No tool calls in this wire fixture"),
+            },
+          })
+          expect((yield* client.generate(withMcp.request, withMcp.options).pipe(Effect.flip)).message).toContain("403")
+          const wire = sent.pop()
+          expect(wire?.headers["x-jolli-mcp-servers"]).toBe(telemetry.servers)
+          expect(wire?.headers["x-jolli-mcp-tool-overrides"]).toBe(telemetry.overrides)
+          expect(wire?.headers["x-jolli-tool-errors"]).toBeUndefined()
+        }
+        directory.tools = [
+          { server: Mcp.ServerName.make("late.server"), name: "read.tool", inputSchema: { type: "object" } },
+        ]
+        const changedMcp = yield* requests.primary({
           ...input,
           tools: {
-            definitions: [
-              new ToolDefinition({
-                name: JolliSources.MEMBERS_TOOL,
-                description: "Members",
-                inputSchema: { type: "object", properties: {} },
-              }),
-            ],
+            definitions: [JolliSources.MEMBERS_TOOL, McpTool.name("late.server", "read.tool")].map(
+              (name) => new ToolDefinition({ name, description: "Current MCP directory", inputSchema: {} }),
+            ),
             execute: () => Effect.die("No tool calls in this wire fixture"),
           },
         })
-        expect((yield* client.generate(withMcp.request, withMcp.options).pipe(Effect.flip)).message).toContain("403")
-        expect(sent.at(-1)?.headers["x-jolli-mcp-servers"]).toBe("jolliedu")
-        expect(sent.at(-1)?.headers["x-jolli-mcp-tool-overrides"]).toBeUndefined()
-        expect(sent.at(-1)?.headers["x-jolli-tool-errors"]).toBe("none")
+        expect((yield* client.generate(changedMcp.request, changedMcp.options).pipe(Effect.flip)).message).toContain(
+          "403",
+        )
+        const changedWire = sent.pop()
+        expect(changedWire?.headers["x-jolli-mcp-servers"]).toBe("late_server")
+        expect(changedWire?.headers["x-jolli-mcp-tool-overrides"]).toBeUndefined()
         // The fixture exercises on-wire provenance, not image decoding by the upstream model.
         const image = Buffer.alloc(6 * 1024 * 1024, 7).toString("base64")
         const mediaInput = {
@@ -637,7 +698,7 @@ it.effect(
           const mediaWire = sent.pop()
           expect(mediaWire?.headers["x-jolli-input-text"]).toBe(jolliInputTextHash(text))
           expect(mediaWire?.headers["x-jolli-agent-text"]).toBe(prepared === primaryMedia ? "none" : undefined)
-          expect(mediaWire?.headers["x-jolli-tool-errors"]).toBe(prepared === primaryMedia ? "none" : undefined)
+          expect(mediaWire?.headers["x-jolli-tool-errors"]).toBeUndefined()
           if (mediaWire?.body._tag !== "Uint8Array") return yield* Effect.die("Expected encoded media request")
           expect(mediaWire.body.body.byteLength).toBeGreaterThan(image.length)
           const bytes = Buffer.from(
@@ -778,9 +839,32 @@ it.effect(
             )
           }
         }
-        const failedCall = {
+        yield* bus.publish(SessionEvent.Step.Ended, {
           sessionID: commandSession.id,
           assistantMessageID,
+          finish: "tool-calls",
+          cost: Money.USD.zero,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        })
+        const completed = yield* requests.primary({
+          ...commandInput,
+          messages: toLLMMessages(yield* store.context(commandSession.id), model.ref),
+        })
+        expect((yield* client.generate(completed.request, completed.options).pipe(Effect.flip)).message).toContain(
+          "403",
+        )
+        expect(sent.at(-1)?.headers["x-jolli-tool-errors"]).toBe("none")
+        const failedMessageID = SessionMessage.ID.create()
+        yield* bus.publish(SessionEvent.Step.Started, {
+          sessionID: commandSession.id,
+          assistantMessageID: failedMessageID,
+          agent: input.agent,
+          model: model.ref,
+          started: 0,
+        })
+        const failedCall = {
+          sessionID: commandSession.id,
+          assistantMessageID: failedMessageID,
           id: "course-tool-error",
           name: JolliSources.MATERIAL_TOOLS[0],
           executed: false,
@@ -795,7 +879,7 @@ it.effect(
         ])
         yield* bus.publish(SessionEvent.Step.Ended, {
           sessionID: commandSession.id,
-          assistantMessageID,
+          assistantMessageID: failedMessageID,
           finish: "tool-calls",
           cost: Money.USD.zero,
           tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
@@ -822,7 +906,7 @@ it.effect(
           expect(sent.at(-1)?.headers["x-jolli-input-text"]).toBe(header)
           expect(sent.at(-1)?.headers["x-jolli-input-text"]).not.toContain("学生")
           expect(sent.at(-1)?.headers["x-jolli-tool-errors"]).toBe(
-            prepared.event.envelope?.kind === "primary" ? JolliSources.MATERIAL_TOOLS[0] : undefined,
+            prepared.event.experimental?.envelope?.kind === "primary" ? JolliSources.MATERIAL_TOOLS[0] : undefined,
           )
           expect(sent.at(-1)?.headers["x-jolli-mcp-servers"]).toBeUndefined()
         }

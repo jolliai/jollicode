@@ -328,6 +328,8 @@ export interface Attached {
   readonly transport: Transport
   /** JOLLI: host-owned attachments can keep their server's execution deadline. */
   readonly executionTimeout?: number
+  /** JOLLI: host-owned HTTP attachments opt in to legacy expiry and session termination. */
+  readonly manageSession?: boolean
   /** Defaults to "legacy": attached clients run ordinary SDK servers over the initialize handshake. */
   readonly protocol?: ConfigMCP.Protocol
 }
@@ -538,7 +540,8 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
   const exit = yield* Effect.gen(function* () {
     if (target.type === "attached") {
       // JOLLI: host-attached HTTP transports retain legacy session expiry and termination semantics.
-      if (target.transport instanceof StreamableHTTPClientTransport) session.transport = target.transport
+      if (target.manageSession && target.transport instanceof StreamableHTTPClientTransport)
+        session.transport = target.transport
       return yield* initialize(target.transport, protocol)
     }
     if (target.type === "local") {

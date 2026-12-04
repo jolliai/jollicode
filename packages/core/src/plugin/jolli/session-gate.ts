@@ -45,7 +45,8 @@ export function outlet(db: Database.Interface["db"], input: PermissionConstraint
     if (!(yield* JolliSessionBinding.isProtected(db, input.sessionID))) return { effect: "allow" }
     const permit = yield* JolliCourseToolPolicy.Current
     if (
-      JolliCourseToolRules.COURSE_TOOL_IDS.has(input.action) &&
+      (JolliCourseToolRules.COURSE_TOOL_IDS.has(input.action) ||
+        JolliCourseToolRules.ACCOUNT_TOOL_IDS.has(input.action)) &&
       permit?.sessionID === input.sessionID &&
       permit.action === input.action &&
       (yield* permit.valid)

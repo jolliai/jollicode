@@ -13,6 +13,7 @@ import { groupChatID, parseGroupChatID } from "@opencode/jolli/org-scoped-id"
 import { accessRevoked, groupChatFailure, groupJson, readFrames } from "../../../src/plugin/jolli/group-chat.js"
 import { composerTargetFallback, isAttemptChat, memberActions, replaceAliases } from "@opencode/jolli/group-chat-rules"
 import { safeChatFilename, executableChatFile } from "@opencode/jolli/group-chat-rules"
+import { waitUntil } from "../../lib/eventually.js"
 import { JolliApiError, type GatewayRequest } from "../../../src/plugin/jolli/api.js"
 import { trackSleeps } from "../../lib/clock.js"
 import { it } from "../../lib/effect.js"
@@ -999,7 +1000,7 @@ describe("group chat answers", () => {
       groupClient.readChatOpen(request, id),
       resourceClient.chatShares(request, id, "1").catch(() => undefined),
     ]
-    await Bun.sleep(30)
+    await Effect.runPromise(waitUntil(Effect.sync(() => reads === 1)))
     expect(reads).toBe(1)
     answer!()
     const [chat, opened] = await Promise.all(together)
@@ -1007,7 +1008,7 @@ describe("group chat answers", () => {
     expect(opened).toMatchObject({ access: "participant" })
     // Settled: the next read asks again, so a revocation since is never answered from it.
     const next = groupClient.readChatOpen(request, id)
-    await Bun.sleep(30)
+    await Effect.runPromise(waitUntil(Effect.sync(() => reads === 2)))
     expect(reads).toBe(2)
     answer!()
     await next
@@ -1031,7 +1032,7 @@ describe("group chat answers", () => {
     const same = groupClient.readChatOpen(request, id, undefined, 2)
     // A caller that keeps nothing joins whichever read is under way.
     const plain = groupClient.readChatOpen(request, id)
-    await Bun.sleep(30)
+    await Effect.runPromise(waitUntil(Effect.sync(() => reads === 2)))
     expect(reads).toBe(2)
     answers.forEach((resolve) => resolve())
     await Promise.all([before, after, same, plain])
@@ -1049,7 +1050,7 @@ describe("group chat answers", () => {
     const leaving = new AbortController()
     const left = groupClient.readChatOpen(request, id, leaving.signal).catch((error: unknown) => error)
     const staying = groupClient.readChatOpen(request, id)
-    await Bun.sleep(30)
+    await Effect.runPromise(waitUntil(Effect.sync(() => answer !== undefined)))
     leaving.abort(new Error("left"))
     expect(await left).toMatchObject({ message: "left" })
     answer!()
@@ -1099,6 +1100,7 @@ describe("group chat answers", () => {
     await arrivals[3].promise
     expect(tokens).toHaveLength(4)
     answers.at(-1)!()
+    await next
     expect(await next).toMatchObject({ access: "participant" })
   })
 
