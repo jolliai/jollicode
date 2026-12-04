@@ -10,7 +10,10 @@ import { DatabaseBatch } from "../database/batch.js"
 import { Bus } from "../bus.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Model } from "@opencode/schema/model"
+import { SessionCommandCompletion } from "./command-completion.js"
 import { SessionCwdStore } from "./cwd-store.js"
+import { JolliSessionBinding } from "../plugin/jolli/session-binding.js"
+import { SessionFeedback } from "./feedback.js"
 import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
 import { SessionMessageUpdater } from "./message-updater.js"
@@ -159,6 +162,12 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
     .get()
     .pipe(Effect.orDie)
   const copiedSeq = copied?.seq
+  const messagePrefix = `${SessionMessage.ID.fromEvent(event.id)}_`
+  // A fork has no parent, so a binding its source only inherits from an ancestor is copied onto it.
+  const binding =
+    JolliSessionBinding.marked(parent.metadata) || parent.parent_id === null
+      ? undefined
+      : yield* JolliSessionBinding.inherited(db, parent.id)
 
   const stored = yield* db
     .insert(SessionTable)
@@ -166,7 +175,9 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
       id: event.data.sessionID,
       parent_id: null,
       fork_session_id: event.data.parentID,
+      source_session_id: parent.id,
       fork_boundary: event.data.boundary,
+      fork_message_prefix: messagePrefix,
       project_id: parent.project_id,
       workspace_id: parent.workspace_id,
       slug: Slug.create(),
@@ -175,7 +186,7 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
       title: forkTitle(parent.title ?? undefined),
       agent: parent.agent,
       model: parent.model,
-      metadata: parent.metadata,
+      metadata: binding === undefined ? parent.metadata : { ...parent.metadata, jolli: binding },
       permission: parent.permission,
       version: parent.version,
       cost: 0,
@@ -196,7 +207,7 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
   if (event.data.instructionEntries)
     yield* InstructionEntry.initialize(db, event.data.sessionID, event.data.instructionEntries, event.created)
 
-  const forkedID = (seq: number) => SessionMessage.ID.make(`${SessionMessage.ID.fromEvent(event.id)}_${seq}`)
+  const forkedID = (seq: number) => SessionMessage.ID.make(`${messagePrefix}${seq}`)
   // The child stores the parent's inline media as blobs; the parent's rows are never rewritten.
   const media = yield* SessionBlob.ForkMedia
   let cursor = -1
@@ -228,6 +239,7 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
           session_id: event.data.sessionID,
           type: row.type,
           seq: row.seq,
+          admission_seq: row.admission_seq,
           time_created: row.time_created,
           time_updated: row.time_updated,
           // Split parents' envelopes carry no content, so only unsplit parents' inline media moves here.
@@ -301,6 +313,7 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
         }),
       )
       yield* insertParts(db, partValues)
+      yield* SessionFeedback.copy(db, idMap)
       // Split parents' envelopes carry no content, so the parts' refs are recorded for each forked message here.
       const partsByMessage = Map.groupBy(partValues, (part) => part.message_id)
       yield* Effect.forEach(
@@ -857,6 +870,7 @@ function projectIdle(
   return Effect.gen(function* () {
     yield* run(db, event)
     if (event.type === SessionEvent.Execution.Interrupted.type && event.data.reason === "shutdown") return
+    yield* SessionCommandCompletion.abandonDelivered(db, event.data.sessionID, event.durable.seq)
     const time = event.created
     const outcome =
       event.type === SessionEvent.Execution.Succeeded.type
@@ -879,6 +893,14 @@ const layer = Layer.effectDiscard(
     const db = (yield* Database.Service).db
     yield* bus.project(SessionEvent.Created, (event) =>
       Effect.gen(function* () {
+        const parent = event.data.parentID
+          ? yield* db
+              .select({ id: SessionTable.id, metadata: SessionTable.metadata })
+              .from(SessionTable)
+              .where(eq(SessionTable.id, event.data.parentID))
+              .get()
+              .pipe(Effect.orDie)
+          : undefined
         const stored = yield* db
           .insert(SessionTable)
           .values({
@@ -886,13 +908,17 @@ const layer = Layer.effectDiscard(
             project_id: event.data.projectID,
             workspace_id: event.data.location.workspaceID ?? null,
             parent_id: event.data.parentID,
+            source_session_id: parent?.id,
             slug: event.data.slug,
             directory: event.data.location.directory,
             path: event.data.subpath,
             title: event.data.title,
             agent: event.data.agent,
             model: event.data.model,
-            metadata: SessionCwdStore.writeStored(event.data.metadata, undefined),
+            metadata: SessionCwdStore.writeStored(
+              JolliSessionBinding.preserve(event.data.metadata, parent?.metadata),
+              undefined,
+            ),
             permission: event.data.permissions,
             version: event.data.version,
             time_created: event.created,
@@ -975,6 +1001,8 @@ const layer = Layer.effectDiscard(
     yield* bus.project(SessionEvent.Deleted, (event) =>
       Effect.gen(function* () {
         yield* SessionBlob.releaseSession(db, event.data.sessionID)
+        // A replacement Session can reuse both the ID and the millisecond of creation.
+        yield* JolliSessionBinding.removeSessionKeys(db, event.data.sessionID)
         yield* db.delete(SessionTable).where(eq(SessionTable.id, event.data.sessionID)).run().pipe(Effect.orDie)
       }),
     )
@@ -995,9 +1023,18 @@ const layer = Layer.effectDiscard(
     )
     yield* bus.project(SessionEvent.MetadataUpdated, (event) =>
       Effect.gen(function* () {
-        const existing = yield* SessionCwdStore.read(db, event.data.sessionID)
+        const row = yield* db
+          .select({ metadata: SessionTable.metadata })
+          .from(SessionTable)
+          .where(eq(SessionTable.id, event.data.sessionID))
+          .get()
+          .pipe(Effect.orDie)
+        const existing = SessionCwdStore.readStored(row?.metadata)
         yield* setSession(db, event.data.sessionID, {
-          metadata: SessionCwdStore.writeStored(event.data.metadata, existing),
+          metadata: SessionCwdStore.writeStored(
+            JolliSessionBinding.preserve(event.data.metadata, existing.metadata),
+            existing.cwd,
+          ),
           time_updated: event.created,
         })
       }),
@@ -1050,12 +1087,20 @@ const layer = Layer.effectDiscard(
             metadata: input.payload.metadata,
             time,
           })
+        if (input.type === "user" || input.type === "synthetic")
+          yield* db
+            .update(SessionMessageTable)
+            .set({ admission_seq: input.admissionSequence })
+            .where(eq(SessionMessageTable.id, input.id))
+            .run()
+            .pipe(Effect.orDie)
       }),
     )
     yield* bus.project(SessionEvent.InboxEnqueued, (event) =>
       Effect.gen(function* () {
         yield* SessionInbox.projectAdmitted(db, {
           enqueuedSeq: event.durable.seq,
+          eventID: event.id,
           id: event.data.inboxID,
           sessionID: event.data.sessionID,
           item: event.data.item,
@@ -1128,8 +1173,12 @@ const layer = Layer.effectDiscard(
     yield* bus.project(SessionEvent.Tool.Input.Started, (event) => run(db, event))
     yield* bus.project(SessionEvent.Tool.Input.Ended, (event) => run(db, event))
     yield* bus.project(SessionEvent.Tool.Called, (event) => run(db, event))
-    yield* bus.project(SessionEvent.Tool.Success, (event) => run(db, event))
-    yield* bus.project(SessionEvent.Tool.Failed, (event) => run(db, event))
+    yield* bus.project(SessionEvent.Tool.Success, (event) =>
+      run(db, event).pipe(Effect.andThen(SessionFeedback.project(db, event))),
+    )
+    yield* bus.project(SessionEvent.Tool.Failed, (event) =>
+      run(db, event).pipe(Effect.andThen(SessionFeedback.project(db, event))),
+    )
     yield* bus.project(SessionEvent.Reasoning.Started, (event) => run(db, event))
     yield* bus.project(SessionEvent.Reasoning.Ended, (event) => run(db, event))
     yield* bus.project(SessionEvent.RetryScheduled, (event) => run(db, event))

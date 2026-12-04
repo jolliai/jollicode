@@ -260,6 +260,12 @@ export function createSessionRequestModel() {
     const perm = permissionRequest()
 
     if (!perm) return
+
+    if (
+      perm.experimental?.confirmation === "required" &&
+      (decision === "always" || (decision === "once" && !serverSDK.interactive))
+    )
+      return
     dispatch(perm.id, { type: "decide", sessionID: perm.sessionID, decision })
   }
 
@@ -298,7 +304,14 @@ export function createSessionRequestModel() {
       ),
     })
     // A request another client or the TUI already answered counts as replied.
-    void serverSDK.api.permission
+    const pending = permissionRequest()
+
+    const api =
+      pending?.id === requestID && pending.experimental?.confirmation === "required" && effect.decision === "once"
+        ? (serverSDK.interactive ?? serverSDK.api)
+        : serverSDK.api
+
+    void api.permission
       .reply({ sessionID: effect.sessionID, requestID, decision: effect.decision }, { signal: controller.signal })
       .then(
         () => dispatch(requestID, { type: "reply.succeeded", attempt: effect.attempt }),
@@ -323,6 +336,7 @@ export function createSessionRequestModel() {
     websearch,
     permissionRequest,
     permissionResponding,
+    canConfirmPermission: () => serverSDK.interactive !== undefined,
     background: {
       blocking,
       tasks,

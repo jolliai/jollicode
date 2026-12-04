@@ -1,7 +1,16 @@
+type WindowsInteraction = {
+  readonly port: number
+  readonly sealedKey: string
+}
+
 /** Connection details for a local OpenCode service. */
 export type Endpoint = {
   /** Base URL of the service. */
   readonly url: string
+  /** Owner-only local transport for interactive requests. */
+  readonly interactionSocket?: string
+  /** Windows loopback transport with a signing key sealed to the current user. */
+  readonly interactionWindows?: WindowsInteraction
   /** Authentication required by the service, when configured. */
   readonly auth?: {
     /** HTTP authentication scheme. */
@@ -52,6 +61,8 @@ export type Info = {
   readonly url: string
   /** Operating system process identifier. */
   readonly pid: number
+  readonly interactionSocket?: string
+  readonly interactionWindows?: WindowsInteraction
   /** Private service password, when authentication is enabled. */
   readonly password?: string
 }

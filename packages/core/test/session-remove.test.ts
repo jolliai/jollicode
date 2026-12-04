@@ -3,6 +3,7 @@ import { Effect, Layer, Scope } from "effect"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Database } from "@opencode/core/database/database"
+import { KVTable } from "@opencode/core/kv/sql"
 import { Bus } from "@opencode/core/bus"
 import { Instance } from "@opencode/core/instance/service"
 import { Location } from "@opencode/core/location"
@@ -100,6 +101,40 @@ describe("Session.remove", () => {
       expect(transportScopes.size).toBe(1)
       expect(yield* locations.keys).toEqual([])
       expect((yield* sessions.list()).data).toEqual([])
+    }),
+  )
+
+  it.effect("removes the Jolli records kept under the session's ID, so a reused ID starts clean", () =>
+    Effect.gen(function* () {
+      const temporary = yield* tmpdirScoped()
+      const sessions = yield* Session.Service
+      const { db } = yield* Database.Service
+      const removed = yield* sessions.create({
+        location: Location.Ref.make({ directory: AbsolutePath.make(temporary.path) }),
+      })
+      const kept = yield* sessions.create({
+        location: Location.Ref.make({ directory: AbsolutePath.make(temporary.path) }),
+      })
+      const keys = (id: Session.ID) => [
+        `jolli:verified-task:${id}`,
+        `jolli:course-owner:${id}`,
+        `jolli:course-title-admission:${id}`,
+        `jolli:course-skill-fork:${id}:prefix_`,
+      ]
+      yield* db
+        .insert(KVTable)
+        .values([...keys(removed.id), ...keys(kept.id)].map((key) => ({ key, value: "stored" })))
+        .run()
+
+      yield* sessions.remove(removed.id)
+
+      const remaining = yield* db.select({ key: KVTable.key }).from(KVTable).all()
+      expect(
+        remaining
+          .map((row) => row.key)
+          .filter((key) => key.startsWith("jolli:"))
+          .toSorted(),
+      ).toEqual(keys(kept.id).toSorted())
     }),
   )
 

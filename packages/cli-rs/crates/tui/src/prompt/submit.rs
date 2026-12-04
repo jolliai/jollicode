@@ -233,6 +233,8 @@ fn run(tui: &Tui, prompt: &Rc<Inner>, delivery: SessionInboxDelivery) -> bool {
                 agents,
                 skills,
                 delivery: Some(Some(delivery)),
+                // The plain API carries no interactive proof, so there is no command message ID to make retries exact.
+                experimental: None,
             };
             tui.app.spawn(
                 async move {

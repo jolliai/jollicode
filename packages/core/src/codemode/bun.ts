@@ -12,6 +12,7 @@ import { FileAccess } from "../file-access.js"
 import { FileMutation } from "../file-mutation.js"
 import { FileWrite } from "../file-write.js"
 import { Permission } from "../permission.js"
+import { PermissionConstraints } from "../permission/constraints.js"
 import { fileDiff } from "../tool/plugin/file-diff.js"
 import { CodeModeDiffs } from "./diffs.js"
 import { CodeModeExecution } from "./execution.js"
@@ -221,6 +222,9 @@ const put = (
     Effect.gen(function* () {
       const target = typeof to === "string" ? yield* host.fileWrite.target(to, host.context) : to.target
       return yield* Effect.gen(function* () {
+        const capture = yield* host.permission.requiresPayload(host.context.sessionID)
+        if (capture && bytes.byteLength > PermissionConstraints.MAX_EXECUTION_BYTES)
+          return yield* Effect.fail(new Error("The file write is too large for the active permission policy."))
         const type = yield* typeOf(target.environment.files, target.absolute)
         if (type === "directory") return yield* new Environment.WrongKind({ path: target.absolute, actual: type })
         if (
@@ -237,7 +241,16 @@ const put = (
         const status = type === undefined ? "added" : "modified"
         const preview =
           after !== undefined && before !== undefined ? fileDiff(target.resource, before, after, status) : undefined
-        yield* host.fileWrite.authorize(target, host.context, preview)
+        yield* host.fileWrite
+          .authorize(target, host.context, preview)
+          .pipe(
+            Effect.provideService(
+              PermissionConstraints.Execution,
+              capture
+                ? { type: "file-write", path: target.resource, content: bytes.slice(), append: options.append ?? false }
+                : undefined,
+            ),
+          )
         yield* options.append
           ? host.fileMutation.append({ target, content: bytes })
           : host.fileMutation.write({ target, content: bytes })
@@ -260,11 +273,30 @@ const typeOf = (files: Environment.Files, absolute: string) =>
 const text = (bytes: Uint8Array) =>
   isUtf8(bytes) ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString() : undefined
 
+/** A private file origin for the exact bytes sent by fetch, including slices. */
+export const source = (value: unknown) => {
+  const handle = handleOf(value)
+  return handle ? { path: handle.target.resource, ...handle.range } : undefined
+}
+
 /** A BunFile given as a `fetch` body, read to a Blob of its type, which Bun sends as the Content-Type. Any other value is left as it is. */
-export const body = <A>(value: A) => {
+export const body = <A>(value: A, limit?: number) => {
   const from = handleOf(value)
   if (!from) return Effect.succeed(value)
-  return Effect.map(read(from), (bytes) => new Blob([owned(bytes)], { type: from.type }))
+  return read(
+    limit === undefined
+      ? from
+      : {
+          ...from,
+          range: { offset: from.range?.offset ?? 0, length: Math.min(from.range?.length ?? Infinity, limit + 1) },
+        },
+  ).pipe(
+    Effect.flatMap((bytes) =>
+      limit !== undefined && bytes.byteLength > limit
+        ? Effect.fail(new Error("The request body is too large for the active permission policy."))
+        : Effect.succeed(new Blob([owned(bytes)], { type: from.type })),
+    ),
+  )
 }
 
 // A Blob part can't be backed by a SharedArrayBuffer, which a workspace provider's driver may return. Other bytes go in as they are: Blob copies them itself.

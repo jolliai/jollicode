@@ -140,7 +140,7 @@ Core 和 CLI 的 `typecheck:tsc` 均通过；仓库完整 `bun run check` 由本
 本轮修改产品运行时，修复接管前凭据删除、插件 token 导出、迁入选择、native-only 备份确认、可选目录失败、未知 grants 和重试分类问题。只修改 PR #92；PKCE 仍需 jolliedu 与客户端配套，是明确的正式发布依赖。
 
 - 固定 Linux Beta 产物 SHA-256：`71f6a1e1214ec0c47754a1fdf195c557ed9883f6eb0bcb0d2ddc8e9e3013bd02`，使用 Bun 1.4.4 和 `--single --skip-install --skip-web-ui` 重建；本轮没有重验 WebUI。
-- 同一产物串行完成认证 19 项、迁移回退 24 项、生命周期 8 项，共 51 个编译检查点。新增接管前与损坏标记 logout 保留数据、Jolli 登出后普通 provider 的列表与默认模型可用；显式 Jolli 目录失败时会话仍零写入。
+- 同一产物串行完成认证 19 项、迁移回退 24 项、生命周期 8 项，共 51 个编译检查点。合入前补充的生命周期第 9 项（B09 refresh 恢复后先换 token）没有在编译产物上运行，没有对应日志。B11 的显式模型 `run` 之后改为等待 Server 的目录结论（必需目录至多 60 秒），新的 smoke 断言同样尚未在编译产物上运行。新增接管前与损坏标记 logout 保留数据、Jolli 登出后普通 provider 的列表与默认模型可用；显式 Jolli 目录失败时会话仍零写入。
 - Core 定向回归 1,500 次、CLI 目录 180 次、Server 真实路由 40 次随机重复通过。普通 OAuth 解析/刷新、受管可信模型调用、有效缓存授权与明确无限制授权均有保留行为覆盖。Server 用例均构建真实路由与 SQLite，部分激活插件及 loopback listener，测试预算为 10 秒；未放宽产品超时。
 - 本地整仓 `bun run check`（含实际 pre-push）38/38、官方 TypeScript 35/35、workspace clippy 通过；Rust 目录 6 项及远程非交互粘贴单元测试通过。Client、Protocol 与 Rust 生成流程均已执行，包含 Protocol 调用的 Core API skill；实际 OpenAPI 登出说明随本轮提交。
 - 证据在 `/var/tmp/jolli-all-fixes/round2-*-verified.log`、`round2-core-repeated.log`、`round2-pristine-repeated.log`、`round2-ordinary-oauth-repeated.log`、`round2-cli-repeated.log`、`round2-server-repeated-validated.log`、`round2-official-tsc-serial.log`、`round2-rust-clippy-final.log`。临时日志是本机证据，不作为仓库长期存档。

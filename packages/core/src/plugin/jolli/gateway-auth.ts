@@ -10,6 +10,8 @@ export interface AccountIdentity {
   readonly deployment: string
   readonly tenant?: string
   readonly cacheIdentity: string
+  /** The gateway's stable account subject. Unlike `cacheIdentity`, it survives signing out and back in. */
+  readonly subject?: string
   readonly connection: Connection.Info
   readonly source: "stored" | "environment"
 }

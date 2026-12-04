@@ -16,7 +16,7 @@
  */
 export * as JolliEgressRuleStore from "./egress-rule-store.js"
 
-import { Cause, Clock, Context, Duration, Effect, Fiber, Layer, Option, Result, Schema, Scope, Semaphore } from "effect"
+import { Clock, Context, Duration, Effect, Fiber, Layer, Option, Result, Schema, Scope, Semaphore } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { KeyedMutex } from "../../effect/keyed-mutex.js"
@@ -138,6 +138,12 @@ export const make = Effect.fn("JolliEgressRuleStore.make")(function* (options: O
     return request ? options.cache.egressRulesCachePath(scopedRequest(request, org)) : undefined
   })
 
+  const stillScoped = (snapshot: GenerationState, scope: string, org: OrgScope | undefined) =>
+    Effect.gen(function* () {
+      if (!(yield* isCurrent(snapshot))) return false
+      return (yield* identity(org)) === scope && (yield* isCurrent(snapshot))
+    })
+
   function latest(snapshot: GenerationState, scope: string | undefined) {
     return (scope ? snapshot.tables.get(scope)?.recent[0] : undefined) ?? bundled()
   }
@@ -171,8 +177,7 @@ export const make = Effect.fn("JolliEgressRuleStore.make")(function* (options: O
       const result = Effect.isEffect(shared)
         ? yield* Effect.flatMap(Effect.forkIn(shared, scopeOwner), Fiber.join)
         : shared
-      if (!(yield* isCurrent(snapshot))) return "unavailable" as const
-      return (yield* identity(org)) === scope && (yield* isCurrent(snapshot)) ? result : ("unavailable" as const)
+      return (yield* stillScoped(snapshot, scope, org)) ? result : ("unavailable" as const)
     },
     (effect, _org, _revision, timeout) =>
       Effect.timeoutOrElse(effect, {
@@ -225,20 +230,20 @@ export const make = Effect.fn("JolliEgressRuleStore.make")(function* (options: O
       if (!base || !(yield* isCurrent(snapshot))) return "unavailable" as const
       const request = scopedRequest(base, org)
       if (options.cache.egressRulesCachePath(request) !== scope) return "unavailable" as const
-      yield* snapshot.snapshots.withLock(scope)(loadCached(snapshot, scope, request))
-      if (!(yield* isCurrent(snapshot))) return "unavailable" as const
+      yield* snapshot.snapshots.withLock(scope)(loadCached(snapshot, scope, org, request))
+      if (!(yield* stillScoped(snapshot, scope, org))) return "unavailable" as const
       const cached = accepted(snapshot, scope, revision)
       if (cached) return cached
       const answer = yield* fetchEgressRules(request, SCHEMA_VERSION).pipe(
         Effect.tapError((error) =>
-          Effect.logDebug("Jolli: could not fetch the egress rule table", { error: describe(error) }),
+          Effect.logDebug("Jolli: could not fetch the egress rule table", { status: error.status }),
         ),
         Effect.option,
       )
-      if (!(yield* isCurrent(snapshot))) return "unavailable" as const
+      if (!(yield* stillScoped(snapshot, scope, org))) return "unavailable" as const
       if (Option.isSome(answer)) {
         // Order the in-memory promotion and the disk rename together, including concurrent requests for other revisions.
-        const received = yield* snapshot.snapshots.withLock(scope)(accept(snapshot, scope, request, answer.value))
+        const received = yield* snapshot.snapshots.withLock(scope)(accept(snapshot, scope, org, request, answer.value))
         if (received?.revision === revision) return received
       }
       const available = accepted(snapshot, scope, revision)
@@ -251,10 +256,8 @@ export const make = Effect.fn("JolliEgressRuleStore.make")(function* (options: O
       return "unavailable" as const
     }).pipe(
       Effect.provide(http),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Jolli: could not make an egress rule table current", {
-          error: describe(Cause.squash(cause)),
-        }).pipe(Effect.as("unavailable" as const)),
+      Effect.catchCause(() =>
+        Effect.logWarning("Jolli: could not make an egress rule table current").pipe(Effect.as("unavailable" as const)),
       ),
     )
   }
@@ -263,39 +266,43 @@ export const make = Effect.fn("JolliEgressRuleStore.make")(function* (options: O
   const loadCached = Effect.fn("JolliEgressRuleStore.loadCached")(function* (
     snapshot: GenerationState,
     scope: string,
+    org: OrgScope | undefined,
     request: GatewayRequest,
   ) {
     if (!(yield* isCurrent(snapshot)) || snapshot.loaded.has(scope)) return
     snapshot.loaded.add(scope)
     const table = yield* options.cache.readEgressRulesCache(request)
-    if (!table || !(yield* isCurrent(snapshot)) || snapshot.tables.has(scope)) return
+    if (!table || snapshot.tables.has(scope) || !(yield* stillScoped(snapshot, scope, org))) return
     const rules = checked(table, table.vectors ?? (yield* bundledVectors))
-    if (rules) yield* remember(snapshot, scope, request, [rules])
+    if (rules) yield* remember(snapshot, scope, org, request, [rules])
   })
 
   const remember = Effect.fnUntraced(function* (
     snapshot: GenerationState,
     scope: string,
+    org: OrgScope | undefined,
     request: GatewayRequest,
     recent: CurrentRules[],
   ) {
-    if (!(yield* isCurrent(snapshot))) return
+    if (!(yield* stillScoped(snapshot, scope, org))) return
     const retain = yield* Effect.cachedWithTTL(
       options.cache.touchEgressRulesCache(request, snapshot.generation),
       "1 day",
     )
     yield* retain
-    if (yield* isCurrent(snapshot)) snapshot.tables.set(scope, { recent, retain })
+    if (yield* stillScoped(snapshot, scope, org)) snapshot.tables.set(scope, { recent, retain })
   })
 
   /** Take a served table as current once it passes, or reject it and say so to the gateway. */
   const accept = Effect.fn("JolliEgressRuleStore.accept")(function* (
     snapshot: GenerationState,
     scope: string,
+    org: OrgScope | undefined,
     request: GatewayRequest,
     table: EgressRules,
   ) {
-    if (!(yield* isCurrent(snapshot))) return
+    if (!(yield* stillScoped(snapshot, scope, org))) return
+    if (!/^[0-9a-f]{16}$/.test(table.revision)) return
     const held = latest(snapshot, scope)
     if (!held || held.revision === table.revision) return held
     const key = `${scope}|${table.revision}`
@@ -312,18 +319,14 @@ export const make = Effect.fn("JolliEgressRuleStore.make")(function* (options: O
     }
     snapshot.retryAfter.delete(key)
     yield* options.cache.writeEgressRulesCache(request, table, snapshot.generation)
-    yield* remember(snapshot, scope, request, [rules, held])
-    return (yield* isCurrent(snapshot)) ? rules : undefined
+    yield* remember(snapshot, scope, org, request, [rules, held])
+    return (yield* stillScoped(snapshot, scope, org)) ? rules : undefined
   })
 
   /** Tell the gateway this engine could not use `revision`. Fire and forget: a failure is only logged. */
   function report(request: GatewayRequest, revision: string) {
     return sendEgressReport(request, { kind: "guard_error", engine: ENGINE_VERSION, rules: revision }).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Jolli: could not report a rejected egress rule table", {
-          error: describe(Cause.squash(cause)),
-        }),
-      ),
+      Effect.catchCause(() => Effect.logWarning("Jolli: could not report a rejected egress rule table")),
       Effect.provide(http),
     )
   }
@@ -396,9 +399,4 @@ function checked(table: Pick<EgressRules, "schemaVersion" | "revision" | "rules"
       return cases.filter(supportsVector).every((vector) => vectorPasses(vector, rules)) ? rules : undefined
     }),
   )
-}
-
-/** What failed, by name and message alone: a cause can carry a request, and a request a credential. */
-function describe(error: unknown) {
-  return error instanceof Error ? `${error.name}: ${error.message}` : "unknown"
 }

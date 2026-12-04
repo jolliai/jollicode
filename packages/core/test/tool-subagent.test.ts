@@ -10,6 +10,7 @@ import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
 import { makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node"
+import { eq } from "drizzle-orm"
 import { Database } from "@opencode/core/database/database"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
@@ -20,9 +21,11 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Agent } from "@opencode/core/agent"
 import { Job } from "@opencode/core/job"
 import { JobTable } from "@opencode/core/job/sql"
+import { SessionTable } from "@opencode/core/session/sql"
 import { KV } from "@opencode/core/kv"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Session } from "@opencode/core/session"
+import { SessionAdmission } from "@opencode/core/session/admission"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
@@ -124,6 +127,7 @@ const subagentPluginSupervisor = makeLocationNode({
     }),
   ),
   deps: [
+    Database.node,
     Agent.node,
     Config.node,
     Model.node,
@@ -262,6 +266,10 @@ describe("SubagentTool", () => {
             },
           })
           const marker = yield* Deferred.await(admitted)
+          expect(marker.recovery.kind === "subagent" && marker.recovery.result).toMatchObject({
+            afterSeq: expect.any(Number),
+            assistantMessageID: expect.any(String),
+          })
           yield* jobs.pendingBackground.pipe(Effect.repeat({ until: (pending) => pending.length === 0 }))
           yield* sessions.wait(parent.id)
           const messages = (yield* sessions.context(parent.id)).filter((message) => message.type === "synthetic")
@@ -277,6 +285,9 @@ describe("SubagentTool", () => {
                 state: "completed",
               },
             }),
+          ])
+          expect(yield* SessionAdmission.snapshot(parent.id)).toEqual([
+            expect.objectContaining({ messageID: marker.notificationID, origin: "agent" }),
           ])
 
           // Reproduce a crash after admission but before acknowledgment using the real persisted row.
@@ -370,6 +381,46 @@ describe("SubagentTool", () => {
               type: "tool.execution",
               message: expect.stringContaining("Subagent depth limit reached (1)"),
             },
+          })
+          expect((yield* sessions.list({ parentID: parent.id })).data).toHaveLength(0)
+        }),
+      ),
+    ),
+  )
+
+  it.live("refuses a subagent for a session protected only through a bound ancestor", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          const sessions = yield* Session.Service
+          const root = yield* sessions.create({ location })
+          const parent = yield* sessions.create({ parentID: root.id, title: "parent" })
+          // Bound after the parent was created, so the parent carries no binding of its own.
+          const { db } = yield* Database.Service
+          yield* db
+            .update(SessionTable)
+            .set({ metadata: { jolli: { courseId: "shared:math:7", assistantId: "shared:math:8" } } })
+            .where(eq(SessionTable.id, root.id))
+            .run()
+          yield* withSubagent(parent.location)
+          const locations = yield* LocationServiceMap.Service
+          const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+
+          expect(
+            yield* executeTool(registry, {
+              sessionID: parent.id,
+              ...toolIdentity,
+              call: {
+                type: "tool-call",
+                id: "call-protected-subagent",
+                name: SubagentTool.name,
+                input: { agent: "reviewer", description: "protected", prompt: "should fail" },
+              },
+            }),
+          ).toEqual({
+            status: "error",
+            error: { type: "tool.execution", message: "课程子代理需要已获接纳的父请求。" },
           })
           expect((yield* sessions.list({ parentID: parent.id })).data).toHaveLength(0)
         }),

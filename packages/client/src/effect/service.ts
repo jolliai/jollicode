@@ -144,6 +144,13 @@ export const Info = Schema.Struct({
   version: Schema.optional(Schema.String),
   url: Schema.String,
   pid: Schema.Int.check(Schema.isGreaterThan(0)),
+  interactionSocket: Schema.optional(Schema.String),
+  interactionWindows: Schema.optional(
+    Schema.Struct({
+      port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
+      sealedKey: Schema.String,
+    }),
+  ),
   password: Schema.optional(Schema.String),
 })
 

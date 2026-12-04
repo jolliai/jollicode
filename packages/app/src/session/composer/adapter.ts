@@ -48,6 +48,7 @@ export function createActiveComposerAdapter(input: {
       directory: location().directory,
       handoff,
       api: server.api.session,
+      interactive: server.interactive?.session,
       file: server.api.file,
       data,
       current: () => data.session.get(id),

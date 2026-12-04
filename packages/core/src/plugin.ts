@@ -76,7 +76,11 @@ const layer = Layer.effect(
           release: holdUnsafe(),
         })
       })
-      const host = yield* PluginHost.make({ list }, plugin.id).pipe(Effect.provideContext(hostContext))
+      // Built-in transforms use the request fields directly. Course policies and admission callbacks
+      // still request an envelope, and external plugins retain the full hook snapshot.
+      const host = yield* PluginHost.make({ list }, plugin.id, plugin.source?.type !== "builtin").pipe(
+        Effect.provideContext(hostContext),
+      )
       const exit = yield* Effect.suspend(() => plugin.effect(host)).pipe(
         grouped,
         inherit,

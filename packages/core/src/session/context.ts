@@ -28,7 +28,10 @@ import { McpTool } from "../tool/mcp.js"
 import { ReferenceInstructions } from "../reference/instructions.js"
 import { SkillInstructions } from "../skill/instructions.js"
 import { Tool } from "../tool.js"
+import { JolliCourseSkills } from "../plugin/jolli/course-skills.js"
 import { modelTools } from "../tool/model-policy.js"
+import { SUBMIT_TASK_PERMISSION } from "@opencode/jolli/assignment"
+import { JolliCourseTaskBinding } from "../plugin/jolli/course-task-binding.js"
 import { WebSearch } from "../websearch.js"
 import { SessionCwd } from "./cwd.js"
 import { SessionCwdInstructions } from "./cwd-instructions.js"
@@ -96,6 +99,8 @@ const layer = Layer.effect(
     const db = (yield* Database.Service).db
     const discovery = yield* InstructionDiscovery.Service
     const entries = yield* InstructionEntry.Service
+    const courseSkills = yield* JolliCourseSkills.Service
+    const courseTasks = yield* JolliCourseTaskBinding.Service
     const flags = yield* Flag.Service
     const environment = yield* Environment.Service
     const location = yield* Location.Service
@@ -179,19 +184,23 @@ const layer = Layer.effect(
         { concurrency: "unbounded" },
       )
       const fallbackRef = session.model ?? agent.info.model
+      yield* courseSkills.refresh(sessionID, selected?.info ?? fallbackRef, policy)
       const policyModel = selected?.info ?? (fallbackRef && Model.Info.default(fallbackRef.providerID, fallbackRef.id))
+      const placement = modelTools({
+        model: policyModel,
+        websearch: hasWebSearch,
+        fullCodeMode: fullCodeMode && Tool.codeModeAvailable(policy),
+      })
+      // Student confirmation is a distinct model tool call, outside Code Mode programs.
+      const submitTaskPlacement = (yield* courseTasks(sessionID)) ? placement.direct : placement.hidden
+      submitTaskPlacement.add(SUBMIT_TASK_PERMISSION)
       const tools = yield* registry.snapshot(policy, {
         services,
         api: Context.make(CodeModeApi.Service, opencodeApi ? api : CodeModeApi.disabled).pipe(
           Context.add(Location.Service, location),
         ),
         ...(codeModeAgents ? { agents: Context.make(CodeModeAgents.Service, agentRunner) } : {}),
-        // An agent that can't run `execute` (such as explore) keeps every tool direct, so give it the flag-off policy.
-        tools: modelTools({
-          model: policyModel,
-          websearch: hasWebSearch,
-          fullCodeMode: fullCodeMode && Tool.codeModeAvailable(policy),
-        }),
+        tools: placement,
       })
       const cwd = yield* sessionCwd.current(session.id)
       const loaded = yield* Effect.all(
@@ -238,6 +247,7 @@ const layer = Layer.effect(
         selection.session.id,
         selection.instructions,
         model.ref,
+        { restoreForkTranscript: JolliCourseSkills.replayForkTranscript(selection.session, model.ref) },
       )
       return {
         session: selection.session,
@@ -285,6 +295,8 @@ export const node = makeLocationNode({
     InstructionBuiltIns.node,
     InstructionDiscovery.node,
     InstructionEntry.node,
+    JolliCourseSkills.node,
+    JolliCourseTaskBinding.node,
     Location.node,
     MachineInstructions.node,
     Environments.node,

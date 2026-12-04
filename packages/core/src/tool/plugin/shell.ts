@@ -14,9 +14,11 @@ import { Flag } from "../../flag.js"
 import { Job } from "../../job.js"
 import { FileAccess } from "../../file-access.js"
 import { Permission } from "../../permission.js"
+import { PermissionConstraints } from "../../permission/constraints.js"
 import { NonNegativeInt } from "../../schema.js"
 import { Session } from "../../session.js"
 import { SessionMessage } from "../../session/message.js"
+import { SessionAdmission } from "../../session/admission.js"
 import { SessionSchema } from "../../session/schema.js"
 import { Shell } from "../../shell.js"
 import { ShellPermissions } from "../../shell/permissions.js"
@@ -175,24 +177,25 @@ const notify = Effect.fnUntraced(function* (
 ) {
   const info = (yield* jobs.wait({ id: input.id })).info
   if (!info || info.status === "running") return
-  const output = info.status === "completed" ? yield* Deferred.await(input.settled) : undefined
-  const text = output ? (info.output ?? "") : info.status === "error" ? (info.error ?? "Command failed") : "Cancelled"
+  const state = info.status
+  const output = state === "completed" ? yield* Deferred.await(input.settled) : undefined
+  const text = output ? (info.output ?? "") : state === "error" ? (info.error ?? "Command failed") : "Cancelled"
   // A session deleted while its command ran has no one left to tell.
-  yield* sessions
-    .synthetic({
-      ...(info.notificationID ? { id: info.notificationID } : {}),
+  yield* SessionAdmission.withAutomation({ sessionID: input.sessionID, id: info.notificationID }, (id) =>
+    sessions.synthetic({
+      id,
       sessionID: input.sessionID,
       description: input.command,
       ...ShellResult.notification({
         jobID: input.id,
         shellID: input.shellID,
         command: input.command,
-        state: info.status,
+        state,
         text,
         output,
       }),
-    })
-    .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void))
+    }),
+  ).pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void))
   if (info.notificationID) yield* jobs.completeBackground(info.notificationID)
 })
 
@@ -337,6 +340,7 @@ export const Plugin = {
             })
       invocation.cwd = target.absolute
       const timeout = invocation.timeout
+      const codeModeParent = yield* CodeModeTool.Parent
       const requests = yield* ShellPermissions.requests(access, {
         command: invocation.command,
         program: invocation.shell,
@@ -351,6 +355,13 @@ export const Plugin = {
         requests,
         (request) => permission.assert({ ...request, ...Permission.invocation(context) }),
         { discard: true },
+      ).pipe(
+        Effect.provideService(PermissionConstraints.Execution, {
+          type: "shell",
+          command: invocation.command,
+          program: invocation.shell,
+          ...(codeModeParent ? { codeModeParent } : {}),
+        }),
       )
       // Approval can outlive the directory, so validate immediately before spawning.
       const workdir = yield* Environment.typeFollowing(target.environment.files, target.absolute).pipe(

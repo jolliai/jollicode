@@ -3,6 +3,7 @@ export * as Form from "./form.js"
 import { Form } from "@opencode/schema/form"
 import { Cache, Context, Deferred, Duration, Effect, Exit, Layer, Option, Schema } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { SessionFeedback } from "./session/feedback.js"
 import { Bus } from "./bus.js"
 
 const RETENTION = Duration.minutes(10)
@@ -190,6 +191,7 @@ export const layer = Layer.effect(
             sessionID: entry.form.sessionID,
             answer: input.answer,
           })
+          if (yield* SessionFeedback.Interactive) SessionFeedback.markReply(next)
           yield* Cache.set(forms, input.id, { ...entry, state: next })
           yield* Deferred.succeed(entry.deferred, next)
         }),

@@ -244,6 +244,23 @@ const modelSwitched = (message: SessionMessage.ModelSelected, model: Model.Ref):
   return [Message.effort({ effort: to.effort, previous: from.effort })]
 }
 
+/** Host-rendered task context beside an opaque native window, never text supplied by that window. */
+export const nativeCheckpointSidecar = (message: SessionMessage.CompactionCompleted): Message | undefined => {
+  const lists = checkpointLists(message)
+  if (lists.length === 0) return
+  return Message.make({
+    id: message.id,
+    role: "user",
+    content: `${lists.map((list) => list.note).join(" ")}\n\n${lists.map((list) => list.block).join("\n\n")}`,
+  })
+}
+
+const checkpointLists = (message: SessionMessage.CompactionCompleted) =>
+  [
+    { block: SessionCompactionSubagents.format(message), note: SessionCompactionSubagents.NOTE },
+    { block: SessionCompactionBackground.format(message), note: SessionCompactionBackground.NOTE },
+  ].filter((list) => list.block)
+
 function toLLMMessage(message: SessionMessage.Info, model: Model.Ref, providerMetadataKey: string): Message[] {
   switch (message.type) {
     case "agent-switched":
@@ -278,7 +295,7 @@ function toLLMMessage(message: SessionMessage.Info, model: Model.Ref, providerMe
     case "skill":
       return [Message.make({ id: message.id, role: "user", content: message.text })]
     case "system":
-      return [Message.system(message.text)]
+      return [Message.make({ id: message.id, role: "system", content: message.text })]
     case "shell":
       // Background shell results enter context once, through their completion inbox item.
       if (message.metadata?.background === true) return []
@@ -293,19 +310,15 @@ function toLLMMessage(message: SessionMessage.Info, model: Model.Ref, providerMe
       return assistant(message, model, providerMetadataKey)
     case "compaction": {
       if (message.status !== "completed") return []
-      const lists = [
-        { block: SessionCompactionSubagents.format(message), note: SessionCompactionSubagents.NOTE },
-        { block: SessionCompactionBackground.format(message), note: SessionCompactionBackground.NOTE },
-      ].filter((list) => list.block)
+      // History selection only keeps native windows the target model can replay.
+      if (message.native?.messages !== undefined) {
+        const sidecar = nativeCheckpointSidecar(message)
+        return [...decodeNativeWindow(message.native.messages), ...(sidecar ? [sidecar] : [])]
+      }
+      const lists = checkpointLists(message)
       // Tags hold only their lists; what they mean is said once, outside them.
       const notes = lists.map((list) => list.note).join(" ")
       const listed = lists.map((list) => list.block).join("\n\n")
-      // History selection only keeps native windows the target model can replay.
-      if (message.native?.messages !== undefined) {
-        const window = decodeNativeWindow(message.native.messages)
-        if (!listed) return [...window]
-        return [...window, Message.make({ id: message.id, role: "user", content: `${notes}\n\n${listed}` })]
-      }
       // A background summary can be older than the checkpoint; the lists are read when it is saved.
       const intro =
         lists.length === 0

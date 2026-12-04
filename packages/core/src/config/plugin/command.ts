@@ -9,9 +9,13 @@ import path from "path"
 import { Effect, Result, SchemaIssue, SchemaParser } from "effect"
 import { ChildProcess } from "effect/process"
 import { Agent } from "../../agent.js"
+import { Command } from "../../command.js"
 import { Config } from "../../config.js"
 import { Location } from "../../location.js"
+import { JolliSessionGate } from "../../plugin/jolli/session-gate.js"
 import { Session } from "../../session.js"
+import { SessionAdmission } from "../../session/admission.js"
+import { SessionStore } from "../../session/store.js"
 import { SubagentJob } from "../../session/subagent-job.js"
 import { ShellSelect } from "../../shell/select.js"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -36,6 +40,7 @@ export const Plugin = define({
     const processes = yield* AppProcess.Service
     const shell = yield* ShellSelect.Service
     const sessions = yield* Session.Service
+    const store = yield* SessionStore.Service
     const agents = yield* Agent.Service
     const subagents = yield* SubagentJob.Service
     const load = Effect.fn("ConfigCommandPlugin.load")(function* () {
@@ -58,7 +63,12 @@ export const Plugin = define({
             execute: (input) =>
               Effect.gen(function* () {
                 const agent = command.agent === undefined ? undefined : Agent.ID.make(command.agent)
-                const commandAgent = agent === undefined ? undefined : (yield* ctx.agent.get({ agentID: agent })).data
+                const commandAgent =
+                  agent === undefined
+                    ? undefined
+                    : (yield* ctx.agent
+                        .get({ agentID: agent })
+                        .pipe(Effect.mapError((error) => Command.UnstartedError.from(name, error)))).data
                 const model =
                   command.model === undefined
                     ? commandAgent?.model
@@ -67,12 +77,24 @@ export const Plugin = define({
                         providerID: command.model.providerID,
                         ...(command.model.variant === undefined ? {} : { variant: command.model.variant }),
                       }
-                const text = yield* evaluateTemplate(command.template, input.prompt.text, {
+                const runSubagent = subagent ?? commandAgent?.mode === "subagent"
+                if (runSubagent && (yield* JolliSessionGate.protectedSession(store, input.sessionID)))
+                  return yield* new Command.UnstartedError({
+                    command: name,
+                    message: "课程会话暂不支持子代理配置命令。",
+                  })
+                const expanded = yield* evaluateTemplate(command.template, input.prompt.text, {
+                  command: name,
                   location,
                   processes,
                   shell,
+                  beforeShell: JolliSessionGate.protectedSession(store, input.sessionID).pipe(
+                    Effect.flatMap((protectedSession) =>
+                      protectedSession ? Effect.fail(new Error("课程会话的命令模板不能执行 shell。")) : Effect.void,
+                    ),
+                  ),
                 })
-                if (subagent ?? commandAgent?.mode === "subagent") {
+                if (runSubagent) {
                   const parent = yield* sessions.get(input.sessionID)
                   const selected = yield* agents.select(agent ?? parent.agent)
                   const child = yield* sessions.create({
@@ -84,7 +106,7 @@ export const Plugin = define({
                   yield* sessions.prompt({
                     ...input.prompt,
                     sessionID: child.id,
-                    text: ["You are a subagent spawned by another session.", text].join("\n"),
+                    text: ["You are a subagent spawned by another session.", expanded.text].join("\n"),
                     resume: false,
                   })
                   const recovery = {
@@ -102,12 +124,22 @@ export const Plugin = define({
                   if (session.agent !== agent) yield* ctx.session.switchAgent({ sessionID: input.sessionID, agent })
                 }
                 if (model !== undefined) yield* ctx.session.switchModel({ sessionID: input.sessionID, model })
-                yield* ctx.session.prompt({
-                  ...input.prompt,
-                  sessionID: input.sessionID,
-                  text,
-                  delivery: input.delivery,
-                })
+                yield* SessionAdmission.withExpandedCommand(
+                  {
+                    sessionID: input.sessionID,
+                    messageID: input.experimental?.messageID,
+                    name,
+                    text: input.prompt.text,
+                  },
+                  expanded,
+                  ctx.session.prompt({
+                    ...input.prompt,
+                    sessionID: input.sessionID,
+                    id: input.experimental?.messageID,
+                    text: expanded.text,
+                    delivery: input.delivery,
+                  }),
+                )
               }).pipe(Effect.asVoid),
           })
         }
@@ -169,18 +201,26 @@ function evaluateTemplate(
   template: string,
   input: string,
   services: {
+    readonly command: string
     readonly location: Location.Info
     readonly processes: AppProcess.Interface
     readonly shell: ShellSelect.Interface
+    readonly beforeShell: Effect.Effect<void, Error>
   },
 ) {
   return Effect.gen(function* () {
     const expansion = CommandTemplate.substitute(template, input)
     const commands = CommandTemplate.shellCommands(expansion)
-    if (commands.length === 0) return expansion.text
+    if (commands.length === 0) return expansion
     if (commands.some((command) => expansion.ranges.some(([start, end]) => start < command.end && end > command.start)))
-      return yield* Effect.fail(new Error("Command arguments cannot be interpolated into shell commands"))
-    const shell = yield* services.shell.resolve({ priority: "config" })
+      return yield* new Command.UnstartedError({
+        command: services.command,
+        message: "Command arguments cannot be interpolated into shell commands",
+      })
+    const shell = yield* services.beforeShell.pipe(
+      Effect.andThen(services.shell.resolve({ priority: "config" })),
+      Effect.mapError((error) => Command.UnstartedError.from(services.command, error)),
+    )
     const outputs = yield* Effect.forEach(
       commands,
       (command) =>
@@ -204,6 +244,6 @@ function evaluateTemplate(
           ),
       { concurrency: 2 },
     )
-    return CommandTemplate.withShellOutput(expansion, outputs).text
+    return CommandTemplate.withShellOutput(expansion, outputs)
   })
 }

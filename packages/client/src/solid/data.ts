@@ -2019,7 +2019,10 @@ export function createData(config: CreateDataInput) {
       // upsert that same ID with the server's payload. Server admission is
       // idempotent per ID, so retrying with the identical payload cannot
       // double-admit.
-      prompt(input: SessionPromptInput & { gate?: Promise<unknown>; prepare?: () => Promise<unknown> }) {
+      prompt(
+        input: SessionPromptInput & { gate?: Promise<unknown>; prepare?: () => Promise<unknown> },
+        send?: OpenCodeClient["session"]["prompt"],
+      ) {
         const { gate, prepare, ...request } = input
         const id = request.id ?? SessionMessage.ID.create()
         // A retry may reuse an ID that is already rendered — and possibly
@@ -2054,7 +2057,7 @@ export function createData(config: CreateDataInput) {
           request.sessionID,
           async () => {
             await prepare?.()
-            return api().session.prompt({ ...request, id })
+            return (send ?? api().session.prompt)({ ...request, id })
           },
           gate,
         ).catch((error) => {
@@ -2344,8 +2347,12 @@ export function createData(config: CreateDataInput) {
             `session.form:${sessionID}:${sessionID === "global" ? locationKey(ref ?? defaultLocation()) : ""}`,
           )
         },
-        reply(input: SessionFormReplyInput, ref?: LocationRef) {
-          return settleForm(input, ref, api().session.form.reply(input, formRequestOptions(input.sessionID, ref)))
+        reply(input: SessionFormReplyInput, ref?: LocationRef, send?: OpenCodeClient["session"]["form"]["reply"]) {
+          return settleForm(
+            input,
+            ref,
+            (send ?? api().session.form.reply)(input, formRequestOptions(input.sessionID, ref)),
+          )
         },
         cancel(input: SessionFormCancelInput, ref?: LocationRef) {
           return settleForm(input, ref, api().session.form.cancel(input, formRequestOptions(input.sessionID, ref)))

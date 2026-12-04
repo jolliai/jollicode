@@ -257,6 +257,8 @@ function successfulGrep(inboxID: string): V2Event[] {
 async function run(input: {
   turn: (inboxID: string) => V2Event[]
   pendingForms?: FormInfo[]
+  auto?: boolean
+  reply?: (input: { requestID: string; decision: string }) => Promise<void>
   standalone?: boolean
   format?: "default" | "json"
   cancel?: (input: { sessionID: string; formID: string }) => Promise<void>
@@ -292,6 +294,7 @@ async function run(input: {
   })()
   spyOn(sdk.event, "subscribe").mockImplementation((() => stream) as typeof sdk.event.subscribe)
   spyOn(sdk.permission, "list").mockImplementation(() => ok([]) as never)
+  spyOn(sdk.permission, "reply").mockImplementation((request) => (input.reply?.(request) ?? ok(undefined)) as never)
   spyOn(sdk.session.form, "list").mockImplementation(
     (request) => ok(input.pendingForms?.filter((item) => item.sessionID === request.sessionID) ?? []) as never,
   )
@@ -338,7 +341,7 @@ async function run(input: {
     files: [],
     thinking: false,
     format: input.format ?? "default",
-    auto: false,
+    auto: input.auto ?? false,
     standalone: input.standalone ?? false,
     signal: input.signal ?? new AbortController().signal,
     renderTool: input.renderTool ?? (() => Promise.resolve()),
@@ -454,6 +457,40 @@ describe("runNonInteractivePrompt", () => {
     ).toEqual([
       expect.objectContaining({ type: "step_start", part: expect.objectContaining({ messageID: "msg_assistant" }) }),
       expect.objectContaining({ type: "text", part: expect.objectContaining({ text: "projected answer" }) }),
+    ])
+  })
+
+  test("auto mode rejects strong confirmation requests while preserving ordinary once approval", async () => {
+    const replies: Array<{ requestID: string; decision: string }> = []
+    await capture({
+      auto: true,
+      reply: (input) => {
+        replies.push(input)
+        return ok(undefined)
+      },
+      turn: (inboxID) => [
+        prompted(inboxID),
+        ...[false, true].map(
+          (required): V2Event => ({
+            id: `evt_permission_${required}`,
+            created: 1,
+            type: "permission.asked",
+            location,
+            data: {
+              id: required ? "per_required" : "per_ordinary",
+              sessionID: "ses_1",
+              action: "webfetch",
+              resources: ["https://example.com/"],
+              ...(required ? { experimental: { confirmation: "required" as const } } : {}),
+            },
+          }),
+        ),
+        settled(),
+      ],
+    })
+    expect(replies).toEqual([
+      expect.objectContaining({ requestID: "per_ordinary", decision: "once" }),
+      expect.objectContaining({ requestID: "per_required", decision: "reject" }),
     ])
   })
 

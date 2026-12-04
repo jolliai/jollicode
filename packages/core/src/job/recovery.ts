@@ -1,4 +1,5 @@
 import { VideoID } from "@opencode/schema/generate"
+import { SessionMessage } from "@opencode/schema/session-message"
 import { Schema } from "effect"
 import { SessionSchema } from "../session/schema.js"
 
@@ -25,6 +26,11 @@ const subagent = {
   agent: Schema.String,
   description: Schema.String,
 }
+const SubagentResult = Schema.Struct({
+  afterSeq: Schema.Int,
+  assistantMessageID: SessionMessage.ID,
+})
+export type SubagentResult = typeof SubagentResult.Type
 
 const CodeMode = Schema.Struct({ kind: Schema.Literal("codemode"), sessionID: SessionSchema.ID, jobID: Schema.String })
 export const OutstandingItem = Schema.Union([
@@ -45,6 +51,7 @@ export const RecoverySchema = Schema.Union([
     ...subagent,
     parentSessionID: SessionSchema.ID,
     outstanding: Schema.optionalKey(Schema.Array(OutstandingItem)),
+    result: Schema.optionalKey(SubagentResult),
   }),
 ])
 

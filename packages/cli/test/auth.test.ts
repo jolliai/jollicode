@@ -385,6 +385,30 @@ describe("auth command", () => {
     expect(requests.filter((entry) => entry.includes("/api/integration"))).toEqual([])
   })
 
+  test("refuses a credential argument for a managed integration instead of signing the whole account out", async () => {
+    const requests: string[] = []
+    using server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        const url = new URL(request.url)
+        requests.push(`${request.method} ${url.pathname}`)
+        if (url.pathname === "/api/info") return status()
+        if (url.pathname === "/api/experimental/credential/policies")
+          return Response.json({
+            data: [{ integrationID: "jolli", single: true, export: false, create: false, import: false, logout: true }],
+          })
+        return new Response("Not found", { status: 404 })
+      },
+    })
+
+    const result = await cli(["auth", "logout", "jolli", "cred_test", "--server", server.url.toString()])
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toContain(
+      "jolli signs out its host-managed account as a whole; omit the credential argument.",
+    )
+    expect(requests.filter((entry) => entry.startsWith("DELETE"))).toEqual([])
+  })
+
   test("requires a target outside an interactive terminal, including through acp --login", async () => {
     const [result, acp] = await Promise.all([cli(["auth", "login"]), cli(["acp", "--login"])])
     expect(result.exitCode).toBe(1)

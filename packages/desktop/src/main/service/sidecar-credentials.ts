@@ -1,9 +1,10 @@
 export * as SidecarCredentials from "./sidecar-credentials"
 
 import { Brand } from "@opencode/util/brand"
+import { LocalInteraction } from "@opencode/util/local-interaction"
 import type { ServerReadyData } from "../../shared/ipc-contract"
 
-export type Data = ServerReadyData & { password: string | null }
+export type Data = { url: string; password: string | null } & LocalInteraction.Endpoint
 
 // The renderer talks to the sidecar without an Authorization header; the main process adds it from
 // here so GET requests stay CORS-simple and skip the preflight round trip. Both the initial connection
@@ -30,7 +31,9 @@ export function onChange(listener: () => void) {
 
 /** What the renderer learns about the sidecar: its origin, never its credential. */
 export function ready(data: Data): ServerReadyData {
-  return { url: data.url }
+  const endpoint = { url: data.url }
+
+  return LocalInteraction.available(data) ? { ...endpoint, localInteraction: true } : endpoint
 }
 
 /** The Basic credential for a request to the sidecar origin, or undefined for any other URL. */

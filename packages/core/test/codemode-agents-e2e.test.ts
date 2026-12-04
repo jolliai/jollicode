@@ -57,6 +57,7 @@ const pluginSupervisor = makeLocationNode({
     }),
   ),
   deps: [
+    Database.node,
     Agent.node,
     CodeModeAgents.node,
     Config.node,

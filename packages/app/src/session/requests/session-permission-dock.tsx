@@ -13,9 +13,11 @@ const isString = Schema.is(Schema.String)
 export function SessionPermissionDock(props: {
   request: PermissionRequest
   responding: boolean
+  canConfirm?: boolean
   onDecide: (response: "once" | "always" | "reject") => void
 }) {
   const language = useLanguage()
+  const required = () => props.request.experimental?.confirmation === "required"
 
   const toolDescription = () => {
     const key = `settings.permissions.tool.${props.request.action}.description`
@@ -52,15 +54,24 @@ export function SessionPermissionDock(props: {
             <Button variant="ghost" size="normal" onClick={() => props.onDecide("reject")} disabled={props.responding}>
               {language.t("ui.permission.deny")}
             </Button>
+            <Show when={!required()}>
+              <Button
+                variant="neutral"
+                size="normal"
+                onClick={() => props.onDecide("always")}
+                disabled={props.responding}
+              >
+                {language.t("ui.permission.allowAlways")}
+              </Button>
+            </Show>
             <Button
-              variant="neutral"
+              variant="submit"
               size="normal"
-              onClick={() => props.onDecide("always")}
-              disabled={props.responding}
+              onClick={(event: MouseEvent) => {
+                if (!required() || event.isTrusted) props.onDecide("once")
+              }}
+              disabled={props.responding || (required() && !props.canConfirm)}
             >
-              {language.t("ui.permission.allowAlways")}
-            </Button>
-            <Button variant="submit" size="normal" onClick={() => props.onDecide("once")} disabled={props.responding}>
               {language.t("ui.permission.allowOnce")}
             </Button>
           </div>

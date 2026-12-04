@@ -56,6 +56,17 @@ export function trim(source: Info): Info {
   return slice(source, start, start + source.text.trim().length)
 }
 
+/** The contiguous pieces supplied by the template or host. */
+export function untyped(source: Info): string[] {
+  let end = 0
+  const pieces = source.ranges.map(([start, next]) => {
+    const piece = source.text.slice(end, start)
+    end = next
+    return piece
+  })
+  return [...pieces, source.text.slice(end)].filter(Boolean)
+}
+
 /**
  * `source.text[start, end)` replaced by `replacement`. Ranges after the span shift with it; a range the span
  * cuts keeps what lies outside it.

@@ -1,6 +1,9 @@
 import { Brand } from "@opencode/util/brand"
+import { LocalInteraction } from "@opencode/util/local-interaction"
+import { NodeServices } from "@effect/platform-node"
+import type { Jolli } from "@opencode/schema/jolli"
 import { Service, type Endpoint, type EnsureOptions } from "@opencode/client/effect/service"
-import { ClientError, isUnauthorizedError, OpenCode } from "@opencode/client/promise"
+import { ClientError, isUnauthorizedError, OpenCode, type OpenCodeClient } from "@opencode/client/promise"
 import { OPENCODE_VERSION } from "../version"
 import { Effect, Option, Redacted } from "effect"
 import { Server, Standalone } from "../commands/commands"
@@ -16,6 +19,7 @@ export type Args = {
   /** Start the background service when none is running. When false, use a standalone server instead. */
   readonly autostart?: boolean
   readonly onStart?: EnsureOptions["onStart"]
+  readonly interactive?: boolean
 }
 
 export type Resolved = {
@@ -23,6 +27,13 @@ export type Resolved = {
   readonly service?: ReturnType<typeof managedService>
   /** A private server started for this command alone. */
   readonly standalone?: boolean
+  readonly interactivePrompt?: OpenCodeClient["session"]["prompt"]
+  readonly interactiveCommand?: OpenCodeClient["session"]["command"]
+  readonly interactivePermissionReply?: OpenCodeClient["permission"]["reply"]
+  readonly interactiveFormReply?: OpenCodeClient["session"]["form"]["reply"]
+  readonly interactiveCourseTask?: (
+    input: Omit<Parameters<OpenCodeClient["rpc"]["call"]>[0], "rpcID" | "method"> & { method: Jolli.CourseTaskMethod },
+  ) => ReturnType<OpenCodeClient["rpc"]["call"]>
 }
 
 export const resolve = Effect.fn("cli.server-connection.resolve")(function* (args: Args = {}) {
@@ -49,22 +60,101 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
       process.stderr.write(
         `Warning: Server at ${endpoint.url} has version ${health.version}; this client is ${OPENCODE_VERSION}. Continuing anyway.\n`,
       )
-    return { endpoint } satisfies Resolved
+    return {
+      endpoint,
+      service: undefined,
+      interactivePrompt: undefined,
+      interactiveCommand: undefined,
+      interactivePermissionReply: undefined,
+      interactiveFormReply: undefined,
+      interactiveCourseTask: undefined,
+    } satisfies Resolved
   }
   if (standalone || (yield* ServiceConfig.read()).disabled === true) {
-    return { endpoint: yield* start(), standalone: true } satisfies Resolved
+    return yield* startStandalone(args.interactive)
   }
 
   const mismatch = args.mismatch ?? "ignore"
   const options = yield* ServiceConfig.options({ checkVersion: mismatch !== "ignore" })
   if (args.autostart === false) {
     const endpoint = yield* Service.discover({ ...options, version: undefined })
-    if (!endpoint) return { endpoint: yield* start(), standalone: true } satisfies Resolved
-    return { endpoint, service: managedService(options) } satisfies Resolved
+    if (!endpoint) return yield* startStandalone(args.interactive)
+    return {
+      endpoint,
+      service: managedService(options),
+      ...managedInteraction(endpoint, options, args.interactive),
+    } satisfies Resolved
   }
+  const endpoint = yield* resolveManaged({ ...options, onStart: args.onStart }, mismatch)
   return {
-    endpoint: yield* resolveManaged({ ...options, onStart: args.onStart }, mismatch),
+    endpoint,
     service: managedService(options),
+    ...managedInteraction(endpoint, options, args.interactive),
+  } satisfies Resolved
+})
+
+function managedInteraction(endpoint: Endpoint, options: EnsureOptions, interactive?: boolean) {
+  const send = async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = new URL(String(input))
+    if (url.origin !== new URL(endpoint.url).origin || init?.method !== "POST" || typeof init.body !== "string")
+      throw new Error("Unexpected request on the local interactive transport")
+    // Any running version: a newer client may have replaced the service this TUI started with, as reconnect allows.
+    const current = await Effect.runPromise(
+      Service.discover({ ...options, version: undefined }).pipe(Effect.provide(NodeServices.layer)),
+    )
+    const authorization = current && Service.headers(current)?.authorization
+    if (!current || !authorization || new URL(current.url).origin !== url.origin)
+      throw new Error("Local interactive service unavailable")
+    return LocalInteraction.response(
+      await LocalInteraction.sendOrFallback({
+        endpoint: current,
+        origin: url.origin,
+        target: url.pathname + url.search,
+        body: init.body,
+        authorization,
+        ...(init.signal ? { signal: init.signal } : {}),
+      }),
+    )
+  }
+  const client =
+    interactive && LocalInteraction.available(endpoint)
+      ? OpenCode.make({
+          baseUrl: endpoint.url,
+          fetch: Object.assign(send, { preconnect: fetch.preconnect }),
+        })
+      : undefined
+  return {
+    interactivePrompt: client?.session.prompt,
+    interactiveCommand: client?.session.command,
+    interactivePermissionReply: client?.permission.reply,
+    interactiveFormReply: client?.session.form.reply,
+    interactiveCourseTask: client
+      ? (input: Parameters<NonNullable<Resolved["interactiveCourseTask"]>>[0]) =>
+          client.rpc.call({ ...input, rpcID: "jolli.course-task" })
+      : undefined,
+  }
+}
+
+const startStandalone = Effect.fnUntraced(function* (interactive?: boolean) {
+  const {
+    interactivePrompt,
+    interactiveCommand,
+    interactivePermissionReply,
+    interactiveFormReply,
+    interactiveCourseTask,
+    ...endpoint
+  } = yield* start({
+    interactive,
+  })
+  return {
+    endpoint,
+    interactivePrompt,
+    interactiveCommand,
+    interactivePermissionReply,
+    interactiveFormReply,
+    interactiveCourseTask,
+    standalone: true,
+    service: undefined,
   } satisfies Resolved
 })
 

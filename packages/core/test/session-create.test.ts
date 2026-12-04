@@ -30,6 +30,7 @@ import { SessionInbox } from "@opencode/core/session/inbox"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionTable } from "@opencode/core/session/sql"
+import { JolliSessionBinding } from "@opencode/core/plugin/jolli/session-binding"
 import { SessionStore } from "@opencode/core/session/store"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { Workspace } from "@opencode/core/workspace"
@@ -490,6 +491,33 @@ describe("Session.create", () => {
       expect(
         yield* session.setMetadata({ sessionID: Session.ID.create(), metadata: replacement }).pipe(Effect.flip),
       ).toBeInstanceOf(Session.NotFoundError)
+    }),
+  )
+
+  it.effect("a fork keeps the course binding its source only inherited from an ancestor", () =>
+    Effect.gen(function* () {
+      const session = yield* Session.Service
+      const bus = yield* Bus.Service
+      const { db } = yield* Database.Service
+      const parent = yield* session.create({ location })
+      const child = yield* session.create({ parentID: parent.id })
+      yield* session.prompt({ sessionID: child.id, text: "Fork context", resume: false })
+      yield* SessionInbox.promote(db, bus, child.id, "steer")
+      // Bound after the child was created, so the child is protected only through its parent.
+      const binding = { courseId: "shared:math:7", assistantId: "shared:math:8" }
+      yield* db
+        .update(SessionTable)
+        .set({ metadata: { jolli: binding } })
+        .where(eq(SessionTable.id, parent.id))
+        .run()
+      expect(yield* JolliSessionBinding.isProtected(db, child.id)).toBe(true)
+      expect((yield* session.get(child.id)).metadata).toBeUndefined()
+
+      const forked = yield* session.fork({ sessionID: child.id })
+
+      expect(forked.parentID).toBeUndefined()
+      expect(forked.metadata).toEqual({ jolli: binding })
+      expect(yield* JolliSessionBinding.isProtected(db, forked.id)).toBe(true)
     }),
   )
 

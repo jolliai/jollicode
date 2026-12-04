@@ -4,6 +4,7 @@ import { Brand } from "@opencode/util/brand"
 import { NodeHttpServer } from "@effect/platform-node"
 import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel"
 import { Bus } from "@opencode/core/bus"
+import { PermissionConstraints } from "@opencode/core/permission/constraints"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { Automation } from "@opencode/core/automation"
 import { SessionSearchBuild } from "@opencode/core/session/search-build"
@@ -15,7 +16,8 @@ import { hasMcpClientTicketURL } from "@opencode/protocol/groups/mcp"
 import { isMachineLinkUpgrade } from "@opencode/protocol/groups/machine"
 import { isPairingConnectURL } from "@opencode/protocol/groups/server"
 import { Global } from "@opencode/util/global"
-import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Scope } from "effect"
+import { LocalInteraction } from "@opencode/util/local-interaction"
+import { Cause, Context, Effect, Exit, Latch, Layer, Option, type Redacted, Ref, Scope } from "effect"
 import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { NetAddress } from "effect/net"
 import { createServer } from "node:http"
@@ -27,6 +29,7 @@ import { withoutParentSpan } from "./request-tracing"
 import { RequestSite } from "./request-site"
 import { createRoutes } from "./routes"
 import { ServerInfo } from "./server-info"
+import { InteractivePrompt } from "./interactive-prompt"
 import { Status } from "./service-status"
 import type { ServerOptions } from "./options"
 
@@ -34,6 +37,7 @@ export interface Lifecycle<E = never, R = never> {
   readonly onListen: (
     address: NetAddress.SocketAddress,
     shutdown: Effect.Effect<void>,
+    interactionPort?: number,
   ) => Effect.Effect<Effect.Effect<void>, E, R>
 }
 
@@ -54,7 +58,11 @@ const errorResponseLogger = HttpMiddleware.make((app) =>
 )
 
 export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
-  options: ServerOptions,
+  options: ServerOptions & {
+    readonly interactivePrompt?: Redacted.Redacted
+    readonly interactionSocket?: string
+    readonly interactionWindowsKey?: Redacted.Redacted
+  },
   lifecycle?: Lifecycle<E, R>,
   transform?: Transform,
   remoteURLs?: () => ReadonlyArray<string>,
@@ -96,8 +104,34 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
       errorResponseLogger,
     )
     .pipe(Effect.provide(NodeHttpServer.layerHttpServices), withoutParentSpan)
+  const privatePort = yield* Effect.gen(function* () {
+    if (!options.interactionSocket && !options.interactionWindowsKey) return
+    const server = createServer()
+    const privateHTTP = yield* NodeHttpServer.make(
+      () => server,
+      options.interactionSocket ? { path: options.interactionSocket } : { host: "127.0.0.1", port: 0 },
+    )
+    yield* Effect.addFinalizer(() => Effect.sync(() => server.closeAllConnections()))
+    yield* privateHTTP
+      .serve(
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest
+          const path = new URL(request.url, "http://localhost").pathname
+          if (request.method !== "POST" || !LocalInteraction.allows(path))
+            return HttpServerResponse.empty({ status: 404 })
+          return yield* app.pipe(
+            Effect.provideService(InteractivePrompt.Local, !!options.interactionSocket),
+            Effect.provideService(InteractivePrompt.WindowsKey, options.interactionWindowsKey),
+          )
+        }).pipe(RequestSite.middleware(options)),
+        errorResponseLogger,
+      )
+      .pipe(Effect.provide(NodeHttpServer.layerHttpServices), withoutParentSpan)
+    const address = server.address()
+    return address && typeof address !== "string" ? address.port : undefined
+  })
   if (lifecycle)
-    yield* lifecycle.onListen(bound.http.address, shutdown.open.pipe(Effect.asVoid)).pipe(
+    yield* lifecycle.onListen(bound.http.address, shutdown.open.pipe(Effect.asVoid), privatePort).pipe(
       Effect.flatMap((cleanup) =>
         Effect.addFinalizer(() => Scope.close(bound.scope, Exit.void).pipe(Effect.andThen(cleanup))),
       ),
@@ -116,13 +150,21 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
   // Built without the startup span: route handlers and background fibers capture this context, and would
   // otherwise nest every request and session turn for the life of the process under one trace.
   const boot = Effect.gen(function* () {
+    const { interactivePrompt, interactionSocket, interactionWindowsKey, ...routeOptions } = options
     const context = yield* Layer.buildWithScope(
       createRoutes(
         {
-          ...options,
+          ...routeOptions,
           password,
         },
         urls,
+        interactivePrompt || interactionSocket || interactionWindowsKey
+          ? [
+              PermissionConstraints.confirmationChannelNode.replace(
+                Layer.succeed(PermissionConstraints.ConfirmationChannel, true),
+              ),
+            ]
+          : [],
       ).pipe(Layer.provideMerge(NodeHttpServer.layerHttpServices)),
       applicationScope,
     )
@@ -140,9 +182,17 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
       const gateway = Context.get(context, BrowserTunnelGateway.Service)
       yield* gateway.addReservedLocalPort(boundAddress.port)
       yield* Scope.addFinalizer(applicationScope, gateway.removeReservedLocalPort(boundAddress.port))
+      if (privatePort !== undefined) {
+        yield* gateway.addReservedLocalPort(privatePort)
+        yield* Scope.addFinalizer(applicationScope, gateway.removeReservedLocalPort(privatePort))
+      }
     }
     yield* Ref.set(machinesFlag, yield* machinesEnabled.pipe(Effect.provide(context)))
-    yield* Ref.set(application, Option.some(Context.get(context, HttpRouter.HttpRouter).asHttpEffect()))
+    const routes = Context.get(context, HttpRouter.HttpRouter).asHttpEffect()
+    yield* Ref.set(
+      application,
+      Option.some(routes.pipe(Effect.provideService(InteractivePrompt.Key, interactivePrompt))),
+    )
     yield* status.ready
     const bus = Context.get(context, Bus.Service)
     return {

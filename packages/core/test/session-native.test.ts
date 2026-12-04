@@ -246,6 +246,8 @@ it.effect(
         })
         const replayed = yield* s.load(target)
         expect(Instructions.join(replayed.initial)).toBe("changed instructions")
+        const system = replayed.entries.find((entry) => entry.message.type === "system")?.message
+        if (!system) return yield* Effect.die("Expected the persisted instruction update")
         expect(
           toLLMMessages(
             replayed.entries.map((entry) => entry.message),
@@ -253,7 +255,7 @@ it.effect(
           ),
         ).toEqual([
           ...replacement,
-          Message.system("newest instructions"),
+          Message.make({ id: system.id, role: "system", content: "newest instructions" }),
           expect.objectContaining({ role: "user", content: [Message.text("continue")] }),
         ])
         for (const incompatible of [
@@ -329,12 +331,14 @@ it.effect("falls back to an earlier compatible native or local checkpoint", () =
     expect(Instructions.join(replayed.initial)).toBe("new native baseline")
     expect(replayed.entries.map((entry) => entry.message.type)).toEqual(["compaction", "user", "system"])
     expect(replayed.entries[0]?.message).toMatchObject({ native, model: model.ref })
+    const system = replayed.entries[2]?.message
+    if (!system) return yield* Effect.die("Expected the persisted post-epoch update")
     expect(
       toLLMMessages(
         replayed.entries.map((entry) => entry.message),
         model.ref,
       ).filter((message) => message.role === "system"),
-    ).toEqual([Message.system("post-epoch update")])
+    ).toEqual([Message.make({ id: system.id, role: "system", content: "post-epoch update" })])
     const local = yield* s.load("local")
     expect(Instructions.join(local.initial)).toBe("new native baseline")
     expect(local.entries.map((entry) => entry.message.type)).toEqual(["compaction", "user", "user", "system"])

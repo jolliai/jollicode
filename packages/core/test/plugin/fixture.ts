@@ -9,6 +9,9 @@ import { Config } from "@opencode/core/config"
 import { Credential } from "@opencode/core/credential"
 import { JolliAuth } from "@opencode/core/plugin/jolli/auth"
 import { JolliHost } from "@opencode/core/plugin/jolli/host"
+import { JolliCourseOwner } from "@opencode/core/plugin/jolli/course-owner"
+import { JolliCourseEgress } from "@opencode/core/plugin/jolli/course-egress"
+import { JolliCourseTitle } from "@opencode/core/plugin/jolli/course-title"
 import { ManagedCredential } from "@opencode/core/managed-credential"
 import { Database } from "@opencode/core/database/database"
 import { Environment } from "@opencode/core/environment/index"
@@ -38,12 +41,15 @@ import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Provider } from "@opencode/core/provider"
 import { Session } from "@opencode/core/session"
 import { SessionInbox } from "@opencode/core/session/inbox"
+import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SharedCache } from "@opencode/core/shared-cache"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Permission } from "@opencode/core/permission"
+import { PermissionConstraints } from "@opencode/core/permission/constraints"
+import { SessionStore } from "@opencode/core/session/store"
 import { Reference } from "@opencode/core/reference"
 import { Rpc } from "@opencode/core/rpc"
 import { Skill } from "@opencode/core/skill"
@@ -94,11 +100,14 @@ const permissionLayer = Layer.succeed(
   Permission.Service,
   Permission.Service.of({
     close: Effect.void,
+    requiresPayload: () => Effect.succeed(true),
     ask: (input) => Effect.succeed({ id: input.id ?? Permission.ID.create(), effect: "ask" }),
     assert: () => Effect.void,
     assertNotDenied: () => Effect.void,
+    assertOutlet: () => Effect.void,
     allows: () => Effect.succeed(false),
     reply: () => Effect.void,
+    interaction: () => Effect.die("No interactive UI in this fixture"),
     get: () => Effect.succeed(undefined),
     forSession: () => Effect.succeed([]),
     list: () => Effect.succeed([]),
@@ -122,6 +131,9 @@ export const makePluginTestLayer = (
       Credential.node,
       JolliAuth.node,
       JolliHost.node,
+      JolliCourseOwner.node,
+      JolliCourseEgress.node,
+      JolliCourseTitle.node,
       ManagedCredential.node,
       Config.node,
       Flag.node,
@@ -150,12 +162,15 @@ export const makePluginTestLayer = (
       KV.node,
       Mcp.node,
       SessionInbox.node,
+      SessionRunnerModel.node,
       Session.node,
       SharedCache.node,
       InstructionEntry.node,
       PersistentPty.node,
       LocationServiceMap.node,
       Permission.node,
+      PermissionConstraints.node,
+      SessionStore.node,
       PluginHooks.node,
       Reference.node,
       Rpc.node,

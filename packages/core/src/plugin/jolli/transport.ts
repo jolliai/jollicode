@@ -2,20 +2,45 @@ export * as JolliTransport from "./transport.js"
 
 import type { HttpMiddleware } from "@opencode/ai/route"
 import { AIError, AuthenticationError, InvalidRequestError } from "@opencode/ai/effect"
+import { EGRESS_HEADER } from "@opencode/jolli/egress-step"
 import { orgScopeHeaders, type OrgScope } from "@opencode/jolli/org-scoped-id"
-import { Effect, Stream } from "effect"
-import { FetchHttpClient, HttpClientRequest } from "effect/http"
+import { Effect, Option, Stream } from "effect"
+import { FetchHttpClient, Headers, HttpClientRequest, HttpClientResponse } from "effect/http"
 import type { AccountIdentity, ManagedGatewayAuth } from "./gateway-auth.js"
 import { JolliProviderConfig } from "./provider-config.js"
 import { MissingTenantError, SignedOutError } from "./auth.js"
+
+type CourseRequest = {
+  readonly scope?: OrgScope
+  readonly headers: Record<string, string>
+  readonly accepted?: (egressHeader: string | undefined) => Effect.Effect<void>
+  readonly observe?: (
+    status: number,
+    headers: Headers.Headers,
+    current: Effect.Effect<boolean>,
+  ) => Effect.Effect<void, JolliCourseRequestError>
+}
+
+const courseTransports = new WeakSet<HttpMiddleware>()
+export function hasCoursePolicy(transport: HttpMiddleware | undefined) {
+  return transport !== undefined && courseTransports.has(transport)
+}
 
 /** Captured once for one model request; a new account can never supply the retry's token. */
 export function middleware(
   auth: ManagedGatewayAuth,
   identity: AccountIdentity,
-  options: { readonly scope?: OrgScope; readonly gatewayURL?: string; readonly api?: boolean } = {},
+  options: {
+    readonly scope?: OrgScope
+    readonly gatewayURL?: string
+    readonly api?: boolean
+    readonly course?: (
+      request: HttpClientRequest.HttpClientRequest,
+      baseURL: string,
+    ) => Effect.Effect<CourseRequest | undefined, Error>
+  } = {},
 ): HttpMiddleware {
-  return (request, handler) =>
+  const transport: HttpMiddleware = (request, handler) =>
     Effect.gen(function* () {
       const endpoint = JolliProviderConfig.gateway(identity.tenant, options.gatewayURL)
       const allowed =
@@ -42,26 +67,90 @@ export function middleware(
           }),
         })
       }
+      const verify = () => auth.assertCurrent(identity).pipe(Effect.mapError(unavailable))
+      if (options.course) yield* verify()
+      const course = options.course
+        ? yield* options.course(request, endpoint.baseURL).pipe(
+            Effect.mapError((error) =>
+              // A context overflow reaches the runner as such, so it compacts and retries.
+              error instanceof JolliCourseRequestError || error instanceof AIError
+                ? error
+                : new Error("Jolli gateway request failed or its account is no longer current"),
+            ),
+          )
+        : undefined
+      const scope = course ? course.scope : options.scope
       // request() verifies the stored identity last, so matching its generation and cache identity is enough.
-      const current = yield* auth.request(options.scope).pipe(Effect.mapError(unavailable))
+      const current = yield* auth.request(scope).pipe(Effect.mapError(unavailable))
       if (
         !current ||
         current.identity.generation !== identity.generation ||
         current.identity.cacheIdentity !== identity.cacheIdentity
       )
         return yield* Effect.fail(unavailable())
-      const base = ["authorization", "x-api-key", "x-goog-api-key", "x-tenant-slug", "x-org-slug"].reduce(
-        (next, name) => HttpClientRequest.removeHeader(next, name),
-        request,
-      )
+      const removed = course
+        ? Object.keys(request.headers).filter((name) => name.toLowerCase().startsWith("x-jolli-"))
+        : []
+      const base = [
+        "authorization",
+        "x-api-key",
+        "x-goog-api-key",
+        "x-tenant-slug",
+        "x-org-slug",
+        "x-jolli-org-scope",
+        ...removed,
+      ].reduce((next, name) => HttpClientRequest.removeHeader(next, name), request)
       const sent = HttpClientRequest.setHeaders(base, {
         authorization: `Bearer ${current.request.token}`,
         ...(endpoint.tenantSlug ? { "x-tenant-slug": endpoint.tenantSlug } : {}),
-        ...orgScopeHeaders(options.scope),
+        ...course?.headers,
+        ...orgScopeHeaders(scope),
       })
-      const response = yield* handler(sent).pipe(
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-      )
+      const redacted = yield* Headers.CurrentRedactedNames
+      const send = (request: HttpClientRequest.HttpClientRequest) =>
+        handler(request).pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+          Effect.provideService(Headers.CurrentRedactedNames, [...redacted, EGRESS_HEADER]),
+          Effect.flatMap((response) =>
+            Effect.gen(function* () {
+              const egress = response.headers[EGRESS_HEADER]
+              if (course?.observe && (response.status === 409 || (response.status >= 200 && response.status < 300))) {
+                yield* verify()
+                yield* course.observe(
+                  response.status,
+                  response.headers,
+                  verify().pipe(
+                    Effect.as(true),
+                    Effect.orElseSucceed(() => false),
+                  ),
+                )
+              }
+              if (course?.accepted && response.status >= 200 && response.status < 300) {
+                yield* verify()
+                yield* course.accepted(egress)
+              }
+              // The step key stays inside the private transport, including on rejected replies.
+              if (egress === undefined) return response
+              const web = HttpClientResponse.toWeb(response)
+              const body = Option.isSome(web)
+                ? web.value.body
+                : [204, 205, 304].includes(response.status)
+                  ? null
+                  : yield* Stream.toReadableStreamEffect(
+                      response.stream.pipe(Stream.mapError(() => new Error("Jolli gateway response stream failed"))),
+                    )
+              return HttpClientResponse.fromWeb(
+                response.request,
+                new Response(body, {
+                  status: response.status,
+                  headers: Headers.remove(response.headers, EGRESS_HEADER),
+                }),
+              )
+            }),
+          ),
+        )
+      if (course) yield* verify()
+      const response = yield* send(sent)
       if (response.status !== 401) return response
       const discard = () =>
         Stream.toReadableStreamEffect(response.stream).pipe(
@@ -75,8 +164,8 @@ export function middleware(
       const replayable = request.body._tag === "Empty" || request.body._tag === "Uint8Array"
       if (!renewed || renewed === current.request.token || !replayable) return response
       // A switch during the refusal fails the request instead of answering with the refused response.
-      yield* auth.assertCurrent(identity).pipe(Effect.mapError(unavailable), Effect.onError(discard))
-      const latest = yield* auth.request(options.scope).pipe(Effect.mapError(unavailable), Effect.onError(discard))
+      yield* verify().pipe(Effect.onError(discard))
+      const latest = yield* auth.request(scope).pipe(Effect.mapError(unavailable), Effect.onError(discard))
       if (
         !latest ||
         latest.identity.generation !== identity.generation ||
@@ -85,8 +174,12 @@ export function middleware(
       )
         return response
       yield* discard()
-      return yield* handler(HttpClientRequest.setHeader(sent, "authorization", `Bearer ${latest.request.token}`)).pipe(
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-      )
+      if (course) yield* verify()
+      return yield* send(HttpClientRequest.setHeader(sent, "authorization", `Bearer ${latest.request.token}`))
     })
+  if (options.course) courseTransports.add(transport)
+  return transport
 }
+
+/** Sanitized policy errors can cross the model transport without leaking request data. */
+export class JolliCourseRequestError extends Error {}

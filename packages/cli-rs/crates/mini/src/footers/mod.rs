@@ -531,6 +531,7 @@ pub(crate) fn asked(data: &PermissionAskedData) -> PermissionRequest {
         metadata: data.metadata,
         source: data.source,
         message: data.message,
+        experimental: data.experimental,
     }
 }
 

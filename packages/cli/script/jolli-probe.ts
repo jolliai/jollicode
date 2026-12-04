@@ -6,6 +6,7 @@ import { BrandEnv } from "@opencode/util/brand-env"
 import { isolatedEnv } from "../test/fixture/environment.js"
 import { Script } from "@opencode/script"
 import { Schema } from "effect"
+import { embedOpencodePty, resolveOpencodePty } from "./opencode-pty"
 
 const packages = path.resolve(import.meta.dir, "../..")
 const domain = path.join(packages, "jolli")
@@ -37,6 +38,7 @@ try {
     throw new Error(`Unsupported probe target: ${platform}-${process.arch}`)
   }
   const outfile = path.join(temporary, platform === "windows" ? "jolli-probe.exe" : "jolli-probe")
+  const pty = await resolveOpencodePty({ platform: process.platform, arch: process.arch })
   const output = await Bun.build({
     entrypoints: [entry],
     target: "bun",
@@ -44,6 +46,7 @@ try {
     minify: true,
     bytecode: true,
     splitting: true,
+    plugins: [embedOpencodePty(pty)],
     compile: {
       // SAFETY: The current platform and architecture were selected from Bun compile targets below.
       target: `bun-${platform}-${process.arch}` as Bun.Build.CompileTarget,

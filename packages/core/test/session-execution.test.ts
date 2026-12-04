@@ -17,6 +17,7 @@ import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionExecution } from "@opencode/core/session/execution"
+import { SessionCommandCompletion } from "@opencode/core/session/command-completion"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionInbox } from "@opencode/core/session/inbox"
@@ -195,6 +196,100 @@ describe("SessionExecution lifecycle", () => {
       expect((yield* claims(database))[sessionID]).toBe(false)
     }),
   )
+
+  for (const reason of ["user", "failure", "shutdown"] as const) {
+    it.effect(`tracks later replies after ${reason} command settlement`, () =>
+      Effect.gen(function* () {
+        const database = yield* Database.Service
+        const bus = yield* Bus.Service
+        const inbox = yield* SessionInbox.Service
+        const sessions = yield* Session.Service
+        const sessionID = Session.ID.make("ses_command_settlement")
+        yield* seedSessions(database, [sessionID])
+        const messageID = SessionMessage.ID.create()
+        const queuedID = SessionMessage.ID.create()
+        for (const id of [messageID, queuedID]) {
+          const invocation = { sessionID, messageID: id, name: "review" }
+          yield* SessionCommandCompletion.reserve(database.db, invocation)
+          yield* inbox
+            .admit({
+              id,
+              sessionID,
+              item: { type: "user", delivery: id === queuedID ? "queue" : "steer", payload: { text: id } },
+            })
+            .pipe(Effect.provideService(SessionCommandCompletion.Current, invocation))
+        }
+
+        const delivered = yield* Deferred.make<void>()
+        const scope = yield* Scope.fork(yield* Effect.scope)
+        const before = yield* buildExecution(scope, () =>
+          Effect.gen(function* () {
+            expect(yield* inbox.promote(sessionID, "steer")).toBe(1)
+            yield* Deferred.succeed(delivered, undefined)
+            if (reason === "failure")
+              return yield* new AIError({
+                reason: new TransportError({
+                  message: "Failed before the first step",
+                  transport: "http",
+                  operation: "request",
+                }),
+              })
+            return yield* Effect.never
+          }),
+        )
+        const original = Context.get(before, SessionExecution.Service)
+        const run = yield* original.resume(sessionID).pipe(Effect.forkScoped)
+        yield* Deferred.await(delivered)
+        if (reason === "user") expect(yield* original.interrupt(sessionID)).toBeTrue()
+        if (reason === "shutdown") yield* Scope.close(scope, Exit.void)
+        expect((yield* Fiber.await(run))._tag).toBe("Failure")
+        yield* original.awaitIdle(sessionID)
+        expect(yield* SessionInbox.find(database.db, queuedID)).toMatchObject({ id: queuedID })
+
+        const replied = yield* Deferred.make<void>()
+        const after = yield* buildExecution(yield* Scope.fork(yield* Effect.scope), () =>
+          Effect.gen(function* () {
+            if (reason !== "shutdown") expect(yield* inbox.promote(sessionID, "steer")).toBe(1)
+            const assistantMessageID = SessionMessage.ID.create()
+            yield* bus.publish(SessionEvent.Step.Started, {
+              sessionID,
+              assistantMessageID,
+              agent: Agent.ID.make("build"),
+              model: { id: ID.make("fake-model"), providerID: Provider.ID.make("fake") },
+              started: 0,
+            })
+            yield* SessionCommandCompletion.finishStep(
+              database.db,
+              bus,
+              {
+                sessionID,
+                assistantMessageID,
+                finish: "stop",
+                cost: Money.USD.zero,
+                tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+              },
+              true,
+            )
+            yield* Deferred.succeed(replied, undefined)
+          }),
+        )
+        const recovery = Context.get(after, SessionExecution.Service)
+        if (reason === "shutdown") yield* Context.get(after, SessionRestart.Service).resumeSuspendedSessions
+        if (reason !== "shutdown") {
+          yield* sessions.synthetic({ sessionID, text: "An unrelated background job completed", resume: false })
+          yield* recovery.resume(sessionID)
+        }
+        yield* Deferred.await(replied)
+        yield* recovery.awaitIdle(sessionID)
+        const events = yield* Stream.runCollect(bus.log({ aggregateID: sessionID, follow: false }))
+        const completed = events.filter((event) => event.type === SessionEvent.CommandCompleted.type)
+        expect(completed).toEqual(
+          reason === "shutdown" ? [expect.objectContaining({ data: expect.objectContaining({ messageID }) })] : [],
+        )
+        expect(yield* SessionInbox.find(database.db, queuedID)).toMatchObject({ id: queuedID })
+      }),
+    )
+  }
 
   it.effect("tells the drain once the user stopped it", () =>
     Effect.gen(function* () {

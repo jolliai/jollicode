@@ -318,6 +318,7 @@ const source = {
   "ui.tool.other": "Tool",
 
   "ui.basicTool.called": "Called `{{tool}}`",
+  "ui.tool.jolliTaskSubmission": "Task submission",
   "ui.toolErrorCard.failed": "Failed",
   "ui.toolErrorCard.copyError": "Copy error",
 

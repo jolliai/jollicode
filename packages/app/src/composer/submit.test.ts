@@ -951,7 +951,27 @@ describe("Composer submission", () => {
     expect(await send()).toBe(first)
   })
 
-  test("a failed server command restores its draft without a retry ID, which it never sent", async () => {
+  test("sends an interactive command with its message ID", async () => {
+    const state = createMemoryComposerState({ prompt: "/review changes" }).capture()
+    const calls: string[] = []
+    const sent = Promise.withResolvers<Parameters<ComposerSession["api"]["command"]>[0]>()
+    const target = session({ calls, command: async () => void calls.push("unsigned-command") })
+    target.interactive = {
+      prompt: (input) => target.data.session.prompt(input),
+      command: async (request) => void sent.resolve(request),
+    }
+
+    await submitInput(active(state, target), undefined, "normal", () => [{ name: "review" }]).submit(
+      new Event("submit"),
+    )
+    const request = await sent.promise
+
+    expect(request).toMatchObject({ sessionID: target.id, name: "review", text: "changes" })
+    expect(request.experimental?.messageID).toMatch(/^msg_/)
+    expect(calls).not.toContain("unsigned-command")
+  })
+
+  test("a failed server command restores its draft without a retry ID", async () => {
     const state = createMemoryComposerState({ prompt: "/review" }).capture()
     const failed = Promise.withResolvers<void>()
 

@@ -20,6 +20,7 @@ import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
 import { BackgroundResult } from "../../session/background-result.js"
 import { SessionMessage } from "../../session/message.js"
+import { SessionAdmission } from "../../session/admission.js"
 import { SessionSchema } from "../../session/schema.js"
 import { VideoGeneration } from "../../video-generation.js"
 
@@ -151,22 +152,24 @@ export const track = Effect.fnUntraced(function* (input: {
   yield* Effect.gen(function* () {
     const info = (yield* input.jobs.wait({ id: input.videoID })).info
     if (!info || info.status === "running") return
-    yield* input.sessions.synthetic({
-      id: input.notificationID,
-      sessionID: input.sessionID,
-      description: "Video generation",
-      text: notice({
-        id: input.videoID,
-        state: info.status,
-        body:
-          info.status === "completed"
-            ? (info.output ?? "")
-            : info.status === "error"
-              ? (info.error ?? `Video request failed for ${input.path}.`)
-              : `Video request for ${input.path} was cancelled.`,
+    yield* SessionAdmission.withAutomation({ sessionID: input.sessionID, id: input.notificationID }, (id) =>
+      input.sessions.synthetic({
+        id,
+        sessionID: input.sessionID,
+        description: "Video generation",
+        text: notice({
+          id: input.videoID,
+          state: info.status,
+          body:
+            info.status === "completed"
+              ? (info.output ?? "")
+              : info.status === "error"
+                ? (info.error ?? `Video request failed for ${input.path}.`)
+                : `Video request for ${input.path} was cancelled.`,
+        }),
+        metadata: { source: name, jobID: input.videoID, state: info.status, path: input.path },
       }),
-      metadata: { source: name, jobID: input.videoID, state: info.status, path: input.path },
-    })
+    )
     yield* input.jobs.completeBackground(input.notificationID)
   }).pipe(Effect.forkIn(input.scope, { startImmediately: true }))
 })

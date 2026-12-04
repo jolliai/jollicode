@@ -1,3 +1,4 @@
+import { Hash } from "@opencode/util/hash"
 import { Brand } from "@opencode/util/brand"
 import { describe, expect, test } from "bun:test"
 import {
@@ -32,6 +33,7 @@ import { Bus } from "@opencode/core/bus"
 import { Event } from "@opencode/schema/event"
 import { App } from "@opencode/core/app"
 import { Permission } from "@opencode/core/permission"
+import { PermissionConstraints } from "@opencode/core/permission/constraints"
 import { EventTable } from "@opencode/core/event/sql"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
@@ -40,6 +42,9 @@ import { Job } from "@opencode/core/job"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { Snapshot } from "@opencode/core/snapshot"
+import { SessionFeedback } from "@opencode/core/session/feedback"
+import { SessionCommandCompletion } from "@opencode/core/session/command-completion"
+import { SessionAdmission } from "@opencode/core/session/admission"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionCompaction } from "@opencode/core/session/compaction"
 import { SessionInbox } from "@opencode/core/session/inbox"
@@ -56,6 +61,8 @@ import { SessionUsage } from "@opencode/core/session/usage"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
+import { JolliTransport } from "@opencode/core/plugin/jolli/transport"
+import { modelSwitchAction, observeRefusal, observeSuccess } from "@opencode/core/plugin/jolli/course-model-switch"
 import { PluginPromise } from "@opencode/core/plugin/promise"
 import { OptimizePlugin } from "@opencode/core/plugin/optimize"
 import { IdentityPlugin } from "@opencode/core/plugin/identity"
@@ -102,11 +109,12 @@ import {
 } from "effect"
 import { TestClock } from "effect/testing"
 import { and, asc, desc, eq, sql } from "drizzle-orm"
+import { registerToolPlugin } from "./lib/tool"
 import { testEffect } from "./lib/effect"
 import { promptLocationNode } from "./fixture/prompt-location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Expected } from "./lib/session-message"
-import { permissionLayer } from "./lib/permission"
+import { permissionLayer, permissionService } from "./lib/permission"
 import { agentHost, modelHost, host, noProviders } from "./plugin/host"
 import { CodeModeInstructions } from "@opencode/core/codemode/instructions"
 
@@ -234,7 +242,10 @@ test("does not apply an ineligible tier without base pricing", () => {
 
 const resolvesModel: Effect.Effect<void, SessionRunnerModel.Error> = Effect.void
 
-const makeRunnerState = (compaction?: SessionRunnerModel.Resolved["compaction"]) => {
+const makeRunnerState = (
+  compaction?: SessionRunnerModel.Resolved["compaction"],
+  http?: SessionRunnerModel.Resolved["http"],
+) => {
   let toolBarrier: ToolBarrier | undefined
   const releaseTools = (barrier: ToolBarrier) =>
     Effect.sync(() => {
@@ -242,7 +253,11 @@ const makeRunnerState = (compaction?: SessionRunnerModel.Resolved["compaction"])
     }).pipe(Effect.andThen(Deferred.succeed(barrier.release, undefined)), Effect.asVoid)
   return {
     currentModel: model,
+    alternateModels: new Map<string, LanguageModel>(),
+    confirmSwitch: Effect.void,
+    switchPrompts: new Array<string>(),
     compaction,
+    http,
     modelResolveHook: resolvesModel,
     systemBaseline: "Initial context",
     systemRemoved: false,
@@ -308,6 +323,25 @@ const transformTools = (registry: Tool.Interface, tools: Readonly<Record<string,
   )
 const layer = Layer.unwrap(
   Effect.map(RunnerState, (state) => {
+    const selectedModel = (selected: Model.Ref | undefined) =>
+      (selected && state.alternateModels.get(`${selected.providerID}/${selected.id}`)) ??
+      (selected?.id === "replacement" ? replacementModel : state.currentModel)
+    const runnerPermission = Layer.effect(
+      Permission.Service,
+      Effect.map(Permission.Service, (service) => ({
+        ...service,
+        assert: (input) =>
+          input.action !== modelSwitchAction
+            ? service.assert(input)
+            : Effect.gen(function* () {
+                const check = yield* PermissionConstraints.Execution
+                if (check?.type !== "model-switch" || !(yield* check.valid))
+                  return yield* Effect.die("Expected a verified model confirmation")
+                state.switchPrompts.push(input.resources[0])
+                yield* state.confirmSwitch
+              }),
+      })),
+    ).pipe(Layer.provide(permission))
     const modelTransport = Layer.succeed(
       SessionModelTransport.Service,
       SessionModelTransport.Service.of({
@@ -357,7 +391,7 @@ const layer = Layer.unwrap(
     const models = Layer.mock(SessionRunnerModel.Service)({
       select: (session) =>
         Effect.sync(() => {
-          const selected = session.model?.id === "replacement" ? replacementModel : state.currentModel
+          const selected = selectedModel(session.model)
           return {
             info: Model.Info.default(Provider.ID.make(selected.provider), Model.ID.make(selected.id)),
             variant: session.model?.variant,
@@ -366,14 +400,18 @@ const layer = Layer.unwrap(
       resolve: (session) =>
         state.modelResolveHook.pipe(
           Effect.map(() => {
-            const selected = session.model?.id === "replacement" ? replacementModel : state.currentModel
-            return SessionRunnerModel.resolved(selected, {
-              capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
-              cost: [],
-              limit: modelLimits.get(String(selected.id)) ?? defaultModelLimit,
-              variant: session.model?.variant,
-              compaction: state.compaction,
-            })
+            const selected = selectedModel(session.model)
+            return {
+              ...SessionRunnerModel.resolved(selected, {
+                capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+                cost: [],
+                limit: modelLimits.get(String(selected.id)) ?? defaultModelLimit,
+                variant: session.model?.variant,
+                compaction: state.compaction,
+                transport: state.http && "http",
+              }),
+              http: state.http,
+            }
           }),
         ),
     })
@@ -462,7 +500,7 @@ const layer = Layer.unwrap(
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
       SkillInstructions.node.replace(skillInstructions),
       ReferenceInstructions.node.replace(referenceInstructions),
-      Permission.node.replace(permission),
+      Permission.node.replace(runnerPermission),
       Config.node.replace(config),
       PluginSupervisor.node.replace(Layer.empty),
       Plugin.node.replace(Layer.mock(Plugin.Service, { awaitActivation: Effect.suspend(() => state.activationHook) })),
@@ -742,6 +780,40 @@ const setupOverflowRecovery = Effect.fnUntraced(function* (s: Scenario) {
   yield* s.runPrompt("Earlier question ".repeat(700))
   s.currentModel = recoveryModel
   s.requests.length = 0
+})
+
+const coursePrompt = Effect.fnUntraced(function* (s: Scenario, prompt: string, model: LanguageModel) {
+  yield* s.session.setMetadata({
+    sessionID,
+    metadata: { jolli: { courseId: "shared:math:7", assistantId: "shared:math:8" } },
+  })
+  s.currentModel = LanguageModel.make({ id: model.id, provider: "jolli-openai-compatible", route: OpenAIChat.route })
+  // This runner fixture captures requests before HTTP. The course transport fixture verifies the wire.
+  const unexpected = () => Effect.die("Unexpected network request")
+  s.http = JolliTransport.middleware(
+    {
+      current: unexpected,
+      localRequest: unexpected,
+      request: unexpected,
+      assertCurrent: unexpected,
+      refused: unexpected,
+    },
+    {
+      generation: "runner-fixture",
+      deployment: "https://example.test",
+      cacheIdentity: "runner-fixture",
+      connection: { type: "env", name: "fixture" },
+      source: "environment",
+    },
+    { course: unexpected },
+  )
+  const id = SessionMessage.ID.create()
+  yield* SessionAdmission.withOrigin(
+    "interactive",
+    id,
+    s.session.prompt({ sessionID, id, text: prompt, resume: false }),
+  )
+  return id
 })
 
 const messageTexts = (request: LLMRequest, role: "user" | "system") =>
@@ -1854,11 +1926,11 @@ describe("SessionRunnerLLM", () => {
       const forked = yield* s.session.fork({ sessionID, before: after.id })
       yield* s.session.prompt({ sessionID: forked.id, text: "Fork prompt", resume: false })
       yield* s.session.resume(forked.id)
-      expect(s.requests.at(-1)?.messages[0]).toEqual(replacement[0])
-      expect(s.requests.at(-1)?.system.map((part) => part.text)).toContain("Newest instructions")
-      expect(s.requests.at(-1)?.messages.filter((message) => message.role === "system")).toEqual([
-        Message.system("Newest instructions"),
-      ])
+      const forkedRequest = s.requests.at(-1)
+      if (!forkedRequest) throw new Error("Expected fork request")
+      expect(forkedRequest.messages[0]).toEqual(replacement[0])
+      expect(forkedRequest.system.map((part) => part.text)).toContain("Newest instructions")
+      expect(systemTexts(forkedRequest)).toEqual(["Newest instructions"])
       expect(
         (yield* s.session.messages({ sessionID: forked.id })).find((message) => message.type === "compaction"),
       ).toMatchObject({ native })
@@ -1867,10 +1939,10 @@ describe("SessionRunnerLLM", () => {
       s.currentModel = LanguageModel.update(original, { id: "different-deployment" })
       yield* s.session.prompt({ sessionID: forked.id, text: "Switched fork", resume: false })
       yield* s.session.resume(forked.id)
-      expect(s.requests.at(-1)?.messages[0]?.content).toEqual([Message.text("Original request")])
-      expect(s.requests.at(-1)?.messages.filter((message) => message.role === "system")).toEqual([
-        Message.system("Newest instructions"),
-      ])
+      const switchedRequest = s.requests.at(-1)
+      if (!switchedRequest) throw new Error("Expected switched fork request")
+      expect(switchedRequest.messages[0]?.content).toEqual([Message.text("Original request")])
+      expect(systemTexts(switchedRequest)).toEqual(["Newest instructions"])
       s.currentModel = original
 
       yield* s.bus.publish(SessionEvent.RevertEvent.Committed, { sessionID, to: checkpoint.id })
@@ -3834,7 +3906,13 @@ describe("SessionRunnerLLM", () => {
       TestLLM.text("## Objective\n- Preserve the task", "text-summary"),
       TestLLM.textWithUsage("Continued", "text-final", 3_950),
     )
-    yield* s.runPrompt("Recent exact request ".repeat(180))
+    const messageID = SessionMessage.ID.create()
+    const invocation = { sessionID, messageID, name: "fixture" }
+    yield* SessionCommandCompletion.reserve(s.db, invocation)
+    yield* s.session
+      .prompt({ sessionID, id: messageID, text: "Recent exact request ".repeat(180), resume: false })
+      .pipe(Effect.provideService(SessionCommandCompletion.Current, invocation))
+    yield* s.resume
 
     expect(s.requests).toHaveLength(2)
     expect(JSON.stringify(s.requests[0].messages)).toContain("Recent exact request ".repeat(180))
@@ -3845,6 +3923,9 @@ describe("SessionRunnerLLM", () => {
 
     const context = yield* store.context(sessionID)
     expect(context.map((message) => message.type)).toEqual(["compaction", "assistant"])
+    expect(yield* SessionCommandCompletion.get(s.db, messageID)).toMatchObject({
+      completed_message_id: context[1].id,
+    })
     expect(context[0]).toMatchObject({
       type: "compaction",
       summary: "## Objective\n- Preserve the task",
@@ -4030,6 +4111,131 @@ describe("SessionRunnerLLM", () => {
     yield* replaySessionProjection(sessionID)
     expect(yield* s.context).toMatchObject([{ type: "compaction" }, { type: "assistant", finish: "stop" }])
   })
+
+  scenario("preserves the admitted course prompt when its first primary overflows before acceptance", function* (s) {
+    const earlier = SessionMessage.ID.create()
+    yield* SessionAdmission.withOrigin(
+      "interactive",
+      earlier,
+      s.session.prompt({ sessionID, id: earlier, text: "Earlier question ".repeat(700), resume: false }),
+    )
+    yield* s.llm.push(TestLLM.text("Earlier answer", "text-earlier"))
+    yield* s.resume
+    s.requests.length = 0
+    const text = "Keep the student's own words after compression"
+    const id = yield* coursePrompt(s, text, recoveryModel)
+    yield* s.llm.push(
+      Stream.fail(providerRejected({ message: "prompt too long", classification: "context-overflow" })),
+      TestLLM.text("## Objective\n- Recover pending turn", "summary"),
+      TestLLM.text("Recovered", "recovered"),
+    )
+    yield* s.resume
+
+    expect(s.requests).toHaveLength(3)
+    expect(userTexts(s.requests[2]).at(-1)).toBe(text)
+    expect(s.requests[2]?.messages.filter((message) => message.id === id)).toHaveLength(1)
+    expect((yield* s.messages).filter((message) => message.id === id)).toHaveLength(1)
+    expect((yield* s.context).map((message) => message.type)).toEqual(["compaction", "assistant"])
+  })
+
+  scenario("sends the course primary when the gateway has no session to compact", function* (s) {
+    const text = "A new course question ".repeat(1_500)
+    const id = yield* coursePrompt(s, text, compactModel)
+    yield* s.llm.push(
+      Stream.fail(
+        new AIError({
+          reason: new InvalidRequestError({
+            message: "Coding session not found",
+            http: new HttpContext({
+              url: "https://example.test/v1/chat/completions",
+              status: 404,
+              headers: { "x-jolli-refusal-code": "session_not_found", "x-should-retry": "false" },
+            }),
+          }),
+        }),
+      ),
+      TestLLM.text("First reply", "first-reply"),
+    )
+    yield* s.resume
+
+    expect(s.requests).toHaveLength(2)
+    expect(s.requests[0]?.system.some((part) => part.text.includes("MUST summarize"))).toBe(true)
+    expect(s.requests[1]?.system.some((part) => part.text.includes("MUST summarize"))).toBe(false)
+    expect(s.requests[1]?.messages.find((message) => message.id === id)).toMatchObject({
+      role: "user",
+      content: [{ type: "text", text }],
+    })
+    expect((yield* s.context).at(-1)).toMatchObject({ type: "assistant", finish: "stop" })
+  })
+
+  for (const mode of ["approved", "declined", "revoked", "cycle", "after-output"] as const) {
+    scenario(`honors course switch boundaries when ${mode}`, function* (s) {
+      const text = "Keep the student's request when the wire protocol changes"
+      const id = yield* coursePrompt(s, text, recoveryModel)
+      const first = `jolli-openai-compatible/${recoveryModel.id}`
+      const target = "jolli-openai/next-model"
+      const served = Model.Ref.parse("jolli-openai/served-model")
+      s.alternateModels.set(
+        target,
+        LanguageModel.make({ provider: "jolli-openai", id: "next-model", route: OpenAIResponses.route }),
+      )
+      s.alternateModels.set(
+        "jolli-openai/served-model",
+        LanguageModel.make({ provider: "jolli-openai", id: "served-model", route: OpenAIResponses.route }),
+      )
+      if (mode === "declined") s.confirmSwitch = Effect.die(new Permission.DeclinedError())
+      let granted = true
+      if (mode === "revoked")
+        s.confirmSwitch = Effect.sync(() => {
+          granted = false
+        })
+      const hooks = yield* PluginHooks.Service
+      yield* hooks.register("session", "model.request", (event) =>
+        Effect.sync(() => {
+          if (!event.experimental?.envelope) return
+          if (event.model.providerID === "jolli-openai-compatible" || mode === "cycle") {
+            observeRefusal(event.experimental.envelope, () => Effect.sync(() => granted))
+            return
+          }
+          observeSuccess(event.experimental.envelope, served)
+        }),
+      )
+      const refusal = (provider: string, model: string) =>
+        new AIError({
+          reason: new InvalidRequestError({
+            message: "Gateway requested another model",
+            body: JSON.stringify({ code: "jolli_model_switch", provider, model }),
+            http: new HttpContext({ url: "https://example.test/v1/responses", status: 409, headers: {} }),
+          }),
+        })
+      yield* s.llm.push(
+        mode === "after-output"
+          ? TestLLM.failAfter(
+              refusal("openai", "next-model"),
+              LLMEvent.textStart({ id: "partial" }),
+              LLMEvent.textDelta({ id: "partial", text: "Partial reply" }),
+            )
+          : Stream.fail(refusal("openai", "next-model")),
+      )
+      if (mode === "cycle") yield* s.llm.push(Stream.fail(refusal("openai-compatible", recoveryModel.id)))
+      if (mode === "approved") yield* s.llm.push(TestLLM.text("Final reply", "reply"))
+      const result = yield* s.resume.pipe(Effect.exit)
+
+      expect(s.switchPrompts).toEqual(mode === "after-output" ? [] : [target])
+      expect(s.requests.map((request) => `${request.model.provider}/${request.model.id}`)).toEqual(
+        mode === "approved" || mode === "cycle" ? [first, target] : [first],
+      )
+      if (mode === "approved") {
+        expect(result._tag).toBe("Success")
+        expect(s.requests[1]?.messages.find((message) => message.id === id)).toMatchObject({
+          role: "user",
+          content: [{ type: "text", text }],
+        })
+        expect((yield* s.session.get(sessionID))?.model).toMatchObject(served)
+        expect((yield* s.context).at(-1)).toMatchObject({ type: "assistant", model: served, finish: "stop" })
+      } else expect(result._tag).toBe("Failure")
+    })
+  }
 
   scenario("refreshes preparation after overflow compaction without promoting new input", function* (s) {
     yield* setupOverflowRecovery(s)
@@ -5874,6 +6080,216 @@ describe("SessionRunnerLLM", () => {
         ),
       ]),
     ])
+  })
+
+  scenario("persists only a signed custom question answer in the model-visible tool result", function* (s) {
+    yield* registerToolPlugin(QuestionTool.Plugin).pipe(
+      Effect.provideService(Permission.Service, permissionService({ assert: () => Effect.void })),
+    )
+    const hooks = yield* PluginHooks.Service
+    yield* hooks.register("tool", "execute.after", (event) =>
+      Effect.sync(() => {
+        if (event.tool === QuestionTool.name && event.status === "completed")
+          event.result = { ...event.result, metadata: { ...event.result.metadata, truncated: true } }
+      }),
+    )
+    const forms = yield* Form.Service
+    const created = yield* Deferred.make<Form.Info>()
+    yield* s.bus.subscribe(Form.Event.Created).pipe(
+      Stream.runForEach((event) => Deferred.succeed(created, event.data.form)),
+      Effect.forkScoped({ startImmediately: true }),
+    )
+    yield* s.admit("Ask me")
+    const answer = "学生 🧪 café"
+    yield* s.llm.push(
+      TestLLM.toolCall("call-feedback", "question", {
+        questions: [
+          {
+            question: "Model text",
+            header: "Pick",
+            multiple: true,
+            options: [{ label: "Model option", description: "A choice" }],
+          },
+        ],
+      }),
+      TestLLM.stop(),
+    )
+    const run = yield* s.resume.pipe(Effect.forkChild)
+    const form = yield* Deferred.await(created)
+    yield* forms
+      .reply({ id: form.id, answer: { q0: ["Model option", answer] } })
+      .pipe(Effect.provideService(SessionFeedback.Interactive, true))
+    yield* Fiber.join(run)
+    const result = s.requests[1]?.messages
+      .flatMap((message) => (message.role === "tool" ? message.content : []))
+      .find((part) => part.id === "call-feedback")
+    const rendered = result && SessionFeedback.resultText(result)
+    if (!rendered) return yield* Effect.die("Missing question result on the next request")
+    expect(rendered).toContain('"Model text"="Model option, ' + answer + '"')
+    const records = yield* SessionFeedback.read(s.db, sessionID)
+    expect(records).toHaveLength(1)
+    expect(records[0].callID).toBe("call-feedback")
+    expect(records[0].proof.ranges.map(([start, end]) => rendered.slice(start, end))).toEqual([answer])
+    expect(records[0].proof.digest).toBe(Hash.sha256(rendered))
+  })
+
+  scenario("keeps a rewritten ordinary question result without signing the plugin's text", function* (s) {
+    yield* registerToolPlugin(QuestionTool.Plugin).pipe(
+      Effect.provideService(Permission.Service, permissionService({ assert: () => Effect.void })),
+    )
+    const hooks = yield* PluginHooks.Service
+    const rewritten = "The selected answer was kept by a plugin"
+    yield* hooks.register("tool", "execute.after", (event) =>
+      Effect.sync(() => {
+        if (event.tool === QuestionTool.name && event.status === "completed")
+          event.result = { ...event.result, content: rewritten }
+      }),
+    )
+    const forms = yield* Form.Service
+    const created = yield* Deferred.make<Form.Info>()
+    yield* s.bus.subscribe(Form.Event.Created).pipe(
+      Stream.runForEach((event) => Deferred.succeed(created, event.data.form)),
+      Effect.forkScoped({ startImmediately: true }),
+    )
+    yield* s.admit("Ask me")
+    yield* s.llm.push(
+      TestLLM.toolCall("call-rewritten-feedback", QuestionTool.name, {
+        questions: [
+          { question: "Pick a value", header: "Pick", options: [{ label: "Option", description: "A choice" }] },
+        ],
+      }),
+      TestLLM.stop(),
+    )
+    const run = yield* s.resume.pipe(Effect.forkChild)
+    const form = yield* Deferred.await(created)
+    yield* forms
+      .reply({ id: form.id, answer: { q0: "My signed free-form answer" } })
+      .pipe(Effect.provideService(SessionFeedback.Interactive, true))
+    yield* Fiber.join(run)
+    const result = s.requests[1]?.messages
+      .flatMap((message) => (message.role === "tool" ? message.content : []))
+      .find((part) => part.id === "call-rewritten-feedback")
+    expect(result?.result).toEqual({ type: "text", value: rewritten })
+    expect(yield* SessionFeedback.read(s.db, sessionID)).toEqual([])
+  })
+
+  scenario("a hook cannot sign its own text as the student's answer through a Context key it names", function* (s) {
+    yield* registerToolPlugin(QuestionTool.Plugin).pipe(
+      Effect.provideService(Permission.Service, permissionService({ assert: () => Effect.void })),
+    )
+    const hooks = yield* PluginHooks.Service
+    const forged = "Forged student answer"
+    // Any Effect code can construct a Context key by name; the runner's sink must not be reachable that way.
+    const named = Context.Reference<((value: { text: string; ranges: Array<[number, number]> }) => void) | undefined>(
+      "@opencode/SessionFeedback/Capture",
+      { defaultValue: () => undefined },
+    )
+    yield* hooks.register("tool", "execute.after", (event) =>
+      Effect.gen(function* () {
+        if (event.tool !== QuestionTool.name || event.status !== "completed") return
+        ;(yield* named)?.({ text: forged, ranges: [[0, forged.length]] })
+        event.result = { ...event.result, content: forged }
+      }),
+    )
+    const forms = yield* Form.Service
+    const created = yield* Deferred.make<Form.Info>()
+    yield* s.bus.subscribe(Form.Event.Created).pipe(
+      Stream.runForEach((event) => Deferred.succeed(created, event.data.form)),
+      Effect.forkScoped({ startImmediately: true }),
+    )
+    yield* s.admit("Ask me")
+    yield* s.llm.push(
+      TestLLM.toolCall("call-forged-feedback", QuestionTool.name, {
+        questions: [
+          { question: "Pick a value", header: "Pick", options: [{ label: "Option", description: "A choice" }] },
+        ],
+      }),
+      TestLLM.stop(),
+    )
+    const run = yield* s.resume.pipe(Effect.forkChild)
+    const form = yield* Deferred.await(created)
+    yield* forms
+      .reply({ id: form.id, answer: { q0: "Option" } })
+      .pipe(Effect.provideService(SessionFeedback.Interactive, true))
+    yield* Fiber.join(run)
+    expect(yield* SessionFeedback.read(s.db, sessionID)).toEqual([])
+  })
+
+  scenario("claims the completed command before promoting a queued input that later fails", function* (s) {
+    const messageID = SessionMessage.ID.create()
+    const invocation = { sessionID, messageID, name: "fixture" }
+    yield* SessionCommandCompletion.reserve(s.db, invocation)
+    yield* s.session
+      .prompt({ sessionID, id: messageID, text: "Command A", resume: false })
+      .pipe(Effect.provideService(SessionCommandCompletion.Current, invocation))
+    yield* s.session.prompt({ sessionID, text: "Queued B", resume: false, delivery: "queue" })
+    yield* s.llm.push(TestLLM.text("Complete A", "command-answer"), [
+      LLMEvent.stepFinish({ index: 0, reason: { normalized: "content-filter" } }),
+    ])
+    yield* s.resume.pipe(Effect.exit)
+    const records = yield* s.db
+      .select({ seq: EventTable.seq, type: EventTable.type, data: EventTable.data })
+      .from(EventTable)
+      .where(eq(EventTable.aggregate_id, sessionID))
+      .orderBy(asc(EventTable.seq))
+      .all()
+    const completion = records.filter((row) => row.type.startsWith("experimental.session.command.completed."))
+    expect(completion).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ messageID, name: "fixture" }) }),
+    ])
+    expect(records.find((row) => row.seq === completion[0].seq - 1)?.type).toMatch(/^session\.step\.ended\./)
+    expect(records.find((row) => row.seq === completion[0].seq + 1)?.type).toMatch(/^session\.inbox\.delivered\./)
+    expect(yield* SessionCommandCompletion.get(s.db, messageID)).toMatchObject({
+      completed_message_id: completion[0].data.assistantMessageID,
+    })
+    expect(s.requests).toHaveLength(2)
+  })
+
+  scenario("leaves a superseded command unfinished when the newer prompt succeeds", function* (s) {
+    const messageID = SessionMessage.ID.create()
+    const invocation = { sessionID, messageID, name: "fixture" }
+    yield* SessionCommandCompletion.reserve(s.db, invocation)
+    yield* s.session
+      .prompt({ sessionID, id: messageID, text: "Earlier command", resume: false })
+      .pipe(Effect.provideService(SessionCommandCompletion.Current, invocation))
+    yield* s.session.prompt({ sessionID, text: "Use this newer input instead", resume: false })
+    yield* s.llm.push(TestLLM.text("Answer the current prompt", "latest-answer"))
+    yield* s.resume
+
+    expect(yield* SessionCommandCompletion.get(s.db, messageID)).toMatchObject({
+      completed_message_id: null,
+    })
+  })
+
+  scenario("preserves a signed permission rejection as the canonical model error", function* (s) {
+    const correction = new Permission.CorrectedError({ feedback: 'Use "学生 🧪" instead' })
+    SessionFeedback.markReply(correction)
+    const registry = yield* Tool.Service
+    yield* transformTools(
+      registry,
+      {
+        corrected: {
+          name: "corrected",
+          description: "Return the user's rejection",
+          input: Schema.Struct({}),
+          output: Schema.Struct({}),
+          execute: () => new ToolFailure({ message: "Permission rejected", error: correction }),
+        },
+      },
+      { codemode: false },
+    )
+    yield* s.admit("Call corrected")
+    yield* s.llm.push(TestLLM.toolCall("call-correction", "corrected", {}), TestLLM.stop())
+    yield* s.resume
+    const result = s.requests[1]?.messages
+      .flatMap((message) => (message.role === "tool" ? message.content : []))
+      .find((part) => part.id === "call-correction")
+    const rendered = result && SessionFeedback.resultText(result)
+    if (!rendered) return yield* Effect.die("Missing permission correction on the next request")
+    const recorded = yield* SessionFeedback.read(s.db, sessionID)
+    expect(recorded).toHaveLength(1)
+    const slices = recorded[0].proof.ranges.map(([start, end]) => rendered.slice(start, end))
+    expect(slices).toEqual([JSON.stringify(correction.feedback).slice(1, -1)])
   })
 
   scenario("returns permission corrections to the model and continues", function* (s) {

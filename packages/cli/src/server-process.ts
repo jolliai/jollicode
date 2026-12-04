@@ -6,10 +6,11 @@ import { NodeServices } from "@effect/platform-node"
 import { Service } from "@opencode/client/effect/service"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
+import { WindowsInteraction } from "@opencode/util/windows-interaction"
 import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_VERSION } from "./version"
 import { AppProcess } from "@opencode/util/process"
 import { randomBytes, randomUUID } from "node:crypto"
-import { Effect, Option, Redacted, Schema } from "effect"
+import { Effect, FileSystem, Option, Redacted, Schema } from "effect"
 import { PersistentPty } from "@opencode/schema/persistent-pty"
 import { HttpServer } from "effect/http"
 import { NetAddress } from "effect/net"
@@ -21,6 +22,7 @@ import { ServiceRegistration } from "./services/service-registration"
 import { RemoteTunnel } from "./services/remote-tunnel"
 import { WebUi } from "./services/web-ui"
 import { databasePath } from "./database-path"
+import { interactiveEnv } from "./services/standalone"
 
 export type Mode = "default" | "service" | "stdio"
 
@@ -48,6 +50,15 @@ export const run = Effect.fnUntraced(function* (options: Options) {
 })
 
 const processEffect = Effect.fnUntraced(function* (options: Options) {
+  // The initiator gets the capability over the private readiness pipe, independently of HTTP credentials.
+  const interactive =
+    options.mode === "stdio" &&
+    process.env[interactiveEnv] === "1" &&
+    !process.stdin.isTTY &&
+    !process.stdout.isTTY &&
+    (options.hostname === undefined || options.hostname === "127.0.0.1")
+  delete process.env[interactiveEnv]
+  const interactiveKey = interactive ? randomBytes(32).toString("base64url") : undefined
   const inherited = process.env.OPENCODE_PTY_HANDOFF
   delete process.env.OPENCODE_PTY_HANDOFF
   const handoff =
@@ -70,6 +81,16 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
     Effect.gen(function* () {
       const foreground = options.mode === "default"
       const registrationFile = options.mode === "service" ? yield* ServiceConfig.registrationFile() : undefined
+      const socketDirectory =
+        registrationFile !== undefined && process.platform !== "win32"
+          ? yield* Effect.flatMap(FileSystem.FileSystem, (fs) =>
+              fs
+                .makeTempDirectoryScoped({ prefix: "opencode-ix-" })
+                .pipe(Effect.option, Effect.map(Option.getOrUndefined)),
+            )
+          : undefined
+      const socketPath = socketDirectory ? `${socketDirectory}/interactive.sock` : undefined
+      const interactionSocket = socketPath && Buffer.byteLength(socketPath) < 104 ? socketPath : undefined
       const config = options.mode === "service" ? yield* ServiceConfig.read() : {}
       const hostname = options.hostname ?? config.hostname ?? "127.0.0.1"
       const port = options.port ?? config.port ?? (options.mode === "service" ? ServiceConfig.defaultPort() : undefined)
@@ -78,6 +99,16 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           ? Service.incumbent({ file: registrationFile, url: serviceURL(hostname, port) })
           : undefined
       if (findIncumbent !== undefined && (yield* findIncumbent) !== undefined) return
+      const interactionWindows =
+        registrationFile !== undefined && process.platform === "win32"
+          ? yield* Effect.tryPromise(() => WindowsInteraction.create()).pipe(
+              Effect.catch(() =>
+                Effect.logWarning(
+                  "Windows user protection unavailable (PowerShell could not load DPAPI, for example under Constrained Language Mode); local confirmation is disabled until the service restarts",
+                ).pipe(Effect.as(undefined)),
+              ),
+            )
+          : undefined
       // Desktop can launch the service directly without injecting its saved environment.
       Object.assign(process.env, ServiceConfig.processEnv(config.env))
       // Keep a package-manager or curl install replaceable while the service runs; Desktop updates its own copy.
@@ -110,6 +141,9 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           port,
           cors: options.cors ?? config.cors,
           password,
+          interactivePrompt: interactiveKey === undefined ? undefined : Redacted.make(interactiveKey),
+          interactionSocket,
+          interactionWindowsKey: interactionWindows?.key,
           pty: { handoff },
           simulation: truthy(BrandEnv.get("SIMULATE")),
           database: {
@@ -150,7 +184,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         registrationFile === undefined
           ? undefined
           : {
-              onListen: (address, shutdown) =>
+              onListen: (address, shutdown, interactionPort) =>
                 Effect.gen(function* () {
                   if (!config.password) yield* ServiceConfig.password(password)
                   return yield* ServiceRegistration.register({
@@ -158,6 +192,11 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                     password,
                     id: instanceID,
                     file: registrationFile,
+                    interactionSocket,
+                    interactionWindows:
+                      interactionWindows && interactionPort
+                        ? { port: interactionPort, sealedKey: interactionWindows.sealedKey }
+                        : undefined,
                     shutdown,
                   })
                 }),
@@ -209,7 +248,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         )
       }
       const url = HttpServer.formatAddress(server.address)
-      console.log(options.mode === "stdio" ? JSON.stringify({ url }) : `server listening on ${url}`)
+      console.log(options.mode === "stdio" ? JSON.stringify({ url, interactiveKey }) : `server listening on ${url}`)
       if (foreground && !environmentPassword) console.log(`server password ${password}`)
       return yield* options.mode === "service"
         ? server.shutdown

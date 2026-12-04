@@ -18,6 +18,7 @@ export type PermissionPresentationInput = {
   metadata?: unknown
   input?: unknown
   toolMetadata?: unknown
+  confirmation?: boolean
 }
 
 export function permissionPresentation(
@@ -136,10 +137,14 @@ export function permissionPresentation(
     }
   }
 
+  if (action === "jolli_submit_task" && source.confirmation) {
+    return { icon: "↑", title: "Submit course task", lines: resources }
+  }
+
   return {
     icon: "⚙",
     title: `Call tool ${source.action}`,
-    lines: [`Tool: ${source.action}`],
+    lines: source.confirmation && resources.length > 0 ? resources : [`Tool: ${source.action}`],
   }
 }
 

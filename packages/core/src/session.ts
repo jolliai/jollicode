@@ -10,12 +10,17 @@ import { Model } from "@opencode/schema/model"
 import { Location } from "./location.js"
 import type { FileSystem } from "./filesystem.js"
 import { SessionMessage } from "./session/message.js"
+import { SessionAdmission } from "./session/admission.js"
 import { PromptInput } from "@opencode/schema/prompt-input"
 import { Bus } from "./bus.js"
 import { Instance } from "./instance/service.js"
 import { Plugin } from "./plugin/service.js"
 import { PluginHooks } from "./plugin/hooks.js"
+import { JolliCourseTitle } from "./plugin/jolli/course-title.js"
+import { JolliSessionBinding } from "./plugin/jolli/session-binding.js"
+import { Flag } from "./flag.js"
 import { Database } from "./database/database.js"
+import { KeyedMutex } from "./effect/keyed-mutex.js"
 import { SessionProjector } from "./session/projector.js"
 import { SessionMessageTable } from "./session/sql.js"
 import { SessionBlob } from "./session/blob.js"
@@ -50,6 +55,7 @@ import { SessionEvent } from "./session/event.js"
 import { SessionInbox } from "./session/inbox.js"
 import { InstructionState } from "./session/instruction-state.js"
 import { SessionGenerate } from "./session/generate.js"
+import { SessionCommandCompletion } from "./session/command-completion.js"
 import { SessionCommand } from "./session/command.js"
 import {
   SessionMove,
@@ -67,7 +73,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import type { EventLog } from "@opencode/schema/event-log"
 import type { FileDiff } from "@opencode/schema/file-diff"
 import { Job } from "./job.js"
-import type { Command } from "./command.js"
+import { Command } from "./command.js"
 import type { Environment } from "./environment/index.js"
 import { SessionCwd } from "./session/cwd.js"
 import { SessionEnvironment } from "./session/environment.js"
@@ -233,6 +239,7 @@ export interface Interface {
   ) => Effect.Effect<SessionGenerate.Result, NotFoundError | SessionGenerate.Error>
   readonly command: (input: {
     sessionID: SessionSchema.ID
+    experimental?: { messageID?: SessionMessage.ID }
     command: string
     text: string
     files?: PromptInput.Prompt["files"]
@@ -287,6 +294,8 @@ const layer = Layer.effect(
     const bus = yield* Bus.Service
     const projects = yield* Project.Service
     const execution = yield* SessionExecution.Service
+    const inbox = yield* SessionInbox.Service
+    const commandIDs = KeyedMutex.makeUnsafe<SessionMessage.ID>()
     const llm = yield* LLMClient.Service
     const transport = yield* SessionModelTransport.Service
     const store = yield* SessionStore.Service
@@ -295,7 +304,27 @@ const layer = Layer.effect(
     const jobs = yield* Job.Service
     const environments = yield* SessionEnvironment.Service
     const locations = yield* LocationServiceMap.Service
-    const sessions = yield* Session.make()
+    const titles = yield* JolliCourseTitle.Service
+    const sessions = yield* Session.make((session, title) =>
+      JolliSessionBinding.marked(session.metadata)
+        ? titles.renamed(
+            session,
+            title,
+            Effect.scoped(
+              Flag.Service.use((flags) =>
+                flags
+                  .enabled("jolli_login")
+                  .pipe(
+                    Effect.flatMap((enabled) => (enabled ? flags.enabled("jolli_session") : Effect.succeed(false))),
+                  ),
+              ).pipe(
+                instances.provide(session),
+                Effect.orElseSucceed(() => false),
+              ),
+            ),
+          )
+        : Effect.void,
+    )
     const mediaBlob = (session: SessionSchema.Info) => SessionBlob.enabledFor(instances, session)
     const isDurableSessionEvent = (item: Bus.LogItem): item is SessionEvent.DurableEvent =>
       Object.hasOwn(SessionEvent.Durable.cases, item.type)
@@ -523,8 +552,67 @@ const layer = Layer.effect(
       }),
       command: Effect.fn("Session.command")(function* (input) {
         const session = yield* result.get(input.sessionID)
-        return yield* SessionCommand.execute({ ...input, session }).pipe(
+        const id = input.experimental?.messageID
+        if (
+          !(yield* SessionAdmission.signedCommand({
+            sessionID: session.id,
+            messageID: id,
+            name: input.command,
+            text: input.text,
+          })) &&
+          (yield* JolliSessionBinding.inputProtected(db, session))
+        )
+          return yield* new Command.UnstartedError({
+            command: input.command,
+            message: "课程会话需要通过可信客户端提交命令。",
+          })
+        const execute = SessionCommand.execute({ ...input, session }).pipe(
           Effect.provideService(Instance.Service, instances),
+        )
+        if (!id) return yield* execute
+        const invocation = { sessionID: session.id, messageID: id, name: input.command }
+        return yield* commandIDs.withLock(id)(
+          Effect.gen(function* () {
+            const reserved = yield* SessionCommandCompletion.get(db, id)
+            const conflict = (message: string) => new Command.ExecutionError({ command: input.command, message })
+            if (reserved && (reserved.session_id !== session.id || reserved.name !== input.command))
+              return yield* conflict(`Command message ID conflicts with an existing durable record: ${id}`)
+            const reconcile = { id, sessionID: session.id, delivery: input.delivery ?? "steer" }
+            const existing = yield* inbox.reconcile({ ...reconcile, type: "user" }).pipe(
+              Effect.catchTag("SessionInbox.LifecycleConflict", (error) =>
+                reserved?.admission_seq != null
+                  ? inbox.reconcile({ ...reconcile, type: "synthetic" })
+                  : Effect.fail(error),
+              ),
+              Effect.mapError(() => conflict(`Command message ID conflicts with an existing durable record: ${id}`)),
+            )
+            if (existing) {
+              if (
+                reserved?.admission_seq != null &&
+                !(yield* SessionCommandCompletion.hasAdmission(db, id, reserved.admission_seq))
+              )
+                return yield* conflict(`Command message ID conflicts with an existing durable record: ${id}`)
+              return yield* execution.wake(session.id)
+            }
+            if (reserved?.admission_seq != null || reserved?.dispatched) return
+            if (reserved || !(yield* SessionCommandCompletion.reserve(db, invocation)))
+              return yield* conflict(
+                `Command execution status is unknown for message ${id}. It will not be run again automatically.`,
+              )
+            yield* execute.pipe(
+              Effect.provideService(SessionCommandCompletion.Current, invocation),
+              Effect.catchTag("Command.NotFoundError", (error) =>
+                SessionCommandCompletion.releaseUnstarted(db, id).pipe(Effect.andThen(Effect.fail(error))),
+              ),
+              Effect.catchTag("Command.ExecutionError", (error) =>
+                error instanceof Command.UnstartedError
+                  ? SessionCommandCompletion.releaseUnstarted(db, id).pipe(Effect.andThen(Effect.fail(error)))
+                  : Effect.fail(error),
+              ),
+              Effect.andThen(SessionCommandCompletion.dispatched(db, id)),
+              Effect.asVoid,
+            )
+          }),
         )
       }),
       shell: (input) => sessions.forSession(input.sessionID).shell(input),
@@ -552,8 +640,9 @@ const layer = Layer.effect(
         yield* result.get(sessionID)
         const backgrounded = yield* jobs.backgroundAll({ sessionID })
         if (backgrounded.length === 0) return
-        yield* result
-          .synthetic({
+        yield* SessionAdmission.withAutomation({ sessionID }, (id) =>
+          result.synthetic({
+            id,
             sessionID,
             text: [
               "User requested that active blocking work be moved to the background.",
@@ -563,8 +652,13 @@ const layer = Layer.effect(
               "",
               "The backgrounded work is still unfinished. Move on to other work if you can. If there is nothing else useful to do, finish your response. Do not wait, sleep, poll, or report the backgrounded work as complete until a later completion notification is added to the conversation.",
             ].join("\n"),
-          })
-          .pipe(Effect.catchTag("Session.SyntheticConflictError", Effect.die))
+          }),
+        ).pipe(
+          Effect.catchTags({
+            "Session.SyntheticConflictError": Effect.die,
+            "Session.CourseInputError": Effect.die,
+          }),
+        )
       }),
       resume: (sessionID) => sessions.forSession(sessionID).resume(),
       synthetic: (input) => sessions.forSession(input.sessionID).synthetic(input),
@@ -585,6 +679,7 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
   layer,
   deps: [
     Job.node,
+    JolliCourseTitle.node,
     SessionEnvironment.node,
     Database.node,
     Bus.node,

@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { DateTime, Duration, Effect, Option, Queue, Schema, Stream } from "effect"
+import { DateTime, Duration, Effect, Layer, Option, Queue, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import type { Plugin } from "@opencode/plugin/effect"
 import type { CommandDefinition } from "@opencode/plugin/effect/command"
@@ -8,6 +8,7 @@ import { Goal } from "@opencode/schema/goal"
 import { GoalPlugin } from "@opencode/core/plugin/goal"
 import { Session } from "@opencode/core/session"
 import type { SessionEvent } from "@opencode/core/session/event"
+import { SessionStore } from "@opencode/core/session/store"
 import { it } from "../lib/effect"
 import { host } from "./host"
 
@@ -92,12 +93,11 @@ const run = Effect.fnUntraced(function* (seed?: Goal.State) {
         reload: () => Effect.die("unused command.reload"),
       },
     }),
-  )
+  ).pipe(Effect.provide(Layer.mock(SessionStore.Service)({ get: (id) => Effect.sync(() => info(id)) })))
   // Let the forked event watcher and startup sweep start.
   yield* Effect.yieldNow
   return {
-    goal: () =>
-      Option.getOrUndefined(Schema.decodeUnknownOption(Goal.State)(stored.get(`session:${sessionID}`))),
+    goal: () => Option.getOrUndefined(Schema.decodeUnknownOption(Goal.State)(stored.get(`session:${sessionID}`))),
     changed,
     get: () => handlers.get?.({ sessionID }) ?? Effect.die("the goal RPC was not registered"),
     command: (text: string) =>

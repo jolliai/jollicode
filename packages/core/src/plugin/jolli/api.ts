@@ -6,6 +6,7 @@ import { orgScopeHeaders } from "@opencode/jolli/org-scoped-id"
 import { isJolliOriginAllowed, parseJolliUrl } from "@opencode/jolli/origin"
 import { Jolli } from "@opencode/schema/jolli"
 import { JOLLI_CODE_PARTICIPATION_HEADER, JOLLI_CODE_PARTICIPATION_VERSION } from "@opencode/jolli/coding-headers"
+import type { ChildReceipt } from "./egress-child-receipt.js"
 import {
   JolliApiError,
   type GatewayRequest,
@@ -110,7 +111,12 @@ export function gatewayRequest(baseUrl: string, credential: GatewayCredential): 
 
 const retry = Schedule.exponential(200).pipe(Schedule.jittered)
 
-const get = Effect.fn("Jolli.get")(function* <A, I>(request: GatewayRequest, path: string, schema: Schema.Codec<A, I>) {
+const get = Effect.fn("Jolli.get")(function* <A, I>(
+  request: GatewayRequest,
+  path: string,
+  schema: Schema.Codec<A, I>,
+  readRefusal = false,
+) {
   const http = HttpClient.filterStatusOk(
     (yield* HttpClient.HttpClient).pipe(
       HttpClient.retryTransient({ retryOn: "response-only", times: 2, schedule: retry }),
@@ -147,13 +153,28 @@ const get = Effect.fn("Jolli.get")(function* <A, I>(request: GatewayRequest, pat
        * and the sidecar's config load died instead.
        */
       const status = HttpClientError.isHttpClientError(cause) ? cause.response?.status : undefined
-      return Effect.fail(
-        new JolliApiError({
-          path,
-          ...(status === undefined ? {} : { status }),
-          message: `Jolli request failed: GET ${path}`,
-          cause,
-        }),
+      const refusal =
+        readRefusal && status === 404 && HttpClientError.isHttpClientError(cause) ? cause.response : undefined
+      return (
+        refusal
+          ? refusal.json.pipe(
+              Effect.map(refusalOf),
+              Effect.timeout("1 second"),
+              Effect.orElseSucceed(() => undefined),
+            )
+          : Effect.succeed(undefined)
+      ).pipe(
+        Effect.flatMap((details) =>
+          Effect.fail(
+            new JolliApiError({
+              path,
+              ...(status === undefined ? {} : { status }),
+              ...(details?.code === undefined ? {} : { code: details.code }),
+              message: `Jolli request failed: GET ${path}`,
+              cause,
+            }),
+          ),
+        ),
       )
     }),
   )
@@ -276,7 +297,7 @@ export const forkCourseSkills = (
   )
 
 export const fetchCourseSkills = (request: GatewayRequest, sessionID: string) =>
-  get(request, `/api/agent/convos/${encodeURIComponent(sessionID)}/skills`, Schema.Array(CourseSkillChoice))
+  get(request, `/api/agent/convos/${encodeURIComponent(sessionID)}/skills`, Schema.Array(CourseSkillChoice), true)
 
 /**
  * The MCP servers the tenant wants a Jolli Code session to connect to, keyed by server name. Each
@@ -297,7 +318,10 @@ export const fetchEgressMode = (request: GatewayRequest) =>
   get(
     request,
     "/api/jollicode/egress/mode",
-    Schema.Struct({ mode: Schema.Literals(["off", "shadow", "enforce", "unknown"]) }),
+    Schema.Struct({
+      mode: Schema.Literals(["off", "shadow", "enforce", "unknown"]),
+      childReceipts: Schema.optionalKey(Schema.Literal(1)),
+    }),
   )
 
 /**
@@ -310,6 +334,9 @@ export const sendEgressReport = (
 ) =>
   // An empty body reads as JSON null, so `Unknown` takes the 204.
   send(request, "POST", "/api/jollicode/egress/reports", Schema.Unknown, body).pipe(Effect.asVoid)
+
+export const sendChildEgressReceipt = (request: GatewayRequest, body: ChildReceipt & { readonly tag: string }) =>
+  send(request, "POST", "/api/jollicode/egress/receipts", Schema.Unknown, body, "5 seconds").pipe(Effect.asVoid)
 
 /** The `live` assistants of one course, default first. 404 means "no permission" OR "no course". */
 export const fetchAssistantChoices = (request: GatewayRequest, courseId: number) =>
@@ -499,6 +526,7 @@ export const startTaskSession = (
     Effect.map((detail) => ({
       opener: detail.config?.opener?.text,
       binding: { courseId: String(detail.courseId), assistantId: String(detail.courseAssistantId) },
+      ...(detail.groupId === undefined ? {} : { groupId: detail.groupId }),
     })),
   )
 
@@ -523,6 +551,7 @@ export const previewHandIn = (request: GatewayRequest, input: HandInInput) =>
     HandInPreview,
     handInBody(input),
     "90 seconds",
+    { [JOLLI_CODE_PARTICIPATION_HEADER]: JOLLI_CODE_PARTICIPATION_VERSION },
   )
 
 /**
@@ -531,16 +560,30 @@ export const previewHandIn = (request: GatewayRequest, input: HandInInput) =>
  * ⚠ NOT RETRIED. A hand-in that timed out may have landed, and a second one is refused as already
  * handed in — a refusal the student would read as their work being lost.
  */
-export const handIn = (request: GatewayRequest, input: HandInInput & { readonly throughSeq: number }) =>
+export const handIn = (request: GatewayRequest, input: HandInInput, approved: HandInPreview) => {
+  const path = `${partOf(input.courseId, input.assignmentId, input.partId)}/jolli-code/hand-in`
+  if (!approved.previewToken)
+    return Effect.fail(new JolliApiError({ path, message: "当前课程服务不支持锁定预览范围，请在网页提交。" }))
+  return send(
+    request,
+    "POST",
+    path,
+    HandInResult,
+    { ...handInBody(input), throughSeq: approved.throughSeq, previewToken: approved.previewToken },
+    "30 seconds",
+    { [JOLLI_CODE_PARTICIPATION_HEADER]: JOLLI_CODE_PARTICIPATION_VERSION },
+  )
+}
+
+/** Turn the whole assignment in. The answer is the assignment as it now stands. */
+export const turnInAssignment = (
+  request: GatewayRequest,
+  input: { courseId: number; assignmentId: number; expectedGroup?: { id: number; memberIds: readonly number[] } },
+) =>
   send(
     request,
     "POST",
-    `${partOf(input.courseId, input.assignmentId, input.partId)}/jolli-code/hand-in`,
-    HandInResult,
-    { ...handInBody(input), throughSeq: input.throughSeq },
-    "30 seconds",
+    `${assignmentsOf(input.courseId)}/${input.assignmentId}/turn-in`,
+    StudentAssignment,
+    input.expectedGroup ? { expectedGroup: input.expectedGroup } : undefined,
   )
-
-/** Turn the whole assignment in. The answer is the assignment as it now stands. */
-export const turnInAssignment = (request: GatewayRequest, input: { courseId: number; assignmentId: number }) =>
-  send(request, "POST", `${assignmentsOf(input.courseId)}/${input.assignmentId}/turn-in`, StudentAssignment)

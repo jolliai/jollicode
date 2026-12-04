@@ -3,7 +3,7 @@ import path from "node:path"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { isolatedEnv } from "./fixture/environment"
 
-test("standalone server exits when its owner is killed", async () => {
+test("standalone server admits prompts from its owner's capability and exits when the owner is killed", async () => {
   // Windows can hold the server's files briefly after it exits; the fixture retries removal on EBUSY.
   await using root = await tmpdir("opencode-cli-standalone-")
   const owner = Bun.spawn([process.execPath, path.join(import.meta.dir, "fixture/standalone-owner.ts")], {
@@ -13,14 +13,14 @@ test("standalone server exits when its owner is killed", async () => {
     stdout: "pipe",
     stderr: "pipe",
   })
-  const line = await Promise.race([
-    readLine(owner.stdout, "STANDALONE_READY "),
-    Bun.sleep(10_000).then(() => undefined),
-  ])
-  const [, rawPID, url, status] = line?.split(" ") ?? []
-  const pid = Number(rawPID)
-
+  let pid = 0
   try {
+    const line = await readLine(owner.stdout, "STANDALONE_READY ")
+    if (!line) {
+      throw new Error(`Standalone owner exited before readiness: ${await new Response(owner.stderr).text()}`)
+    }
+    const [, rawPID, url, status] = line.split(" ")
+    pid = Number(rawPID)
     expect(pid).toBeGreaterThan(0)
     expect(url).toStartWith("http://127.0.0.1:")
     expect(status).toBe("200")

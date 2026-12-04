@@ -25,6 +25,8 @@ import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { JolliPlugin } from "@opencode/core/plugin/provider/jolli"
 import { JolliCredentialIdentity } from "@opencode/core/plugin/jolli/credential-identity"
+import { JolliTransport } from "@opencode/core/plugin/jolli/transport"
+import { revisionOf } from "@opencode/core/plugin/jolli/egress-rules"
 import { Global } from "@opencode/util/global"
 import { httpClient } from "@opencode/util/effect/app-node-platform"
 import { SUPPORTED_PROTOCOLS } from "@opencode/jolli/gateway-config"
@@ -33,6 +35,8 @@ import { testEffect } from "../lib/effect"
 import { eventually } from "../lib/eventually"
 import { advance } from "../lib/clock"
 import { makePluginTestLayer } from "./fixture"
+import schema1 from "../../src/plugin/jolli/egress-rules/schema-1.json"
+import vectors from "../../src/plugin/jolli/egress-rules/vectors.json"
 
 const directory = Layer.effect(
   Global.Service,
@@ -44,16 +48,29 @@ const directory = Layer.effect(
     }),
   ).pipe(Effect.orDie),
 )
+const ruleTable = { ...schema1, networkPrograms: [...schema1.networkPrograms, "workspace-rule-fixture"] }
+const ruleRevision = revisionOf(ruleTable)
+const ruleRequests: string[] = []
 const outbound = Layer.succeed(
   HttpClient.HttpClient,
   HttpClient.make((request) =>
-    Effect.succeed(
-      HttpClientResponse.fromWeb(
+    Effect.sync(() => {
+      const url = new URL(request.url)
+      if (url.pathname === "/api/jollicode/egress/rules") {
+        expect(request.headers.authorization).toBe("Bearer student-secret")
+        expect(url.search).toBe("?schema=1")
+        ruleRequests.push(`${request.headers["x-tenant-slug"]}/${request.headers["x-org-slug"]}`)
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json({ revision: ruleRevision, schemaVersion: 1, rules: ruleTable, vectors }),
+        )
+      }
+      return HttpClientResponse.fromWeb(
         request,
-        new URL(request.url).pathname === "/api/me/courses"
+        url.pathname === "/api/me/courses"
           ? new Response("", { status: 404 })
           : Response.json(
-              new URL(request.url).pathname === "/api/agent/models"
+              url.pathname === "/api/agent/models"
                 ? SUPPORTED_PROTOCOLS.map((protocol) => ({
                     id: protocol,
                     name: protocol,
@@ -65,8 +82,8 @@ const outbound = Layer.succeed(
                   }))
                 : [],
             ),
-      ),
-    ),
+      )
+    }),
   ),
 )
 const it = testEffect(
@@ -157,6 +174,8 @@ it.live("registers the trusted login independently of model discovery and publis
     const managed = yield* ManagedCredential.Service
     const providers = yield* Provider.Service
     const resolver = yield* ModelResolver.Service
+    const auth = yield* JolliAuth.Service
+    const jolli = yield* JolliHost.Service
     const host = yield* PluginHost.make(plugin, JolliPlugin.id)
     yield* JolliPlugin.effect(host)
     yield* providers.transform((editor) =>
@@ -198,7 +217,7 @@ it.live("registers the trusted login independently of model discovery and publis
     if (!selected) return yield* Effect.die("Expected the native Jolli model")
     const resolved = yield* resolver.resolveModel(selected)
     expect(resolved.transport).toBe("http")
-    expect(resolved.http).toBeFunction()
+    expect(JolliTransport.hasCoursePolicy(resolved.http)).toBe(true)
     const routeHeaders = yield* resolved.model.route.auth.apply({
       request: {},
       method: "POST",
@@ -220,7 +239,19 @@ it.live("registers the trusted login independently of model discovery and publis
     expect(JSON.stringify(yield* integration.get(JolliCredentialIdentity.integrationID))).not.toContain(
       "student-secret",
     )
+    const identity = yield* auth.current()
+    if (!identity) return yield* Effect.die("Expected the authenticated rule account")
+    const scope = { tenantSlug: "shared", orgSlug: "math" }
+    expect(yield* jolli.ensureEgressRules(identity, scope, ruleRevision)).toMatchObject({ revision: ruleRevision })
+    expect(yield* jolli.ensureEgressRules(identity, scope, ruleRevision)).toMatchObject({ revision: ruleRevision })
+    expect(yield* jolli.ensureEgressRules(identity, { ...scope, orgSlug: "physics" }, ruleRevision)).toMatchObject({
+      revision: ruleRevision,
+    })
+    expect(yield* jolli.ensureEgressRules(identity, scope, "0000000000000000")).toBe("unavailable")
+    expect(ruleRequests).toEqual(["shared/math", "shared/physics", "shared/math"])
     yield* managed.logout(JolliCredentialIdentity.integrationID)
+    expect(yield* jolli.ensureEgressRules(identity, scope, ruleRevision)).toBe("unavailable")
+    expect(ruleRequests).toHaveLength(3)
     yield* eventually(models.available(), (models) => !models.some((model) => model.providerID.startsWith("jolli-")))
   }),
 )

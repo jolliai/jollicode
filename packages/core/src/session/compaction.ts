@@ -1,5 +1,10 @@
 export * as SessionCompaction from "./compaction.js"
 
+import { isJolliProviderId } from "@opencode/jolli/gateway-config"
+import { TypedText } from "@opencode/jolli/typed-text"
+import { JolliCourseSkillHistory } from "../plugin/jolli/course-skill-history.js"
+import { JolliCourseSkills } from "../plugin/jolli/course-skills.js"
+
 import {
   ai,
   AIError,
@@ -8,6 +13,7 @@ import {
   isContextOverflowFailure,
   LLMClient,
   LLMEvent,
+  SystemPart,
   type LLMRequest,
   Message,
   type ToolEntry,
@@ -15,7 +21,7 @@ import {
   type Usage,
 } from "@opencode/ai/effect"
 import type { StreamOptions } from "@opencode/ai/route"
-import type { SessionCompactionResult } from "@opencode/plugin/effect/session"
+import type { SessionCompactionResult, SessionRequestEnvelope } from "@opencode/plugin/effect/session"
 import type { SessionError } from "@opencode/schema/session-error"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Cause, Clock, Context, DateTime, Effect, Exit, Fiber, Layer, Result, Scope, Stream } from "effect"
@@ -24,10 +30,12 @@ import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { llmClient } from "../effect/app-node-platform.js"
 import { Flag } from "../flag.js"
+import { JolliSessionBinding } from "../plugin/jolli/session-binding.js"
 import { Job } from "../job.js"
 import { Model } from "../model.js"
 import { State } from "../state.js"
 import { Token } from "../util/token.js"
+import { SessionAdmission } from "./admission.js"
 import { SessionCompactionBackground } from "./compaction-background.js"
 import { SessionCompactionSubagents } from "./compaction-subagents.js"
 import type { SessionContext } from "./context.js"
@@ -35,9 +43,10 @@ import { SessionEvent } from "./event.js"
 import { SessionHistory } from "./history.js"
 import type { SessionMessage } from "./message.js"
 import { SessionModelRequest } from "./model-request.js"
+import { SessionRequestContext } from "./request-context.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { SessionRunnerRetry } from "./runner/retry.js"
-import { toLLMMessages } from "./runner/to-llm-message.js"
+import { nativeCheckpointSidecar, toLLMMessages } from "./runner/to-llm-message.js"
 import { SessionRecentText } from "./recent-text.js"
 import { SessionStore } from "./store.js"
 import { contentFilterError, toSessionError } from "./to-session-error.js"
@@ -127,6 +136,7 @@ type Precomputed = {
 const NOTHING_TO_COMPACT: Failure = { error: { type: "compaction.unavailable", message: "Nothing to compact yet" } }
 /** After each "too long" rejection, the next attempt aims at this share of the first rejected request's size. */
 const SHRINK_STEPS = [0.85, 0.7, 0.5, 0.35]
+export const COURSE_REMOTE_SESSION_MISSING = "jolli_course_compaction_session_not_found"
 // The least of the window kept free for the last reply before compaction and for the summary itself.
 const RESERVE_MIN = 16_000
 /**
@@ -147,6 +157,12 @@ const OUTPUTS_CLIPPED = 1
 const OUTPUTS_REMOVED = 2
 const USER_ONLY = 3
 const OMITTED = 4
+/**
+ * The gateway accepts at most 64 declared student text blocks per request and 64 student ranges per block. A
+ * compacted course window keeps half that many prompts, leaving room for the ones typed after it.
+ */
+const COURSE_DECLARED_LIMIT = 64
+const COURSE_RETAINED_PROMPTS = COURSE_DECLARED_LIMIT / 2
 const TRANSCRIPT_LEVELS = [0, OUTPUTS_CLIPPED, OUTPUTS_REMOVED, USER_ONLY, OMITTED]
 /** Characters kept, from the start and end, of a cut tool input, tool output, or user message. */
 const TRANSCRIPT_CLIP = 2_000
@@ -265,6 +281,7 @@ export const layer = Layer.effect(
     const models = yield* SessionRunnerModel.Service
     const db = (yield* Database.Service).db
     const requests = yield* SessionModelRequest.Service
+    const courseSkills = yield* JolliCourseSkills.Service
     const store = yield* SessionStore.Service
 
     const scope = yield* Scope.Scope
@@ -286,16 +303,20 @@ export const layer = Layer.effect(
       buffer: Settings["buffer"],
       native: boolean,
     ) {
-      const agent = native ? undefined : yield* agents.get(Agent.ID.make("compaction"))
-      const model =
-        (agent?.model &&
-          (yield* models
-            .resolve({ ...context.session, model: agent.model }, catalog.available, {
-              kind: "compaction",
-              agent: agent.id,
-            })
-            .pipe(Effect.orElseSucceed(() => undefined)))) ??
-        context.model
+      const agent =
+        native || JolliSessionBinding.marked(context.session.metadata)
+          ? undefined
+          : yield* agents.get(Agent.ID.make("compaction"))
+      const configured =
+        agent?.model && !(yield* JolliSessionBinding.isProtected(db, context.session.id))
+          ? yield* models
+              .resolve({ ...context.session, model: agent.model }, catalog.available, {
+                kind: "compaction",
+                agent: agent.id,
+              })
+              .pipe(Effect.orElseSucceed(() => undefined))
+          : undefined
+      const model = configured ?? context.model
       const ceiling = calculateCeiling(model.limit, buffer)
       // An unknown window never triggers auto compaction, but the compaction request still needs a size to aim for.
       const cap = Number.isFinite(ceiling)
@@ -521,25 +542,41 @@ export const layer = Layer.effect(
       // A hook can still make this request larger than that count; the provider then rejects it and it is resent as
       // text. An overflow already proved the count low, so it keeps the character estimate.
       const measured = trigger.reason === "overflow" ? undefined : measuredPrompt({ ...context, messages })
+      const course = JolliSessionBinding.marked(context.session.metadata)
+      // The gateway only counts verifiable prompt text as student input.
+      const instruct = (request: LLMRequest, text: string) =>
+        course
+          ? { ...request, system: [...request.system, SystemPart.make(text)] }
+          : { ...request, messages: [...request.messages, Message.user(text)] }
 
       // Hooks saw the request without the summary prompt, so it is appended here. A reply that ignores the
       // template gets one reminder before it counts as a failure.
-      const send = (request: LLMRequest, size?: Estimate) =>
+      const send = (
+        request: LLMRequest,
+        size?: Estimate,
+        compactedText?: ReadonlyArray<SessionRequestContext.CompactionText>,
+      ) =>
         Effect.gen(function* () {
           const prompted = fitOutput(
-            { ...request, messages: [...request.messages, Message.user(prompt)] },
+            instruct(request, prompt),
             context.model.limit,
             size && { ...size, estimated: size.estimated + Token.estimate(prompt) },
           )
-          const reply = yield* stream(context, prompted, prepared.options, background)
+          const options = yield* prepared
+            .optionsFor(prompted, compactedText)
+            .pipe(Effect.mapError((error): Failure => ({ error: error.error })))
+          const reply = yield* stream(context, prompted, options, background)
           if (filled(reply.text)) return reply
 
           const nudged = fitOutput(
-            { ...prompted, messages: [...prompted.messages, Message.user(NUDGE)] },
+            instruct(prompted, NUDGE),
             context.model.limit,
             size && { ...size, estimated: size.estimated + Token.estimate(prompt) + Token.estimate(NUDGE) },
           )
-          const retry = yield* stream(context, nudged, prepared.options, background)
+          const retryOptions = yield* prepared
+            .optionsFor(nudged, compactedText)
+            .pipe(Effect.mapError((error): Failure => ({ error: error.error })))
+          const retry = yield* stream(context, nudged, retryOptions, background)
           if (filled(retry.text)) return retry
           return yield* Effect.fail<Failure>({
             error: {
@@ -570,8 +607,9 @@ export const layer = Layer.effect(
           fit: fit - overhead,
           history: withoutTail(prepared.request, keepID),
           measured,
-          // The provider just rejected this conversation, so sending it unchanged again would be rejected too.
-          text: trigger.reason === "overflow",
+          // Course summary instructions are system text. A transcript leaves a final user message and removes
+          // historical tool calls whose definitions are deliberately absent from course summary requests.
+          text: course || trigger.reason === "overflow",
         },
         background,
       )
@@ -599,32 +637,79 @@ export const layer = Layer.effect(
     ): Effect.fn.Return<Result, Failure> {
       const context = trigger.context
       if (!context.messages.some(SessionRecentText.messageToText)) return yield* Effect.fail(NOTHING_TO_COMPACT)
+      const course = JolliSessionBinding.marked(context.session.metadata)
+      // A text-only comparison cannot attest retained media. Summarize the trusted history on the same model so
+      // any earlier opaque checkpoint remains replayable, rather than asking for a window we cannot use.
+      if (course && hasUserMedia(transcript(context, context.messages).messages))
+        return yield* summarize(trigger, budget, keep)
       const unsupported = (message: string) =>
         Effect.fail<Failure>({ error: { type: "provider.unsupported-operation", message } })
       const prepared = yield* prepare(context, context.messages, budget, "session")
 
-      const toResult = (window: ReadonlyArray<Message>, usage: Usage | undefined) =>
+      const toResult = (window: ReadonlyArray<Message> | undefined, usage: Usage | undefined) =>
         spend(context.session.id, usage && SessionUsage.record(usage, context.model.cost)).pipe(
-          Effect.as<Result>({
-            text: "",
-            // Plain JSON, not the schema encoder: provider metadata can hold undefined entries, which it rejects.
-            native: { messages: JSON.parse(JSON.stringify(window)) },
-          }),
+          Effect.flatMap(() =>
+            window
+              ? Effect.succeed<Result>({
+                  text: "",
+                  // Plain JSON, not the schema encoder: provider metadata can hold undefined entries, which it rejects.
+                  native: { messages: JSON.parse(JSON.stringify(window)) },
+                })
+              : Effect.fail<Failure>({
+                  error: {
+                    type: "jolli_course_compaction_unverified_window",
+                    message: "无法核验原生压缩保留的学生消息。",
+                  },
+                }),
+          ),
         )
 
-      const send = (request: LLMRequest) => {
+      const send = (
+        request: LLMRequest,
+        _size?: Estimate,
+        compactedText?: ReadonlyArray<SessionRequestContext.CompactionText>,
+      ) => {
         if (ai.canCompact(request, { mechanism: "trigger" })) {
           return Effect.gen(function* () {
             const history = yield* SessionHistory.load(db, context.session.id, "local").pipe(Effect.orDie)
-            const retained = recentUserMessages(history, context.model, keep)
-            const response = yield* llm.compact(request, { ...prepared.options, mechanism: "trigger" })
+            // Native triggers retain local messages, so apply the same course provenance filter as the outbound request.
+            const provenance = course
+              ? yield* SessionAdmission.courseSnapshot(
+                  db,
+                  context.session,
+                  history.flatMap((message) => (message.type === "user" ? [message.id] : [])),
+                )
+              : undefined
+            const retained = recentUserMessages(
+              provenance ? history.filter((message) => !provenance.omitted.has(message.id)) : history,
+              context.model,
+              keep,
+              course,
+            )
+            const options = yield* prepared
+              .optionsFor(request, compactedText)
+              .pipe(Effect.mapError((error): Failure => ({ error: error.error })))
+            const response = yield* llm.compact(request, { ...options, mechanism: "trigger" })
             return yield* toResult([...retained, Message.assistant(response.checkpoint)], response.usage)
           })
         }
         if (ai.canCompact(request)) {
-          return llm
-            .compact(request, { mechanism: "endpoint", http: prepared.options.http })
-            .pipe(Effect.flatMap((response) => toResult(response.replacement, response.usage)))
+          return Effect.gen(function* () {
+            const options = yield* prepared
+              .optionsFor(request, compactedText)
+              .pipe(Effect.mapError((error): Failure => ({ error: error.error })))
+            const response = yield* llm.compact(request, { mechanism: "endpoint", http: options.http })
+            const window =
+              course && prepared.event.experimental?.envelope
+                ? restoreCourseWindow(response.replacement, request, prepared.event.experimental.envelope)
+                : response.replacement
+            return yield* toResult(window, response.usage).pipe(
+              Effect.catchIf(
+                () => course && (trigger.reason !== "manual" || hasUserMedia(response.replacement)),
+                () => summarize(trigger, budget, keep),
+              ),
+            )
+          })
         }
         return unsupported(`Native compaction is not supported for ${request.model.provider}/${request.model.route.id}`)
       }
@@ -649,7 +734,11 @@ export const layer = Layer.effect(
       trigger: Trigger,
       prepared: Prepared,
       target: number,
-      send: (request: LLMRequest, size?: Estimate) => Effect.Effect<Result, AIError | Failure>,
+      send: (
+        request: LLMRequest,
+        size?: Estimate,
+        compactedText?: ReadonlyArray<SessionRequestContext.CompactionText>,
+      ) => Effect.Effect<Result, AIError | Failure>,
       shrink: {
         readonly fit: number
         readonly history: LLMRequest
@@ -663,6 +752,12 @@ export const layer = Layer.effect(
     ): Effect.fn.Return<Result, Failure> {
       const context = trigger.context
       if (prepared.event.result) return yield* fromHook(context, prepared.event.result, background)
+      const envelope = JolliSessionBinding.marked(context.session.metadata)
+        ? prepared.event.experimental?.envelope
+        : undefined
+      // A course transcript is shortened only when every student message in it traces back to its admitted source.
+      const course = envelope && courseTexts(shrink.history, context, envelope)
+      const unverified = envelope !== undefined && course === undefined
 
       const policy = yield* SessionRunnerRetry.policy(context.session.id)
       let rejections = 0
@@ -679,30 +774,42 @@ export const layer = Layer.effect(
             : estimateRequest(shrink.history) <= target
               ? shrink.history
               : undefined
-        const request =
-          unchanged ??
-          flattenAndDropOldest(shrink.history, context, target) ??
-          (rejections > 0
+        const flattened =
+          unchanged || unverified
             ? undefined
-            : asText
-              ? flattenAndDropOldest(shrink.history, context, Number.POSITIVE_INFINITY)
-              : shrink.history)
+            : (flattenAndDropOldest(shrink.history, context, target, course) ??
+              (rejections === 0 && asText
+                ? flattenAndDropOldest(shrink.history, context, Number.POSITIVE_INFINITY, course)
+                : undefined))
+        const request = unchanged ?? flattened?.request ?? (rejections === 0 && !asText ? shrink.history : undefined)
         if (!request) {
           return yield* Effect.fail<Failure>({
-            error: {
-              type: "compaction.failed",
-              message:
-                "The compaction request cannot be reduced further without losing the latest exchange or checkpoint",
-            },
+            error: unverified
+              ? {
+                  type: "jolli_course_compaction_unverified_transcript",
+                  message: "无法核验课程会话中学生消息的来源，不能缩短后再压缩。",
+                }
+              : {
+                  type: "compaction.failed",
+                  message:
+                    "The compaction request cannot be reduced further without losing the latest exchange or checkpoint",
+                },
           })
         }
 
         const size = request === prepared.request ? measured : undefined
-        const attempt = yield* Effect.result(send(request, size))
+        const attempt = yield* Effect.result(send(request, size, flattened?.compactedText))
         if (Result.isSuccess(attempt)) return attempt.success
         const cause = attempt.failure
         if (!(cause instanceof AIError)) return yield* Effect.fail(cause)
         const error = toSessionError(cause)
+        if (
+          trigger.reason === "auto" &&
+          envelope &&
+          cause.reason.http?.status === 404 &&
+          cause.reason.http.headers?.["x-jolli-refusal-code"] === "session_not_found"
+        )
+          return yield* Effect.fail<Failure>({ error: { ...error, type: COURSE_REMOTE_SESSION_MISSING } })
         const tooLarge = cause.reason._tag === "InvalidRequest" && cause.reason.classification === "payload-too-large"
 
         if (tooLarge && (request === prepared.request || request === shrink.history)) {
@@ -748,7 +855,12 @@ export const layer = Layer.effect(
      * detail is lost from the oldest history first and whole exchanges are omitted only as a last resort. The newest
      * exchange is never omitted; undefined when the transcript cannot fit even so.
      */
-    const flattenAndDropOldest = (request: LLMRequest, context: SessionContext.Loaded, target: number) => {
+    const flattenAndDropOldest = (
+      request: LLMRequest,
+      context: SessionContext.Loaded,
+      target: number,
+      course?: CourseTexts,
+    ) => {
       const previous = previousCompaction(context.messages)
       const end =
         request.messages.findLastIndex(
@@ -763,12 +875,14 @@ export const layer = Layer.effect(
         ? toLLMMessages([{ ...summary, metadata: { ...summary.metadata, recent: "" } }], context.model.ref)
         : request.messages.slice(0, end)
       const recent = summary ? SessionRecentText.kept(summary) : ""
+      const feedback = course?.feedback
+      const student = course?.student ?? new Map<Message, ReadonlyArray<SessionRequestContext.CompactionText>>()
 
       // A user message and everything after it, up to the next one, is one exchange. Each is rendered at every level
       // once, so shortening is running arithmetic over these sizes. The previous summary's recent part is already
       // shortened text: whole until it is omitted.
       const exchanges = [
-        ...(recent ? [TRANSCRIPT_LEVELS.map((level) => (level === OMITTED ? "" : recent))] : []),
+        ...(recent ? [TRANSCRIPT_LEVELS.map((level) => transcriptText(level === OMITTED ? "" : recent))] : []),
         ...request.messages
           .slice(end)
           .reduce<Message[][]>((groups, message) => {
@@ -778,18 +892,18 @@ export const layer = Layer.effect(
           }, [])
           .map((group) =>
             TRANSCRIPT_LEVELS.map((level) =>
-              group
-                .map((message) => flattenMessage(message, level))
-                .filter(Boolean)
-                .join("\n"),
+              joinTranscript(
+                group.map((message) => flattenMessage(message, level, student.get(message), feedback)),
+                "\n",
+              ),
             ),
           )
-          .filter((renders) => renders[0]),
+          .filter((renders) => renders[0].text),
       ]
       if (exchanges.length === 0) return undefined
       const note = (omitted: number) =>
         omitted ? `[${omitted} older ${omitted === 1 ? "exchange" : "exchanges"} omitted]\n\n` : ""
-      const size = (text: string) => (text ? Token.estimate(text) + 1 : 0)
+      const size = (block: SessionRequestContext.CompactionText) => (block.text ? Token.estimate(block.text) + 1 : 0)
       // Room for the longest possible note is set aside before choosing what to keep.
       const room =
         target -
@@ -802,20 +916,49 @@ export const layer = Layer.effect(
       for (const level of TRANSCRIPT_LEVELS.slice(1)) {
         for (let index = 0; index < exchanges.length && total > room; index++) {
           // The newest exchange is what the summary most needs; it is shortened but never left out.
-          if (index === newest && !exchanges[index][level]) continue
+          if (index === newest && !exchanges[index][level].text) continue
           total += size(exchanges[index][level]) - size(exchanges[index][levels[index]])
           levels[index] = level
         }
       }
       if (total > room) return undefined
+      // The shortened transcript is one block, so all of its student ranges share one declaration. Older exchanges
+      // give way first, as they do for size; the newest is kept.
+      if (course) {
+        let ranges = exchanges.reduce((sum, renders, index) => sum + renders[levels[index]].student.length, 0)
+        for (let index = 0; index < newest && ranges > COURSE_DECLARED_LIMIT; index++) {
+          ranges -= exchanges[index][levels[index]].student.length
+          levels[index] = OMITTED
+        }
+      }
 
       // Includes exchanges with no user text, which are already gone at `USER_ONLY`.
-      const omitted = levels.filter((level, index) => !exchanges[index][level]).length
-      const text = exchanges
-        .map((renders, index) => renders[levels[index]])
-        .filter(Boolean)
-        .join("\n\n")
-      return { ...request, tools: [], messages: [...lead, Message.user(note(omitted) + text)] }
+      const omitted = levels.filter((level, index) => !exchanges[index][level].text).length
+      const rendered = joinTranscript(
+        [
+          transcriptText(note(omitted)),
+          joinTranscript(
+            exchanges.map((renders, index) => renders[levels[index]]),
+            "\n\n",
+          ),
+        ],
+        "",
+      )
+      return {
+        request: { ...request, tools: [], messages: [...lead, Message.user(rendered.text)] },
+        compactedText: course
+          ? [
+              ...lead.flatMap((message) =>
+                message.role === "user"
+                  ? textParts(message).map((text, index) =>
+                      transcriptText(text, student.get(message)?.[index]?.student),
+                    )
+                  : [],
+              ),
+              rendered,
+            ]
+          : undefined,
+      }
     }
 
     const stream = (
@@ -881,24 +1024,36 @@ export const layer = Layer.effect(
      * output to it would leave next to no room. A prompt the estimate undersells is rejected and shrunk like any
      * other.
      */
-    const prepare = (
+    const prepare = Effect.fnUntraced(function* (
       context: SessionContext.Loaded,
       messages: ReadonlyArray<SessionMessage.Info>,
       budget: number,
       webSocket?: "session",
-    ) => {
-      const base = transcript(context, messages)
-      return requests.compaction({
-        session: context.session,
-        agent: context.agent.id,
-        model: context.model,
-        tools: context.tools,
-        system: base.system,
-        messages: base.messages,
-        webSocket,
-        inputTokens: { measured: budget, estimated: 0 },
-      })
-    }
+    ) {
+      const restored = yield* courseSkills.restore(context.session, context.model.ref, messages).pipe(
+        Effect.mapError(
+          (error): Failure => ({
+            error: { type: "jolli_course_skill_fork", message: error.message },
+          }),
+        ),
+      )
+      const base = transcript(context, restored?.messages ?? messages)
+      return yield* requests
+        .compaction({
+          session: context.session,
+          checkpoint: base.checkpoint,
+          courseSkillReferences: base.courseSkillReferences,
+          courseSkillForkSourceIDs: restored?.sourceIDs,
+          agent: context.agent.id,
+          model: context.model,
+          tools: JolliSessionBinding.marked(context.session.metadata) ? undefined : context.tools,
+          system: base.system,
+          messages: base.messages,
+          webSocket,
+          inputTokens: { measured: budget, estimated: 0 },
+        })
+        .pipe(Effect.mapError((error): Failure => ({ error: error.error })))
+    })
 
     /** A request hook supplied the summary itself, so no model call happens. */
     const fromHook = (context: SessionContext.Loaded, supplied: SessionCompactionResult, background?: Background) => {
@@ -964,7 +1119,13 @@ export const layer = Layer.effect(
           }
         : {}
       const listed = Object.fromEntries(Object.entries(lists).filter(([, items]) => items.length > 0))
-      const metadata = Object.keys(listed).length > 0 ? { ...listed, ...outcome.metadata } : outcome.metadata
+      const courseSkills = isJolliProviderId(context.model.ref.providerID)
+        ? JolliCourseSkillHistory.checkpoint(context.messages)
+        : undefined
+      const metadata =
+        courseSkills || Object.keys(listed).length > 0
+          ? { ...listed, ...outcome.metadata, ...courseSkills }
+          : outcome.metadata
 
       yield* bus.publish(
         SessionEvent.Compaction.Ended,
@@ -1008,6 +1169,7 @@ export const node = makeLocationNode({
     Database.node,
     Flag.node,
     Job.node,
+    JolliCourseSkills.node,
     llmClient,
     Model.node,
     SessionModelRequest.node,
@@ -1113,61 +1275,203 @@ const oldestToDrop = <T>(items: ReadonlyArray<T>, size: (item: T) => number, bud
   return start
 }
 
-/** One request message as transcript lines at a shortening level. Empty for what that level leaves out. */
-const flattenMessage = (message: Message, level: number) => {
-  if (message.role === "system" || level === OMITTED) return ""
-  if (level >= USER_ONLY && message.role !== "user") return ""
-  return message.content
-    .flatMap((part) => {
-      if (part.type === "text") {
-        if (!part.text) return []
-        const text = level >= USER_ONLY ? clip(part.text) : part.text
-        return [`[${message.role === "user" ? "User" : "Assistant"}]: ${text}`]
-      }
-      if (level >= USER_ONLY) return []
-      if (part.type === "media") return [`[${part.media.mediaType} omitted]`]
-      if (part.type === "tool-call") {
-        const input = JSON.stringify(part.input) ?? ""
-        return [`[Assistant tool call]: ${part.name}(${level >= OUTPUTS_REMOVED ? clip(input) : input})`]
-      }
-      if (part.type !== "tool-result") return []
-      const result = part.result
-      const label = result.type === "error" ? "Tool error" : "Tool result"
-      if (level >= OUTPUTS_REMOVED) return [`[${label} omitted]`]
-      const output =
-        result.type === "content"
-          ? SessionRecentText.serializeToolContent(result.value)
-          : typeof result.value === "string"
-            ? result.value
-            : (JSON.stringify(result.value) ?? "")
-      return [`[${label}]: ${level >= OUTPUTS_CLIPPED ? clip(output) : output}`]
-    })
-    .join("\n")
+const textParts = (message: Message) =>
+  message.content.flatMap((part) => (part.type === "text" && part.text.trim() !== "" ? [part.text] : []))
+
+const sameTextBlocks = (left: ReadonlyArray<string>, original: ReadonlyArray<string> | undefined) => {
+  const right = original?.filter((text) => text.trim() !== "")
+  return right !== undefined && left.length === right.length && left.every((text, index) => right[index] === text)
+}
+
+const hasUserMedia = (messages: ReadonlyArray<Message>) =>
+  messages.some((message) => message.role === "user" && message.content.some((part) => part.type === "media"))
+
+/**
+ * Each student-written text block of a course transcript, as the envelope declared it. Undefined when any user
+ * message cannot be traced to its admitted source, so the transcript must not be shortened and resent.
+ */
+const courseTexts = (request: LLMRequest, context: SessionContext.Loaded, envelope: SessionRequestEnvelope) => {
+  const feedback = SessionRequestContext.feedback(envelope, request.messages)
+  if (!feedback) return
+  const previous = previousCompaction(context.messages)
+  const summary = previous !== undefined && !SessionHistory.isNativeCompaction(previous) ? previous : undefined
+  const student = new Map<Message, ReadonlyArray<SessionRequestContext.CompactionText>>()
+  const sources = new Map(
+    SessionRequestContext.sources(envelope)
+      .filter((source) => source.role === "user" && source.messageID)
+      .map((source) => [source.messageID, source]),
+  )
+  const sidecar =
+    previous && SessionHistory.isNativeCompaction(previous) ? nativeCheckpointSidecar(previous) : undefined
+  const checkpointTexts = summary
+    ? toLLMMessages([summary], context.model.ref).flatMap(textParts)
+    : sidecar && textParts(sidecar)
+  for (const message of request.messages) {
+    if (message.role !== "user") continue
+    const texts = textParts(message)
+    if (texts.length === 0) continue
+    if (previous && message.id === previous.id && sameTextBlocks(texts, checkpointTexts)) continue
+    const source = sources.get(message.id)
+    if (
+      !source ||
+      (source.origin !== "interactive" && source.origin !== "agent" && source.origin !== "automation") ||
+      !sameTextBlocks(texts, source.texts)
+    )
+      return
+    if (source.origin === "interactive") {
+      const command = SessionRequestContext.command(envelope, message.id)
+      const prompt = SessionRequestContext.prompt(envelope, source)
+      const ranges = command && prompt !== undefined ? SessionAdmission.commandRanges(command, prompt) : undefined
+      // A changed command must never gain a full-text declaration on the shortened path.
+      if (command && !ranges) return
+      const blocks = SessionRequestContext.texts(envelope, source)
+      if (!blocks) return
+      student.set(message, blocks)
+    }
+  }
+  return { feedback, student }
+}
+
+type CourseTexts = NonNullable<ReturnType<typeof courseTexts>>
+
+/**
+ * Provider message IDs cannot identify a local student. Match exact text-only prompts in their sent order, newest
+ * first: a window keeps the latest prompts, so a repeated text belongs to its latest occurrence.
+ */
+const restoreCourseWindow = (window: ReadonlyArray<Message>, sent: LLMRequest, envelope: SessionRequestEnvelope) => {
+  const sources = new Map(
+    envelope.sources.filter((source) => source.role === "user").map((source) => [source.messageID, source]),
+  )
+  const prompts = sent.messages.flatMap((message) => {
+    if (message.role !== "user" || message.id === undefined || !message.content.every((part) => part.type === "text"))
+      return []
+    const source = sources.get(message.id)
+    const texts = textParts(message)
+    if (!source || source.origin === "unknown" || source.origin === "import" || !sameTextBlocks(texts, source.texts))
+      return []
+    return [{ message, texts }]
+  })
+  const restored: Message[] = []
+  let cursor = prompts.length - 1
+  for (const message of window.toReversed()) {
+    if (message.role !== "user") {
+      restored.push(message)
+      continue
+    }
+    if (!message.content.every((part) => part.type === "text")) return
+    const texts = textParts(message)
+    while (cursor >= 0 && !sameTextBlocks(texts, prompts[cursor].texts)) cursor--
+    const prompt = prompts[cursor--]
+    if (!prompt) return
+    restored.push(prompt.message)
+  }
+  return restored.toReversed()
+}
+
+const transcriptText = (
+  text: string,
+  student: ReadonlyArray<TypedText.Range> = [],
+): SessionRequestContext.CompactionText => ({
+  text,
+  student: text.trim() !== "" ? student : [],
+})
+
+const joinTranscript = (items: ReadonlyArray<SessionRequestContext.CompactionText>, separator: string) => {
+  const written: string[] = []
+  const student: Array<SessionRequestContext.CompactionText["student"][number]> = []
+  let offset = 0
+  for (const item of items) {
+    if (!item.text) continue
+    if (written.length > 0) offset += separator.length
+    for (const [start, end] of item.student) student.push([start + offset, end + offset])
+    written.push(item.text)
+    offset += item.text.length
+  }
+  return { text: written.join(separator), student }
+}
+
+/** One request message rendered as transcript lines, retaining only the surviving student ranges. */
+const flattenMessage = (
+  message: Message,
+  level: number,
+  student?: ReadonlyArray<SessionRequestContext.CompactionText>,
+  feedback?: ReturnType<typeof SessionRequestContext.feedback>,
+) => {
+  if (message.role === "system" || level === OMITTED) return transcriptText("")
+  if (level >= USER_ONLY && message.role !== "user") return transcriptText("")
+  let index = 0
+  const lines = message.content.flatMap((part): SessionRequestContext.CompactionText[] => {
+    if (part.type === "text") {
+      const ranges = student?.[index++]?.student
+      if (!part.text) return []
+      const text = level >= USER_ONLY ? clip(part.text, ranges) : transcriptText(part.text, ranges)
+      return [joinTranscript([transcriptText(`[${message.role === "user" ? "User" : "Assistant"}]: `), text], "")]
+    }
+    if (level >= USER_ONLY) return []
+    if (part.type === "media") return [transcriptText(`[${part.media.mediaType} omitted]`)]
+    if (part.type === "tool-call") {
+      const input = JSON.stringify(part.input) ?? ""
+      return [
+        transcriptText(`[Assistant tool call]: ${part.name}(${level >= OUTPUTS_REMOVED ? clip(input).text : input})`),
+      ]
+    }
+    if (part.type !== "tool-result") return []
+    const result = part.result
+    const label = result.type === "error" ? "Tool error" : "Tool result"
+    if (level >= OUTPUTS_REMOVED) return [transcriptText(`[${label} omitted]`)]
+    const output =
+      result.type === "content"
+        ? SessionRecentText.serializeToolContent(result.value)
+        : typeof result.value === "string"
+          ? result.value
+          : (JSON.stringify(result.value) ?? "")
+    const typed = feedback?.get(part)
+    const ranges = typed?.text === output ? typed.student : undefined
+    const text = level >= OUTPUTS_CLIPPED ? clip(output, ranges) : transcriptText(output, ranges)
+    return [joinTranscript([transcriptText(`[${label}]: `), text], "")]
+  })
+  return joinTranscript(lines, "\n")
 }
 
 /** `value` cut to `TRANSCRIPT_CLIP` characters from its start and end, never splitting a surrogate pair. */
-const clip = (value: string) => {
-  if (value.length <= TRANSCRIPT_CLIP) return value
+const clip = (value: string, student: ReadonlyArray<TypedText.Range> = []) => {
+  if (value.length <= TRANSCRIPT_CLIP) return transcriptText(value, student)
   const chars = Array.from(value)
-  if (chars.length <= TRANSCRIPT_CLIP) return value
+  if (chars.length <= TRANSCRIPT_CLIP) return transcriptText(value, student)
   const half = TRANSCRIPT_CLIP / 2
   const omitted = chars.length - TRANSCRIPT_CLIP
-  return `${chars.slice(0, half).join("")}\n[… ${omitted} characters omitted …]\n${chars.slice(-half).join("")}`
+  const source = { text: value, ranges: student }
+  const head = TypedText.slice(source, 0, chars.slice(0, half).join("").length)
+  const tail = TypedText.slice(source, value.length - chars.slice(-half).join("").length)
+  return joinTranscript(
+    [
+      transcriptText(head.text, head.ranges),
+      transcriptText(`\n[… ${omitted} characters omitted …]\n`),
+      transcriptText(tail.text, tail.ranges),
+    ],
+    "",
+  )
 }
 
-/** The newest whole, real user messages within `keep` tokens: no synthetic guidance, no half of an attachment. */
+/**
+ * The newest whole, real user messages within `keep` tokens: no synthetic guidance, no half of an attachment. A course
+ * window keeps the original text-block positions, including any activated skill prefix, and at most
+ * `COURSE_RETAINED_PROMPTS` prompts, so the next request can still declare each one to the gateway.
+ */
 export const recentUserMessages = (
   messages: ReadonlyArray<SessionMessage.Info>,
   model: Pick<SessionContext.Loaded["model"], "ref" | "capabilities">,
   keep: number,
+  course = false,
 ) => {
   const users = messages
     .filter((message) => message.type === "user")
-    .map((message) => ({ ...message, skills: undefined }))
+    .map((message) => (course ? message : { ...message, skills: undefined }))
   const sendable = SessionModelRequest.boundImages(
     SessionModelRequest.unsupportedParts(toLLMMessages(users, model.ref), model.capabilities),
   )
-  return sendable.slice(oldestToDrop(sendable, estimateMessage, keep))
+  const kept = sendable.slice(oldestToDrop(sendable, estimateMessage, keep))
+  return course ? kept.slice(-COURSE_RETAINED_PROMPTS) : kept
 }
 
 const total = (estimate: Estimate) => estimate.measured + estimate.estimated

@@ -121,7 +121,12 @@ test("a fresh database initializes Jolli storage for the global read and cache s
         yield* database.db.all<{ name: string }>(
           "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'jolli_%' ORDER BY name",
         ),
-      ).toEqual([{ name: "jolli_credential" }, { name: "jolli_credential_state" }, { name: "jolli_group_chat_cache" }])
+      ).toEqual([
+        { name: "jolli_credential" },
+        { name: "jolli_credential_state" },
+        { name: "jolli_group_chat_cache" },
+        { name: "jolli_session_egress" },
+      ])
     }).pipe(
       Effect.provide(
         LayerNode.compile(LayerNode.group([Database.node, JolliLegacyCredential.node, JolliGroupChatCache.node]), {

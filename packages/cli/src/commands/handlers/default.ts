@@ -51,6 +51,7 @@ export default Runtime.handler(Commands, (input) =>
     const server = yield* ServerConnection.resolve({
       server: requestedServer,
       standalone: input.standalone,
+      interactive: process.stdin.isTTY === true && process.stdout.isTTY === true,
       mismatch: "replace",
       onStart: (reason, previousVersion) => {
         Queue.offerUnsafe(serviceStarts, { reason, previousVersion })
@@ -121,6 +122,11 @@ export default Runtime.handler(Commands, (input) =>
       },
       server: {
         endpoint: server.endpoint,
+        interactivePrompt: server.interactivePrompt,
+        interactiveCommand: server.interactiveCommand,
+        interactivePermissionReply: server.interactivePermissionReply,
+        interactiveFormReply: server.interactiveFormReply,
+        interactiveCourseTask: server.interactiveCourseTask,
         // Managed and standalone servers run here; an explicit --server may be on another machine.
         local: requestedServer === undefined,
         service: service

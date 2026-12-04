@@ -4,6 +4,15 @@ import { Agent } from "@opencode/core/agent"
 import { CodeModeJob } from "@opencode/core/codemode/job"
 import { CodeModeTool } from "@opencode/core/codemode/tool"
 import { Database } from "@opencode/core/database/database"
+import { Bus } from "@opencode/core/bus"
+import { Project } from "@opencode/schema/project"
+import { ProjectTable } from "@opencode/core/project/sql"
+import { AbsolutePath } from "@opencode/schema/schema"
+import { SessionAdmission } from "@opencode/core/session/admission"
+import { SessionInbox } from "@opencode/core/session/inbox"
+import { SessionProjector } from "@opencode/core/session/projector"
+import { SessionStore } from "@opencode/core/session/store"
+import { SessionTable } from "@opencode/core/session/sql"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Flag } from "@opencode/core/flag"
 import { Job } from "@opencode/core/job"
@@ -21,7 +30,17 @@ import { noToolCalls } from "./lib/tool"
 
 const it = testEffect(
   Layer.mergeAll(
-    AppNodeBuilder.build(LayerNode.group([Job.node, Database.node, Global.node])),
+    AppNodeBuilder.build(
+      LayerNode.group([
+        Job.node,
+        Database.node,
+        Global.node,
+        Bus.node,
+        SessionProjector.node,
+        SessionInbox.node,
+        SessionStore.node,
+      ]),
+    ),
     Flag.testLayer([], { overrides: "full_codemode" }),
     Layer.mock(ToolOutput.Service, { truncate: (result) => Effect.succeed(result) }),
   ),
@@ -76,6 +95,73 @@ const harness = Effect.gen(function* () {
 })
 
 describe("execute timeout and background", () => {
+  it.effect("records a background script completion as native automation", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const jobs = yield* Job.Service
+      const store = yield* SessionStore.Service
+      const inbox = yield* SessionInbox.Service
+      const sessionID = Session.ID.make("ses_background_origin")
+      yield* database.db
+        .insert(ProjectTable)
+        .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
+        .run()
+        .pipe(Effect.orDie)
+      yield* database.db
+        .insert(SessionTable)
+        .values({
+          id: sessionID,
+          project_id: Project.ID.global,
+          slug: "background",
+          directory: "/project",
+          version: "test",
+        })
+        .run()
+        .pipe(Effect.orDie)
+      const started = yield* Deferred.make<void>()
+      const finish = yield* Deferred.make<void>()
+      const notified = yield* Deferred.make<SessionMessage.ID>()
+      const run = yield* CodeModeJob.make(
+        jobs,
+        (input) =>
+          inbox
+            .admit({
+              sessionID: input.sessionID,
+              id: input.id ?? SessionMessage.ID.create(),
+              item: {
+                type: "synthetic",
+                delivery: "steer",
+                payload: { text: input.text, description: input.description, metadata: input.metadata },
+              },
+            })
+            .pipe(
+              Effect.orDie,
+              Effect.tap((notice) => Deferred.succeed(notified, notice.id)),
+            ),
+        yield* Scope.Scope,
+      )
+      if (!run) return yield* Effect.die("Missing Code Mode job runner")
+      yield* run(
+        context(sessionID),
+        () =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(started, undefined)
+            yield* Deferred.await(finish)
+            return { content: [{ type: "text", text: "Native background result" }], output: "done" }
+          }),
+        { background: true },
+      )
+      yield* Deferred.await(started)
+      yield* Deferred.succeed(finish, undefined)
+      const id = yield* Deferred.await(notified)
+      yield* inbox.promote(sessionID, "input")
+      expect(yield* SessionAdmission.snapshot(sessionID)).toMatchObject([{ messageID: id, origin: "automation" }])
+      expect((yield* store.context(sessionID)).filter((message) => message.type === "synthetic")).toMatchObject([
+        { id, text: expect.stringContaining("Native background result") },
+      ])
+    }),
+  )
+
   it.effect("has only code without full_codemode", () =>
     Effect.sync(() => {
       expect(tool(false).input).toBe(CodeMode.Input)

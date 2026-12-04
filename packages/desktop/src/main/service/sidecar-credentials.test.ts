@@ -16,7 +16,15 @@ describe("sidecar authorization", () => {
     expect(authorization({ url: sidecar.url, password: null }, "http://127.0.0.1:4096/api/session")).toBeUndefined()
   })
 
-  test("hands the renderer the origin only", () => {
+  test("hands the renderer the origin and capability without local credentials", () => {
     expect(ready(sidecar)).toEqual({ url: sidecar.url })
+    expect(ready({ ...sidecar, interactionSocket: "/tmp/private/interactive.sock" })).toEqual({
+      url: sidecar.url,
+      localInteraction: true,
+    })
+    expect(ready({ ...sidecar, interactionWindows: { port: 4097, sealedKey: "sealed" } })).toEqual({
+      url: sidecar.url,
+      localInteraction: true,
+    })
   })
 })

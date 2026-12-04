@@ -27,6 +27,7 @@ export type Summary = CourseSkillChoice & { readonly toolName: string }
 type CatalogEntry = {
   readonly sessionId: string
   checkedAt: number
+  knownConversation?: boolean
   value?: Result.Result<Summary[], JolliApiError>
   pending?: Effect.Effect<Summary[], JolliApiError>
 }
@@ -129,8 +130,18 @@ export const make = Effect.fn("JolliSkills.make")(function* (
                 }),
               )
             return fetchCourseSkills(gateway, session.id).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  entry.knownConversation = true
+                }),
+              ),
               Effect.catch((error) => {
-                if (error.status !== 404) return Effect.fail(error)
+                if (
+                  entry.knownConversation ||
+                  error.status !== 404 ||
+                  (error.code !== "conversation_not_found" && error.code !== "session_not_found")
+                )
+                  return Effect.fail(error)
                 // An unsynced CLI session may read public metadata without creating a remote conversation.
                 return fetchAssistantChoices(gateway, ids.courseId).pipe(
                   Effect.flatMap((choices) => {
@@ -198,9 +209,9 @@ export const make = Effect.fn("JolliSkills.make")(function* (
   const select = (session: Session, name: string) =>
     list(session).pipe(
       Effect.flatMap((skills) => {
-        const selected = skills.find((skill) => skill.toolName === name)
-        return selected
-          ? Effect.succeed(selected)
+        const matches = skills.filter((skill) => skill.toolName === name)
+        return matches.length === 1
+          ? Effect.succeed(matches[0])
           : Effect.fail(
               new JolliApiError({
                 path: "/api/agent/convos",
@@ -275,7 +286,38 @@ export const make = Effect.fn("JolliSkills.make")(function* (
           forkCourseSkills(gateway, { sourceSessionID: input.source.id, sessionID: input.sessionID, references }),
         ),
       { concurrency: 1 },
-    ).pipe(Effect.map((groups) => groups.flat()))
+    ).pipe(
+      Effect.flatMap((groups) => {
+        const copies = groups.flat()
+        const originalByID = new Map(input.references.map((reference) => [reference.messageId, reference]))
+        const originals = new Set<number>()
+        const targets = new Set<number>()
+        for (const copy of copies) {
+          const original = originalByID.get(copy.sourceMessageId)
+          if (
+            !original ||
+            originals.has(copy.sourceMessageId) ||
+            targets.has(copy.reference.messageId) ||
+            originalByID.has(copy.reference.messageId) ||
+            copy.reference.skillId !== original.skillId ||
+            copy.reference.name !== original.name ||
+            copy.reference.command !== original.command ||
+            copy.reference.toolCallId !== original.toolCallId
+          )
+            break
+          originals.add(copy.sourceMessageId)
+          targets.add(copy.reference.messageId)
+        }
+        return originals.size === originalByID.size && copies.length === originalByID.size
+          ? Effect.succeed(copies)
+          : Effect.fail(
+              new JolliApiError({
+                path: "/api/agent/convos/skills/fork",
+                message: "Course skill fork did not return a complete snapshot mapping",
+              }),
+            )
+      }),
+    )
 
   return { list, select, load, invoke, fork }
 })

@@ -677,7 +677,7 @@ export class SelectionError extends Schema.TaggedError<SelectionError>()("Jolli.
 
 // ── 3. When a renderer draws the answer ───────────────────────────────────────────────────────────
 
-const StoredAnswerSource = Schema.Union([
+export const AnswerSource = Schema.Union([
   StudentWorkRef,
   Schema.Struct({
     kind: Schema.Literal("material"),
@@ -688,7 +688,7 @@ const StoredAnswerSource = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("web"), url: Schema.String, title: Schema.String }),
 ])
-const decodeAnswerSource = Schema.decodeUnknownOption(StoredAnswerSource)
+const decodeAnswerSource = Schema.decodeUnknownOption(AnswerSource)
 
 /**
  * The sources an answer part carries, validated, since metadata is an untyped bag.

@@ -6,10 +6,16 @@ import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Effect, Predicate, Schema } from "effect"
 import { Agent } from "../../agent.js"
 import { Config } from "../../config.js"
+import { Database } from "../../database/database.js"
 import { Job } from "../../job.js"
 import { Model } from "../../model.js"
 import { Permission } from "../../permission.js"
+import { JolliCourseRequest } from "../../plugin/jolli/course-request.js"
+import { JolliSessionBinding } from "../../plugin/jolli/session-binding.js"
 import { Session } from "../../session.js"
+import { SessionAdmission } from "../../session/admission.js"
+import { SessionMessage } from "../../session/message.js"
+import { SessionRequestContext } from "../../session/request-context.js"
 import { SessionSchema } from "../../session/schema.js"
 import { SubagentDepth } from "../../session/subagent-depth.js"
 import { SubagentJob } from "../../session/subagent-job.js"
@@ -66,6 +72,7 @@ export const Plugin = {
     const permission = yield* Permission.Service
     const models = yield* Model.Service
     const subagents = yield* SubagentJob.Service
+    const database = yield* Database.Service
 
     const resolveModel = (input: string) => resolveModelRef(models, input)
 
@@ -86,6 +93,14 @@ export const Plugin = {
                     (error) => new ToolFailure({ message: `Parent session not found: ${context.sessionID}`, error }),
                   ),
                 )
+              const origin = yield* SessionRequestContext.ToolOrigin
+              const fromCourse =
+                origin?.kind === "primary" &&
+                origin.session.id === parent.id &&
+                origin.assistantMessageID === context.messageID &&
+                JolliCourseRequest.accepted(origin) !== undefined
+              if (!fromCourse && (yield* JolliSessionBinding.inputProtected(database.db, parent)))
+                return yield* new ToolFailure({ message: "课程子代理需要已获接纳的父请求。" })
               const limit = yield* SubagentDepth.reached(parent, sessions, config).pipe(
                 Effect.mapError(
                   (error) => new ToolFailure({ message: `Parent session not found: ${error.sessionID}`, error }),
@@ -162,20 +177,36 @@ export const Plugin = {
                 ((yield* sessions.active).has(existing.id) || (yield* jobs.get(existing.id))?.status === "running")
               yield* context.progress({ sessionID: child.id, status: "running" })
 
-              yield* sessions
-                .prompt({
-                  sessionID: child.id,
-                  text:
-                    existing === undefined
-                      ? ["You are a subagent spawned by another session.", input.prompt].join("\n")
-                      : input.prompt,
-                  ...(running ? {} : { resume: false }),
-                })
-                .pipe(
-                  Effect.mapError(
-                    (error) => new ToolFailure({ message: `Failed to prompt subagent: ${child.id}`, error }),
-                  ),
-                )
+              const messageID = SessionMessage.ID.create()
+              const prompt = sessions.prompt({
+                id: messageID,
+                sessionID: child.id,
+                text:
+                  existing === undefined
+                    ? ["You are a subagent spawned by another session.", input.prompt].join("\n")
+                    : input.prompt,
+                ...(running ? {} : { resume: false }),
+              })
+              yield* (
+                fromCourse
+                  ? SessionAdmission.withDelegation(
+                      {
+                        sessionID: child.id,
+                        messageID,
+                        delegation: {
+                          parentSessionID: parent.id,
+                          assistantMessageID: context.messageID,
+                          toolCallID: context.id,
+                        },
+                      },
+                      prompt,
+                    )
+                  : SessionAdmission.withOrigin("agent", messageID, prompt)
+              ).pipe(
+                Effect.mapError(
+                  (error) => new ToolFailure({ message: `Failed to prompt subagent: ${child.id}`, error }),
+                ),
+              )
 
               const recovery = {
                 kind: "subagent" as const,

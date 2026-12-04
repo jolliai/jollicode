@@ -1,13 +1,17 @@
 export * as SessionSynthetic from "./synthetic.js"
 
 import { Effect } from "effect"
-import { NotFoundError, SyntheticConflictError } from "./error.js"
+import type { Database } from "../database/database.js"
+import { JolliSessionBinding } from "../plugin/jolli/session-binding.js"
+import { SessionAdmission } from "./admission.js"
+import { CourseInputError, NotFoundError, SyntheticConflictError } from "./error.js"
 import { SessionInbox } from "./inbox.js"
 import { SessionMessage } from "./message.js"
 import type { SessionSchema } from "./schema.js"
 import type { SessionStore } from "./store.js"
 
 export const make = (
+  db: Database.Interface["db"],
   store: SessionStore.Interface,
   inbox: SessionInbox.Interface,
   wake: (id: SessionSchema.ID) => Effect.Effect<void>,
@@ -25,8 +29,13 @@ export const make = (
     const get = store
       .get(sessionID)
       .pipe(Effect.flatMap((session) => (session ? Effect.succeed(session) : new NotFoundError({ sessionID }))))
-    yield* get
+    const session = yield* get
     const id = input.id ?? SessionMessage.ID.create()
+    if (
+      !(yield* SessionAdmission.trustedSynthetic(sessionID, id, input.text)) &&
+      (yield* JolliSessionBinding.inputProtected(db, session))
+    )
+      return yield* new CourseInputError({ sessionID })
     const admitted = yield* inbox
       .admit({
         id,

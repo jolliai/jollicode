@@ -64,6 +64,14 @@ export class PromptConflictError extends Schema.TaggedError<PromptConflictError>
   messageID: SessionMessage.ID,
 }) {}
 
+export class CourseInputError extends Schema.TaggedError<CourseInputError>()("Session.CourseInputError", {
+  sessionID: SessionSchema.ID,
+}) {
+  override get message() {
+    return "课程会话需要通过可信客户端提交消息。"
+  }
+}
+
 export class SyntheticConflictError extends Schema.TaggedError<SyntheticConflictError>()(
   "Session.SyntheticConflictError",
   {

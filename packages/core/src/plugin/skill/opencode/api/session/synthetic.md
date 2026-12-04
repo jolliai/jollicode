@@ -2,7 +2,7 @@
 
 ## POST /api/session/{sessionID}/synthetic
 
-Add a message the model reads as user input but the user didn't type, such as a notification. Starts the agent unless resume is false or the session has a staged revert.
+Add a message the model reads as user input but the user didn't type, such as a notification. Starts the agent unless resume is false or the session has a staged revert. Course sessions accept synthetic messages from trusted host producers.
 
 Body:
 - `id?: string` Sending the same ID again returns the original item instead of adding a second one, so retries are safe. Reusing it in another session or for another kind of item fails with 409.

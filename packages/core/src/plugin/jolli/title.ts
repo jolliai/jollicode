@@ -10,10 +10,49 @@
  * all end here as a log line, and the local title is untouched either way.
  */
 import { Effect, Schedule } from "effect"
+import { FetchHttpClient } from "effect/http"
 import { renameConversation, scopedRequest } from "./api.js"
 import type { SessionLike } from "@opencode/jolli/binding"
-import { bindingOrg } from "@opencode/jolli/org-scoped-id"
-import type { GatewayAuth } from "./gateway-auth.js"
+import { bindingOrg, type OrgScope } from "@opencode/jolli/org-scoped-id"
+import type { AccountIdentity, GatewayAuth, ManagedGatewayAuth } from "./gateway-auth.js"
+
+/** The primary response established the conversation, so a missing target is not retried. */
+export const syncAcceptedTitle = Effect.fn("Jolli.syncAcceptedTitle")(
+  function* (input: {
+    readonly auth: ManagedGatewayAuth
+    readonly identity: AccountIdentity
+    readonly sessionID: string
+    readonly scope: OrgScope | undefined
+    readonly title: string
+    readonly valid: Effect.Effect<boolean>
+  }) {
+    const send = Effect.fnUntraced(function* () {
+      if (!(yield* input.valid)) return false
+      const account = yield* input.auth.request(input.scope)
+      if (
+        !account ||
+        account.identity.generation !== input.identity.generation ||
+        account.identity.cacheIdentity !== input.identity.cacheIdentity
+      )
+        return false
+      yield* input.auth.assertCurrent(input.identity)
+      if (!(yield* input.valid)) return false
+      return yield* renameConversation(account.request, input.sessionID, input.title).pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+        Effect.as(true),
+        Effect.catchTag("Jolli.ApiError", (error) =>
+          error.status === 401 ? Effect.succeed(account.request.token) : Effect.fail(error),
+        ),
+      )
+    })
+    const rejected = yield* send()
+    if (typeof rejected === "boolean") return rejected
+    const replacement = yield* input.auth.refused({ identity: input.identity, token: rejected })
+    return replacement !== undefined && replacement !== rejected && (yield* send()) === true
+  },
+  Effect.timeout("8 seconds"),
+  Effect.orElseSucceed(() => false),
+)
 
 /**
  * ⚠ THE SESSION, NOT ITS ID, because the conversation lives in the org its course binding names, and

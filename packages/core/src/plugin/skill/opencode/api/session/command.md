@@ -2,10 +2,11 @@
 
 ## POST /api/session/{sessionID}/command
 
-Run a named command in the session. Most commands send a prompt, so like session.prompt this returns before the agent finishes. An archived session is unarchived.
+Run a named command. Most commands admit a prompt and return before the agent finishes. To track its successful answer, supply experimental.messageID and look for that ID in experimental.session.command.completed in the session log or event stream. Commands that only change state or start a separate subagent session have no answer event. An archived session is unarchived.
 
 Body:
 - `name: string`
+- `experimental?: { messageID?: string }`
 - `text: string` The command's arguments.
 - `files?: PromptInput.FileAttachment[]`
 - `agents?: Prompt.AgentAttachment[]`

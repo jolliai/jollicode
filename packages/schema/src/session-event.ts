@@ -404,6 +404,18 @@ export namespace Step {
   export type Failed = typeof Failed.Type
 }
 
+/** Experimental. Completion of a command's admitted prompt, tied to the step that finished the answer. */
+export const CommandCompleted = Event.durable({
+  type: "experimental.session.command.completed",
+  ...options,
+  schema: {
+    ...Base,
+    messageID: SessionMessage.ID,
+    assistantMessageID: SessionMessage.ID,
+    name: Schema.String,
+  },
+})
+
 export namespace Text {
   export const Started = Event.durable({
     type: "session.text.started",
@@ -694,6 +706,7 @@ export const Definitions = Event.inventory(
   Step.Streamed,
   Step.Ended,
   Step.Failed,
+  CommandCompleted,
   Text.Started,
   Text.Delta,
   Text.Ended,

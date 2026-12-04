@@ -423,7 +423,9 @@ describe("course skill loading", () => {
 
   test("invalidates metadata on refusal and never falls back for a previously known session", async () => {
     let status = 200
-    const remote = gateway(() => Response.json(status === 200 ? [choice] : {}, { status }))
+    const remote = gateway(() =>
+      Response.json(status === 200 ? [choice] : status === 404 ? { code: "session_not_found" } : {}, { status }),
+    )
     try {
       await Effect.runPromise(skills(remote.jolli).list(session))
       for (const refused of [403, 404, 409]) {
@@ -432,7 +434,7 @@ describe("course skill loading", () => {
           "Failure",
         )
       }
-      expect(remote.seen.some((path) => path.includes("assistant-choices"))).toBe(true)
+      expect(remote.seen.some((path) => path.includes("assistant-choices"))).toBe(false)
       expect(
         (await Effect.runPromise(skills(remote.jolli).load(session, "course:quiz", "course-call").pipe(Effect.result)))
           ._tag,
@@ -521,13 +523,23 @@ describe("course skill loading", () => {
             skills: [choice],
           },
         ])
-      return Response.json({}, { status: 404 })
+      return Response.json({ code: "conversation_not_found" }, { status: 404 })
     })
     try {
       expect(await Effect.runPromise(skills(remote.jolli).list(session))).toEqual([
         { ...choice, toolName: "course:quiz" },
       ])
       expect(remote.seen).toEqual(["/api/agent/convos/ses_course_a/skills", "/api/courses/7/assistant-choices"])
+    } finally {
+      await remote.server.stop(true)
+    }
+  })
+
+  test("a generic catalog 404 does not disclose or fall back to assistant choices", async () => {
+    const remote = gateway(() => Response.json({}, { status: 404 }))
+    try {
+      await expect(Effect.runPromise(skills(remote.jolli).list(session))).rejects.toThrow("GET")
+      expect(remote.seen).toEqual(["/api/agent/convos/ses_course_a/skills"])
     } finally {
       await remote.server.stop(true)
     }
@@ -556,7 +568,7 @@ describe("course skill loading", () => {
             skills: [choice],
           },
         ])
-      return Response.json({}, { status: 404 })
+      return Response.json({ code: "session_not_found" }, { status: 404 })
     })
     const scoped = {
       id: "ses_course_org",
@@ -578,7 +590,8 @@ describe("course skill loading", () => {
     const remote = gateway((path, request) => {
       scopes.push(request.headers.get("x-org-slug"))
       if (path.endsWith("/invocations")) return Response.json(reference)
-      if (path.endsWith("/fork")) return Response.json([])
+      if (path.endsWith("/fork"))
+        return Response.json([{ sourceMessageId: reference.messageId, reference: { ...reference, messageId: 101 } }])
       return Response.json([choice])
     })
     const scoped = {
@@ -700,6 +713,25 @@ describe("course skill loading", () => {
       expect(batches).toEqual([100, 1])
       expect(copies[0].reference.messageId).toBe(1001)
       expect(copies[100].reference.messageId).toBe(1101)
+    } finally {
+      await remote.server.stop(true)
+    }
+  })
+
+  test("refuses a partial course skill fork mapping", async () => {
+    const remote = gateway(() =>
+      Response.json([{ sourceMessageId: reference.messageId, reference: { ...reference, messageId: 101 } }]),
+    )
+    try {
+      await expect(
+        Effect.runPromise(
+          skills(remote.jolli).fork({
+            source: session,
+            sessionID: "ses_fork",
+            references: [reference, { ...reference, messageId: 43 }],
+          }),
+        ),
+      ).rejects.toThrow("complete snapshot mapping")
     } finally {
       await remote.server.stop(true)
     }

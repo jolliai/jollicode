@@ -154,6 +154,7 @@ export namespace ServerConnection {
     variant: "base"
     http: HttpBase
     reconnect?: (signal: AbortSignal) => Promise<HttpBase>
+    interactive?: typeof fetch | undefined
   } & Base
 
   // A server a GUI plugin contributes (e.g. SSH or WSL), keyed `${plugin}:${id}`

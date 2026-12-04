@@ -171,6 +171,15 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`jolli_session_egress\` (
+          \`session_id\` text PRIMARY KEY,
+          \`first\` integer NOT NULL,
+          \`seen\` integer DEFAULT 0 NOT NULL,
+          \`closed\` integer DEFAULT 0 NOT NULL,
+          CONSTRAINT \`fk_jolli_session_egress_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`project_directory\` (
           \`project_id\` text NOT NULL,
           \`directory\` text NOT NULL,
@@ -250,6 +259,30 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`session_admission\` (
+          \`sequence\` integer PRIMARY KEY AUTOINCREMENT,
+          \`message_id\` text NOT NULL,
+          \`session_id\` text NOT NULL,
+          \`origin\` text NOT NULL,
+          \`delegation\` text,
+          \`report\` text,
+          \`command\` text
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`session_command\` (
+          \`message_id\` text PRIMARY KEY,
+          \`session_id\` text NOT NULL,
+          \`name\` text NOT NULL,
+          \`admission_seq\` integer,
+          \`dispatched\` integer DEFAULT false NOT NULL,
+          \`completed_message_id\` text,
+          \`abandoned\` integer DEFAULT false NOT NULL,
+          CONSTRAINT \`fk_session_command_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE,
+          CONSTRAINT \`fk_session_command_admission_seq_session_admission_sequence_fk\` FOREIGN KEY (\`admission_seq\`) REFERENCES \`session_admission\`(\`sequence\`)
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`session_inbox\` (
           \`id\` text PRIMARY KEY,
           \`session_id\` text NOT NULL,
@@ -257,8 +290,10 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
           \`payload\` text NOT NULL,
           \`delivery\` text NOT NULL,
           \`enqueued_seq\` integer NOT NULL,
+          \`admission_seq\` integer,
           \`time_created\` integer NOT NULL,
-          CONSTRAINT \`fk_session_inbox_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
+          CONSTRAINT \`fk_session_inbox_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE,
+          CONSTRAINT \`fk_session_inbox_admission_seq_session_admission_sequence_fk\` FOREIGN KEY (\`admission_seq\`) REFERENCES \`session_admission\`(\`sequence\`)
         );
       `)
       yield* tx.run(`
@@ -267,10 +302,12 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
           \`session_id\` text NOT NULL,
           \`type\` text NOT NULL,
           \`seq\` integer NOT NULL,
+          \`admission_seq\` integer,
           \`time_created\` integer NOT NULL,
           \`time_updated\` integer NOT NULL,
           \`data\` text NOT NULL,
-          CONSTRAINT \`fk_session_message_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
+          CONSTRAINT \`fk_session_message_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE,
+          CONSTRAINT \`fk_session_message_admission_seq_session_admission_sequence_fk\` FOREIGN KEY (\`admission_seq\`) REFERENCES \`session_admission\`(\`sequence\`)
         );
       `)
       yield* tx.run(`
@@ -295,7 +332,9 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
           \`workspace_id\` text,
           \`parent_id\` text,
           \`fork_session_id\` text,
+          \`source_session_id\` text,
           \`fork_boundary\` text,
+          \`fork_message_prefix\` text,
           \`slug\` text NOT NULL,
           \`directory\` text NOT NULL,
           \`path\` text,
@@ -327,7 +366,17 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
           \`time_archived\` integer,
           \`time_suspended\` integer,
           \`resume_attempts\` integer DEFAULT 0 NOT NULL,
-          CONSTRAINT \`fk_session_v2_project_id_project_id_fk\` FOREIGN KEY (\`project_id\`) REFERENCES \`project\`(\`id\`) ON DELETE CASCADE
+          CONSTRAINT \`fk_session_v2_project_id_project_id_fk\` FOREIGN KEY (\`project_id\`) REFERENCES \`project\`(\`id\`) ON DELETE CASCADE,
+          CONSTRAINT \`fk_session_v2_source_session_id_session_v2_id_fk\` FOREIGN KEY (\`source_session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE SET NULL
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`session_tool_feedback\` (
+          \`message_id\` text NOT NULL,
+          \`call_id\` text NOT NULL,
+          \`proof\` text NOT NULL,
+          CONSTRAINT \`session_tool_feedback_pk\` PRIMARY KEY(\`message_id\`, \`call_id\`),
+          CONSTRAINT \`fk_session_tool_feedback_message_id_session_message_id_fk\` FOREIGN KEY (\`message_id\`) REFERENCES \`session_message\`(\`id\`) ON DELETE CASCADE
         );
       `)
       yield* tx.run(`
@@ -375,6 +424,10 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
       yield* tx.run(`CREATE INDEX \`blob_ref_hash_idx\` ON \`blob_ref\` (\`hash\`);`)
       yield* tx.run(`CREATE INDEX \`blob_ref_session_seq_idx\` ON \`blob_ref\` (\`session_id\`,\`seq\`);`)
       yield* tx.run(
+        `CREATE INDEX \`session_admission_message_session_idx\` ON \`session_admission\` (\`message_id\`,\`session_id\`);`,
+      )
+      yield* tx.run(`CREATE INDEX \`session_command_session_idx\` ON \`session_command\` (\`session_id\`);`)
+      yield* tx.run(
         `CREATE INDEX \`session_inbox_session_delivery_seq_idx\` ON \`session_inbox\` (\`session_id\`,\`delivery\`,\`enqueued_seq\`);`,
       )
       yield* tx.run(
@@ -396,6 +449,7 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
       yield* tx.run(`CREATE INDEX \`session_v2_project_idx\` ON \`session_v2\` (\`project_id\`);`)
       yield* tx.run(`CREATE INDEX \`session_v2_workspace_idx\` ON \`session_v2\` (\`workspace_id\`);`)
       yield* tx.run(`CREATE INDEX \`session_v2_parent_idx\` ON \`session_v2\` (\`parent_id\`);`)
+      yield* tx.run(`CREATE INDEX \`session_v2_source_idx\` ON \`session_v2\` (\`source_session_id\`);`)
       yield* tx.run(
         `CREATE INDEX \`session_v2_time_suspended_idx\` ON \`session_v2\` (\`time_suspended\`) WHERE "session_v2"."time_suspended" is not null;`,
       )

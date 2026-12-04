@@ -89,6 +89,7 @@ export const layer = Layer.effect(
         deployment: metadata.deployment,
         tenant: metadata.tenant,
         cacheIdentity: metadata.cacheIdentity,
+        ...(metadata.subject ? { subject: metadata.subject } : {}),
         connection: {
           type: "credential",
           id: snapshot.credential.id,
@@ -171,7 +172,9 @@ export const layer = Layer.effect(
           ...exchanged,
           refreshToken: exchanged.refreshToken ?? value.refresh,
           baseUrl: exchanged.baseUrl ?? metadata.tenant,
-          subject: exchanged.subject ?? metadata.subject,
+          // A refresh continues this sign-in: it keeps the subject it started with, even one the gateway reports only
+          // now, so the course ownership fingerprint and the keys derived from it never change mid-sign-in.
+          subject: metadata.subject,
           email: exchanged.email ?? metadata.email,
         },
         metadata.deployment,

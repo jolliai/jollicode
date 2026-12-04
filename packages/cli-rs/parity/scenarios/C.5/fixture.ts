@@ -182,6 +182,17 @@ export const credentialWrites: Route[] = [
 // The URL-opener sink: `xdg-open` for Rust and `BROWSER` for the TS `open` package's bundled `xdg-open`.
 // Neither client reaches a real browser.
 const sinkDir = path.join(import.meta.dir, "sink")
+/** A host-managed integration that signs out through its policy, whether or not it has registered. */
+export const managedPolicyRoutes: Route[] = [
+  {
+    path: "/api/experimental/credential/policies",
+    json: {
+      data: [{ integrationID: "jolli", single: true, export: false, create: false, import: false, logout: true }],
+    },
+  },
+  { method: "DELETE", path: "/api/experimental/credential/jolli", status: 204 },
+]
+
 export const sink = {
   PATH: `${sinkDir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
   BROWSER: path.join(sinkDir, "browser"),

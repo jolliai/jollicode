@@ -9,12 +9,18 @@ import { Effect, Result, type Schema } from "effect"
 import { Agent } from "../../agent.js"
 import { CodeModeAgents } from "../../codemode/agents.js"
 import { Config } from "../../config.js"
+import { Database } from "../../database/database.js"
 import { Flag } from "../../flag.js"
 import { Model } from "../../model.js"
 import { Permission } from "../../permission.js"
+import { JolliCourseRequest } from "../../plugin/jolli/course-request.js"
+import { JolliCourseToolReturns } from "../../plugin/jolli/course-tool-returns.js"
+import { JolliSessionBinding } from "../../plugin/jolli/session-binding.js"
 import { AbsolutePath } from "../../schema.js"
 import { Session } from "../../session.js"
-import type { SessionMessage } from "../../session/message.js"
+import { SessionAdmission } from "../../session/admission.js"
+import { SessionMessage } from "../../session/message.js"
+import { SessionRequestContext } from "../../session/request-context.js"
 import { SessionSchema } from "../../session/schema.js"
 import { SubagentCompletion } from "../../session/subagent-completion.js"
 import { SubagentDepth } from "../../session/subagent-depth.js"
@@ -43,6 +49,7 @@ export const Plugin = {
     const models = yield* Model.Service
     const registry = yield* CodeModeAgents.Service
     const skills = yield* Skill.Service
+    const database = yield* Database.Service
 
     const expectedOutput = (sessionID: SessionSchema.ID) =>
       sessions.get(sessionID).pipe(
@@ -100,9 +107,17 @@ export const Plugin = {
     yield* ctx.session.hook("generate", shape)
 
     // Runs the child until it goes idle, stopping it when the script stops waiting.
-    const drain = (childID: SessionSchema.ID, text: string): Effect.Effect<SessionMessage.Info | undefined, unknown> =>
+    const drain = (
+      childID: SessionSchema.ID,
+      id: SessionMessage.ID,
+      text: string,
+      delegation?: SessionAdmission.Delegation,
+    ): Effect.Effect<SessionMessage.Info | undefined, unknown> =>
       Effect.gen(function* () {
-        yield* sessions.prompt({ sessionID: childID, text, resume: false })
+        const prompt = sessions.prompt({ id, sessionID: childID, text, resume: false })
+        yield* delegation
+          ? SessionAdmission.withDelegation({ sessionID: childID, messageID: id, delegation }, prompt)
+          : prompt
         yield* sessions.resume(childID).pipe(Effect.onInterrupt(() => sessions.interrupt(childID)))
         const [last] = yield* sessions.messages({ sessionID: childID, limit: 1, order: "desc", type: "assistant" })
         if (last?.type === "assistant" && last.error !== undefined)
@@ -121,7 +136,7 @@ export const Plugin = {
             for (const part of [...message.content].reverse()) {
               if (part.type !== "tool" || part.name !== OUTPUT_TOOL || part.state.status !== "completed") continue
               const checked = CodeModeAgents.check(output, part.state.input)
-              if (Result.isSuccess(checked)) return { value: checked.success }
+              if (Result.isSuccess(checked)) return { value: checked.success, answerID: message.id }
             }
           }
           return undefined
@@ -133,6 +148,17 @@ export const Plugin = {
       execution: Parameters<CodeModeAgents.Implementation["agent"]>[1],
     ): Effect.fn.Return<unknown, unknown> {
       const parent = yield* sessions.get(execution.sessionID)
+      const origin = yield* SessionRequestContext.ToolOrigin
+      const fromCourse =
+        origin?.session.id === parent.id &&
+        origin.assistantMessageID === execution.messageID &&
+        JolliCourseRequest.accepted(origin) !== undefined
+      if (!fromCourse && (yield* JolliSessionBinding.inputProtected(database.db, parent)))
+        return yield* fail("课程子代理需要已获接纳的父请求。")
+      const delegation = fromCourse
+        ? { parentSessionID: parent.id, assistantMessageID: execution.messageID, toolCallID: execution.id }
+        : undefined
+      const returns = fromCourse ? yield* JolliCourseToolReturns.Current : undefined
       const depth = yield* SubagentDepth.reached(parent, sessions, config)
       if (depth !== undefined)
         return yield* fail(
@@ -169,21 +195,35 @@ export const Plugin = {
           ? {}
           : { permissions: [...(parent.permissions ?? []), { action: OUTPUT_TOOL, resource: "*", effect: "allow" }] }),
       })
-      if (output === undefined) return SubagentCompletion.text(yield* drain(child.id, frame(input.prompt, false)))
-      yield* drain(child.id, frame(input.prompt, true))
+      const inputID = SessionMessage.ID.create()
+      const remember = (answerID: SessionMessage.ID, value: unknown) => {
+        returns?.note({ childSessionID: child.id, inputID, answerID }, value)
+        return value
+      }
+      const initial = yield* drain(child.id, inputID, frame(input.prompt, output !== undefined), delegation)
+      if (output === undefined) {
+        const value = SubagentCompletion.text(initial)
+        return initial?.type === "assistant" &&
+          initial.time.completed !== undefined &&
+          value !== SubagentCompletion.NO_TEXT
+          ? remember(initial.id, value)
+          : value
+      }
       const first = yield* recordedOutput(child.id, output)
-      if (first !== undefined) return first.value
+      if (first !== undefined) return remember(first.answerID, first.value)
       // One reminder: a model that answered in text usually calls the tool when told.
       yield* drain(
         child.id,
+        SessionMessage.ID.create(),
         `You ended without calling ${OUTPUT_TOOL}. Call it now with your result, and do nothing else.`,
+        delegation,
       )
       const second = yield* recordedOutput(child.id, output)
       if (second === undefined)
         return yield* fail(
           `The agent finished without returning a result that matches the schema (session ${child.id}).`,
         )
-      return second.value
+      return remember(second.answerID, second.value)
     })
 
     const llm = Effect.fn("CodeModeAgents.llm")(function* (

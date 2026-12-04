@@ -1,87 +1,89 @@
-# Jolli 可信准入与出口状态设计草案
+# Jolli 可信准入与出口状态
 
-日期为 2026 年 12 月 2 日。本文记录阶段 4 的设计输入，依据 v1 源 `ad2f687848` 和已合入 `opencode-v2` 的第一阶段底座 `d9f300bb7f`。
+更新于 2026 年 12 月 3 日。阶段 4a 采用宿主原生准入事实，替代此前评估的 Jolli 私有 ledger 与 Bus commit 回调方案。本文区分已实现原语、原生兼容语义和阶段 4b 尚需接通的行为。
 
-阶段 2 负责登记行为约束、映射独立规则及测试、保留旧数据。本文中的 SQL ledger、Inbox 接入、外键、Bus commit 和命令 API 方案均待阶段 4 验证，可以修改，不作为阶段 2 的实现或验收门槛。
+阶段 4 的设计输入来自 v1 源 `ad2f687848` 和已合入 `opencode-v2` 的第一阶段底座 `d9f300bb7f`。
 
-## 已知行为与旧数据
+## 已采用的准入方案
 
-| 旧数据                          | 当前含义                                                                     | 阶段 2 边界                                  |
-| ------------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------- |
-| `student_admission`             | 本地可信输入的序号和来源，AUTOINCREMENT 在删除、重启和时钟变化后不复用旧顺序 | 保留表、序号及消息关系，登记导入样本         |
-| `message.student_admission`     | 消息投影与可信输入的关联，压缩副本只有可核验的继承关系才有效                 | 保留列和值，不凭 metadata 补造关联           |
-| `session_egress`                | `first`、`seen`、`closed` 分别记录首次准入、模型已接收输入和出口封闭水位     | 保留状态，不将其当作可丢弃缓存               |
-| `message.pending_command_event` | 一次命令准入对应的完成通知领取标识                                           | 保留未完成记录，不因迁移重执行命令或补发通知 |
+`packages/core/src/session/admission.ts` 定义原生 `SessionAdmission`。来源与全局顺序属于 Session 准入事实，Jolli 只消费这些事实并保存自己的 `first/seen/closed` 出口水位。
 
-v1 `packages/opencode/src/session/student-admissions.ts` 的 `record` 将准入、消息关联及 `first` 写入同一事务，`markSeen` 和 `closeOutlets` 使用条件更新及 SQL `max`。`packages/opencode/src/session/prompt.ts` 在同一事件 batch 中领取 `pending_command_event` 并发布完成事件。替代方案需要保留这些操作的并发与失败语义。
+| 原语                                   | 实际行为                                                                                                                                                 |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session_admission`                    | 原生 SQLite 表，以 `INTEGER PRIMARY KEY AUTOINCREMENT` 分配本机全局准入序号，保存原始 Session、message ID 与 origin。不是按 aggregate 分配的 event seq。 |
+| `SessionInbox.admit`                   | 为一次本地新准入绑定独立 event ID 的进程内能力；Inbox 原生 projector 在事件的同一个连接、同一个事务里写入准入事实和 pending 行。                         |
+| `session_inbox.admission_seq`          | 尚未投递的准入关系。尚未创建可见 message，不可用来推进模型 seen。                                                                                        |
+| `InboxDelivered`                       | 消费 pending 行、创建可见 message、写入 `session_message.admission_seq` 与投递事件在原生同一事务中提交；失败一起回滚。                                   |
+| `SessionAdmission.snapshot(sessionID)` | 返回已晋升 message 的 `{ messageID, sequence, origin }`。只有实际消息关系，没有 pending 输入。                                                           |
+| `Forked`                               | 原生 fork projector 在同一事务中只给实际复制的可见消息复制原来的 `admission_seq`；不分配新学生准入。                                                     |
 
-工具调用的出口判定使用生成该调用的 step 实际见过的输入。刚准入但尚未进入模型请求的新输入，不能重开旧工具调用的出口。旧响应晚到不能回退水位，子会话不能继承根会话尚未被 provider 接收的输入。压缩、删除后复用 message ID 和导入历史不能被误认成一次新学生输入。
+全局准入事实不随 pending 消费、取消或父 Session 删除而删除。这既保留全局顺序，也使 fork 的原生映射在父会话删除后仍然有效。message/inbox 的关系有原生外键，长期准入事实不反向级联依赖某一条 pending 或原始 Session。
 
-来源必须由服务端确定。学生、代理和 automation 都可能通过 v2 的普通 prompt 路径写入 `user` 输入，`user` 类型或角色不证明学生亲自提交。调用者 metadata、事件重放和导入也不能铸造本地可信来源。
+取消、删除后复用原来的 message ID，仍保持宿主已有的准入生命周期，但新事实降为 `unknown`，不能重新铸造可信学生来源。fork 保留原来的 sequence，不通过事后 fork hook 建立权威映射。现有 post-fork hook 在 fork 提交后才触发，失败只记录警告；远端技能映射等业务仍需在读取时保守处理或另设原生事务设计。
 
-学生输入声明与可信准入相互关联，但承担不同职责。v1 `jolli-input.ts` 还区分命令参数与模板、学生反馈与工具输出，并在写入和编辑路径保留服务端声明。不能只迁 headers 组合函数就视为完成这条链路。
+存储定义位于 `packages/core/src/session/sql.ts`；迁移由 Core 现有 `script/migration.ts` 生成，使用 Database.Service/SqlClient 的原生事务。没有新增 Jolli Bus commit 回调、第二条 SQLite 连接或异步事务模拟。
 
-provider step 的 HMAC key、含秘密的原始响应头和扫描得到的秘密集合只留在进程内存。不得写入 SQL、KV、metadata、持久事件或日志。缺少 step binding 时保持 unknown。
+## 可信来源与支持范围
 
-## 阶段 4 可验证的候选方案
+origin 当前为 `interactive`、`agent`、`automation`、`unknown` 或 `import`。来源不在公开 prompt、命令参数、metadata 或 durable event 契约里。
 
-### Session 准入与来源
+宿主自身生成的续写、重启恢复、指令加载、技能和目录切换通知，在原生事件的本地 `commit` 回调内原子登记 `automation`，并关联已创建的 message 行；普通插件宿主的自动通知通过绑定具体 ID 的准入能力进入 Inbox。事件回放不执行这些本地回调，公开 synthetic/API 也不会因此获得可信来源。旧有 `unknown` 宿主历史无法与导入内容安全地区分，不按 metadata 或相同文字回填。
 
-优先评估复用 canonical Session Inbox，在本地准入事务中记录服务端来源，在投递边界关联可见消息。保持原生先准入、再 advisory wake、到安全边界才投递的顺序。不得为了 Jolli 状态提前创建可见用户消息。
+课程请求只把持久化 user 原始 `text` 块视为可声明的学生文字；技能前缀、附件正文、目录清单和磁盘图片路径说明属于宿主上下文。从当前选中 user 行的 text/技能块数量重建位置，并核对原文，既支持只有附件的交互 ID，也保留命令原有字符范围。编码器合并文本块和摘要展平时同步移动范围，不扩大到附件。公开请求信封仍为同一个不可变的 pre-hook 投影；内置 goal 提醒等临时宿主内容只绑定私有能力，不改写信封或接纳一般 hook 新增文字。
 
-需要逐一确认普通学生 prompt、命令、代理、automation、synthetic、工具反馈和历史导入的入口及来源传递方式。来源信息应由宿主持有，外部 metadata 只能提供待核验的展示信息或引用。冻结前先验证客户端伪造、内部插件调用和事件重放的区别。
+`SessionAdmission.withOrigin(origin, messageID, effect)` 是仅供可信宿主调用通道或认证上下文使用的能力。它绑定具体 message ID；后台任务即使继承 Effect context，只要提交新的 message ID，就不会继承学生身份。单凭调用 `Session.prompt`、输入类型为 `user`、HTTP 头、User-Agent 或 metadata，均不能证明学生亲自提交。
 
-`Bus.PublishOptions.commit` 是可评估的 Core 接缝。它提供仅本地新事件运行、与事件共提交且不参与重放的操作，但当前插件 API 没有开放这项能力。普通事件订阅和准备期 hook 不能替代事务。阶段 4 需验证接入时机、回滚及重复准入行为，再决定最小宿主能力并登记补丁。
+4a 没有为生产端开放 `interactive` 能力发放通道。4b 支持拥有本机独立服务的完整 TUI，例如 `jollicode --standalone`。启动入口要求真实终端连接，独立子服务仅在私有就绪管道中交付进程级签名能力。TUI 在显式提交 prompt 或 slash 命令时使用该能力。服务端保留 Basic 认证，核验目标 Session 路径和完整请求正文。普通 prompt 把 `interactive` 绑定到 messageID。签名命令还要求展开器核对 Session、messageID、命令名及参数。
 
-### Ledger、关系与出口水位
+4b 也为 POSIX 和 Windows 共享服务接通本机完整 TUI 与 Desktop 的可信交互。POSIX 由仅当前用户可访问的 socket 提供签名能力。Windows 用当前用户范围的 DPAPI 保护签名密钥，只在独立的回环入口登记可信准入。Desktop 由主进程代理，渲染进程不持有密钥。可记录命令参数范围的展开器为 Core 的 `init`、`review` 与直接生成 prompt 的配置命令。
 
-候选方向是由原生 Session 负责生命周期，Jolli 私有 SQL 保存可信 ledger 和出口状态。插件 Storage 只有 get/set/remove/scan，不能直接表达当前所需的条件领取、多记录事务和单调更新。
+启动参数自动提交、Mini、普通 SDK/API 和 ACP 沿用普通准入。普通 HTTP/API 和缺少该宿主能力的调用保持 `unknown`，签名失败的请求在准入前拒绝。相同 messageID 遵守首次准入优先，带签名重试也不能升级原来为 `unknown` 的来源。
 
-先验证延续全局单调 admission 序号的方案。v2 event seq 按 aggregate 分配，不能直接取代旧全局序号。若改用其他因果模型，须证明跨父子 Session 的可见性、封闭水位和祖先不可用时的保守处理等价。
+本地准入能力进一步绑定一次新事件的 event ID。事件 replay/import 不携带该进程内能力，即使在可信调用者的外层 scope 内运行，也只得到 `import`。今后事件携带同名 origin/sequence 字段也不能成为本机可信来源。历史已有的投影 message 不会凭 metadata 或一次重试补造可信关系。
 
-关系候选指向 `session_v2`，投递后再关联 `session_message`。Inbox 行会在投递时删除，长期 ledger 不能随 pending 行级联消失，也不能要求尚未投递的输入已有可见消息。具体外键、唯一约束以及取消、删除、fork、revert、重复压缩时的处理均在阶段 4 定稿。
+命令的范围、命令名和展开正文摘要存放在原生准入表，与 Inbox 写入同事务。学生参数与模板、shell 输出和生成内容分别处理。在编码后的 HTTP 请求中按整块摘要和 UTF-16 范围声明参数。请求发生可见正文变动时在发送前拒绝。压缩缩减保留与实际正文相符的范围，无参数命令不会推进学生出口水位。
 
-需要分别验证准入事实与入队事件共提交，以及消息、可信关联与投递事件共提交。`seen/closed` 的原子单调更新和工具调用持有的可见性快照同样属于候选实现的验证范围。
+Core 配置命令只允许由模板提供的定界符开启或关闭 shell 片段，参数中的定界符按文本保留。Core 在执行前拒绝含有学生参数的 shell 片段。若需要向进程传参，通过独立的参数绑定传入，并验证数据与 shell 源码的边界。
 
-### 命令身份与完成通知
+## 原生重试与命令身份
 
-当前 v2 `session.command` 的公开输入没有稳定 message/input ID，返回 NoContent。插件 `CommandInvocation` 也没有稳定调用 ID，内置命令展开后调用 prompt，不保留原始参数范围或命令身份。单独增加 SQL claim 无法识别两个 HTTP 重试是否属于同一次命令。
+核对 `opencode-v2` 的第三阶段基线 `b1073b94d7` 后，实际原生 prompt 行为是 **first admission wins**，并不是“同 ID 必须精确匹配 payload 和 delivery”。
 
-阶段 4 先确定兼容行为，再选择实现。
+- 已有 pending 或已晋升 message 与请求的 Session/type 一致时，复用现有输入，不重新准备 payload，不因更换 text、metadata 或 delivery 再准入。
+- Session/type 冲突继续失败；没有稳定 ID 时，独立调用继续产生独立输入。
+- 已晋升的历史 message 可被重试懒恢复；这不补造学生 provenance。
+- 课程会话（含继承保护的子会话）先做来源校验，再按 ID 对账：同 ID 重试也必须带有效的交互证明或可信来源，否则直接拒绝，不返回已有输入。交互证明是请求体的 HMAC，不含 nonce，可信客户端原样重试仍能通过。
 
-| 候选方向             | 需要验证或确认的内容                                                                       |
-| -------------------- | ------------------------------------------------------------------------------------------ |
-| 保留旧命令重试语义   | 引入稳定调用身份并贯穿命令展开、准入和完成领取，明确同 ID 冲突、调用者取消和副作用重试行为 |
-| 采用 v2 原生命令语义 | 明确原始调用重试、重复副作用和完成通知的行为差异，完成产品及后端契约复核                   |
+此行为已由原有 `session-prompt.test.ts` 的不同 prompt、不同 delivery、metadata、synthetic 重试和并发重试用例固定。4a 沿用该行为，不静默把所有原生请求改成精确 payload 冲突判定。
 
-若保留旧语义，需要评估事务性领取或 outbox，使领取与完成事件共提交。不能把异步 `command` 返回当作模型执行完成，也不能把原调用者取消当作命令已取消。
+命令扩展复用可选 prompt 身份：公开输入增加 `experimental.messageID`，进入 Core `Session.command`、`SessionCommand.execute` 与插件 `CommandInvocation.experimental.messageID`，内置 init/review、MCP prompt、普通配置命令和 goal 的 prompt/synthetic 展开传给原生 `id`。不另造 invocation ID。未传 ID 的调用不变。
 
-命令 ID 可能需要 Core 和公开 Protocol/HttpApi 接缝。若修改公开契约，应在该修改所属阶段从 `packages/client` 执行 `bun run generate` 并提交产物，不等到阶段 6 的 Jolli 路由工作。是否修改 API、SDK 和完成事件都待阶段 4 设计验证，不属于阶段 2 的生成代码任务。
+调用方传入 `experimental.messageID` 时，Core 在命令展开前按该 ID 写入 `session_command`。同一会话中的用户 prompt 或合成输入在原生 Inbox 事务中关联准入序号。调用方取消等待后，已经准入的工作仍由 runner 执行。未准入且展开结果不明时，重试返回命令错误并保留登记。确认命令定义不存在时释放登记。已完成但没有展开同 ID prompt 的命令保留派发状态。
 
-## 独立规则与测试映射
+只有原生 runner 成功结束该输入的最后一步时才领取完成。SQLite 事务同时条件写入 `completed_message_id`、提交 `session.step.ended` 和 `experimental.session.command.completed`。后者可从 Session log 和事件流读取，包含命令的原始 messageID、完成步骤的 assistantMessageID 和命令名。自动压缩后，runner 仍按持久准入记录核对命令。只改变状态的控制命令和直接启动子代理会话的配置命令没有本会话的答案事件。下一条输入失败不会影响已经提交的完成事件。实际执行被中断、输入被替换、工具仍需继续或 provider 输出截断时没有完成通知。执行终态在同一事务内关闭所有已投递未完成的预留，排队中的命令仍可执行，服务器停机保留在途命令的续跑资格。旧版本已投递未完成的预留仅保留用于去重，导入和重启均不会据此补发通知。
 
-| v1 来源                                             | 阶段 2 可迁移的候选                                              | 阶段 4 宿主工作                                                                         |
-| --------------------------------------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `packages/opencode/src/session/jolli-input.ts`      | 声明解析、范围校验、覆盖伪造 stamp、学生与代理文本分类等独立规则 | 接入准入、模型请求、part 编辑、question 和 permission feedback，替换旧 Session 类型依赖 |
-| `packages/opencode/src/session/typed-text.ts`       | 带来源范围的文本拼接、替换和裁剪规则                             | 将范围贯穿实际命令展开及模型可见文本                                                    |
-| `packages/opencode/src/session/command-template.ts` | 参数替换、范围移动及 shell 输出替换规则，已在配置命令使用        | 将来源范围传给准入，继续区分模板、参数和执行结果                                        |
+## 出口水位与 legacy 数据
 
-按实际复用价值提取规则，不整块恢复旧 prompt 或消息转换框架。源 `test/session/jolli-input.test.ts`、`typed-text.test.ts`、`command-template.test.ts` 的独立断言可先映射和迁移，依赖真实宿主接线的断言明确交给阶段 4。
+Jolli 的新水位位于 `packages/core/src/plugin/jolli/sql.ts` 的 `jolli_session_egress`，通过 Core 现有迁移机制创建。该表属于 Jolli；它不能反向写入或补造原生准入事实。
 
-阶段 4 的建议验证包括以下场景。
+snapshot 仍需与实际选入当前模型请求的 history/message ID 取交集。不能直接用已准入最大序号，或已晋升但被 revert/compaction 选择排除的最大序号，推进 seen。工具出口始终使用生成该调用的具体 step 证据；晚到旧响应不能回退水位，子会话不能继承根会话尚未被 provider 接纳的输入。4a 不启用新的出口行为。
 
-- 同样的 `user` 输入分别来自学生、代理和 automation，仅可信来源推进对应学生准入。伪造 metadata、事件重放和导入不得绕过判定。
-- 命令只声明学生参数，模板、shell 输出及模型生成文本不被误归类。学生改写、question 回答和拒绝反馈保留来源，UTF-8 与范围结果保持一致。
-- 新增命令入口沿用 Core 配置命令的 shell 来源校验。只有模板提供的定界符才可以开启或关闭 shell 片段，参数中的定界符作为文本保留。Core 在执行前拒绝含有学生参数的 shell 片段。若需要向进程传参，通过独立的参数绑定传入，并验证数据与 shell 源码的边界。
-- 空或 ignored 输入不推进模型可见水位，附件按实际模型输入处理。准入未投递时，已有工具调用继续使用生成该调用的 step 的快照。
-- 并行关闭、旧响应晚到、根子会话继承、祖先读取失败及重启后的封闭状态保持既有行为。
-- 重复压缩、fork、revert、删除后重用 message ID 和取消 pending 输入不产生新的可信来源。
-- 同一命令重试、冲突复用、调用方取消、领取与事件提交之间失败及重启恢复符合选定的兼容语义。若保留旧语义，验证同一次调用不重复通知或执行副作用。若采用原生语义，记录并验证已确认的差异。
-- 新库、完整旧库升级、重复导入和导入中断恢复均验证四项 legacy 数据及其关系。旧序号和新序号的比较或映射保持一致。
-- 检查实际数据库、metadata、事件、错误及日志，确认秘密 key、原始秘密响应头和扫描值未被持久化。
+legacy `student_admission`、`message.student_admission`、`session_egress` 与 `message.pending_command_event` 保留；它们与新的原生序号处于两个空间。4a 不虚构旧新序号可直接比较，也不宣称旧关系已迁完。未建立可核验映射前，业务必须保守处理 unknown。
 
-## 阶段交接
+provider step 的 HMAC key、含秘密的原始响应头和扫描值仅留内存，不进入原生准入表、Jolli SQL、metadata、事件或日志。
 
-阶段 2 的交付是约束登记、独立规则及断言去向、旧数据保留回归和已知宿主缺口清单。使用已提交的第一阶段底座，Schema 与独立规则可以先行，SQL 兼容工作使用对应隔离样本。无需在阶段 2 实现新 ledger、命令 ID、原子完成通知或公开 API 修改。
+## 验证证据
 
-阶段 4 根据试验结果修订本文，确定来源模型、存储及关系、事务接缝、命令兼容选择、导入和失败恢复方案，再实施产品接线。试验没有完成时，本文仅是设计草案，不能用它宣称新准入与出口模型已通过验收。
+真实 SQLite/Bus 用例位于 `packages/core/test/session-admission.test.ts`，覆盖能力来源与 metadata 伪造、pending 不进入 snapshot、first-win 不升级来源、replay/import 不铸造可信来源、后台新输入不继承能力、admission/promotion 分别回滚、fork 边界与删父保序、取消后复用 ID 降 unknown，以及磁盘重新打开后的关系和单调序号。
+
+`packages/core/test/plugin/command.test.ts` 验证 command message ID 贯穿实际内置展开。现有 prompt、Inbox、projector 与 `database-jolli-migration` 回归继续验证原生生命周期和 legacy 数据。
+
+从 `packages/core` 运行：
+
+```sh
+bun run script/test.ts test/session-admission.test.ts test/session-inbox-plan.test.ts test/session-prompt.test.ts test/plugin/command.test.ts test/database-jolli-migration.test.ts test/session-projector.test.ts
+bun script/migration.ts --check
+bun typecheck
+```
+
+公开 Protocol/HttpApi 变更由本阶段统一执行 `packages/client` 的生成链；不得手改生成目录。生成检查需要覆盖未跟踪文件，按仓库现有 `git add -N` 后 diff/status 的流程执行。Core 全仓 typecheck:tsc 以 CI 为准，WSL 本地使用包级 `bun typecheck`。

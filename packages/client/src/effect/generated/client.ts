@@ -598,6 +598,7 @@ const EndpointSessionCommand = (raw: RawClient["server.session"]) => (input: Ses
       params: { sessionID: input["sessionID"] },
       payload: {
         name: input["name"],
+        experimental: input["experimental"],
         text: input["text"],
         files: input["files"],
         agents: input["agents"],

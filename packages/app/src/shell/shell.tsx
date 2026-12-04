@@ -17,7 +17,8 @@ import { PluginSlot } from "@/runtime/plugin/render"
 import { COMMAND_SEARCH_ID, useCommand } from "@/shell/commands/command"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useGlobal } from "@/runtime/server/runtime"
-import { useServers } from "@/runtime/server/registry"
+import { ServerConnection, useServers } from "@/runtime/server/registry"
+import { useCurrentRoute } from "@/shell/state/layout"
 import { useTabs } from "@/shell/tabs/tabs"
 import {
   CollapsedSidebarToggle,
@@ -43,6 +44,7 @@ export default function Layout(props: ParentProps) {
   const global = useGlobal()
   const servers = useServers()
   const tabs = useTabs()
+  const route = useCurrentRoute()
   const mobile = createMediaQuery("(max-width: 767px)")
 
   createTipToasts()
@@ -208,6 +210,44 @@ export default function Layout(props: ParentProps) {
       },
     },
   ])
+  command.register("course.assignments", () => {
+    const connection = servers.visible.find((item) => servers.current(item)) ?? servers.visible[0]
+
+    if (connection?.type !== "sidecar") return []
+    const server = ServerConnection.key(connection)
+    const context = global.serverCtx(server)
+    const api = context?.sdk.interactive
+
+    if (!api) return []
+    const current = route()
+
+    const location =
+      current.type === "session" && current.server === server
+        ? context.data.session.get(current.sessionId)?.location
+        : undefined
+
+    if (!context.data.location.flag("jolli_session", location)) return []
+
+    return [
+      {
+        id: "course.assignments",
+        title: language.t("course.assignments.title"),
+        category: language.t("command.category.session"),
+        onSelect: async () => {
+          const { CourseAssignmentsDialog } = await import("@/workspaces/course-assignments")
+          void dialog.show(() => (
+            <CourseAssignmentsDialog
+              api={api}
+              location={location}
+              open={(sessionId) => {
+                tabs.select(tabs.addSessionTab({ server, sessionId }))
+              }}
+            />
+          ))
+        },
+      },
+    ]
+  })
   const bottomTitlebar = () => mobile() && preferences.general.mobileTitlebarPosition() === "bottom"
   const dragInset = () => windowDragEnabled(platform) && !mobile()
 

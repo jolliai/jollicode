@@ -16,6 +16,9 @@ import { PluginHost } from "@opencode/core/plugin/host"
 import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { Database } from "@opencode/core/database/database"
+import { SessionAdmission } from "@opencode/core/session/admission"
+import { SessionMessage } from "@opencode/schema/session-message"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { Goal } from "@opencode/schema/goal"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -29,7 +32,7 @@ const llmLayer = TestLLM.testLayer({ fallback: TestLLM.text("Working on it", "wo
 const it = testEffect(
   Layer.merge(
     llmLayer,
-    AppNodeBuilder.build(LayerNode.group([Session.node, LocationServiceMap.node, Job.node, KV.node]), [
+    AppNodeBuilder.build(LayerNode.group([Session.node, LocationServiceMap.node, Job.node, KV.node, Database.node]), [
       Global.node.replace(tempGlobalLayer),
       offlineModels,
       Watcher.node.replace(Watcher.configured({ enabled: false })),
@@ -57,6 +60,87 @@ const it = testEffect(
 const model = Model.Ref.make({ id: Model.ID.make("goal"), providerID: Provider.ID.make("test") })
 
 describe("goal plugin", () => {
+  it.live("preserves only unchanged objective spans as typing in a signed goal kickoff", () =>
+    Effect.gen(function* () {
+      const session = yield* project()
+      const sessions = yield* Session.Service
+      yield* sessions.setMetadata({
+        sessionID: session.id,
+        metadata: { jolli: { courseId: "shared:math:7", assistantId: "shared:math:8" } },
+      })
+      yield* serve(reviewer('{"verdict":"done","reason":"The objective is met."}').respond)
+      const id = SessionMessage.ID.create()
+      const text = "Build <one> & pass 😀"
+      yield* SessionAdmission.withInteractiveCommand(
+        { sessionID: session.id, messageID: id, name: "goal", text },
+        sessions.command({ sessionID: session.id, command: "goal", text, experimental: { messageID: id } }),
+      )
+      yield* sessions.wait(session.id)
+      const message = (yield* sessions.messages({ sessionID: session.id, order: "asc" })).find(
+        (message) => message.id === id,
+      )
+      if (message?.type !== "user") return yield* Effect.die("Missing signed goal prompt")
+      const source = (yield* SessionAdmission.snapshot(session.id)).find((source) => source.messageID === id)
+      if (!source || !("command" in source)) return yield* Effect.die("Missing goal command provenance")
+      expect(source.origin).toBe("interactive")
+      expect(message.text).toContain("Build &lt;one&gt; &amp; pass 😀")
+      expect(
+        SessionAdmission.commandRanges(source.command, message.text)?.map(([start, end]) =>
+          message.text.slice(start, end),
+        ),
+      ).toEqual(["Build ", "one", " ", " pass 😀"])
+    }),
+  )
+  it.live("a refused goal command leaves its message ID free, so a retry is refused the same way", () =>
+    Effect.gen(function* () {
+      const session = yield* project()
+      const sessions = yield* Session.Service
+      const id = SessionMessage.ID.create()
+      const pause = { sessionID: session.id, command: "goal", text: "pause", experimental: { messageID: id } }
+
+      for (const _ of [1, 2])
+        expect((yield* sessions.command(pause).pipe(Effect.flip)).message).toContain("No active goal to pause.")
+      // The ID was never used, so it can still carry a different command.
+      expect((yield* sessions.command({ ...pause, text: "clear" }).pipe(Effect.flip)).message).toContain(
+        "No goal is set.",
+      )
+    }),
+  )
+  it.live("emits one completion for a synthetic goal and accepts retries with the same message ID", () =>
+    Effect.gen(function* () {
+      const session = yield* project()
+      const sessions = yield* Session.Service
+      const verdicts = reviewer('{"verdict":"done","reason":"The objective is met."}')
+      yield* serve(verdicts.respond)
+      const id = SessionMessage.ID.create()
+      const input = {
+        sessionID: session.id,
+        command: "goal",
+        text: "Update the changelog",
+        experimental: { messageID: id },
+      }
+
+      yield* sessions.command(input)
+      yield* sessions.command(input)
+      yield* sessions.wait(session.id)
+      yield* sessions.command(input)
+
+      const messages = yield* sessions.messages({ sessionID: session.id, order: "asc" })
+      expect(messages.filter((message) => message.id === id)).toEqual([expect.objectContaining({ type: "synthetic" })])
+      const events = yield* Stream.runCollect(sessions.log({ sessionID: session.id, follow: false }))
+      expect(events.filter((event) => event.type === "experimental.session.command.completed")).toEqual([
+        expect.objectContaining({ data: expect.objectContaining({ messageID: id, name: "goal" }) }),
+      ])
+      expect(verdicts.asked()).toBe(1)
+
+      yield* sessions.wait(session.id)
+      yield* sessions.revert.stage({ sessionID: session.id, messageID: id, files: false })
+      yield* sessions.revert.commit(session.id)
+      yield* sessions.prompt({ sessionID: session.id, id, text: "An unrelated prompt", resume: false })
+      const conflict = yield* sessions.command(input).pipe(Effect.flip)
+      expect(conflict.message).toContain("Command message ID conflicts")
+    }),
+  )
   it.live("keeps working in one execution until the reviewer finds the goal met", () =>
     Effect.gen(function* () {
       const session = yield* project()
@@ -504,7 +588,16 @@ describe("goal plugin", () => {
       )
       yield* serve(verdicts.respond)
 
-      yield* sessions.command({ sessionID: session.id, command: "goal", text: "Update the changelog" })
+      const kickoffID = SessionMessage.ID.create()
+      yield* SessionAdmission.withInteractiveCommand(
+        { sessionID: session.id, messageID: kickoffID, name: "goal", text: "Update the changelog" },
+        sessions.command({
+          sessionID: session.id,
+          command: "goal",
+          text: "Update the changelog",
+          experimental: { messageID: kickoffID },
+        }),
+      )
       yield* sessions.wait(session.id)
       expect(yield* goal(session.id)).toMatchObject({ status: "paused", reason: "The user asked to stop for now." })
       const paused = yield* sessions
@@ -512,7 +605,16 @@ describe("goal plugin", () => {
         .pipe(Effect.exit)
       expect(paused._tag).toBe("Failure")
 
-      yield* sessions.command({ sessionID: session.id, command: "goal", text: "Resume" })
+      const resumeID = SessionMessage.ID.create()
+      yield* SessionAdmission.withInteractiveCommand(
+        { sessionID: session.id, messageID: resumeID, name: "goal", text: "Resume" },
+        sessions.command({
+          sessionID: session.id,
+          command: "goal",
+          text: "Resume",
+          experimental: { messageID: resumeID },
+        }),
+      )
       expect(yield* goal(session.id)).toMatchObject({ status: "active", rounds: 1 })
       yield* sessions.wait(session.id)
       expect(yield* goal(session.id)).toMatchObject({ status: "complete", rounds: 1 })
@@ -523,6 +625,12 @@ describe("goal plugin", () => {
         "Goal: Update the changelog",
         undefined,
       ])
+      expect(resumed.map((message) => message.id)).toEqual([kickoffID, resumeID])
+      expect(
+        (yield* sessions.messages({ sessionID: session.id, order: "asc" })).filter(
+          (message) => message.type === "user",
+        ),
+      ).toEqual([])
 
       yield* sessions.command({ sessionID: session.id, command: "goal", text: "clear" })
       expect(yield* goal(session.id)).toBeUndefined()

@@ -164,7 +164,9 @@ describe("toLLMMessages", () => {
         content: "The working directory has been changed to /destination.",
       }),
     )
-    expect(messages[1]).toEqual(Message.system("Updated context\n\nOther context"))
+    expect(messages[1]).toEqual(
+      Message.make({ id: id("system"), role: "system", content: "Updated context\n\nOther context" }),
+    )
     expect(messages[2]).toEqual(
       Message.make({
         id: id("user"),

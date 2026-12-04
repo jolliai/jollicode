@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import type { PermissionRequest } from "@opencode/client"
+import type { OpenCodeClient, PermissionRequest } from "@opencode/client"
 import type { TextareaRenderable } from "@opentui/core"
 import { testRender, type JSX } from "@opentui/solid"
 import { expect, test } from "bun:test"
@@ -20,7 +20,13 @@ import { createApi, createEventStream, createFetch, json } from "../../fixture/t
 import { TestTuiContexts } from "../../fixture/tui-environment"
 import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
 
-async function mountPanes(root: string, render: () => JSX.Element, parentID?: string) {
+async function mountPanes(
+  root: string,
+  render: () => JSX.Element,
+  parentID?: string,
+  interactivePermissionReply?: OpenCodeClient["permission"]["reply"],
+  interactiveFormReply?: OpenCodeClient["session"]["form"]["reply"],
+) {
   const [active, setActive] = createSignal(false)
   const replies: unknown[] = []
   const cancellations: string[] = []
@@ -77,7 +83,11 @@ async function mountPanes(root: string, render: () => JSX.Element, parentID?: st
       <TestTuiContexts directory={root} paths={{ home: root, state: root, worktree: root }}>
         <ConfigProvider config={createTuiResolvedConfig({ animations: false })}>
           <Keymap.Provider>
-            <ClientProvider api={createApi(transport.fetch)}>
+            <ClientProvider
+              api={createApi(transport.fetch)}
+              interactivePermissionReply={interactivePermissionReply}
+              interactiveFormReply={interactiveFormReply}
+            >
               <DataProvider directory={root}>
                 <LocationProvider>
                   <ThemeProvider mode="dark" source={emptyThemeSource}>
@@ -195,11 +205,22 @@ test("a form textarea mounts inactive and restores its draft focus after scope a
 
 test("inactive custom forms cannot intercept a peer using the same form mode", async () => {
   await using tmp = await tmpdir()
-  const panes = await mountPanes(tmp.path, () => (
-    <FormPrompt
-      form={form([{ key: "target", type: "string", options: [{ value: "staging", label: "Staging" }], custom: true }])}
-    />
-  ))
+  const submitted: unknown[] = []
+  const panes = await mountPanes(
+    tmp.path,
+    () => (
+      <FormPrompt
+        form={form([
+          { key: "target", type: "string", options: [{ value: "staging", label: "Staging" }], custom: true },
+        ])}
+      />
+    ),
+    undefined,
+    undefined,
+    async (reply) => {
+      submitted.push(reply)
+    },
+  )
   try {
     panes.setActive(true)
     panes.app.mockInput.pressArrow("down")
@@ -225,8 +246,10 @@ test("inactive custom forms cannot intercept a peer using the same form mode", a
     panes.setActive(true)
     expect(panes.app.renderer.currentFocusedEditor?.plainText).toBe("production target")
     panes.app.mockInput.pressEnter()
-    await panes.app.waitFor(() => panes.replies.length === 1)
-    expect(panes.replies).toEqual([{ answer: { target: "production target" } }])
+    expect(submitted).toEqual([
+      { sessionID: "ses_scoped", formID: "frm_scoped", answer: { target: "production target" } },
+    ])
+    expect(panes.replies).toEqual([])
   } finally {
     panes.app.renderer.destroy()
   }
@@ -253,9 +276,49 @@ test("permission layers leave the focused peer's Enter and navigation alone unti
   }
 })
 
+test("course submission shows the preview and uses only the standalone reply", async () => {
+  await using tmp = await tmpdir()
+  const confirmation = {
+    ...request,
+    action: "jolli_submit_task",
+    resources: ["Lab 4 · Task 2"],
+    experimental: { confirmation: "required" },
+    save: ["*"],
+  } satisfies PermissionRequest
+  const confirmations: unknown[] = []
+  const panes = await mountPanes(
+    tmp.path,
+    () => <PermissionPrompt request={confirmation} />,
+    undefined,
+    async (reply) => {
+      confirmations.push(reply)
+    },
+  )
+  try {
+    panes.setActive(true)
+    const frame = await panes.app.waitForFrame((frame) => frame.includes("Submit task"))
+    expect(frame).toContain("Lab 4")
+    expect(frame).not.toContain("Always")
+    panes.app.mockInput.pressArrow("right")
+    panes.app.mockInput.pressEnter()
+    expect(confirmations).toEqual([{ sessionID: request.sessionID, requestID: request.id, decision: "once" }])
+    expect(panes.replies).toEqual([])
+  } finally {
+    panes.app.renderer.destroy()
+  }
+})
+
 test("permission rejection text keeps its draft and regains focus when its scope resumes", async () => {
   await using tmp = await tmpdir()
-  const panes = await mountPanes(tmp.path, () => <PermissionPrompt request={request} />, "ses_parent")
+  const signed: unknown[] = []
+  const panes = await mountPanes(
+    tmp.path,
+    () => <PermissionPrompt request={request} />,
+    "ses_parent",
+    async (reply) => {
+      signed.push(reply)
+    },
+  )
   try {
     panes.setActive(true)
     panes.app.mockInput.pressEscape()
@@ -270,12 +333,15 @@ test("permission rejection text keeps its draft and regains focus when its scope
     expect(panes.submissions).toEqual(["peer"])
     expect(panes.replies).toEqual([])
     expect(input?.plainText).toBe("choose another command")
+    expect(signed).toEqual([])
 
     panes.setActive(true)
     expect(panes.app.renderer.currentFocusedEditor?.id).toBe(input?.id)
     panes.app.mockInput.pressEnter()
-    await panes.app.waitFor(() => panes.replies.length === 1)
-    expect(panes.replies).toEqual([{ decision: "reject", message: "choose another command" }])
+    expect(signed).toEqual([
+      { sessionID: request.sessionID, requestID: request.id, decision: "reject", message: "choose another command" },
+    ])
+    expect(panes.replies).toEqual([])
   } finally {
     panes.app.renderer.destroy()
   }

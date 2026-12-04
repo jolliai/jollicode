@@ -204,6 +204,7 @@ export const iconUsageByFile = {
   ],
   "packages/app/src/shell/titlebar/tab-nav.tsx": ["close"],
   "packages/app/src/shell/titlebar/titlebar.tsx": [
+    "checklist",
     "clock",
     "edit",
     "help",

@@ -74,3 +74,58 @@ for (const method of ["handler", "schema"] as const) {
     }),
   )
 }
+
+const Echo = Rpc.define({
+  id: "echo",
+  methods: { say: { input: Schema.String, output: Schema.String } },
+  events: {},
+})
+
+it.live("refuses a call whose interactive proof does not verify instead of running it as non-interactive", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const context = yield* Layer.build(
+      createEmbeddedRoutes({
+        database: { path: ":memory:" },
+        models: { fetch: false },
+        config: { directory: directory.path, project: false, content: "{}" },
+        fs: { filewatcher: false },
+      }).pipe(Layer.provide(HttpServer.layerServices)),
+    )
+    const calls: string[] = []
+    yield* Context.get(context, SdkPlugins.Service).register(
+      define({
+        id: "echo-rpc",
+        effect: (ctx) =>
+          ctx.rpc
+            .register(Echo, { say: (input) => Effect.sync(() => calls.push(input)).pipe(Effect.as(input)) })
+            .pipe(Effect.asVoid, Effect.orDie),
+      }),
+    )
+    const handler = Context.get(context, HttpRouter.HttpRouter)
+      .asHttpEffect()
+      .pipe(HttpEffect.toWebHandlerWith(context))
+    yield* pluginsLoaded(context, directory.path)
+    const url = new URL("/api/rpc/echo/say", "http://opencode.local")
+    url.searchParams.set("location[directory]", directory.path)
+    const call = (headers: Record<string, string>) =>
+      Effect.promise(() =>
+        handler(
+          new Request(url, {
+            method: "POST",
+            headers: { "content-type": "application/json", ...headers },
+            body: JSON.stringify({ input: "hello" }),
+          }),
+        ),
+      )
+
+    const refused = yield* call({ "x-opencode-interactive-proof": "0".repeat(64) })
+    expect(refused.status).toBe(400)
+    expect(yield* Effect.promise(() => refused.json())).toMatchObject({ type: "rpc.invalid_proof" })
+    expect(calls).toEqual([])
+
+    const ordinary = yield* call({})
+    expect(ordinary.status).toBe(200)
+    expect(calls).toEqual(["hello"])
+  }),
+)

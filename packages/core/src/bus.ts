@@ -169,6 +169,8 @@ export interface Interface {
   ) => Effect.Effect<Event.Payload<D>, E>
   readonly publishAll: <const I extends readonly [AnyPublishInput, ...AnyPublishInput[]]>(
     events: I,
+    /** Keep this batch available in the local log even when full event retention is disabled. */
+    options?: { readonly retain: boolean },
   ) => Effect.Effect<PublishResult<I>, PublishError<I>>
   readonly subscribe: Subscribe
   /**
@@ -555,7 +557,11 @@ export function configured(options?: Options) {
           })
         }
 
-        function publishAll<const I extends readonly [AnyPublishInput, ...AnyPublishInput[]]>(events: I) {
+        function publishAll<const I extends readonly [AnyPublishInput, ...AnyPublishInput[]]>(
+          events: I,
+          options?: { readonly retain: boolean },
+        ) {
+          const retain = persist || options?.retain === true
           return Effect.gen(function* () {
             const payloads = yield* Effect.forEach(events, ([definition, data, options]) =>
               Effect.gen(function* () {
@@ -602,7 +608,7 @@ export function configured(options?: Options) {
                           const ids = new Set<Event.ID>()
                           for (const [index, item] of payloads.entries()) {
                             const seq = firstSeq + index
-                            if (persist) {
+                            if (retain) {
                               if (ids.has(item.event.id))
                                 yield* Effect.die(
                                   new InvalidDurableEventError({
@@ -632,7 +638,7 @@ export function configured(options?: Options) {
                               yield* projector(event)
                             }
                             if (item.commit) yield* item.commit(seq)
-                            if (persist)
+                            if (retain)
                               rows.push({
                                 id: event.id,
                                 aggregate_id: aggregateID,
@@ -651,7 +657,7 @@ export function configured(options?: Options) {
                             .onConflictDoUpdate({ target: EventSequenceTable.aggregate_id, set: { seq: finalSeq } })
                             .run()
                             .pipe(Effect.orDie)
-                          if (persist) yield* db.insert(EventTable).values(rows).run().pipe(Effect.orDie)
+                          if (retain) yield* db.insert(EventTable).values(rows).run().pipe(Effect.orDie)
                           return { events: queued, route }
                         }),
                       { behavior: "immediate" },

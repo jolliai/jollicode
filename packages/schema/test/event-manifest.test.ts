@@ -39,6 +39,8 @@ describe("public event manifest", () => {
     expect(EventManifest.Server.get("mcp.resources.changed")).toBe(McpEvent.ResourcesChanged)
     expect(EventManifest.Server.get("experimental.mcp.event")).toBe(McpEvent.ExperimentalEvent)
     expect(EventManifest.Server.has("experimental.mcp.subscription.changed")).toBe(false)
+    expect(EventManifest.Server.get("experimental.session.command.completed")).toBe(SessionEvent.CommandCompleted)
+    expect(EventManifest.Server.has("session.command.completed")).toBe(false)
     expect(EventManifest.Server.get("session.created")).toBe(SessionEvent.Created)
     expect(EventManifest.Server.get("session.deleted")).toBe(SessionEvent.Deleted)
     expect(EventManifest.Server.get("project.updated")).toBe(Project.Event.Updated)
@@ -124,6 +126,7 @@ describe("public event manifest", () => {
         "session.permissions.1",
         "session.viewed.1",
         "session.archived.1",
+        "experimental.session.command.completed.1",
         "session.unarchived.1",
         "session.message.content.updated.1",
         "session.usage.recorded.1",

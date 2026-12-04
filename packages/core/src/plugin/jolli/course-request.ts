@@ -1,0 +1,681 @@
+export * as JolliCourseRequest from "./course-request.js"
+
+import {
+  JOLLI_AGENT_TEXT_HEADER,
+  JOLLI_INPUT_TEXT_HEADER,
+  jolliCodingAgentHeaders,
+} from "@opencode/jolli/coding-headers"
+import { isSupportedProtocol, providerIdFor, type SupportedProtocol } from "@opencode/jolli/gateway-config"
+import { today, projectCatalog, runnableModels } from "@opencode/jolli/catalog"
+import { courseById, isModelAllowed, windowPhase } from "@opencode/jolli/lookup"
+import { CourseSkillHistory } from "@opencode/jolli/skill-history"
+import { TypedText } from "@opencode/jolli/typed-text"
+import { isRecord } from "@opencode/util/record"
+import { isDeepStrictEqual } from "node:util"
+import type { Model } from "@opencode/schema/model"
+import type { Session } from "@opencode/schema/session"
+import type { CourseBinding } from "@opencode/jolli/binding"
+import type { SessionRequestEnvelope } from "@opencode/plugin/effect/session"
+import { SessionMessage } from "@opencode/schema/session-message"
+import { AIError, InvalidRequestError } from "@opencode/ai/effect"
+import { Cause, Clock, Effect } from "effect"
+import type { HttpClientRequest } from "effect/http"
+import type { Database } from "../../database/database.js"
+import type { Flag } from "../../flag.js"
+import { SessionAdmission } from "../../session/admission.js"
+import { SessionRequestContext } from "../../session/request-context.js"
+import type { SessionStore } from "../../session/store.js"
+import { hashedJolliInputTextHeader, jolliInputTextHash } from "./coding-hash.js"
+import { delegatedInputs } from "./course-delegation.js"
+import { requestEvidence } from "./course-egress-evidence.js"
+import { reportInputs } from "./course-egress-return.js"
+import type { AccountIdentity } from "./gateway-auth.js"
+import type { JolliHost } from "./host.js"
+import type { JolliCourseOwner } from "./course-owner.js"
+import type { JolliCourseEgress } from "./course-egress.js"
+import { JolliSessionBinding } from "./session-binding.js"
+import { JolliCourseTitle } from "./course-title.js"
+import {
+  actualModel,
+  observeRefusal,
+  observeSuccess,
+  servedModel,
+  servedModelHeader,
+  servedProviderHeader,
+} from "./course-model-switch.js"
+import { hiddenTurn, overflowReplay, remember } from "./course-turn.js"
+import { JolliSourceRequest } from "./source-request.js"
+import { courseWireJson, courseWireUserText } from "./course-wire-json.js"
+import { JolliCourseRequestError } from "./transport.js"
+
+const maxBodyBytes = 32 * 1024 * 1024
+const maxDeclarationLength = 8192
+const maxDeclaredBlocks = 64
+/**
+ * The verified text is too much to declare in one request. That is the conversation's length, not a mismatch, so it is
+ * reported as a context overflow: the runner compacts once and the shorter window declares within the limits.
+ */
+const tooMuchToDeclare = Symbol("too much to declare")
+const declarationOverflow = () =>
+  new AIError({
+    reason: new InvalidRequestError({
+      message: "课程请求中的学生文本过多，需要先压缩会话。",
+      classification: "context-overflow",
+    }),
+  })
+
+/** Native feedback uses one string result. Read the corresponding slot in each final encoding. */
+function feedbackBlocks(protocol: SupportedProtocol, body: Readonly<Record<string, unknown>>) {
+  const messages = protocol === "openai" ? body.input : protocol === "google" ? body.contents : body.messages
+  if (!Array.isArray(messages)) return []
+  return messages.filter(isRecord).flatMap((message) => {
+    if (protocol === "openai")
+      return message.type === "function_call_output" && typeof message.output === "string" ? [message.output] : []
+    if (protocol === "openai-compatible")
+      return message.role === "tool" && typeof message.content === "string" ? [message.content] : []
+    const parts = protocol === "google" ? message.parts : message.content
+    if (!Array.isArray(parts)) return []
+    return parts.filter(isRecord).flatMap((part) => {
+      if (protocol === "anthropic")
+        return part.type === "tool_result" && typeof part.content === "string" ? [part.content] : []
+      const response = part.functionResponse
+      return isRecord(response) && isRecord(response.response) && typeof response.response.content === "string"
+        ? [response.response.content]
+        : []
+    })
+  })
+}
+
+function pathMatches(url: string, baseURL: string, protocol: SupportedProtocol, model: string, kind: string) {
+  const uri = new URL(url)
+  const base = new URL(baseURL)
+  if (uri.origin !== base.origin) return false
+  const path = base.pathname.replace(/\/+$/, "")
+  switch (protocol) {
+    case "anthropic":
+      return uri.pathname === `${path}/v1/messages`
+    case "openai":
+      return (
+        uri.pathname === `${path}/v1/responses` ||
+        (kind === "compaction" && uri.pathname === `${path}/v1/responses/compact`)
+      )
+    case "openai-compatible":
+      return uri.pathname === `${path}/v1/chat/completions`
+    case "google":
+      return uri.pathname === `${path}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent`
+  }
+}
+
+function wireBody(
+  protocol: SupportedProtocol,
+  request: HttpClientRequest.HttpClientRequest,
+  baseURL: string,
+  current: SessionRequestContext.Snapshot,
+) {
+  if (
+    current.bodyReplaced ||
+    current.request.http?.body !== undefined ||
+    request.method !== "POST" ||
+    request.headers["content-encoding"] ||
+    request.body._tag !== "Uint8Array" ||
+    request.body.body.byteLength > maxBodyBytes ||
+    !pathMatches(request.url, baseURL, protocol, current.request.model.id, current.envelope.kind)
+  )
+    return
+  const body = courseWireJson(protocol, request.body.body)
+  if (!body || (protocol !== "google" && body.model !== current.request.model.id)) return
+  const userText = courseWireUserText(protocol, body)?.filter((part) => part.trim() !== "")
+  if (userText) return { body, userText }
+}
+
+/** Verify original, sourced text against the encoded payload before writing any declaration. */
+function declarations(
+  wire: ReadonlyArray<string>,
+  current: SessionRequestContext.Snapshot,
+  feedback: ReadonlyArray<SessionRequestContext.CompactionText>,
+  protocol: SupportedProtocol,
+) {
+  const blocks: SessionRequestContext.CompactionText[] = []
+  const studentBlocks = new Set<string>()
+  const agent: string[] = []
+  const template: string[] = []
+  const checkpoint = current.checkpoint
+  const sources = SessionRequestContext.sources(current.envelope)
+  const consumed = new Set<SessionRequestEnvelope["sources"][number]>()
+  let cursor = 0
+  for (const [sourceIndex, source] of sources.entries()) {
+    if (consumed.has(source)) continue
+    if (source.role === "tool" && protocol === "google" && sources[sourceIndex + 1]?.role !== "tool") {
+      const start = sources.slice(0, sourceIndex + 1).findLastIndex((source) => source.role !== "tool") + 1
+      const media = current.request.messages
+        .slice(start, sourceIndex + 1)
+        .some(
+          (message) =>
+            message.role === "tool" &&
+            message.content.some(
+              (part) => part.result.type === "content" && part.result.value.some((item) => item.type === "file"),
+            ),
+        )
+      // Gemini 2.5 moves tool media into a user message with this fixed encoder-owned annotation.
+      if (media && wire[cursor] === "Attached media from tool result:") {
+        const text = wire[cursor++]
+        blocks.push({ text, student: [] })
+        agent.push(text)
+      }
+      continue
+    }
+    if (source.role === "system") {
+      // Effort and tool-change markers do not carry a chronological system instruction.
+      if (source.texts.length === 0) continue
+      if (source.origin !== "automation") return
+      const wrapped = systemUpdate(source.texts)
+      if (wire[cursor] === wrapped) {
+        cursor++
+        blocks.push({ text: wrapped, student: [] })
+        agent.push(wrapped)
+      }
+      continue
+    }
+    if (source.role !== "user") continue
+    const rendered = SessionRequestContext.texts(current.envelope, source)
+    const prompt = SessionRequestContext.prompt(current.envelope, source)
+    const command = SessionRequestContext.command(current.envelope, source.messageID)
+    const commandRanges = command && prompt !== undefined ? SessionAdmission.commandRanges(command, prompt) : undefined
+    if (command && !commandRanges) return
+    const summary =
+      source.origin === "unknown" &&
+      checkpoint?.summaryTexts !== undefined &&
+      source.messageID === checkpoint.id &&
+      isDeepStrictEqual(source.texts, checkpoint.summaryTexts)
+    if (source.origin !== "interactive" && source.origin !== "agent" && source.origin !== "automation" && !summary)
+      return
+    const original = source.texts.map(
+      (text, index): SessionRequestContext.CompactionText => ({
+        text,
+        student:
+          rendered?.[index]?.student ?? (source.origin === "interactive" ? (commandRanges ?? [[0, text.length]]) : []),
+      }),
+    )
+    const separate = original.filter((block) => block.text.trim() !== "")
+    // OpenAI Chat concatenates adjacent text parts in a text-only user message. Preserve only the prompt's ranges.
+    const following = sources.slice(sourceIndex + 1)
+    const end = following.findIndex((source) => source.role !== "system")
+    const updates = following.slice(0, end < 0 ? following.length : end).filter((source) => source.texts.length > 0)
+    const combined = TypedText.join(
+      [
+        TypedText.join(original.map((block) => ({ text: block.text, ranges: block.student }))),
+        ...updates.map((source) => systemUpdate(source.texts)),
+      ],
+      "\n",
+    )
+    const appended =
+      updates.length > 0 && updates.every((source) => source.origin === "automation") && combined.text === wire[cursor]
+    if (appended) updates.forEach((source) => consumed.add(source))
+    const joined = appended
+      ? combined
+      : separate.length > 1 && !separate.every((block, index) => block.text === wire[cursor + index])
+        ? TypedText.join(original.map((block) => ({ text: block.text, ranges: block.student })))
+        : undefined
+    const encoded = joined ? [{ text: joined.text, student: joined.ranges }] : separate
+    for (const block of encoded) {
+      if (block.text !== wire[cursor++]) return
+      blocks.push(block)
+      if (block.student.length > 0) {
+        studentBlocks.add(block.text)
+        template.push(...TypedText.untyped({ text: block.text, ranges: block.student }))
+        continue
+      }
+      if (command && block.text === prompt) {
+        template.push(block.text)
+        continue
+      }
+      agent.push(block.text)
+    }
+  }
+  // A hash common to both populations cannot safely declare the student's text as agent text.
+  if (cursor !== wire.length || agent.some((part) => studentBlocks.has(part))) return
+  const studentHeader = inputDeclaration([...blocks, ...feedback])
+  template.push(...feedback.flatMap((block) => TypedText.untyped({ text: block.text, ranges: block.student })))
+  const agentHeader = hashedJolliInputTextHeader(agent)
+  if (studentHeader === tooMuchToDeclare || agentHeader.length > maxDeclarationLength) return tooMuchToDeclare
+  if (!studentHeader) return
+  return {
+    student: [...blocks, ...feedback].flatMap((block) =>
+      block.student.map(([start, end]) => block.text.slice(start, end)),
+    ),
+    agent,
+    template,
+    headers: { [JOLLI_INPUT_TEXT_HEADER]: studentHeader, [JOLLI_AGENT_TEXT_HEADER]: agentHeader },
+  }
+}
+
+/** Exact fallback used when a provider lowers a chronological system update into user context. */
+function systemUpdate(texts: ReadonlyArray<string>) {
+  return `<system-update>\n${texts.join("\n").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}\n</system-update>`
+}
+
+/** A shortened transcript can mix student words and host annotations in one final body block. */
+function compactionDeclaration(
+  wire: ReadonlyArray<string>,
+  expected: ReadonlyArray<SessionRequestContext.CompactionText>,
+  feedback: ReadonlyArray<SessionRequestContext.CompactionText>,
+) {
+  const blocks = expected.filter((part) => part.text.trim() !== "")
+  if (blocks.length !== wire.length || blocks.some((part, index) => part.text !== wire[index])) return
+  return inputDeclaration([...blocks, ...feedback])
+}
+
+function inputDeclaration(blocks: ReadonlyArray<SessionRequestContext.CompactionText>) {
+  const entries = new Map<string, string>()
+  for (const block of blocks) {
+    if (block.student.length > maxDeclaredBlocks) return tooMuchToDeclare
+    const ranges = block.student.map(([start, end]) => `;${start}-${end}`).join("")
+    const hash = jolliInputTextHash(block.text)
+    const declaration =
+      block.student.length === 1 && block.student[0][0] === 0 && block.student[0][1] === block.text.length
+        ? hash
+        : ranges
+          ? hash + ranges
+          : ""
+    const previous = entries.get(hash)
+    if (previous !== undefined && previous !== declaration) return
+    entries.set(hash, declaration)
+  }
+  const named = [...entries.values()].filter(Boolean)
+  if (named.length > maxDeclaredBlocks) return tooMuchToDeclare
+  const header = named.join(",") || hashedJolliInputTextHeader([])
+  return header.length <= maxDeclarationLength ? header : tooMuchToDeclare
+}
+
+interface SourceTurn {
+  readonly messageID: SessionMessage.ID
+  readonly sequence: number
+  readonly text: string
+  readonly command?: string
+  readonly checkpointID?: SessionMessage.ID
+  readonly overflowAfter?: number
+}
+
+const acceptedPrimary = new WeakMap<SessionRequestEnvelope, { identity: AccountIdentity; sources?: SourceTurn }>()
+export const accepted = (envelope: SessionRequestEnvelope) => acceptedPrimary.get(envelope)?.identity
+export const acceptedForSources = (envelope: SessionRequestEnvelope) => {
+  const result = acceptedPrimary.get(envelope)
+  if (result?.sources) return { identity: result.identity, turn: result.sources }
+}
+
+export const grant = Effect.fn("JolliCourseRequest.grant")(function* (
+  binding: Extract<Effect.Success<ReturnType<typeof JolliSessionBinding.read>>, { type: "course" }>,
+  ref: Model.Ref,
+  options: {
+    readonly host: Pick<JolliHost.Service["Service"], "load">
+    readonly identity: AccountIdentity
+    readonly requireCitations?: boolean
+  },
+) {
+  const snapshot = yield* options.host.load().pipe(
+    Effect.timeout("5 seconds"),
+    Effect.orElseSucceed(() => undefined),
+  )
+  const raw = snapshot?.catalog
+  if (
+    !raw ||
+    snapshot.identity.cacheIdentity !== options.identity.cacheIdentity ||
+    snapshot.identity.generation !== options.identity.generation ||
+    snapshot.identity.source !== options.identity.source ||
+    snapshot.identity.tenant !== options.identity.tenant ||
+    snapshot.identity.deployment !== options.identity.deployment
+  )
+    return yield* Effect.fail(new JolliCourseRequestError("无法确认当前账号的课程目录。"))
+  const now = new Date(yield* Clock.currentTimeMillis)
+  const catalog = projectCatalog(raw, today(now))
+  const course = courseById(catalog, binding.selection.courseId)
+  const assistant = catalog.assistants.find(
+    (choice) => choice.id === binding.selection.assistantId && choice.courseId === binding.selection.courseId,
+  )
+  const model = runnableModels(raw.models).get(ref.id)
+  if (
+    course?.entryState !== "open" ||
+    !course.assistantIds.includes(binding.selection.assistantId) ||
+    assistant?.courseId !== course.id ||
+    (options.requireCitations && !assistant.guardrails.showCitations) ||
+    (!course.isStaff && windowPhase(assistant, now) === "after") ||
+    !model ||
+    !model.isActive ||
+    !isSupportedProtocol(model.protocol) ||
+    ref.providerID !== providerIdFor(model.protocol) ||
+    !isModelAllowed(assistant.allowedModelIds, ref.providerID, ref.id)
+  )
+    return yield* Effect.fail(new JolliCourseRequestError("当前课程或助手未授权使用此模型。"))
+
+  return { model, showCitations: assistant.guardrails.showCitations }
+})
+
+export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
+  request: HttpClientRequest.HttpClientRequest,
+  baseURL: string,
+  options: {
+    readonly database: Database.Interface["db"]
+    readonly store: Pick<SessionStore.Interface, "get" | "messageWithRefs">
+    readonly flags: Pick<Flag.Interface, "enabled">
+    readonly host: Pick<JolliHost.Service["Service"], "load">
+    readonly identity: AccountIdentity
+    readonly owners: JolliCourseOwner.Service["Service"]
+    readonly egress?: {
+      readonly service: Pick<JolliCourseEgress.Service["Service"], "accepted"> &
+        Partial<Pick<JolliCourseEgress.Service["Service"], "declaration">>
+      readonly current: Effect.Effect<boolean>
+    }
+    readonly title?: {
+      readonly current: Effect.Effect<boolean>
+      readonly confirmation?: (
+        id: Session.ID,
+        binding: CourseBinding,
+        sequence: number,
+      ) => Effect.Effect<Effect.Effect<void>>
+      readonly sync: (
+        session: SessionRequestEnvelope["session"],
+        title: string,
+        valid: Effect.Effect<boolean>,
+      ) => Effect.Effect<void>
+    }
+  },
+) {
+  const current = yield* SessionRequestContext.Current
+  if (!current) return
+  const envelope = current.envelope
+  const binding = yield* JolliSessionBinding.read(options.store, envelope.session.id)
+  if (
+    binding.type === "ordinary" ||
+    (binding.type === "missing" && !JolliSessionBinding.marked(envelope.session.metadata))
+  )
+    return
+  if (binding.type !== "course") return yield* Effect.fail(new JolliCourseRequestError("无法确认此会话的课程绑定。"))
+  if (!(yield* options.flags.enabled("jolli_session")))
+    return yield* Effect.fail(new JolliCourseRequestError("课程会话功能尚未开放。"))
+  const selection = envelope.kind === "generate" ? yield* JolliSourceRequest.Current : undefined
+  if (envelope.kind === "generate" && !selection)
+    return yield* Effect.fail(new JolliCourseRequestError("课程会话的辅助请求尚未开放。"))
+
+  const granted = yield* grant(binding, current.model, {
+    ...options,
+    requireCitations: selection !== undefined,
+  })
+  const model = granted.model
+  if (current.request.model.id !== model.name)
+    return yield* Effect.fail(new JolliCourseRequestError("当前课程或助手未授权使用此模型。"))
+
+  const target = {
+    providerID: current.model.providerID,
+    sessionID: envelope.session.id,
+    courseID: binding.selection.courseId,
+    courseAssistantID: binding.selection.assistantId,
+  }
+  const wire = wireBody(model.protocol, request, baseURL, current)
+  if (selection) {
+    const expected = envelope.sources.flatMap((source) => (source.role === "user" ? source.texts : []))
+    if (
+      selection.sessionID !== envelope.session.id ||
+      selection.identity.generation !== options.identity.generation ||
+      selection.identity.cacheIdentity !== options.identity.cacheIdentity ||
+      !isDeepStrictEqual(expected, wire?.userText) ||
+      current.request.tools.length > 0 ||
+      !(yield* selection.valid)
+    )
+      return yield* Effect.fail(new JolliCourseRequestError("课程引用选择的答案或授权已失效。"))
+    return { scope: binding.target.org, headers: jolliCodingAgentHeaders({ ...target, requestKind: "course_sources" }) }
+  }
+  if (envelope.kind === "title") {
+    const admission = yield* JolliCourseTitle.Current
+    const source = envelope.sources[0]
+    if (
+      !admission ||
+      admission.session.id !== envelope.session.id ||
+      !isDeepStrictEqual(admission.session.location, envelope.session.location) ||
+      admission.identity.generation !== options.identity.generation ||
+      admission.identity.cacheIdentity !== options.identity.cacheIdentity ||
+      envelope.sources.length !== 1 ||
+      source?.role !== "user" ||
+      !isDeepStrictEqual(source.texts, wire?.userText) ||
+      !(yield* admission.valid)
+    )
+      return yield* Effect.fail(new JolliCourseRequestError("课程标题需要已获接纳的学生输入。"))
+    return {
+      scope: binding.target.org,
+      headers: jolliCodingAgentHeaders({ ...target, requestKind: "title" }),
+    }
+  }
+
+  const student = envelope.sources.filter((source) => source.role === "user" && source.origin === "interactive")
+  const delegated = yield* delegatedInputs(options.database, envelope)
+  const inputs = new Set([...student, ...delegated])
+  const turn = envelope.sources.findLast((source) => inputs.has(source))
+  const execution = current.execution
+  const hidden = yield* hiddenTurn({
+    db: options.database,
+    envelope,
+    provenance: current,
+    course: binding.selection,
+    model: current.model,
+    visibleID: turn?.messageID,
+  })
+  const prior = hidden?.proof
+  const continued =
+    prior &&
+    prior.identity.generation === options.identity.generation &&
+    prior.identity.cacheIdentity === options.identity.cacheIdentity
+      ? prior
+      : undefined
+  const turnID = hidden ? continued?.messageID : turn?.messageID
+  if (!turnID) return yield* Effect.fail(new JolliCourseRequestError("课程请求需要可信学生输入或已核验的子代理委派。"))
+  if (!wire) return yield* Effect.fail(new JolliCourseRequestError("无法核验课程请求中的学生文本。"))
+  const trustedFeedback = SessionRequestContext.feedback(envelope, current.request.messages)
+  const wireFeedback = new Set(feedbackBlocks(model.protocol, wire.body))
+  if (!trustedFeedback || [...trustedFeedback.values()].some((block) => !wireFeedback.has(block.text)))
+    return yield* Effect.fail(new JolliCourseRequestError("无法核验课程请求中的学生反馈。"))
+  const feedback = [...trustedFeedback.values()]
+  const declared =
+    current.compactedText === undefined ? declarations(wire.userText, current, feedback, model.protocol) : undefined
+  if (declared === tooMuchToDeclare) return yield* Effect.fail(declarationOverflow())
+  const studentHeader = current.compactedText
+    ? compactionDeclaration(wire.userText, current.compactedText, feedback)
+    : declared?.headers[JOLLI_INPUT_TEXT_HEADER]
+  if (studentHeader === tooMuchToDeclare)
+    return yield* Effect.fail(
+      current.compactedText
+        ? // Compaction already keeps only the newest exchange it can declare; compacting again cannot shorten it.
+          new JolliCourseRequestError("课程会话最新一轮的学生文本过多，无法在压缩请求中声明。")
+        : declarationOverflow(),
+    )
+  if (studentHeader === undefined)
+    return yield* Effect.fail(new JolliCourseRequestError("无法核验课程请求中的学生文本。"))
+  // Only a stored prompt's plain text can serve as the student or delegation anchor.
+  for (const source of inputs) {
+    const persisted = source.messageID
+      ? yield* options.store.messageWithRefs(SessionMessage.ID.make(source.messageID))
+      : undefined
+    if (
+      persisted?.sessionID !== envelope.session.id ||
+      persisted.message.type !== "user" ||
+      (SessionRequestContext.prompt(envelope, source) ?? "") !== persisted.message.text
+    )
+      return yield* Effect.fail(
+        new JolliCourseRequestError(
+          source.origin === "interactive" ? "无法确认课程请求中的学生原文。" : "无法确认课程请求中的委派原文。",
+        ),
+      )
+  }
+  // Compaction can be the first protected request. Only a verified student prompt can reserve its owner.
+  const reserveOwner =
+    envelope.kind === "primary" ||
+    (envelope.kind === "compaction" && student.some((source) => source.texts.some((text) => text.trim() !== "")))
+  if (!(yield* options.owners.allows(envelope.session.id, options.identity, reserveOwner)))
+    return yield* Effect.fail(new JolliCourseRequestError("此课程会话属于其他账号或缺少可信的来源会话。"))
+  const fork = (yield* options.store.get(envelope.session.id))?.fork
+  if (fork) {
+    const sourceIDs = current.courseSkillForkSourceIDs
+    const stale = new Set(sourceIDs)
+    const toolReferences = current.request.messages.flatMap((message) =>
+      message.content.flatMap((part) => {
+        if (part.type !== "tool-result" || part.name !== "skill") return []
+        if (part.result.type === "text" && typeof part.result.value === "string")
+          return CourseSkillHistory.parse(part.result.value)
+        if (part.result.type !== "content") return []
+        return part.result.value.flatMap((item) => (item.type === "text" ? CourseSkillHistory.parse(item.text) : []))
+      }),
+    )
+    const refs = [...(current.courseSkillReferences ?? []), ...toolReferences]
+    if (refs.length > 0 && (!sourceIDs || refs.some((ref) => stale.has(ref.messageId))))
+      return yield* Effect.fail(new JolliCourseRequestError("此分叉的课程技能快照尚未同步。"))
+  }
+  if (envelope.kind === "compaction")
+    return {
+      scope: binding.target.org,
+      headers: {
+        ...jolliCodingAgentHeaders({ ...target, requestKind: "compaction" }),
+        [JOLLI_INPUT_TEXT_HEADER]: studentHeader,
+      },
+    }
+
+  if (!declared) return yield* Effect.fail(new JolliCourseRequestError("无法核验课程请求中的学生文本。"))
+  if (!envelope.assistantMessageID || !execution)
+    return yield* Effect.fail(new JolliCourseRequestError("课程请求缺少会话执行身份。"))
+  const scheduleTitle = yield* JolliCourseTitle.OnAccepted
+  const title = options.title
+  const first = student[0]
+  const firstCommand = SessionRequestContext.command(envelope, first?.messageID)
+  const firstText = first && SessionRequestContext.prompt(envelope, first)
+  const confirm =
+    !envelope.session.parentID && title?.confirmation && first?.sequence !== undefined
+      ? yield* title.confirmation(envelope.session.id, binding.selection, first.sequence)
+      : Effect.void
+  const valid = Effect.gen(function* () {
+    if (!title || !(yield* options.flags.enabled("jolli_session")) || !(yield* title.current)) return false
+    const session = yield* options.store.get(envelope.session.id)
+    if (!session || session.parentID || !isDeepStrictEqual(session.location, envelope.session.location)) return false
+    const latest = yield* JolliSessionBinding.read(options.store, session.id)
+    return latest.type === "course" && isDeepStrictEqual(latest.selection, binding.selection)
+  })
+  const clientAttemptID =
+    continued?.clientAttemptID ?? jolliInputTextHash(JSON.stringify([execution.id, turnID, envelope.attempt]))
+  const stepIndex = continued ? Math.max(envelope.step, continued.stepIndex + 1) : envelope.step
+  const command = continued?.command ?? SessionRequestContext.command(envelope, turn?.messageID)?.name
+  const egress = options.egress
+  const egressGuard =
+    egress?.service.declaration && (yield* egress.service.declaration(options.identity, binding.selection))
+  const headers = jolliCodingAgentHeaders({
+    ...target,
+    parentSessionID: envelope.session.parentID,
+    turnID,
+    clientAttemptID,
+    stepIndex,
+    assistantMessageID: envelope.assistantMessageID,
+    skillMessageIds: current.courseSkillReferences?.map((reference) => reference.messageId),
+    modelID: current.model.id,
+    egressGuard,
+    command: command && command.length <= 160 ? command : undefined,
+  })
+  const evidence = egress && requestEvidence(model.protocol, wire.body, declared, !!(fork || envelope.session.parentID))
+  const reports = egress && envelope.session.parentID ? reportInputs(envelope, declared.agent) : undefined
+  const sourceTurn: SourceTurn | undefined = continued
+    ? {
+        messageID: continued.messageID,
+        sequence: continued.sequence,
+        text: continued.text,
+        command: continued.command,
+        checkpointID: current.checkpoint?.id,
+        overflowAfter: overflowReplay(execution),
+      }
+    : turn?.origin === "interactive" && turn.sequence !== undefined
+      ? {
+          messageID: SessionMessage.ID.make(turnID),
+          sequence: turn.sequence,
+          text: SessionRequestContext.prompt(envelope, turn) ?? "",
+          command,
+        }
+      : undefined
+  return {
+    scope: binding.target.org,
+    observe: (status: number, headers: Readonly<Record<string, string>>, currentAccount: Effect.Effect<boolean>) =>
+      Effect.gen(function* () {
+        const validates = (model: Model.Ref) =>
+          Effect.gen(function* () {
+            if (!(yield* currentAccount) || !(yield* options.flags.enabled("jolli_session"))) return false
+            if (options.egress && !(yield* options.egress.current)) return false
+            const session = yield* options.store.get(envelope.session.id)
+            if (!session || !isDeepStrictEqual(session.location, envelope.session.location)) return false
+            const latest = yield* JolliSessionBinding.read(options.store, envelope.session.id)
+            if (latest.type !== "course" || !isDeepStrictEqual(latest.selection, binding.selection)) return false
+            if (!(yield* options.owners.allows(session.id, options.identity))) return false
+            return yield* grant(latest, model, options).pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            )
+          })
+        if (status === 409) {
+          observeRefusal(envelope, validates)
+          return
+        }
+        const provider = headers[servedProviderHeader]
+        const served = headers[servedModelHeader]
+        if (provider === undefined && served === undefined) return
+        const model = servedModel(provider, served)
+        if (!model || model.providerID !== current.model.providerID || !(yield* validates(model)))
+          return yield* Effect.fail(new JolliCourseRequestError("网关声明的实际模型不在当前课程授权范围内。"))
+        if (model.id !== current.model.id) observeSuccess(envelope, model)
+      }),
+    accepted: (header: string | undefined) =>
+      Effect.gen(function* () {
+        const gatewayRequestID = headers["x-jolli-request-id"]
+        if (egress && gatewayRequestID)
+          yield* egress.service
+            .accepted({
+              envelope,
+              identity: options.identity,
+              course: binding.selection,
+              gatewayRequestID,
+              header,
+              evidence,
+              checkpointID: evidence ? current.checkpoint?.id : undefined,
+              continuation: continued && { messageID: continued.messageID, sequence: continued.sequence },
+              reports,
+              live: egress.current,
+              childReceipts: egressGuard !== undefined,
+            })
+            .pipe(
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterruptsOnly(cause),
+                () => Effect.logDebug("Could not record Jolli course egress response"),
+              ),
+            )
+        const turn =
+          continued ??
+          (sourceTurn && {
+            ...sourceTurn,
+            session: envelope.session,
+            identity: options.identity,
+            course: binding.selection,
+            clientAttemptID,
+          })
+        if (turn) remember(execution, { ...turn, model: actualModel(envelope) ?? current.model, stepIndex })
+        acceptedPrimary.set(envelope, {
+          identity: options.identity,
+          sources: granted.showCitations ? sourceTurn : undefined,
+        })
+        yield* confirm
+        if (scheduleTitle && title && !envelope.session.parentID && first?.messageID && firstText)
+          yield* scheduleTitle({
+            session: envelope.session,
+            identity: options.identity,
+            first: {
+              id: first.messageID,
+              text: firstText,
+              typedText:
+                firstCommand && firstCommand.ranges.map(([start, end]) => firstText.slice(start, end)).join("\n"),
+            },
+            valid,
+            sync: (name) => title.sync(envelope.session, name, valid),
+          })
+      }),
+    headers: { ...headers, ...declared.headers },
+  }
+})

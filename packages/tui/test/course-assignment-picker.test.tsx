@@ -1,0 +1,256 @@
+import { expect, test } from "bun:test"
+import { InputRenderable } from "@opentui/core"
+import { Schema } from "effect"
+import type { InteractiveCourseTask } from "../src/context/client"
+import { createAppFixture } from "./fixture/app"
+import { directory, json } from "./fixture/tui-client"
+
+test.each([
+  { name: "the course flag is disabled", enabled: false, interactive: true },
+  { name: "the course flag is not reported", enabled: undefined, interactive: true },
+  { name: "the interactive channel is unavailable", enabled: true, interactive: false },
+])("hides course assignments when $name", async (input) => {
+  await using setup = await createAppFixture({
+    width: 92,
+    height: 28,
+    interactiveCourseTask: input.interactive
+      ? async () => {
+          throw new Error("An unavailable assignment picker must not issue requests")
+        }
+      : undefined,
+    fetch(url) {
+      if (url.pathname !== "/api/experimental/flag") return
+      return json({
+        location: { directory },
+        data: input.enabled === undefined ? {} : { jolli_session: input.enabled },
+      })
+    },
+  })
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("ctrl+p commands"))
+  setup.mockInput.pressKey("p", { ctrl: true })
+  await setup.waitForFrame(
+    (frame) => frame.includes("Commands") && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+  )
+  await setup.mockInput.typeText("Course assignments")
+  await setup.waitForFrame((frame) => frame.includes("No results found"))
+})
+
+test("opens a course task through the private standalone assignment picker", async () => {
+  const sent: Parameters<InteractiveCourseTask>[0][] = []
+  const sessionReads = new Set<string>()
+  let sessionLoaded = false
+  const assignment = {
+    id: "school:math:1",
+    courseId: "school:math:1",
+    courseCode: "Math",
+    title: "Course fixture",
+    dueAt: null,
+    stopAtDue: false,
+    tasksHandedIn: 0,
+    tasksTotal: 1,
+  }
+  const task = {
+    title: "Task 1 · Proof tutor",
+    assistantId: "school:math:3",
+    partId: "school:math:5",
+    model: { providerID: "jolli-google", id: "course-model" },
+  }
+  await using setup = await createAppFixture({
+    width: 92,
+    height: 28,
+    interactiveCourseTask: async (call) => {
+      sent.push(call)
+      if (sent.length === 1) throw new Error("RPC is unavailable: jolli.course-task")
+      if (call.method === "list") return { output: { assignments: [assignment] } }
+      if (call.method === "tasks")
+        return {
+          output: {
+            tasks: [task],
+            turnIn: { status: "blocked", message: "Required task still missing" },
+          },
+        }
+      return { output: { sessionID: "ses_course_fixture" } }
+    },
+    fetch(url) {
+      if (url.pathname === "/api/experimental/flag")
+        return json({ location: { directory }, data: { jolli_session: true } })
+      const read = /^\/api\/session\/ses_course_fixture\/(message|inbox|permission)$/.exec(url.pathname)
+      if (read) {
+        sessionReads.add(read[1])
+        return json({ data: [], cursor: {} })
+      }
+      if (url.pathname !== "/api/session/ses_course_fixture") return
+      sessionLoaded = true
+      return json({
+        data: {
+          id: "ses_course_fixture",
+          projectID: "project",
+          location: { directory },
+          title: "Proof tutor",
+          model: task.model,
+          cost: 0,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          time: { created: 0, updated: 0 },
+        },
+      })
+    },
+  })
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("ctrl+p commands"))
+  setup.mockInput.pressKey("p", { ctrl: true })
+  await setup.waitForFrame(
+    (frame) => frame.includes("Commands") && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+  )
+  await setup.mockInput.typeText("Course assignments")
+  await setup.waitForFrame((frame) => frame.includes("Course assignments"))
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame(
+    (frame) => frame.includes("Course fixture") && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+  )
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame(
+    (frame) => frame.includes("Proof tutor") && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+  )
+  setup.mockInput.pressEnter()
+  await setup.waitFor(() => sent.length === 4)
+  await setup.waitFor(() => sessionLoaded)
+  await setup.waitFor(() => sessionReads.size === 3)
+  await setup.renderOnce()
+  expect(sent.map((call) => call.method)).toEqual(["list", "list", "tasks", "start"])
+  expect(sent[3]?.input).toEqual({
+    sessionID: expect.stringMatching(/^ses_/),
+    courseId: assignment.courseId,
+    assignmentId: assignment.id,
+    assistantId: task.assistantId,
+    partId: task.partId,
+    model: task.model,
+  })
+  expect(sent.every((call) => call.location?.directory === sent[0]?.location?.directory)).toBe(true)
+})
+
+test("shows the missing tasks and requires an explicit choice to turn in an assignment", async () => {
+  const sent: Parameters<InteractiveCourseTask>[0][] = []
+  const courseId = "school:math:1"
+  const missing = {
+    id: "school:math:2",
+    courseId,
+    courseCode: "Math",
+    title: "Missing proof",
+    dueAt: null,
+    stopAtDue: false,
+    tasksHandedIn: 0,
+    tasksTotal: 1,
+  }
+  const ready = { ...missing, id: "school:math:3", title: "Ready project", tasksHandedIn: 1 }
+  const turnedInAt = "2026-12-03T09:00:00.000Z"
+  const group = {
+    id: 12,
+    lines: ["Group: Lab partners", "Members (2): Alex, Sam"],
+    submitted: ["Task 1 · Handed in by Alex"],
+  }
+  const select = Schema.decodeUnknownSync(Schema.Struct({ assignmentId: Schema.String }))
+  const answer = Schema.decodeUnknownSync(Schema.Struct({ decision: Schema.Literals(["confirm", "reject"]) }))
+  let preview = 0
+  let submitted = false
+  await using setup = await createAppFixture({
+    width: 84,
+    height: 25,
+    fetch: (url) =>
+      url.pathname === "/api/experimental/flag"
+        ? json({ location: { directory }, data: { jolli_session: true } })
+        : undefined,
+    interactiveCourseTask: async (call) => {
+      sent.push(call)
+      if (call.method === "list")
+        return { output: { assignments: [missing, submitted ? { ...ready, turnedInAt } : ready] } }
+      if (call.method === "tasks") {
+        if (select(call.input).assignmentId === missing.id)
+          return {
+            output: {
+              tasks: [],
+              turnIn: { status: "blocked", message: "Still to hand in: Proof 1" },
+            },
+          }
+        return {
+          output: {
+            tasks: [],
+            group,
+            turnIn: submitted
+              ? { status: "submitted", turnedInAt, groupName: "Lab partners" }
+              : {
+                  status: "ready",
+                  confirmationID: `preview-${++preview}`,
+                  lines: ["Ready project", "Send the completed work to Fixture teacher", ...group.lines],
+                },
+          },
+        }
+      }
+      if (call.method === "turnIn") {
+        if (answer(call.input).decision === "confirm") {
+          submitted = true
+          return { output: { status: "submitted", turnedInAt, groupName: "Lab partners" } }
+        }
+        return { output: { status: "rejected" } }
+      }
+      throw new Error("Unexpected task start")
+    },
+  })
+  const outcomes = () => sent.filter((call) => call.method === "turnIn")
+  const waitForPicker = (label: string) =>
+    setup.waitForFrame(
+      (frame) => frame.includes(label) && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+    )
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("ctrl+p commands"))
+  setup.mockInput.pressKey("p", { ctrl: true })
+  await waitForPicker("Commands")
+  await setup.mockInput.typeText("Course assignments")
+  await waitForPicker("Course assignments")
+  setup.mockInput.pressEnter()
+  await waitForPicker(missing.title)
+  setup.mockInput.pressEnter()
+  await waitForPicker("Still to hand in: Proof 1")
+  setup.mockInput.pressEnter()
+  expect(outcomes()).toHaveLength(0)
+  setup.mockInput.pressEscape()
+  await waitForPicker(ready.title)
+  await setup.mockInput.typeText(ready.title)
+  await waitForPicker(ready.title)
+  setup.mockInput.pressEnter()
+  await waitForPicker("Turn in assignment")
+  await setup.waitForFrame((frame) => frame.includes("Handed in by Alex") && frame.includes("Members (2): Alex, Sam"))
+
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame(
+    (frame) => frame.includes("Send the completed work to Fixture teacher") && frame.includes("Members (2): Alex, Sam"),
+  )
+  setup.mockInput.pressEnter()
+  await setup.waitFor(() => outcomes().length === 1 && preview === 2)
+  expect(outcomes()[0]?.input).toEqual({
+    courseId,
+    assignmentId: ready.id,
+    confirmationID: "preview-1",
+    decision: "reject",
+  })
+
+  await waitForPicker("Turn in assignment")
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("Send the completed work to Fixture teacher"))
+  setup.mockInput.pressArrow("right")
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("Turn-in receipt") && frame.includes("Group: Lab partners"))
+  expect(outcomes()[1]?.input).toEqual({
+    courseId,
+    assignmentId: ready.id,
+    confirmationID: "preview-2",
+    decision: "confirm",
+  })
+  setup.mockInput.pressEscape()
+  await waitForPicker("Turned in")
+  await setup.mockInput.typeText(ready.title)
+  await waitForPicker(ready.title)
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("Turn-in receipt"))
+  expect(outcomes()).toHaveLength(2)
+})

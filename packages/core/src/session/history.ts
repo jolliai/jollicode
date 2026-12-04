@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gte, inArray, lt, notInArray, or, sql } from "drizzle-orm"
 import { Message } from "@opencode/ai/effect"
 import { Effect, Option, Schema } from "effect"
 import type { Model } from "@opencode/schema/model"
@@ -9,10 +9,11 @@ import { MessageDecodeError } from "./error.js"
 import { SessionMessage } from "./message.js"
 import type { SessionSchema } from "./schema.js"
 import { Instructions } from "../instructions/index.js"
+import { JolliSessionBinding } from "../plugin/jolli/session-binding.js"
 import { InstructionState } from "./instruction-state.js"
 import { SessionBlob } from "./blob.js"
 import { SessionRecentText } from "./recent-text.js"
-import { SessionMessageTable, SessionPartTable } from "./sql.js"
+import { SessionAdmissionTable, SessionMessageTable, SessionPartTable, SessionTable } from "./sql.js"
 import { SessionStored } from "./stored.js"
 
 type DatabaseService = Database.Interface["db"]
@@ -52,11 +53,31 @@ const replayable = (message: SessionMessage.Info, boundary: Boundary) =>
     message.model.id === boundary.id &&
     decodesWindow(message.native.messages))
 
+export const completedCheckpointSeq = (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  checkpointID: SessionMessage.ID,
+) =>
+  db
+    .select({ seq: SessionMessageTable.seq })
+    .from(SessionMessageTable)
+    .where(
+      and(
+        eq(SessionMessageTable.session_id, sessionID),
+        eq(SessionMessageTable.id, checkpointID),
+        eq(SessionMessageTable.type, "compaction"),
+        sql`json_extract(${SessionMessageTable.data}, '$.status') = 'completed'`,
+      ),
+    )
+    .get()
+    .pipe(Effect.orDie)
+
 const latestCompaction = Effect.fnUntraced(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
   boundary: Boundary,
   before?: number,
+  skipCheckpointsWithPrefix?: string,
 ) {
   return yield* db
     .select({ seq: SessionMessageTable.seq })
@@ -67,6 +88,9 @@ const latestCompaction = Effect.fnUntraced(function* (
         eq(SessionMessageTable.type, "compaction"),
         sql`json_extract(${SessionMessageTable.data}, '$.status') = 'completed'`,
         before === undefined ? undefined : lt(SessionMessageTable.seq, before),
+        skipCheckpointsWithPrefix === undefined
+          ? undefined
+          : sql`substr(${SessionMessageTable.id}, 1, ${skipCheckpointsWithPrefix.length}) != ${skipCheckpointsWithPrefix}`,
         boundary === "latest"
           ? undefined
           : or(
@@ -195,11 +219,12 @@ const messageEntries = Effect.fnUntraced(function* (
   sessionID: SessionSchema.ID,
   boundary: Boundary,
   before?: number,
+  skipCheckpointsWithPrefix?: string,
 ): Effect.fn.Return<
   ReadonlyArray<{ readonly seq: number; readonly message: SessionMessage.Info }>,
   MessageDecodeError
 > {
-  const compaction = yield* latestCompaction(db, sessionID, boundary, before)
+  const compaction = yield* latestCompaction(db, sessionID, boundary, before, skipCheckpointsWithPrefix)
   const rows = yield* db
     .select()
     .from(SessionMessageTable)
@@ -207,6 +232,9 @@ const messageEntries = Effect.fnUntraced(function* (
       and(
         eq(SessionMessageTable.session_id, sessionID),
         compaction ? gte(SessionMessageTable.seq, compaction.seq) : undefined,
+        skipCheckpointsWithPrefix === undefined
+          ? undefined
+          : sql`(${SessionMessageTable.type} != 'compaction' or substr(${SessionMessageTable.id}, 1, ${skipCheckpointsWithPrefix.length}) != ${skipCheckpointsWithPrefix})`,
       ),
     )
     .orderBy(asc(SessionMessageTable.seq))
@@ -220,7 +248,7 @@ const messageEntries = Effect.fnUntraced(function* (
   // A window that cannot replay leaves nothing to start from, so read from the compaction before it.
   const start = decoded[0]
   if (compaction && start && !replayable(start.message, boundary))
-    return yield* messageEntries(db, sessionID, boundary, compaction.seq)
+    return yield* messageEntries(db, sessionID, boundary, compaction.seq, skipCheckpointsWithPrefix)
   const entries = compaction ? yield* withRecentText(db, sessionID, decoded) : decoded
   // Re-expansion may cross a native checkpoint whose completion already advanced the instruction
   // epoch: the baseline supersedes the chronological updates before it. Forks seed their baseline
@@ -268,6 +296,16 @@ const withRecentText = Effect.fnUntraced(function* (
         eq(SessionMessageTable.session_id, sessionID),
         gte(SessionMessageTable.seq, start.seq),
         lt(SessionMessageTable.seq, first.seq),
+        // A checkpoint's kept course text must not turn an unsigned legacy message into trusted host context.
+        or(
+          notInArray(SessionMessageTable.type, ["user", "synthetic", "location-switched", "skill", "shell"]),
+          sql`exists (
+            select 1 from ${SessionAdmissionTable}
+            where ${SessionAdmissionTable.sequence} = ${SessionMessageTable.admission_seq}
+            and ${SessionAdmissionTable.origin} in ('interactive', 'agent', 'automation')
+          )`,
+          sql`${JolliSessionBinding.transportRequired(sessionID)} = 0`,
+        ),
       ),
     )
     .orderBy(asc(SessionMessageTable.seq))
@@ -292,11 +330,13 @@ export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(fun
   sessionID: SessionSchema.ID,
   instructions: Instructions.List,
   boundary: Boundary,
+  options?: { readonly restoreForkTranscript?: boolean },
 ) {
   return yield* db
     .transaction(() =>
       Effect.gen(function* () {
-        const messages = yield* messageEntries(db, sessionID, boundary)
+        const prefix = options?.restoreForkTranscript ? yield* forkMessagePrefix(db, sessionID) : undefined
+        const messages = yield* messageEntries(db, sessionID, boundary, undefined, prefix)
         return {
           initial: yield* InstructionState.initial(db, sessionID, instructions),
           entries: messages,
@@ -311,12 +351,14 @@ export const preview = Effect.fn("SessionHistory.preview")(function* (
   sessionID: SessionSchema.ID,
   instructions: Instructions.List,
   boundary: Boundary,
+  options?: { readonly restoreForkTranscript?: boolean },
 ) {
   const observed = yield* Instructions.read(instructions)
   return yield* db
     .transaction(() =>
       Effect.gen(function* () {
-        const messages = yield* messageEntries(db, sessionID, boundary)
+        const prefix = options?.restoreForkTranscript ? yield* forkMessagePrefix(db, sessionID) : undefined
+        const messages = yield* messageEntries(db, sessionID, boundary, undefined, prefix)
         // An active assistant may contain an unresolved tool call, so only preview the settled prefix.
         const unsettled = messages.findIndex(
           (entry) => entry.message.type === "assistant" && entry.message.time.completed === undefined,
@@ -331,6 +373,17 @@ export const preview = Effect.fn("SessionHistory.preview")(function* (
       }),
     )
     .pipe(Effect.catch((error) => (error instanceof Instructions.InitializationBlocked ? error : Effect.die(error))))
+})
+
+/** A fork can replay the original transcript instead of an inherited provider-owned checkpoint. */
+export const forkMessagePrefix = Effect.fnUntraced(function* (db: DatabaseService, sessionID: SessionSchema.ID) {
+  const row = yield* db
+    .select({ prefix: SessionTable.fork_message_prefix })
+    .from(SessionTable)
+    .where(eq(SessionTable.id, sessionID))
+    .get()
+    .pipe(Effect.orDie)
+  return row?.prefix ?? undefined
 })
 
 /**

@@ -5,17 +5,26 @@ import type { ModelCatalog } from "@opencode/schema/integration"
 import { Effect, FiberHandle, Scope } from "effect"
 import { HttpClient } from "effect/http"
 import { randomUUID } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 import { Bus } from "../../bus.js"
 import { Config } from "../../config.js"
 import { ConfigIntegration } from "../../config/integration.js"
+import { Database } from "../../database/database.js"
 import { Flag } from "../../flag.js"
 import { Integration } from "../../integration.js"
+import type { PermissionConstraints } from "../../permission/constraints.js"
 import { JolliAuth } from "../jolli/auth.js"
 import { JolliCatalog } from "../jolli/cache.js"
 import { JolliHost } from "../jolli/host.js"
 import { JolliOAuth } from "../jolli/oauth.js"
 import { JolliProviderConfig } from "../jolli/provider-config.js"
 import { JolliTransport } from "../jolli/transport.js"
+import { JolliSessionGate } from "../jolli/session-gate.js"
+import { JolliCourseRequest } from "../jolli/course-request.js"
+import { JolliCourseOwner } from "../jolli/course-owner.js"
+import { JolliCourseEgress } from "../jolli/course-egress.js"
+import { JolliCourseTitle } from "../jolli/course-title.js"
+import { SessionStore } from "../../session/store.js"
 import { ProviderRefresh } from "./refresh.js"
 
 const noEndpoint = {
@@ -25,6 +34,7 @@ const noEndpoint = {
 
 export const JolliPlugin = define<
   | Flag.Service
+  | Database.Service
   | Integration.Service
   | JolliAuth.Service
   | JolliHost.Service
@@ -32,17 +42,35 @@ export const JolliPlugin = define<
   | HttpClient.HttpClient
   | Bus.Service
   | Scope.Scope
+  | SessionStore.Service
+  | JolliCourseOwner.Service
+  | JolliCourseEgress.Service
+  | JolliCourseTitle.Service
+  | PermissionConstraints.Service
 >({
   id: "jolli.provider.jolli",
   effect: Effect.fn(function* (ctx) {
+    yield* JolliSessionGate.register(ctx)
     const flags = yield* Flag.Service
     if (!(yield* flags.enabled("jolli_login"))) return
     const integration = yield* Integration.Service
     const auth = yield* JolliAuth.Service
     const host = yield* JolliHost.Service
+    const store = yield* SessionStore.Service
+    const database = yield* Database.Service
+    const owners = yield* JolliCourseOwner.Service
+    const egress = yield* JolliCourseEgress.Service
+    yield* JolliCourseEgress.registerOutletChecks(egress)
+    const titles = yield* JolliCourseTitle.Service
     const http = yield* HttpClient.HttpClient
     const config = yield* Config.Service
     const loading = yield* FiberHandle.make<void, never>()
+    let active = true
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        active = false
+      }),
+    )
     const state: {
       snapshot?: JolliHost.Snapshot
       providers: ReturnType<typeof JolliProviderConfig.providers>
@@ -59,15 +87,39 @@ export const JolliPlugin = define<
       refresh: auth.refresh,
       connection: () => auth.current().pipe(Effect.map((identity) => identity?.connection)),
       http: () =>
-        auth
-          .current()
-          .pipe(
-            Effect.flatMap((identity) =>
-              identity
-                ? Effect.succeed(JolliTransport.middleware(auth, identity, { gatewayURL: host.options.gatewayURL }))
-                : Effect.fail(new Error("Sign in to Jolli before using a gateway model")),
-            ),
-          ),
+        auth.current().pipe(
+          Effect.flatMap((identity) => {
+            if (!identity) return Effect.fail(new Error("Sign in to Jolli before using a gateway model"))
+            const current = Effect.suspend(() =>
+              active
+                ? auth.current().pipe(
+                    Effect.map((current) => active && isDeepStrictEqual(identity, current)),
+                    Effect.orElseSucceed(() => false),
+                  )
+                : Effect.succeed(false),
+            )
+            return Effect.succeed(
+              JolliTransport.middleware(auth, identity, {
+                gatewayURL: host.options.gatewayURL,
+                course: (request, baseURL) =>
+                  JolliCourseRequest.prepare(request, baseURL, {
+                    database: database.db,
+                    identity,
+                    flags,
+                    host,
+                    store,
+                    owners,
+                    egress: { service: egress, current },
+                    title: {
+                      current,
+                      confirmation: (id, binding, sequence) => titles.confirmation(id, identity, binding, sequence),
+                      sync: (session, title, enabled) => titles.sync({ session, title, identity, enabled }),
+                    },
+                  }),
+              }),
+            )
+          }),
+        ),
     })
     yield* ctx.integration.transform((editor) =>
       editor.update("jolli", (integration) => {

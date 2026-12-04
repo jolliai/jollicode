@@ -15,6 +15,7 @@ import { Provider } from "../provider.js"
 import { Command } from "../command.js"
 import { Config } from "../config.js"
 import { Credential } from "../credential.js"
+import { Database } from "../database/database.js"
 import { llmClient } from "../effect/app-node-platform.js"
 import { ConfigAgentPlugin } from "../config/plugin/agent.js"
 import { ConfigCommandPlugin } from "../config/plugin/command.js"
@@ -126,6 +127,16 @@ import { OpencodePlugin } from "./provider/opencode.js"
 import { JolliPlugin } from "./provider/jolli.js"
 import { JolliAuth } from "./jolli/auth.js"
 import { JolliHost } from "./jolli/host.js"
+import { JolliCourseOwner } from "./jolli/course-owner.js"
+import { JolliCourseTitle } from "./jolli/course-title.js"
+import { JolliCourseSkills } from "./jolli/course-skills.js"
+import { JolliCourseSources } from "./jolli/course-sources.js"
+import { JolliCourseEgress } from "./jolli/course-egress.js"
+import { JolliCourseTaskEntry } from "./jolli/course-task-entry.js"
+import { JolliCourseTaskBinding } from "./jolli/course-task-binding.js"
+import { JolliSubmitTask } from "../tool/plugin/jolli-submit-task.js"
+import { PermissionConstraints } from "../permission/constraints.js"
+import { SessionStore } from "../session/store.js"
 import { WebSearchPlugins } from "./websearch/index.js"
 import { SkillPlugin } from "./skill.js"
 import { McpSkillPlugin } from "./mcp-skill.js"
@@ -151,8 +162,18 @@ const nodes = [
   Command.node,
   Config.node,
   Credential.node,
+  Database.node,
   JolliAuth.node,
   JolliHost.node,
+  JolliCourseOwner.node,
+  JolliCourseTitle.node,
+  JolliCourseSkills.node,
+  JolliCourseSources.node,
+  JolliCourseEgress.node,
+  JolliCourseTaskEntry.node,
+  JolliCourseTaskBinding.node,
+  PermissionConstraints.node,
+  SessionStore.node,
   Bus.node,
   Environment.node,
   FileAccess.node,
@@ -252,6 +273,10 @@ const pre = [
   SessionSearchTools.Plugin,
   ShellTool.Plugin,
   SkillTool.Plugin,
+  JolliCourseSkills.Plugin,
+  JolliCourseSources.Plugin,
+  JolliCourseTaskEntry.Plugin,
+  JolliSubmitTask.Plugin,
   SubagentTool.Plugin,
   CodeModeAgentsPlugin.Plugin,
   TodoTool.Plugin,

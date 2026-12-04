@@ -3,7 +3,7 @@ import { orgScopeHeaders, parseCourseBinding } from "./org-scoped-id.js"
 
 /** Optional UX capability; older gateways ignore it and newer gateways still accept older clients. */
 export const JOLLI_CODE_PARTICIPATION_HEADER = "x-jolli-assignment-participation"
-export const JOLLI_CODE_PARTICIPATION_VERSION = "1"
+export const JOLLI_CODE_PARTICIPATION_VERSION = "2"
 
 /** Names the student's own words in a request by their SHA-256, never the text; one encoding for v1 and v2. */
 export const JOLLI_INPUT_TEXT_HEADER = "x-jolli-input-text"

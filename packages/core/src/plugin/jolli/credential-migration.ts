@@ -1,7 +1,7 @@
 export * as JolliCredentialMigration from "./credential-migration.js"
 
 import { randomUUID } from "node:crypto"
-import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises"
+import { link, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { eq, ne, sql } from "drizzle-orm"
 import { Clock, Effect, Semaphore } from "effect"
@@ -15,6 +15,15 @@ import { JolliCredentialIdentity } from "./credential-identity.js"
 import { JolliCredentialMirror } from "./credential-mirror.js"
 import { JolliCredentialTable, JolliGroupChatCacheTable } from "./sql.js"
 import { authOrigin } from "./environment.js"
+
+const MINUTE = 60_000
+/** How long an unconfirmed backup is reused while the account data it protects is unchanged. */
+const REUSE = 2 * MINUTE
+const CHALLENGE = 5 * MINUTE
+/** Longer than REUSE + CHALLENGE, so no confirmation still in progress can lose its backup. */
+const STALE = 10 * MINUTE
+const UNCONFIRMED = "jolli-before-login-"
+const CHECKPOINT = "jolli-login-checkpoint-"
 
 /** A live legacy heartbeat is a refusal signal, never proof of cross-version exclusion. */
 export const assertInactive = Effect.fn("JolliCredentialMigration.assertInactive")(function* (
@@ -52,10 +61,18 @@ export function make(
 ): Pick<CredentialPolicy.Adapter, "preflight" | "initialize"> {
   const challenges = new Map<string, { hash: string; binding: string; expires: number; backupPath: string }>()
   const serial = Semaphore.makeUnsafe(1)
-  let backup: { binding: string; hash: string; path: string } | undefined
+  let backup: { binding: string; hash: string; path: string; created: number } | undefined
   const inspect = Effect.fn("JolliCredentialMigration.inspect")(function* (
     challenge: { hash: string; binding: string } | undefined,
   ) {
+    // Every login start passes here. A usable takeover needs no repair, so it is settled by a read without the cache
+    // scan or the write lock the rest of this function takes.
+    const settled = yield* database.db
+      .transaction((tx) => JolliCredentialMirror.read(tx).pipe(Effect.map(JolliCredentialMirror.usable)), {
+        behavior: "deferred",
+      })
+      .pipe(Effect.mapError(() => new Error("Unable to initialize Jolli credentials. Start sign-in again.")))
+    if (settled) return undefined
     const now = yield* Clock.currentTimeMillis
     // Read outside the transaction; an unreadable directory only matters before the takeover, when the files
     // could be legacy account data.
@@ -151,23 +168,44 @@ export function make(
         yield* assertInactive(database, global)
         const state = yield* inspect(challenge)
         if (!state) {
+          if (challenge) {
+            // The confirmed backup is the takeover's rollback point. A second name marks it confirmed, and cleanup
+            // keeps both names, so the path already shown to the user stays valid.
+            const checkpoint = path.join(
+              path.dirname(challenge.backupPath),
+              path.basename(challenge.backupPath).replace(UNCONFIRMED, CHECKPOINT),
+            )
+            yield* Effect.promise(() =>
+              link(challenge.backupPath, checkpoint).catch((error: NodeJS.ErrnoException) => {
+                if (error.code !== "EEXIST") throw error
+              }),
+            ).pipe(
+              Effect.catchDefect((defect) =>
+                Effect.logWarning("Jolli login checkpoint was not protected from cleanup", { defect }),
+              ),
+            )
+          }
           if (confirmation) challenges.delete(confirmation)
           return { status: "ready" as const }
         }
 
-        const reusable = backup?.binding === state.binding && backup.hash === state.hash ? backup.path : undefined
-        // Only as long as a challenge lives: the prompt promises the state just before sign-in, so an older copy
-        // would lose every Session written since.
+        // Reuse while the account data it protects is unchanged: the binding covers the native credentials and
+        // takeover markers, the hash every legacy row. Unrelated writes, such as Sessions, are not in it, so it is
+        // reused only briefly: with the challenge lifetime, a confirmed backup is at most REUSE + CHALLENGE old.
+        const reusable =
+          backup?.binding === state.binding && backup.hash === state.hash && now - backup.created < REUSE
+            ? backup.path
+            : undefined
         const backupPath =
           reusable &&
           (yield* Effect.promise(() =>
             stat(reusable).then(
-              (info) => info.isFile() && info.mtimeMs > now - 300_000,
+              (info) => info.isFile(),
               () => false,
             ),
           ))
             ? reusable
-            : path.join(global.data, "backups", `jolli-before-login-${randomUUID()}.db`)
+            : path.join(global.data, "backups", `${UNCONFIRMED}${randomUUID()}.db`)
         if (backupPath !== reusable) {
           yield* Effect.tryPromise({
             try: async () => {
@@ -176,27 +214,45 @@ export function make(
             },
             catch: () => new Error("Unable to create the Jolli credential backup."),
           })
-          // Reuse while the account data it protects is unchanged: the binding covers the native credentials and
-          // takeover markers, the hash every legacy row. Unrelated writes, such as Sessions, keep it for a few
-          // minutes, so retrying an unconfirmed login does not copy the whole database each time. Keep the
-          // successful checkpoint after confirmation or cancellation so rollback remains possible.
           yield* database.db.run(sql`VACUUM main INTO ${backupPath}`).pipe(
             Effect.mapError(() => new Error("Unable to create a consistent Jolli credential backup.")),
             Effect.onError(() => Effect.promise(() => rm(backupPath, { force: true }).catch(() => {}))),
           )
-          backup = { binding: state.binding, hash: state.hash, path: backupPath }
+          backup = { binding: state.binding, hash: state.hash, path: backupPath, created: now }
+          yield* removeUnconfirmed(backupPath)
         }
         const id = randomUUID()
-        challenges.set(id, { hash: state.hash, binding: state.binding, expires: now + 300_000, backupPath })
+        challenges.set(id, { hash: state.hash, binding: state.binding, expires: now + CHALLENGE, backupPath })
         return {
           status: "confirmation-required" as const,
           challenge: id,
           backupPath,
           message:
-            "Stop the older Jolli CLI, Desktop, sidecar and automatic restart tasks, then confirm this backup to continue. Other old accounts stay in the rollback mirror; restore this backup to return to the exact state before sign-in.",
+            "Stop the older Jolli CLI, Desktop, sidecar and automatic restart tasks, then confirm this backup to continue. Other old accounts stay in the rollback mirror; restoring this backup returns the database to the moment it was taken, so Sessions written after that are not in it.",
         }
       },
       (effect) => serial.withPermit(effect),
     ),
   }
 }
+
+/**
+ * Unconfirmed backups are full plaintext copies of the database. Ages are compared on file times only, against the
+ * backup just written, so this never mixes the filesystem clock with the Effect clock.
+ */
+const removeUnconfirmed = (current: string) =>
+  Effect.promise(async () => {
+    const directory = path.dirname(current)
+    const written = (await stat(current)).mtimeMs
+    const names = await readdir(directory)
+    await Promise.all(
+      names
+        .filter((name) => name.startsWith(UNCONFIRMED) && name.endsWith(".db") && name !== path.basename(current))
+        .map(async (name) => {
+          const file = path.join(directory, name)
+          const info = await stat(file)
+          // A second link is the checkpoint of a confirmed takeover, whose first name the user was shown.
+          if (info.nlink === 1 && info.mtimeMs < written - STALE) await rm(file, { force: true })
+        }),
+    )
+  }).pipe(Effect.catchDefect((defect) => Effect.logWarning("Unable to remove old Jolli login backups", { defect })))

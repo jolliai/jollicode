@@ -23,11 +23,13 @@ import { LocationServiceMap } from "../location-service-map.js"
 import { Model } from "../model.js"
 import { Mcp } from "../mcp/index.js"
 import { Session } from "../session.js"
+import { SessionAdmission } from "../session/admission.js"
 import { InstructionEntry } from "../session/instruction-entry.js"
 import { PersistentPty } from "../persistent-pty.js"
 import { Provider } from "../provider.js"
 import { Reference } from "../reference.js"
 import { Rpc } from "../rpc.js"
+import { SessionFeedback } from "../session/feedback.js"
 import { AbsolutePath, type DeepMutable } from "../schema.js"
 import { Skill } from "../skill.js"
 import { Tool } from "../tool.js"
@@ -52,7 +54,11 @@ const isRpcType = (type: string): type is RpcEvent["type"] => type.startsWith("r
 const isRpcEvent = (event: Event.Payload): event is RpcEvent => isRpcType(event.type)
 const isPublicEvent = (event: Event.Payload): event is EventManifest.ServerEvent | RpcEvent =>
   EventManifest.isServer(event) || isRpcEvent(event)
-export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interface, "list">, pluginID: string) {
+export const make = Effect.fn("PluginHost.make")(function* (
+  plugin: Pick<Interface, "list">,
+  pluginID: string,
+  capturesSessionEnvelope = true,
+) {
   const app = yield* App.Service
   const agents = yield* Agent.Service
   const artifacts = yield* Artifact.Service
@@ -467,7 +473,10 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
       reply: (input) =>
         sessionPermission(input).pipe(
           Effect.andThen(() =>
-            permission.reply({ requestID: input.requestID, reply: input.decision, message: input.message }),
+            permission
+              .reply({ requestID: input.requestID, reply: input.decision, message: input.message })
+              // A plugin's reply is never the user's own interactive feedback, whatever its Context says.
+              .pipe(Effect.provideService(SessionFeedback.Interactive, false)),
           ),
         ),
       // Plain rejections stay defects, as for built-in tools, so they end the step.
@@ -581,7 +590,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
         ),
     },
     session: {
-      hook: (name, callback, options) => hooks.register("session", name, callback, options),
+      hook: (name, callback, options) => hooks.register("session", name, callback, options, capturesSessionEnvelope),
       list: sessions.list,
       create: (input) =>
         sessions.create({
@@ -618,7 +627,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
           yield* (input.archived ? sessions.archive : sessions.unarchive)(input.sessionID)
       }),
       move: sessions.move,
-      synthetic: sessions.synthetic,
+      synthetic: (input) => SessionAdmission.withAutomation(input, (id) => sessions.synthetic({ ...input, id })),
       interrupt: (input) =>
         sessions
           .interrupt(input.sessionID, { resume: input.resume })

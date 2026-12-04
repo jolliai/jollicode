@@ -1059,11 +1059,23 @@ pub struct SessionInboxUser {
 /// Output of `Client::session_prompt`.
 pub type SessionPromptOutput = SessionInboxUser;
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionCommandInputExperimental {
+    #[serde(
+        rename = "messageID",
+        default,
+        deserialize_with = "crate::de::double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub message_id: Option<Option<SessionMessageID>>,
+}
+
 /// Input of `Client::session_command`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SessionCommandInput {
     pub session_id: SessionID,
     pub name: String,
+    pub experimental: Option<Option<SessionCommandInputExperimental>>,
     pub text: String,
     pub files: Option<Vec<PromptInputFileAttachment>>,
     pub agents: Option<Vec<PromptAgentAttachment>>,
@@ -4003,6 +4015,31 @@ pub struct SessionStepFailed {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalSessionCommandCompletedData {
+    #[serde(rename = "sessionID")]
+    pub session_id: SessionID,
+    #[serde(rename = "messageID")]
+    pub message_id: SessionMessageID,
+    #[serde(rename = "assistantMessageID")]
+    pub assistant_message_id: SessionMessageID,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalSessionCommandCompleted {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: tag::ExperimentalSessionCommandCompleted,
+    pub durable: SessionCreatedDurable,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: ExperimentalSessionCommandCompletedData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SessionTextStartedData {
     #[serde(rename = "sessionID")]
     pub session_id: SessionID,
@@ -4535,6 +4572,7 @@ pub enum SessionEventDurable {
     SessionStepStreamed(SessionStepStreamed),
     SessionStepEnded(SessionStepEnded),
     SessionStepFailed(SessionStepFailed),
+    ExperimentalSessionCommandCompleted(ExperimentalSessionCommandCompleted),
     SessionTextStarted(SessionTextStarted),
     SessionTextEnded(SessionTextEnded),
     SessionReasoningStarted(SessionReasoningStarted),
@@ -4596,6 +4634,9 @@ impl SessionEventDurable {
             Some("session.step.streamed") => raw.variant().map(Self::SessionStepStreamed),
             Some("session.step.ended") => raw.variant().map(Self::SessionStepEnded),
             Some("session.step.failed") => raw.variant().map(Self::SessionStepFailed),
+            Some("experimental.session.command.completed") => {
+                raw.variant().map(Self::ExperimentalSessionCommandCompleted)
+            }
             Some("session.text.started") => raw.variant().map(Self::SessionTextStarted),
             Some("session.text.ended") => raw.variant().map(Self::SessionTextEnded),
             Some("session.reasoning.started") => raw.variant().map(Self::SessionReasoningStarted),
@@ -4653,6 +4694,7 @@ impl SessionEventDurable {
             Self::SessionStepStreamed(value) => value.r#type.as_str(),
             Self::SessionStepEnded(value) => value.r#type.as_str(),
             Self::SessionStepFailed(value) => value.r#type.as_str(),
+            Self::ExperimentalSessionCommandCompleted(value) => value.r#type.as_str(),
             Self::SessionTextStarted(value) => value.r#type.as_str(),
             Self::SessionTextEnded(value) => value.r#type.as_str(),
             Self::SessionReasoningStarted(value) => value.r#type.as_str(),
@@ -4708,6 +4750,7 @@ impl SessionEventDurable {
             Self::SessionStepStreamed(value) => value.id.as_str(),
             Self::SessionStepEnded(value) => value.id.as_str(),
             Self::SessionStepFailed(value) => value.id.as_str(),
+            Self::ExperimentalSessionCommandCompleted(value) => value.id.as_str(),
             Self::SessionTextStarted(value) => value.id.as_str(),
             Self::SessionTextEnded(value) => value.id.as_str(),
             Self::SessionReasoningStarted(value) => value.id.as_str(),
@@ -4763,6 +4806,7 @@ impl SessionEventDurable {
             Self::SessionStepStreamed(value) => value.created,
             Self::SessionStepEnded(value) => value.created,
             Self::SessionStepFailed(value) => value.created,
+            Self::ExperimentalSessionCommandCompleted(value) => value.created,
             Self::SessionTextStarted(value) => value.created,
             Self::SessionTextEnded(value) => value.created,
             Self::SessionReasoningStarted(value) => value.created,
@@ -4818,6 +4862,7 @@ impl SessionEventDurable {
             Self::SessionStepStreamed(value) => value.metadata.as_ref(),
             Self::SessionStepEnded(value) => value.metadata.as_ref(),
             Self::SessionStepFailed(value) => value.metadata.as_ref(),
+            Self::ExperimentalSessionCommandCompleted(value) => value.metadata.as_ref(),
             Self::SessionTextStarted(value) => value.metadata.as_ref(),
             Self::SessionTextEnded(value) => value.metadata.as_ref(),
             Self::SessionReasoningStarted(value) => value.metadata.as_ref(),
@@ -4873,6 +4918,7 @@ impl SessionEventDurable {
             Self::SessionStepStreamed(value) => value.durable.aggregate_id.as_str(),
             Self::SessionStepEnded(value) => value.durable.aggregate_id.as_str(),
             Self::SessionStepFailed(value) => value.durable.aggregate_id.as_str(),
+            Self::ExperimentalSessionCommandCompleted(value) => value.durable.aggregate_id.as_str(),
             Self::SessionTextStarted(value) => value.durable.aggregate_id.as_str(),
             Self::SessionTextEnded(value) => value.durable.aggregate_id.as_str(),
             Self::SessionReasoningStarted(value) => value.durable.aggregate_id.as_str(),
@@ -4930,6 +4976,7 @@ impl SessionEventDurable {
             Self::SessionStepStreamed(value) => value.durable.seq,
             Self::SessionStepEnded(value) => value.durable.seq,
             Self::SessionStepFailed(value) => value.durable.seq,
+            Self::ExperimentalSessionCommandCompleted(value) => value.durable.seq,
             Self::SessionTextStarted(value) => value.durable.seq,
             Self::SessionTextEnded(value) => value.durable.seq,
             Self::SessionReasoningStarted(value) => value.durable.seq,
@@ -4987,6 +5034,7 @@ impl SessionEventDurable {
             Self::SessionStepStreamed(value) => value.durable.version,
             Self::SessionStepEnded(value) => value.durable.version,
             Self::SessionStepFailed(value) => value.durable.version,
+            Self::ExperimentalSessionCommandCompleted(value) => value.durable.version,
             Self::SessionTextStarted(value) => value.durable.version,
             Self::SessionTextEnded(value) => value.durable.version,
             Self::SessionReasoningStarted(value) => value.durable.version,
@@ -5044,6 +5092,7 @@ impl SessionEventDurable {
             Self::SessionStepStreamed(value) => value.location.as_ref(),
             Self::SessionStepEnded(value) => value.location.as_ref(),
             Self::SessionStepFailed(value) => value.location.as_ref(),
+            Self::ExperimentalSessionCommandCompleted(value) => value.location.as_ref(),
             Self::SessionTextStarted(value) => value.location.as_ref(),
             Self::SessionTextEnded(value) => value.location.as_ref(),
             Self::SessionReasoningStarted(value) => value.location.as_ref(),
@@ -5099,6 +5148,7 @@ impl SessionEventDurable {
             Self::SessionStepStreamed(value) => value.data.session_id.as_str(),
             Self::SessionStepEnded(value) => value.data.session_id.as_str(),
             Self::SessionStepFailed(value) => value.data.session_id.as_str(),
+            Self::ExperimentalSessionCommandCompleted(value) => value.data.session_id.as_str(),
             Self::SessionTextStarted(value) => value.data.session_id.as_str(),
             Self::SessionTextEnded(value) => value.data.session_id.as_str(),
             Self::SessionReasoningStarted(value) => value.data.session_id.as_str(),
@@ -5182,6 +5232,7 @@ impl SessionLogItem {
             | Some("session.step.streamed")
             | Some("session.step.ended")
             | Some("session.step.failed")
+            | Some("experimental.session.command.completed")
             | Some("session.text.started")
             | Some("session.text.ended")
             | Some("session.reasoning.started")
@@ -7519,6 +7570,12 @@ pub struct PermissionSource {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct PermissionRequestExperimental {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmation: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct PermissionRequest {
     pub id: PermissionID,
     #[serde(rename = "sessionID")]
@@ -7533,6 +7590,8 @@ pub struct PermissionRequest {
     pub source: Option<PermissionSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experimental: Option<PermissionRequestExperimental>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -8119,6 +8178,8 @@ pub struct PermissionAskedData {
     pub source: Option<PermissionSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experimental: Option<PermissionRequestExperimental>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -9315,6 +9376,7 @@ pub enum V2Event {
     SessionStepStreamed(SessionStepStreamed),
     SessionStepEnded(SessionStepEnded),
     SessionStepFailed(SessionStepFailed),
+    ExperimentalSessionCommandCompleted(ExperimentalSessionCommandCompleted),
     SessionTextStarted(SessionTextStarted),
     SessionTextDelta(SessionTextDelta),
     SessionTextEnded(SessionTextEnded),
@@ -9433,6 +9495,9 @@ impl V2Event {
             Some("session.step.streamed") => raw.variant().map(Self::SessionStepStreamed),
             Some("session.step.ended") => raw.variant().map(Self::SessionStepEnded),
             Some("session.step.failed") => raw.variant().map(Self::SessionStepFailed),
+            Some("experimental.session.command.completed") => {
+                raw.variant().map(Self::ExperimentalSessionCommandCompleted)
+            }
             Some("session.text.started") => raw.variant().map(Self::SessionTextStarted),
             Some("session.text.delta") => raw.variant().map(Self::SessionTextDelta),
             Some("session.text.ended") => raw.variant().map(Self::SessionTextEnded),
@@ -9547,6 +9612,7 @@ impl V2Event {
             Self::SessionStepStreamed(value) => value.r#type.as_str(),
             Self::SessionStepEnded(value) => value.r#type.as_str(),
             Self::SessionStepFailed(value) => value.r#type.as_str(),
+            Self::ExperimentalSessionCommandCompleted(value) => value.r#type.as_str(),
             Self::SessionTextStarted(value) => value.r#type.as_str(),
             Self::SessionTextDelta(value) => value.r#type.as_str(),
             Self::SessionTextEnded(value) => value.r#type.as_str(),
@@ -9659,6 +9725,7 @@ impl V2Event {
             Self::SessionStepStreamed(value) => value.id.as_str(),
             Self::SessionStepEnded(value) => value.id.as_str(),
             Self::SessionStepFailed(value) => value.id.as_str(),
+            Self::ExperimentalSessionCommandCompleted(value) => value.id.as_str(),
             Self::SessionTextStarted(value) => value.id.as_str(),
             Self::SessionTextDelta(value) => value.id.as_str(),
             Self::SessionTextEnded(value) => value.id.as_str(),
@@ -9771,6 +9838,7 @@ impl V2Event {
             Self::SessionStepStreamed(value) => Some(value.created),
             Self::SessionStepEnded(value) => Some(value.created),
             Self::SessionStepFailed(value) => Some(value.created),
+            Self::ExperimentalSessionCommandCompleted(value) => Some(value.created),
             Self::SessionTextStarted(value) => Some(value.created),
             Self::SessionTextDelta(value) => Some(value.created),
             Self::SessionTextEnded(value) => Some(value.created),
@@ -9882,6 +9950,7 @@ impl V2Event {
             Self::SessionStepStreamed(value) => value.metadata.as_ref(),
             Self::SessionStepEnded(value) => value.metadata.as_ref(),
             Self::SessionStepFailed(value) => value.metadata.as_ref(),
+            Self::ExperimentalSessionCommandCompleted(value) => value.metadata.as_ref(),
             Self::SessionTextStarted(value) => value.metadata.as_ref(),
             Self::SessionTextDelta(value) => value.metadata.as_ref(),
             Self::SessionTextEnded(value) => value.metadata.as_ref(),
@@ -9985,6 +10054,7 @@ impl V2Event {
             Self::SessionStepStreamed(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionStepEnded(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionStepFailed(value) => Some(value.durable.aggregate_id.as_str()),
+            Self::ExperimentalSessionCommandCompleted(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionTextStarted(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionTextEnded(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionReasoningStarted(value) => Some(value.durable.aggregate_id.as_str()),
@@ -10097,6 +10167,7 @@ impl V2Event {
             Self::SessionStepStreamed(value) => Some(value.durable.seq),
             Self::SessionStepEnded(value) => Some(value.durable.seq),
             Self::SessionStepFailed(value) => Some(value.durable.seq),
+            Self::ExperimentalSessionCommandCompleted(value) => Some(value.durable.seq),
             Self::SessionTextStarted(value) => Some(value.durable.seq),
             Self::SessionTextEnded(value) => Some(value.durable.seq),
             Self::SessionReasoningStarted(value) => Some(value.durable.seq),
@@ -10209,6 +10280,7 @@ impl V2Event {
             Self::SessionStepStreamed(value) => Some(value.durable.version),
             Self::SessionStepEnded(value) => Some(value.durable.version),
             Self::SessionStepFailed(value) => Some(value.durable.version),
+            Self::ExperimentalSessionCommandCompleted(value) => Some(value.durable.version),
             Self::SessionTextStarted(value) => Some(value.durable.version),
             Self::SessionTextEnded(value) => Some(value.durable.version),
             Self::SessionReasoningStarted(value) => Some(value.durable.version),
@@ -10332,6 +10404,7 @@ pub enum EventKind {
     SessionStepStreamed,
     SessionStepEnded,
     SessionStepFailed,
+    ExperimentalSessionCommandCompleted,
     SessionTextStarted,
     SessionTextDelta,
     SessionTextEnded,
@@ -10403,7 +10476,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// How many kinds there are, `Unknown` included.
-    pub const COUNT: usize = 106;
+    pub const COUNT: usize = 107;
 
     /// The kind an event whose `type` is `tag` decodes to.
     pub fn from_tag(tag: &str) -> Self {
@@ -10447,6 +10520,7 @@ impl EventKind {
             "session.step.streamed" => Self::SessionStepStreamed,
             "session.step.ended" => Self::SessionStepEnded,
             "session.step.failed" => Self::SessionStepFailed,
+            "experimental.session.command.completed" => Self::ExperimentalSessionCommandCompleted,
             "session.text.started" => Self::SessionTextStarted,
             "session.text.delta" => Self::SessionTextDelta,
             "session.text.ended" => Self::SessionTextEnded,
@@ -10566,6 +10640,7 @@ impl V2Event {
             Self::SessionStepStreamed(_) => EventKind::SessionStepStreamed,
             Self::SessionStepEnded(_) => EventKind::SessionStepEnded,
             Self::SessionStepFailed(_) => EventKind::SessionStepFailed,
+            Self::ExperimentalSessionCommandCompleted(_) => EventKind::ExperimentalSessionCommandCompleted,
             Self::SessionTextStarted(_) => EventKind::SessionTextStarted,
             Self::SessionTextDelta(_) => EventKind::SessionTextDelta,
             Self::SessionTextEnded(_) => EventKind::SessionTextEnded,
@@ -13384,6 +13459,10 @@ pub struct ConfigEntryDocumentInfoExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all_flags: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jolli_session: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jolli_course_egress: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jolli_login: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todo: Option<bool>,
@@ -14386,6 +14465,7 @@ pub mod tag {
         Directory = "directory", Disabled = "disabled", Document = "document", Env = "env", Error = "error",
         Event = "event", Every = "every", ExperimentalJobUpdated = "experimental.job.updated",
         ExperimentalMcpEvent = "experimental.mcp.event", ExperimentalPushUpdated = "experimental.push.updated",
+        ExperimentalSessionCommandCompleted = "experimental.session.command.completed",
         ExperimentalSpaceDeleted = "experimental.space.deleted", ExperimentalSpaceResync = "experimental.space.resync",
         ExperimentalSpaceUpdated = "experimental.space.updated", Expired = "expired", External = "external",
         Failed = "failed", File = "file", FilesystemChanged = "filesystem.changed", FormCancelled = "form.cancelled",

@@ -161,8 +161,10 @@ async fn a_failed_directory_does_not_create_or_fork_sessions() {
 async fn bounds_cold_directory_waiting_and_skips_disabled_product_providers() {
     let (client, _) = server(&[], true);
     let started = tokio::time::Instant::now();
-    assert!(matches!(catalog::prepare(&client, input()).await, Err(target::TargetError::Prepare(_))));
-    assert_eq!(started.elapsed(), Duration::from_secs(20));
+    let error = catalog::prepare(&client, input()).await.unwrap_err();
+    assert!(matches!(error, target::TargetError::Prepare(_)));
+    assert_eq!(error.to_string(), "Timed out waiting for model catalog for jolli-openai");
+    assert_eq!(started.elapsed(), Duration::from_secs(60));
     let (client, _) = server(&[], false);
     let started = tokio::time::Instant::now();
     assert!(catalog::prepare(&client, input()).await.is_ok());
@@ -193,4 +195,18 @@ async fn optional_directories_that_never_settle_expire_without_failing_listing_o
         assert_eq!(started.elapsed(), Duration::from_secs(20));
         assert!(requests.lock().unwrap().iter().any(|request| request == "GET /api/model/default"));
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_selected_directory_waits_past_the_optional_budget_for_the_server_verdict() {
+    // The server fails a held refresh at its 45-second deadline; one poll every 25 milliseconds until then.
+    let mut statuses = vec!["loading"; 45_000 / 25];
+    statuses.push("failed");
+    let (client, requests) = server(&statuses, true);
+    let started = tokio::time::Instant::now();
+    let error = catalog::prepare(&client, input()).await.unwrap_err();
+    assert_eq!(error.to_string(), "Model catalog for jolli failed: Unavailable");
+    assert!(started.elapsed() >= Duration::from_secs(45));
+    assert!(started.elapsed() < Duration::from_secs(60));
+    assert!(requests.lock().unwrap().iter().all(|request| request.starts_with("GET ")));
 }

@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { bindingOf, parseEgressHeader } from "@opencode/jolli/egress-step"
+import { AbsolutePath } from "@opencode/schema/schema"
+import { Session } from "@opencode/schema/session"
+import { SessionMessage } from "@opencode/schema/session-message"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { egressMode, JolliEgressSteps } from "../../../src/plugin/jolli/egress-step.js"
 import { it, testEffect } from "../../lib/effect.js"
@@ -75,59 +78,109 @@ describe("bindingOf", () => {
 describe("EgressSteps", () => {
   const layer = LayerNode.compile(JolliEgressSteps.node)
   const host = testEffect(layer)
-  const binding = (requestId: string, mode: "off" | "shadow" | "enforce" | "unknown" = "enforce") => ({
-    mode,
-    rules: "rev-1",
-    key,
-    requestId,
+  const step = (sessionID: string, assistantMessageID: string, requestID = assistantMessageID) => ({
+    session: { id: Session.ID.make(sessionID), location: { directory: AbsolutePath.make("/courses") } },
+    assistantMessageID: SessionMessage.ID.make(assistantMessageID),
+    requestID,
+  })
+  const receipt = (requestId: string, mode: "off" | "shadow" | "enforce" | "unknown" = "enforce") => ({
+    binding: { mode, rules: "rev-1", key, requestId },
+    through: 1,
+    ancestors: [],
+    current: Effect.succeed(true),
   })
 
-  host.effect("binds a step by session and assistant message", () =>
+  host.effect("binds a step by session, assistant message and native request", () =>
     Effect.gen(function* () {
       const steps = yield* JolliEgressSteps.Service
-      steps.bind("ses_bind", "msg_a", binding("attempt:0"))
-      expect(steps.of("ses_bind", "msg_a")).toEqual(binding("attempt:0"))
-      expect(steps.of("ses_bind", "msg_b")).toBeUndefined()
-      expect(steps.of("ses_other", "msg_a")).toBeUndefined()
+      const accepted = receipt("attempt:0")
+      steps.bind(step("ses_bind", "msg_a"), accepted)
+      expect(steps.of(step("ses_bind", "msg_a"))).toBe(accepted)
+      expect(steps.of(step("ses_bind", "msg_b"))).toBeUndefined()
+      expect(steps.of(step("ses_other", "msg_a"))).toBeUndefined()
     }),
   )
 
-  host.effect("a retry overwrites the binding", () =>
+  host.effect("keeps a late response distinct from a retry of the same assistant message", () =>
     Effect.gen(function* () {
       const steps = yield* JolliEgressSteps.Service
-      steps.bind("ses_retry", "msg_a", binding("attempt:0", "shadow"))
-      steps.bind("ses_retry", "msg_a", binding("attempt:1", "enforce"))
-      expect(steps.of("ses_retry", "msg_a")).toEqual(binding("attempt:1", "enforce"))
+      const first = step("ses_retry", "msg_a", "first")
+      const retry = step("ses_retry", "msg_a", "retry")
+      const old = receipt("attempt:0", "shadow")
+      const latest = receipt("attempt:1", "enforce")
+      steps.bind(retry, latest)
+      steps.bind(first, old)
+      expect(steps.of(retry)).toBe(latest)
+      expect(steps.of(first)).toBe(old)
+      expect(steps.of(step("ses_retry", "msg_a", "unrelated"))).toBeUndefined()
+    }),
+  )
+
+  host.effect("uses only the reports of the attempt that completed the answer", () =>
+    Effect.gen(function* () {
+      const steps = yield* JolliEgressSteps.Service
+      const old = step("ses_report", "msg_completed", "attempt-1")
+      const retry = step("ses_report", "msg_completed", "attempt-2")
+      const reports = [{ id: SessionMessage.ID.make("msg_subagent_report"), sequence: 2, hash: "fixture" }]
+      steps.bind(old, { ...receipt("old"), reports })
+      steps.bind(retry, receipt("retry"))
+      expect(steps.forAnswer(old.session.id, old.assistantMessageID)).toBeUndefined()
+      steps.complete(old)
+      expect(steps.forAnswer(old.session.id, old.assistantMessageID)?.reports).toEqual(reports)
+      steps.bind(old, { ...receipt("late"), reports: [{ ...reports[0]!, hash: "late" }] })
+      expect(steps.forAnswer(old.session.id, old.assistantMessageID)).toBeUndefined()
+      steps.complete(retry)
+      expect(steps.forAnswer(old.session.id, old.assistantMessageID)).toBeUndefined()
+    }),
+  )
+
+  host.effect("an ended step authorizes nothing more, while its completed reports stay readable", () =>
+    Effect.gen(function* () {
+      const steps = yield* JolliEgressSteps.Service
+      const ended = step("ses_closed", "msg_closed")
+      const reports = [{ id: SessionMessage.ID.make("msg_closed_report"), sequence: 2, hash: "fixture" }]
+      steps.bind(ended, { ...receipt("ended"), reports })
+      steps.complete(ended)
+      steps.close(ended)
+      // A program the step left running in the background cannot use its evidence.
+      expect(steps.of(ended)).toBeUndefined()
+      expect(steps.forAnswer(ended.session.id, ended.assistantMessageID)?.reports).toEqual(reports)
+      // A new attempt for the same request starts open again.
+      const again = receipt("again")
+      steps.bind(ended, again)
+      expect(steps.of(ended)).toBe(again)
     }),
   )
 
   host.effect("keeps the 512 most recently used steps", () =>
     Effect.gen(function* () {
       const steps = yield* JolliEgressSteps.Service
-      Array.from({ length: 512 }, (_, index) => steps.bind("ses_lru", `msg_${index}`, binding(`r${index}`)))
-      expect(steps.of("ses_lru", "msg_0")?.requestId).toBe("r0")
+      Array.from({ length: 512 }, (_, index) => steps.bind(step("ses_lru", `msg_${index}`), receipt(`r${index}`)))
+      expect(steps.of(step("ses_lru", "msg_0"))?.binding.requestId).toBe("r0")
       // Reading msg_0 made it the most recent, so the next step pushes out msg_1 instead.
-      steps.bind("ses_lru", "msg_new", binding("new"))
-      expect(steps.of("ses_lru", "msg_0")?.requestId).toBe("r0")
-      expect(steps.of("ses_lru", "msg_1")).toBeUndefined()
-      expect(steps.of("ses_lru", "msg_2")?.requestId).toBe("r2")
-      expect(steps.of("ses_lru", "msg_new")?.requestId).toBe("new")
+      steps.bind(step("ses_lru", "msg_new"), receipt("new"))
+      expect(steps.of(step("ses_lru", "msg_0"))?.binding.requestId).toBe("r0")
+      expect(steps.of(step("ses_lru", "msg_1"))).toBeUndefined()
+      expect(steps.of(step("ses_lru", "msg_2"))?.binding.requestId).toBe("r2")
+      expect(steps.of(step("ses_lru", "msg_new"))?.binding.requestId).toBe("new")
     }),
   )
 
   it.effect("isolates independently owned hosts and clears bindings when the owner closes", () =>
     Effect.gen(function* () {
+      const source = step("ses_scoped", "msg_a")
+      const accepted = receipt("attempt:0")
       const closed = yield* Effect.gen(function* () {
         const writer = yield* JolliEgressSteps.Service
-        writer.bind("session", "message", binding("attempt:0"))
+        writer.bind(source, accepted)
         const reader = yield* JolliEgressSteps.Service
-        expect(reader.of("session", "message")).toEqual(binding("attempt:0"))
+        expect(reader.of(source)).toBe(accepted)
 
         const separate = yield* JolliEgressSteps.Service.pipe(Effect.provide(layer, { local: true }))
-        expect(separate.of("session", "message")).toBeUndefined()
+        expect(separate.of(source)).toBeUndefined()
         return writer
       }).pipe(Effect.provide(layer, { local: true }))
-      expect(closed.of("session", "message")).toBeUndefined()
+      expect(closed.of(source)).toBeUndefined()
     }),
   )
 })
