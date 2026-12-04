@@ -1,5 +1,8 @@
 export * as SessionModelRequest from "./model-request.js"
 
+import { randomUUID } from "node:crypto"
+import { and, eq, inArray, sql } from "drizzle-orm"
+import { isJolliProviderId } from "@opencode/jolli/gateway-config"
 import {
   ai,
   AssistantMessage,
@@ -25,6 +28,7 @@ import type {
   SessionRequest,
   SessionRequestKind,
   SessionRequestMessage,
+  SessionRequestEnvelope,
   SessionTitle,
 } from "@opencode/plugin/effect/session"
 import type { Agent } from "@opencode/schema/agent"
@@ -33,18 +37,28 @@ import type { Content } from "@opencode/schema/tool"
 import { Cause, Context, Effect, Layer, Result, Stream } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { Database } from "../database/database.js"
+import { SessionAdmission } from "./admission.js"
+import { StepFailedError } from "./error.js"
+import { SessionFeedback } from "./feedback.js"
+import { SessionRequestContext } from "./request-context.js"
 import { App } from "../app.js"
 import { Instructions } from "../instructions/index.js"
 import { Permission } from "../permission.js"
 import { PluginHooks } from "../plugin/hooks.js"
+import { JolliSessionBinding } from "../plugin/jolli/session-binding.js"
+import { JolliCourseSkillHistory } from "../plugin/jolli/course-skill-history.js"
+import { JolliTransport } from "../plugin/jolli/transport.js"
 import { QuestionTool } from "../tool/plugin/question.js"
 import { Tool } from "../tool.js"
 import { SessionAffinity } from "./affinity.js"
 import { SessionModelTransport } from "./model-transport.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
+import { SessionStore } from "./store.js"
+import { SessionMessageTable } from "./sql.js"
 import { SessionSystemPrompt } from "./system-prompt.js"
-import { toLLMMessages } from "./runner/to-llm-message.js"
+import { nativeCheckpointSidecar, toLLMMessages } from "./runner/to-llm-message.js"
 import type { SessionMessage } from "./message.js"
 
 const IMAGE_BYTES_TRIGGER = 25 * 1024 * 1024 // 25 MiB
@@ -71,6 +85,11 @@ export interface Prepared<Event = SessionRequest> {
   readonly event: Event
   readonly request: LLMRequest
   readonly options: StreamOptions
+  /** Re-admits host rewrites and binds their actual structured request to a fresh envelope. */
+  readonly optionsFor: (
+    request: LLMRequest,
+    compactedText?: ReadonlyArray<SessionRequestContext.CompactionText>,
+  ) => Effect.Effect<StreamOptions, StepFailedError>
   readonly retry: (event: PluginHooks.Domains["session"]["retry"]) => Effect.Effect<void>
   /** Runs a tool call against the tools this request advertised. */
   readonly executeTool: (
@@ -80,6 +99,13 @@ export interface Prepared<Event = SessionRequest> {
 
 export interface Input {
   readonly session: SessionSchema.Info
+  readonly execution?: SessionRequestContext.Execution
+  readonly checkpoint?: SessionRequestContext.Checkpoint
+  readonly courseSkillReferences?: SessionRequestContext.Snapshot["courseSkillReferences"]
+  readonly courseSkillForkSourceIDs?: SessionRequestContext.Snapshot["courseSkillForkSourceIDs"]
+  readonly step?: number
+  readonly attempt?: number
+  readonly assistantMessageID?: SessionMessage.ID
   readonly agent: Agent.ID
   readonly model: SessionRunnerModel.Resolved
   readonly tools?: Tool.Snapshot
@@ -111,8 +137,32 @@ export const baseTranscript = (input: {
   readonly messages: ReadonlyArray<SessionMessage.Info>
 }) => {
   const providerMetadataKey = input.model.model.route.providerMetadataKey ?? input.model.model.provider
+  const first = input.messages[0]
+  const messages = input.messages.flatMap((message) =>
+    toLLMMessages([message], input.model.ref, providerMetadataKey).map(
+      (item): SessionRequestMessage =>
+        message.metadata === undefined || item.id !== message.id ? item : { ...item, metadata: message.metadata },
+    ),
+  )
+  const checkpoint =
+    isJolliProviderId(input.model.ref.providerID) && first?.type === "compaction" && first.status === "completed"
+      ? first
+      : undefined
+  const checkpointText = checkpoint?.native?.messages === undefined ? messages[0] : nativeCheckpointSidecar(checkpoint)
   return {
     providerMetadataKey,
+    checkpoint: checkpoint
+      ? {
+          id: checkpoint.id,
+          summaryTexts:
+            checkpointText?.id === checkpoint.id && checkpointText.role === "user"
+              ? checkpointText.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
+              : undefined,
+        }
+      : undefined,
+    courseSkillReferences: isJolliProviderId(input.model.ref.providerID)
+      ? JolliCourseSkillHistory.read(input.messages)
+      : undefined,
     system: [
       SystemPart.make(
         input.agent.system
@@ -125,12 +175,7 @@ export const baseTranscript = (input: {
       },
     ].filter((part) => part.text.length > 0),
     // Hooks read each stored message's metadata on the messages built from it; `prepare` strips it before the request.
-    messages: input.messages.flatMap((message) =>
-      toLLMMessages([message], input.model.ref, providerMetadataKey).map(
-        (item): SessionRequestMessage =>
-          message.metadata === undefined || item.id !== message.id ? item : { ...item, metadata: message.metadata },
-      ),
-    ),
+    messages,
   }
 }
 
@@ -254,10 +299,10 @@ type Definitions = PluginHooks.Domains["session"]["context"]["tools"]
 
 /** Builds the model request for each session flow. Each entry runs its own plugin hook. */
 export interface Interface {
-  readonly primary: (input: Input) => Effect.Effect<Prepared<SessionContext>>
-  readonly compaction: (input: Input) => Effect.Effect<Prepared<SessionCompaction>>
-  readonly generate: (input: Input) => Effect.Effect<Prepared<SessionGenerate>>
-  readonly title: (input: Input) => Effect.Effect<Prepared<SessionTitle>>
+  readonly primary: (input: Input) => Effect.Effect<Prepared<SessionContext>, StepFailedError>
+  readonly compaction: (input: Input) => Effect.Effect<Prepared<SessionCompaction>, StepFailedError>
+  readonly generate: (input: Input) => Effect.Effect<Prepared<SessionGenerate>, StepFailedError>
+  readonly title: (input: Input) => Effect.Effect<Prepared<SessionTitle>, StepFailedError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionModelRequest") {}
@@ -265,6 +310,8 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Se
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
+    const database = yield* Database.Service
+    const store = yield* SessionStore.Service
     const hooks = yield* PluginHooks.Service
     const transport = yield* SessionModelTransport.Service
     const app = yield* App.Service
@@ -273,6 +320,177 @@ export const layer = Layer.effect(
     >(kind: SessionRequestKind, input: Input, shape: (draft: SessionRequest, tools: Definitions) => Effect.Effect<S>) {
       const session = input.session
       const model = input.model
+      const jolliProvider = isJolliProviderId(model.ref.providerID)
+      const courseTransport = jolliProvider && model.transport === "http" && JolliTransport.hasCoursePolicy(model.http)
+      // This guard is independent of async plugin activation. A bound session can only
+      // reach the model through the built-in transport, which checks its live course grant.
+      const needsEnvelope =
+        courseTransport ||
+        model.http !== undefined ||
+        (yield* hooks.needsSessionEnvelope(
+          [
+            kind === "primary" ? "context" : kind,
+            "model.request",
+            "http.request",
+            "http.response",
+            "experimental.request.admit",
+            "retry",
+            ...(input.webSocket === "session" && model.transport === "websocket"
+              ? (["experimental.ws.handshake", "experimental.ws.send", "experimental.ws.receive"] as const)
+              : []),
+          ],
+          model.ref.providerID,
+        ))
+      const sourceIDs = () =>
+        input.messages.flatMap((message) =>
+          (message.role === "user" || message.role === "system") && message.id !== undefined ? [message.id] : [],
+        )
+      const messageIDs = needsEnvelope ? sourceIDs() : []
+      const courseOrigins = courseTransport
+        ? yield* SessionAdmission.courseSnapshot(database.db, session, messageIDs)
+        : undefined
+      const origins = courseOrigins
+        ? { admissions: courseOrigins.admissions, transportRequired: false }
+        : messageIDs.length > 0
+          ? yield* SessionAdmission.snapshotWithTransportGuard(database.db, session.id, messageIDs)
+          : { admissions: [], transportRequired: yield* JolliSessionBinding.isProtected(database.db, session.id) }
+      if (!courseTransport && (JolliSessionBinding.marked(session.metadata) || origins.transportRequired))
+        return yield* new StepFailedError({
+          error: { type: "jolli_course_transport_required", message: "课程会话需要使用 Jolli 课程模型。" },
+        })
+      const normalizeMedia = (messages: LLMRequest["messages"]) =>
+        boundImages(unsupportedParts(messages, model.capabilities, model.model.provider))
+      // Quarantine old unsigned entries before a hook can read the course transcript, without altering storage.
+      const eligible = courseOrigins?.omitted.size
+        ? input.messages.filter(
+            (message) =>
+              message.id === undefined ||
+              (message.role !== "user" && message.role !== "system") ||
+              !courseOrigins.omitted.has(message.id),
+          )
+        : input.messages
+      // The course proof must include host replacement text before a hook can edit the history.
+      const history = courseTransport
+        ? normalizeMedia(eligible).map((message, index): SessionRequestMessage => {
+            const original = eligible[index]
+            return message === original || original.metadata === undefined
+              ? message
+              : { ...message, metadata: original.metadata }
+          })
+        : input.messages
+      const commandInputs = new Map(
+        origins.admissions.flatMap((item) =>
+          "command" in item ? [[String(item.messageID), item.command] as const] : [],
+        ),
+      )
+      const promptIDs = courseTransport
+        ? origins.admissions
+            .filter((source) => source.origin === "interactive" || source.origin === "agent")
+            .map((source) => source.messageID)
+        : []
+      // Read only the selected prompts' text positions, without loading attachment bytes. Native windows preserve IDs.
+      const prompts = new Map(
+        (promptIDs.length === 0
+          ? []
+          : yield* database.db
+              .select({
+                id: SessionMessageTable.id,
+                text: sql<string>`json_extract(${SessionMessageTable.data}, '$.text')`,
+                index: sql<number>`(select count(*) from json_each(${SessionMessageTable.data}, '$.skills') where json_type(value, '$.text') = 'text')`,
+              })
+              .from(SessionMessageTable)
+              .where(
+                and(
+                  eq(SessionMessageTable.session_id, session.id),
+                  eq(SessionMessageTable.type, "user"),
+                  inArray(SessionMessageTable.id, promptIDs),
+                ),
+              )
+              .all()
+              .pipe(Effect.orDie)
+        ).map((row) => [String(row.id), row.text === "" ? undefined : row.index] as const),
+      )
+      const describeEnvelope = (admissions: typeof origins.admissions): SessionRequestEnvelope => {
+        const provenance = new Map(admissions.map((item) => [String(item.messageID), item]))
+        return Object.freeze({
+          requestID: randomUUID(),
+          kind,
+          step: input.step ?? 0,
+          attempt: input.attempt ?? 1,
+          assistantMessageID: input.assistantMessageID,
+          session: Object.freeze({
+            id: session.id,
+            parentID: session.parentID,
+            location: Object.freeze({ ...session.location }),
+            metadata: session.metadata === undefined ? undefined : freezeJson(structuredClone(session.metadata)),
+          }),
+          sources: Object.freeze(
+            history.map((message) => {
+              const source = message.id === undefined ? undefined : provenance.get(message.id)
+              return Object.freeze({
+                messageID: message.id,
+                role: message.role,
+                texts: Object.freeze(message.content.flatMap((part) => (part.type === "text" ? [part.text] : []))),
+                origin: source?.origin ?? "unknown",
+                sequence: source?.sequence,
+              })
+            }),
+          ),
+        })
+      }
+      const envelope = needsEnvelope ? describeEnvelope(origins.admissions) : undefined
+      // A plugin can register after preparation. First use captures the original messages, before any hook rewrote them.
+      const lateEnvelope = yield* Effect.cached(
+        Effect.suspend(() => SessionAdmission.snapshot(session.id, sourceIDs())).pipe(
+          Effect.provideService(Database.Service, database),
+          Effect.map(describeEnvelope),
+        ),
+      )
+      const envelopeFor = (
+        identity: SessionRequestEnvelope | undefined,
+        names: ReadonlyArray<keyof PluginHooks.Domains["session"]>,
+      ) =>
+        identity
+          ? Effect.succeed(identity)
+          : Effect.flatMap(hooks.needsSessionEnvelope(names, model.ref.providerID), (needed) =>
+              needed ? lateEnvelope : Effect.succeed(undefined),
+            )
+      const inputTexts = new Map(
+        (courseTransport ? (envelope?.sources ?? []) : []).map((source) => {
+          const prompt =
+            source.messageID !== undefined && prompts.has(source.messageID)
+              ? prompts.get(source.messageID)
+              : source.texts.length === 1
+                ? 0
+                : undefined
+          const command = source.messageID === undefined ? undefined : commandInputs.get(source.messageID)
+          return [
+            source,
+            {
+              prompt,
+              blocks: source.texts.map(
+                (text, index): SessionRequestContext.CompactionText => ({
+                  text,
+                  student:
+                    source.origin === "interactive" && index === prompt
+                      ? command
+                        ? (SessionAdmission.commandRanges(command, text) ?? [])
+                        : [[0, text.length]]
+                      : [],
+                }),
+              ),
+            },
+          ] as const
+        }),
+      )
+      const feedback =
+        courseTransport && (kind === "primary" || kind === "compaction")
+          ? yield* SessionFeedback.read(database.db, session.id)
+          : []
+      if (courseTransport && envelope) {
+        SessionRequestContext.bindFeedback(envelope, feedback)
+        SessionRequestContext.bindCommands(envelope, commandInputs)
+      }
       const scope = { sessionID: session.id, agent: input.agent, model: model.ref, kind }
       const tools = input.tools ?? {
         definitions: [],
@@ -292,9 +510,10 @@ export const layer = Layer.effect(
       const shaped = yield* shape(
         {
           sessionID: session.id,
+          experimental: envelope ? { envelope } : undefined,
           model: model.ref,
           system: input.system,
-          messages: input.messages,
+          messages: envelope ? history : [...history],
           options:
             kind === "primary"
               ? { maxTokens: outputLimit(model.limit, input.inputTokens, WINDOW_HEADROOM) }
@@ -304,6 +523,24 @@ export const layer = Layer.effect(
         },
         Object.fromEntries(Array.from(given, ([d, t]) => [t.name, d])),
       )
+      const hostSources = courseTransport
+        ? shaped.messages.flatMap((message, index) => {
+            const texts = SessionRequestContext.hostTexts(message)
+            return texts === undefined
+              ? []
+              : [{ index, source: Object.freeze({ role: message.role, texts, origin: "automation" as const }) }]
+          })
+        : []
+      for (const host of hostSources) {
+        inputTexts.set(host.source, {
+          blocks: host.source.texts.map((text) => ({ text, student: [] })),
+          prompt: undefined,
+        })
+      }
+      if (courseTransport && envelope) {
+        SessionRequestContext.bindHosts(envelope, hostSources)
+        SessionRequestContext.bindTexts(envelope, inputTexts)
+      }
       // Match by identity first, then by key. Entries matching neither were invented by a
       // hook and are dropped. `t.name` stays the real name so execution can map renames back.
       const byName = new Map(tools.definitions.map((t) => [t.name, t]))
@@ -335,15 +572,11 @@ export const layer = Layer.effect(
         cache: model.cache?.ttl === undefined ? undefined : { ttl: model.cache.ttl },
         system: shaped.system,
         // Strip the stored metadata hooks could read, so it never reaches the provider.
-        messages: boundImages(
-          unsupportedParts(
-            shaped.messages.map((message) => {
-              const { metadata, ...rest } = message
-              return metadata === undefined ? message : Message.make(rest)
-            }),
-            model.capabilities,
-            model.model.provider,
-          ),
+        messages: normalizeMedia(
+          shaped.messages.map((message) => {
+            const { metadata, ...rest } = message
+            return metadata === undefined ? message : Message.make(rest)
+          }),
         ),
         tools: Array.from(hooked, ([name, t]) => ({ ...t, name })),
         toolChoice: input.toolChoice,
@@ -354,6 +587,7 @@ export const layer = Layer.effect(
       const baseURL = base.model.route.endpoint.baseURL
       const modelHook = yield* hooks.trigger("session", "model.request", {
         ...scope,
+        experimental: { envelope: yield* envelopeFor(envelope, ["model.request"]) },
         baseURL,
         headers: { ...base.headers },
       })
@@ -366,81 +600,201 @@ export const layer = Layer.effect(
         model: route === base.model.route ? base.model : LanguageModel.update(base.model, { route }),
         headers: Object.keys(modelHook.headers).length === 0 ? undefined : modelHook.headers,
       }
+      const admit = (actual: LLMRequest, identity: SessionRequestEnvelope) =>
+        hooks
+          .trigger("session", "experimental.request.admit", {
+            ...scope,
+            envelope: identity,
+            system: actual.system,
+            messages: actual.messages,
+          })
+          .pipe(
+            Effect.provideService(SessionRequestContext.Admission, {
+              execution: input.execution,
+              checkpoint: input.checkpoint,
+            }),
+            Effect.mapError((error) => new StepFailedError({ error: { type: error.type, message: error.message } })),
+          )
+      if (!("result" in shaped) || shaped.result === undefined) {
+        const identity = yield* envelopeFor(envelope, ["experimental.request.admit"])
+        if (identity) yield* admit(request, identity)
+      }
       const hasHttpHooks =
         (yield* hooks.has("session", "http.request", model.ref.providerID)) ||
         (yield* hooks.has("session", "http.response", model.ref.providerID))
-      const http: StreamOptions["http"] = hasHttpHooks
-        ? (req, handler) =>
-            Effect.gen(function* () {
-              const request = yield* HttpClientRequest.toWeb(req)
-              const before = yield* hooks.trigger("session", "http.request", { ...scope, request })
-              // A hook that kept the request object cannot have replaced its body, so the original body is sent as is.
-              // Reading it back would hold a second full copy of the request, screenshots included, for the whole call.
-              const sent =
-                before.request === request
-                  ? HttpClientRequest.setBody(HttpClientRequest.fromWeb(request), req.body)
-                  : before.request.body
-                    ? HttpClientRequest.bodyUint8Array(
-                        HttpClientRequest.fromWeb(before.request),
-                        new Uint8Array(yield* Effect.promise(() => before.request.clone().arrayBuffer())),
-                        before.request.headers.get("content-type") ?? undefined,
-                      )
-                    : HttpClientRequest.fromWeb(before.request)
-              const res = yield* handler(sent)
-              const after = yield* hooks.trigger("session", "http.response", {
-                ...scope,
-                request: before.request,
-                response: new Response(
-                  [204, 205, 304].includes(res.status) ? null : yield* Stream.toReadableStreamEffect(res.stream),
-                  { status: res.status, headers: res.headers },
-                ),
-              })
-              return HttpClientResponse.fromWeb(sent, after.response)
-            })
-        : undefined
-      // HTTP hooks wrap every HTTP request, including the WebSocket fallback path. The route decides
-      // which transport actually carries the request, so both hook families are always offered.
-      const webSocket =
-        input.webSocket === "session" && model.transport === "websocket"
-          ? transport.bind(
-              session.id,
-              {
-                handshake: (connect) =>
-                  hooks
-                    .trigger("session", "experimental.ws.handshake", {
+      const bind = (
+        requestSnapshot: LLMRequest,
+        identity: SessionRequestEnvelope | undefined,
+        compactedText?: ReadonlyArray<SessionRequestContext.CompactionText>,
+        deferredRequestID?: string,
+      ): StreamOptions => {
+        let deferredIdentity: SessionRequestEnvelope | undefined
+        const boundEnvelope = (names: ReadonlyArray<keyof PluginHooks.Domains["session"]>) =>
+          Effect.map(envelopeFor(identity, names), (current) => {
+            if (!current || !deferredRequestID) return current
+            return (deferredIdentity ??= Object.freeze({ ...current, requestID: deferredRequestID }))
+          })
+        const http: StreamOptions["http"] =
+          hasHttpHooks || model.http
+            ? (req, handler) =>
+                Effect.gen(function* () {
+                  const requestIdentity = yield* boundEnvelope(["http.request", "http.response"])
+                  const request = (yield* hooks.has("session", "http.request", model.ref.providerID))
+                    ? yield* HttpClientRequest.toWeb(req)
+                    : undefined
+                  const before =
+                    request &&
+                    (yield* hooks.trigger("session", "http.request", {
                       ...scope,
-                      url: connect.url,
-                      headers: connect.headers,
-                    })
-                    .pipe(Effect.map((event) => ({ url: event.url, headers: event.headers }))),
-                send: (frame) =>
-                  hooks
-                    .trigger("session", "experimental.ws.send", { ...scope, frame })
-                    .pipe(Effect.map((event) => event.frame)),
-                receive: (frame) =>
-                  hooks
-                    .trigger("session", "experimental.ws.receive", { ...scope, frame })
-                    .pipe(Effect.map((event) => event.frame)),
-              },
-              model.chunkTimeout,
-            )
-          : undefined
+                      experimental: { envelope: requestIdentity },
+                      request,
+                    }))
+                  const replaced = before !== undefined && before.request !== request
+                  if (replaced && JolliTransport.hasCoursePolicy(model.http)) {
+                    const binding = yield* JolliSessionBinding.read(store, session.id)
+                    if (
+                      JolliSessionBinding.marked(session.metadata) ||
+                      binding.type === "course" ||
+                      binding.type === "unavailable"
+                    )
+                      return yield* Effect.fail(new Error("无法核验被 HTTP 钩子替换的课程请求。"))
+                  }
+                  // A hook that kept the request object cannot have replaced its body, so the original body is sent as is.
+                  // Reading it back would hold a second full copy of the request, screenshots included, for the whole call.
+                  const sent =
+                    before === undefined
+                      ? req
+                      : !replaced
+                        ? HttpClientRequest.setBody(HttpClientRequest.fromWeb(before.request), req.body)
+                        : before.request.body
+                          ? HttpClientRequest.bodyUint8Array(
+                              HttpClientRequest.fromWeb(before.request),
+                              new Uint8Array(yield* Effect.promise(() => before.request.clone().arrayBuffer())),
+                              before.request.headers.get("content-type") ?? undefined,
+                            )
+                          : HttpClientRequest.fromWeb(before.request)
+                  const handled = handler(sent)
+                  const res = yield* requestIdentity
+                    ? handled.pipe(
+                        Effect.provideService(SessionRequestContext.Current, {
+                          envelope: requestIdentity,
+                          model: model.ref,
+                          execution: input.execution,
+                          checkpoint: input.checkpoint,
+                          courseSkillReferences: input.courseSkillReferences,
+                          courseSkillForkSourceIDs: input.courseSkillForkSourceIDs,
+                          compactedText,
+                          request: requestSnapshot,
+                          bodyReplaced: replaced,
+                        }),
+                      )
+                    : handled
+                  if (!(yield* hooks.has("session", "http.response", model.ref.providerID))) return res
+                  const after = yield* hooks.trigger("session", "http.response", {
+                    ...scope,
+                    experimental: { envelope: requestIdentity ?? (yield* boundEnvelope(["http.response"])) },
+                    request: before?.request ?? (yield* HttpClientRequest.toWeb(req)),
+                    response: new Response(
+                      [204, 205, 304].includes(res.status) ? null : yield* Stream.toReadableStreamEffect(res.stream),
+                      { status: res.status, headers: res.headers },
+                    ),
+                  })
+                  return HttpClientResponse.fromWeb(sent, after.response)
+                })
+            : undefined
+        // HTTP hooks wrap every HTTP request, including the WebSocket fallback path. The route decides
+        // which transport actually carries the request, so both hook families are always offered.
+        const webSocket =
+          input.webSocket === "session" && model.transport === "websocket"
+            ? transport.bind(
+                session.id,
+                {
+                  handshake: (connect) =>
+                    Effect.gen(function* () {
+                      const envelope = yield* boundEnvelope(["experimental.ws.handshake"])
+                      const event = yield* hooks.trigger("session", "experimental.ws.handshake", {
+                        ...scope,
+                        envelope,
+                        url: connect.url,
+                        headers: connect.headers,
+                      })
+                      return { url: event.url, headers: event.headers }
+                    }),
+                  send: (frame) =>
+                    Effect.gen(function* () {
+                      const envelope = yield* boundEnvelope(["experimental.ws.send"])
+                      const event = yield* hooks.trigger("session", "experimental.ws.send", {
+                        ...scope,
+                        envelope,
+                        frame,
+                      })
+                      return event.frame
+                    }),
+                  receive: (frame) =>
+                    Effect.gen(function* () {
+                      const envelope = yield* boundEnvelope(["experimental.ws.receive"])
+                      const event = yield* hooks.trigger("session", "experimental.ws.receive", {
+                        ...scope,
+                        envelope,
+                        frame,
+                      })
+                      return event.frame
+                    }),
+                },
+                model.chunkTimeout,
+              )
+            : undefined
+
+        return {
+          ...(http || model.http ? { http: RequestExecutor.composeMiddleware(http, model.http) } : {}),
+          ...(webSocket ? { webSocket } : {}),
+        }
+      }
+      const options = bind(request, envelope)
 
       return {
         event: shaped,
         request,
-        options: {
-          ...(http || model.http ? { http: RequestExecutor.composeMiddleware(http, model.http) } : {}),
-          ...(webSocket ? { webSocket } : {}),
-        },
+        options,
+        optionsFor: (actual: LLMRequest, compactedText?: ReadonlyArray<SessionRequestContext.CompactionText>) =>
+          actual === request
+            ? Effect.succeed(options)
+            : Effect.gen(function* () {
+                if (actual.model !== request.model)
+                  return yield* new StepFailedError({
+                    error: {
+                      type: "request.model-changed",
+                      message: "A changed model must be resolved and prepared again",
+                    },
+                  })
+                const original = yield* envelopeFor(envelope, ["experimental.request.admit"])
+                if (!original) return bind(actual, undefined, undefined, randomUUID())
+                const identity = Object.freeze({ ...original, requestID: randomUUID() })
+                if (courseTransport) {
+                  SessionRequestContext.bindFeedback(identity, feedback)
+                  SessionRequestContext.bindCommands(identity, commandInputs)
+                  SessionRequestContext.bindTexts(identity, inputTexts)
+                  SessionRequestContext.bindHosts(identity, hostSources)
+                }
+                yield* admit(actual, identity)
+                return bind(actual, identity, kind === "compaction" ? compactedText : undefined)
+              }),
         retry: (event: Parameters<Prepared["retry"]>[0]) =>
-          hooks.trigger("session", "retry", event).pipe(Effect.asVoid),
+          Effect.gen(function* () {
+            const identity = yield* envelopeFor(envelope, ["retry"])
+            const result = yield* hooks.trigger("session", "retry", {
+              ...event,
+              experimental: { ...event.experimental, envelope: identity },
+            })
+            event.decision = result.decision
+          }),
         // Permission.assert and the question tool throw declines as defects so tools cannot
         // catch them and turn a "no" into model-visible output. Recover them here as failures,
         // including declines a tool rethrew and its wrapper attached to a Tool.Error, as Promise
         // plugin tools do.
         executeTool: (call: Parameters<Prepared["executeTool"]>[0]) =>
           tools.execute({ ...call, definitions: hooked }).pipe(
+            Effect.provideService(SessionRequestContext.ToolOrigin, envelope),
             Effect.catchCauseFilter(
               (cause) => {
                 const decline = cause.reasons
@@ -473,5 +827,12 @@ export const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [PluginHooks.node, SessionModelTransport.node, App.node],
+  deps: [PluginHooks.node, SessionModelTransport.node, App.node, Database.node, SessionStore.node],
 })
+
+/** Session metadata is JSON; freeze the detached snapshot without touching projected state. */
+const freezeJson = <T>(value: T): T => {
+  if (typeof value !== "object" || value === null) return value
+  Object.values(value).forEach(freezeJson)
+  return Object.freeze(value)
+}

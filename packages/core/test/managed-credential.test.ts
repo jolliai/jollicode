@@ -123,8 +123,11 @@ it.effect("a refresh that loses to another process returns the winner's token wi
           .pipe(Effect.orDie, Effect.as({ ...current, access: "loser" })),
     })
     expect(result?.access).toBe("winner")
-    yield* Effect.yieldNow
-    expect(updates).toEqual([])
+    // Events reach a subscriber in order, so once a later marker arrives any announcement of the loser has too.
+    const marker = Credential.ID.make("cred_marker")
+    yield* bus.publish(Credential.Event.Updated, { integrationID: id, credentialID: marker }, { global: true })
+    yield* Effect.yieldNow.pipe(Effect.repeat({ until: () => updates.includes(marker) }))
+    expect(updates).toEqual([marker])
   }),
 )
 
@@ -138,7 +141,7 @@ it.effect("announces a sign-out as a switch even when it is the first managed op
       Effect.forkChild({ startImmediately: true }),
     )
     // A second host over the same database stands in for a freshly started process.
-    const fresh = yield* Layer.build(ManagedCredential.layer).pipe(
+    const fresh = yield* Layer.build(Layer.fresh(ManagedCredential.layer)).pipe(
       Effect.provideService(Database.Service, yield* Database.Service),
       Effect.provideService(Global.Service, yield* Global.Service),
       Effect.provideService(Bus.Service, bus),
@@ -146,6 +149,27 @@ it.effect("announces a sign-out as a switch even when it is the first managed op
     yield* Context.get(fresh, ManagedCredential.Service).logout(id)
     expect(yield* Deferred.await(switched)).toBeNull()
     expect(yield* (yield* Credential.Service).get(saved.id)).toBeUndefined()
+  }),
+)
+
+it.effect("treats the first read after an unreadable startup baseline as a credential change", () =>
+  Effect.gen(function* () {
+    yield* login()
+    const database = yield* Database.Service
+    // The takeover marker lives in kv; without it the freshly started host cannot read its baseline.
+    yield* database.db.run(sql`ALTER TABLE kv RENAME TO kv_unavailable`).pipe(Effect.orDie)
+    const fresh = yield* Layer.build(Layer.fresh(ManagedCredential.layer)).pipe(
+      Effect.provideService(Database.Service, database),
+      Effect.provideService(Global.Service, yield* Global.Service),
+      Effect.provideService(Bus.Service, yield* Bus.Service),
+    )
+    yield* database.db.run(sql`ALTER TABLE kv_unavailable RENAME TO kv`).pipe(Effect.orDie)
+    const managed = Context.get(fresh, ManagedCredential.Service)
+    // Only this host runs its own listeners, so the shared bus cannot stand in for its announcement.
+    const changed: string[] = []
+    yield* managed.onChange((integrationID) => Effect.sync(() => changed.push(integrationID)))
+    yield* managed.logout(id)
+    expect(changed).toEqual([id])
   }),
 )
 

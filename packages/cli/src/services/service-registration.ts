@@ -16,6 +16,8 @@ export const register = Effect.fnUntraced(function* (options: {
   readonly password: string
   readonly id: string
   readonly file: string
+  readonly interactionSocket?: string
+  readonly interactionWindows?: Info["interactionWindows"]
   readonly shutdown: Effect.Effect<void>
 }) {
   const fs = yield* FileSystem.FileSystem
@@ -27,6 +29,8 @@ export const register = Effect.fnUntraced(function* (options: {
     url: HttpServer.formatAddress(options.address),
     pid: process.pid,
     password: options.password,
+    ...(options.interactionSocket === undefined ? {} : { interactionSocket: options.interactionSocket }),
+    ...(options.interactionWindows === undefined ? {} : { interactionWindows: options.interactionWindows }),
   }
   const encoded = yield* encodeInfo(info)
   const current = fs.readFileString(options.file).pipe(Effect.flatMap(decodeInfo))
@@ -35,15 +39,16 @@ export const register = Effect.fnUntraced(function* (options: {
     found.version === info.version &&
     found.url === info.url &&
     found.pid === info.pid &&
-    found.password === info.password
-  yield* fs
-    .writeFileString(temp, encoded, { mode: 0o600 })
-    .pipe(
-      // Windows rename can fail with EPERM while a contender or test polls the registration file.
-      Effect.andThen(
-        fs.rename(temp, options.file).pipe(Effect.retry({ times: 20, schedule: Schedule.spaced("10 millis") })),
-      ),
-    )
+    found.password === info.password &&
+    found.interactionSocket === info.interactionSocket &&
+    found.interactionWindows?.port === info.interactionWindows?.port &&
+    found.interactionWindows?.sealedKey === info.interactionWindows?.sealedKey
+  yield* fs.writeFileString(temp, encoded, { mode: 0o600 }).pipe(
+    // Windows rename can fail with EPERM while a contender or test polls the registration file.
+    Effect.andThen(
+      fs.rename(temp, options.file).pipe(Effect.retry({ times: 20, schedule: Schedule.spaced("10 millis") })),
+    ),
+  )
   yield* current.pipe(
     Effect.catchCause((cause) =>
       Effect.logWarning("managed service registration check failed; shutting down", {

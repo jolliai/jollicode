@@ -904,6 +904,7 @@ export type PermissionRequest = {
   metadata?: { [x: string]: JsonValue }
   source?: PermissionSource
   message?: string
+  experimental?: { confirmation?: "required" }
 }
 
 export type PermissionSavedInfo = {
@@ -1611,6 +1612,16 @@ export type SessionStepFailed = {
   }
 }
 
+export type ExperimentalSessionCommandCompleted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "experimental.session.command.completed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; messageID: SessionMessageID; assistantMessageID: SessionMessageID; name: string }
+}
+
 export type SessionTextStarted = {
   id: EventID
   created: number
@@ -1960,6 +1971,7 @@ export type PermissionAsked = {
     metadata?: { [x: string]: any }
     source?: PermissionSource
     message?: string
+    experimental?: { confirmation?: "required" }
   }
 }
 
@@ -2797,6 +2809,8 @@ export type ConfigEntry =
           portable_shell_scanner?: boolean
           codemode_vm?: boolean
           all_flags?: boolean
+          jolli_session?: boolean
+          jolli_course_egress?: boolean
           jolli_login?: boolean
           todo?: boolean
           media_blob?: boolean
@@ -3108,6 +3122,7 @@ export type SessionEventDurable =
   | SessionStepStreamed
   | SessionStepEnded
   | SessionStepFailed
+  | ExperimentalSessionCommandCompleted
   | SessionTextStarted
   | SessionTextEnded
   | SessionReasoningStarted
@@ -3167,6 +3182,7 @@ export type V2Event =
   | SessionStepStreamed
   | SessionStepEnded
   | SessionStepFailed
+  | ExperimentalSessionCommandCompleted
   | SessionTextStarted
   | SessionTextDelta
   | SessionTextEnded
@@ -3748,6 +3764,7 @@ export type SessionPromptOutput = { data: SessionInboxUser }["data"]
 export type SessionCommandInput = {
   readonly sessionID: string
   readonly name: string
+  readonly experimental?: { readonly messageID?: string | null } | null | undefined
   readonly text: string
   readonly files?:
     | ReadonlyArray<{
@@ -4752,6 +4769,7 @@ export type EventSubscribeInput = {
         | "session.step.streamed"
         | "session.step.ended"
         | "session.step.failed"
+        | "experimental.session.command.completed"
         | "session.text.started"
         | "session.text.delta"
         | "session.text.ended"

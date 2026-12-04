@@ -211,6 +211,8 @@ describe("egress rule store", () => {
     }
     expect(await pending).toBe("unavailable")
     expect(http.fetched).toHaveLength(2)
+    expect(await Effect.runPromise(cache.readEgressRulesCache({ ...first, scope: org }))).toBeUndefined()
+    expect((await Effect.runPromise(cache.readEgressRulesCache({ ...second, scope: org })))?.revision).toBe(revision)
   })
 
   test("a clear fences pending rule fetches and cached modes for the same account", async () => {

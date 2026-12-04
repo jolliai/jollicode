@@ -22,6 +22,9 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Rpc") {}
 
+/** Set by the server only after verifying the private local request proof. */
+export const Interactive = Context.Reference<boolean>("@opencode/Rpc/Interactive", { defaultValue: () => false })
+
 class DeclaredError extends Error {
   constructor(
     readonly type: string,
@@ -148,6 +151,9 @@ const layer = Layer.effect(
           name,
           (input: unknown) =>
             call(definition.id, name, input).pipe(
+              // Only the server's verified interaction route calls as the user. Code holding a client, such as a
+              // plugin, never does, whatever its own Context says.
+              Effect.provideService(Interactive, false),
               Effect.catch((error) => decodeError(method, error)),
               Effect.flatMap((value) => read(method.output, value).pipe(Effect.catch((cause) => Effect.die(cause)))),
             ),

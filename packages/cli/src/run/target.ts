@@ -5,7 +5,7 @@ import { expectedCatalogs, loadFlags, request, waitForModelCatalog, waitForPlugi
 export const prepareRunTarget = Effect.fn("cli.run.prepareTarget")(function* (
   input: Parameters<SessionTargetPreparation>[0],
 ) {
-  // Every catalog wait shares this budget and bounds itself, so an optional one can expire without failing the run.
+  // Optional catalog waits share this budget, so one can expire without failing the run; a required one has its own.
   const deadline = (yield* Clock.currentTimeMillis) + 20_000
   yield* waitForPlugins(input.client, input.location.directory)
   const flags = yield* loadFlags(input.client, input.location)

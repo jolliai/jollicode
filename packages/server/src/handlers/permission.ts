@@ -9,6 +9,8 @@ import { Api } from "../api"
 import { ConflictError, PermissionNotFoundError, PermissionSavedNotFoundError } from "@opencode/protocol/errors"
 import { locationErrors, response, sessionInfo } from "../location"
 import { missingSession } from "./session-error"
+import { SessionFeedback } from "@opencode/core/session/feedback"
+import { InteractivePrompt } from "../interactive-prompt"
 
 function missingRequest(id: Permission.ID) {
   return new PermissionNotFoundError({ requestID: id, message: `Permission request not found: ${id}` })
@@ -77,9 +79,39 @@ export const PermissionHandler = HttpApiBuilder.group(Api, "server.permission", 
         "session.permission.reply",
         Effect.fn(function* (ctx) {
           const owned = yield* requireOwnedRequest(ctx.params.sessionID, ctx.params.requestID)
-          yield* owned.permission
-            .reply({ requestID: ctx.params.requestID, reply: ctx.payload.decision, message: ctx.payload.message })
-            .pipe(Effect.catchTag("Permission.NotFoundError", () => missingRequest(ctx.params.requestID)))
+          const requestID = ctx.params.requestID
+          const unavailable = () =>
+            new ConflictError({
+              resource: requestID,
+              message: "This request requires a supported interactive confirmation interface.",
+            })
+          const proof = ctx.request.headers[InteractivePrompt.header]
+          const reply =
+            proof === undefined
+              ? owned.permission.reply({ requestID, reply: ctx.payload.decision, message: ctx.payload.message })
+              : Effect.gen(function* () {
+                  const path = `/api/session/${encodeURIComponent(ctx.params.sessionID)}/permission/${encodeURIComponent(requestID)}/reply`
+                  if (!(yield* InteractivePrompt.verifiedBody(ctx.request, path, proof))) return yield* unavailable()
+                  if (ctx.payload.decision === "reject")
+                    return yield* owned.permission
+                      .reply({ requestID, reply: "reject", message: ctx.payload.message })
+                      .pipe(Effect.provideService(SessionFeedback.Interactive, true))
+                  if (ctx.payload.decision !== "once" || ctx.payload.message !== undefined) return yield* unavailable()
+                  const interaction = yield* owned.permission.interaction(requestID)
+                  return yield* interaction.approve
+                })
+          yield* reply.pipe(
+            Effect.catchTags({
+              "Permission.NotFoundError": () => missingRequest(requestID),
+              "Permission.ConfirmationRequiredError": unavailable,
+              "Permission.BlockedError": (error) => new ConflictError({ resource: requestID, message: error.message }),
+              "Permission.ConfirmationChangedError": () =>
+                new ConflictError({
+                  resource: requestID,
+                  message: "The confirmation has changed. Reject this request and review a new confirmation.",
+                }),
+            }),
+          )
           return HttpApiSchema.NoContent.make()
         }),
       )

@@ -59,7 +59,7 @@
 - **HTTP fixture**：请求顺序、refresh 次数、目标地址、Bearer 匹配、tenant/org、upstream model 和不允许的请求数。
 - **副作用**：失败前后的 Session/消息写入、备份完整性、服务注册文件及子进程退出。
 
-异步分支用“请求已到达/允许响应”的屏障控制，不靠任意 sleep 制造竞争。六秒冷目录和 20 秒超时保留真实计时；调度允许少量误差，但不能因重复轮询、目录数量或 generation 变化重置预算。
+异步分支用“请求已到达/允许响应”的屏障控制，不靠任意 sleep 制造竞争。六秒冷目录、20 秒可选预算和 60 秒必需预算保留真实计时；调度允许少量误差，但不能因重复轮询、目录数量或 generation 变化重置预算。
 
 ## 4. A 层：立即可执行的复核
 
@@ -182,7 +182,7 @@ SDK 验证需要 Node/npm 及依赖下载网络，临时改写包清单后恢复
 **B11 目录状态与总预算**
 
 - 操作：通过 `integration.get/list` 观察 `experimental.modelCatalog` 的 `providerIDs`、`generation`、`status` 和可选 `error`。分别制造 loading → ready、empty、failed、持续 loading；加入多个目录及等待中的 generation 变化。
-- 预期：CLI 区分四种状态；empty 正常完成目录等待但不产生虚构模型。显式参数、配置或 agent 选择的 provider 目录 failed 时明确失败；列出全部模型及没有指定模型的默认运行将 failed 视为可选目录已结束，继续使用可用的其他 provider，仍等待其他 loading 目录。目录持续 loading 时，`models` 在预算用完后跳过它并以 0 退出；显式选择该目录模型的 `run` 报 "Timed out waiting for model catalog" 并以 1 退出。`models`/`run` 每次调用共享 20 秒预算，不按目录或 generation 叠加。认证 integration 激活使用独立的至多五秒等待，不等待模型目录；Server 仍立即返回当前加载结果。
+- 预期：CLI 区分四种状态；empty 正常完成目录等待但不产生虚构模型。显式参数、配置或 agent 选择的 provider 目录 failed 时明确失败；列出全部模型及没有指定模型的默认运行将 failed 视为可选目录已结束，继续使用可用的其他 provider，仍等待其他 loading 目录。目录持续 loading 时，`models` 在预算用完后跳过它并以 0 退出；显式选择该目录模型的 `run` 等待 Server 在其 45 秒刷新期限后报 failed，Server 不再应答时 60 秒后报 "Timed out waiting for model catalog" 并以 1 退出。`models`/`run` 的可选目录每次调用共享 20 秒预算，必需目录各自至多 60 秒，均不按 generation 重置。认证 integration 激活使用独立的至多五秒等待，不等待模型目录；Server 仍立即返回当前加载结果。
 
 **B12 目录未就绪时的 Session 零写入**
 

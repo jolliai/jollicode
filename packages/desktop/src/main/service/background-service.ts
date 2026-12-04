@@ -42,7 +42,7 @@ export const layer = Layer.effect(
       publish: (data) => {
         SidecarCredentials.set(data)
         // Every window moves its requests and event stream to the new origin, not only the one that reconnected.
-        const event = new SidecarChanged({ url: data.url })
+        const event = new SidecarChanged(SidecarCredentials.ready(data))
         getMainWindows().forEach((win) => emitIpcEvent(win.webContents, event))
       },
     })
@@ -187,10 +187,13 @@ const adopt = Effect.fn("BackgroundService.adopt")(function* (
     ...endpoint(url.origin),
   })
 
-  return {
-    credentials: { url: url.origin, password: service.auth.password } satisfies SidecarCredentials.Data,
-    runningVersion,
-  }
+  const credentials: SidecarCredentials.Data = { url: url.origin, password: service.auth.password }
+
+  if (service.interactionSocket) Object.assign(credentials, { interactionSocket: service.interactionSocket })
+
+  if (service.interactionWindows) Object.assign(credentials, { interactionWindows: service.interactionWindows })
+
+  return { credentials, runningVersion }
 })
 
 function endpoint(url: string | undefined) {

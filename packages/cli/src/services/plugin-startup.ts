@@ -3,6 +3,10 @@ import { Model } from "@opencode/schema/model"
 import { Clock, Effect, Predicate, Schedule } from "effect"
 import { ConfigProduct } from "../config/product"
 
+const OPTIONAL_CATALOG_WAIT = 20_000
+/** Longer than the server's 45-second catalog refresh deadline. */
+export const REQUIRED_CATALOG_WAIT = 60_000
+
 type Location = { directory: string; workspace?: string }
 type CatalogTarget = { integrationID?: string; providerID?: string }
 
@@ -104,7 +108,13 @@ export const waitForModelCatalog = Effect.fn("cli.waitForModelCatalog")(function
     required?: boolean
   },
 ) {
-  const remaining = Math.max(0, Math.min(20_000, (input.deadline ?? Infinity) - (yield* Clock.currentTimeMillis)))
+  // An optional directory only shares the command's budget. A required one waits for the server's own verdict: the
+  // server fails a refresh after 45 seconds (core/src/plugin/jolli/cache.ts), so a slow refresh that will still
+  // succeed is not reported as a timeout here, and this bound only covers a server that stops answering.
+  const remaining =
+    input.required === false
+      ? Math.max(0, Math.min(OPTIONAL_CATALOG_WAIT, (input.deadline ?? Infinity) - (yield* Clock.currentTimeMillis)))
+      : REQUIRED_CATALOG_WAIT
   return yield* Effect.gen(function* () {
     while (true) {
       const integrations = yield* Effect.tryPromise({

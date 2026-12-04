@@ -1122,6 +1122,8 @@ mod tests {
                 None => names.push(name.trim_matches('"').to_owned()),
             }
         }
+        // `opencode-native` has no local interactive transport for course tasks (parity/deviations/jolli-course-assignments.md).
+        names.retain(|name| name != "jolli.assignments");
         assert_eq!(app_commands(), names);
     }
 

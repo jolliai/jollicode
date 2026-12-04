@@ -13,7 +13,9 @@ import {
 } from "@opencode/ai/effect"
 import { OpenAIChat } from "@opencode/ai/protocols"
 import { TestLLM } from "@opencode/ai/testing"
-import type { StreamOptions } from "@opencode/ai/route"
+import { RequestExecutor, type StreamOptions } from "@opencode/ai/route"
+import { FetchHttpClient } from "effect/http"
+import { SessionRequestContext } from "@opencode/core/session/request-context"
 import { Agent } from "@opencode/core/agent"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -499,4 +501,80 @@ it.effect(
       expect(yield* usageState(db, sessionID)).toEqual(usageBefore)
     }),
   { timeout: 15_000 },
+)
+
+it.live("rebinds the tool-choice fallback to its admitted request at the actual HTTP transport", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup
+    const bodies: string[] = []
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          async fetch(request) {
+            bodies.push(await request.text())
+            if (bodies.length === 1)
+              return Response.json(
+                { error: { message: "Unsupported tool_choice", type: "invalid_request_error", param: "tool_choice" } },
+                { status: 400 },
+              )
+            return new Response(
+              [
+                `data: ${JSON.stringify({ id: "fallback", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: "Fallback answer" }, finish_reason: null }] })}`,
+                `data: ${JSON.stringify({ id: "fallback", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}`,
+                "data: [DONE]",
+                "",
+              ].join("\n\n"),
+              { headers: { "content-type": "text/event-stream" } },
+            )
+          },
+        }),
+      ),
+      (server) => Effect.promise(() => server.stop(true)),
+    )
+    const context = yield* SessionContext.Service
+    const selected = yield* context.resolveModel(fixture.session, { kind: "generate", agent: Agent.ID.make("build") })
+    const seen: SessionRequestContext.Snapshot[] = []
+    const configured: SessionRunnerModel.Resolved = {
+      ...selected,
+      model: LanguageModel.update(selected.model, {
+        route: selected.model.route.with({ endpoint: { baseURL: server.url.toString() } }),
+      }),
+      http: (request, handler) =>
+        Effect.gen(function* () {
+          const current = yield* SessionRequestContext.Current
+          if (!current) throw new Error("Missing request context")
+          seen.push(current)
+          return yield* handler(request)
+        }),
+    }
+    const instances = Instance.Service.of({
+      provide: () =>
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(SessionContext.Service, { ...context, resolveModel: () => Effect.succeed(configured) }),
+            Layer.mock(Plugin.Service, { awaitActivation: Effect.void }),
+          ) as Layer.Layer<Instance.Services>,
+        ),
+    })
+    const client = yield* LLMClient.Service.pipe(
+      Effect.provide(LLMClient.layer.pipe(Layer.provide(RequestExecutor.layer), Layer.provide(FetchHttpClient.layer))),
+    )
+    const result = yield* SessionGenerate.generate({
+      session: fixture.session,
+      prompt: "Return data",
+      history: false,
+      output: { type: "object", properties: {} },
+    }).pipe(Effect.provideService(Instance.Service, instances), Effect.provideService(LLMClient.Service, client))
+    expect(result.text).toBe("Fallback answer")
+    expect(bodies).toHaveLength(2)
+    expect(seen).toHaveLength(2)
+    expect(seen[1]?.request.toolChoice?.type).toBe("auto")
+    expect(seen[1]?.request.system.map((part) => part.text)).toContain(
+      "Return your answer by calling the `respond` tool.",
+    )
+    expect(seen[0]?.envelope.requestID).not.toBe(seen[1]?.envelope.requestID)
+    expect(bodies[1]).toContain("Return your answer by calling the `respond` tool.")
+  }),
 )

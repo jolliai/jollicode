@@ -20,7 +20,13 @@ const toArrayBuffer = (value: Uint8Array) =>
 export const api: ElectronAPI = {
   awaitInitialization: () => invoke("AppAwaitInitialization"),
   reconnectService: (signal) => cancellable("AppReconnectService", undefined, signal),
-  onSidecarChanged: (cb) => listen("SidecarChanged", (event) => cb({ url: event.url })),
+  localInteraction: (input, signal) => cancellable("AppLocalInteraction", input, signal),
+  onSidecarChanged: (cb) =>
+    listen("SidecarChanged", (event) => {
+      const ready = { url: event.url }
+
+      cb(event.localInteraction ? { ...ready, localInteraction: true } : ready)
+    }),
   onSystemResumed: (cb) => listen("SystemResumed", () => cb()),
   readyDeepLinks: () => send("AppReadyDeepLinks"),
   acknowledgeDeepLinks: (attempt) => send("AppAcknowledgeDeepLinks", { attempt }),

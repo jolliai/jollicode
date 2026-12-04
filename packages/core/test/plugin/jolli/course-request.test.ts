@@ -1,0 +1,3124 @@
+import { expect } from "bun:test"
+import {
+  CompactionPart,
+  isContextOverflowFailure,
+  LanguageModel,
+  LLMClient,
+  Media,
+  Message,
+  ToolCallPart,
+  ToolDefinition,
+} from "@opencode/ai/effect"
+import { AnthropicMessages, Gemini, OpenAIChat, OpenAIResponses } from "@opencode/ai/protocols"
+import { Auth, RequestExecutor } from "@opencode/ai/route"
+import { EGRESS_HEADER } from "@opencode/jolli/egress-step"
+import { Agent } from "@opencode/core/agent"
+import { Tool } from "@opencode/core/tool"
+import { Permission } from "@opencode/core/permission"
+import { JolliSubmitTask } from "@opencode/core/tool/plugin/jolli-submit-task"
+import { JolliCourseTaskBinding } from "@opencode/core/plugin/jolli/course-task-binding"
+import { toSessionError } from "@opencode/core/session/to-session-error"
+import { AppProcess } from "@opencode/util/process"
+import { Model } from "@opencode/schema/model"
+import { Money } from "@opencode/schema/money"
+import { Skill } from "@opencode/schema/skill"
+import type { SessionRequestEnvelope } from "@opencode/plugin/effect/session"
+import type { Jolli } from "@opencode/schema/jolli"
+import { SessionMessage } from "@opencode/schema/session-message"
+import { Location } from "@opencode/core/location"
+import { KV } from "@opencode/core/kv"
+import { Database } from "@opencode/core/database/database"
+import { Instructions } from "@opencode/core/instructions/index"
+import { PluginHooks } from "@opencode/core/plugin/hooks"
+import { Plugin } from "@opencode/core/plugin"
+import { PluginHost } from "@opencode/core/plugin/host"
+import { Session } from "@opencode/core/session"
+import { SessionFeedback } from "@opencode/core/session/feedback"
+import { SessionAdmission } from "@opencode/core/session/admission"
+import { SessionCompaction } from "@opencode/core/session/compaction"
+import { SessionInbox } from "@opencode/core/session/inbox"
+import { SessionHistory } from "@opencode/core/session/history"
+import { InstructionState } from "@opencode/core/session/instruction-state"
+import { SessionModelRequest } from "@opencode/core/session/model-request"
+import { SessionModelTransport } from "@opencode/core/session/model-transport"
+import { SessionRunnerModel } from "@opencode/core/session/runner/model"
+import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
+import { SessionStore } from "@opencode/core/session/store"
+import { SubagentJob } from "@opencode/core/session/subagent-job"
+import { SubagentCompletion } from "@opencode/core/session/subagent-completion"
+import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
+import { SkillTool } from "@opencode/core/tool/plugin/skill"
+import { JolliCourseRequest } from "@opencode/core/plugin/jolli/course-request"
+import { actualModel, proposal } from "@opencode/core/plugin/jolli/course-model-switch"
+import { pendingStudent } from "@opencode/core/plugin/jolli/course-turn"
+import { JolliCourseTitle } from "@opencode/core/plugin/jolli/course-title"
+import { JolliCourseOwner } from "@opencode/core/plugin/jolli/course-owner"
+import { JolliCourseEgress } from "@opencode/core/plugin/jolli/course-egress"
+import { JolliSessionGate } from "@opencode/core/plugin/jolli/session-gate"
+import { outletPayload } from "../../../src/plugin/jolli/course-egress-evidence.js"
+import { JolliEgressState } from "@opencode/core/plugin/jolli/egress-state"
+import { JolliEgressSteps } from "@opencode/core/plugin/jolli/egress-step"
+import { JolliEgressRuleStore } from "@opencode/core/plugin/jolli/egress-rule-store"
+import { PermissionConstraints } from "@opencode/core/permission/constraints"
+import { JolliCourseSkills } from "@opencode/core/plugin/jolli/course-skills"
+import { CommandTemplate } from "@opencode/jolli/command-template"
+import { JolliCourseSkillHistory } from "@opencode/core/plugin/jolli/course-skill-history"
+import { JolliAuth } from "@opencode/core/plugin/jolli/auth"
+import { JolliHost } from "@opencode/core/plugin/jolli/host"
+import { SessionRequestContext } from "@opencode/core/session/request-context"
+import { InstructionEntry } from "@opencode/core/session/instruction-entry"
+import { SessionEvent } from "@opencode/core/session/event"
+import { Bus } from "@opencode/core/bus"
+import { Flag } from "@opencode/core/flag"
+import { JolliTransport } from "@opencode/core/plugin/jolli/transport"
+import { Credential } from "@opencode/core/credential"
+import { Job } from "@opencode/core/job"
+import { LayerNode } from "@opencode/util/effect/layer-node"
+import { Cause, Context, DateTime, Deferred, Effect, Fiber, Layer, Option, Schema, type Scope } from "effect"
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import type { AccountIdentity, ManagedGatewayAuth } from "../../../src/plugin/jolli/gateway-auth.js"
+import type { CatalogSnapshot } from "../../../src/plugin/jolli/cache.js"
+import { jolliInputTextHash } from "../../../src/plugin/jolli/coding-hash.js"
+import { courseWireJson, courseWireUserText } from "../../../src/plugin/jolli/course-wire-json.js"
+import { testEffect } from "../../lib/effect.js"
+import { executeTool, registerToolPlugin } from "../../lib/tool.js"
+import { PluginTestLayer } from "../fixture.js"
+
+const it = testEffect(PluginTestLayer)
+const endpoint = "https://school.jolli.ai/api"
+const use = { auth: Auth.none, endpoint: { baseURL: `${endpoint}/v1` } }
+const protocols = [
+  { protocol: "anthropic", model: AnthropicMessages.route.with(use).model({ id: "upstream" }) },
+  { protocol: "openai", model: OpenAIResponses.route.with(use).model({ id: "upstream" }) },
+  { protocol: "openai-compatible", model: OpenAIChat.route.with(use).model({ id: "upstream" }) },
+  {
+    protocol: "google",
+    model: Gemini.route.with({ ...use, endpoint: { baseURL: `${endpoint}/v1beta` } }).model({ id: "gemini-2.5-flash" }),
+  },
+] as const
+
+const binding = { courseId: "shared:math:7", assistantId: "shared:math:8" }
+const identity: AccountIdentity = {
+  cacheIdentity: "fixture-account",
+  generation: "fixture-generation",
+  deployment: "https://auth.jolli.ai",
+  tenant: "https://school.jolli.ai",
+  connection: { type: "credential", id: Credential.ID.make("cred_test"), label: "Student", method: "oauth" },
+  source: "stored",
+}
+const authenticated = {
+  identity,
+  request: { origin: "https://school.jolli.ai", token: "fixture-token", identity: identity.cacheIdentity },
+}
+const auth: ManagedGatewayAuth = {
+  current: () => Effect.succeed(identity),
+  request: () => Effect.succeed(authenticated),
+  localRequest: () => Effect.succeed(authenticated),
+  assertCurrent: () => Effect.void,
+  refused: () => Effect.succeed(undefined),
+}
+
+const courseCatalog = (fixture: (typeof protocols)[number]): CatalogSnapshot => ({
+  courses: [
+    {
+      id: 7,
+      name: "Math",
+      code: "M",
+      description: null,
+      status: "published",
+      requiresCoding: true,
+      endsOn: null,
+      viewerRole: "course-student",
+      isStaff: false,
+      org: { tenantSlug: "shared", orgSlug: "math" },
+    },
+  ],
+  home: { tenantSlug: "school", orgSlug: "home" },
+  assistants: {
+    [binding.courseId]: [
+      {
+        id: 8,
+        name: "Tutor",
+        blurb: "",
+        icon: "Sparkles",
+        accent: 0,
+        worksThroughProblems: true,
+        answersFromMaterialsOnly: false,
+        showCitations: false,
+        modelId: "grant",
+        allowedModelIds: ["grant", "same-route", "fallback"],
+      },
+    ],
+  },
+  models: [
+    {
+      id: "grant",
+      name: fixture.model.id,
+      protocol: fixture.protocol,
+      category: null,
+      description: null,
+      isActive: true,
+    },
+    {
+      id: "ungranted",
+      name: fixture.model.id,
+      protocol: fixture.protocol,
+      category: null,
+      description: null,
+      isActive: true,
+    },
+    {
+      id: "same-route",
+      name: "same-upstream",
+      protocol: fixture.protocol,
+      category: null,
+      description: null,
+      isActive: true,
+    },
+    {
+      id: "fallback",
+      name: "fallback-upstream",
+      protocol: "anthropic",
+      category: null,
+      description: null,
+      isActive: true,
+    },
+  ],
+})
+
+const courseRequests = SessionModelRequest.Service.pipe(
+  Effect.provide(SessionModelRequest.layer),
+  Effect.provideService(
+    SessionModelTransport.Service,
+    SessionModelTransport.Service.of({
+      bind: () => ({ execute: () => Effect.die("Course requests must use HTTP") }),
+      close: () => Effect.void,
+      closeAll: Effect.void,
+    }),
+  ),
+)
+
+const verifyCourseMedia = Effect.fn(function* (
+  protocol: (typeof protocols)[number]["protocol"],
+  input: SessionModelRequest.Input,
+  text: string,
+  id: SessionMessage.ID,
+  image: string,
+  requests: SessionModelRequest.Interface,
+  client: Effect.Success<typeof LLMClient.Service>,
+  sent: HttpClientRequest.HttpClientRequest[],
+) {
+  const model = input.model
+  const sessions = yield* Session.Service
+  const location = yield* Location.Service
+  const inbox = yield* SessionInbox.Service
+  const store = yield* SessionStore.Service
+  if (protocol === "openai") {
+    const picked = yield* sessions.create({ location, metadata: { jolli: binding }, model: model.ref })
+    const prompt = SessionMessage.ID.create()
+    yield* SessionAdmission.withOrigin(
+      "interactive",
+      prompt,
+      inbox.admit({
+        sessionID: picked.id,
+        id: prompt,
+        item: { type: "user", payload: { text }, delivery: "steer" },
+      }),
+    )
+    yield* inbox.promote(picked.id, "input")
+    // The Jolli picker offers no variants, but the generic model-selection API can store an old reference.
+    yield* sessions.switchModel({ sessionID: picked.id, model: Model.Ref.parse("jolli-openai/grant#high") })
+    yield* sessions.switchModel({ sessionID: picked.id, model: model.ref })
+    const afterEffortChange = yield* requests.primary({
+      ...input,
+      session: picked,
+      messages: toLLMMessages(yield* store.context(picked.id), model.ref),
+    })
+    expect(
+      afterEffortChange.request.messages.some((message) => message.content.some((part) => part.type === "effort")),
+    ).toBe(true)
+    expect(
+      (yield* client.generate(afterEffortChange.request, afterEffortChange.options).pipe(Effect.flip)).message,
+    ).toContain("403")
+    expect(sent.pop()?.headers["x-jolli-input-text"]).toBe(jolliInputTextHash(text))
+
+    const olderImages = yield* requests.primary({
+      ...input,
+      messages: [
+        Message.make({
+          id,
+          role: "user",
+          content: [
+            Message.text(text),
+            ...Array.from({ length: 4 }, () => Message.media(Media.base64(image, "image/png"))),
+          ],
+        }),
+      ],
+    })
+    expect((yield* client.generate(olderImages.request, olderImages.options).pipe(Effect.flip)).message).toContain(
+      "403",
+    )
+    const trimmed = sent.pop()
+    if (trimmed?.body._tag !== "Uint8Array") return yield* Effect.die("Missing bounded image request")
+    const body = courseWireJson(protocol, trimmed.body.body)
+    const encoded = body && courseWireUserText(protocol, body)
+    expect(encoded?.filter((part) => part.includes("removed to reduce the request size"))).toHaveLength(3)
+    expect(trimmed.headers["x-jolli-input-text"]).toBe(jolliInputTextHash(text))
+  }
+
+  const textOnly = { ...model, capabilities: { ...model.capabilities, input: ["text"] as const } }
+  for (const prepared of [
+    yield* requests.primary({ ...input, model: textOnly }),
+    yield* requests.compaction({ ...input, model: textOnly }),
+  ]) {
+    expect((yield* client.generate(prepared.request, prepared.options).pipe(Effect.flip)).message).toContain("403")
+    const converted = sent.pop()
+    if (converted?.body._tag !== "Uint8Array") return yield* Effect.die("Missing normalized media request")
+    const body = courseWireJson(protocol, converted.body.body)
+    const encoded = body && courseWireUserText(protocol, body)
+    const prompt = encoded?.find((part) => part.startsWith(text))
+    expect(encoded?.join(" ")).toContain("this model does not support image input")
+    expect(converted.headers["x-jolli-input-text"]).toBe(
+      prompt === text ? jolliInputTextHash(text) : `${jolliInputTextHash(prompt ?? "")};0-${text.length}`,
+    )
+  }
+})
+
+// Resolve the configured summary model to an ordinary transport, which the course gateway would reject.
+const compactionWithConfiguredModel = Effect.fn(function* (
+  requests: SessionModelRequest.Interface,
+  client: Effect.Success<typeof LLMClient.Service>,
+  courseModel: SessionRunnerModel.Resolved,
+) {
+  const agents = yield* Agent.Service
+  const models = yield* SessionRunnerModel.Service
+  const ref = Model.Ref.parse("openai/gpt-5-mini")
+  yield* agents.transform((editor) =>
+    editor.update(Agent.ID.make("compaction"), (agent) => {
+      agent.model = ref
+    }),
+  )
+  return yield* SessionCompaction.Service.pipe(
+    Effect.provide(SessionCompaction.layer),
+    Effect.provide(JolliCourseSkills.layer),
+    Effect.provideService(SessionModelRequest.Service, requests),
+    Effect.provideService(LLMClient.Service, client),
+    Effect.provideService(SessionRunnerModel.Service, {
+      ...models,
+      resolve: (session, available, request) =>
+        session.model?.providerID === ref.providerID
+          ? Effect.succeed({ ...courseModel, ref, http: undefined })
+          : models.resolve(session, available, request),
+    }),
+  )
+})
+
+const verifyUnsignedCourseHistory = Effect.fn(function* (
+  input: SessionModelRequest.Input,
+  requests: SessionModelRequest.Interface,
+  client: Effect.Success<typeof LLMClient.Service>,
+  sent: HttpClientRequest.HttpClientRequest[],
+) {
+  const sessions = yield* Session.Service
+  const inbox = yield* SessionInbox.Service
+  const bus = yield* Bus.Service
+  const store = yield* SessionStore.Service
+  const location = yield* Location.Service
+  const root = yield* sessions.create({ location, model: input.model.ref })
+  const child = yield* sessions.create({ parentID: root.id })
+  yield* sessions.setMetadata({ sessionID: root.id, metadata: { jolli: binding } })
+  const session = yield* sessions.get(root.id)
+  for (const sessionID of [session.id, child.id]) {
+    const inputID = SessionMessage.ID.create()
+    expect(
+      yield* sessions.prompt({ sessionID, id: inputID, text: "Unsigned prompt", resume: false }).pipe(Effect.flip),
+    ).toMatchObject({ _tag: "Session.CourseInputError" })
+    // A local skill would reach the gateway as host context, so it is refused before the skill is even looked up.
+    expect(
+      yield* sessions.skill({ sessionID, skill: Skill.ID.make("local-skill"), resume: false }).pipe(Effect.flip),
+    ).toMatchObject({ _tag: "Session.CourseInputError" })
+    expect(yield* sessions.inbox(sessionID)).toEqual([])
+  }
+
+  // Reproduce the durable state a client could create before course prompt admission was checked.
+  const unsigned = "unsigned legacy student text"
+  const legacyID = SessionMessage.ID.create()
+  yield* inbox.admit({
+    id: legacyID,
+    sessionID: session.id,
+    item: { type: "user", payload: { text: unsigned }, delivery: "steer" },
+  })
+  yield* inbox.promote(session.id, "input")
+  const withoutStudent = yield* requests
+    .primary({
+      ...input,
+      session,
+      messages: toLLMMessages(yield* store.context(session.id), input.model.ref),
+    })
+    .pipe(
+      Effect.flatMap((prepared) => client.generate(prepared.request, prepared.options)),
+      Effect.flip,
+    )
+  expect(withoutStudent.message).toContain("可信")
+  expect((yield* store.message(legacyID))?.message).toMatchObject({ text: unsigned })
+
+  const prompt = "Signed student continuation"
+  const id = SessionMessage.ID.create()
+  yield* SessionAdmission.withOrigin(
+    "interactive",
+    id,
+    sessions.prompt({ sessionID: session.id, id, text: prompt, resume: false }),
+  )
+  const notice = "Trusted automation notice"
+  yield* SessionAdmission.withAutomation({ sessionID: session.id }, (id) =>
+    sessions.synthetic({ sessionID: session.id, id, text: notice, resume: false }),
+  )
+  yield* inbox.promote(session.id, "input")
+  const messages = toLLMMessages(yield* store.context(session.id), input.model.ref)
+  for (const prepared of [
+    yield* requests.primary({ ...input, session, messages }),
+    yield* requests.compaction({ ...input, session, messages }),
+  ]) {
+    expect((yield* client.generate(prepared.request, prepared.options).pipe(Effect.flip)).message).toContain("403")
+    const outgoing = sent.pop()
+    expect(outgoing?.headers["x-jolli-input-text"]).toBe(jolliInputTextHash(prompt))
+    if (outgoing?.body._tag !== "Uint8Array") return yield* Effect.die("Missing course request")
+    expect(outgoing.body.text).toContain(notice)
+    expect(outgoing.body.text).not.toContain(unsigned)
+  }
+
+  // The raw record remains stored, but the checkpoint cannot use its keep range to copy it as agent text.
+  yield* bus.publish(SessionEvent.Compaction.Started, { sessionID: session.id, reason: "auto" })
+  yield* bus.publish(
+    SessionEvent.Compaction.Ended,
+    { sessionID: session.id, reason: "auto", model: input.model.ref, text: "Trusted summary" },
+    { metadata: { keepID: legacyID } },
+  )
+  const checkpoint = (yield* store.context(session.id))[0]
+  expect(checkpoint).toMatchObject({ type: "compaction", status: "completed" })
+  expect(checkpoint?.metadata?.recent).toContain(prompt)
+  expect(checkpoint?.metadata?.recent).toContain(notice)
+  expect(checkpoint?.metadata?.recent).not.toContain(unsigned)
+})
+
+it.effect(
+  "verifies all four actual encoded course requests and refuses ungranted or changed requests before send",
+  () =>
+    Effect.gen(function* (): Effect.fn.Return<void, unknown, Layer.Success<typeof PluginTestLayer> | Scope.Scope> {
+      const location = yield* Location.Service
+      const sessions = yield* Session.Service
+      const store = yield* SessionStore.Service
+      const owners = yield* JolliCourseOwner.Service
+      const host = yield* JolliHost.Service
+      const hooks = yield* PluginHooks.Service
+      const inbox = yield* SessionInbox.Service
+      const flags = { ...(yield* Flag.Service), enabled: () => Effect.succeed(true) }
+      const database = yield* Database.Service
+      const bus = yield* Bus.Service
+      const state = JolliEgressState.make(database)
+      const steps = Context.get(yield* Layer.build(LayerNode.compile(JolliEgressSteps.node)), JolliEgressSteps.Service)
+      let activeAccount = identity
+      const revision = "fixture-table"
+      const bundled = JolliEgressRuleStore.bundled()
+      if (!bundled) return yield* Effect.die("Expected compiled rule fixture")
+      let servedRules = { ...bundled, revision }
+      const queries: { generation: string; org?: string; revision: string }[] = []
+      const egress = yield* JolliCourseEgress.Service.pipe(
+        Effect.provide(JolliCourseEgress.layer, { local: true }),
+        Effect.provideService(JolliEgressState.Service, state),
+        Effect.provideService(JolliEgressSteps.Service, steps),
+        Effect.provideService(Flag.Service, flags),
+        Effect.provideService(JolliHost.Service, {
+          ...host,
+          ensureEgressRules: (request, org, expected) =>
+            Effect.sync(() => {
+              queries.push({ generation: request.generation, org: org?.orgSlug, revision: expected })
+              return servedRules
+            }),
+        }),
+        Effect.provideService(JolliAuth.Service, {
+          ...auth,
+          current: () => Effect.succeed(activeAccount),
+          refresh: Effect.succeed,
+        }),
+      )
+      const session = yield* sessions.create({
+        location: { directory: location.directory },
+        metadata: { jolli: binding },
+      })
+      yield* sessions.setMetadata({ sessionID: session.id, metadata: { display: "renamed" } })
+      expect((yield* store.get(session.id))?.metadata).toEqual({ jolli: binding, display: "renamed" })
+      const id = SessionMessage.ID.make("msg_course_student")
+      const text = "学生输入 café"
+      yield* SessionAdmission.withOrigin(
+        "interactive",
+        id,
+        inbox.admit({ sessionID: session.id, id, item: { type: "user", payload: { text }, delivery: "steer" } }),
+      )
+      yield* inbox.promote(session.id, "input")
+      const fork = yield* sessions.fork({ sessionID: session.id })
+      yield* sessions.setMetadata({ sessionID: fork.id, metadata: { jolli: null } })
+      expect((yield* store.get(fork.id))?.metadata?.jolli).toEqual(binding)
+      const requests = yield* courseRequests
+      const sent: HttpClientRequest.HttpClientRequest[] = []
+      let answerSummary = false
+      let summaryOverflow = false
+      let summaryNudge = false
+      let nativeEcho: ReadonlyArray<string | ReadonlyArray<string>> | undefined
+      let nativeResponseMedia = false
+      let reply: (() => Response) | undefined
+      const client = yield* LLMClient.Service.pipe(
+        Effect.provide(
+          LLMClient.layer.pipe(
+            Layer.provide(RequestExecutor.layer),
+            Layer.provide(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Effect.sync(() => {
+                    sent.push(request)
+                    if (reply) return HttpClientResponse.fromWeb(request, reply())
+                    if (nativeEcho !== undefined && new URL(request.url).pathname.endsWith("/compact"))
+                      return HttpClientResponse.fromWeb(
+                        request,
+                        Response.json({
+                          object: "response.compaction",
+                          output: [
+                            ...nativeEcho.map((text, index) => ({
+                              type: "message",
+                              id: `provider-user-${index}`,
+                              role: "user",
+                              content: [
+                                ...(typeof text === "string" ? [text] : text).map((text) => ({
+                                  type: "input_text",
+                                  text,
+                                })),
+                                ...(nativeResponseMedia
+                                  ? [{ type: "input_image", image_url: "data:image/png;base64,cHJvdmlkZXI=" }]
+                                  : []),
+                              ],
+                            })),
+                            { type: "compaction", id: "cmp_fixture", encrypted_content: "opaque-checkpoint" },
+                          ],
+                        }),
+                      )
+                    if (answerSummary && request.headers["x-jolli-request-kind"] === "compaction") {
+                      if (summaryOverflow) {
+                        summaryOverflow = false
+                        return HttpClientResponse.fromWeb(
+                          request,
+                          Response.json(
+                            { error: { message: "Maximum context length exceeded", code: "context_length_exceeded" } },
+                            { status: 400 },
+                          ),
+                        )
+                      }
+                      const text = summaryNudge
+                        ? "Missing summary headings"
+                        : "## Objective\n- Earlier exercise summarized"
+                      summaryNudge = false
+                      const item = {
+                        type: "message",
+                        id: "msg_fixture_summary",
+                        role: "assistant",
+                        content: [{ type: "output_text", text }],
+                      }
+                      const events = [
+                        { type: "response.created", response: { id: "resp_fixture_summary" } },
+                        { type: "response.output_item.added", output_index: 0, item },
+                        { type: "response.output_text.delta", item_id: item.id, delta: text },
+                        { type: "response.output_item.done", output_index: 0, item },
+                        { type: "response.completed", response: { id: "resp_fixture_summary", output: [item] } },
+                      ]
+                      return HttpClientResponse.fromWeb(
+                        request,
+                        new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+                          headers: { "content-type": "text/event-stream" },
+                        }),
+                      )
+                    }
+                    return HttpClientResponse.fromWeb(request, new Response("{}", { status: 403 }))
+                  }),
+                ),
+              ),
+            ),
+          ),
+          { local: true },
+        ),
+      )
+      for (const fixture of protocols) {
+        const snapshot = courseCatalog(fixture)
+        let fallbackAvailable = true
+        let sameTitleAccount = true
+        const confirmations: number[] = []
+        const transport = JolliTransport.middleware(auth, identity, {
+          course: (request, baseURL) =>
+            JolliCourseRequest.prepare(request, baseURL, {
+              database: database.db,
+              store,
+              owners,
+              identity,
+              flags,
+              egress: { service: egress, current: Effect.succeed(true) },
+              host: {
+                load: () =>
+                  Effect.succeed({
+                    identity,
+                    catalog: fallbackAvailable
+                      ? snapshot
+                      : { ...snapshot, models: snapshot.models.filter((model) => model.id !== "fallback") },
+                    generation: "fixture",
+                  }),
+              },
+              title: {
+                current: Effect.sync(() => sameTitleAccount),
+                confirmation: (_sessionID, _binding, sequence) =>
+                  Effect.succeed(Effect.sync(() => void confirmations.push(sequence))),
+                sync: () => Effect.void,
+              },
+            }),
+        })
+        const model = {
+          ...SessionRunnerModel.resolved(fixture.model, {
+            capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+            cost: [],
+            limit: { context: 20_000, output: 4_000 },
+            transport: "http",
+          }),
+          ref: Model.Ref.parse(`jolli-${fixture.protocol}/grant`),
+          http: transport,
+        }
+        const input = {
+          session,
+          model,
+          execution: { id: "execution" },
+          assistantMessageID: SessionMessage.ID.make("msg_course_assistant"),
+          agent: Agent.ID.make("build"),
+          system: [],
+          messages: [Message.make({ id, role: "user", content: text })],
+        }
+        if (fixture.protocol === "anthropic") yield* verifyUnsignedCourseHistory(input, requests, client, sent)
+        // The fixture exercises on-wire provenance, not image decoding by the upstream model.
+        const image = Buffer.alloc(6 * 1024 * 1024, 7).toString("base64")
+        const mediaInput = {
+          ...input,
+          messages: [
+            Message.make({
+              id,
+              role: "user",
+              content: [Message.text(text), Message.media(Media.base64(image, "image/png"))],
+            }),
+          ],
+        }
+        const primaryMedia = yield* requests.primary(mediaInput)
+        const compactionMedia = yield* requests.compaction(mediaInput)
+        for (const prepared of [primaryMedia, compactionMedia]) {
+          expect((yield* client.generate(prepared.request, prepared.options).pipe(Effect.flip)).message).toContain(
+            "403",
+          )
+          const mediaWire = sent.pop()
+          expect(mediaWire?.headers["x-jolli-input-text"]).toBe(jolliInputTextHash(text))
+          expect(mediaWire?.headers["x-jolli-agent-text"]).toBe(prepared === primaryMedia ? "none" : undefined)
+          if (mediaWire?.body._tag !== "Uint8Array") return yield* Effect.die("Expected encoded media request")
+          expect(mediaWire.body.body.byteLength).toBeGreaterThan(image.length)
+          const bytes = Buffer.from(
+            mediaWire.body.body.buffer,
+            mediaWire.body.body.byteOffset,
+            mediaWire.body.body.byteLength,
+          )
+          expect(bytes.includes(image)).toBe(true)
+          if (prepared === primaryMedia) {
+            const offset = bytes.indexOf("café")
+            expect(offset).toBeGreaterThan(0)
+            bytes[offset] = "z".charCodeAt(0)
+            const http = prepared.options.http
+            if (!http) return yield* Effect.die("Expected private transport")
+            const failure = yield* http(mediaWire, () => Effect.die("Changed text reached the gateway")).pipe(
+              Effect.flip,
+            )
+            expect(failure.message).toContain("无法核验课程请求中的学生文本")
+          }
+        }
+
+        yield* verifyCourseMedia(fixture.protocol, mediaInput, text, id, image, requests, client, sent)
+
+        if (fixture.protocol === "anthropic") {
+          // 65 short prompts after a checkpoint are more than the gateway can declare, though few tokens. That is the
+          // conversation's length, not a mismatch: it fails as a context overflow, so the runner compacts.
+          const chatty = yield* sessions.create({
+            location: { directory: location.directory },
+            metadata: { jolli: binding },
+          })
+          const prompts = Array.from({ length: 65 }, (_, index) => ({
+            id: SessionMessage.ID.create(),
+            text: `next ${index + 1}`,
+          }))
+          for (const prompt of prompts)
+            yield* SessionAdmission.withOrigin(
+              "interactive",
+              prompt.id,
+              inbox.admit({
+                sessionID: chatty.id,
+                id: prompt.id,
+                item: { type: "user", payload: { text: prompt.text }, delivery: "steer" },
+              }),
+            )
+          yield* inbox.promote(chatty.id, "input")
+          const crowded = yield* requests.primary({
+            ...input,
+            session: chatty,
+            messages: prompts.map((prompt) => Message.make({ id: prompt.id, role: "user", content: prompt.text })),
+          })
+          const overflow = yield* client.generate(crowded.request, crowded.options).pipe(Effect.flip)
+          expect(isContextOverflowFailure(overflow)).toBe(true)
+          expect(sent).toEqual([])
+        }
+
+        const commandSession = yield* sessions.create({ location, metadata: { jolli: binding } })
+        const commandID = SessionMessage.ID.create()
+        const invocation = {
+          sessionID: commandSession.id,
+          messageID: commandID,
+          name: "explain",
+          text: "学生 🧪 café",
+        }
+        const expanded = CommandTemplate.substitute("模板 🧪 [$ARGUMENTS]。", invocation.text)
+        yield* SessionAdmission.withInteractiveCommand(
+          invocation,
+          SessionAdmission.withExpandedCommand(
+            invocation,
+            expanded,
+            inbox.admit({
+              sessionID: commandSession.id,
+              id: commandID,
+              item: { type: "user", payload: { text: expanded.text }, delivery: "steer" },
+            }),
+          ),
+        )
+        yield* inbox.promote(commandSession.id, "input")
+        const commandInput = {
+          ...input,
+          session: commandSession,
+          messages: toLLMMessages(yield* store.context(commandSession.id), model.ref),
+        }
+        const commandHeader = [
+          jolliInputTextHash(expanded.text),
+          ...expanded.ranges.map(([start, end]) => `${start}-${end}`),
+        ].join(";")
+        const command = yield* requests.primary(commandInput)
+        expect((yield* client.generate(command.request, command.options).pipe(Effect.flip)).message).toContain("403")
+        expect(sent.at(-1)?.headers).toMatchObject({
+          "x-jolli-command": "explain",
+          "x-jolli-input-text": commandHeader,
+          "x-jolli-agent-text": "none",
+          "x-jolli-turn-id": commandID,
+        })
+        const summary = yield* requests.compaction(commandInput)
+        yield* client.generate(summary.request, summary.options).pipe(Effect.ignore)
+        expect(sent.at(-1)?.headers["x-jolli-input-text"]).toBe(commandHeader)
+        expect(sent.at(-1)?.headers["x-jolli-command"]).toBeUndefined()
+        const commandSends = sent.length
+        const changed = yield* requests.primary({
+          ...commandInput,
+          messages: [Message.make({ id: commandID, role: "user", content: `${expanded.text} hidden trailing text` })],
+        })
+        expect((yield* client.generate(changed.request, changed.options).pipe(Effect.flip)).message).toContain(
+          "无法核验",
+        )
+        expect(sent.length).toBe(commandSends)
+        const assistantMessageID = SessionMessage.ID.create()
+        yield* bus.publish(SessionEvent.Step.Started, {
+          sessionID: commandSession.id,
+          assistantMessageID,
+          agent: input.agent,
+          model: model.ref,
+          started: 0,
+        })
+        const output = 'Question: "Model option, 学生 🧪 text"'
+        const typedAt = output.indexOf("学生")
+        const answer = { text: output, ranges: [[typedAt, output.length - 1]] as const }
+        const correction = SessionFeedback.rejection('Use "学生 🧪" instead')
+        for (const [id, name] of [
+          ["question-note", "question"],
+          ["permission-note", "edit"],
+        ]) {
+          const call = { sessionID: commandSession.id, assistantMessageID, id, name, executed: false }
+          yield* bus.publish(SessionEvent.Tool.Input.Started, call)
+          yield* bus.publish(SessionEvent.Tool.Called, { ...call, input: {} })
+          if (name === "question") {
+            yield* SessionFeedback.publish(SessionFeedback.proof(answer), (id) =>
+              bus.publish(SessionEvent.Tool.Success, { ...call, content: [{ type: "text", text: output }] }, { id }),
+            )
+          } else {
+            yield* SessionFeedback.publish(SessionFeedback.proof(correction), (id) =>
+              bus.publish(
+                SessionEvent.Tool.Failed,
+                { ...call, error: { type: "permission.rejected", message: 'Use "学生 🧪" instead' } },
+                { id },
+              ),
+            )
+          }
+        }
+        yield* bus.publish(SessionEvent.Step.Ended, {
+          sessionID: commandSession.id,
+          assistantMessageID,
+          finish: "tool-calls",
+          cost: Money.USD.zero,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        })
+        expect(yield* SessionFeedback.read(database.db, commandSession.id)).toHaveLength(2)
+        const feedbackInput = {
+          ...commandInput,
+          messages: toLLMMessages(yield* store.context(commandSession.id), model.ref),
+        }
+        const header = [
+          commandHeader,
+          ...[answer, correction].map(({ text, ranges }) =>
+            [jolliInputTextHash(text), ...ranges.map(([start, end]) => `${start}-${end}`)].join(";"),
+          ),
+        ].join(",")
+        for (const prepared of [yield* requests.primary(feedbackInput), yield* requests.compaction(feedbackInput)]) {
+          const beforeFeedback = sent.length
+          const generated = yield* client.generate(prepared.request, prepared.options).pipe(Effect.result)
+          if (generated._tag === "Failure") expect(generated.failure.message).toContain("403")
+          expect(sent.length).toBe(beforeFeedback + 1)
+          expect(sent.at(-1)?.headers["x-jolli-input-text"]).toBe(header)
+          expect(sent.at(-1)?.headers["x-jolli-input-text"]).not.toContain("学生")
+        }
+        const changedFeedback = yield* requests.primary({
+          ...feedbackInput,
+          messages: feedbackInput.messages.map((message) =>
+            message.role === "tool" && message.content.some((part) => part.id === "question-note")
+              ? Message.make({
+                  ...message,
+                  content: message.content.map((part) => ({
+                    ...part,
+                    result: { type: "text" as const, value: `${output} changed` },
+                  })),
+                })
+              : message,
+          ),
+        })
+        const beforeAltered = sent.length
+        expect(
+          (yield* client.generate(changedFeedback.request, changedFeedback.options).pipe(Effect.flip)).message,
+        ).toContain("无法核验课程请求中的学生反馈")
+        expect(sent.length).toBe(beforeAltered)
+        const attachedSession = yield* sessions.create({ location, metadata: { jolli: binding } })
+        const attachedID = SessionMessage.ID.create()
+        const attachedInvocation = { ...invocation, sessionID: attachedSession.id, messageID: attachedID }
+        yield* SessionAdmission.withInteractiveCommand(
+          attachedInvocation,
+          SessionAdmission.withExpandedCommand(
+            attachedInvocation,
+            expanded,
+            inbox.admit({
+              sessionID: attachedSession.id,
+              id: attachedID,
+              item: {
+                type: "user",
+                delivery: "steer",
+                payload: {
+                  text: expanded.text,
+                  skills: [
+                    { id: Skill.ID.make("fixture"), name: Skill.Name.make("fixture"), text: "Skill instructions" },
+                  ],
+                  files: [
+                    {
+                      mime: "text/plain",
+                      name: "notes.txt",
+                      source: { type: "inline" },
+                      data: Buffer.from("File secret").toString("base64"),
+                    },
+                    {
+                      mime: "application/x-directory",
+                      name: "src",
+                      source: { type: "inline" },
+                      data: Buffer.from("Directory listing").toString("base64"),
+                    },
+                  ],
+                },
+              },
+            }),
+          ),
+        )
+        yield* inbox.promote(attachedSession.id, "input")
+        const attachedInput = {
+          ...input,
+          session: attachedSession,
+          messages: toLLMMessages(yield* store.context(attachedSession.id), model.ref),
+        }
+        const withToolMedia = yield* requests.primary({
+          ...attachedInput,
+          messages: [
+            ...attachedInput.messages,
+            Message.assistant(ToolCallPart.make({ id: "read-image", name: "read", input: {} })),
+            Message.tool({
+              id: "read-image",
+              name: "read",
+              result: {
+                type: "content",
+                value: [
+                  { type: "text", text: "Image read result" },
+                  { type: "file", mime: "image/png", uri: "data:image/png;base64,aW1hZ2U=" },
+                ],
+              },
+            }),
+          ],
+        })
+        expect(
+          `${fixture.protocol}: ${(yield* client.generate(withToolMedia.request, withToolMedia.options).pipe(Effect.flip)).message}`,
+        ).toContain("403")
+        if (fixture.protocol === "google") {
+          const unproved = yield* requests.primary({
+            ...attachedInput,
+            messages: [...attachedInput.messages, Message.user("Attached media from tool result:")],
+          })
+          const before = sent.length
+          expect((yield* client.generate(unproved.request, unproved.options).pipe(Effect.flip)).message).toContain(
+            "无法核验",
+          )
+          expect(sent).toHaveLength(before)
+        }
+        for (const prepared of [yield* requests.primary(attachedInput), yield* requests.compaction(attachedInput)]) {
+          expect((yield* client.generate(prepared.request, prepared.options).pipe(Effect.flip)).message).toContain(
+            "403",
+          )
+          const request = sent.at(-1)
+          if (request?.body._tag !== "Uint8Array") return yield* Effect.die("Expected an attachment request")
+          const body = courseWireJson(fixture.protocol, request.body.body)
+          const prompt =
+            body && courseWireUserText(fixture.protocol, body)?.find((text) => text.includes(expanded.text))
+          if (!prompt) return yield* Effect.die("Expected the encoded prompt")
+          const offset = prompt.indexOf(expanded.text)
+          expect(request.headers["x-jolli-input-text"]).toBe(
+            [
+              jolliInputTextHash(prompt),
+              ...expanded.ranges.map(([start, end]) => `${offset + start}-${offset + end}`),
+            ].join(";"),
+          )
+        }
+        for (const sample of [
+          {
+            text: "Inspect disk image",
+            file: {
+              mime: "image/png",
+              name: "figure.png",
+              source: { type: "uri", uri: "file:///project/figure.png" },
+              data: Buffer.from("image fixture").toString("base64"),
+            },
+          },
+          {
+            text: "",
+            file: {
+              mime: "text/plain",
+              name: "notes.txt",
+              source: { type: "inline" },
+              data: Buffer.from("Attached content is not typed text").toString("base64"),
+            },
+          },
+          {
+            text: "",
+            file: {
+              mime: "image/png",
+              source: { type: "inline" },
+              data: Buffer.from("image fixture").toString("base64"),
+            },
+          },
+        ] as const) {
+          const session = yield* sessions.create({ location, metadata: { jolli: binding } })
+          const id = SessionMessage.ID.create()
+          yield* SessionAdmission.withOrigin(
+            "interactive",
+            id,
+            inbox.admit({
+              sessionID: session.id,
+              id,
+              item: { type: "user", delivery: "steer", payload: { text: sample.text, files: [sample.file] } },
+            }),
+          )
+          yield* inbox.promote(session.id, "input")
+          const request = yield* requests.primary({
+            ...input,
+            session,
+            messages: toLLMMessages(yield* store.context(session.id), model.ref),
+          })
+          expect((yield* client.generate(request.request, request.options).pipe(Effect.flip)).message).toContain("403")
+          expect(sent.at(-1)?.headers).toMatchObject({
+            "x-jolli-turn-id": id,
+            "x-jolli-input-text": sample.text ? jolliInputTextHash(sample.text) : "none",
+          })
+        }
+        if (fixture.protocol === "openai") {
+          const session = yield* sessions.create({ location, metadata: { jolli: binding } })
+          const id = SessionMessage.ID.create()
+          const invocation = { ...attachedInvocation, sessionID: session.id, messageID: id }
+          const original = (yield* store.context(attachedSession.id)).find((message) => message.type === "user")
+          if (!original) return yield* Effect.die("Missing attachment fixture")
+          yield* SessionAdmission.withInteractiveCommand(
+            invocation,
+            SessionAdmission.withExpandedCommand(
+              invocation,
+              expanded,
+              inbox.admit({
+                sessionID: session.id,
+                id,
+                item: {
+                  type: "user",
+                  delivery: "steer",
+                  payload: { text: original.text, files: original.files, skills: original.skills },
+                },
+              }),
+            ),
+          )
+          yield* inbox.promote(session.id, "input")
+          yield* bus.publish(
+            SessionEvent.Synthetic,
+            { sessionID: session.id, text: "Host continuation" },
+            SessionAdmission.automation(database.db, session.id),
+          )
+          const service = yield* SessionCompaction.Service.pipe(
+            Effect.provide(SessionCompaction.layer),
+            Effect.provide(JolliCourseSkills.layer),
+            Effect.provideService(SessionModelRequest.Service, requests),
+            Effect.provideService(LLMClient.Service, client),
+          )
+          const inputID = SessionMessage.ID.create()
+          yield* bus.publish(SessionEvent.Compaction.Started, { sessionID: session.id, inputID, reason: "manual" })
+          answerSummary = true
+          const result = yield* service.compact({
+            reason: "manual",
+            inputID,
+            context: {
+              session,
+              model,
+              agent: { id: input.agent, info: Agent.Info.default(input.agent) },
+              tools: { definitions: [], execute: () => Effect.die("Summary cannot execute tools") },
+              initial: [],
+              messages: yield* store.context(session.id),
+            },
+          })
+          answerSummary = false
+          expect(result).toEqual({ status: "completed" })
+          const request = sent.at(-1)
+          if (request?.body._tag !== "Uint8Array") return yield* Effect.die("Missing attachment summary")
+          const body = courseWireJson(fixture.protocol, request.body.body)
+          const text = body && courseWireUserText(fixture.protocol, body)?.[0]
+          if (!text) return yield* Effect.die("Missing attachment transcript")
+          const offset = text.indexOf(expanded.text)
+          expect(offset).toBeGreaterThanOrEqual(0)
+          expect(request.headers["x-jolli-input-text"]).toBe(
+            [
+              jolliInputTextHash(text),
+              ...expanded.ranges.map(([start, end]) => `${offset + start}-${offset + end}`),
+            ].join(";"),
+          )
+        }
+        for (const text of [
+          "Continue after the output limit",
+          "Instructions from AGENTS.md",
+          "Continue after server restart",
+        ])
+          yield* bus.publish(
+            SessionEvent.Synthetic,
+            { sessionID: attachedSession.id, text },
+            SessionAdmission.automation(database.db, attachedSession.id),
+          )
+        yield* bus.publish(
+          SessionEvent.Skill.Activated,
+          {
+            sessionID: attachedSession.id,
+            id: Skill.ID.make("native"),
+            name: Skill.Name.make("native"),
+            text: "Activated skill context",
+          },
+          SessionAdmission.automation(database.db, attachedSession.id),
+        )
+        yield* bus.publish(
+          SessionEvent.InstructionsUpdated,
+          { sessionID: attachedSession.id, delta: {}, text: "Changed repository instructions <context>" },
+          SessionAdmission.automation(database.db, attachedSession.id),
+        )
+        const withHost = {
+          ...attachedInput,
+          messages: toLLMMessages(yield* store.context(attachedSession.id), model.ref),
+        }
+        const hostContext: { envelope?: SessionRequestEnvelope } = {}
+        const hostHook = yield* hooks.register("session", "context", (event) =>
+          Effect.sync(() => {
+            if (event.sessionID !== attachedSession.id) return
+            hostContext.envelope = event.experimental?.envelope
+            event.messages.splice(1, 0, SessionRequestContext.hostMessage(Message.user("Goal reminder")))
+          }),
+        )
+        const hosted = yield* requests.primary(withHost)
+        expect(hosted.event.experimental?.envelope).toBe(hostContext.envelope)
+        expect(
+          hosted.event.experimental?.envelope?.sources.some((source) => source.texts.includes("Goal reminder")),
+        ).toBe(false)
+        expect(
+          `${fixture.protocol}: ${(yield* client.generate(hosted.request, hosted.options).pipe(Effect.flip)).message}`,
+        ).toContain("403")
+        expect(sent.at(-1)?.headers["x-jolli-turn-id"]).toBe(attachedID)
+        yield* hostHook.dispose
+        yield* bus.publish(SessionEvent.InstructionsUpdated, {
+          sessionID: attachedSession.id,
+          delta: {},
+          text: "Unproven instructions",
+        })
+        const unprovedHost = yield* requests.primary({
+          ...withHost,
+          messages: toLLMMessages(yield* store.context(attachedSession.id), model.ref),
+        })
+        expect(
+          (yield* client.generate(unprovedHost.request, unprovedHost.options).pipe(Effect.flip)).message,
+        ).toContain("403")
+        const withoutUnproved = sent.at(-1)
+        expect(withoutUnproved?.headers["x-jolli-turn-id"]).toBe(attachedID)
+        if (withoutUnproved?.body._tag !== "Uint8Array") return yield* Effect.die("Missing filtered host request")
+        expect(withoutUnproved.body.text).not.toContain("Unproven instructions")
+        const before = sent.length
+        let forkSends = 0
+        const unprotected = { ...model, ref: Model.Ref.parse("public/upstream"), http: undefined }
+        const denied = yield* requests.primary({ ...input, model: unprotected }).pipe(Effect.flip)
+        expect(denied.error.type).toBe("jolli_course_transport_required")
+        const native = yield* requests.primary(input)
+        const withHeaders = { ...native.request, headers: { "X-Jolli-Space-ID": "999", "X-Tenant-Slug": "wrong" } }
+        const first = yield* client.generate(withHeaders, yield* native.optionsFor(withHeaders)).pipe(Effect.flip)
+        expect(first.message).toContain("403")
+        expect(sent.length).toBe(before + 1)
+        expect(sent.at(-1)?.headers).toMatchObject({
+          "x-jolli-input-text": jolliInputTextHash(text),
+          "x-jolli-turn-id": id,
+          "x-jolli-space-id": "7",
+          "x-jolli-assistant-id": "8",
+          "x-jolli-model-id": "grant",
+          "x-tenant-slug": "shared",
+          "x-org-slug": "math",
+        })
+        const encoded = sent.at(-1)
+        if (fixture.protocol === "openai" && encoded) {
+          const verified = yield* verifyCourseSkill(
+            native,
+            encoded,
+            session.id,
+            model.ref,
+            input.assistantMessageID,
+            snapshot,
+          )
+          const next = yield* requests.primary({ ...input, courseSkillReferences: verified.references })
+          if (!next.options.http) return yield* Effect.die("Missing course transport")
+          yield* next.options.http(encoded, (outbound) =>
+            Effect.sync(() => {
+              expect(outbound.headers["x-jolli-skill-message-ids"]).toBe("42")
+              return HttpClientResponse.fromWeb(outbound, new Response("OK"))
+            }),
+          )
+          const forkInput = {
+            ...input,
+            session: verified.fork,
+            messages: toLLMMessages(verified.restored.messages, model.ref),
+            courseSkillReferences: JolliCourseSkillHistory.read(verified.restored.messages),
+            courseSkillForkSourceIDs: verified.restored.sourceIDs,
+          }
+          const send = yield* requests.primary(forkInput)
+          expect((yield* client.generate(send.request, send.options).pipe(Effect.flip)).message).toContain("403")
+          expect(sent.at(-1)?.headers["x-jolli-skill-message-ids"]).toBe("2042")
+          const body = sent.at(-1)?.body
+          expect(body?._tag === "Uint8Array" && body.text).toContain('"messageId":2042'.replaceAll('"', '\\"'))
+          expect(body?._tag === "Uint8Array" && body.text).not.toContain('"messageId":42'.replaceAll('"', '\\"'))
+          forkSends++
+
+          const stale = yield* requests.primary({ ...forkInput, messages: toLLMMessages(verified.raw, model.ref) })
+          expect((yield* client.generate(stale.request, stale.options).pipe(Effect.flip)).message).toContain("尚未同步")
+          expect(sent.length).toBe(before + 1 + forkSends)
+        }
+
+        const wrong = yield* requests.primary({
+          ...input,
+          model: { ...model, ref: Model.Ref.parse(`jolli-${fixture.protocol}/ungranted`) },
+        })
+        expect((yield* client.generate(wrong.request, wrong.options).pipe(Effect.flip)).message).toContain("未授权")
+        const tampered = { ...native.request, http: { body: { model: "wrong" } } }
+        const options = yield* native.optionsFor(tampered)
+        expect((yield* client.generate(tampered, options).pipe(Effect.flip)).message).toContain("无法核验")
+        const mismatchedSource = yield* requests.primary({
+          ...input,
+          messages: [Message.make({ id, role: "user", content: "Different from the stored student prompt" })],
+        })
+        expect(
+          (yield* client.generate(mismatchedSource.request, mismatchedSource.options).pipe(Effect.flip)).message,
+        ).toContain("无法确认课程请求中的学生原文")
+        expect(sent.length).toBe(before + 1 + forkSends)
+
+        const compact = yield* requests.compaction(input)
+        yield* client.generate(compact.request, compact.options).pipe(Effect.ignore)
+        expect(sent.length).toBe(before + 2 + forkSends)
+        expect(sent.at(-1)?.headers).toMatchObject({
+          "x-jolli-request-kind": "compaction",
+          "x-jolli-input-text": jolliInputTextHash(text),
+          "x-org-slug": "math",
+        })
+        expect(sent.at(-1)?.headers["x-jolli-turn-id"]).toBeUndefined()
+        expect(sent.at(-1)?.headers["x-jolli-agent-text"]).toBeUndefined()
+        const encodedCompaction = sent.at(-1)
+
+        const replacement = yield* hooks.register("session", "http.request", (event) =>
+          Effect.sync(() => {
+            event.request = new Request(event.request.url, { method: "POST", body: "replacement" })
+          }),
+        )
+        const replaced = yield* requests.primary(input)
+        expect((yield* client.generate(replaced.request, replaced.options).pipe(Effect.flip)).message).toContain(
+          "HTTP 钩子",
+        )
+        expect(sent.length).toBe(before + 2 + forkSends)
+        yield* replacement.dispose
+
+        if (fixture.protocol === "openai" && encoded && native.options.http) {
+          const title = yield* requests.title({ ...input, messages: [Message.user("Name the first course prompt")] })
+          expect((yield* client.generate(title.request, title.options).pipe(Effect.flip)).message).toContain("已获接纳")
+          expect(sent.length).toBe(before + 2 + forkSends)
+          const admitted: JolliCourseTitle.Admission[] = []
+          const beforeConfirmation = confirmations.length
+          const receive = (status: number) =>
+            native.options.http!(encoded, (request) =>
+              Effect.succeed(HttpClientResponse.fromWeb(request, new Response("{}", { status }))),
+            ).pipe(
+              Effect.provideService(JolliCourseTitle.OnAccepted, (admission) =>
+                Effect.sync(() => void admitted.push(admission)),
+              ),
+            )
+          yield* receive(409)
+          expect(admitted).toHaveLength(0)
+          expect(confirmations).toHaveLength(beforeConfirmation)
+          yield* receive(200)
+          expect(admitted).toHaveLength(1)
+          expect(confirmations).toHaveLength(beforeConfirmation + 1)
+          const grant = admitted[0]
+          expect(grant?.first).toEqual({ id, text })
+          const generateTitle = client
+            .generate(title.request, title.options)
+            .pipe(Effect.provideService(JolliCourseTitle.Current, grant), Effect.flip)
+          expect((yield* generateTitle).message).toContain("403")
+          expect(sent.at(-1)?.headers).toMatchObject({
+            "x-jolli-request-kind": "title",
+            "x-jolli-conversation-id": session.id,
+            "x-org-slug": "math",
+          })
+          expect(sent.at(-1)?.headers["x-jolli-input-text"]).toBeUndefined()
+          expect(sent.at(-1)?.headers["x-jolli-turn-id"]).toBeUndefined()
+          sameTitleAccount = false
+          expect((yield* generateTitle).message).toContain("已获接纳")
+          expect(sent.length).toBe(before + 3 + forkSends)
+
+          const envelope = native.event.experimental?.envelope
+          if (!envelope || !encodedCompaction || !compact.options.http)
+            return yield* Effect.die("Missing prepared request data")
+          const key = Buffer.alloc(32, 1).toString("base64url")
+          const header = (mode: string) => ({ [EGRESS_HEADER]: `mode=${mode}; rules=${revision}; key=${key}` })
+          const response = (
+            request: HttpClientRequest.HttpClientRequest,
+            status: number,
+            headers?: Record<string, string>,
+          ) => HttpClientResponse.fromWeb(request, new Response("{}", { status, headers }))
+          const observed: number[] = []
+          const hook = yield* hooks.register("session", "http.response", (event) =>
+            Effect.sync(() => {
+              observed.push(event.response.status)
+              expect(event.response.headers.has(EGRESS_HEADER)).toBe(false)
+            }),
+          )
+          yield* native.options.http(encoded, (request) => Effect.succeed(response(request, 401, header("shadow"))))
+          yield* native.options.http(encoded, (request) => Effect.succeed(response(request, 200, header("unknown"))))
+          yield* native.options.http(encoded, (request) =>
+            Effect.succeed(response(request, 200, { [EGRESS_HEADER]: `mode=off; rules=${revision}` })),
+          )
+          yield* compact.options.http(encodedCompaction, (request) =>
+            Effect.succeed(response(request, 200, header("enforce"))),
+          )
+          expect(yield* state.read(session.id)).toBeUndefined()
+          expect(yield* egress.forStep(envelope)).toBeUndefined()
+
+          const wireRequestID = encoded.headers["x-jolli-request-id"]
+          const starts = yield* Deferred.make<void>()
+          const release = yield* Deferred.make<void>()
+          const old = yield* native.options
+            .http(encoded, (request) =>
+              Deferred.succeed(starts, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as(response(request, 200, header("shadow"))),
+              ),
+            )
+            .pipe(Effect.forkChild)
+          yield* Deferred.await(starts)
+
+          const later = SessionMessage.ID.make("msg_course_student_next")
+          const nextText = "Second question about Marker2002"
+          yield* SessionAdmission.withOrigin(
+            "interactive",
+            later,
+            inbox.admit({
+              sessionID: session.id,
+              id: later,
+              item: { type: "user", payload: { text: nextText }, delivery: "steer" },
+            }),
+          )
+          yield* inbox.promote(session.id, "input")
+          const retryInput = {
+            ...input,
+            attempt: 2,
+            messages: [
+              ...input.messages,
+              Message.assistant([ToolCallPart.make({ id: "call_fixture", name: "read", input: {} })]),
+              Message.tool({
+                id: "call_fixture",
+                name: "read",
+                result: "TOKEN=Marker1001 TOKEN=Marker2002 TOKEN=Marker3003",
+                resultType: "text",
+              }),
+              Message.make({ id: later, role: "user", content: nextText }),
+            ],
+          }
+          const retry = yield* requests.primary(retryInput)
+          yield* client.generate(retry.request, retry.options).pipe(Effect.ignore)
+          const retryBody = sent.at(-1)
+          const retryEnvelope = retry.event.experimental?.envelope
+          if (!retryBody || !retryEnvelope || !retry.options.http) return yield* Effect.die("Missing retry data")
+          yield* retry.options.http(retryBody, (request) => Effect.succeed(response(request, 200, header("enforce"))))
+          const accepted = yield* egress.forStep(retryEnvelope)
+          expect(accepted?.binding).toMatchObject({
+            mode: "enforce",
+            requestId: retryBody.headers["x-jolli-request-id"],
+          })
+          expect(accepted?.through).toBe(retryEnvelope.sources.at(-1)?.sequence)
+          const watermarks = yield* state.read(session.id)
+          yield* Deferred.succeed(release, undefined)
+          const delivered = yield* Fiber.join(old)
+          expect(delivered.headers[EGRESS_HEADER]).toBeUndefined()
+          expect(yield* delivered.text).toBe("{}")
+          expect((yield* egress.forStep(envelope))?.binding).toMatchObject({ mode: "shadow", requestId: wireRequestID })
+          expect(yield* egress.forStep(retryEnvelope)).toEqual(accepted)
+          expect(yield* state.read(session.id)).toEqual(watermarks)
+
+          const outlet: PermissionConstraints.Input = {
+            sessionID: session.id,
+            action: "webfetch",
+            resources: ["https://example.test/Marker1001"],
+            source: { type: "tool", messageID: input.assistantMessageID, id: Tool.CallID.make("outlet-call") },
+          }
+          const payload = outletPayload(outlet)
+          expect(yield* egress.scanForTool(outlet, payload)).toBeUndefined()
+          expect(
+            yield* egress
+              .scanForTool(
+                {
+                  ...outlet,
+                  source: { type: "tool", messageID: SessionMessage.ID.create(), id: Tool.CallID.make("other-call") },
+                },
+                payload,
+              )
+              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, retryEnvelope)),
+          ).toBeUndefined()
+          expect(queries).toEqual([])
+          const check = egress
+            .scanForTool(outlet, payload)
+            .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, retryEnvelope))
+          servedRules = { ...bundled, revision: "another-table" }
+          expect(yield* check).toEqual({ type: "unchecked" })
+          servedRules = { ...bundled, revision }
+
+          const receiveStep = Effect.fnUntraced(function* (
+            attempt: number,
+            mode: "shadow" | "enforce",
+            messages = retryInput.messages,
+            target = session,
+            assistantMessageID = retryInput.assistantMessageID,
+            checkpoint?: SessionRequestContext.Checkpoint,
+            stepIndex = 0,
+          ) {
+            const step = yield* requests.primary({
+              ...retryInput,
+              session: target,
+              attempt,
+              messages,
+              assistantMessageID,
+              checkpoint,
+              step: stepIndex,
+            })
+            const sentBefore = sent.length
+            yield* client.generate(step.request, step.options).pipe(Effect.ignore)
+            expect(sent).toHaveLength(sentBefore + 1)
+            const encoded = sent.at(-1)
+            if (!encoded || !step.event.experimental?.envelope || !step.options.http)
+              return yield* Effect.die("Missing step data")
+            yield* step.options.http(encoded, (request) => Effect.succeed(response(request, 200, header(mode))))
+            return step.event.experimental?.envelope
+          })
+          const shadow = yield* receiveStep(3, "shadow")
+          expect(
+            yield* egress
+              .scanForTool(outlet, payload)
+              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, shadow)),
+          ).toEqual({ type: "matched", mode: "shadow" })
+          expect((yield* state.read(session.id))?.closed).toBe(0)
+          const exempt = { ...outlet, resources: ["https://example.test/Marker2002"] }
+          expect(
+            yield* egress
+              .scanForTool(exempt, outletPayload(exempt))
+              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, retryEnvelope)),
+          ).toEqual({ type: "no-match-in-request", mode: "enforce" })
+
+          const observedCheck = yield* Deferred.make<Effect.Success<typeof check>>()
+          const observedSecond = yield* Deferred.make<Effect.Success<typeof check>>()
+          const allowChecksToFinish = yield* Deferred.make<void>()
+          yield* JolliCourseEgress.registerOutletChecks({
+            scanForTool: (input, payload) =>
+              Deferred.await(allowChecksToFinish).pipe(
+                Effect.andThen(egress.scanForTool(input, payload)),
+                Effect.tap((result) =>
+                  Deferred.succeed(input.action === "webfetch" ? observedCheck : observedSecond, result),
+                ),
+              ),
+          })
+          const constraints = yield* PermissionConstraints.Service
+          const decision = yield* constraints
+            .evaluate(outlet)
+            .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, retryEnvelope))
+          expect(decision.effect).toBe("mandatory-deny")
+          const second = yield* constraints
+            .evaluate({ ...outlet, action: "websearch", resources: ["Marker1001"] })
+            .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, retryEnvelope))
+          expect(second.effect).toBe("mandatory-deny")
+          yield* Deferred.succeed(allowChecksToFinish, undefined)
+          const parallel = [yield* Deferred.await(observedCheck), yield* Deferred.await(observedSecond)]
+          expect(parallel.map((result) => result?.type).sort()).toEqual(["closed", "closure-recorded"])
+          expect((yield* state.read(session.id))?.closed).toBe(accepted?.through)
+          expect(queries).toEqual(Array(5).fill({ generation: identity.generation, org: "math", revision }))
+
+          const third = SessionMessage.ID.make("msg_course_student_third")
+          const thirdText = "Third question about Marker1001"
+          yield* SessionAdmission.withOrigin(
+            "interactive",
+            third,
+            inbox.admit({
+              sessionID: session.id,
+              id: third,
+              item: { type: "user", payload: { text: thirdText }, delivery: "steer" },
+            }),
+          )
+          expect(yield* check).toEqual({ type: "closed", mode: "enforce" })
+          yield* inbox.promote(session.id, "input")
+          expect((yield* state.read(session.id))?.seen).toBe(accepted?.through)
+          expect(yield* check).toEqual({ type: "closed", mode: "enforce" })
+          const thirdMessage = Message.make({ id: third, role: "user", content: thirdText })
+          const partial = yield* receiveStep(4, "enforce", [...retryInput.messages.slice(1), thirdMessage])
+          const omittedStudentCheck = { ...outlet, resources: ["https://example.test/Marker3003"] }
+          expect(
+            yield* egress
+              .scanForTool(omittedStudentCheck, outletPayload(omittedStudentCheck))
+              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, partial)),
+          ).toEqual({ type: "matched-incomplete", mode: "enforce" })
+          const full = yield* receiveStep(5, "enforce", [...retryInput.messages, thirdMessage])
+          expect(
+            yield* egress
+              .scanForTool(outlet, payload)
+              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, full)),
+          ).toEqual({ type: "no-match-in-request", mode: "enforce" })
+          expect(yield* check).toEqual({ type: "closed", mode: "enforce" })
+          const beforeSwitch = yield* state.read(session.id)
+          const fullSequence = full.sources.at(-1)?.sequence
+          if (fullSequence === undefined) return yield* Effect.die("Expected a trusted student sequence")
+          expect(beforeSwitch).toMatchObject({ seen: fullSequence, closed: accepted?.through })
+
+          const scanDescendant = (envelope: typeof full) =>
+            egress
+              .scanForTool({ ...outlet, sessionID: envelope.session.id }, payload)
+              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope))
+          const forkStudents = (id: Session.ID) =>
+            store.messages({ sessionID: id }).pipe(
+              Effect.map((history) =>
+                toLLMMessages(
+                  history.filter((message) => message.type === "user"),
+                  model.ref,
+                ),
+              ),
+            )
+          const oldFork = yield* receiveStep(6, "enforce", yield* forkStudents(fork.id), fork)
+          expect(yield* scanDescendant(oldFork)).toEqual({ type: "closed", mode: "enforce" })
+          const recent = yield* sessions.fork({ sessionID: session.id })
+          const nested = yield* sessions.fork({ sessionID: recent.id })
+          const nestedStep = yield* receiveStep(7, "enforce", yield* forkStudents(nested.id), nested)
+          expect(steps.of(nestedStep)?.ancestors).toEqual([
+            { sessionID: recent.id, fork: true, through: fullSequence },
+            { sessionID: session.id, fork: true, through: fullSequence },
+          ])
+          expect(yield* scanDescendant(nestedStep)).toEqual({ type: "unchecked", mode: "enforce" })
+
+          const child = yield* sessions.create({ parentID: session.id })
+          const childInput = SessionMessage.ID.make("msg_course_student_child")
+          const childText = "Direct student input in a child session"
+          yield* SessionAdmission.withOrigin(
+            "interactive",
+            childInput,
+            inbox.admit({
+              sessionID: child.id,
+              id: childInput,
+              item: { type: "user", payload: { text: childText }, delivery: "steer" },
+            }),
+          )
+          yield* inbox.promote(child.id, "input")
+          const childStep = yield* receiveStep(
+            8,
+            "enforce",
+            [Message.make({ id: childInput, role: "user", content: childText })],
+            child,
+          )
+          expect(steps.of(childStep)?.ancestors).toEqual([{ sessionID: session.id, fork: false, through: 0 }])
+          expect((yield* state.read(child.id))?.seen).toBeGreaterThan(beforeSwitch?.seen ?? 0)
+          expect(yield* scanDescendant(childStep)).toEqual({ type: "closed", mode: "enforce" })
+          expect((yield* state.read(child.id))?.closed).toBe(0)
+
+          expect(
+            yield* egress
+              .scanForTool(omittedStudentCheck, outletPayload(omittedStudentCheck))
+              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, full)),
+          ).toEqual({ type: "closure-recorded", mode: "enforce" })
+          expect(yield* scanDescendant(nestedStep)).toEqual({ type: "closed", mode: "enforce" })
+
+          yield* registerToolPlugin(SubagentTool.Plugin, {}, (name, callback) =>
+            hooks.register("tool", name, callback),
+          ).pipe(
+            Effect.provideService(
+              SubagentJob.Service,
+              SubagentJob.Service.of({
+                start: (recovery) =>
+                  Effect.succeed({
+                    id: recovery.childSessionID,
+                    type: "subagent",
+                    status: "running",
+                    started_at: 0,
+                  }),
+              }),
+            ),
+          )
+          const agents = yield* Agent.Service
+          const registry = yield* Tool.Service
+          yield* agents.transform((editor) => {
+            editor.update(Agent.ID.make("course_test_worker"), (agent) => {
+              agent.mode = "subagent"
+              agent.model = model.ref
+            })
+          })
+          const delegatedText = "Answer this part of the question"
+          const dispatch = executeTool(registry, {
+            sessionID: session.id,
+            messageID: input.assistantMessageID,
+            agent: input.agent,
+            call: {
+              type: "tool-call",
+              id: "delegate-course",
+              name: SubagentTool.name,
+              input: { agent: "course_test_worker", description: "Course question", prompt: delegatedText },
+            },
+          })
+          expect((yield* dispatch).error?.message).toContain("已获接纳")
+          const launched = yield* dispatch.pipe(Effect.provideService(SessionRequestContext.ToolOrigin, full))
+          const delegatedID = launched.metadata?.sessionID
+          if (typeof delegatedID !== "string")
+            return yield* Effect.die(launched.error?.message ?? "Missing child session")
+          const delegatedSession = yield* sessions.get(Session.ID.make(delegatedID))
+          expect(yield* SessionAdmission.delegations(database.db, delegatedSession.id)).toEqual([])
+          const bus = yield* Bus.Service
+          const childStart = yield* bus.publish(SessionEvent.Execution.Started, {
+            sessionID: delegatedSession.id,
+          })
+          yield* inbox.promote(delegatedSession.id, "input")
+          const [proof] = yield* SessionAdmission.delegations(database.db, delegatedSession.id)
+          expect(proof?.proof).toEqual({
+            parentSessionID: session.id,
+            assistantMessageID: input.assistantMessageID,
+            toolCallID: Tool.CallID.make("delegate-course"),
+          })
+          const taskStep = yield* receiveStep(9, "enforce", yield* forkStudents(delegatedSession.id), delegatedSession)
+          expect(sent.at(-1)?.headers).toMatchObject({
+            "x-jolli-parent-session-id": session.id,
+            "x-jolli-input-text": "none",
+            "x-jolli-agent-text": jolliInputTextHash(
+              `You are a subagent spawned by another session.\n${delegatedText}`,
+            ),
+            "x-jolli-turn-id": proof?.messageID,
+          })
+          expect((yield* egress.forStep(taskStep))?.through).toBe(0)
+          expect(yield* state.read(delegatedSession.id)).toBeUndefined()
+          expect(yield* scanDescendant(taskStep)).toEqual({ type: "closed", mode: "enforce" })
+
+          const childModel = { sessionID: delegatedSession.id, agent: input.agent, model: model.ref }
+          const settlement = {
+            cost: Money.USD.zero,
+            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          }
+          const childTool = Effect.fnUntraced(function* (value: string, target = childModel) {
+            const assistantMessageID = SessionMessage.ID.create()
+            const id = Tool.CallID.make(assistantMessageID)
+            const step = { sessionID: target.sessionID, assistantMessageID }
+            yield* bus.publishAll([
+              [SessionEvent.Step.Started, { ...target, assistantMessageID, started: 1 }],
+              [SessionEvent.Tool.Input.Started, { ...step, id, name: "read" }],
+              [SessionEvent.Tool.Called, { ...step, id, input: {}, executed: false }],
+              [SessionEvent.Tool.Success, { ...step, id, executed: false, content: [{ type: "text", text: value }] }],
+              [SessionEvent.Step.Ended, { ...step, ...settlement, finish: "tool-calls" }],
+            ])
+          })
+          yield* childTool("TOKEN=Marker7007 TOKEN=Marker8008")
+          const finishAnswer = (target: typeof childModel, assistantMessageID: SessionMessage.ID, text: string) => {
+            const step = { sessionID: target.sessionID, assistantMessageID }
+            return bus.publishAll([
+              [SessionEvent.Step.Started, { ...target, assistantMessageID, started: 2 }],
+              [SessionEvent.Text.Started, { ...step, ordinal: 0 }],
+              [SessionEvent.Text.Ended, { ...step, ordinal: 0, text }],
+              [SessionEvent.Step.Ended, { ...step, ...settlement, finish: "stop" }],
+            ])
+          }
+          const jobs = yield* Job.Service
+          const deliverAnswer = Effect.fnUntraced(function* (
+            parent: Session.ID,
+            target: Session.ID,
+            afterSeq: number,
+            assistantMessageID: SessionMessage.ID,
+            text: string,
+          ) {
+            const notificationID = SessionMessage.ID.create()
+            yield* SubagentCompletion.deliver(
+              {
+                synthetic: (notice) =>
+                  inbox.admit({
+                    id: notificationID,
+                    sessionID: notice.sessionID,
+                    item: {
+                      type: "synthetic",
+                      payload: SessionInbox.SyntheticPayload.make({
+                        text: notice.text,
+                        description: notice.description,
+                        metadata: notice.metadata,
+                      }),
+                      delivery: "steer",
+                    },
+                  }),
+              },
+              jobs,
+              {
+                status: "completed",
+                output: text,
+                notificationID,
+                recovery: {
+                  kind: "subagent",
+                  parentSessionID: parent,
+                  childSessionID: target,
+                  description: "Course question",
+                  agent: "course_test_worker",
+                  result: { afterSeq, assistantMessageID },
+                },
+              },
+            )
+            yield* inbox.promote(parent, "input")
+            const report = yield* store.message(notificationID)
+            if (!report) return yield* Effect.die("Missing delivered subagent report")
+            return toLLMMessages([report.message], model.ref)
+          })
+          const grandchild = yield* sessions.create({ parentID: childModel.sessionID })
+          const grandchildModel = { ...childModel, sessionID: grandchild.id }
+          const grandchildStart = yield* bus.publish(SessionEvent.Execution.Started, { sessionID: grandchild.id })
+          const grandchildInput = SessionMessage.ID.create()
+          yield* SessionAdmission.withDelegation(
+            {
+              sessionID: grandchild.id,
+              messageID: grandchildInput,
+              delegation: {
+                parentSessionID: childModel.sessionID,
+                assistantMessageID: input.assistantMessageID,
+                toolCallID: Tool.CallID.make("nested-course"),
+              },
+            },
+            inbox.admit({
+              sessionID: grandchild.id,
+              id: grandchildInput,
+              item: { type: "user", payload: { text: "Read the fixture" }, delivery: "steer" },
+            }),
+          )
+          yield* inbox.promote(grandchild.id, "input")
+          yield* childTool("TOKEN=Marker6006 TOKEN=Marker5005 TOKEN=Marker4004", grandchildModel)
+          const grandchildAnswer = SessionMessage.ID.create()
+          const grandchildText = "I found Marker6006 and Marker4004."
+          yield* finishAnswer(grandchildModel, grandchildAnswer, grandchildText)
+          const grandchildReport = yield* deliverAnswer(
+            childModel.sessionID,
+            grandchild.id,
+            grandchildStart.durable.seq,
+            grandchildAnswer,
+            grandchildText,
+          )
+          const returnedAssistant = SessionMessage.ID.create()
+          const childPrompt = yield* forkStudents(childModel.sessionID)
+          const childReturnStep = yield* receiveStep(
+            10,
+            "enforce",
+            [...childPrompt, ...grandchildReport],
+            delegatedSession,
+            returnedAssistant,
+          )
+          const returnedText = "The values are Marker7007, Marker9009, Marker6006 and Marker5005."
+          yield* finishAnswer(childModel, returnedAssistant, returnedText)
+          yield* egress.completed(childReturnStep)
+
+          const nextQuestion = SessionMessage.ID.create()
+          yield* SessionAdmission.withOrigin(
+            "interactive",
+            nextQuestion,
+            inbox.admit({
+              sessionID: session.id,
+              id: nextQuestion,
+              item: { type: "user", payload: { text: "Use the report to continue" }, delivery: "steer" },
+            }),
+          )
+          yield* inbox.promote(session.id, "input")
+          const childReport = yield* deliverAnswer(
+            session.id,
+            childModel.sessionID,
+            childStart.durable.seq,
+            returnedAssistant,
+            returnedText,
+          )
+          yield* childTool("TOKEN=Marker9009")
+          const nextMessages = [...(yield* forkStudents(session.id)), ...childReport]
+          const withReport = yield* receiveStep(11, "enforce", nextMessages)
+          const checkReturnedValue = (value: string) => {
+            const attempt = { ...outlet, resources: [`https://example.test/${value}`] }
+            return egress
+              .scanForTool(attempt, outletPayload(attempt))
+              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, withReport))
+          }
+          expect(yield* checkReturnedValue("Marker7007")).toEqual({ type: "matched-incomplete", mode: "enforce" })
+          expect(yield* checkReturnedValue("Marker8008")).toEqual({ type: "unchecked", mode: "enforce" })
+          expect(yield* checkReturnedValue("Marker9009")).toEqual({ type: "unchecked", mode: "enforce" })
+          expect(yield* checkReturnedValue("Marker6006")).toEqual({ type: "matched-incomplete", mode: "enforce" })
+          expect(yield* checkReturnedValue("Marker5005")).toEqual({ type: "unchecked", mode: "enforce" })
+          expect(yield* checkReturnedValue("Marker4004")).toEqual({ type: "unchecked", mode: "enforce" })
+          expect((yield* state.read(session.id))?.closed).toBe(fullSequence)
+
+          const admitStudent = Effect.fnUntraced(function* (text: string) {
+            const id = SessionMessage.ID.create()
+            yield* SessionAdmission.withOrigin(
+              "interactive",
+              id,
+              inbox.admit({
+                sessionID: session.id,
+                id,
+                item: { type: "user", payload: { text }, delivery: "steer" },
+              }),
+            )
+            yield* inbox.promote(session.id, "input")
+            return id
+          })
+          const hiddenText = "Previously supplied Marker5222"
+          const hiddenID = yield* admitStudent(hiddenText)
+          yield* receiveStep(
+            12,
+            "enforce",
+            [...retryInput.messages, Message.make({ id: hiddenID, role: "user", content: hiddenText })],
+            session,
+            input.assistantMessageID,
+            undefined,
+            1,
+          )
+          const beforeCompaction = yield* state.read(session.id)
+          const acceptedHeaders = sent.at(-1)?.headers
+          yield* childTool("TOKEN=Marker5111 TOKEN=Marker5222", { ...childModel, sessionID: session.id })
+          const compaction = yield* compactionWithConfiguredModel(requests, client, model)
+          const history = yield* SessionHistory.load(database.db, session.id, model.ref)
+          const compactionID = SessionMessage.ID.create()
+          yield* bus.publish(SessionEvent.Compaction.Started, {
+            sessionID: session.id,
+            reason: "manual",
+            inputID: compactionID,
+          })
+          answerSummary = true
+          summaryNudge = true
+          const beforeSummaryRequests = sent.length
+          const compacted = yield* compaction.compact({
+            reason: "manual",
+            inputID: compactionID,
+            context: {
+              session,
+              model,
+              agent: { id: input.agent, info: Agent.Info.default(input.agent) },
+              initial: [],
+              messages: history,
+              tools: {
+                definitions: [ToolDefinition.make({ name: "read", description: "Read fixture", inputSchema: {} })],
+                execute: () => Effect.die("A summary cannot run tools"),
+              },
+            },
+          })
+          answerSummary = false
+          expect(compacted).toEqual({ status: "completed" })
+          const summaryRequest = sent.at(-1)
+          expect(summaryRequest?.headers).toMatchObject({
+            "x-jolli-request-kind": "compaction",
+          })
+          expect(sent.slice(beforeSummaryRequests)).toHaveLength(2)
+          for (const request of sent.slice(beforeSummaryRequests)) {
+            if (request.body._tag !== "Uint8Array" || !request.body.text)
+              return yield* Effect.die("Expected a summary HTTP body")
+            const body = Schema.decodeSync(
+              Schema.fromJsonString(
+                Schema.Struct({
+                  input: Schema.Array(
+                    Schema.Struct({
+                      role: Schema.String,
+                      content: Schema.Union([Schema.String, Schema.Array(Schema.Struct({ text: Schema.String }))]),
+                    }),
+                  ),
+                }),
+              ),
+            )(request.body.text)
+            expect(body.input.at(-1)?.role).toBe("user")
+            const content = body.input.at(-1)?.content
+            if (!content || typeof content === "string" || !content[0])
+              return yield* Effect.die("Expected the summary transcript")
+            const transcript = content[0].text
+            const ranges = [nextText, thirdText, "Use the report to continue"].map((text) => {
+              const start = transcript.indexOf(text)
+              expect(start).toBeGreaterThanOrEqual(0)
+              return `${start}-${start + text.length}`
+            })
+            expect(request.headers["x-jolli-input-text"]).toBe(`${jolliInputTextHash(transcript)};${ranges.join(";")}`)
+            expect(request.body.text).not.toContain('"type":"function_call"')
+            expect(request.body.text).not.toContain('"type":"function_call_output"')
+            expect(request.body.text).not.toContain('"tools"')
+          }
+          expect(summaryRequest?.headers["x-jolli-turn-id"]).toBeUndefined()
+          expect(summaryRequest?.headers["x-jolli-agent-text"]).toBeUndefined()
+          expect(summaryRequest?.body._tag === "Uint8Array" && summaryRequest.body.text).not.toContain("Read fixture")
+          expect(yield* state.read(session.id)).toEqual(beforeCompaction)
+          const loadTranscript = SessionHistory.load(database.db, session.id, model.ref).pipe(
+            Effect.map((messages) =>
+              SessionModelRequest.baseTranscript({
+                model,
+                agent: Agent.Info.default(input.agent),
+                tools: { definitions: [], execute: () => Effect.die("No tools in this fixture") },
+                initial: [],
+                messages,
+              }),
+            ),
+          )
+          const summarized = yield* loadTranscript
+          const plugin = yield* Plugin.Service
+          const afterSummary = "Continue the exercise"
+          const fresh = yield* Effect.scoped(
+            Effect.gen(function* () {
+              yield* JolliSessionGate.register(yield* PluginHost.make(plugin, "jolli.course-continuation.test")).pipe(
+                Effect.provideService(Flag.Service, flags),
+              )
+              const resumed = yield* receiveStep(
+                13,
+                "enforce",
+                summarized.messages,
+                session,
+                input.assistantMessageID,
+                summarized.checkpoint,
+                1,
+              )
+              expect(sent.at(-1)?.headers).toMatchObject({
+                "x-jolli-turn-id": hiddenID,
+                "x-jolli-attempt-id": acceptedHeaders?.["x-jolli-attempt-id"],
+                "x-jolli-step-index": "2",
+                "x-jolli-input-text": "none",
+              })
+              expect((yield* egress.forStep(resumed))?.through).toBe(beforeCompaction?.seen)
+              expect(yield* state.read(session.id)).toEqual(beforeCompaction)
+              const stale = {
+                ...retryInput,
+                messages: summarized.messages,
+                checkpoint: summarized.checkpoint,
+              }
+              const freshExecution = yield* requests
+                .primary({
+                  ...stale,
+                  execution: { id: input.execution.id },
+                })
+                .pipe(Effect.flip)
+              expect(freshExecution.error.type).toBe("jolli_student_input_required")
+              const admitted = yield* admitStudent(afterSummary)
+              const missingNewTurn = yield* requests.primary(stale).pipe(Effect.flip)
+              expect(missingNewTurn.error.type).toBe("jolli_student_input_required")
+              return admitted
+            }),
+          )
+          const transcript = yield* loadTranscript
+          const checkpoint = transcript.checkpoint
+          if (!checkpoint?.summaryTexts?.[0]) return yield* Effect.die("Missing selected summary")
+          const changedSummary = yield* requests.primary({
+            ...retryInput,
+            checkpoint,
+            messages: [
+              Message.make({ id: checkpoint.id, role: "user", content: "Rewritten summary" }),
+              ...transcript.messages.slice(1),
+            ],
+          })
+          const sendsBeforeSummary = sent.length
+          expect(
+            (yield* client.generate(changedSummary.request, changedSummary.options).pipe(Effect.flip)).message,
+          ).toContain("无法核验")
+          expect(sent).toHaveLength(sendsBeforeSummary)
+          const summaryStep = yield* receiveStep(
+            14,
+            "enforce",
+            transcript.messages,
+            session,
+            input.assistantMessageID,
+            checkpoint,
+          )
+          expect(sent.at(-1)?.headers).toMatchObject({
+            "x-jolli-turn-id": fresh,
+            "x-jolli-input-text": jolliInputTextHash(afterSummary),
+            "x-jolli-agent-text": jolliInputTextHash(checkpoint.summaryTexts[0]),
+          })
+          const checkCompacted = (value: string, step = summaryStep) => {
+            const candidate = { ...outlet, resources: [`https://example.test/${value}`] }
+            return egress
+              .scanForTool(candidate, outletPayload(candidate))
+              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, step))
+          }
+          yield* childTool("TOKEN=Marker5333", { ...childModel, sessionID: session.id })
+          yield* bus.publishAll([
+            [SessionEvent.Compaction.Started, { sessionID: session.id, reason: "manual" }],
+            [
+              SessionEvent.Compaction.Ended,
+              {
+                sessionID: session.id,
+                reason: "manual",
+                model: model.ref,
+                text: "",
+                native: {
+                  messages: [
+                    Message.assistant(CompactionPart.make({ provider: fixture.model.provider, encrypted: "fixture" })),
+                  ],
+                },
+              },
+            ],
+          ])
+          expect(yield* checkCompacted("Marker5111")).toEqual({ type: "matched-incomplete", mode: "enforce" })
+          expect(yield* checkCompacted("Marker5222")).toEqual({ type: "unchecked", mode: "enforce" })
+          expect(yield* checkCompacted("Marker5333")).toEqual({ type: "unchecked", mode: "enforce" })
+          const nativeTranscript = yield* loadTranscript
+          expect(nativeTranscript.checkpoint?.id).toBeDefined()
+          expect(nativeTranscript.checkpoint?.id).not.toBe(checkpoint.id)
+          expect(nativeTranscript.checkpoint?.summaryTexts).toBeUndefined()
+          const nativeReceipt = yield* state.read(session.id)
+          const nativeAttempt = sent.at(-1)?.headers["x-jolli-attempt-id"]
+          const nativeResumed = yield* receiveStep(
+            15,
+            "enforce",
+            nativeTranscript.messages,
+            session,
+            input.assistantMessageID,
+            nativeTranscript.checkpoint,
+          )
+          expect(sent.at(-1)?.headers).toMatchObject({
+            "x-jolli-turn-id": fresh,
+            "x-jolli-attempt-id": nativeAttempt,
+            "x-jolli-input-text": "none",
+          })
+          expect((yield* egress.forStep(nativeResumed))?.through).toBe(nativeReceipt?.seen)
+          expect(yield* state.read(session.id)).toEqual(nativeReceipt)
+          yield* admitStudent("Continue after the provider checkpoint")
+          const nativeWithInput = yield* loadTranscript
+          const nativeStep = yield* receiveStep(
+            16,
+            "enforce",
+            nativeWithInput.messages,
+            session,
+            input.assistantMessageID,
+            nativeWithInput.checkpoint,
+          )
+          expect(yield* checkCompacted("Marker5333", nativeStep)).toEqual({
+            type: "matched-incomplete",
+            mode: "enforce",
+          })
+          expect((yield* state.read(session.id))?.closed).toBe(fullSequence)
+
+          const generic = yield* sessions.create({ parentID: session.id })
+          const genericID = SessionMessage.ID.create()
+          yield* SessionAdmission.withOrigin(
+            "agent",
+            genericID,
+            inbox.admit({
+              sessionID: generic.id,
+              id: genericID,
+              item: { type: "user", payload: { text: delegatedText }, delivery: "steer" },
+            }),
+          )
+          yield* inbox.promote(generic.id, "input")
+          const unproved = yield* requests.primary({
+            ...retryInput,
+            session: generic,
+            messages: yield* forkStudents(generic.id),
+          })
+          const priorSends = sent.length
+          expect((yield* client.generate(unproved.request, unproved.options).pipe(Effect.flip)).message).toContain(
+            "已核验",
+          )
+          expect(sent).toHaveLength(priorSends)
+
+          const closedState = yield* state.read(session.id)
+          const queryCount = queries.length
+          activeAccount = { ...identity, generation: "new-login" }
+          expect(yield* egress.forStep(retryEnvelope)).toBeUndefined()
+          expect(yield* check).toEqual({ type: "unchecked" })
+          expect(queries).toHaveLength(queryCount)
+          expect(yield* state.read(session.id)).toEqual(closedState)
+          expect(observed).toEqual([
+            401, 200, 200, 200, 403, 200, 200, 403, 200, 403, 200, 403, 200, 403, 200, 403, 200, 403, 200, 403, 200,
+            403, 200, 403, 200, 403, 200, 200, 200, 403, 200, 403, 200, 403, 200, 403, 200,
+          ])
+          yield* hook.dispose
+
+          const pendingSession = yield* sessions.create({ location: session.location, metadata: { jolli: binding } })
+          const pendingID = SessionMessage.ID.create()
+          const opening = "前😀".repeat(800)
+          const closing = "后😺".repeat(800)
+          const pendingInvocation = {
+            sessionID: pendingSession.id,
+            messageID: pendingID,
+            name: "explain",
+            text: opening + "omitted middle ".repeat(400) + closing,
+          }
+          const prefix = "模板🧪："
+          const suffix = "（模板附言🧪）"
+          const pendingExpansion = CommandTemplate.substitute(prefix + "$ARGUMENTS" + suffix, pendingInvocation.text)
+          const pendingText = pendingExpansion.text
+          const pendingHeader = `${jolliInputTextHash(pendingText)};${prefix.length}-${pendingText.length - suffix.length}`
+          yield* SessionAdmission.withInteractiveCommand(
+            pendingInvocation,
+            SessionAdmission.withExpandedCommand(
+              pendingInvocation,
+              pendingExpansion,
+              inbox.admit({
+                sessionID: pendingSession.id,
+                id: pendingID,
+                item: { type: "user", payload: { text: pendingText }, delivery: "steer" },
+              }),
+            ),
+          )
+          yield* inbox.promote(pendingSession.id, "input")
+          const beforeOverflow = yield* SessionHistory.load(database.db, pendingSession.id, model.ref)
+          const pendingAgent = Agent.Info.default(input.agent)
+          const pendingTools = { definitions: [], execute: () => Effect.die("No tools in this fixture") }
+          const pendingCheckpointID = SessionMessage.ID.create()
+          yield* bus.publish(SessionEvent.Compaction.Started, {
+            sessionID: pendingSession.id,
+            reason: "manual",
+            inputID: pendingCheckpointID,
+          })
+          const beforeOverflowRequests = sent.length
+          answerSummary = true
+          summaryOverflow = true
+          const reduced = yield* compaction.compact({
+            reason: "manual",
+            inputID: pendingCheckpointID,
+            context: {
+              session: pendingSession,
+              model,
+              agent: { id: input.agent, info: pendingAgent },
+              tools: pendingTools,
+              initial: [],
+              messages: beforeOverflow,
+            },
+          })
+          answerSummary = false
+          expect(reduced).toEqual({ status: "completed" })
+          const [whole, shortened] = sent.slice(beforeOverflowRequests)
+          expect(whole?.headers["x-jolli-input-text"]).toBe(
+            `${jolliInputTextHash("[User]: " + pendingText)};${8 + prefix.length}-${8 + pendingText.length - suffix.length}`,
+          )
+          expect(shortened?.headers["x-jolli-input-text"]).toBeDefined()
+          if (shortened?.body._tag !== "Uint8Array" || !shortened.body.text)
+            return yield* Effect.die("Expected a shortened HTTP body")
+          const body = JSON.parse(shortened.body.text)
+          const transcriptText = body.input.find((item: { role?: string }) => item.role === "user")?.content[0]?.text
+          if (typeof transcriptText !== "string") return yield* Effect.die("Expected shortened transcript text")
+          const head = Array.from(pendingText).slice(0, 1000).join("")
+          const tail = Array.from(pendingText).slice(-1000).join("")
+          expect(transcriptText).toContain("characters omitted")
+          expect(shortened.headers["x-jolli-input-text"]).toBe(
+            `${jolliInputTextHash(transcriptText)};${8 + prefix.length}-${8 + head.length};${transcriptText.length - tail.length}-${transcriptText.length - suffix.length}`,
+          )
+          expect(yield* state.read(pendingSession.id)).toBeUndefined()
+          const replay = SessionModelRequest.baseTranscript({
+            model,
+            agent: pendingAgent,
+            tools: pendingTools,
+            initial: [],
+            messages: yield* SessionHistory.load(database.db, pendingSession.id, model.ref),
+          })
+          if (!replay.checkpoint) return yield* Effect.die("Expected completed checkpoint")
+          const original = yield* pendingStudent({
+            db: database.db,
+            sessionID: pendingSession.id,
+            execution: input.execution,
+            checkpoint: replay.checkpoint,
+            before: beforeOverflow,
+            visible: replay.messages,
+          })
+          expect(original?.id).toBe(pendingID)
+          if (!original) return yield* Effect.die("Expected the preserved student input")
+          const pendingStep = yield* receiveStep(
+            17,
+            "enforce",
+            [...replay.messages, ...toLLMMessages([original], model.ref)],
+            pendingSession,
+            SessionMessage.ID.create(),
+            replay.checkpoint,
+            1,
+          )
+          expect(sent.at(-1)?.headers).toMatchObject({
+            "x-jolli-turn-id": pendingID,
+            "x-jolli-input-text": pendingHeader,
+            "x-jolli-command": "explain",
+          })
+          expect((yield* state.read(pendingSession.id))?.seen).toBe((yield* egress.forStep(pendingStep))?.through)
+
+          const noArgsSession = yield* sessions.create({ location: session.location, metadata: { jolli: binding } })
+          const noArgsID = SessionMessage.ID.create()
+          const noArgs = { ...pendingInvocation, sessionID: noArgsSession.id, messageID: noArgsID, text: "" }
+          const templateOnly = CommandTemplate.substitute("Only the template.", noArgs.text)
+          yield* SessionAdmission.withInteractiveCommand(
+            noArgs,
+            SessionAdmission.withExpandedCommand(
+              noArgs,
+              templateOnly,
+              inbox.admit({
+                sessionID: noArgsSession.id,
+                id: noArgsID,
+                item: { type: "user", payload: { text: templateOnly.text }, delivery: "steer" },
+              }),
+            ),
+          )
+          yield* inbox.promote(noArgsSession.id, "input")
+          yield* receiveStep(
+            18,
+            "enforce",
+            toLLMMessages(yield* store.context(noArgsSession.id), model.ref),
+            noArgsSession,
+            SessionMessage.ID.create(),
+          )
+          expect(sent.at(-1)?.headers).toMatchObject({
+            "x-jolli-turn-id": noArgsID,
+            "x-jolli-command": "explain",
+            "x-jolli-input-text": "none",
+          })
+          expect(yield* state.read(noArgsSession.id)).toBeUndefined()
+
+          const nativeSession = yield* sessions.create({ location: session.location, metadata: { jolli: binding } })
+          const nativeID = SessionMessage.ID.create()
+          const nativePrompt = "Keep this original text in the replacement window"
+          yield* SessionAdmission.withOrigin(
+            "interactive",
+            nativeID,
+            inbox.admit({
+              sessionID: nativeSession.id,
+              id: nativeID,
+              item: { type: "user", payload: { text: nativePrompt }, delivery: "steer" },
+            }),
+          )
+          yield* inbox.promote(nativeSession.id, "input")
+          const repeatedNativeID = SessionMessage.ID.create()
+          yield* SessionAdmission.withOrigin(
+            "interactive",
+            repeatedNativeID,
+            inbox.admit({
+              sessionID: nativeSession.id,
+              id: repeatedNativeID,
+              item: { type: "user", payload: { text: nativePrompt }, delivery: "steer" },
+            }),
+          )
+          yield* inbox.promote(nativeSession.id, "input")
+          const lastNativeID = SessionMessage.ID.create()
+          const lastNativePrompt = "The next distinct question"
+          yield* SessionAdmission.withOrigin(
+            "interactive",
+            lastNativeID,
+            inbox.admit({
+              sessionID: nativeSession.id,
+              id: lastNativeID,
+              item: { type: "user", payload: { text: lastNativePrompt }, delivery: "steer" },
+            }),
+          )
+          yield* inbox.promote(nativeSession.id, "input")
+          const nativeModel = {
+            ...model,
+            model: LanguageModel.update(model.model, {
+              route: model.model.route.with({ compact: { endpoint: model.model.route.compact?.endpoint } }),
+            }),
+            compaction: { type: "native" as const },
+          }
+          const compactNative = Effect.fnUntraced(function* (
+            echo: ReadonlyArray<string | ReadonlyArray<string>>,
+            target: Session.Info = nativeSession,
+            service: SessionCompaction.Interface = compaction,
+          ) {
+            const inputID = SessionMessage.ID.create()
+            const messages = yield* SessionHistory.load(database.db, target.id, model.ref)
+            yield* bus.publish(SessionEvent.Compaction.Started, {
+              sessionID: target.id,
+              reason: "manual",
+              inputID,
+            })
+            nativeEcho = echo
+            const outcome: SessionCompaction.Outcome = yield* service.compact({
+              reason: "manual",
+              inputID,
+              context: {
+                session: target,
+                model: nativeModel,
+                agent: { id: input.agent, info: pendingAgent },
+                tools: pendingTools,
+                initial: [],
+                messages,
+              },
+            })
+            nativeEcho = undefined
+            return { inputID, outcome }
+          })
+          const nativeFirst = yield* compactNative([nativePrompt, nativePrompt, lastNativePrompt])
+          expect(nativeFirst.outcome).toEqual({ status: "completed" })
+          const replayedNative = yield* SessionHistory.load(database.db, nativeSession.id, model.ref)
+          expect(
+            toLLMMessages(replayedNative, model.ref)
+              .filter((message) => message.role === "user")
+              .map((message) => message.id),
+          ).toEqual([nativeID, repeatedNativeID, lastNativeID])
+          expect(yield* state.read(nativeSession.id)).toBeUndefined()
+          yield* childTool("Fixture output after the checkpoint", { ...childModel, sessionID: nativeSession.id })
+          for (const echo of [
+            [lastNativePrompt, nativePrompt],
+            [nativePrompt, nativePrompt, nativePrompt],
+          ]) {
+            const refused = yield* compactNative(echo)
+            expect(refused.outcome).toMatchObject({
+              status: "failed",
+              error: { type: "jolli_course_compaction_unverified_window" },
+            })
+          }
+          const refusedNative = yield* compactNative(["Provider-generated text is not student input"])
+          expect(refusedNative.outcome).toMatchObject({
+            status: "failed",
+            error: { type: "jolli_course_compaction_unverified_window" },
+          })
+          expect((yield* SessionHistory.load(database.db, nativeSession.id, model.ref))[0]?.id).toBe(
+            nativeFirst.inputID,
+          )
+          // A window that keeps one of two identical prompts keeps the later one.
+          const duplicateNative = yield* sessions.create({ location: session.location, metadata: { jolli: binding } })
+          const duplicateIDs = [SessionMessage.ID.create(), SessionMessage.ID.create()]
+          for (const id of duplicateIDs) {
+            yield* SessionAdmission.withOrigin(
+              "interactive",
+              id,
+              inbox.admit({
+                sessionID: duplicateNative.id,
+                id,
+                item: { type: "user", payload: { text: nativePrompt }, delivery: "steer" },
+              }),
+            )
+            yield* inbox.promote(duplicateNative.id, "input")
+          }
+          expect((yield* compactNative([nativePrompt], duplicateNative)).outcome).toEqual({ status: "completed" })
+          expect(
+            toLLMMessages(yield* SessionHistory.load(database.db, duplicateNative.id, model.ref), model.ref)
+              .filter((message) => message.role === "user")
+              .map((message) => message.id),
+          ).toEqual([duplicateIDs[1]])
+          const attachedNative = yield* sessions.create({ location, metadata: { jolli: binding } })
+          const attachedNativeID = SessionMessage.ID.create()
+          const attachedNativeInvocation = {
+            ...attachedInvocation,
+            sessionID: attachedNative.id,
+            messageID: attachedNativeID,
+          }
+          const attachment = (yield* store.context(attachedSession.id)).find((message) => message.type === "user")
+          if (!attachment) return yield* Effect.die("Missing native attachment fixture")
+          yield* SessionAdmission.withInteractiveCommand(
+            attachedNativeInvocation,
+            SessionAdmission.withExpandedCommand(
+              attachedNativeInvocation,
+              expanded,
+              inbox.admit({
+                sessionID: attachedNative.id,
+                id: attachedNativeID,
+                item: {
+                  type: "user",
+                  delivery: "steer",
+                  payload: { text: attachment.text, files: attachment.files, skills: attachment.skills },
+                },
+              }),
+            ),
+          )
+          yield* inbox.promote(attachedNative.id, "input")
+          const nativeTexts = toLLMMessages(yield* store.context(attachedNative.id), model.ref).flatMap((message) =>
+            message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])),
+          )
+          expect(
+            SessionCompaction.recentUserMessages(
+              yield* store.context(attachedNative.id),
+              nativeModel,
+              10_000,
+              true,
+            ).flatMap((message) => message.content.flatMap((part) => (part.type === "text" ? [part.text] : []))),
+          ).toEqual(nativeTexts)
+          expect((yield* compactNative([nativeTexts], attachedNative)).outcome).toEqual({ status: "completed" })
+          const nativeReplay = yield* requests.primary({
+            ...input,
+            session: attachedNative,
+            messages: toLLMMessages(yield* SessionHistory.load(database.db, attachedNative.id, model.ref), model.ref),
+          })
+          expect(
+            (yield* client.generate(nativeReplay.request, nativeReplay.options).pipe(Effect.flip)).message,
+          ).toContain("403")
+          expect(sent.at(-1)?.headers["x-jolli-input-text"]).toBe(commandHeader)
+          yield* childTool("Output after native attachment checkpoint", { ...childModel, sessionID: attachedNative.id })
+          expect((yield* compactNative([nativeTexts.slice(1)], attachedNative)).outcome).toMatchObject({
+            status: "failed",
+            error: { type: "jolli_course_compaction_unverified_window" },
+          })
+
+          const verifyNativeCompactionFallbacks = Effect.fn("verifyNativeCompactionFallbacks")(function* () {
+            const mediaNative = yield* sessions.create({ location, metadata: { jolli: binding } })
+            const mediaID = SessionMessage.ID.create()
+            yield* SessionAdmission.withOrigin(
+              "interactive",
+              mediaID,
+              inbox.admit({
+                sessionID: mediaNative.id,
+                id: mediaID,
+                item: {
+                  type: "user",
+                  delivery: "steer",
+                  payload: {
+                    text: "Inspect this retained image",
+                    files: [{ mime: "image/png", source: { type: "inline" }, data: "aW1hZ2U=" }],
+                  },
+                },
+              }),
+            )
+            yield* inbox.promote(mediaNative.id, "input")
+            const beforeMedia = sent.length
+            answerSummary = true
+            const mediaCompacted = yield* compactNative(["Inspect this retained image"], mediaNative)
+            answerSummary = false
+            expect(mediaCompacted.outcome).toEqual({ status: "completed" })
+            expect(sent.slice(beforeMedia).some((request) => new URL(request.url).pathname.endsWith("/compact"))).toBe(
+              false,
+            )
+            const mediaHistory = yield* SessionHistory.load(database.db, mediaNative.id, model.ref)
+            expect(mediaHistory[0]).toMatchObject({
+              type: "compaction",
+              status: "completed",
+              summary: expect.stringContaining("## Objective"),
+            })
+            const mediaCheckpoint = mediaHistory[0]
+            if (mediaCheckpoint?.type !== "compaction" || mediaCheckpoint.status !== "completed")
+              return yield* Effect.die("Missing media summary checkpoint")
+            expect(mediaCheckpoint.native).toBeUndefined()
+            expect(
+              yield* compaction.compact({
+                reason: "auto",
+                estimate: { measured: 100_000, estimated: 0 },
+                context: {
+                  session: mediaNative,
+                  model: nativeModel,
+                  agent: { id: input.agent, info: pendingAgent },
+                  tools: pendingTools,
+                  initial: [],
+                  messages: mediaHistory,
+                },
+              }),
+            ).toEqual({ status: "skipped" })
+
+            const unverifiedNative = yield* sessions.create({ location, metadata: { jolli: binding } })
+            const unverifiedID = SessionMessage.ID.create()
+            yield* SessionAdmission.withOrigin(
+              "interactive",
+              unverifiedID,
+              inbox.admit({
+                sessionID: unverifiedNative.id,
+                id: unverifiedID,
+                item: { type: "user", delivery: "steer", payload: { text: "Original trusted prompt" } },
+              }),
+            )
+            yield* inbox.promote(unverifiedNative.id, "input")
+            nativeEcho = ["Provider-inserted window text"]
+            nativeResponseMedia = true
+            answerSummary = true
+            const beforeFallback = sent.length
+            const fallback = yield* compaction.compact({
+              reason: "auto",
+              estimate: { measured: 100_000, estimated: 0 },
+              context: {
+                session: unverifiedNative,
+                model: nativeModel,
+                agent: { id: input.agent, info: pendingAgent },
+                tools: pendingTools,
+                initial: [],
+                messages: yield* store.context(unverifiedNative.id),
+              },
+            })
+            nativeEcho = undefined
+            nativeResponseMedia = false
+            answerSummary = false
+            expect(fallback).toEqual({ status: "completed" })
+            expect(sent.slice(beforeFallback)).toHaveLength(2)
+            expect(new URL(sent[beforeFallback].url).pathname.endsWith("/compact")).toBe(true)
+            const fallbackBody = sent.at(-1)?.body
+            if (fallbackBody?._tag !== "Uint8Array" || !fallbackBody.text)
+              return yield* Effect.die("Missing fallback summary")
+            expect(fallbackBody.text).not.toContain("Provider-inserted window text")
+            expect(fallbackBody.text).not.toContain("cHJvdmlkZXI=")
+
+            const taskNative = yield* sessions.create({ location, metadata: { jolli: binding } })
+            const taskChild = yield* sessions.create({
+              parentID: taskNative.id,
+              title: "Checkpoint task",
+              agent: input.agent,
+            })
+            const taskCompaction = yield* SessionCompaction.Service.pipe(
+              Effect.provide(SessionCompaction.layer),
+              Effect.provide(JolliCourseSkills.layer),
+              Effect.provideService(SessionModelRequest.Service, requests),
+              Effect.provideService(LLMClient.Service, client),
+              Effect.provideService(Flag.Service, flags),
+            )
+            const taskID = SessionMessage.ID.create()
+            yield* SessionAdmission.withOrigin(
+              "interactive",
+              taskID,
+              inbox.admit({
+                sessionID: taskNative.id,
+                id: taskID,
+                item: { type: "user", delivery: "steer", payload: { text: "Keep the current tasks" } },
+              }),
+            )
+            yield* inbox.promote(taskNative.id, "input")
+            const taskCompacted = yield* compactNative(["Keep the current tasks"], taskNative, taskCompaction)
+            expect(taskCompacted.outcome).toEqual({ status: "completed" })
+            const taskTranscript = SessionModelRequest.baseTranscript({
+              model: nativeModel,
+              agent: pendingAgent,
+              tools: pendingTools,
+              initial: [],
+              messages: yield* SessionHistory.load(database.db, taskNative.id, model.ref),
+            })
+            const sidecar = taskTranscript.messages.find(
+              (message) => message.id === taskCompacted.inputID && message.role === "user",
+            )
+            const sidecarText = sidecar?.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("")
+            if (!sidecarText) return yield* Effect.die("Missing native checkpoint task sidecar")
+            expect(sidecarText).toContain(taskChild.id)
+            expect(taskTranscript.checkpoint?.summaryTexts).toEqual([sidecarText])
+            const taskReplay = yield* requests.primary({
+              ...input,
+              ...taskTranscript,
+              session: taskNative,
+              model: nativeModel,
+            })
+            expect(
+              (yield* client.generate(taskReplay.request, taskReplay.options).pipe(Effect.flip)).message,
+            ).toContain("403")
+            expect(sent.at(-1)?.headers["x-jolli-agent-text"]).toBe(jolliInputTextHash(sidecarText))
+            const changedTaskReplay = yield* requests.primary({
+              ...input,
+              ...taskTranscript,
+              session: taskNative,
+              model: nativeModel,
+              messages: taskTranscript.messages.map((message) =>
+                message === sidecar && message.role === "user"
+                  ? Message.make({ ...message, content: "Changed checkpoint tasks" })
+                  : message,
+              ),
+            })
+            const beforeChangedTasks = sent.length
+            expect(
+              (yield* client.generate(changedTaskReplay.request, changedTaskReplay.options).pipe(Effect.flip)).message,
+            ).toContain("无法核验")
+            expect(sent).toHaveLength(beforeChangedTasks)
+            const imageAfterTask = SessionMessage.ID.create()
+            yield* SessionAdmission.withOrigin(
+              "interactive",
+              imageAfterTask,
+              inbox.admit({
+                sessionID: taskNative.id,
+                id: imageAfterTask,
+                item: {
+                  type: "user",
+                  delivery: "steer",
+                  payload: {
+                    text: "Continue with this image",
+                    files: [{ mime: "image/png", source: { type: "inline" }, data: "aW1hZ2U=" }],
+                  },
+                },
+              }),
+            )
+            yield* inbox.promote(taskNative.id, "input")
+            answerSummary = true
+            const summarizedTasks = yield* compactNative(["Unused native response"], taskNative, taskCompaction)
+            answerSummary = false
+            expect(summarizedTasks.outcome).toEqual({ status: "completed" })
+            const taskSummaryBody = sent.at(-1)?.body
+            if (taskSummaryBody?._tag !== "Uint8Array" || !taskSummaryBody.text)
+              return yield* Effect.die("Missing task summary")
+            expect(taskSummaryBody.text).toContain("opaque-checkpoint")
+          })
+          yield* verifyNativeCompactionFallbacks()
+
+          const switchRequest = yield* requests.primary(input)
+          if (!switchRequest.event.experimental?.envelope)
+            return yield* Effect.die("Expected a course request envelope")
+          reply = () =>
+            Response.json({ code: "jolli_model_switch", provider: "anthropic", model: "fallback" }, { status: 409 })
+          const switchError = yield* client.generate(switchRequest.request, switchRequest.options).pipe(Effect.flip)
+          const change = proposal(switchRequest.event.experimental.envelope, switchError)
+          if (!change) return yield* Effect.die("Expected a verified gateway switch")
+          expect(change.model).toEqual(Model.Ref.parse("jolli-anthropic/fallback"))
+          expect(yield* change.valid).toBe(true)
+          fallbackAvailable = false
+          expect(yield* change.valid).toBe(false)
+          fallbackAvailable = true
+          const switched = yield* requests.primary({
+            ...input,
+            model: {
+              ...model,
+              ref: change.model,
+              model: protocols[0].model.route.model({ id: "fallback-upstream" }),
+            },
+          })
+          reply = () => new Response("{}", { status: 403 })
+          yield* client.generate(switched.request, switched.options).pipe(Effect.ignore)
+          const outgoing = sent.at(-1)
+          if (!outgoing) return yield* Effect.die("Expected the switched request to be sent")
+          const url = Option.getOrUndefined(HttpClientRequest.toUrl(outgoing))
+          expect(url?.pathname).toBe("/api/v1/messages")
+          expect(url?.searchParams.get("beta")).toBe("true")
+          expect(outgoing.headers).toMatchObject({
+            "x-jolli-model-id": "fallback",
+            "x-jolli-input-text": jolliInputTextHash(text),
+          })
+          const served = yield* requests.primary(input)
+          if (!served.event.experimental?.envelope) return yield* Effect.die("Expected a course request envelope")
+          reply = () =>
+            new Response("{}", {
+              headers: { "x-jolli-served-provider": "openai", "x-jolli-served-model": "same-route" },
+            })
+          yield* client.generate(served.request, served.options).pipe(Effect.ignore)
+          expect(actualModel(served.event.experimental.envelope)).toEqual(Model.Ref.parse("jolli-openai/same-route"))
+          const unexpected = yield* requests.primary(input)
+          reply = () =>
+            new Response("{}", {
+              headers: { "x-jolli-served-provider": "anthropic", "x-jolli-served-model": "fallback" },
+            })
+          expect((yield* client.generate(unexpected.request, unexpected.options).pipe(Effect.flip)).message).toContain(
+            "网关声明的实际模型",
+          )
+          reply = undefined
+        }
+      }
+    }),
+)
+
+it.effect("only allows a verified task session to preview and submit work", () =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const location = yield* Location.Service
+    const store = yield* SessionStore.Service
+    const inbox = yield* SessionInbox.Service
+    const owners = yield* JolliCourseOwner.Service
+    const database = yield* Database.Service
+    const flags = { ...(yield* Flag.Service), enabled: () => Effect.succeed(true) }
+    const requests = yield* courseRequests
+    const fixture = protocols[0]
+    const catalog = courseCatalog(fixture)
+    const model = {
+      ...SessionRunnerModel.resolved(fixture.model, {
+        capabilities: { tools: true, input: ["text"], output: ["text"] },
+        cost: [],
+        limit: { context: 20_000, output: 4_000 },
+        transport: "http",
+      }),
+      ref: Model.Ref.parse("jolli-anthropic/grant"),
+      http: JolliTransport.middleware(auth, identity, {
+        course: (request, baseURL) =>
+          JolliCourseRequest.prepare(request, baseURL, {
+            database: database.db,
+            identity,
+            store,
+            owners,
+            flags,
+            host: { load: () => Effect.succeed({ identity, catalog, generation: "fixture" }) },
+          }),
+      }),
+    }
+    const primaryReply = [
+      { type: "message_start", message: { usage: { input_tokens: 1, output_tokens: 0 } } },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+      { type: "message_stop" },
+    ]
+      .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+      .join("")
+    const client = yield* LLMClient.Service.pipe(
+      Effect.provide(
+        LLMClient.layer.pipe(
+          Layer.provide(RequestExecutor.layer),
+          Layer.provide(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.succeed(
+                  HttpClientResponse.fromWeb(
+                    request,
+                    new Response(primaryReply, { headers: { "content-type": "text/event-stream" } }),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        { local: true },
+      ),
+    )
+    const accept = Effect.fnUntraced(function* (session: Session.Info) {
+      const id = SessionMessage.ID.create()
+      const text = "Please submit my task"
+      yield* SessionAdmission.withOrigin(
+        "interactive",
+        id,
+        inbox.admit({
+          sessionID: session.id,
+          id,
+          item: { type: "user", delivery: "steer", payload: { text } },
+        }),
+      )
+      yield* inbox.promote(session.id, "input")
+      const candidate = yield* requests.primary({
+        session,
+        model,
+        execution: { id: "submission" },
+        assistantMessageID: SessionMessage.ID.create(),
+        agent: Agent.ID.make("build"),
+        system: [],
+        messages: [Message.make({ id, role: "user", content: text })],
+      })
+      yield* client.generate(candidate.request, candidate.options)
+      const envelope = candidate.event.experimental?.envelope
+      if (!envelope || !JolliCourseRequest.accepted(envelope))
+        return yield* Effect.die("Expected gateway acceptance before checking submission authorization")
+      return envelope
+    }, Effect.orDie)
+    const session = yield* sessions.create({ location, metadata: { jolli: binding } })
+    yield* verifySubmitPermission(session, yield* accept(session), accept, flags)
+  }),
+)
+
+const verifySubmitPermission = Effect.fn(function* (
+  session: Session.Info,
+  envelope: SessionRequestEnvelope,
+  accept: (target: Session.Info) => Effect.Effect<SessionRequestEnvelope>,
+  flags: Flag.Service["Service"],
+) {
+  const messageID = envelope.assistantMessageID
+  if (!messageID) return yield* Effect.die("Expected a primary request with an assistant message ID")
+  const registry = yield* Tool.Service
+  const permission = yield* Permission.Service
+  const process = yield* AppProcess.Service
+  const sessions = yield* Session.Service
+  const owners = yield* JolliCourseOwner.Service
+  const kv = yield* KV.Service
+  const localAuth = { ...auth, current: () => Effect.succeed(identity), refresh: Effect.succeed }
+  const tasks = Context.get(
+    yield* Layer.build(
+      LayerNode.compile(JolliCourseTaskBinding.node, {
+        replacements: [
+          Flag.node.replace(Layer.succeed(Flag.Service, flags)),
+          JolliAuth.node.replace(Layer.succeed(JolliAuth.Service, localAuth)),
+          KV.node.replace(Layer.succeed(KV.Service, kv)),
+          Location.node.replace(Layer.succeed(Location.Service, yield* Location.Service)),
+          JolliCourseOwner.node.replace(Layer.succeed(JolliCourseOwner.Service, owners)),
+          SessionStore.node.replace(Layer.succeed(SessionStore.Service, yield* SessionStore.Service)),
+          PermissionConstraints.confirmationChannelNode.replace(
+            Layer.succeed(PermissionConstraints.ConfirmationChannel, true),
+          ),
+        ],
+      }),
+    ),
+    JolliCourseTaskBinding.Service,
+  )
+  // Seed the proof written by the trusted task entry. Keep all subsequent authorization checks real.
+  const bindTask = (target: Session.Info) =>
+    kv.set(JolliCourseTaskBinding.key(target.id), {
+      task: { assignmentId: "shared:math:1", partId: "shared:math:3" },
+      ...binding,
+      owner: JolliCourseOwner.fingerprint(identity),
+      createdAt: DateTime.toEpochMillis(target.time.created),
+    })
+  yield* bindTask(session)
+  expect(yield* tasks(session.id)).toMatchObject({ target: { courseId: 7, assignmentId: 1, partId: 3 } })
+  const corrected = new Permission.CorrectedError({ feedback: "先改正第二题，再给我确认提交。" })
+  SessionFeedback.markReply(corrected)
+  const blocked = new Permission.BlockedError({
+    permission: "jolli_submit_task",
+    resources: [],
+    rules: [],
+    reason: "课程提交权限已撤销。",
+  })
+  let rejection: Permission.CorrectedError | Permission.BlockedError | Permission.DeclinedError | undefined = corrected
+  const calls: string[] = []
+  const turnIn = { transcript: true, summary: false, reflection: false }
+  const submittedAt = "2026-12-04T00:00:00.000Z"
+  let attemptSessionID = session.id
+  const directory = HttpClient.make((request) =>
+    Effect.sync(() => {
+      const pathname = new URL(request.url).pathname
+      calls.push(`${request.method} ${pathname}`)
+      const part = {
+        id: 3,
+        kind: "agent",
+        assistantId: 8,
+        assistantName: "Tutor",
+        assistantBlurb: "",
+        assistantStatus: "live",
+        turnIn,
+        reflectionPrompt: null,
+        workedIn: "jolli_code",
+        attempts: [{ id: 1, conversationId: attemptSessionID, countedAt: null }],
+        submission: null,
+        owed: true,
+      }
+      if (pathname.endsWith("/hand-in"))
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json({
+            part: { ...part, submission: { attemptId: 1, submittedAt }, owed: false },
+            owedCount: 0,
+          }),
+        )
+      const response = pathname.endsWith("/student-view")
+        ? {
+            id: 1,
+            courseId: 7,
+            title: "Assignment",
+            description: "",
+            opensAt: null,
+            dueAt: null,
+            stopAtDue: false,
+            status: "published",
+            progress: { state: "in_progress", partsSubmitted: 0, partsTotal: 1, turnedInAt: null },
+            authorName: "Teacher",
+            parts: [part],
+          }
+        : {
+            previewToken: "a".repeat(43),
+            assignmentTitle: "Assignment",
+            taskTitle: "Task",
+            staffLabel: "Teacher",
+            messageCount: 1,
+            throughSeq: 1,
+            includes: turnIn,
+            summary: null,
+            reflectionPrompt: null,
+            reflection: null,
+            project: null,
+          }
+      if (!pathname.endsWith("/student-view") && !pathname.endsWith("/preview"))
+        throw new Error(`Unexpected submission: ${pathname}`)
+      return HttpClientResponse.fromWeb(request, Response.json(response))
+    }),
+  )
+  yield* registerToolPlugin(JolliSubmitTask.Plugin).pipe(
+    Effect.provideService(JolliCourseTaskBinding.Service, tasks),
+    Effect.provideService(JolliAuth.Service, localAuth),
+    Effect.provideService(Permission.Service, {
+      ...permission,
+      assert: () => {
+        if (!rejection) return Effect.void
+        if (rejection instanceof Permission.DeclinedError) return Effect.die(rejection)
+        return Effect.fail(rejection)
+      },
+    }),
+    Effect.provideService(AppProcess.Service, {
+      ...process,
+      run: () =>
+        Effect.succeed({
+          command: "git",
+          exitCode: 1,
+          stdout: Buffer.alloc(0),
+          stderr: Buffer.alloc(0),
+          stdoutTruncated: false,
+          stderrTruncated: false,
+        }),
+    }),
+    Effect.provideService(HttpClient.HttpClient, directory),
+  )
+  const tools = yield* registry.snapshot(undefined, { tools: { direct: new Set(["jolli_submit_task"]) } })
+  const execute = (origin: SessionRequestEnvelope, target: Session.ID, assistantID: SessionMessage.ID) =>
+    tools
+      .execute({
+        sessionID: target,
+        agent: Agent.ID.make("build"),
+        messageID: assistantID,
+        call: { type: "tool-call", id: "submit-feedback", name: "jolli_submit_task", input: {} },
+      })
+      .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, origin))
+  for (const denied of [corrected, blocked]) {
+    rejection = denied
+    const error = yield* execute(envelope, session.id, messageID).pipe(Effect.flip)
+    expect(error.message).toBe(denied.message)
+    expect(error.error).toBe(denied)
+    expect(toSessionError(error)).toEqual({ type: "permission.rejected", message: denied.message })
+    if (error.error instanceof Permission.CorrectedError) expect(SessionFeedback.isInteractive(error.error)).toBe(true)
+  }
+  rejection = new Permission.DeclinedError()
+  const declined = yield* execute(envelope, session.id, messageID).pipe(Effect.exit)
+  expect(declined._tag).toBe("Failure")
+  if (declined._tag === "Failure") expect(Cause.squash(declined.cause)).toBe(rejection)
+  expect(calls).toEqual(
+    Array.from({ length: 3 }, () => [
+      "GET /api/courses/7/assignments/1/student-view",
+      "POST /api/courses/7/assignments/1/parts/3/jolli-code/preview",
+    ]).flat(),
+  )
+  rejection = undefined
+  calls.length = 0
+  expect(yield* execute(envelope, session.id, messageID)).toMatchObject({ output: { submittedAt, owedCount: 0 } })
+  expect(calls).toEqual([
+    "GET /api/courses/7/assignments/1/student-view",
+    "POST /api/courses/7/assignments/1/parts/3/jolli-code/preview",
+    "POST /api/courses/7/assignments/1/parts/3/jolli-code/hand-in",
+  ])
+
+  const forked = yield* sessions.fork({ sessionID: session.id })
+  const child = yield* sessions.create({ parentID: session.id })
+  // The test clock stays fixed across deletion and recreation.
+  const create = (id?: Session.ID) => sessions.create({ id, location: session.location, metadata: { jolli: binding } })
+  const ordinary = yield* create()
+  const removed = yield* create()
+  expect(yield* owners.allows(removed.id, identity, true)).toBe(true)
+  yield* bindTask(removed)
+  expect(yield* tasks(removed.id)).toBeDefined()
+  yield* sessions.remove(removed.id)
+  const reused = yield* create(removed.id)
+  expect(reused.id).toBe(removed.id)
+  expect(reused.time.created).toEqual(removed.time.created)
+
+  const outcomes = []
+  for (const [kind, target] of Object.entries({ ordinary, forked, child, reused })) {
+    const origin = yield* accept(target)
+    if (!origin.assistantMessageID) return yield* Effect.die("Expected an assistant message ID")
+    attemptSessionID = target.id
+    calls.length = 0
+    const result = yield* execute(origin, target.id, origin.assistantMessageID).pipe(Effect.result)
+    outcomes.push({ kind, failure: result._tag === "Failure" ? result.failure.message : undefined, calls: [...calls] })
+  }
+  expect(outcomes).toEqual(
+    ["ordinary", "forked", "child", "reused"].map((kind) => ({
+      kind,
+      failure: "只能在已核验的课程作业会话中提交。",
+      calls: [],
+    })),
+  )
+}, Effect.orDie)
+
+const verifyCourseSkill = Effect.fn(function* (
+  prepared: SessionModelRequest.Prepared,
+  encoded: HttpClientRequest.HttpClientRequest,
+  sessionID: Session.ID,
+  model: Model.Ref,
+  assistantMessageID: SessionMessage.ID,
+  catalog: CatalogSnapshot,
+) {
+  const sessions = yield* Session.Service
+  const db = (yield* Database.Service).db
+  const owners = yield* JolliCourseOwner.Service
+  const store = yield* SessionStore.Service
+  const bus = yield* Bus.Service
+  const host = yield* JolliHost.Service
+  const flag = yield* Flag.Service
+  const entries = yield* InstructionEntry.Service
+  const sent: HttpClientRequest.HttpClientRequest[] = []
+  const copies: Array<{ source: string; destination: string; ids: number[] }> = []
+  let partial = true
+  const name = "course:quiz"
+  const id = Tool.CallID.make("course-call")
+  const agent = Agent.ID.make("build")
+  const reference = {
+    type: "course_skill_ref" as const,
+    messageId: 42,
+    skillId: 8,
+    name,
+    command: "quiz",
+    toolCallId: id,
+  }
+  const other = { ...identity, cacheIdentity: "other-student", generation: "other-generation" }
+  let active: AccountIdentity = identity
+  const authFixture = {
+    ...auth,
+    current: () => Effect.succeed(active),
+    assertCurrent: (expected: AccountIdentity) => (expected === active ? Effect.void : Effect.fail("account changed")),
+    refresh: Effect.succeed,
+  }
+  const directory = HttpClient.make((request) =>
+    Effect.sync(() => {
+      sent.push(request)
+      const path = new URL(request.url).pathname
+      if (path.endsWith("/skills/fork") && request.body._tag === "Uint8Array") {
+        const input: { publicSessionId: string; references: ReadonlyArray<Jolli.CourseSkillReference> } = JSON.parse(
+          new TextDecoder().decode(request.body.body),
+        )
+        copies.push({
+          source: path.split("/").at(-3)!,
+          destination: input.publicSessionId,
+          ids: input.references.map((ref) => ref.messageId),
+        })
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json(
+            (partial ? input.references.slice(0, -1) : input.references).map((ref) => ({
+              sourceMessageId: ref.messageId,
+              reference: { ...ref, messageId: ref.messageId + 1000 },
+            })),
+          ),
+        )
+      }
+      return HttpClientResponse.fromWeb(
+        request,
+        Response.json(
+          request.method === "GET"
+            ? [{ id: 8, name: "Quiz", description: "Practice equations", command: "quiz" }]
+            : reference,
+        ),
+      )
+    }),
+  )
+  const buildSkills = Layer.build(JolliCourseSkills.layer).pipe(
+    Effect.provideService(JolliAuth.Service, authFixture),
+    Effect.provideService(JolliHost.Service, {
+      ...host,
+      load: () => Effect.succeed({ identity, generation: "fixture", catalog }),
+    }),
+    Effect.provideService(HttpClient.HttpClient, directory),
+    Effect.provideService(Flag.Service, { ...flag, enabled: () => Effect.succeed(true) }),
+    Effect.map((layer) => Context.get(layer, JolliCourseSkills.Service)),
+  )
+  const skills = yield* buildSkills
+  const inbox = yield* SessionInbox.Service
+  const current = yield* sessions.get(sessionID)
+  const fresh = yield* sessions.create({ location: current.location, metadata: current.metadata })
+  const firstPrompt = SessionMessage.ID.create()
+  yield* SessionAdmission.withOrigin(
+    "interactive",
+    firstPrompt,
+    inbox.admit({
+      sessionID: fresh.id,
+      id: firstPrompt,
+      item: { type: "user", payload: { text: "What course skills are available?" }, delivery: "steer" },
+    }),
+  )
+  expect(yield* skills.bootstrap(fresh, model)).toBe(false)
+  expect(yield* owners.allows(fresh.id, identity)).toBe(false)
+  yield* inbox.promote(fresh.id, "input")
+  expect(yield* skills.bootstrap(fresh, model)).toBe(true)
+  yield* skills.refresh(fresh.id, model)
+  expect((yield* entries.list(fresh.id)).map((entry) => entry.value)).toContainEqual(expect.stringContaining(name))
+  expect(yield* skills.bootstrap(fresh, model)).toBe(false)
+  expect(yield* owners.allows(fresh.id, other)).toBe(false)
+  sent.length = 0
+  const call = {
+    id,
+    agent,
+    messageID: assistantMessageID,
+    sessionID,
+    progress: () => Effect.void,
+    tool: { call: () => Effect.die("Unexpected nested tool call") },
+  }
+  expect((yield* skills.execute(name, call, Effect.void).pipe(Effect.flip)).message).toContain("无法")
+  expect(sent).toHaveLength(0)
+  const envelope = prepared.event.experimental?.envelope
+  if (!prepared.options.http || !envelope) return yield* Effect.die("Missing course request envelope")
+  yield* prepared.options.http(encoded, (request) =>
+    Effect.succeed(HttpClientResponse.fromWeb(request, new Response("OK"))),
+  )
+  yield* skills.refresh(sessionID, model)
+  expect((yield* entries.list(sessionID)).map((entry) => entry.value)).toContainEqual(expect.stringContaining(name))
+  yield* bus.publishAll([
+    [SessionEvent.Step.Started, { sessionID, assistantMessageID, agent, model, started: 1 }],
+    [SessionEvent.Tool.Input.Started, { sessionID, assistantMessageID, id, name: "skill" }],
+    [SessionEvent.Tool.Called, { sessionID, assistantMessageID, id, input: { id: name }, executed: false }],
+  ])
+  const invoke = (authorize: Effect.Effect<void, Tool.Error>) =>
+    skills.execute(name, call, authorize).pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope))
+  yield* invoke(Effect.fail(new Tool.Error({ message: "Not approved" }))).pipe(Effect.flip)
+  yield* Effect.gen(function* () {
+    const registry = yield* Tool.Service
+    const permission = yield* Permission.Service
+    const corrected = new Permission.CorrectedError({ feedback: "先阅读示例，再加载课程技能。" })
+    SessionFeedback.markReply(corrected)
+    const blocked = new Permission.BlockedError({
+      permission: SkillTool.name,
+      resources: [name],
+      rules: [],
+      reason: "本课程暂未开放这个技能。",
+    })
+    let rejection: Permission.CorrectedError | Permission.BlockedError | Permission.DeclinedError = corrected
+    yield* registerToolPlugin(SkillTool.Plugin)
+    yield* registerToolPlugin(JolliCourseSkills.Plugin).pipe(
+      Effect.provideService(JolliCourseSkills.Service, skills),
+      Effect.provideService(Permission.Service, {
+        ...permission,
+        assert: () => (rejection instanceof Permission.DeclinedError ? Effect.die(rejection) : Effect.fail(rejection)),
+      }),
+    )
+    const tools = yield* registry.snapshot()
+    const load = () =>
+      tools
+        .execute({
+          sessionID,
+          agent,
+          messageID: assistantMessageID,
+          call: { type: "tool-call", id, name: SkillTool.name, input: { id: name } },
+        })
+        .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope))
+    for (const denied of [corrected, blocked]) {
+      rejection = denied
+      const error = yield* load().pipe(Effect.flip)
+      expect(error.error).toBe(denied)
+      expect(toSessionError(error)).toEqual({ type: "permission.rejected", message: denied.message })
+      if (error.error instanceof Permission.CorrectedError)
+        expect(SessionFeedback.isInteractive(error.error)).toBe(true)
+    }
+    rejection = new Permission.DeclinedError()
+    const declined = yield* load().pipe(Effect.exit)
+    expect(declined._tag).toBe("Failure")
+    if (declined._tag === "Failure") expect(Cause.squash(declined.cause)).toBe(rejection)
+  }).pipe(Effect.scoped)
+  expect(sent.filter((request) => request.method === "POST")).toHaveLength(0)
+  const invoked = yield* invoke(Effect.void)
+  expect(invoked.content).toBe(JSON.stringify(reference))
+  expect(sent.filter((request) => request.method === "POST")).toHaveLength(1)
+  expect(sent.at(-1)?.headers["x-org-slug"]).toBe("math")
+  yield* bus.publish(SessionEvent.Tool.Success, {
+    sessionID,
+    assistantMessageID,
+    id,
+    metadata: { name, source: "course" },
+    content: [{ type: "text", text: JSON.stringify(reference) }],
+    executed: false,
+  })
+  const completed = yield* store.messageWithRefs(assistantMessageID)
+  expect(completed?.message.type).toBe("assistant")
+  const history = yield* store.messages({ sessionID })
+  expect(JolliCourseSkillHistory.read(history)).toEqual([reference])
+  expect(JSON.stringify(JolliCourseSkillHistory.checkpoint(history))).not.toContain("Practice equations")
+  active = other
+  expect(yield* owners.allows(sessionID, other, true)).toBe(false)
+  yield* invoke(Effect.void).pipe(Effect.flip)
+  expect(sent.filter((request) => request.method === "POST")).toHaveLength(1)
+  active = identity
+  const endStep = (assistantMessageID: SessionMessage.ID) =>
+    bus.publish(SessionEvent.Step.Ended, {
+      sessionID,
+      assistantMessageID,
+      finish: "stop",
+      cost: Money.USD.zero,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    })
+  yield* endStep(assistantMessageID)
+  const later = SessionMessage.ID.create()
+  yield* bus.publish(SessionEvent.Step.Started, { sessionID, assistantMessageID: later, agent, model, started: 2 })
+  const laterRefs = Array.from({ length: 51 }, (_, index) => ({
+    ...reference,
+    messageId: 100 + index,
+    toolCallId: Tool.CallID.make(`fork-skill-${index}`),
+  }))
+  yield* Effect.forEach(
+    laterRefs,
+    (ref) =>
+      bus.publishAll([
+        [SessionEvent.Tool.Input.Started, { sessionID, assistantMessageID: later, id: ref.toolCallId, name: "skill" }],
+        [
+          SessionEvent.Tool.Called,
+          { sessionID, assistantMessageID: later, id: ref.toolCallId, input: { id: name }, executed: false },
+        ],
+        [
+          SessionEvent.Tool.Success,
+          {
+            sessionID,
+            assistantMessageID: later,
+            id: ref.toolCallId,
+            metadata: { name, source: "course" },
+            content: [{ type: "text", text: JSON.stringify(ref) }],
+            executed: false,
+          },
+        ],
+      ]),
+    { discard: true },
+  )
+  yield* endStep(later)
+  yield* InstructionState.prepare(db, bus, Instructions.empty, sessionID)
+  yield* bus.publish(SessionEvent.Compaction.Started, { sessionID, reason: "auto" })
+  yield* bus.publish(
+    SessionEvent.Compaction.Ended,
+    { sessionID, reason: "auto", model, text: "", native: { messages: [Message.assistant("Source checkpoint")] } },
+    { metadata: JolliCourseSkillHistory.checkpoint(yield* store.messages({ sessionID })) },
+  )
+  const before = yield* sessions.fork({ sessionID, before: later })
+  const through = yield* sessions.fork({ sessionID })
+  expect((yield* store.messages({ sessionID: through.id })).some(SessionHistory.isNativeCompaction)).toBe(true)
+  const all = (yield* SessionHistory.entriesForRunner(db, through.id, Instructions.empty, model, {
+    restoreForkTranscript: true,
+  })).entries.map((entry) => entry.message)
+  expect(all.some(SessionHistory.isNativeCompaction)).toBe(false)
+  expect((yield* skills.restore(through, model, all).pipe(Effect.flip)).message).toContain("尚未同步")
+  expect(copies).toEqual([
+    { source: sessionID, destination: through.id, ids: [42, ...laterRefs.map((ref) => ref.messageId)] },
+  ])
+  partial = false
+  yield* Effect.all([skills.restore(through, model, all), skills.restore(through, model, all)], { concurrency: 2 })
+  expect(copies).toHaveLength(2)
+  yield* bus.publish(SessionEvent.Compaction.Started, { sessionID: through.id, reason: "auto" })
+  yield* bus.publish(SessionEvent.Compaction.Ended, {
+    sessionID: through.id,
+    reason: "auto",
+    model,
+    text: "",
+    native: { messages: [Message.assistant("Fork checkpoint")] },
+  })
+  const forkHistory = yield* SessionHistory.entriesForRunner(db, through.id, Instructions.empty, model, {
+    restoreForkTranscript: true,
+  })
+  expect(forkHistory.entries.filter((entry) => SessionHistory.isNativeCompaction(entry.message))).toHaveLength(1)
+  const old = yield* store.messages({ sessionID: before.id })
+  yield* skills.restore(before, model, old)
+  expect(copies.at(-1)).toEqual({ source: sessionID, destination: before.id, ids: [42] })
+
+  const fork = yield* sessions.fork({ sessionID: before.id })
+  const raw = yield* store.messages({ sessionID: fork.id })
+  const restarted = yield* buildSkills
+  const restored = yield* restarted.restore(fork, model, raw)
+  if (!restored) return yield* Effect.die("Missing fork remapping")
+  expect(copies).toHaveLength(4)
+  expect(copies.at(-1)).toEqual({ source: before.id, destination: fork.id, ids: [1042] })
+  expect(JolliCourseSkillHistory.read(restored.messages)).toEqual([{ ...reference, messageId: 2042 }])
+  expect(JolliCourseSkillHistory.read(yield* store.messages({ sessionID: fork.id }))).toEqual([reference])
+  active = other
+  yield* restarted.restore(fork, model, raw).pipe(Effect.flip)
+  expect(copies).toHaveLength(4)
+  return { references: JolliCourseSkillHistory.read(history), fork, raw, restored }
+})

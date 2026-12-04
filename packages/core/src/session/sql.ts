@@ -1,4 +1,14 @@
-import { blob, sqliteTable, text, integer, index, primaryKey, real, uniqueIndex } from "drizzle-orm/sqlite-core"
+import {
+  blob,
+  sqliteTable,
+  text,
+  integer,
+  index,
+  primaryKey,
+  real,
+  uniqueIndex,
+  type AnySQLiteColumn,
+} from "drizzle-orm/sqlite-core"
 import { sql } from "drizzle-orm"
 import { directoryColumn, pathColumn } from "../database/path.js"
 import { ProjectTable } from "../project/sql.js"
@@ -17,6 +27,8 @@ import type { Session } from "@opencode/schema/session"
 import type { CompactionPayload, MovePayload, SyntheticPayload } from "@opencode/schema/session-inbox"
 import type { RevertV1 } from "@opencode/schema/session-revert"
 import type { Schema } from "effect"
+import type { SessionFeedback } from "./feedback.js"
+import type { SessionAdmission } from "./admission.js"
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 type SessionMessageData = DistributiveOmit<
@@ -36,7 +48,12 @@ export const SessionTable = sqliteTable(
     workspace_id: text().$type<Workspace.ID>(),
     parent_id: text().$type<SessionSchema.ID>(),
     fork_session_id: text().$type<SessionSchema.ID>(),
+    /** Verified source at projection time. Deleting it invalidates this link even if its ID is reused. */
+    source_session_id: text()
+      .$type<SessionSchema.ID>()
+      .references((): AnySQLiteColumn => SessionTable.id, { onDelete: "set null" }),
     fork_boundary: text({ mode: "json" }).$type<Session.ForkBoundary>(),
+    fork_message_prefix: text(),
     slug: text().notNull(),
     directory: directoryColumn().notNull(),
     path: pathColumn(),
@@ -77,6 +94,7 @@ export const SessionTable = sqliteTable(
     index("session_v2_project_idx").on(table.project_id),
     index("session_v2_workspace_idx").on(table.workspace_id),
     index("session_v2_parent_idx").on(table.parent_id),
+    index("session_v2_source_idx").on(table.source_session_id),
     index("session_v2_time_suspended_idx")
       .on(table.time_suspended)
       .where(sql`${table.time_suspended} is not null`),
@@ -93,6 +111,7 @@ export const SessionMessageTable = sqliteTable(
       .references(() => SessionTable.id, { onDelete: "cascade" }),
     type: text().$type<SessionMessage.Type>().notNull(),
     seq: integer().notNull(),
+    admission_seq: integer().references(() => SessionAdmissionTable.sequence),
     ...Timestamps,
     data: text({ mode: "json" }).notNull().$type<SessionMessageData>(),
   },
@@ -141,6 +160,7 @@ export const SessionInboxTable = sqliteTable(
       .notNull(),
     delivery: text().$type<SessionInbox.Delivery>().notNull(),
     enqueued_seq: integer().notNull(),
+    admission_seq: integer().references(() => SessionAdmissionTable.sequence),
     time_created: integer()
       .notNull()
       .$default(() => Date.now()),
@@ -149,6 +169,54 @@ export const SessionInboxTable = sqliteTable(
     index("session_inbox_session_delivery_seq_idx").on(table.session_id, table.delivery, table.enqueued_seq),
     uniqueIndex("session_inbox_session_enqueued_seq_idx").on(table.session_id, table.enqueued_seq),
   ],
+)
+
+/**
+ * Native admission facts survive Inbox consumption and parent deletion. Forked messages reference
+ * the same fact instead of minting new student input. AUTOINCREMENT prevents sequence reuse.
+ */
+export const SessionAdmissionTable = sqliteTable(
+  "session_admission",
+  {
+    sequence: integer().primaryKey({ autoIncrement: true }),
+    message_id: text().$type<SessionMessage.ID>().notNull(),
+    session_id: text().$type<SessionSchema.ID>().notNull(),
+    origin: text().$type<SessionAdmission.Origin>().notNull(),
+    delegation: text({ mode: "json" }).$type<SessionAdmission.Delegation>(),
+    report: text({ mode: "json" }).$type<SessionAdmission.SubagentReport>(),
+    command: text({ mode: "json" }).$type<SessionAdmission.CommandText>(),
+  },
+  (table) => [index("session_admission_message_session_idx").on(table.message_id, table.session_id)],
+)
+
+export const SessionToolFeedbackTable = sqliteTable(
+  "session_tool_feedback",
+  {
+    message_id: text()
+      .$type<SessionMessage.ID>()
+      .notNull()
+      .references(() => SessionMessageTable.id, { onDelete: "cascade" }),
+    call_id: text().notNull(),
+    proof: text({ mode: "json" }).notNull().$type<SessionFeedback.Proof>(),
+  },
+  (table) => [primaryKey({ columns: [table.message_id, table.call_id] })],
+)
+
+export const SessionCommandTable = sqliteTable(
+  "session_command",
+  {
+    message_id: text().$type<SessionMessage.ID>().primaryKey(),
+    session_id: text()
+      .$type<SessionSchema.ID>()
+      .notNull()
+      .references(() => SessionTable.id, { onDelete: "cascade" }),
+    name: text().notNull(),
+    admission_seq: integer().references(() => SessionAdmissionTable.sequence),
+    dispatched: integer({ mode: "boolean" }).notNull().default(false),
+    completed_message_id: text().$type<SessionMessage.ID>(),
+    abandoned: integer({ mode: "boolean" }).notNull().default(false),
+  },
+  (table) => [index("session_command_session_idx").on(table.session_id)],
 )
 
 export const InstructionEntryTable = sqliteTable(

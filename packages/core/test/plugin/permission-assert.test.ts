@@ -17,6 +17,7 @@ const permission = Layer.succeed(
   Permission.Service,
   Permission.Service.of({
     close: Effect.void,
+    requiresPayload: () => Effect.succeed(true),
     ask: (input) => Effect.succeed({ id: input.id ?? Permission.ID.create(), effect: "ask" }),
     assert: (input) => {
       asserted.push(input)
@@ -27,8 +28,10 @@ const permission = Layer.succeed(
       return Effect.void
     },
     assertNotDenied: () => Effect.void,
+    assertOutlet: () => Effect.void,
     allows: () => Effect.succeed(false),
     reply: () => Effect.void,
+    interaction: () => Effect.die("No interactive UI in this fixture"),
     get: () => Effect.succeed(undefined),
     forSession: () => Effect.succeed([]),
     list: () => Effect.succeed([]),

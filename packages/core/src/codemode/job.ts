@@ -6,6 +6,7 @@ import { extension } from "mime-types"
 import { Flag } from "../flag.js"
 import { Job } from "../job.js"
 import { BackgroundResult } from "../session/background-result.js"
+import { SessionAdmission } from "../session/admission.js"
 import type { Session } from "../session.js"
 import type { Tool } from "../tool.js"
 import { ToolOutput } from "../tool-output.js"
@@ -127,9 +128,9 @@ export const make = Effect.fnUntraced(function* (
               ? { ...info, output: yield* truncate([info.output ?? info.error, ...paths].join("\n")) }
               : info,
           )
-          yield* synthetic({ id: notificationID, sessionID, ...message }).pipe(
-            Effect.catchTag("Session.NotFoundError", () => Effect.void),
-          )
+          yield* SessionAdmission.withAutomation({ sessionID, id: notificationID }, (id) =>
+            synthetic({ id, sessionID, ...message }),
+          ).pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void))
           yield* jobs.completeBackground(notificationID)
         }).pipe(Effect.interruptible, Effect.forkIn(scope))
         const text = `Script ${id} is still running; its result will arrive in this session.`

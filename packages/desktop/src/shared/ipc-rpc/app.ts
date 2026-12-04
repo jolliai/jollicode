@@ -3,11 +3,17 @@ import { Rpc, RpcGroup } from "effect/rpc"
 
 const ServerReadyData = Schema.Struct({
   url: Schema.String,
+  localInteraction: Schema.optionalKey(Schema.Literal(true)),
 })
 
 export const AppAwaitInitialization = Rpc.make("AppAwaitInitialization", { success: ServerReadyData })
 
 export const AppReconnectService = Rpc.make("AppReconnectService", { success: ServerReadyData })
+
+export const AppLocalInteraction = Rpc.make("AppLocalInteraction", {
+  payload: { origin: Schema.String, target: Schema.String, body: Schema.String },
+  success: Schema.Struct({ status: Schema.Number, body: Schema.String }),
+})
 
 // The renderer listens for DeepLinksOpened before it reports ready, and acknowledges each delivery once handled.
 export const AppReadyDeepLinks = Rpc.make("AppReadyDeepLinks")
@@ -84,6 +90,7 @@ export const AppRelaunch = Rpc.make("AppRelaunch")
 export const AppRpcs = RpcGroup.make(
   AppAwaitInitialization,
   AppReconnectService,
+  AppLocalInteraction,
   AppReadyDeepLinks,
   AppAcknowledgeDeepLinks,
   AppIsFirstLaunchOnboardingPending,

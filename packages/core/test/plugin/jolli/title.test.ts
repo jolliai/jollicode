@@ -2,8 +2,9 @@ import { describe, expect } from "bun:test"
 import { Effect, Fiber, Layer } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { TestClock } from "effect/testing"
-import type { GatewayRequest } from "../../../src/plugin/jolli/api.js"
-import { syncTitle } from "../../../src/plugin/jolli/title.js"
+import { Credential } from "@opencode/core/credential"
+import { scopedRequest, type GatewayRequest } from "../../../src/plugin/jolli/api.js"
+import { syncAcceptedTitle, syncTitle } from "../../../src/plugin/jolli/title.js"
 import { it } from "../../lib/effect.js"
 
 const REQUEST: GatewayRequest = { origin: "https://acme.jolli.ai", token: "jwt", identity: "student-a" }
@@ -107,3 +108,54 @@ describe("syncTitle", () => {
     }),
   )
 })
+
+for (const switched of [false, true])
+  it.effect(
+    switched
+      ? "does not send a title retry with another account"
+      : "renews a refused title PATCH in its original scope",
+    () =>
+      Effect.gen(function* () {
+        const h = harness({ respond: (attempt) => (attempt === 1 ? json({}, 401) : json({})) })
+        const identity = {
+          generation: "original",
+          deployment: "https://auth.jolli.ai",
+          tenant: REQUEST.origin,
+          cacheIdentity: REQUEST.identity,
+          connection: {
+            type: "credential",
+            id: Credential.ID.make("cred_title_sync"),
+            label: "Student",
+            method: "oauth",
+          },
+          source: "stored",
+        } as const
+        let renewed = false
+        yield* syncAcceptedTitle({
+          auth: {
+            current: () => Effect.succeed(identity),
+            localRequest: () => Effect.die("Title sync uses the current credential"),
+            assertCurrent: () => Effect.void,
+            request: (scope) =>
+              Effect.sync(() => ({
+                identity: renewed && switched ? { ...identity, generation: "other" } : identity,
+                request: scopedRequest({ ...REQUEST, token: renewed ? "renewed" : REQUEST.token }, scope),
+              })),
+            refused: () =>
+              Effect.sync(() => {
+                renewed = true
+                return "renewed"
+              }),
+          },
+          identity,
+          sessionID: "ses_title",
+          scope: { tenantSlug: "acme", orgSlug: "math" },
+          title: "Student title",
+          valid: Effect.succeed(true),
+        }).pipe(Effect.provide(h.layer))
+        expect(h.seen.map((request) => request.headers.authorization)).toEqual(
+          switched ? ["Bearer jwt"] : ["Bearer jwt", "Bearer renewed"],
+        )
+        expect(h.seen.map((request) => request.headers["x-org-slug"])).toEqual(switched ? ["math"] : ["math", "math"])
+      }),
+  )

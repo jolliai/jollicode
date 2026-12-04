@@ -6,18 +6,23 @@ import {
   LLMClient,
   isContextOverflowFailure,
   type ToolCall,
+  ToolFailure,
 } from "@opencode/ai/effect"
 import type { Agent } from "@opencode/schema/agent"
 import { Cause, Clock, Data, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect"
 import { SessionError } from "@opencode/schema/session-error"
+import { Database } from "../../database/database.js"
+import { SessionCommandCompletion } from "../command-completion.js"
 import { Bus } from "../../bus.js"
 import { Permission } from "../../permission.js"
+import { JolliSessionBinding } from "../../plugin/jolli/session-binding.js"
 import { Snapshot } from "../../snapshot.js"
 import { Tool } from "../../tool.js"
 import { ToolOutput } from "../../tool-output.js"
 import { QuestionTool } from "../../tool/plugin/question.js"
 import { StepFailedError } from "../error.js"
-import { SessionEvent } from "../event.js"
+import { TypedText } from "@opencode/jolli/typed-text"
+import { SessionFeedback } from "../feedback.js"
 import { SessionMessage } from "../message.js"
 import { SessionModelRequest } from "../model-request.js"
 import { SessionSchema } from "../schema.js"
@@ -35,6 +40,7 @@ export type Outcome = Data.TaggedEnum<{
     readonly freshAssistant?: boolean
   }
   RecoverFull: {}
+  ModelSwitched: {}
   Compacted: {}
   OutputLimit: { readonly needsContinuation: boolean }
 }>
@@ -50,7 +56,7 @@ interface Input {
   readonly assistantMessageID: SessionMessage.ID
   readonly agent: Agent.ID
   readonly model: SessionRunnerModel.Resolved
-  readonly prepared: Omit<SessionModelRequest.Prepared, "event">
+  readonly prepared: Omit<SessionModelRequest.Prepared, "event" | "optionsFor">
   /** Set when this attempt runs because an earlier one in the step scheduled a retry. */
   readonly retryAttempt?: number
   readonly retry: (
@@ -59,6 +65,8 @@ interface Input {
     retry: boolean,
   ) => Effect.Effect<{ readonly retry: false } | SessionRunnerRetry.Decision>
   readonly recoverContinuation: boolean
+  readonly switchModel?: (error: AIError) => Effect.Effect<"unhandled" | "switched" | "refused">
+  readonly servedModel?: Effect.Effect<SessionRunnerModel.Resolved | undefined, StepFailedError>
   /** A tool whose successful call ends this turn without another model step. */
   readonly endsTurnTool?: string
   /** The runner owns compaction policy; the attempt invokes it only before durable output. */
@@ -72,6 +80,7 @@ const RESULT_MISSING = { type: "tool.result-missing", message: "Provider did not
 /** Captures Location-scoped dependencies without introducing another service or execution loop. */
 export const make = Effect.gen(function* () {
   const bus = yield* Bus.Service
+  const database = yield* Database.Service
   const llm = yield* LLMClient.Service
   const snapshots = yield* Snapshot.Service
   const toolOutput = yield* ToolOutput.Service
@@ -82,6 +91,8 @@ export const make = Effect.gen(function* () {
     const pendingStartSnapshot = yield* snapshots.capture().pipe(Effect.forkScoped)
     const started = yield* Clock.currentTimeMillis
     let firstOutputAt: number | undefined
+    let usedModel = input.model
+    let responseObserved = false
     const modelAttributes = {
       "gen_ai.provider.name": input.model.ref.providerID,
       "gen_ai.request.model": input.model.ref.id,
@@ -95,7 +106,9 @@ export const make = Effect.gen(function* () {
       sessionID: input.sessionID,
       assistantMessageID: input.assistantMessageID,
       agent: input.agent,
-      model: input.model.ref,
+      get model() {
+        return usedModel.ref
+      },
       providerMetadataKey: input.model.model.route.providerMetadataKey ?? input.model.model.provider,
       pendingSnapshot: Fiber.join(pendingStartSnapshot),
       started,
@@ -139,6 +152,10 @@ export const make = Effect.gen(function* () {
       Stream.withSpan("LLM.stream", { attributes: modelAttributes }),
       Stream.runForEach((event) =>
         Effect.gen(function* () {
+          if (!responseObserved) {
+            responseObserved = true
+            if (input.servedModel) usedModel = (yield* input.servedModel) ?? usedModel
+          }
           if (publisher.record().providerFailed) return
           // Wait here, where cancellation still works, rather than inside the uninterruptible publish.
           if (!publisher.hasStarted()) yield* Fiber.join(pendingStartSnapshot)
@@ -147,19 +164,75 @@ export const make = Effect.gen(function* () {
             firstOutputAt = yield* Clock.currentTimeMillis
           if (event.type !== "tool-call" || event.providerExecuted) return
           const cancel = makeCancel()
+          let feedback: TypedText.Info | undefined
           toolRuns.push({
             call: event,
             cancel,
             fiber: yield* Effect.uninterruptibleMask((restore) =>
-              restore(executeTool(event, cancel)).pipe(
-                Effect.flatMap(toolOutput.truncate),
-                Effect.flatMap((outcome) => {
-                  if (input.endsTurnTool !== undefined && event.name === input.endsTurnTool) endsTurn = true
-                  return publisher.toolExecution(event.id, event.name, outcome)
-                }),
-                Effect.catchTag("Tool.Error", (error) =>
-                  publisher.failTool(event.id, toSessionError(error), error.metadata).pipe(Effect.asVoid),
+              SessionFeedback.capturing(
+                input.sessionID,
+                event.id,
+                (value) => {
+                  feedback = value
+                },
+                restore(executeTool(event, cancel)),
+              ).pipe(
+                Effect.flatMap(
+                  Effect.fnUntraced(function* (outcome) {
+                    const original = outcome.content.length === 1 ? outcome.content[0] : undefined
+                    const verified =
+                      original?.type === "text" && original.text === feedback?.text ? feedback : undefined
+                    // Ordinary tools may rewrite their results. A course request must not send rewritten student text
+                    // with the proof discarded.
+                    if (feedback && !verified && (yield* JolliSessionBinding.isProtected(database.db, input.sessionID)))
+                      return yield* new Tool.Error({ message: "The interactive answer could not be verified." })
+                    const bounded = yield* toolOutput.truncate(outcome)
+                    if (input.endsTurnTool !== undefined && event.name === input.endsTurnTool) endsTurn = true
+                    if (!verified || bounded === outcome || bounded.metadata?.truncated !== true)
+                      return yield* publisher.toolExecution(
+                        event.id,
+                        event.name,
+                        bounded,
+                        verified && SessionFeedback.proof(verified),
+                      )
+                    const prefix = bounded.content.length > 1 ? bounded.content[0] : undefined
+                    const marker = bounded.content.at(-1)
+                    if (
+                      marker?.type !== "text" ||
+                      (prefix && (prefix.type !== "text" || !verified.text.startsWith(prefix.text)))
+                    ) {
+                      if (yield* JolliSessionBinding.isProtected(database.db, input.sessionID))
+                        return yield* new Tool.Error({ message: "The interactive answer could not be verified." })
+                      return yield* publisher.toolExecution(event.id, event.name, bounded)
+                    }
+                    const clipped = TypedText.join(
+                      [prefix?.type === "text" ? TypedText.slice(verified, 0, prefix.text.length) : "", marker.text],
+                      "\n",
+                    )
+                    yield* publisher.toolExecution(
+                      event.id,
+                      event.name,
+                      {
+                        ...bounded,
+                        content: [{ type: "text", text: clipped.text }],
+                      },
+                      SessionFeedback.proof(clipped),
+                    )
+                  }),
                 ),
+                Effect.catchTag("Tool.Error", (error) => {
+                  const failure = toSessionError(error)
+                  let cause = error.error
+                  while (cause instanceof Tool.Error || cause instanceof ToolFailure) cause = cause.error
+                  const proof =
+                    cause instanceof Permission.CorrectedError &&
+                    SessionFeedback.isInteractive(cause) &&
+                    failure.type === "permission.rejected" &&
+                    failure.message === cause.feedback
+                      ? SessionFeedback.proof(SessionFeedback.rejection(failure.message))
+                      : undefined
+                  return publisher.failTool(event.id, failure, error.metadata, proof).pipe(Effect.asVoid)
+                }),
               ),
             ).pipe(Effect.forkScoped),
           })
@@ -226,6 +299,11 @@ export const make = Effect.gen(function* () {
             : undefined
         const llmFailure = streamFailure instanceof AIError ? streamFailure : unknownFinish
         const llmError = llmFailure && !recorded.providerFailed ? toSessionError(llmFailure) : undefined
+        const switched =
+          llmFailure && input.switchModel && !publisher.hasStarted()
+            ? yield* restore(input.switchModel(llmFailure))
+            : "unhandled"
+        if (switched === "switched") return Outcome.ModelSwitched()
         const tokens = recorded.finish?.usage
         yield* Effect.annotateCurrentSpan({
           ...(firstOutputAt === undefined ? {} : { "opencode.llm.first_output_ms": firstOutputAt - started }),
@@ -248,7 +326,7 @@ export const make = Effect.gen(function* () {
         )
           return Outcome.RecoverFull()
         const retry =
-          llmFailure && llmError && !isContextOverflowFailure(llmFailure)
+          llmFailure && llmError && switched === "unhandled" && !isContextOverflowFailure(llmFailure)
             ? yield* restore(
                 input.retry(
                   llmFailure,
@@ -293,6 +371,8 @@ export const make = Effect.gen(function* () {
         }
 
         const record = publisher.record()
+        const needsContinuation =
+          !endsTurn && input.prepared.request.toolChoice?.type !== "none" && record.needsContinuation
         if (record.finish || record.failure) {
           const startSnapshot = yield* Fiber.join(pendingStartSnapshot)
           const snapshot = yield* snapshots.capture()
@@ -304,20 +384,29 @@ export const make = Effect.gen(function* () {
                     .files({ from: startSnapshot, to: snapshot })
                     .pipe(Effect.orElseSucceed(() => undefined))
               : undefined
-          const usage = record.finish ? SessionUsage.record(record.finish.usage, input.model.cost) : undefined
+          const usage = record.finish ? SessionUsage.record(record.finish.usage, usedModel.cost) : undefined
           if (usage) yield* Effect.annotateCurrentSpan("opencode.usage.cost_usd", usage.cost)
           if (record.failure) yield* publisher.publishStepFailure({ ...usage, snapshot, files })
           if (record.finish && usage && !record.failure)
-            yield* bus.publish(SessionEvent.Step.Ended, {
-              sessionID: input.sessionID,
-              assistantMessageID: yield* publisher.startAssistant(),
-              finish: record.finish.finish,
-              rawFinish: record.finish.rawFinish,
-              native: record.finish.native,
-              ...usage,
-              snapshot,
-              files,
-            })
+            yield* SessionCommandCompletion.finishStep(
+              database.db,
+              bus,
+              {
+                sessionID: input.sessionID,
+                assistantMessageID: yield* publisher.startAssistant(),
+                finish: record.finish.finish,
+                rawFinish: record.finish.rawFinish,
+                native: record.finish.native,
+                ...usage,
+                snapshot,
+                files,
+              },
+              !needsContinuation &&
+                record.finish.finish !== "length" &&
+                !interrupted &&
+                !tools.failure &&
+                Exit.isSuccess(stream),
+            )
         }
 
         if (llmError && retry?.retry && tools.declines.length === 0 && !tools.interrupted)
@@ -331,8 +420,6 @@ export const make = Effect.gen(function* () {
         if (tools.interrupted && tools.failure) return yield* Effect.failCause(tools.failure)
         if (tools.interrupted && Exit.isFailure(joined)) return yield* Effect.failCause(joined.cause)
         if (record.failure) return yield* new StepFailedError({ error: record.failure })
-        const needsContinuation =
-          !endsTurn && input.prepared.request.toolChoice?.type !== "none" && record.needsContinuation
         if (record.finish?.finish === "length") return Outcome.OutputLimit({ needsContinuation })
         return Outcome.Completed({ needsContinuation })
       }),

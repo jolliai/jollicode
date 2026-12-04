@@ -3,8 +3,9 @@ export * as SubagentCompletion from "./subagent-completion.js"
 import { Effect } from "effect"
 import { BackgroundResult } from "./background-result.js"
 import type { Job } from "../job.js"
+import { SessionAdmission } from "./admission.js"
 import type { SessionBackground } from "./background.js"
-import type { SessionMessage } from "./message.js"
+import { SessionMessage } from "./message.js"
 import type { SessionSchema } from "./schema.js"
 
 export const NO_TEXT = "Subagent completed without a text response."
@@ -44,6 +45,13 @@ export const truncate = (value: string, max: number) => {
 
 const STILL_RUNNING = "\n\nBackground work still running:\n"
 
+export function render(childSessionID: SessionSchema.ID, state: string, description: string, body: string) {
+  return BackgroundResult.render(
+    `kind="subagent" sessionID="${childSessionID}" state="${state}" description="${description}"`,
+    body,
+  )
+}
+
 export function formatBody(
   body: string,
   childSessionID: SessionSchema.ID,
@@ -81,15 +89,20 @@ export const deliver = Effect.fnUntraced(function* <E>(
   // Older rows lack the snapshot. Replay their recorded job status and preserve the full report body.
   const state = input.status === "completed" && recovery.outstanding?.length ? "running" : input.status
   const formatted = formatBody(body, recovery.childSessionID, recovery.outstanding)
-  yield* sessions.synthetic({
-    ...(input.notificationID ? { id: input.notificationID } : {}),
-    sessionID: recovery.parentSessionID,
-    description: recovery.description,
-    text: BackgroundResult.render(
-      `kind="subagent" sessionID="${recovery.childSessionID}" state="${state}" description="${recovery.description}"`,
-      formatted,
-    ),
-    metadata: { source: "subagent", childID: recovery.childSessionID, agent: recovery.agent, state: input.status },
-  })
+  const id = input.notificationID ?? SessionMessage.ID.create()
+  yield* SessionAdmission.withSubagentReport(
+    {
+      sessionID: recovery.parentSessionID,
+      messageID: id,
+      report: { childSessionID: recovery.childSessionID, result: state === "completed" ? recovery.result : undefined },
+    },
+    sessions.synthetic({
+      id,
+      sessionID: recovery.parentSessionID,
+      description: recovery.description,
+      text: render(recovery.childSessionID, state, recovery.description, formatted),
+      metadata: { source: "subagent", childID: recovery.childSessionID, agent: recovery.agent, state: input.status },
+    }),
+  )
   if (input.notificationID) yield* jobs.completeBackground(input.notificationID)
 })

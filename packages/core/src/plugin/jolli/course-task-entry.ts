@@ -1,0 +1,394 @@
+export * as JolliCourseTaskEntry from "./course-task-entry.js"
+
+import { orgScopedId, parseCourseBinding, parseOrgScopedId, sameOrg } from "@opencode/jolli/org-scoped-id"
+import { assignmentFromGateway, courseTaskChoices } from "./course-task-picker.js"
+import { define } from "@opencode/plugin/effect/plugin"
+import { Model } from "@opencode/schema/model"
+import { Jolli } from "@opencode/schema/jolli"
+import { makeLocationNode } from "@opencode/util/effect/app-node"
+import { httpClient } from "@opencode/util/effect/app-node-platform"
+import { Clock, Context, DateTime, Effect, Layer, Schema, Scope } from "effect"
+import { FetchHttpClient, HttpClient } from "effect/http"
+import { Flag } from "../../flag.js"
+import { Git } from "../../git.js"
+import { KV } from "../../kv.js"
+import { Location } from "../../location.js"
+import { PermissionConstraints } from "../../permission/constraints.js"
+import { Rpc } from "../../rpc.js"
+import { Session } from "../../session.js"
+import { SessionSchema } from "../../session/schema.js"
+import { SessionStore } from "../../session/store.js"
+import { fetchStudentAssignment, fetchStudentAssignments, startTaskSession, turnInAssignment } from "./api.js"
+import { assignmentGroupLines, assignmentSummary, todoAssignments } from "@opencode/jolli/assignment"
+import { projectCatalog, today } from "@opencode/jolli/catalog"
+import { JolliCourseTaskBinding } from "./course-task-binding.js"
+import { JolliAuth } from "./auth.js"
+import { JolliCourseOwner } from "./course-owner.js"
+import { JolliCourseRequest } from "./course-request.js"
+import { JolliHost } from "./host.js"
+import { JolliSessionBinding } from "./session-binding.js"
+import { JolliCourseAssignmentTurnIn } from "./course-assignment-turn-in.js"
+
+const gatewayError = Schema.Struct({ error: Schema.String })
+const whichAssignment = Schema.Struct({ courseId: Schema.String, assignmentId: Schema.String })
+
+export const Definition = Rpc.define({
+  id: "jolli.course-task",
+  methods: {
+    list: {
+      input: Schema.Struct({}),
+      output: Schema.Union([Schema.Struct({ assignments: Schema.Array(Jolli.CourseAssignmentChoice) }), gatewayError]),
+    },
+    tasks: {
+      input: whichAssignment,
+      output: Schema.Union([
+        Schema.Struct({
+          tasks: Schema.Array(Jolli.CourseTaskChoice),
+          turnIn: Jolli.CourseTurnInStatus,
+          group: Schema.optionalKey(Jolli.CourseAssignmentGroup),
+        }),
+        gatewayError,
+      ]),
+    },
+    turnIn: {
+      input: Schema.Struct({
+        ...whichAssignment.fields,
+        confirmationID: Schema.String,
+        decision: Schema.Literals(["confirm", "reject"]),
+      }),
+      output: Jolli.CourseTurnInAnswer,
+    },
+    start: {
+      input: Schema.Struct({
+        ...JolliCourseTaskBinding.Task.fields,
+        sessionID: SessionSchema.ID,
+        courseId: Schema.String,
+        assistantId: Schema.String,
+        model: Model.Ref,
+        groupID: Schema.optionalKey(Schema.Number),
+      }),
+      output: Schema.Union([
+        Schema.Struct({ sessionID: SessionSchema.ID, opener: Schema.optionalKey(Schema.String) }),
+        gatewayError,
+      ]),
+    },
+    get: { input: Schema.Struct({ sessionID: SessionSchema.ID }), output: Schema.NullOr(JolliCourseTaskBinding.Task) },
+  },
+  events: {},
+})
+
+interface Interface {
+  readonly list: () => Effect.Effect<typeof Definition.methods.list.output.Type>
+  readonly tasks: (input: typeof whichAssignment.Type) => Effect.Effect<typeof Definition.methods.tasks.output.Type>
+  readonly turnIn: (input: JolliCourseAssignmentTurnIn.Reply) => Effect.Effect<typeof Jolli.CourseTurnInAnswer.Type>
+  readonly start: (
+    input: typeof Definition.methods.start.input.Type,
+  ) => Effect.Effect<typeof Definition.methods.start.output.Type>
+  readonly get: (
+    input: typeof Definition.methods.get.input.Type,
+  ) => Effect.Effect<typeof Definition.methods.get.output.Type>
+}
+export class Service extends Context.Service<Service, Interface>()("@opencode/JolliCourseTaskEntry") {}
+
+export const layer = Layer.effect(
+  Service,
+  Effect.gen(function* () {
+    const flags = yield* Flag.Service
+    const auth = yield* JolliAuth.Service
+    const host = yield* JolliHost.Service
+    const location = yield* Location.Service
+    const sessions = yield* Session.Service
+    const verified = yield* JolliCourseTaskBinding.Service
+    const store = yield* SessionStore.Service
+    const owners = yield* JolliCourseOwner.Service
+    const kv = yield* KV.Service
+    const http = yield* HttpClient.HttpClient
+    const git = yield* Git.Service
+    const interactive = yield* PermissionConstraints.ConfirmationChannel
+    const localEnabled = interactive ? flags.enabled("jolli_session") : Effect.succeed(false)
+    const enabled = Effect.andThen(Rpc.Interactive, (signed) => (signed ? localEnabled : Effect.succeed(false)))
+    const gateway = <A, E>(request: Effect.Effect<A, E, HttpClient.HttpClient>) =>
+      request.pipe(
+        Effect.provideService(HttpClient.HttpClient, http),
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      )
+    const picker = Effect.gen(function* () {
+      const snapshot = yield* host.load().pipe(Effect.timeout("5 seconds"))
+      if (!snapshot?.catalog) return
+      yield* auth.assertCurrent(snapshot.identity)
+      const now = yield* Clock.currentTimeMillis
+      const catalog = projectCatalog(snapshot.catalog, today(new Date(now)))
+      return { now, catalog, raw: snapshot.catalog, identity: snapshot.identity }
+    })
+    const details = Effect.fn("JolliCourseTaskEntry.details")(function* (input: typeof whichAssignment.Type) {
+      const target = JolliCourseAssignmentTurnIn.target(input)
+      if (!target) return
+      const data = yield* picker
+      const course = data?.catalog.courses.find(
+        (course) =>
+          course.id === input.courseId &&
+          !course.isStaff &&
+          (course.entryState === "open" || course.entryState === "ended"),
+      )
+      if (!data || !course) return
+      const account = yield* auth.request(target.org)
+      if (!account) return
+      yield* auth.assertCurrent(data.identity)
+      const assignment = yield* gateway(fetchStudentAssignment(account.request, target.courseId, target.assignmentId))
+      yield* auth.assertCurrent(data.identity)
+      if (assignment.courseId !== target.courseId || assignment.id !== target.assignmentId) return
+      const projected = yield* assignmentFromGateway(assignment, course, data.now, verified)
+      return {
+        ...data,
+        assignment,
+        projected: course.entryState === "open" ? projected : { ...projected, readyToTurnIn: false },
+        org: target.org,
+        open: course.entryState === "open",
+      }
+    })
+    const turnIn = yield* JolliCourseAssignmentTurnIn.make({
+      enabled,
+      isCurrent: (identity) =>
+        auth.assertCurrent(identity).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        ),
+      read: (input) => details(input).pipe(Effect.orElseSucceed(() => undefined)),
+      send: (input, read) =>
+        Effect.gen(function* () {
+          const target = JolliCourseAssignmentTurnIn.target(input)
+          if (!target) return
+          const account = yield* auth.request(target.org)
+          if (!account) return
+          yield* auth.assertCurrent(read.identity)
+          if (!(yield* enabled)) return
+          const group = read.assignment.group
+          const result = yield* gateway(
+            turnInAssignment(account.request, {
+              ...target,
+              ...(group
+                ? { expectedGroup: { id: group.id, memberIds: group.members.map((member) => member.id) } }
+                : {}),
+            }),
+          )
+          yield* auth.assertCurrent(read.identity)
+          if (
+            result.courseId === target.courseId &&
+            result.id === target.assignmentId &&
+            result.group?.id === group?.id
+          )
+            return result
+        }).pipe(Effect.orElseSucceed(() => undefined)),
+    })
+
+    return Service.of({
+      list: Effect.fn("JolliCourseTaskEntry.list")(function* () {
+        if (!(yield* enabled)) return { error: "请在本机可信交互会话中打开课程作业。" }
+        return yield* Effect.gen(function* () {
+          const data = yield* picker
+          if (!data) return { error: "无法读取课程目录，请检查 Jolli 登录状态。" }
+          const courses = data.catalog.courses.filter(
+            (course) => !course.isStaff && (course.entryState === "open" || course.entryState === "ended"),
+          )
+          const lists = yield* Effect.forEach(
+            courses,
+            (course) =>
+              Effect.gen(function* () {
+                const target = parseOrgScopedId(course.id)
+                if (!target) return
+                const account = yield* auth.request(target.org)
+                if (!account) return
+                yield* auth.assertCurrent(data.identity)
+                const list = yield* gateway(fetchStudentAssignments(account.request, target.id))
+                return { course, list }
+              }).pipe(Effect.orElseSucceed(() => undefined)),
+            { concurrency: 4 },
+          )
+          yield* auth.assertCurrent(data.identity)
+          const ready = lists.filter((item) => item !== undefined)
+          if (courses.length && !ready.length) return { error: "无法读取课程作业，请重试。" }
+          const completed = ready.flatMap((entry) =>
+            entry.list.completed.flatMap((item) =>
+              item.progress.turnedInAt && item.tasks?.some((task) => task.workedIn === "jolli_code")
+                ? [{ ...assignmentSummary(entry.course, item), turnedInAt: item.progress.turnedInAt }]
+                : [],
+            ),
+          )
+          return {
+            assignments: [
+              ...todoAssignments(
+                ready.filter((entry) => entry.course.entryState === "open"),
+                data.now,
+              ),
+              ...completed,
+            ].map((assignment) => ({
+              ...assignment,
+              id: orgScopedId(parseOrgScopedId(assignment.courseId)?.org, assignment.id),
+            })),
+          }
+        }).pipe(Effect.orElseSucceed(() => ({ error: "无法读取课程作业，请重试。" })))
+      }),
+      tasks: Effect.fn("JolliCourseTaskEntry.tasks")(function* (input) {
+        if (!(yield* enabled)) return { error: "请在本机可信交互会话中打开课程作业。" }
+        return yield* Effect.gen(function* () {
+          const data = yield* details(input)
+          if (!data) return { error: "无法确认当前课程作业。" }
+          const group = data.assignment.group
+          return {
+            tasks: data.open
+              ? courseTaskChoices(data.projected, data.catalog, data.raw.models, data.org, data.now)
+              : [],
+            turnIn: yield* turnIn.status(input, data),
+            ...(group
+              ? {
+                  group: {
+                    id: group.id,
+                    lines: assignmentGroupLines(group),
+                    submitted: data.assignment.parts.flatMap((part, index) =>
+                      part.submission
+                        ? [`Task ${index + 1} · Handed in by ${part.submission.submittedByName ?? "a group member"}`]
+                        : [],
+                    ),
+                  },
+                }
+              : {}),
+          }
+        }).pipe(Effect.orElseSucceed(() => ({ error: "无法读取作业任务，请重试。" })))
+      }),
+      turnIn: turnIn.reply,
+      start: Effect.fn("JolliCourseTaskEntry.start")(function* (input) {
+        if (!(yield* enabled)) return { error: "请在本机可信交互会话中开启课程作业。" }
+        const binding = { courseId: input.courseId, assistantId: input.assistantId }
+        const target = parseCourseBinding(binding)
+        const assignment = parseOrgScopedId(input.assignmentId)
+        const part = parseOrgScopedId(input.partId)
+        if (!target || !assignment || !part || !sameOrg(assignment.org, target.org) || !sameOrg(part.org, target.org))
+          return { error: "作业、任务和课程必须属于同一组织。" }
+        return yield* Effect.gen(function* () {
+          const account = yield* auth.request(target.org)
+          if (!account) return { error: "请先登录课程账号。" }
+          yield* JolliCourseRequest.grant({ type: "course", selection: binding, target }, input.model, {
+            host,
+            identity: account.identity,
+          })
+          const sessionID = input.sessionID
+          const variant = input.model.variant ?? "default"
+          const existing = yield* store.get(sessionID)
+          const previous = JolliCourseTaskBinding.decode(yield* kv.get(JolliCourseTaskBinding.key(sessionID)))
+          const proof = previous._tag === "Some" ? previous.value : undefined
+          // A start that stopped between creating the Session and writing its proof left an empty Session. A retry
+          // with the same ID finishes claiming it; the ownership and binding checks below still apply.
+          const adopted =
+            existing !== undefined &&
+            proof === undefined &&
+            JolliSessionBinding.marked(existing.metadata) &&
+            !existing.parentID &&
+            !existing.fork &&
+            (yield* store.messages({ sessionID, limit: 1 })).length === 0
+          if (existing && !adopted) {
+            if (
+              !proof ||
+              proof.owner !== JolliCourseOwner.fingerprint(account.identity) ||
+              proof.courseId !== input.courseId ||
+              proof.assistantId !== input.assistantId ||
+              proof.task.assignmentId !== input.assignmentId ||
+              proof.task.partId !== input.partId ||
+              proof.groupID !== input.groupID ||
+              proof.createdAt !== DateTime.toEpochMillis(existing.time.created) ||
+              existing.location.directory !== location.directory ||
+              existing.location.workspaceID !== location.workspaceID ||
+              existing.model?.id !== input.model.id ||
+              existing.model?.providerID !== input.model.providerID ||
+              existing.model?.variant !== variant
+            )
+              return { error: "该会话标识已被占用。" }
+          }
+          const startHead =
+            existing && !adopted
+              ? proof?.startHead
+              : yield* git.repo
+                  .discover(location.directory)
+                  .pipe(
+                    Effect.flatMap((repository) =>
+                      repository ? git.history.head(repository) : Effect.succeed(undefined),
+                    ),
+                  )
+          const started = yield* gateway(
+            startTaskSession(account.request, {
+              courseId: target.courseId,
+              assignmentId: assignment.id,
+              partId: part.id,
+              publicSessionId: sessionID,
+            }),
+          )
+          if (
+            started.binding.courseId !== String(target.courseId) ||
+            started.binding.assistantId !== String(target.assistantId) ||
+            started.groupId !== input.groupID
+          )
+            return { error: "作业的课程或小组已改变，请重新打开作业。" }
+          yield* auth.assertCurrent(account.identity)
+          if (!(yield* enabled)) return { error: "当前课程入口已关闭。" }
+          const session =
+            existing ??
+            (yield* sessions.create({ id: sessionID, location, model: input.model, metadata: { jolli: binding } }))
+          if (session.parentID || session.fork || !(yield* owners.allows(session.id, account.identity, true)))
+            return { error: "无法保留作业会话的账号归属。" }
+          const selected = yield* JolliSessionBinding.read(store, session.id)
+          if (
+            selected.type !== "course" ||
+            selected.selection.courseId !== input.courseId ||
+            selected.selection.assistantId !== input.assistantId ||
+            session.location.directory !== location.directory ||
+            session.location.workspaceID !== location.workspaceID ||
+            session.model?.id !== input.model.id ||
+            session.model?.providerID !== input.model.providerID ||
+            session.model?.variant !== variant
+          )
+            return { error: "作业会话的课程绑定、模型或工作目录已改变。" }
+          yield* auth.assertCurrent(account.identity)
+          yield* kv.set(JolliCourseTaskBinding.key(session.id), {
+            ...binding,
+            owner: JolliCourseOwner.fingerprint(account.identity),
+            createdAt: DateTime.toEpochMillis(session.time.created),
+            ...(startHead === undefined ? {} : { startHead }),
+            ...(started.groupId === undefined ? {} : { groupID: started.groupId }),
+            task: { assignmentId: input.assignmentId, partId: input.partId },
+          })
+          return { sessionID: session.id, ...(started.opener === undefined ? {} : { opener: started.opener }) }
+        }).pipe(Effect.orElseSucceed(() => ({ error: "作业无法在当前课程账号或模型下开启。" })))
+      }),
+      get: Effect.fn("JolliCourseTaskEntry.get")(function* (input) {
+        if (!(yield* enabled)) return null
+        return (yield* verified(input.sessionID))?.proof.task ?? null
+      }),
+    })
+  }),
+)
+
+export const node = makeLocationNode({
+  service: Service,
+  layer,
+  deps: [
+    Flag.node,
+    JolliCourseTaskBinding.node,
+    Git.node,
+    JolliAuth.node,
+    JolliHost.node,
+    JolliCourseOwner.node,
+    Location.node,
+    Session.node,
+    SessionStore.node,
+    KV.node,
+    httpClient,
+    PermissionConstraints.confirmationChannelNode,
+  ],
+})
+
+export const Plugin = define<Service | Scope.Scope>({
+  id: "jolli.course-task",
+  effect: Effect.fn(function* (ctx) {
+    const tasks = yield* Service
+    yield* ctx.rpc.register(Definition, tasks).pipe(Effect.orDie)
+  }),
+})

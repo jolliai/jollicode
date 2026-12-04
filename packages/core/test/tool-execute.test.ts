@@ -4,12 +4,17 @@ import path from "path"
 import { CodeModeDiffs } from "@opencode/core/codemode/diffs"
 import { CodeModeApi } from "@opencode/core/codemode/api"
 import { CodeModeTool } from "@opencode/core/codemode/tool"
+import { CodeModeFetch } from "@opencode/core/codemode/fetch"
+import { CodeModeBun } from "@opencode/core/codemode/bun"
+import { CodeModeExecution } from "@opencode/core/codemode/execution"
+import type { Environment } from "@opencode/core/environment/index"
 import { ai, LanguageModel } from "@opencode/ai/effect"
 import { OpenAI } from "@opencode/ai/providers"
 import { compileRequest } from "@opencode/ai/testing"
 import { Location } from "@opencode/core/location"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Permission } from "@opencode/core/permission"
+import { PermissionConstraints } from "@opencode/core/permission/constraints"
 import { Tool } from "@opencode/core/tool"
 import { definition, execute } from "@opencode/core/tool/runtime"
 import { Agent } from "@opencode/schema/agent"
@@ -280,6 +285,65 @@ describe("Bun", () => {
       input.action === action
         ? Effect.fail(new Permission.BlockedError({ rules: [], permission: input.action, resources: input.resources }))
         : Effect.void,
+  })
+
+  test.each([true, false])(
+    "captures exact binary writes only when the current policy needs them: %s",
+    async (capture) => {
+      await using tmp = await tmpdir()
+      const captured: Array<PermissionConstraints.Execution | undefined> = []
+      const permission = permissionService({
+        requiresPayload: () => Effect.succeed(capture),
+        assert: (input) =>
+          Effect.gen(function* () {
+            if (input.action === "edit") captured.push(yield* PermissionConstraints.Execution)
+          }),
+      })
+      expect(
+        await run(
+          tmp.path,
+          'return await Bun.write("a.bin", new Uint8Array([255, 0, 42]))',
+          permission,
+          codeModeServices(tmp.path, permission),
+        ),
+      ).toBe(3)
+      expect(captured).toEqual([
+        capture
+          ? { type: "file-write", path: "a.bin", content: new Uint8Array([255, 0, 42]), append: false }
+          : undefined,
+      ])
+      expect(await Bun.file(path.join(tmp.path, "a.bin")).bytes()).toEqual(new Uint8Array([255, 0, 42]))
+    },
+  )
+
+  test("rejects an oversized guarded write before reading the old file or constructing its preview", async () => {
+    await using tmp = await tmpdir()
+    await Bun.write(path.join(tmp.path, "keep.txt"), "keep")
+    let reads = 0
+    const permission = permissionService({ assert: () => Effect.void })
+    const services = codeModeServices(tmp.path, permission, undefined, (files) => ({
+      read: (file, range) => {
+        reads++
+        return files.read(file, range)
+      },
+    }))
+    const result = await Effect.runPromise(
+      CodeModeBun.extension.globals.Bun.write(
+        "keep.txt",
+        new Uint8Array(PermissionConstraints.MAX_EXECUTION_BYTES + 1),
+      ).pipe(
+        Effect.provide(services),
+        Effect.provideService(Permission.Service, permission),
+        Effect.provideService(CodeModeExecution.Service, { ...context, signal: new AbortController().signal }),
+        Effect.result,
+      ),
+    )
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { message: "The file write is too large for the active permission policy." },
+    })
+    expect(reads).toBe(0)
+    expect(await Bun.file(path.join(tmp.path, "keep.txt")).text()).toBe("keep")
   })
 
   test("Bun and the bun module exist only with the experimental flag", async () => {
@@ -705,6 +769,83 @@ describe("fetch permissions", () => {
   })
   afterAll(() => server.stop(true))
 
+  for (const protocol of ["http", "opencode"] as const) {
+    test.each([true, false])(
+      `${protocol} bounds policy snapshots and skips them for ordinary bodies: %s`,
+      async (capture) => {
+        hits.length = 0
+        const captured: Array<PermissionConstraints.Execution | undefined> = []
+        const permission = permissionService({
+          requiresPayload: () => Effect.succeed(capture),
+          assert: () =>
+            Effect.gen(function* () {
+              captured.push(yield* PermissionConstraints.Execution)
+            }),
+        })
+        let apiCalls = 0
+        const result = await Effect.runPromise(
+          CodeModeFetch.extension.globals
+            .fetch(protocol === "http" ? `${server.url.origin}/allowed` : "opencode:///api/info", {
+              method: "POST",
+              body: new Blob([new Uint8Array(PermissionConstraints.MAX_EXECUTION_BYTES + 1)]),
+            })
+            .pipe(
+              Effect.provideService(Permission.Service, permission),
+              Effect.provideService(CodeModeExecution.Service, { ...context, signal: new AbortController().signal }),
+              Effect.provideService(CodeModeApi.Service, {
+                fetch: () =>
+                  Effect.sync(() => {
+                    apiCalls++
+                    return new Response("ok")
+                  }),
+              }),
+              Effect.result,
+            ),
+        )
+        if (capture) {
+          expect(result).toMatchObject({
+            _tag: "Failure",
+            failure: { message: "The request body is too large for the active permission policy." },
+          })
+          expect(captured).toEqual([])
+          expect(hits).toEqual([])
+          expect(apiCalls).toBe(0)
+          return
+        }
+        if (result._tag === "Failure") throw result.failure
+        expect(await result.success.response.text()).toBe("ok")
+        expect(captured).toMatchObject([{ type: "fetch", method: "POST", body: undefined, bodyOmitted: true }])
+        expect(hits).toEqual(protocol === "http" ? ["POST /allowed"] : [])
+        expect(apiCalls).toBe(protocol === "opencode" ? 1 : 0)
+      },
+    )
+  }
+
+  test("limits guarded BunFile reads before materializing an oversized upload", async () => {
+    await using tmp = await tmpdir()
+    await Bun.write(path.join(tmp.path, "large.bin"), "")
+    await fs.truncate(path.join(tmp.path, "large.bin"), PermissionConstraints.MAX_EXECUTION_BYTES + 2)
+    const reads: Array<Parameters<Environment.Files["read"]>[1]> = []
+    const services = codeModeServices(tmp.path, undefined, undefined, (files) => ({
+      read: (file, range) => {
+        reads.push(range)
+        return files.read(file, range)
+      },
+    }))
+    hits.length = 0
+    const result = await Effect.runPromise(
+      createCodeMode(new Map(), allowAll, services).execute(
+        {
+          code: `try { await fetch("${server.url.origin}/allowed", { method: "POST", body: Bun.file("large.bin") }) } catch (e) { return e.message }`,
+        },
+        context,
+      ),
+    )
+    expect(result.output.output).toBe("The request body is too large for the active permission policy.")
+    expect(reads).toEqual([{ offset: 0, length: PermissionConstraints.MAX_EXECUTION_BYTES + 1 }])
+    expect(hits).toEqual([])
+  })
+
   test("fetch asks the webfetch permission for its URL as the execute call", async () => {
     hits.length = 0
     const asked: Array<Permission.AssertInput> = []
@@ -729,6 +870,109 @@ describe("fetch permissions", () => {
         source: { type: "tool", messageID: context.messageID, id: context.id },
       },
     ])
+  })
+
+  test("invalid serialized requests remain catchable before permission or network work", async () => {
+    const requested: Permission.AssertInput[] = []
+    const permission = permissionService({
+      assert: (input) =>
+        Effect.sync(() => {
+          requested.push(input)
+        }),
+    })
+    const result = await Effect.runPromise(
+      createCodeMode(new Map(), permission).execute(
+        {
+          code: 'try { await fetch("not-a-valid-url") } catch (e) { return e.name }',
+        },
+        context,
+      ),
+    )
+    expect(result.output.output).toBe("TypeError")
+    expect(requested).toEqual([])
+  })
+
+  test("checks the serialized next-hop method, credentials and body before a redirect is sent", async () => {
+    const captured: Array<PermissionConstraints.Execution | undefined> = []
+    const record = Effect.gen(function* () {
+      captured.push(yield* PermissionConstraints.Execution)
+    })
+    const permission = permissionService({ assert: () => record, assertNotDenied: () => record })
+    const destination = Bun.serve({ port: 0, fetch: () => new Response("done") })
+    const redirect = Bun.serve({
+      port: 0,
+      fetch: (request) => Response.redirect(destination.url.href, Number(new URL(request.url).pathname.slice(1))),
+    })
+    try {
+      for (const status of [303, 307]) {
+        captured.length = 0
+        const result = await Effect.runPromise(
+          createCodeMode(new Map(), permission).execute(
+            {
+              code: `return await (await fetch("${redirect.url.origin}/${status}", {
+            method: "POST", headers: { Authorization: "secret", "X-Trace": "trace" }, body: "answer"
+          })).text()`,
+            },
+            context,
+          ),
+        )
+        expect(result.output.output).toBe("done")
+        expect(captured[0]).toMatchObject({
+          type: "fetch",
+          method: "POST",
+          body: new TextEncoder().encode("answer"),
+          headers: expect.arrayContaining([
+            ["authorization", "secret"],
+            ["x-trace", "trace"],
+          ]),
+        })
+        expect(captured[1]).toMatchObject({
+          type: "fetch",
+          url: destination.url.href,
+          method: status === 303 ? "GET" : "POST",
+          body: status === 303 ? undefined : new TextEncoder().encode("answer"),
+        })
+        const next = captured[1]
+        if (next?.type !== "fetch") throw new Error("Missing next-hop execution")
+        expect(new Headers(next.headers.map(([name, value]) => [name, value])).get("authorization")).toBeNull()
+        expect(new Headers(next.headers.map(([name, value]) => [name, value])).get("x-trace")).toBe("trace")
+      }
+    } finally {
+      redirect.stop(true)
+      destination.stop(true)
+    }
+  })
+
+  test("a file upload carries its sliced bytes and file origin only in private execution context", async () => {
+    await using tmp = await tmpdir()
+    await Bun.write(path.join(tmp.path, "answer.txt"), "hello")
+    let payload: PermissionConstraints.Execution | undefined
+    const asked: Permission.AssertInput[] = []
+    const permission = permissionService({
+      assert: (input) =>
+        Effect.gen(function* () {
+          asked.push(input)
+          if (input.action === "webfetch") payload = yield* PermissionConstraints.Execution
+        }),
+    })
+    const result = await Effect.runPromise(
+      createCodeMode(new Map(), permission, codeModeServices(tmp.path)).execute(
+        {
+          code: `return await (await fetch("${server.url.origin}/allowed", { method: "POST", body: Bun.file("answer.txt").slice(1, 4) })).text()`,
+        },
+        context,
+      ),
+    )
+    expect(result.output.output).toBe("ok")
+    expect(payload).toMatchObject({
+      type: "fetch",
+      body: new TextEncoder().encode("ell"),
+      file: { path: "answer.txt", offset: 1, length: 3 },
+    })
+    expect(asked.find((input) => input.action === "webfetch")?.metadata).toEqual({
+      method: "POST",
+      url: `${server.url.origin}/allowed`,
+    })
   })
 
   test("a redirect to a URL denied for webfetch is never requested", async () => {

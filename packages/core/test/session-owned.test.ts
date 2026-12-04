@@ -23,6 +23,7 @@ import { ProjectTable } from "../src/project/sql.js"
 import { AbsolutePath, RelativePath } from "../src/schema.js"
 import { InboxConflictError, NotFoundError, PromptConflictError } from "../src/session/error.js"
 import { SessionEvent } from "../src/session/event.js"
+import { SessionAdmission } from "../src/session/admission.js"
 import { SessionExecution } from "../src/session/execution.js"
 import { SessionInbox } from "../src/session/inbox.js"
 import { SessionMessage } from "../src/session/message.js"
@@ -167,6 +168,100 @@ const setup = Effect.fnUntraced(function* (options?: {
 })
 
 describe("Session-owned handles", () => {
+  it.live("keeps interactive provenance only for the submitted prompt fields", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup({
+        skills: () =>
+          Layer.mock(Skill.Service, {
+            get: () => Effect.succeed(skillInfo),
+            instructions: () => Effect.succeed(skillInfo.content),
+            files: () => Effect.succeed([]),
+          }),
+      })
+      const course = fixture.sessions.forSession(sessionID)
+      const ordinary = fixture.sessions.forSession(otherID)
+      yield* course.setMetadata({ metadata: { jolli: {} } })
+      const input = {
+        text: "Student prompt",
+        files: [{ uri: "data:text/plain,original", description: "Student attachment description" }],
+        skills: [{ id: skillInfo.id }],
+        resume: false,
+      }
+      const submit = (handle: typeof course) => {
+        const id = SessionMessage.ID.create()
+        return SessionAdmission.withOrigin("interactive", id, handle.prompt({ ...input, id }))
+      }
+
+      for (const field of ["text", "files", "skills"] as const) {
+        const hook = yield* fixture.hooks.register("session", "prompt", ({ prompt }) =>
+          Effect.sync(() => {
+            if (field === "text") prompt.text += " from a plugin"
+            if (field === "files" && prompt.files?.[0]) prompt.files[0].description = "Plugin attachment description"
+            if (field === "skills") prompt.skills = []
+          }),
+        )
+        expect(yield* submit(course).pipe(Effect.result)).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "Session.CourseInputError" },
+        })
+        expect(yield* course.inbox()).toEqual([])
+        if (field === "text") {
+          const rewritten = yield* submit(ordinary)
+          expect(rewritten.payload.text).toBe("Student prompt from a plugin")
+          yield* SessionInbox.promote(fixture.db, fixture.bus, ordinary.id, "steer")
+          expect(yield* SessionAdmission.snapshot(ordinary.id)).toMatchObject([
+            { messageID: rewritten.id, origin: "unknown" },
+          ])
+        }
+        yield* hook.dispose
+      }
+
+      const unchanged = yield* submit(course)
+      expect(unchanged.payload).toMatchObject({
+        text: input.text,
+        files: [{ data: "b3JpZ2luYWw=", description: input.files[0].description }],
+        skills: [{ id: skillInfo.id }],
+      })
+      yield* SessionInbox.promote(fixture.db, fixture.bus, course.id, "steer")
+      expect(yield* SessionAdmission.snapshot(course.id)).toMatchObject([
+        { messageID: unchanged.id, origin: "interactive" },
+      ])
+    }),
+  )
+
+  it.live("checks unsigned input scope once before preparation", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      let scopeReads = 0
+      const db = new Proxy(database.db, {
+        get(target, key, receiver) {
+          if (key === "get") {
+            return (...args: Parameters<typeof target.get>) => {
+              scopeReads++
+              return target.get(...args)
+            }
+          }
+          // oxlint-disable-next-line no-restricted-globals -- Forward unrelated database operations.
+          return Reflect.get(target, key, receiver)
+        },
+      })
+      const fixture = yield* setup().pipe(Effect.provideService(Database.Service, { db }))
+      const child = SessionSchema.ID.make("ses_owned_ordinary_child")
+      yield* fixture.bus.publish(SessionEvent.Created, {
+        sessionID: child,
+        parentID: sessionID,
+        projectID: Project.ID.global,
+        location: source,
+        slug: "ordinary-child",
+        version: "test",
+      })
+      yield* fixture.sessions.forSession(sessionID).prompt({ text: "Root", resume: false })
+      expect(scopeReads).toBe(0)
+      yield* fixture.sessions.forSession(child).prompt({ text: "Child", resume: false })
+      expect(scopeReads).toBe(1)
+    }),
+  )
+
   it.live("owns state changes and message reads without caller services or Location acquisition", () =>
     Effect.gen(function* () {
       const fixture = yield* setup()
@@ -761,8 +856,8 @@ describe("SessionPrompt preparation", () => {
       )
 
       expect(items[0]).toEqual(items[1])
-      expect(items[0]).toMatchObject({ type: "user", payload: { text: "Original" }, delivery: "steer" })
-      expect(items[0]?.payload.files?.[0]?.mime).toBe("text/plain")
+      expect(items[0]).toMatchObject({ item: { type: "user", payload: { text: "Original" }, delivery: "steer" } })
+      expect(items[0]?.item.payload.files?.[0]?.mime).toBe("text/plain")
       expect(input.text).toBe("Original")
       expect(yield* fixture.sessions.forSession(sessionID).inbox()).toEqual([])
       expect(fixture.wakes).toEqual([])

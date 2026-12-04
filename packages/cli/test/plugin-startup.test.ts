@@ -7,7 +7,12 @@ import { expect, test } from "bun:test"
 import { Clock, Effect, Fiber } from "effect"
 import { it } from "../../core/test/lib/effect"
 import { advance } from "../../core/test/lib/clock"
-import { expectedCatalogs, waitForIntegration, waitForModelCatalog } from "../src/services/plugin-startup"
+import {
+  expectedCatalogs,
+  REQUIRED_CATALOG_WAIT,
+  waitForIntegration,
+  waitForModelCatalog,
+} from "../src/services/plugin-startup"
 import { prepareRunTarget } from "../src/run/target"
 import { loadIntegrations, loadPolicies } from "../src/commands/handlers/auth/shared"
 
@@ -130,7 +135,7 @@ it.effect("returns a confirmed empty catalog and preserves safe failure details"
   }),
 )
 
-it.effect("changing catalog generations does not restart the twenty-second budget", () =>
+it.effect("changing catalog generations does not restart a required directory's budget", () =>
   Effect.gen(function* () {
     const clock = yield* Clock.Clock
     const started = clock.currentTimeMillisUnsafe()
@@ -146,8 +151,36 @@ it.effect("changing catalog generations does not restart the twenty-second budge
     )
     yield* advance(() => waiting.pollUnsafe() !== undefined)
     expect(yield* Fiber.join(waiting)).toMatchObject({ code: "timeout" })
-    expect(clock.currentTimeMillisUnsafe() - started).toBe(20_000)
+    expect(clock.currentTimeMillisUnsafe() - started).toBe(REQUIRED_CATALOG_WAIT)
     expect(generations.size).toBeGreaterThan(5)
+  }),
+)
+
+it.effect("a required directory waits past the optional budget for the server's own verdict", () =>
+  Effect.gen(function* () {
+    const clock = yield* Clock.Clock
+    const started = clock.currentTimeMillisUnsafe()
+    // The server fails a refresh at its 45-second deadline; the CLI must still be waiting then.
+    const sdk = client(() =>
+      response(
+        integration(
+          clock.currentTimeMillisUnsafe() - started < 45_000
+            ? catalog("loading")
+            : { ...catalog("failed"), error: { code: "timeout", message: "Directory refresh timed out" } },
+        ),
+      ),
+    )
+    const waiting = yield* waitForModelCatalog(sdk, { location, integrationID: "managed" }).pipe(
+      Effect.flip,
+      Effect.forkChild({ startImmediately: true }),
+    )
+    yield* advance(() => waiting.pollUnsafe() !== undefined)
+    expect(yield* Fiber.join(waiting)).toMatchObject({
+      code: "failed",
+      message: "Model catalog for managed failed: Directory refresh timed out",
+    })
+    expect(clock.currentTimeMillisUnsafe() - started).toBeGreaterThanOrEqual(45_000)
+    expect(clock.currentTimeMillisUnsafe() - started).toBeLessThan(REQUIRED_CATALOG_WAIT)
   }),
 )
 

@@ -29,6 +29,8 @@ import { SessionSchema } from "./schema.js"
 import { SessionStored } from "./stored.js"
 import { SessionInboxTable, SessionMessageTable } from "./sql.js"
 import { SessionHistory } from "./history.js"
+import { SessionAdmission } from "./admission.js"
+import { Event } from "@opencode/schema/event"
 
 type DatabaseService = Database.Interface["db"]
 
@@ -209,29 +211,37 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
   }) {
     const existing = yield* reconcile({ ...request, type: request.item.type, delivery: request.item.delivery })
     if (existing !== undefined) return existing
-    const admitted = yield* bus
-      .publish(SessionEvent.InboxEnqueued, {
-        inboxID: request.id,
-        sessionID: request.sessionID,
-        item: request.item,
-      })
-      .pipe(
-        Effect.map((event) =>
-          Info.make({
-            id: request.id,
+    const eventID = Event.ID.create()
+    const admitted = yield* SessionAdmission.locally(
+      { eventID, messageID: request.id, sessionID: request.sessionID },
+      bus
+        .publish(
+          SessionEvent.InboxEnqueued,
+          {
+            inboxID: request.id,
             sessionID: request.sessionID,
-            time: { created: DateTime.makeUnsafe(event.created) },
-            ...request.item,
-          }),
+            item: request.item,
+          },
+          { id: eventID },
+        )
+        .pipe(
+          Effect.map((event) =>
+            Info.make({
+              id: request.id,
+              sessionID: request.sessionID,
+              time: { created: DateTime.makeUnsafe(event.created) },
+              ...request.item,
+            }),
+          ),
+          Effect.catchDefect((defect) =>
+            defect instanceof LifecycleConflict
+              ? find(db, request.id).pipe(
+                  Effect.flatMap((stored) => (stored === undefined ? Effect.fail(defect) : Effect.succeed(stored))),
+                )
+              : Effect.die(defect),
+          ),
         ),
-        Effect.catchDefect((defect) =>
-          defect instanceof LifecycleConflict
-            ? find(db, request.id).pipe(
-                Effect.flatMap((stored) => (stored === undefined ? Effect.fail(defect) : Effect.succeed(stored))),
-              )
-            : Effect.die(defect),
-        ),
-      )
+    )
     if (!matches(admitted, { ...request, type: request.item.type }))
       return yield* new LifecycleConflict({ id: request.id })
     return admitted
@@ -326,6 +336,7 @@ export const projectAdmitted = Effect.fn("SessionInbox.projectAdmitted")(functio
   db: DatabaseService,
   request: {
     readonly enqueuedSeq: number
+    readonly eventID: Event.ID
     readonly id: SessionMessage.ID
     readonly sessionID: SessionSchema.ID
     readonly item: Item
@@ -356,6 +367,12 @@ export const projectAdmitted = Effect.fn("SessionInbox.projectAdmitted")(functio
       payload,
       delivery: request.item.delivery,
       enqueued_seq: request.enqueuedSeq,
+      admission_seq: yield* SessionAdmission.project(db, {
+        eventID: request.eventID,
+        messageID: request.id,
+        sessionID: request.sessionID,
+        type: request.item.type,
+      }),
       time_created: request.timeCreated,
     })
     .onConflictDoNothing()
@@ -391,13 +408,30 @@ export const projectDelivered = Effect.fn("SessionInbox.projectDelivered")(funct
 
 /** A consumed row with its payload as stored, so user file refs reach the message without their blobs. */
 export type Delivered =
-  | { readonly id: SessionMessage.ID; readonly type: "user"; readonly payload: SessionStored.UserPayload }
-  | { readonly id: SessionMessage.ID; readonly type: "synthetic"; readonly payload: SyntheticPayload }
+  | {
+      readonly id: SessionMessage.ID
+      readonly type: "user"
+      readonly payload: SessionStored.UserPayload
+      readonly admissionSequence: number | null
+    }
+  | {
+      readonly id: SessionMessage.ID
+      readonly type: "synthetic"
+      readonly payload: SyntheticPayload
+      readonly admissionSequence: number | null
+    }
   | { readonly id: SessionMessage.ID; readonly type: "compaction" | "move" }
 
 const delivered = (row: typeof SessionInboxTable.$inferSelect): Delivered => {
-  if (row.type === "user") return { id: row.id, type: "user", payload: decodeStoredUser(row.payload) }
-  if (row.type === "synthetic") return { id: row.id, type: "synthetic", payload: decodeSynthetic(row.payload) }
+  if (row.type === "user")
+    return { id: row.id, type: "user", payload: decodeStoredUser(row.payload), admissionSequence: row.admission_seq }
+  if (row.type === "synthetic")
+    return {
+      id: row.id,
+      type: "synthetic",
+      payload: decodeSynthetic(row.payload),
+      admissionSequence: row.admission_seq,
+    }
   return { id: row.id, type: row.type }
 }
 

@@ -278,6 +278,9 @@ pub fn session_command(input: &SessionCommandInput) -> Call<()> {
     call.path = format!("/api/session/{}/command", call.param(&input.session_id));
     call.object();
     call.field("name", &input.name);
+    if let Some(value) = &input.experimental {
+        call.field("experimental", value);
+    }
     call.field("text", &input.text);
     if let Some(value) = &input.files {
         call.field("files", value);
@@ -1252,7 +1255,7 @@ pub fn permission_get(input: &PermissionGetInput) -> Call<PermissionGetOutput> {
 
 /// `POST /api/session/:sessionID/permission/:requestID/reply` (`reply`)
 pub fn permission_reply(input: &PermissionReplyInput) -> Call<()> {
-    let mut call = Call::new("POST", String::new(), Reply::Empty, 204, &[400, 401, 404]);
+    let mut call = Call::new("POST", String::new(), Reply::Empty, 204, &[400, 401, 404, 409]);
     call.path =
         format!("/api/session/{}/permission/{}/reply", call.param(&input.session_id), call.param(&input.request_id));
     call.object();
@@ -2381,6 +2384,7 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
             Ok(session_command(&SessionCommandInput {
                 session_id: field(input, "sessionID")?,
                 name: field(input, "name")?,
+                experimental: field(input, "experimental")?,
                 text: field(input, "text")?,
                 files: field(input, "files")?,
                 agents: field(input, "agents")?,

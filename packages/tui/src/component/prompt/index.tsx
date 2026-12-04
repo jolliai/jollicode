@@ -60,6 +60,7 @@ import { useInteractivity } from "../../context/interactivity"
 import { abbreviateHome } from "../../runtime"
 import { Slot } from "../../plugin/render"
 import type { SessionInbox } from "@opencode/schema/session-inbox"
+import { SessionMessage } from "@opencode/schema/session-message"
 import {
   deduplicatePromptImages,
   preserveMentionlessPromptAttachments,
@@ -466,7 +467,7 @@ export function Prompt(props: PromptProps) {
           event?.preventDefault()
           event?.stopPropagation()
           if (!input.focused) return
-          const handled = await submit()
+          const handled = await submit("steer", event !== undefined)
           if (!handled) return
 
           dialog.clear()
@@ -481,7 +482,7 @@ export function Prompt(props: PromptProps) {
           event?.stopPropagation()
           if (!input.focused) return
           if (auto()?.visible && !auto()?.completeQueueableCommand()) return
-          const handled = await submit("queue")
+          const handled = await submit("queue", event !== undefined)
           if (!handled) return
           dialog.clear()
         },
@@ -1152,7 +1153,7 @@ export function Prompt(props: PromptProps) {
   }))
 
   let submitting = false
-  async function submit(delivery: SessionInbox.Delivery = "steer") {
+  async function submit(delivery: SessionInbox.Delivery = "steer", interactive = false) {
     if (disabled()) return false
     // Prevent overlapping invocations (e.g. a double-pressed Enter, or the
     // input's native onSubmit racing another dispatch). Without this guard,
@@ -1163,13 +1164,13 @@ export function Prompt(props: PromptProps) {
     if (submitting) return false
     submitting = true
     try {
-      return await submitInner(delivery)
+      return await submitInner(delivery, interactive)
     } finally {
       submitting = false
     }
   }
 
-  async function submitInner(delivery: SessionInbox.Delivery) {
+  async function submitInner(delivery: SessionInbox.Delivery, interactive: boolean) {
     // IME: double-defer may fire before onContentChange flushes the last
     // composed character (e.g. Korean hangul) to the store, so read
     // plainText directly and sync before any downstream reads.
@@ -1374,11 +1375,13 @@ export function Prompt(props: PromptProps) {
       )
       setStore("mode", "normal")
     } else if (slashHead && isCommand) {
+      const signed = interactive ? client.interactiveCommand : undefined
+      const messageID = signed ? SessionMessage.ID.create() : undefined
       const send = async () => {
         // Commands inherit the composer selection; command-specific overrides
         // remain server-owned and run after this preparation.
         await commitSelection()
-        return client.api.session.command({
+        return (signed ?? client.api.session.command)({
           sessionID: target,
           name: slashHead.name,
           text: slashHead.arguments,
@@ -1386,6 +1389,7 @@ export function Prompt(props: PromptProps) {
           agents: entry.agents,
           skills: entry.skills?.length ? entry.skills : undefined,
           delivery,
+          experimental: messageID ? { messageID } : undefined,
         })
       }
       void (newSession ? newSession.gate.then(send) : send()).catch((error) =>
@@ -1420,19 +1424,22 @@ export function Prompt(props: PromptProps) {
       // on the network. On rejection the row is already rolled back; restore
       // the composer unless the user has started typing something new.
       data.session
-        .prompt({
-          sessionID: target,
-          text: inputText,
-          files: promptFilesForServer(entry.files, terminalEnvironment.localServer === true),
-          agents: entry.agents,
-          skills: entry.skills?.length ? entry.skills : undefined,
-          delivery,
-          gate: newSession?.gate,
-          // Commit the captured selection after earlier admissions, including
-          // compaction setup. Cached state may still precede their SSE echoes;
-          // the server makes an unchanged selection a no-op.
-          prepare: commitModel,
-        })
+        .prompt(
+          {
+            sessionID: target,
+            text: inputText,
+            files: promptFilesForServer(entry.files, terminalEnvironment.localServer === true),
+            agents: entry.agents,
+            skills: entry.skills?.length ? entry.skills : undefined,
+            delivery,
+            gate: newSession?.gate,
+            // Commit the captured selection after earlier admissions, including
+            // compaction setup. Cached state may still precede their SSE echoes;
+            // the server makes an unchanged selection a no-op.
+            prepare: commitModel,
+          },
+          interactive ? client.interactivePrompt : undefined,
+        )
         .catch((error) => (newSession ? newSession.recover(error) : fail("Failed to send prompt", error)))
       if (pendingEditorSelection) editor.markSelectionSent()
     }
@@ -1849,7 +1856,7 @@ export function Prompt(props: PromptProps) {
                 if (disabled()) return
                 // IME: double-defer so the last composed character (e.g. Korean
                 // hangul) is flushed to plainText before we read it for submission.
-                setTimeout(() => setTimeout(() => submit(), 0), 0)
+                setTimeout(() => setTimeout(() => submit("steer", true), 0), 0)
               }}
               onPaste={(event: PasteEvent) => {
                 if (disabled()) {

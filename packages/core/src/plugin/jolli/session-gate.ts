@@ -1,0 +1,116 @@
+export * as JolliSessionGate from "./session-gate.js"
+
+import { JOLLI_PROVIDER_IDS } from "@opencode/jolli/gateway-config"
+import type { Context } from "@opencode/plugin/effect/plugin"
+import type { SessionRequestAdmit } from "@opencode/plugin/effect/session"
+import { SessionRequest } from "@opencode/schema/session-request"
+import type { Session } from "@opencode/schema/session"
+import { Effect } from "effect"
+import { Database } from "../../database/database.js"
+import { Flag } from "../../flag.js"
+import type { PermissionConstraints } from "../../permission/constraints.js"
+import { SessionStore } from "../../session/store.js"
+import { JolliCourseTitle } from "./course-title.js"
+import { JolliSourceRequest } from "./source-request.js"
+import { delegatedInputs } from "./course-delegation.js"
+import { hiddenTurn } from "./course-turn.js"
+import { SessionRequestContext } from "../../session/request-context.js"
+import { JolliSessionBinding } from "./session-binding.js"
+
+/** A partial or damaged course binding still requires the course policy. */
+export function protectedSession(store: Pick<SessionStore.Interface, "get">, sessionID: Session.ID) {
+  return JolliSessionBinding.read(store, sessionID).pipe(
+    Effect.map((binding) => binding.type === "course" || binding.type === "unavailable"),
+  )
+}
+
+const localActions = new Set([
+  "read",
+  "edit",
+  "glob",
+  "grep",
+  "external_directory",
+  "skill",
+  "question",
+  "subagent",
+  "todowrite",
+])
+
+/** The baseline outlet policy applies even before the Location's plugins have loaded. */
+export function outlet(db: Database.Interface["db"], input: PermissionConstraints.Input) {
+  return Effect.gen(function* (): Effect.fn.Return<PermissionConstraints.Constraint> {
+    if (localActions.has(input.action) && input.execution?.type !== "fetch") return { effect: "allow" }
+    if (!(yield* JolliSessionBinding.isProtected(db, input.sessionID))) return { effect: "allow" }
+    return {
+      effect: "mandatory-deny",
+      message: "课程会话的联网和提交功能尚未开放。",
+      key: "jolli-session-outlets-closed",
+    }
+  })
+}
+
+export const register = Effect.fn("JolliSessionGate.register")(function* (ctx: Context) {
+  const flags = yield* Flag.Service
+  const store = yield* SessionStore.Service
+  const database = yield* Database.Service
+  const admit = Effect.fnUntraced(function* (input: SessionRequestAdmit) {
+    const session = input.envelope.session
+    if (
+      !JolliSessionBinding.marked(session.metadata) &&
+      !(yield* JolliSessionBinding.isProtected(database.db, session.id))
+    )
+      return
+    const binding = yield* JolliSessionBinding.read(store, session.id)
+    if (
+      binding.type === "ordinary" ||
+      (binding.type === "missing" && !JolliSessionBinding.marked(input.envelope.session.metadata))
+    )
+      return
+    if (binding.type !== "course")
+      return yield* new SessionRequest.RejectedError({
+        type: "jolli_course_binding_unavailable",
+        message: "无法确认此会话的课程绑定。",
+      })
+    if (!(yield* flags.enabled("jolli_session")))
+      return yield* new SessionRequest.RejectedError({
+        type: "jolli_session_disabled",
+        message: "课程会话功能尚未开放。",
+      })
+    if (input.envelope.kind === "title" || input.envelope.kind === "generate") {
+      const title = input.envelope.kind === "title" ? yield* JolliCourseTitle.Current : undefined
+      const sources = input.envelope.kind === "generate" ? yield* JolliSourceRequest.Current : undefined
+      const valid =
+        title?.session.id === input.envelope.session.id
+          ? title.valid
+          : sources?.sessionID === input.envelope.session.id
+            ? sources.valid
+            : undefined
+      // The transport verifies the grant and encoded helper body again at the send boundary.
+      if (valid && (yield* valid)) return
+      return yield* new SessionRequest.RejectedError({
+        type: "jolli_course_helper_unavailable",
+        message: "课程会话的辅助请求需要仍有效的宿主授权。",
+      })
+    }
+    if (
+      !input.envelope.sources.some((source) => source.role === "user" && source.origin === "interactive") &&
+      (yield* delegatedInputs(database.db, input.envelope)).length === 0
+    ) {
+      const continuation = yield* hiddenTurn({
+        db: database.db,
+        envelope: input.envelope,
+        model: input.model,
+        course: binding.selection,
+        provenance: yield* SessionRequestContext.Admission,
+      })
+      if (continuation?.proof) return
+      return yield* new SessionRequest.RejectedError({
+        type: "jolli_student_input_required",
+        message: "课程请求需要已投递的可信学生输入。",
+      })
+    }
+  })
+  // The model request layer blocks non-Jolli transports before any provider hook runs.
+  for (const providerID of JOLLI_PROVIDER_IDS)
+    yield* ctx.session.hook("experimental.request.admit", admit, { providerID })
+})

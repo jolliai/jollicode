@@ -1,10 +1,16 @@
 export * as CommandPlugin from "./command.js"
 
 import { define } from "@opencode/plugin/effect/plugin"
+import type { CommandInvocation } from "@opencode/plugin/effect/command"
+import { TypedText } from "@opencode/jolli/typed-text"
 import { Effect, Stream } from "effect"
 import { Bus } from "../bus.js"
+import { Command } from "../command.js"
 import { Location } from "../location.js"
 import { Mcp } from "../mcp/index.js"
+import { SessionAdmission } from "../session/admission.js"
+import { SessionStore } from "../session/store.js"
+import { JolliSessionGate } from "./jolli/session-gate.js"
 import PROMPT_INITIALIZE from "./command/initialize.txt"
 import PROMPT_REVIEW from "./command/review.txt"
 
@@ -14,6 +20,21 @@ export const Plugin = define({
     const location = yield* Location.Service
     const mcp = yield* Mcp.Service
     const bus = yield* Bus.Service
+    const sessions = yield* SessionStore.Service
+    const runTemplate = (name: "init" | "review", template: string) => (input: CommandInvocation) => {
+      const expanded = append(template.replace("${path}", location.project.directory), input.prompt.text)
+      return SessionAdmission.withExpandedCommand(
+        { sessionID: input.sessionID, messageID: input.experimental?.messageID, name, text: input.prompt.text },
+        expanded,
+        ctx.session.prompt({
+          ...input.prompt,
+          sessionID: input.sessionID,
+          id: input.experimental?.messageID,
+          text: expanded.text,
+          delivery: input.delivery,
+        }),
+      ).pipe(Effect.asVoid)
+    }
     const loaded = { prompts: [] as Mcp.Prompt[] }
     yield* bus.subscribe(Mcp.PromptsChanged).pipe(
       Stream.runForEach(() =>
@@ -29,28 +50,12 @@ export const Plugin = define({
       editor.add({
         name: "init",
         description: "guided AGENTS.md setup",
-        execute: (input) =>
-          ctx.session
-            .prompt({
-              ...input.prompt,
-              sessionID: input.sessionID,
-              text: append(PROMPT_INITIALIZE.replace("${path}", location.project.directory), input.prompt.text),
-              delivery: input.delivery,
-            })
-            .pipe(Effect.asVoid),
+        execute: runTemplate("init", PROMPT_INITIALIZE),
       })
       editor.add({
         name: "review",
         description: "review changes [commit|branch|pr], defaults to uncommitted",
-        execute: (input) =>
-          ctx.session
-            .prompt({
-              ...input.prompt,
-              sessionID: input.sessionID,
-              text: append(PROMPT_REVIEW.replace("${path}", location.project.directory), input.prompt.text),
-              delivery: input.delivery,
-            })
-            .pipe(Effect.asVoid),
+        execute: runTemplate("review", PROMPT_REVIEW),
       })
       for (const prompt of loaded.prompts) {
         const name = mcpCommandName(prompt.server, prompt.name)
@@ -60,15 +65,18 @@ export const Plugin = define({
           description: prompt.description,
           execute: (input) =>
             Effect.gen(function* () {
+              if (yield* JolliSessionGate.protectedSession(sessions, input.sessionID))
+                return yield* new Command.UnstartedError({ command: name, message: "课程会话的 MCP 命令尚未开放。" })
               const args = parseArguments(input.prompt.text)
               const missing = declared.filter((argument, index) => argument.required && args[index] === undefined)
               if (missing.length > 0)
                 return yield* Effect.fail(
-                  new Error(
-                    `/${name} needs ${missing.map((argument) => argument.name).join(", ")}. Usage: /${name} ${declared
+                  new Command.UnstartedError({
+                    command: name,
+                    message: `/${name} needs ${missing.map((argument) => argument.name).join(", ")}. Usage: /${name} ${declared
                       .map((argument) => (argument.required ? `<${argument.name}>` : `[${argument.name}]`))
                       .join(" ")}`,
-                  ),
+                  }),
                 )
               const result = yield* mcp
                 .prompt({
@@ -91,6 +99,7 @@ export const Plugin = define({
               yield* ctx.session.prompt({
                 ...input.prompt,
                 sessionID: input.sessionID,
+                id: input.experimental?.messageID,
                 text: result.messages
                   .map((message) => promptMessageText(message.content))
                   .join("\n")
@@ -105,9 +114,10 @@ export const Plugin = define({
 })
 
 function append(template: string, input: string) {
-  const value = input.trim()
-  if (template.includes("$ARGUMENTS")) return template.replaceAll("$ARGUMENTS", () => value)
-  return [template, value].filter(Boolean).join("\n\n")
+  const value = TypedText.typed(input.trim())
+  const parts = template.split("$ARGUMENTS")
+  if (parts.length === 1) return TypedText.join([template, value], "\n\n")
+  return TypedText.join(parts.flatMap((part, index) => (index === 0 ? [part] : [value, part])))
 }
 
 function parseArguments(input: string) {

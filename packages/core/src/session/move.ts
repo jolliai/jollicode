@@ -19,6 +19,7 @@ import { SessionEvent } from "./event.js"
 import { SessionExecution } from "./execution.js"
 import { SessionInbox } from "./inbox.js"
 import { SessionMessage } from "./message.js"
+import { SessionAdmission } from "./admission.js"
 import { SessionProjector } from "./projector.js"
 import { SessionRunner } from "./runner/index.js"
 import { SessionStore } from "./store.js"
@@ -141,7 +142,11 @@ const layer = Layer.effect(
               const cancellations = (yield* SessionInbox.moveIDs(database.db, input.sessionID)).map(
                 (item) => [SessionEvent.InboxCancelled, { sessionID: input.sessionID, inboxID: item.id }] as const,
               )
-              const moved = [SessionEvent.Moved, { sessionID: input.sessionID, ...destination }] as const
+              const moved = [
+                SessionEvent.Moved,
+                { sessionID: input.sessionID, ...destination },
+                SessionAdmission.automation(database.db, input.sessionID),
+              ] as const
               const first = cancellations[0]
               if (!first) return yield* bus.publish(...moved).pipe(Effect.asVoid)
               return yield* bus.publishAll([first, ...cancellations.slice(1), moved])

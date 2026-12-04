@@ -41,6 +41,8 @@ import { Skill } from "@opencode/core/skill"
 import { Config } from "@opencode/core/config"
 import { Document, Info } from "@opencode/schema/config"
 import { testEffect } from "./lib/effect"
+import { trackSleeps } from "./lib/clock"
+import { waitUntil } from "./lib/eventually"
 import { imagePassthrough } from "./lib/image"
 import { registerToolPlugin } from "./lib/tool"
 
@@ -1131,17 +1133,19 @@ describe("Automation", () => {
   it.effect("run sleeps until the next automation is due", () =>
     Effect.gen(function* () {
       const automations = yield* setup()
-      const fiber = yield* Effect.forkChild(automations.run)
       const automation = yield* automations.create({
         sessionID,
         name: "soon",
         trigger: { type: "at", at: "in 10 seconds" },
         action: prompt("soon"),
       })
+      const sleep = yield* trackSleeps
+      const fiber = yield* automations.run.pipe(Effect.provideService(Clock.Clock, sleep.clock), Effect.forkChild)
+      yield* waitUntil(Effect.sync(() => sleep.pending() > 0))
       yield* TestClock.adjust("9 seconds")
       expect(yield* pendingIDs).toEqual([])
       yield* TestClock.adjust("1 second")
-      yield* Effect.yieldNow
+      yield* waitUntil(pendingIDs.pipe(Effect.map((ids) => ids.length > 0)))
       expect(yield* pendingIDs).toEqual([messageID(automation, 1)])
       yield* Fiber.interrupt(fiber)
     }),
@@ -1251,8 +1255,9 @@ describe("Automation", () => {
     Effect.gen(function* () {
       const primary = yield* setup()
       const { db } = yield* Database.Service
-      const runner = yield* Effect.forkChild(primary.run)
-      yield* Effect.repeat(Effect.yieldNow, { times: 5 })
+      const sleep = yield* trackSleeps
+      const runner = yield* primary.run.pipe(Effect.provideService(Clock.Clock, sleep.clock), Effect.forkChild)
+      yield* waitUntil(Effect.sync(() => sleep.pending() > 0))
 
       // Insert directly into SQLite, so primary's in-memory doorbell is never opened.
       const now = yield* Clock.currentTimeMillis
@@ -1277,7 +1282,7 @@ describe("Automation", () => {
 
       // Bounded MAX_SLEEP (30s) wakes the idle loop, claims leadership, and runs the row.
       yield* TestClock.adjust("30 seconds")
-      yield* Effect.repeat(Effect.yieldNow, { times: 5 })
+      yield* waitUntil(primary.get(externalID).pipe(Effect.map((automation) => automation.status === "done")))
       yield* Fiber.interrupt(runner)
       expect(yield* primary.get(externalID)).toMatchObject({ status: "done", runCount: 1, lastOutcome: "fired" })
     }),
@@ -2020,8 +2025,11 @@ describe("Automation", () => {
         expect(automation.status).toBe("active")
 
         yield* gate.close
+        const activating = yield* Latch.make()
+        activationGate = activating.open.pipe(Effect.andThen(gate.await))
         yield* TestClock.adjust("1 minute")
         const running = yield* Effect.forkChild(automations.tick, { startImmediately: true })
+        yield* activating.await
         yield* TestClock.adjust("30 seconds")
         yield* Fiber.join(running)
         expect(yield* automations.get(automation.id)).toMatchObject({

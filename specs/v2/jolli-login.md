@@ -1,6 +1,6 @@
 # Jolli 第三阶段实现与交接
 
-实施开始于 2026 年 12 月 2 日，验证更新于 12 月 3 日，分支为 `jolli-login`。历史交接基线先后为第二阶段 `bde1d597`、`6876d0df`、`51df81a7` 和 `f8606285`，包含 CI、Desktop/WSL 打包和测试修正。
+实施开始于 2026 年 12 月 2 日，验证更新于 12 月 4 日，分支为 `jolli-login`。历史交接基线先后为第二阶段 `bde1d597`、`6876d0df`、`51df81a7` 和 `f8606285`，包含 CI、Desktop/WSL 打包和测试修正。
 
 第二阶段已通过 #89 合入 `opencode-v2`。当前第三阶段保持一个提交，直接基于远程 `origin/opencode-v2` 的 `ed415274e3f1f718495fa916b54c61f858000f2c`，保留第二阶段的配置 overlay、缓存跨进程 epoch、文件锁和数据库迁移修复。本记录区分历史编译产物验证、rebase 后验证和发布前产品验收，不改写第二阶段的交付事实。
 
@@ -49,7 +49,7 @@
 
 整仓 `bun run check` 的 38 个任务和官方 `typecheck:tsc` 的 35 个任务通过；最后凭据修正另通过 Core 类型检查、官方声明构建及定向刷新回归。lint rules、rebrand、37 个浏览器入口及 Protocol/Client `check:generated` 均通过，Core API skill 一致性测试通过。Protocol 生成同时重建 API skill，本次该部分没有实际 diff。
 
-Linux Beta 编译产物通过完整服务/WebUI 冒烟和认证 fixture 的 9 个里程碑，包含默认仅 Jolli 以及用户策略覆盖；验收快照与产物 SHA-256 均为 `cbe9a330fb246e240e92584bff18b79e0a2753fd217fe99654d2d318b98a6cdf`。该快照早于 `models` 将持续 loading 视为可选目录的改动；认证 smoke 的持续 loading 断言随之改为 `models` 以 0 退出、显式模型 `run` 报超时，以修正后提交重新编译的 Linux 产物串行复跑认证 19、迁移回退 24、生命周期 9 项，共 52 个编译检查点全部通过。
+Linux Beta 编译产物通过完整服务/WebUI 冒烟和认证 fixture 的 9 个里程碑，包含默认仅 Jolli 以及用户策略覆盖；验收快照与产物 SHA-256 均为 `cbe9a330fb246e240e92584bff18b79e0a2753fd217fe99654d2d318b98a6cdf`。该快照早于 `models` 将持续 loading 视为可选目录的改动；认证 smoke 的持续 loading 断言随之改为 `models` 以 0 退出、显式模型 `run` 失败。以修正后提交重新编译的 Linux 产物（SHA-256 `71f6a1e1214ec0c47754a1fdf195c557ed9883f6eb0bcb0d2ddc8e9e3013bd02`）串行复跑认证 19、迁移回退 24、生命周期 8 项，共 51 个编译检查点全部通过，证据见 [验收结果](../../packages/cli/docs/jolli-login-e2e-results.md)的“2026-12-04 审查修复回归”。合入前补充的生命周期第 9 项（B09 refresh 恢复后先换 token）只在源码中加入，尚无编译产物运行记录。
 
 Packed SDK 的 `bun run verify:package` 覆盖独立 npm 安装、Bun/Node 入口、Wrangler dry-run 与实际 Workerd 启动。13 包的独立消费者验证已通过，最终 Core/Server/SDK 均重新构建；消费者和 tgz 临时目录已清理，13 份包清单的 SHA-256 完全恢复。远端 CI 的实时结果记录于关联 PR；正式代码交接仍要求这些检查通过。
 
@@ -75,6 +75,6 @@ Packed SDK 的 `bun run verify:package` 覆盖独立 npm 安装、Bun/Node 入�
 
 本轮修复接管前删除、原生脏数据备份确认、坏单行阻断旧账号导入，以及插件公开 resolver 导出受管 token 的问题。可信模型调用继续使用私有 transport；普通 OAuth 的解析和刷新另有回归覆盖。
 
-目录失败分为必需与可选：显式或配置选择的 Jolli 目录失败或在 20 秒预算内未就绪仍阻断运行，全量列表与未指定模型的运行可继续使用其他 provider；可选目录失败立即跳过，一直加载或未注册时在预算用完后跳过，不让命令失败。带 `--method` 的登录同时等待该方法注册，避免冷启动时读到其他插件尚未补全的 integration。未知 assistant grants 单独持久化，跨失败重试与缓存重启也不扩大授权；永久账号/端点错误不重试，账号没有可用端点时目录报 `failed`（`endpoint_unavailable`）而非 `empty`；刷新只把 401 或 400 `invalid_grant` 视为登出，401 后暂时刷新失败即使本地 token 未过期也报可重试的 Unavailable，并关闭已放弃响应体；刷新成功前重试只请求新 token，被拒 token 不再发送。TS/Rust 的非交互远程粘贴、无 target 认证列表及目标不存在错误保持一致。
+目录失败分为必需与可选：显式或配置选择的 Jolli 目录失败时阻断运行；这类目录等待 Server 的结论（Server 刷新最多 45 秒后报 `failed`），CLI 仅在 60 秒内没有任何结论时报超时，可选目录仍共享 20 秒预算，全量列表与未指定模型的运行可继续使用其他 provider；可选目录失败立即跳过，一直加载或未注册时在预算用完后跳过，不让命令失败。带 `--method` 的登录同时等待该方法注册，避免冷启动时读到其他插件尚未补全的 integration。未知 assistant grants 单独持久化，跨失败重试与缓存重启也不扩大授权；永久账号/端点错误不重试，账号没有可用端点时目录报 `failed`（`endpoint_unavailable`）而非 `empty`；刷新只把 401 或 400 `invalid_grant` 视为登出，401 后暂时刷新失败即使本地 token 未过期也报可重试的 Unavailable，并关闭已放弃响应体；刷新成功前重试只请求新 token，被拒 token 不再发送。TS/Rust 的非交互远程粘贴、无 target 认证列表及目标不存在错误保持一致。
 
 本轮已有证据：Core 定向回归 1,500 次、CLI 目录回归 180 次、Server 公开路由回归 40 次随机重复执行通过；真实 Server/SQLite/插件及 loopback 的每项测试预算为 10 秒，不改变产品超时。Client 与 Rust 生成流程完成，实际生成结果无新增 diff；Protocol 生成同时重建 Core API skill，并同步 OpenAPI 的登出说明。整仓 `bun run check` 38 项已通过，后续以最终 amended 提交的重新检查及 [PR #92 CI](https://github.com/jolliai/jollicode/pull/92/checks) 为准。编译 fixture 继续使用隔离账号，不新增真实服务登录证据。

@@ -21,6 +21,7 @@ import { Model } from "../../model.js"
 import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
 import { SessionMessage } from "../../session/message.js"
+import { SessionAdmission } from "../../session/admission.js"
 import { SessionSchema } from "../../session/schema.js"
 import { collectBoundedResponseBody } from "../http-body.js"
 
@@ -204,22 +205,24 @@ export const Plugin = {
       function* (input: { sessionID: SessionSchema.ID; id: string; notificationID: SessionMessage.ID; file: string }) {
         const info = (yield* jobs.wait({ id: input.id })).info
         if (!info || info.status === "running") return
-        yield* sessions.synthetic({
-          id: input.notificationID,
-          sessionID: input.sessionID,
-          description: "Image generation",
-          text: ImageNotice.text({
-            id: input.id,
-            state: info.status,
-            body:
-              info.status === "completed"
-                ? (info.output ?? "")
-                : info.status === "error"
-                  ? (info.error ?? `Image request failed for ${input.file}.`)
-                  : `Image request for ${input.file} was cancelled.`,
+        yield* SessionAdmission.withAutomation({ sessionID: input.sessionID, id: input.notificationID }, (id) =>
+          sessions.synthetic({
+            id,
+            sessionID: input.sessionID,
+            description: "Image generation",
+            text: ImageNotice.text({
+              id: input.id,
+              state: info.status,
+              body:
+                info.status === "completed"
+                  ? (info.output ?? "")
+                  : info.status === "error"
+                    ? (info.error ?? `Image request failed for ${input.file}.`)
+                    : `Image request for ${input.file} was cancelled.`,
+            }),
+            metadata: { source: name, jobID: input.id, state: info.status, path: input.file },
           }),
-          metadata: { source: name, jobID: input.id, state: info.status, path: input.file },
-        })
+        )
         yield* jobs.completeBackground(input.notificationID)
       },
       Effect.forkIn(scope, { startImmediately: true }),

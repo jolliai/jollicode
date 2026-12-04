@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import type { BunPlugin } from "bun"
 import { readFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import path from "node:path"
@@ -45,5 +46,20 @@ export async function resolveOpencodePty(target: Target): Promise<OpencodePtyAss
     sha256: createHash("sha256")
       .update(await readFile(source))
       .digest("hex"),
+  }
+}
+
+export function embedOpencodePty(asset: OpencodePtyAsset | undefined): BunPlugin {
+  return {
+    name: "opencode-pty-binary",
+    setup(build) {
+      build.onLoad({ filter: /persistent-pty[/\\]pty-binding\.ts$/ }, () => ({
+        loader: "js",
+        contents: asset
+          ? `import file from ${JSON.stringify(asset.source)} with { type: "file" }
+export default { path: file, version: ${JSON.stringify(asset.version)}, sha256: ${JSON.stringify(asset.sha256)} }`
+          : "export default undefined",
+      }))
+    },
   }
 }

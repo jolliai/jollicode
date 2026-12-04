@@ -4,9 +4,11 @@ import { Command } from "@opencode/schema/command"
 import type { PromptInput } from "@opencode/schema/prompt-input"
 import type { Session } from "@opencode/schema/session"
 import type { SessionInbox } from "@opencode/schema/session-inbox"
+import type { SessionMessage } from "@opencode/schema/session-message"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer, Schema } from "effect"
 import { Bus } from "./bus.js"
+import { CourseInputError } from "./session/error.js"
 import { State } from "./state.js"
 
 export const Info = Command.Info
@@ -15,6 +17,10 @@ export { Event } from "@opencode/schema/command"
 
 export interface Invocation {
   readonly sessionID: Session.ID
+  readonly experimental?: {
+    /** Preserve a caller's prompt identity through command expansion. */
+    readonly messageID?: SessionMessage.ID
+  }
   readonly prompt: PromptInput.Prompt
   readonly delivery: SessionInbox.Delivery
 }
@@ -38,6 +44,13 @@ export class ExecutionError extends Schema.TaggedError<ExecutionError>()("Comman
   command: Schema.String,
   message: Schema.String,
 }) {}
+
+/** Validation failed before command admission or any external work began. */
+export class UnstartedError extends ExecutionError {
+  static from(command: string, error: unknown) {
+    return new UnstartedError({ command, message: errorMessage(error) })
+  }
+}
 
 export interface Interface extends State.Transformable<Editor> {
   readonly get: (name: string) => Effect.Effect<Info | undefined>
@@ -87,7 +100,12 @@ export const layer = Layer.effect(
           return yield* new NotFoundError({ command: input.name, message: `Command not found: ${input.name}` })
         return yield* definition.execute(input.invocation).pipe(
           Effect.tapError((error) => Effect.logError("command execution failed", { command: input.name, error })),
-          Effect.mapError((error) => new ExecutionError({ command: input.name, message: errorMessage(error) })),
+          Effect.mapError((error) => {
+            if (error instanceof UnstartedError) return error
+            if (error instanceof CourseInputError && error.sessionID === input.invocation.sessionID)
+              return UnstartedError.from(input.name, error)
+            return new ExecutionError({ command: input.name, message: errorMessage(error) })
+          }),
         )
       }),
     })

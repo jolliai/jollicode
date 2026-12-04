@@ -26,6 +26,7 @@ const logout = Effect.fn("cli.auth.logout.run")(function* (input: { target?: str
   const id = input.target?.replace(/\/+$/, "").toLowerCase()
   const direct = policies.find((policy) => policy.integrationID === id && policy.logout)
   if (direct) {
+    if (input.credential) return yield* Effect.fail(managedCredentialArgument(direct.integrationID))
     yield* request((signal) =>
       client.experimental.credential.logout({ integrationID: direct.integrationID }, { signal }),
     )
@@ -35,6 +36,7 @@ const logout = Effect.fn("cli.auth.logout.run")(function* (input: { target?: str
   const integrations = yield* loadIntegrations(client, input.target)
   const integration = yield* chooseIntegration(integrations, input.target)
   if (policies.some((policy) => policy.integrationID === integration.id && policy.logout)) {
+    if (input.credential) return yield* Effect.fail(managedCredentialArgument(integration.id))
     yield* request((signal) => client.experimental.credential.logout({ integrationID: integration.id }, { signal }))
     outro("Done")
     return
@@ -50,3 +52,8 @@ const logout = Effect.fn("cli.auth.logout.run")(function* (input: { target?: str
   )
   outro("Done")
 })
+
+/** A host-managed integration signs out its one account as a whole; a named credential would be silently ignored. */
+function managedCredentialArgument(integrationID: string) {
+  return new Error(`${integrationID} signs out its host-managed account as a whole; omit the credential argument.`)
+}

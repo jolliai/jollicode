@@ -17,6 +17,7 @@ import type {
 export type ElectronAPI = {
   awaitInitialization(): Promise<ServerReadyData>
   reconnectService(signal?: AbortSignal): Promise<ServerReadyData>
+  localInteraction(request: { origin: string; target: string; body: string }, signal?: AbortSignal): Promise<{ status: number; body: string }>
   onSidecarChanged(cb: (data: ServerReadyData) => void): () => void
   onSystemResumed(cb: () => void): () => void
   readyDeepLinks(): void

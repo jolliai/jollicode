@@ -554,6 +554,35 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
               </Show>
             )
 
+            const courseAssignmentsButton = (vertical = false) => (
+              <Show when={command.options.some((option) => option.id === "course.assignments")}>
+                <Show
+                  when={vertical}
+                  fallback={
+                    <Tooltip placement="bottom" value={language.t("course.assignments.title")} class="shrink-0">
+                      <IconButton
+                        type="button"
+                        variant="ghost-muted"
+                        size="large"
+                        class="!w-9 shrink-0"
+                        icon={<Icon name="checklist" />}
+                        onClick={() => command.trigger("course.assignments")}
+                        aria-label={language.t("course.assignments.title")}
+                      />
+                    </Tooltip>
+                  }
+                >
+                  <SidebarAction
+                    action="vertical-tabs-course-assignments"
+                    icon="checklist"
+                    label={language.t("course.assignments.title")}
+                    keybind={command.keybindParts("course.assignments")}
+                    onClick={() => command.trigger("course.assignments")}
+                  />
+                </Show>
+              </Show>
+            )
+
             command.register("titlebar-home", () => [
               {
                 id: "home.toggle",
@@ -836,6 +865,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                             {homeButton()}
                             <Show when={!settings.appearance.navigationPrototype()}>{searchButton()}</Show>
                             {automationsButton()}
+                            {courseAssignmentsButton()}
                           </div>
                         </Show>
 
@@ -1074,6 +1104,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                         {automationsButton(true)}
                                         {settingsButton()}
                                       </Show>
+                                      {courseAssignmentsButton(true)}
                                     </div>
                                     <Show
                                       when={isGroupedSidebarList()}

@@ -41,6 +41,9 @@ export class Service extends Context.Service<
   }
 >()("@opencode/ManagedCredential") {}
 
+/** A baseline the host could not read at startup; it matches no generation, so the first read counts as a change. */
+const UNKNOWN = Symbol("unknown managed credential baseline")
+
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -50,7 +53,7 @@ export const layer = Layer.effect(
     // This registry belongs to the host and survives plugin failure, reload and Location disposal.
     const builtin = JolliCredentialPolicy.make(database, global)
     const adapters = new Map([[builtin.integrationID, builtin]])
-    const observed = new Map<Integration.ID, string | undefined>()
+    const observed = new Map<Integration.ID, string | undefined | typeof UNKNOWN>()
     const listeners = new Set<(id: Integration.ID) => Effect.Effect<void, unknown>>()
     const synchronize = Effect.fn("ManagedCredential.synchronize")(function* (id: Integration.ID, force = false) {
       const adapter = adapters.get(id)
@@ -93,7 +96,11 @@ export const layer = Layer.effect(
       (id) =>
         synchronize(id).pipe(
           Effect.catchDefect((defect) =>
-            Effect.logWarning("managed credential baseline unavailable", { integrationID: id, defect }),
+            Effect.gen(function* () {
+              // Not the next read's to take as the baseline: whatever it finds is announced as a switch.
+              observed.set(id, UNKNOWN)
+              yield* Effect.logWarning("managed credential baseline unavailable", { integrationID: id, defect })
+            }),
           ),
         ),
       { discard: true },

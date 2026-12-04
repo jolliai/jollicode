@@ -26,6 +26,10 @@ import { SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { SessionTitle } from "@opencode/core/session/title"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
+import { SessionRequest } from "@opencode/schema/session-request"
+import { Credential } from "@opencode/core/credential"
+import { JolliCourseTitle } from "@opencode/core/plugin/jolli/course-title"
+import { JolliTransport } from "@opencode/core/plugin/jolli/transport"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Location } from "@opencode/core/location"
 import { Session } from "@opencode/core/session"
@@ -53,6 +57,25 @@ const smallModel = LanguageModel.make({
   provider: "test",
   route: OpenAIChat.route,
 })
+const courseIdentity = {
+  generation: "title-test",
+  deployment: "https://auth.jolli.ai",
+  tenant: "https://school.jolli.ai",
+  cacheIdentity: "student",
+  connection: { type: "credential", id: Credential.ID.make("cred_title"), label: "Student", method: "oauth" },
+  source: "stored",
+} as const
+const courseTransport = JolliTransport.middleware(
+  {
+    current: () => Effect.succeed(courseIdentity),
+    assertCurrent: () => Effect.void,
+    request: () => Effect.die("Title LLM fixture owns transport execution"),
+    localRequest: () => Effect.die("Title LLM fixture owns transport execution"),
+    refused: () => Effect.die("Title LLM fixture owns transport execution"),
+  },
+  courseIdentity,
+  { course: () => Effect.succeed(undefined) },
+)
 const cost = [
   {
     input: Money.USDPerMillionTokens.make(1),
@@ -96,13 +119,21 @@ const client = Layer.mock(LLMClient.Service)({
 const models = Layer.mock(SessionRunnerModel.Service)({
   resolve: (session) => {
     selections.push(session.model)
+    const resolved = SessionRunnerModel.resolved(session.model?.id === "title-small" ? smallModel : model, {
+      capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+      cost,
+      limit: { context: 200_000, output: 32_000 },
+      variant: session.model?.variant,
+    })
     return Effect.succeed(
-      SessionRunnerModel.resolved(session.model?.id === "title-small" ? smallModel : model, {
-        capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
-        cost,
-        limit: { context: 200_000, output: 32_000 },
-        variant: session.model?.variant,
-      }),
+      session.metadata?.jolli
+        ? {
+            ...resolved,
+            ref: Model.Ref.parse("jolli-openai/title-model"),
+            transport: "http" as const,
+            http: courseTransport,
+          }
+        : resolved,
     )
   },
 })
@@ -170,6 +201,7 @@ const prompt = (sessionID: Session.ID, text: string) =>
       sessionID,
       inboxID: messageID,
     })
+    return messageID
   })
 
 const small = Model.Info.make({
@@ -389,6 +421,30 @@ it.effect("falls back to the primary model when the small model fails", () =>
 
     expect(requests.map((request) => String(request.model.id))).toEqual(["title-small", "title-model"])
     expect(attempted.map((model) => String(model.variant))).toEqual(["low", "high"])
+    const store = yield* SessionStore.Service
+    expect((yield* store.get(sessionID))?.title).toBe("Generated Title")
+  }),
+)
+
+it.effect("falls back to the primary model when the small model's request is refused before it is sent", () =>
+  Effect.gen(function* () {
+    selectedSmall = lowSmall
+    yield* enableTitleAgent
+    const sessionID = Session.ID.make("ses_title_small_refused")
+    yield* insertSession(sessionID)
+    yield* prompt(sessionID, "Fall back when the small model is refused")
+
+    const hooks = yield* PluginHooks.Service
+    yield* hooks.register("session", "experimental.request.admit", (event) =>
+      String(event.model.id) === "title-small"
+        ? Effect.fail(new SessionRequest.RejectedError({ type: "test.refused", message: "Small model refused" }))
+        : Effect.void,
+    )
+
+    const title = yield* SessionTitle.Service
+    yield* title.generate(sessionID)
+
+    expect(requests.map((request) => String(request.model.id))).toEqual(["title-model"])
     const store = yield* SessionStore.Service
     expect((yield* store.get(sessionID))?.title).toBe("Generated Title")
   }),
@@ -769,3 +825,66 @@ it.effect("preserves a manual rename completed while generation is in flight", (
     expect((yield* store.get(sessionID))?.title).toBe("Manual title")
   }),
 )
+
+for (const mode of ["auto", "before", "during", "account-change"] as const)
+  it.effect(`uses the admitted course title scope for ${mode}`, () =>
+    Effect.gen(function* () {
+      yield* enableTitleAgent
+      const sessionID = Session.ID.make(`ses_course_title_${mode}`)
+      yield* insertSession(sessionID, mode === "before" ? "Student title" : undefined)
+      const bus = yield* Bus.Service
+      yield* bus.publish(SessionEvent.MetadataUpdated, {
+        sessionID,
+        metadata: { jolli: { courseId: "shared:math:7", assistantId: "shared:math:8" } },
+      })
+      const text = "First course prompt"
+      const id = yield* prompt(sessionID, text)
+      const titles = yield* SessionTitle.Service
+      const store = yield* SessionStore.Service
+      const session = yield* store.get(sessionID)
+      if (!session) return yield* Effect.die("Missing course session")
+      yield* titles.generate(sessionID)
+      expect(requests).toHaveLength(0)
+      const synced: string[] = []
+      let valid = true
+      const run = titles.generate(sessionID).pipe(
+        Effect.provideService(JolliCourseTitle.Current, {
+          session,
+          first: { id, text },
+          identity: courseIdentity,
+          valid: Effect.sync(() => valid),
+          sync: (name) => Effect.sync(() => void synced.push(name)),
+        }),
+      )
+      if (mode === "before") {
+        yield* run
+        expect(requests).toHaveLength(0)
+        expect(synced).toEqual(["Student title"])
+        return
+      }
+      if (mode === "auto") {
+        yield* run
+        expect(requests).toHaveLength(1)
+        expect((yield* store.get(sessionID))?.title).toBe("Generated Title")
+        expect(synced).toEqual(["Generated Title"])
+        return
+      }
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      titleStream = () =>
+        Stream.unwrap(
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as(successfulTitle()),
+          ),
+        )
+      const fiber = yield* run.pipe(Effect.forkScoped)
+      yield* Deferred.await(started)
+      if (mode === "during") yield* bus.publish(SessionEvent.Renamed, { sessionID, title: "Student title" })
+      else valid = false
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(fiber)
+      expect((yield* store.get(sessionID))?.title).toBe(mode === "during" ? "Student title" : undefined)
+      expect(synced).toEqual(mode === "during" ? ["Student title"] : [])
+    }),
+  )

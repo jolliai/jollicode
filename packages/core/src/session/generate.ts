@@ -11,7 +11,7 @@ import { Plugin } from "../plugin/service.js"
 import type { Instructions } from "../instructions/index.js"
 import { SessionContext } from "./context.js"
 import { SessionEvent } from "./event.js"
-import type { AgentNotFoundError } from "./error.js"
+import type { AgentNotFoundError, StepFailedError } from "./error.js"
 import { SessionHistory } from "./history.js"
 import { SessionModelRequest } from "./model-request.js"
 import { ModelRetry } from "../model-retry.js"
@@ -23,6 +23,7 @@ import type { SessionSchema } from "./schema.js"
 import { SessionUsage } from "./usage.js"
 
 export type Error =
+  | StepFailedError
   | AgentNotFoundError
   | Instructions.InitializationBlocked
   | SessionRunnerModel.Error
@@ -129,19 +130,18 @@ export const generate = Effect.fn("SessionGenerate.generate")(function* (input: 
       ? send
       : send.pipe(
           Effect.catchIf(isToolChoiceRejected, () =>
-            llm
-              .generate(
-                {
-                  ...prepared.prepared.request,
-                  toolChoice: new ToolChoice({ type: "auto" }),
-                  system: [
-                    ...prepared.prepared.request.system,
-                    SystemPart.make(`Return your answer by calling the \`${OUTPUT_TOOL}\` tool.`),
-                  ],
-                },
-                prepared.prepared.options,
-              )
-              .pipe(ModelRetry.retry),
+            Effect.gen(function* () {
+              const request = {
+                ...prepared.prepared.request,
+                toolChoice: new ToolChoice({ type: "auto" }),
+                system: [
+                  ...prepared.prepared.request.system,
+                  SystemPart.make(`Return your answer by calling the \`${OUTPUT_TOOL}\` tool.`),
+                ],
+              }
+              const options = yield* prepared.prepared.optionsFor(request)
+              return yield* llm.generate(request, options).pipe(ModelRetry.retry)
+            }),
           ),
         )
     const usage = SessionUsage.record(response.usage, prepared.model.cost)

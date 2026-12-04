@@ -1,7 +1,7 @@
 import type { OpenCodeEvent } from "@opencode/client/promise"
 import { createClientConnection, type ClientConnectionStatus } from "@opencode/client/solid"
 import { createGlobalEmitter } from "@solid-primitives/event-bus"
-import { type Accessor, createEffect, on, onCleanup } from "solid-js"
+import { type Accessor, createEffect, createMemo, on, onCleanup } from "solid-js"
 import { createApiForServer, type ServerApi } from "@/runtime/server/api"
 import { createMediaCache, type MediaCache } from "@/runtime/server/media"
 import { createToolFileCache, type ToolFileCache } from "@/runtime/server/tool-file"
@@ -69,6 +69,7 @@ type ServerSDKBase = {
   /** The connection the API currently uses, which a managed server's reconnect may replace. */
   http: ServerConnection.HttpBase
   api: ServerApi
+  interactive?: ServerApi | undefined
   media: MediaCache
   toolFiles: ToolFileCache
   connection: {
@@ -86,6 +87,13 @@ const unready = { url: "http://127.0.0.1:0" }
 function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerScope): ServerSDKBase {
   const platform = usePlatform()
   const transport = createServerTransport({ http: ServerConnection.http(server) ?? unready, fetch: platform.fetch })
+
+  const interactive = createMemo(() =>
+    server.type === "sidecar" && server.interactive
+      ? createApiForServer({ server: ServerConnection.http(server) ?? unready, fetch: server.interactive })
+      : undefined,
+  )
+
   const media = createMediaCache(() => transport.api)
   const toolFiles = createToolFileCache(() => transport.api, media)
   const serverKey = ServerConnection.key(server)
@@ -187,6 +195,9 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
     },
     get api() {
       return transport.api
+    },
+    get interactive() {
+      return interactive()
     },
     media,
     toolFiles,

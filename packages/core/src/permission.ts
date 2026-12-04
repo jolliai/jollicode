@@ -5,6 +5,7 @@ import { isRecord } from "@opencode/util/record"
 import { Context, Deferred, Effect, Layer, Schema, Scope } from "effect"
 import { Permission } from "@opencode/schema/permission"
 import type { Tool } from "@opencode/schema/tool"
+import { SessionFeedback } from "./session/feedback.js"
 import { Bus } from "./bus.js"
 import { Location } from "./location.js"
 import { Agent } from "./agent.js"
@@ -13,6 +14,7 @@ import { SessionSchema } from "./session/schema.js"
 import { SessionStore } from "./session/store.js"
 import { PermissionPolicy } from "./permission/policy.js"
 import { PermissionSaved } from "./permission/saved.js"
+import { PermissionConstraints } from "./permission/constraints.js"
 import { PluginHooks } from "./plugin/hooks.js"
 
 export * as Policy from "./permission/policy.js"
@@ -33,7 +35,7 @@ export type Request = typeof Request.Type
 export const Reply = Permission.Reply
 export type Reply = typeof Reply.Type
 
-export interface AssertInput extends Omit<Request, "id" | "message"> {
+export interface AssertInput extends Omit<Request, "id" | "message" | "experimental"> {
   readonly id?: ID
   readonly agent?: Agent.ID
 }
@@ -91,6 +93,16 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Permissi
   requestID: ID,
 }) {}
 
+export class ConfirmationRequiredError extends Schema.TaggedError<ConfirmationRequiredError>()(
+  "Permission.ConfirmationRequiredError",
+  { requestID: ID },
+) {}
+
+export class ConfirmationChangedError extends Schema.TaggedError<ConfirmationChangedError>()(
+  "Permission.ConfirmationChangedError",
+  { requestID: ID },
+) {}
+
 export type Error = BlockedError | CorrectedError
 
 export { ignoresCase, pathActions } from "./permission/policy.js"
@@ -123,13 +135,26 @@ export function merge(...rulesets: Permission.Ruleset[]): Permission.Ruleset {
 
 export interface Interface {
   readonly close: Effect.Effect<void>
+  readonly requiresPayload: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>
   readonly ask: (input: AssertInput) => Effect.Effect<AskResult, SessionErrors.NotFoundError>
   readonly assert: (input: AssertInput) => Effect.Effect<void, Error | SessionErrors.NotFoundError>
-  /** Fails only when the rules deny the request; never asks the user. */
+  /** Fails for denied or unresolved interactive-required requests; never prompts. Ordinary ask still passes. */
   readonly assertNotDenied: (input: AssertInput) => Effect.Effect<void, BlockedError | SessionErrors.NotFoundError>
+  readonly assertOutlet: (
+    input: AssertInput,
+    execution: PermissionConstraints.Execution,
+  ) => Effect.Effect<void, BlockedError>
   /** True only when the rules already allow the request; never asks the user. */
   readonly allows: (input: AssertInput) => Effect.Effect<boolean, SessionErrors.NotFoundError>
-  readonly reply: (input: ReplyInput) => Effect.Effect<void, NotFoundError>
+  readonly reply: (input: ReplyInput) => Effect.Effect<void, NotFoundError | ConfirmationRequiredError | BlockedError>
+  /** Core-only capability for a trusted interactive UI. Never exposed by the plugin host or HTTP API. */
+  readonly interaction: (requestID: ID) => Effect.Effect<
+    {
+      readonly request: Request
+      readonly approve: Effect.Effect<void, NotFoundError | ConfirmationChangedError>
+    },
+    NotFoundError | ConfirmationRequiredError
+  >
   readonly get: (id: ID) => Effect.Effect<Request | undefined>
   readonly forSession: (sessionID: SessionSchema.ID) => Effect.Effect<ReadonlyArray<Request>>
   readonly list: () => Effect.Effect<ReadonlyArray<Request>>
@@ -143,9 +168,13 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()("@opencode/Permission") {}
 
 interface Pending {
+  settling: boolean
+  readonly interactive: boolean
   readonly request: Request
-  readonly agent?: Agent.ID
-  readonly deferred: Deferred.Deferred<void, DeclinedError | CorrectedError>
+  readonly input: AssertInput
+  readonly execution?: PermissionConstraints.Execution
+  readonly fingerprint: string
+  readonly deferred: Deferred.Deferred<void, DeclinedError | CorrectedError | BlockedError>
 }
 
 const layer = Layer.effect(
@@ -157,6 +186,7 @@ const layer = Layer.effect(
     const sessions = yield* SessionStore.Service
     const saved = yield* PermissionSaved.Service
     const hooks = yield* PluginHooks.Service
+    const constraints = yield* PermissionConstraints.Service
     const pending = new Map<ID, Pending>()
     const parents = new Map<string, Tool.CallID>()
     let closed = false
@@ -207,7 +237,7 @@ const layer = Layer.effect(
       return parent ? { ...source, id: parent } : source
     }
 
-    const evaluateInput = Effect.fnUntraced(function* (input: AssertInput) {
+    const evaluatePolicy = Effect.fnUntraced(function* (input: AssertInput) {
       const base = yield* configured(input.sessionID, input.agent)
       if (PermissionPolicy.evaluateAll(base, input.action, input.resources) === "deny")
         return { effect: "deny" as const, policy: base }
@@ -241,7 +271,41 @@ const layer = Layer.effect(
       }
     })
 
-    function request(input: AssertInput, message?: string): Request {
+    const evaluateInput = Effect.fnUntraced(function* (
+      input: AssertInput,
+      execution?: PermissionConstraints.Execution,
+    ) {
+      const policy = yield* evaluatePolicy(input)
+      const constraint = yield* constraints.evaluate({
+        sessionID: input.sessionID,
+        agent: input.agent,
+        action: input.action,
+        resources: input.resources,
+        source: row(input.source),
+        execution,
+      })
+      if (policy.effect === "deny" || constraint.effect === "mandatory-deny")
+        return {
+          ...policy,
+          effect: "deny" as const,
+          message: constraint.effect === "mandatory-deny" ? constraint.message : policy.message,
+          constraint,
+        }
+      if (constraint.effect === "interactive-required") {
+        const unattended = yield* Unattended
+        return {
+          ...policy,
+          effect: unattended === undefined ? ("ask" as const) : ("deny" as const),
+          message: constraint.message ?? "This action requires interactive confirmation.",
+          constraint,
+        }
+      }
+      if (constraint.effect === "ask" && policy.effect === "allow")
+        return { ...policy, effect: "ask" as const, message: constraint.message, constraint }
+      return { ...policy, constraint }
+    })
+
+    function request(input: AssertInput, message?: string, confirmation = false): Request {
       return {
         id: input.id ?? ID.create(),
         sessionID: input.sessionID,
@@ -251,14 +315,28 @@ const layer = Layer.effect(
         metadata: input.metadata && withoutUndefined(input.metadata),
         source: row(input.source),
         message,
+        experimental: confirmation ? { confirmation: "required" } : undefined,
       }
     }
 
-    const create = (request: Request, agent?: Agent.ID) =>
+    const create = (
+      request: Request,
+      input: AssertInput,
+      execution: PermissionConstraints.Execution | undefined,
+      fingerprint: string,
+    ) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
-          const deferred = yield* Deferred.make<void, DeclinedError | CorrectedError>()
-          const item = { request, agent, deferred }
+          const deferred = yield* Deferred.make<void, DeclinedError | CorrectedError | BlockedError>()
+          const item: Pending = {
+            settling: false,
+            request,
+            input,
+            execution,
+            fingerprint,
+            deferred,
+            interactive: request.experimental?.confirmation === "required",
+          }
           if (closed) {
             yield* Deferred.fail(deferred, new DeclinedError())
             return item
@@ -275,16 +353,18 @@ const layer = Layer.effect(
 
     const ask = Effect.fn("Permission.ask")(function* (input: AssertInput) {
       if (closed) return { id: input.id ?? ID.create(), effect: "deny" as const }
-      const result = yield* evaluateInput(input)
-      const value = request(input, result.message)
-      if (result.effect === "ask") yield* create(value, input.agent)
+      const execution = yield* PermissionConstraints.Execution
+      const result = yield* evaluateInput(input, execution)
+      const value = request(input, result.message, result.constraint.effect === "interactive-required")
+      if (result.effect === "ask") yield* create(value, input, execution, result.constraint.fingerprint)
       return { id: value.id, effect: result.effect }
     })
 
     const assert = Effect.fn("Permission.assert")((input: AssertInput) =>
       Effect.gen(function* () {
         if (closed) return yield* Effect.die(new DeclinedError())
-        const result = yield* evaluateInput(input)
+        const execution = yield* PermissionConstraints.Execution
+        const result = yield* evaluateInput(input, execution)
         return yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             if (result.effect === "deny") {
@@ -296,7 +376,12 @@ const layer = Layer.effect(
               })
             }
             if (result.effect === "allow") return
-            const item = yield* create(request(input, result.message), input.agent)
+            const item = yield* create(
+              request(input, result.message, result.constraint.effect === "interactive-required"),
+              input,
+              execution,
+              result.constraint.fingerprint,
+            )
             return yield* restore(Deferred.await(item.deferred)).pipe(
               // Deliberate defect tunnel: leaves wrap execution in blanket `mapError`, which
               // must not convert a user's decline into model-facing tool output. The decline
@@ -306,7 +391,7 @@ const layer = Layer.effect(
               Effect.catchTag("Permission.DeclinedError", (error) => Effect.die(error)),
               Effect.ensuring(
                 Effect.sync(() => {
-                  pending.delete(item.request.id)
+                  if (pending.get(item.request.id) === item) pending.delete(item.request.id)
                 }),
               ),
             )
@@ -316,8 +401,8 @@ const layer = Layer.effect(
     )
 
     const assertNotDenied = Effect.fn("Permission.assertNotDenied")(function* (input: AssertInput) {
-      const result = yield* evaluateInput(input)
-      if (result.effect !== "deny") return
+      const result = yield* evaluateInput(input, yield* PermissionConstraints.Execution)
+      if (result.effect !== "deny" && result.constraint.effect !== "interactive-required") return
       return yield* new BlockedError({
         rules: PermissionPolicy.relevant(result.policy, input.action),
         permission: input.action,
@@ -326,41 +411,125 @@ const layer = Layer.effect(
       })
     })
 
+    const assertOutlet: Interface["assertOutlet"] = Effect.fnUntraced(function* (input, execution) {
+      const result = yield* constraints.authorizeOutlet({
+        sessionID: input.sessionID,
+        agent: input.agent,
+        action: input.action,
+        resources: input.resources,
+        source: row(input.source),
+        execution,
+      })
+      if (result.effect === "allow") return
+      return yield* new BlockedError({
+        rules: [],
+        permission: input.action,
+        resources: input.resources,
+        reason: result.message,
+      })
+    })
+
     const allows = Effect.fn("Permission.allows")(function* (input: AssertInput) {
       if (closed) return false
-      return (yield* evaluateInput(input)).effect === "allow"
+      return (yield* evaluateInput(input, yield* PermissionConstraints.Execution)).effect === "allow"
     })
+
+    /** Why a request can no longer be approved: its rules now deny it, or its Session is gone. */
+    const refusal = (item: Pending, result: Effect.Success<ReturnType<typeof evaluateInput>> | undefined) =>
+      result
+        ? new BlockedError({
+            rules: PermissionPolicy.relevant(result.policy, item.input.action),
+            permission: item.input.action,
+            resources: item.input.resources,
+            reason: result.message,
+          })
+        : new DeclinedError()
+
+    /** Settles a request that can no longer be approved, so the tool waiting on it fails instead of waiting forever. */
+    const refuse = (requestID: ID, item: Pending, error: BlockedError | DeclinedError | CorrectedError) =>
+      Effect.gen(function* () {
+        item.settling = true
+        yield* bus
+          .publish(Permission.Event.Replied, {
+            sessionID: item.request.sessionID,
+            requestID: item.request.id,
+            reply: "reject",
+          })
+          .pipe(
+            Effect.ensuring(
+              Effect.gen(function* () {
+                pending.delete(requestID)
+                yield* Deferred.fail(item.deferred, error)
+              }),
+            ),
+          )
+      })
 
     const reply = Effect.fn("Permission.reply")((input: ReplyInput) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
           const existing = pending.get(input.requestID)
-          if (!existing) return yield* new NotFoundError({ requestID: input.requestID })
-          yield* bus.publish(Permission.Event.Replied, {
-            sessionID: existing.request.sessionID,
-            requestID: existing.request.id,
-            reply: input.reply,
-          })
+          if (!existing || existing.settling) return yield* new NotFoundError({ requestID: input.requestID })
+          if (input.reply !== "reject") {
+            if (existing.interactive) return yield* new ConfirmationRequiredError({ requestID: input.requestID })
+            const result = yield* evaluateInput(existing.input, existing.execution).pipe(
+              Effect.catchTag("Session.NotFoundError", () => Effect.undefined),
+            )
+            if (!result || result.effect === "deny") {
+              const error = refusal(existing, result)
+              yield* refuse(input.requestID, existing, error)
+              if (error instanceof BlockedError) return yield* error
+              return yield* new NotFoundError({ requestID: input.requestID })
+            }
+            if (result.constraint.effect === "interactive-required")
+              return yield* new ConfirmationRequiredError({ requestID: input.requestID })
+            // Revalidation can yield. Another reply may have settled the request meanwhile; an approval must not then
+            // publish or save what that reply decided against.
+            if (existing.settling || pending.get(input.requestID) !== existing)
+              return yield* new NotFoundError({ requestID: input.requestID })
+          }
+          // Claim the request before publishing, which can yield, so a concurrent reply settles it at most once.
+          existing.settling = true
+          yield* bus
+            .publish(Permission.Event.Replied, {
+              sessionID: existing.request.sessionID,
+              requestID: existing.request.id,
+              reply: input.reply,
+            })
+            .pipe(
+              Effect.onError(() => {
+                // An ordinary request stays open for another reply; an interactive one is declined.
+                if (!existing.interactive) return Effect.sync(() => (existing.settling = false))
+                pending.delete(input.requestID)
+                return Deferred.fail(existing.deferred, new DeclinedError())
+              }),
+            )
 
           if (input.reply === "reject") {
-            yield* Deferred.fail(
-              existing.deferred,
-              input.message ? new CorrectedError({ feedback: input.message }) : new DeclinedError(),
-            )
+            const feedback = input.message ? new CorrectedError({ feedback: input.message }) : new DeclinedError()
+            if (input.message && (yield* SessionFeedback.Interactive)) SessionFeedback.markReply(feedback)
+            yield* Deferred.fail(existing.deferred, feedback)
             pending.delete(input.requestID)
             for (const [id, item] of pending) {
               if (item.request.sessionID !== existing.request.sessionID) continue
               if (item.request.source?.messageID !== existing.request.source?.messageID) continue
-              yield* bus.publish(Permission.Event.Replied, {
-                sessionID: item.request.sessionID,
-                requestID: item.request.id,
-                reply: "reject",
-              })
+              if (item.settling) continue
+              if (item.interactive) item.settling = true
+              yield* bus
+                .publish(Permission.Event.Replied, {
+                  sessionID: item.request.sessionID,
+                  requestID: item.request.id,
+                  reply: "reject",
+                })
+                .pipe(
+                  Effect.onError(() => {
+                    if (!item.interactive) return Effect.void
+                    pending.delete(id)
+                    return Deferred.fail(item.deferred, new DeclinedError())
+                  }),
+                )
               // Feedback applies to the whole batch, so parallel asks don't end the step.
-              yield* Deferred.fail(
-                item.deferred,
-                input.message ? new CorrectedError({ feedback: input.message }) : new DeclinedError(),
-              )
+              yield* Deferred.fail(item.deferred, feedback)
               pending.delete(id)
             }
             return
@@ -378,21 +547,78 @@ const layer = Layer.effect(
           if (input.reply !== "always" || !existing.request.save?.length) return
 
           for (const [id, item] of pending) {
-            const result = yield* evaluateInput({ ...item.request, agent: item.agent }).pipe(
+            if (item.interactive || item.settling) continue
+            const result = yield* evaluateInput(item.input, item.execution).pipe(
               Effect.catchTag("Session.NotFoundError", () => Effect.undefined),
             )
-            if (result?.effect !== "allow") continue
-            yield* bus.publish(Permission.Event.Replied, {
-              sessionID: item.request.sessionID,
-              requestID: item.request.id,
-              reply: "always",
-            })
+            if (result?.effect !== "allow" || item.settling || pending.get(id) !== item) continue
+            item.settling = true
+            yield* bus
+              .publish(Permission.Event.Replied, {
+                sessionID: item.request.sessionID,
+                requestID: item.request.id,
+                reply: "always",
+              })
+              // A request this approval did not settle stays open for its own reply.
+              .pipe(Effect.onError(() => Effect.sync(() => (item.settling = false))))
             yield* Deferred.succeed(item.deferred, undefined)
             pending.delete(id)
           }
         }),
       ),
     )
+
+    const interaction: Interface["interaction"] = (requestID) =>
+      Effect.gen(function* () {
+        const item = pending.get(requestID)
+        if (!item || item.settling) return yield* new NotFoundError({ requestID })
+        if (!item.interactive) return yield* new ConfirmationRequiredError({ requestID })
+        let available = true
+        return {
+          request: item.request,
+          approve: Effect.uninterruptible(
+            Effect.gen(function* () {
+              if (!available || item.settling || pending.get(requestID) !== item)
+                return yield* new NotFoundError({ requestID })
+              available = false
+              const result = yield* evaluateInput(item.input, item.execution).pipe(
+                Effect.catchTag("Session.NotFoundError", () => Effect.undefined),
+              )
+              // Revalidation can yield. Claim the request after it, so concurrent approved replies settle it once.
+              if (item.settling || pending.get(requestID) !== item) return yield* new NotFoundError({ requestID })
+              if (!result || result.effect === "deny" || result.constraint.fingerprint !== item.fingerprint) {
+                // Approving again could only meet the same refusal, so the request is settled rather than left to hang.
+                yield* refuse(
+                  requestID,
+                  item,
+                  result && result.effect !== "deny"
+                    ? new CorrectedError({
+                        feedback:
+                          "The request changed after it was shown for confirmation. Ask again if it is still needed.",
+                      })
+                    : refusal(item, result),
+                )
+                return yield* new ConfirmationChangedError({ requestID })
+              }
+              item.settling = true
+              yield* bus
+                .publish(Permission.Event.Replied, {
+                  sessionID: item.request.sessionID,
+                  requestID,
+                  reply: "once",
+                })
+                .pipe(
+                  Effect.onError(() => {
+                    pending.delete(requestID)
+                    return Deferred.fail(item.deferred, new DeclinedError())
+                  }),
+                )
+              yield* Deferred.succeed(item.deferred, undefined)
+              pending.delete(requestID)
+            }),
+          ),
+        }
+      })
 
     const list = Effect.fn("Permission.list")(function* () {
       return Array.from(pending.values(), (item) => item.request)
@@ -406,7 +632,21 @@ const layer = Layer.effect(
       return Array.from(pending.values(), (item) => item.request).filter((request) => request.sessionID === sessionID)
     })
 
-    return Service.of({ ask, assert, assertNotDenied, allows, reply, get, forSession, list, nested, close })
+    return Service.of({
+      requiresPayload: constraints.requiresPayload,
+      ask,
+      assert,
+      assertNotDenied,
+      assertOutlet,
+      allows,
+      reply,
+      interaction,
+      get,
+      forSession,
+      list,
+      nested,
+      close,
+    })
   }),
 )
 
@@ -423,5 +663,13 @@ function withoutUndefined(record: Record<string, unknown>): Record<string, unkno
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Bus.node, Location.node, Agent.node, SessionStore.node, PermissionSaved.node, PluginHooks.node],
+  deps: [
+    Bus.node,
+    Location.node,
+    Agent.node,
+    SessionStore.node,
+    PermissionSaved.node,
+    PluginHooks.node,
+    PermissionConstraints.node,
+  ],
 })

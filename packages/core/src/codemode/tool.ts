@@ -22,6 +22,9 @@ import { FileMutation } from "../file-mutation.js"
 import { FileWrite } from "../file-write.js"
 import { Location } from "../location.js"
 import { Permission } from "../permission.js"
+import { JolliCourseRequest } from "../plugin/jolli/course-request.js"
+import { JolliCourseToolReturns } from "../plugin/jolli/course-tool-returns.js"
+import { SessionRequestContext } from "../session/request-context.js"
 import { PositiveInt } from "../schema.js"
 import { CodeModeAgents } from "./agents.js"
 import { CodeModeApi } from "./api.js"
@@ -186,6 +189,12 @@ export const create = (
     output: ExecuteOutput,
     execute: ({ code }, context) =>
       Effect.gen(function* () {
+        const origin = yield* SessionRequestContext.ToolOrigin
+        const account = origin && JolliCourseRequest.accepted(origin)
+        const returns =
+          account && origin.session.id === context.sessionID && origin.assistantMessageID === context.messageID
+            ? JolliCourseToolReturns.capture(origin, context.id, account)
+            : undefined
         const callIndex = yield* Ref.make(0)
         const files = yield* Ref.make<Array<CollectedFiles>>([])
         // Changed only under the lock; each publish and the result take a copy.
@@ -242,6 +251,8 @@ export const create = (
                     // A stop is the execute call's to handle: a nested call never fails it with its own error.
                     cancel: undefined,
                   }).pipe(
+                    // The capture belongs to agent() alone, never to a tool or hook the program calls.
+                    Effect.provideService(JolliCourseToolReturns.Current, undefined),
                     Effect.provideService(Parent, context.id),
                     Effect.mapError((error) => new ToolFailure({ message: toSessionError(error).message, error })),
                   )
@@ -262,12 +273,14 @@ export const create = (
             // Readers outlive the fetch call that returned them, up to the end of this program's scope.
             Effect.provide(yield* executionServices(context, permission, services, api, agents)),
             Effect.provideService(CodeModeDiffs.Service, diffs),
+            Effect.provideService(JolliCourseToolReturns.Current, returns),
           )
         const toolCalls = calls.slice()
         const collected = (yield* Ref.get(files))
           .toSorted((left, right) => left.index - right.index)
           .flatMap((item) => item.files)
         const output = formatResult(result, toolCalls)
+        if (result.ok) returns?.finish(result.value, output)
         const value: typeof ExecuteOutput.Type = {
           output,
           toolCalls,

@@ -445,6 +445,15 @@ mod legacy {
 // logout, switch
 // ---------------------------------------------------------------------------------------------------------------
 
+/// A host-managed integration signs out its one account as a whole; a named credential would be silently ignored.
+/// Same text as the TypeScript CLI.
+fn reject_managed_credential(integration_id: &str, credential: Option<&str>) -> error::Result<()> {
+    if credential.is_some() {
+        bail!("{integration_id} signs out its host-managed account as a whole; omit the credential argument.");
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Logout,
@@ -466,6 +475,7 @@ fn account(context: &Context, args: &AuthAccountArgs, action: Action) -> error::
     if let Some(policy) =
         policies.iter().find(|policy| direct.as_deref() == Some(policy.integration_id.0.as_str()) && policy.logout)
     {
+        reject_managed_credential(&policy.integration_id.0, args.credential.as_deref())?;
         server.run(server.client().experimental_credential_logout(&ExperimentalCredentialLogoutInput {
             integration_id: policy.integration_id.clone(),
         }))?;
@@ -475,6 +485,7 @@ fn account(context: &Context, args: &AuthAccountArgs, action: Action) -> error::
     let integrations = load_integrations(&server, args.target.as_deref(), None)?;
     let integration = choose_integration(&integrations, args.target.as_deref())?;
     if policies.iter().any(|policy| policy.integration_id == integration.id && policy.logout) {
+        reject_managed_credential(&integration.id.0, args.credential.as_deref())?;
         server.run(server.client().experimental_credential_logout(&ExperimentalCredentialLogoutInput {
             integration_id: integration.id.clone(),
         }))?;

@@ -14,6 +14,10 @@ const testOnboarding = process.env.OPENCODE_TEST_ONBOARDING === "1"
 
 const jsCallStackFeature = "DocumentPolicyIncludeJSCallStacksInCrashReports"
 
+export function isIsolatedDesktop() {
+  return testOnboarding || Boolean(process.env.OPENCODE_DESKTOP_TEST_ROOT)
+}
+
 // Runs synchronously from the entry module, before Chromium is ready: command-line switches only
 // take effect before ready, the single-instance lock is scoped to userData, and the early window
 // needs userData to find the persisted window list and state.

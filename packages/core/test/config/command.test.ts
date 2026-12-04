@@ -7,12 +7,16 @@ import { Directory, Document, Event, Info } from "@opencode/schema/config"
 import { Model } from "@opencode/schema/model"
 import { Session } from "@opencode/core/session"
 import { SessionExecution } from "@opencode/core/session/execution"
+import { SessionStore } from "@opencode/core/session/store"
 import { Job } from "@opencode/core/job"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { Agent } from "@opencode/core/agent"
 import { SessionInbox } from "@opencode/schema/session-inbox"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Command } from "@opencode/core/command"
+import { Database } from "@opencode/core/database/database"
+import { SessionTable } from "@opencode/core/session/sql"
+import { eq } from "drizzle-orm"
 import { Config } from "@opencode/core/config"
 import { ConfigCommandPlugin } from "@opencode/core/config/plugin/command"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -40,7 +44,7 @@ import { host } from "../plugin/host"
 const shellLayer = Layer.succeed(
   ShellSelect.Service,
   ShellSelect.Service.of({
-    resolve: () => Effect.succeed("sh"),
+    resolve: () => Effect.succeed(process.platform === "win32" ? "cmd.exe" : "sh"),
     transform: () => Effect.die("unused shell.transform"),
     reload: () => Effect.die("unused shell.reload"),
   }),
@@ -50,12 +54,14 @@ const it = testEffect(
   AppNodeBuilder.build(
     LayerNode.group([
       Command.node,
+      Database.node,
       Bus.node,
       FSUtil.node,
       AppProcess.node,
       Location.node,
       ShellSelect.node,
       Session.node,
+      SessionStore.node,
       Job.node,
       SubagentJob.node,
       Agent.node,
@@ -196,6 +202,120 @@ describe("ConfigCommandPlugin.Plugin", () => {
       }),
     )
   }
+
+  it.live("blocks configured shell interpolation for courses without changing ordinary commands", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const sessions = yield* Session.Service
+      const tmp = yield* tmpdirScoped()
+      const workspace = location({ directory: AbsolutePath.make(tmp.path) })
+      yield* ConfigCommandPlugin.Plugin.effect(
+        host({
+          command: {
+            list: () => Effect.die("unused command.list"),
+            transform: command.transform,
+            reload: command.reload,
+          },
+          session: { prompt: (input) => sessions.prompt(input).pipe(Effect.orDie) },
+        }),
+      ).pipe(
+        Effect.provideService(Location.Service, workspace),
+        Effect.provide(
+          Config.testLayer([
+            new Document({
+              type: "document",
+              info: decode({ commands: { preview: { template: "Result: !`echo shell-fixture`" } } }),
+            }),
+          ]),
+        ),
+      )
+      const course = yield* sessions.create({ location: workspace, metadata: { jolli: {} } })
+      const ordinary = yield* sessions.create({ location: workspace })
+      const execute = (sessionID: Session.ID) =>
+        command.execute({ name: "preview", invocation: { sessionID, prompt: { text: "" }, delivery: "steer" } })
+      expect(yield* execute(course.id).pipe(Effect.flip)).toMatchObject({
+        message: "课程会话的命令模板不能执行 shell。",
+      })
+      expect(yield* sessions.inbox(course.id)).toEqual([])
+      yield* execute(ordinary.id)
+      expect(yield* sessions.inbox(ordinary.id)).toMatchObject([
+        { payload: { text: expect.stringMatching(/^Result: shell-fixture\s*$/) } },
+      ])
+      const orphan = yield* sessions.create({ location: workspace })
+      const database = yield* Database.Service
+      yield* database.db
+        .update(SessionTable)
+        .set({ parent_id: Session.ID.make("ses_missing") })
+        .where(eq(SessionTable.id, orphan.id))
+        .run()
+        .pipe(Effect.orDie)
+      yield* execute(orphan.id)
+      expect(yield* sessions.inbox(orphan.id)).toMatchObject([
+        { payload: { text: expect.stringMatching(/^Result: shell-fixture\s*$/) } },
+      ])
+      expect(
+        yield* sessions
+          .command({ sessionID: Session.ID.make("ses_missing"), command: "preview", text: "" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "Session.NotFoundError" })
+    }),
+  )
+
+  it.live("rejects course subagent commands before creating a child Session", () =>
+    Effect.gen(function* () {
+      const commands = yield* Command.Service
+      const sessions = yield* Session.Service
+      const store = yield* SessionStore.Service
+      const tmp = yield* tmpdirScoped()
+      const workspace = location({ directory: AbsolutePath.make(tmp.path) })
+      yield* ConfigCommandPlugin.Plugin.effect(
+        host({
+          command: {
+            list: () => Effect.die("unused command.list"),
+            transform: commands.transform,
+            reload: commands.reload,
+          },
+          agent: {
+            ...host().agent,
+            get: ({ agentID }) =>
+              Effect.succeed({
+                location: workspace,
+                data: Agent.Info.make({ ...Agent.Info.default(agentID), mode: "subagent" }),
+              }),
+          },
+          session: { prompt: (input) => sessions.prompt(input).pipe(Effect.orDie) },
+        }),
+      ).pipe(
+        Effect.provideService(Location.Service, workspace),
+        Effect.provide(
+          Config.testLayer([
+            new Document({
+              type: "document",
+              info: decode({
+                commands: {
+                  explicit: { template: "Review locally", subagent: true },
+                  legacy: { template: "Review locally", subtask: true },
+                  selected: { template: "Review locally", agent: "reviewer" },
+                },
+              }),
+            }),
+          ]),
+        ),
+      )
+      const course = yield* sessions.create({ location: workspace, metadata: { jolli: {} } })
+      yield* Effect.forEach(["explicit", "legacy", "selected"], (name) =>
+        Effect.gen(function* () {
+          const error = yield* commands
+            .execute({ name, invocation: { sessionID: course.id, prompt: { text: "" }, delivery: "steer" } })
+            .pipe(Effect.flip)
+          expect(error).toBeInstanceOf(Command.UnstartedError)
+          expect(error.message).toBe("课程会话暂不支持子代理配置命令。")
+          expect(yield* store.list({ parentID: course.id })).toEqual([])
+          expect(yield* sessions.inbox(course.id)).toEqual([])
+        }),
+      )
+    }),
+  )
 
   it.live("loads inline and file-based commands in config order", () =>
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(

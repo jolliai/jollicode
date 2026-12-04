@@ -6,6 +6,12 @@ import type { SessionIdleBackground } from "@opencode/plugin/effect/session"
 import { Goal } from "@opencode/schema/goal"
 import { Session } from "@opencode/schema/session"
 import { isExactRootFallback } from "@opencode/util/session-title-fallback"
+import { Command } from "../command.js"
+import { SessionRequestContext } from "../session/request-context.js"
+import { SessionAdmission } from "../session/admission.js"
+import { SessionStore } from "../session/store.js"
+import { JolliSessionBinding } from "./jolli/session-binding.js"
+import { TypedText } from "@opencode/jolli/typed-text"
 import { Cause, Clock, DateTime, Duration, Effect, FiberMap, Option, Schema, Stream } from "effect"
 import CONTINUATION from "./goal/continuation.txt"
 import JUDGE from "./goal/judge.txt"
@@ -40,6 +46,7 @@ const USAGE = "Usage: /goal <objective> | pause | resume | clear"
 export const Plugin = define({
   id: "opencode.goal",
   effect: Effect.fn(function* (ctx) {
+    const store = yield* SessionStore.Service
     const read = Effect.fn("GoalPlugin.read")(function* (sessionID: string) {
       return Option.getOrUndefined(decodeState(yield* ctx.storage.get(PREFIX + sessionID)))
     })
@@ -231,7 +238,7 @@ export const Plugin = define({
           event.messages.splice(
             Math.min(1, event.messages.length),
             0,
-            Message.user(render(REMINDER, { objective: escape(goal.objective) })),
+            SessionRequestContext.hostMessage(Message.user(render(REMINDER, { objective: escape(goal.objective) }))),
           )
         }),
         Effect.catchCause((cause) => Effect.logWarning("failed to remind the model of the goal", { cause })),
@@ -355,12 +362,21 @@ export const Plugin = define({
         execute: (input) =>
           Effect.gen(function* () {
             const text = unquote(input.prompt.text.trim())
+            const command = {
+              sessionID: input.sessionID,
+              messageID: input.experimental?.messageID,
+              name: "goal",
+              text: input.prompt.text,
+            }
+            const courseSigned =
+              (yield* SessionAdmission.signedCommand(command)) &&
+              (yield* JolliSessionBinding.read(store, input.sessionID)).type === "course"
             const control = text.toLowerCase()
             const goal = yield* read(input.sessionID)
-            if (text === "") return yield* Effect.fail(new Error(goal ? `${describe(goal)}\n${USAGE}` : USAGE))
+            if (text === "") return yield* refused(goal ? `${describe(goal)}\n${USAGE}` : USAGE)
 
             if (control === "pause") {
-              if (goal?.status !== "active") return yield* Effect.fail(new Error("No active goal to pause."))
+              if (goal?.status !== "active") return yield* refused("No active goal to pause.")
               // The user's command wins over the loop, so it writes without the loop's guard.
               return yield* write(input.sessionID, {
                 ...goal,
@@ -370,7 +386,7 @@ export const Plugin = define({
               })
             }
             if (control === "resume") {
-              if (goal?.status !== "paused") return yield* Effect.fail(new Error("No paused goal to resume."))
+              if (goal?.status !== "paused") return yield* refused("No paused goal to resume.")
               const resumed: State = {
                 id: goal.id,
                 objective: goal.objective,
@@ -382,21 +398,34 @@ export const Plugin = define({
                 updatedAt: yield* Clock.currentTimeMillis,
               }
               yield* write(input.sessionID, resumed)
+              if (courseSigned) {
+                const text = continuation(resumed, ["The user resumed the goal."])
+                return yield* SessionAdmission.withExpandedCommand(
+                  command,
+                  { text, ranges: [] },
+                  ctx.session.prompt({
+                    sessionID: input.sessionID,
+                    id: input.experimental?.messageID,
+                    text,
+                    metadata: { source: "goal", goalID: resumed.id },
+                    delivery: input.delivery,
+                  }),
+                )
+              }
               return yield* ctx.session.synthetic({
                 sessionID: input.sessionID,
+                id: input.experimental?.messageID,
                 text: continuation(resumed, ["The user resumed the goal."]),
                 metadata: { source: "goal", goalID: resumed.id },
               })
             }
             if (control === "clear") {
-              if (!goal) return yield* Effect.fail(new Error("No goal is set."))
+              if (!goal) return yield* refused("No goal is set.")
               return yield* write(input.sessionID, undefined)
             }
 
             if (text.length > MAX_OBJECTIVE)
-              return yield* Effect.fail(
-                new Error(`A goal objective is limited to ${MAX_OBJECTIVE} characters (got ${text.length}).`),
-              )
+              return yield* refused(`A goal objective is limited to ${MAX_OBJECTIVE} characters (got ${text.length}).`)
             const created: State = {
               id: crypto.randomUUID(),
               objective: text,
@@ -416,24 +445,38 @@ export const Plugin = define({
               })
             )
               yield* ctx.session.update({ sessionID: input.sessionID, title: truncate(text, 60) })
-            const kickoff = render(KICKOFF, { objective: escape(text) })
+            // XML entities are host-generated bytes; only unchanged objective spans retain typing provenance.
+            const objective = TypedText.join(
+              [...text.matchAll(/[^&<>]+|[&<>]/g)].map((match) =>
+                /^[&<>]$/.test(match[0]) ? escape(match[0]) : TypedText.typed(match[0]),
+              ),
+            )
+            const kickoff = TypedText.join(
+              KICKOFF.split("${objective}").flatMap((part, index) => (index === 0 ? [part] : [objective, part])),
+            )
             const metadata = { source: "goal", goalID: created.id }
             const attached = [input.prompt.files, input.prompt.agents, input.prompt.skills].some(
               (items) => items !== undefined && items.length > 0,
             )
             // Timelines show a described synthetic message as one notice row instead of the whole kickoff. Only a
             // prompt can carry attachments, so those still go through as the user's message.
-            if (attached)
-              return yield* ctx.session.prompt({
-                ...input.prompt,
-                sessionID: input.sessionID,
-                text: kickoff,
-                metadata,
-                delivery: input.delivery,
-              })
+            if (attached || courseSigned)
+              return yield* SessionAdmission.withExpandedCommand(
+                command,
+                kickoff,
+                ctx.session.prompt({
+                  ...input.prompt,
+                  sessionID: input.sessionID,
+                  id: input.experimental?.messageID,
+                  text: kickoff.text,
+                  metadata,
+                  delivery: input.delivery,
+                }),
+              )
             yield* ctx.session.synthetic({
               sessionID: input.sessionID,
-              text: kickoff,
+              id: input.experimental?.messageID,
+              text: kickoff.text,
               description: `Goal: ${truncate(text, 120)}`,
               metadata,
               delivery: input.delivery,
@@ -499,3 +542,6 @@ function truncate(text: string, length: number) {
 function escape(text: string) {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
 }
+
+/** Refused before anything ran, so the command's message ID stays free for a corrected retry. */
+const refused = (message: string) => Effect.fail(new Command.UnstartedError({ command: "goal", message }))

@@ -1,7 +1,7 @@
 import { expect } from "bun:test"
 import { existsSync } from "node:fs"
 import path from "node:path"
-import { chmod, mkdir, readdir, utimes, writeFile } from "node:fs/promises"
+import { chmod, link, mkdir, readdir, utimes, writeFile } from "node:fs/promises"
 import { eq, sql } from "drizzle-orm"
 import { Effect, type Scope } from "effect"
 import { TestClock } from "effect/testing"
@@ -299,18 +299,82 @@ it.live("reuses a backup across unrelated writes and checkpoints changed account
   ),
 )
 
-it.live("does not reuse a backup older than a confirmation, so it still reflects the state just before sign-in", () =>
+it.effect("reuses an unconfirmed backup for two minutes, so a confirmed backup is at most seven minutes old", () =>
+  withDatabase((fixture) =>
+    Effect.gen(function* () {
+      yield* legacy(fixture)
+      const backupPath = (yield* fixture.policy.preflight()).backupPath
+      if (!backupPath) return yield* Effect.die("Missing backup")
+      yield* TestClock.adjust("1 minute")
+      expect((yield* fixture.policy.preflight()).backupPath).toBe(backupPath)
+      yield* TestClock.adjust("2 minutes")
+      const latest = yield* fixture.policy.preflight()
+      expect(latest.backupPath).toBeDefined()
+      expect(latest.backupPath).not.toBe(backupPath)
+      expect(latest.message).toContain("returns the database to the moment it was taken")
+    }),
+  ),
+)
+
+it.effect("a new backup removes unconfirmed backups old enough to have no live confirmation", () =>
+  withDatabase((fixture) =>
+    Effect.gen(function* () {
+      yield* legacy(fixture)
+      const old = (yield* fixture.policy.preflight()).backupPath
+      if (!old) return yield* Effect.die("Missing backup")
+      const directory = path.dirname(old)
+      const recent = path.join(directory, "jolli-before-login-recent.db")
+      const checkpoint = path.join(directory, "jolli-login-checkpoint-old.db")
+      // A confirmed takeover's backup: the name the user was shown stays next to its checkpoint link.
+      const shown = path.join(directory, "jolli-before-login-confirmed.db")
+      const confirmed = path.join(directory, "jolli-login-checkpoint-confirmed.db")
+      const stale = new Date(Date.now() - 20 * 60_000)
+      yield* Effect.promise(async () => {
+        await writeFile(recent, "")
+        await writeFile(checkpoint, "")
+        await writeFile(shown, "")
+        await link(shown, confirmed)
+        await utimes(old, stale, stale)
+        await utimes(checkpoint, stale, stale)
+        await utimes(shown, stale, stale)
+      })
+      yield* TestClock.adjust("3 minutes")
+      const latest = (yield* fixture.policy.preflight()).backupPath
+      if (!latest) return yield* Effect.die("Missing backup")
+      expect((yield* Effect.promise(() => readdir(directory))).toSorted()).toEqual(
+        [latest, recent, checkpoint, shown, confirmed].map((file) => path.basename(file)).toSorted(),
+      )
+    }),
+  ),
+)
+
+it.effect("a confirmed backup keeps a checkpoint name that cleanup never removes", () =>
+  withDatabase((fixture) =>
+    Effect.gen(function* () {
+      yield* legacy(fixture)
+      const preflight = yield* fixture.policy.preflight()
+      if (!preflight.backupPath || !preflight.challenge) return yield* Effect.die("Missing challenge")
+      expect(yield* fixture.policy.preflight(preflight.challenge)).toEqual({ status: "ready" })
+      const checkpoint = path.join(
+        path.dirname(preflight.backupPath),
+        path.basename(preflight.backupPath).replace("jolli-before-login-", "jolli-login-checkpoint-"),
+      )
+      expect(existsSync(checkpoint)).toBe(true)
+      expect(existsSync(preflight.backupPath)).toBe(true)
+    }),
+  ),
+)
+
+it.live("a usable takeover starts sign-in without waiting for another connection's write lock", () =>
   withDatabase(
     (fixture) =>
       Effect.gen(function* () {
-        yield* legacy(fixture)
-        const backupPath = (yield* fixture.policy.preflight()).backupPath
-        if (!backupPath) return yield* Effect.die("Missing backup")
-        const stale = new Date(Date.now() - 6 * 60_000)
-        yield* Effect.promise(() => utimes(backupPath, stale, stale))
-        const latest = yield* fixture.policy.preflight()
-        expect(latest.backupPath).toBeDefined()
-        expect(latest.backupPath).not.toBe(backupPath)
+        yield* login(fixture)
+        const { Database } = yield* Effect.promise(() => import("bun:sqlite"))
+        using external = new Database(path.join(fixture.global.data, "source.db"))
+        external.exec("BEGIN IMMEDIATE")
+        yield* fixture.policy.initialize.pipe(Effect.timeout("2 seconds"))
+        external.exec("ROLLBACK")
       }),
     true,
   ),

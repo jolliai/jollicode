@@ -66,6 +66,12 @@ import m63 from "./migration/20261120004954_machine-key.js"
 import m64 from "./migration/20261123115523_space.js"
 import m65 from "./migration/20261202094440_jolli_legacy_storage.js"
 import m66 from "./migration/20261203055100_jolli_archive_cleanup.js"
+import m67 from "./migration/20261203061754_session_admission_origin.js"
+import m68 from "./migration/20261203071101_session_fork_message_prefix.js"
+import m69 from "./migration/20261203084825_session_source_lineage.js"
+import m70 from "./migration/20261203085737_session_admission_delegation.js"
+import m71 from "./migration/20261203090812_session_subagent_report.js"
+import m72 from "./migration/20261203113052_session_feedback_command_completion.js"
 
 export const migrations = [
   m00,
@@ -135,4 +141,10 @@ export const migrations = [
   m64,
   m65,
   m66,
+  m67,
+  m68,
+  m69,
+  m70,
+  m71,
+  m72,
 ] satisfies DatabaseMigration.Migration[]

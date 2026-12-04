@@ -23,6 +23,8 @@ import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionSchema } from "@opencode/core/session/schema"
 import { SessionStore } from "@opencode/core/session/store"
+import { Model } from "@opencode/schema/model"
+import { Skill } from "@opencode/schema/skill"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { DateTime, Deferred, Effect, Fiber, Schema } from "effect"
 import { testEffect } from "./lib/effect"
@@ -400,6 +402,42 @@ it.live("compaction hooks supply the summary instead of provider compaction", ()
     })
   }),
 )
+
+test("only a course window keeps skill bodies, and it keeps at most 32 prompts", () => {
+  // A Jolli model alone does not make a course Session: the course binding decides.
+  const model = SessionRunnerModel.resolved(OpenAI.responses("gpt-5.4-mini"), {
+    capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+    cost: [],
+    limit: { context: 200_000, output: 32_000 },
+  })
+  const jolli = { ...model, ref: Model.Ref.parse("jolli-openai/grant") }
+  const skilled = SessionMessage.User.make({
+    id: SessionMessage.ID.create(),
+    type: "user",
+    text: "use it",
+    skills: [{ id: Skill.ID.make("notes"), name: Skill.Name.make("notes"), text: "Skill instructions" }],
+    time: { created: DateTime.makeUnsafe(0) },
+  })
+  const texts = (messages: ReadonlyArray<Message>) =>
+    messages.flatMap((message) => message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])))
+  expect(texts(SessionCompaction.recentUserMessages([skilled], jolli, 64_000))).toEqual(["use it"])
+  expect(texts(SessionCompaction.recentUserMessages([skilled], jolli, 64_000, true)).join("\n")).toContain(
+    "Skill instructions",
+  )
+
+  const prompts = Array.from({ length: 65 }, (_, index) =>
+    SessionMessage.User.make({
+      id: SessionMessage.ID.create(),
+      type: "user",
+      text: `next ${index + 1}`,
+      time: { created: DateTime.makeUnsafe(0) },
+    }),
+  )
+  expect(SessionCompaction.recentUserMessages(prompts, jolli, 64_000)).toHaveLength(65)
+  expect(texts(SessionCompaction.recentUserMessages(prompts, jolli, 64_000, true))).toEqual(
+    prompts.slice(-32).map((prompt) => prompt.text),
+  )
+})
 
 test("retained user budget counts attachments and drops whole oldest messages", () => {
   const model = SessionRunnerModel.resolved(OpenAI.responses("gpt-5.4-mini"), {

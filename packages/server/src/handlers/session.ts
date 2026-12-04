@@ -1,5 +1,6 @@
 import { Instance } from "@opencode/core/instance/service"
 import { Session } from "@opencode/core/session"
+import { SessionAdmission } from "@opencode/core/session/admission"
 import { SessionStats } from "@opencode/core/session/stats"
 import { SessionTitle } from "@opencode/core/session/title"
 import { SessionTransfer } from "@opencode/core/session/transfer"
@@ -11,6 +12,8 @@ import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { SessionMediaMessageResponse } from "@opencode/protocol/groups/message"
 import { SessionMediaInboxResponse } from "@opencode/protocol/groups/session"
 import { Api } from "../api"
+import { SessionFeedback } from "@opencode/core/session/feedback"
+import { InteractivePrompt } from "../interactive-prompt"
 import { wantsMediaRefs } from "../media-uri"
 import {
   ConflictError,
@@ -293,37 +296,51 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.prompt",
         Effect.fn(function* (ctx) {
-          const data = yield* session
-            .prompt({
-              sessionID: ctx.params.sessionID,
-              id: ctx.payload.id,
-              text: ctx.payload.text,
-              files: ctx.payload.files,
-              agents: ctx.payload.agents,
-              skills: ctx.payload.skills,
-              metadata: ctx.payload.metadata,
-              delivery: ctx.payload.delivery,
-              resume: ctx.payload.resume,
-            })
-            .pipe(
-              Effect.catchTag("Session.NotFoundError", missingSession),
-              Effect.catchTag("Session.PromptConflictError", (error) =>
-                Effect.fail(
-                  new ConflictError({
-                    message: `Prompt message ID conflicts with an existing durable record: ${error.messageID}`,
-                    resource: error.messageID,
-                  }),
-                ),
+          const proof = ctx.request.headers[InteractivePrompt.header]
+          const id = ctx.payload.id
+          if (
+            proof !== undefined &&
+            (!id ||
+              !(yield* InteractivePrompt.verifiedBody(
+                ctx.request,
+                `/api/session/${encodeURIComponent(ctx.params.sessionID)}/prompt`,
+                proof,
+              )))
+          )
+            return yield* new InvalidRequestError({ message: "Could not verify interactive prompt" })
+          const prompt = session.prompt({
+            sessionID: ctx.params.sessionID,
+            id,
+            text: ctx.payload.text,
+            files: ctx.payload.files,
+            agents: ctx.payload.agents,
+            skills: ctx.payload.skills,
+            metadata: ctx.payload.metadata,
+            delivery: ctx.payload.delivery,
+            resume: ctx.payload.resume,
+          })
+          const data = yield* (
+            proof !== undefined && id ? SessionAdmission.withOrigin("interactive", id, prompt) : prompt
+          ).pipe(
+            Effect.catchTag("Session.NotFoundError", missingSession),
+            Effect.catchTag("Session.CourseInputError", (error) => new InvalidRequestError({ message: error.message })),
+            Effect.catchTag("Session.PromptConflictError", (error) =>
+              Effect.fail(
+                new ConflictError({
+                  message: `Prompt message ID conflicts with an existing durable record: ${error.messageID}`,
+                  resource: error.messageID,
+                }),
               ),
-              Effect.catchTag("Session.AttachmentError", (error) =>
-                Effect.fail(new InvalidRequestError({ message: error.message, field: "files" })),
-              ),
-              Effect.catchTag("Session.SkillNotFoundError", (error) =>
-                Effect.fail(new InvalidRequestError({ message: `Skill not found: ${error.skill}`, field: "skills" })),
-              ),
-              Effect.catchTag("Skill.LoadError", skillLoadFailed),
-              locationErrors,
-            )
+            ),
+            Effect.catchTag("Session.AttachmentError", (error) =>
+              Effect.fail(new InvalidRequestError({ message: error.message, field: "files" })),
+            ),
+            Effect.catchTag("Session.SkillNotFoundError", (error) =>
+              Effect.fail(new InvalidRequestError({ message: `Skill not found: ${error.skill}`, field: "skills" })),
+            ),
+            Effect.catchTag("Skill.LoadError", skillLoadFailed),
+            locationErrors,
+          )
           yield* unarchiveOnUserInput(ctx.params.sessionID)
           return { data }
         }),
@@ -331,36 +348,60 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.command",
         Effect.fn(function* (ctx) {
-          yield* session
-            .command({
-              sessionID: ctx.params.sessionID,
-              command: ctx.payload.name,
-              text: ctx.payload.text,
-              files: ctx.payload.files,
-              agents: ctx.payload.agents,
-              skills: ctx.payload.skills,
-              delivery: ctx.payload.delivery,
-            })
-            .pipe(
-              Effect.catchTag("Session.NotFoundError", missingSession),
-              Effect.catchTag("Command.NotFoundError", (error) =>
-                Effect.fail(
-                  new CommandNotFoundError({
-                    command: error.command,
-                    message: error.message,
-                  }),
-                ),
+          const proof = ctx.request.headers[InteractivePrompt.header]
+          const id = ctx.payload.experimental?.messageID
+          if (
+            proof !== undefined &&
+            (!id ||
+              !(yield* InteractivePrompt.verifiedBody(
+                ctx.request,
+                `/api/session/${encodeURIComponent(ctx.params.sessionID)}/command`,
+                proof,
+              )))
+          )
+            return yield* new InvalidRequestError({ message: "Could not verify interactive command" })
+          const command = session.command({
+            sessionID: ctx.params.sessionID,
+            command: ctx.payload.name,
+            experimental: ctx.payload.experimental,
+            text: ctx.payload.text,
+            files: ctx.payload.files,
+            agents: ctx.payload.agents,
+            skills: ctx.payload.skills,
+            delivery: ctx.payload.delivery,
+          })
+          yield* (
+            proof !== undefined && id
+              ? SessionAdmission.withInteractiveCommand(
+                  {
+                    sessionID: ctx.params.sessionID,
+                    messageID: id,
+                    name: ctx.payload.name,
+                    text: ctx.payload.text,
+                  },
+                  command,
+                )
+              : command
+          ).pipe(
+            Effect.catchTag("Session.NotFoundError", missingSession),
+            Effect.catchTag("Command.NotFoundError", (error) =>
+              Effect.fail(
+                new CommandNotFoundError({
+                  command: error.command,
+                  message: error.message,
+                }),
               ),
-              Effect.catchTag("Command.ExecutionError", (error) =>
-                Effect.fail(
-                  new CommandExecutionError({
-                    command: error.command,
-                    message: error.message,
-                  }),
-                ),
+            ),
+            Effect.catchTag("Command.ExecutionError", (error) =>
+              Effect.fail(
+                new CommandExecutionError({
+                  command: error.command,
+                  message: error.message,
+                }),
               ),
-              locationErrors,
-            )
+            ),
+            locationErrors,
+          )
           yield* unarchiveOnUserInput(ctx.params.sessionID)
           return HttpApiSchema.NoContent.make()
         }),
@@ -376,6 +417,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             })
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag(
+                "Session.CourseInputError",
+                (error) => new InvalidRequestError({ message: error.message }),
+              ),
               Effect.catchTag("Session.SkillNotFoundError", (error) =>
                 Effect.fail(new SkillNotFoundError({ skill: error.skill, message: `Skill not found: ${error.skill}` })),
               ),
@@ -408,6 +453,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                     resource: error.inputID,
                   }),
                 ),
+              ),
+              Effect.catchTag(
+                "Session.CourseInputError",
+                (error) => new InvalidRequestError({ message: error.message }),
               ),
             )
           return { data }
@@ -697,7 +746,21 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         "session.form.reply",
         Effect.fn(function* (ctx) {
           const owned = yield* requireOwnedForm(ctx.params.sessionID, ctx.params.formID)
+          const proof = ctx.request.headers[InteractivePrompt.header]
+          if (
+            proof !== undefined &&
+            !(yield* InteractivePrompt.verifiedBody(
+              ctx.request,
+              `/api/session/${encodeURIComponent(ctx.params.sessionID)}/form/${encodeURIComponent(ctx.params.formID)}/reply`,
+              proof,
+            ))
+          )
+            return yield* new FormInvalidAnswerError({
+              id: ctx.params.formID,
+              message: "Invalid interactive reply proof",
+            })
           yield* owned.form.reply({ id: ctx.params.formID, answer: ctx.payload.answer }).pipe(
+            Effect.provideService(SessionFeedback.Interactive, proof !== undefined),
             Effect.catchTags({
               "Form.AlreadySettledError": (error) =>
                 new FormAlreadySettledError({ id: error.id, message: error.message }),

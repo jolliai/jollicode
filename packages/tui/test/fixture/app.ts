@@ -14,6 +14,9 @@ export async function createAppFixture(
     state?: string
     config?: Config.Info
     args?: TuiInput["args"]
+    interactivePrompt?: TuiInput["server"]["interactivePrompt"]
+    interactiveCommand?: TuiInput["server"]["interactiveCommand"]
+    interactiveCourseTask?: TuiInput["server"]["interactiveCourseTask"]
     fetch?: FetchHandler
     // A renderer whose owner already set up its terminal, such as the simulation renderer.
     setup?: TestRendererSetup
@@ -46,7 +49,12 @@ export async function createAppFixture(
   const task = Effect.runPromise(
     run({
       app: { name: "test", version: "test", channel: "test" },
-      server: { endpoint: { url: server.url.toString() } },
+      server: {
+        endpoint: { url: server.url.toString() },
+        interactivePrompt: input.interactivePrompt,
+        interactiveCommand: input.interactiveCommand,
+        interactiveCourseTask: input.interactiveCourseTask,
+      },
       config: {
         get: async () => config,
         update: async (mutate) => {

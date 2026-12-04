@@ -1,6 +1,7 @@
 import { BrowserWindow } from "electron"
 import { parseDesktopNativeBundle } from "@opencode/app/i18n/desktop-native"
 import { Effect } from "effect"
+import { LocalInteraction } from "@opencode/util/local-interaction"
 import { AppRpcs } from "../../shared/ipc-rpc"
 import { checkAppExists, resolveAppPath } from "../files/apps"
 import { setForceFocus } from "../native/debug"
@@ -27,6 +28,29 @@ export const appHandlers = AppRpcs.toLayer(
     return AppRpcs.of({
       AppAwaitInitialization: () => background.connection.pipe(Effect.map(SidecarCredentials.ready)),
       AppReconnectService: () => background.reconnect.pipe(Effect.map(SidecarCredentials.ready)),
+      AppLocalInteraction: (request, context) =>
+        Effect.tryPromise(async (signal) => {
+          const contents = sender(handoff, context)
+          const win = BrowserWindow.fromWebContents(contents)
+          const sidecar = SidecarCredentials.get()
+          const authorization = SidecarCredentials.authorization(sidecar, request.origin)
+
+          if (
+            !win ||
+            win.webContents !== contents ||
+            !sidecar ||
+            !LocalInteraction.available(sidecar) ||
+            !authorization
+          )
+            return { status: 403, body: "" }
+
+          return LocalInteraction.sendOrFallback({ ...request, endpoint: sidecar, authorization, signal }).catch(
+            () => ({
+              status: 503,
+              body: "",
+            }),
+          )
+        }).pipe(Effect.orDie),
       AppReadyDeepLinks: (_request, context) =>
         Effect.sync(() => {
           const contents = sender(handoff, context)

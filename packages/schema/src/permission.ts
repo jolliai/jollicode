@@ -31,6 +31,9 @@ const RequestFields = {
   metadata: Schema.Record(Schema.String, Schema.Unknown).pipe(optional),
   source: Source.pipe(optional),
   message: Schema.String.pipe(optional),
+  experimental: Schema.Struct({
+    confirmation: Schema.Literal("required").pipe(optional),
+  }).pipe(optional),
 }
 
 export const Request = Schema.Struct({

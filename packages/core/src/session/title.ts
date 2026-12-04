@@ -17,6 +17,8 @@ import type { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
 import { SessionUsage } from "./usage.js"
 import { SessionStore } from "./store.js"
+import { JolliCourseTitle } from "../plugin/jolli/course-title.js"
+import { JolliSessionBinding } from "../plugin/jolli/session-binding.js"
 
 const MAX_LENGTH = 100
 const MAX_CONTEXT_LENGTH = 8_000
@@ -76,13 +78,17 @@ export const layer = Layer.effect(
             })
           : Effect.void,
       )
-      const prepared = yield* context.request.title({
-        session: input.session,
-        agent: input.agent.id,
-        model: input.model,
-        system: input.agent.system ? [SystemPart.make(input.agent.system)] : [],
-        messages: [Message.user(input.text)],
-      })
+      const prepared = yield* context.request
+        .title({
+          session: input.session,
+          agent: input.agent.id,
+          model: input.model,
+          system: input.agent.system ? [SystemPart.make(input.agent.system)] : [],
+          messages: [Message.user(input.text)],
+        })
+        // A request refused for this model, such as by an admission hook, leaves the primary model to try.
+        .pipe(Effect.catchTag("Session.StepFailedError", () => Effect.undefined))
+      if (!prepared) return
       if (prepared.event.result !== undefined) return prepared.event.result
       const metadataKey = prepared.request.model.route.providerMetadataKey ?? prepared.request.model.provider
       yield* llm.stream(prepared.request, prepared.options).pipe(
@@ -121,8 +127,15 @@ export const layer = Layer.effect(
     const generate = Effect.fn("SessionTitle.generate")(function* (sessionID: SessionSchema.ID) {
       const session = yield* store.get(sessionID)
       if (!session) return
+      const course = yield* JolliCourseTitle.Current
+      if (JolliSessionBinding.marked(session.metadata)) {
+        if (!course || course.session.id !== sessionID || !(yield* course.valid) || !isUntitled(session)) return
+      }
       const firstUser = yield* SessionHistory.firstUserMessage(db, session.id)
       if (!firstUser) return
+      if (course && (firstUser.id !== course.first.id || firstUser.text !== course.first.text)) return
+      const firstText = course?.first.typedText ?? firstUser.text
+      if (course && firstText === "") return
       const currentTitle = session.title && !isUntitled(session) ? session.title : undefined
       const text = currentTitle
         ? yield* store.context(session.id).pipe(
@@ -146,12 +159,14 @@ export const layer = Layer.effect(
             }),
             Effect.orElseSucceed(() => messagePrompt(firstUser.text, currentTitle)),
           )
-        : messagePrompt(firstUser.text)
+        : messagePrompt(firstText)
       const selection = yield* context.selectTitle(session)
       if (!selection) return
+      const selected = course ? selection.primary : selection.selected
+      if (!selected) return
       const title =
-        (yield* attempt({ session, agent: selection.agent, text, model: selection.selected })) ??
-        (selection.primary && !isDeepStrictEqual(selection.selected.ref, selection.primary.ref)
+        (yield* attempt({ session, agent: selection.agent, text, model: selected })) ??
+        (selection.primary && !isDeepStrictEqual(selected.ref, selection.primary.ref)
           ? yield* attempt({ session, agent: selection.agent, text, model: selection.primary })
           : undefined)
       if (!title) return
@@ -165,11 +180,30 @@ export const layer = Layer.effect(
             sessionID: session.id,
             title: truncate(title),
           },
-          { commit: (sequence) => (sequence === expectedSequence ? Effect.void : Effect.fail(new TitleChanged())) },
+          {
+            commit: (sequence) =>
+              Effect.gen(function* () {
+                if (sequence !== expectedSequence) return yield* new TitleChanged()
+                if (!course) return
+                const first = yield* SessionHistory.firstUserMessage(db, sessionID)
+                if (first?.id !== course.first.id || first.text !== course.first.text || !(yield* course.valid))
+                  return yield* new TitleChanged()
+              }),
+          },
         )
         .pipe(Effect.catchTag("SessionTitle.TitleChanged", () => Effect.void))
     })
-    return Service.of({ generate })
+    return Service.of({
+      generate: (sessionID) =>
+        Effect.gen(function* () {
+          const course = yield* JolliCourseTitle.Current
+          yield* generate(sessionID)
+          if (!course || course.session.id !== sessionID || !(yield* course.valid)) return
+          const session = yield* store.get(sessionID)
+          if (!session?.title || isUntitled(session)) return
+          yield* course.sync(session.title)
+        }),
+    })
   }),
 )
 

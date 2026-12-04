@@ -4,7 +4,7 @@ import { render, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import "./component/spinner-renderable"
 import { Effect, Latch } from "effect"
 import { Service, type Endpoint } from "@opencode/client/effect/service"
-import { OpenCode, type SessionInfo } from "@opencode/client"
+import { OpenCode, type OpenCodeClient, type SessionInfo } from "@opencode/client"
 import { Global } from "@opencode/util/global"
 import { noTimeoutFetch } from "@opencode/util/no-timeout-fetch"
 import { ClipboardProvider, useClipboard } from "./context/clipboard"
@@ -53,7 +53,7 @@ import { ErrorComponent } from "./component/error-component"
 import { PluginRouteMissing } from "./component/plugin-route-missing"
 import { EditorContextProvider } from "./context/editor"
 import { useEvent } from "./context/event"
-import { ClientProvider, useClient } from "./context/client"
+import { ClientProvider, useClient, type InteractiveCourseTask } from "./context/client"
 import { StartupLoading } from "./component/startup-loading"
 import { DevToolsBar } from "./component/devtools-bar"
 import { Reconnecting } from "./component/reconnecting"
@@ -77,6 +77,7 @@ import { DialogThemeList } from "./component/dialog-theme-list"
 import { DialogHelp } from "./ui/dialog-help"
 import { DialogAgent } from "./component/dialog-agent"
 import { DialogSessionList } from "./component/dialog-session-list"
+import { DialogCourseAssignments } from "./component/dialog-course-assignments"
 import { DialogOpen, DialogOpenKey, moveOpenSession } from "./component/dialog-open"
 import { SessionTabs } from "./component/session-tabs"
 import { clampSessionTabsWidth, sessionTabsFitVertically, SESSION_SIDEBAR_WIDTH } from "./ui/layout"
@@ -192,6 +193,11 @@ export type TuiInput = {
   app: TuiApp
   server: {
     endpoint: Endpoint
+    interactivePrompt?: OpenCodeClient["session"]["prompt"]
+    interactiveCommand?: OpenCodeClient["session"]["command"]
+    interactivePermissionReply?: OpenCodeClient["permission"]["reply"]
+    interactiveFormReply?: OpenCodeClient["session"]["form"]["reply"]
+    interactiveCourseTask?: InteractiveCourseTask
     local?: boolean
     service?: {
       reconnect: (signal: AbortSignal) => Promise<Endpoint>
@@ -408,6 +414,11 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                           >
                                             <ClientProvider
                                               api={api}
+                                              interactivePrompt={input.server.interactivePrompt}
+                                              interactiveCommand={input.server.interactiveCommand}
+                                              interactivePermissionReply={input.server.interactivePermissionReply}
+                                              interactiveFormReply={input.server.interactiveFormReply}
+                                              interactiveCourseTask={input.server.interactiveCourseTask}
                                               url={input.server.endpoint.url}
                                               headers={headers}
                                               service={service}
@@ -818,6 +829,27 @@ function App() {
           dialog.clear()
         },
       },
+      ...(client.interactiveCourseTask && data.location.flag("jolli_session", location.ref)
+        ? [
+            {
+              name: "jolli.assignments",
+              title: "Course assignments",
+              category: "Session",
+              slash: { name: "assignments" },
+              run: () => {
+                const request = client.interactiveCourseTask
+                if (!request) return
+                dialog.replace(() => (
+                  <DialogCourseAssignments
+                    request={request}
+                    location={location.ref ?? data.location.default()}
+                    open={(sessionID) => route.navigate({ type: "session", sessionID })}
+                  />
+                ))
+              },
+            },
+          ]
+        : []),
       {
         name: "session.clear",
         title: "Clear session",

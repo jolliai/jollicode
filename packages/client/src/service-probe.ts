@@ -63,6 +63,8 @@ export function same(left: Info, right: Info) {
 export async function probeResult(info: Info, timeout = defaultEnsureTiming.requestTimeout) {
   const endpoint = {
     url: info.url,
+    ...(info.interactionSocket === undefined ? {} : { interactionSocket: info.interactionSocket }),
+    ...(info.interactionWindows === undefined ? {} : { interactionWindows: info.interactionWindows }),
     auth:
       info.password === undefined
         ? undefined

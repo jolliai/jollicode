@@ -162,22 +162,29 @@ export function todoAssignments(
         .filter((item) => item.status === "published")
         .filter((item) => !pastStop(item, now))
         .filter((item) => (item.tasks ?? []).some((task) => task.workedIn === "jolli_code"))
-        .map((item) => ({
-          id: String(item.id),
-          courseId: course.id,
-          courseCode: course.code,
-          title: item.title,
-          dueAt: dueTime(item.dueAt) === undefined ? null : item.dueAt,
-          stopAtDue: item.stopAtDue,
-          // Every kind's tasks, as the assignment's dialog counts them: `tasks` holds the agent ones alone.
-          tasksHandedIn: item.progress.partsSubmitted,
-          tasksTotal: item.progress.partsTotal,
-          ...(item.progress.optionalTotal
-            ? { optionalHandedIn: item.progress.optionalSubmitted ?? 0, optionalTotal: item.progress.optionalTotal }
-            : {}),
-        })),
+        .map((item) => assignmentSummary(course, item)),
     )
     .toSorted(byDue)
+}
+
+export function assignmentSummary(
+  course: StudentCourse,
+  item: StudentAssignmentList["todo"][number],
+): Jolli.AssignmentSummary {
+  return {
+    id: String(item.id),
+    courseId: course.id,
+    courseCode: course.code,
+    title: item.title,
+    dueAt: dueTime(item.dueAt) === undefined ? null : item.dueAt,
+    stopAtDue: item.stopAtDue,
+    // Progress counts every task kind. The list's tasks array only contains agent tasks.
+    tasksHandedIn: item.progress.partsSubmitted,
+    tasksTotal: item.progress.partsTotal,
+    ...(item.progress.optionalTotal
+      ? { optionalHandedIn: item.progress.optionalSubmitted ?? 0, optionalTotal: item.progress.optionalTotal }
+      : {}),
+  }
 }
 
 function pastStop(item: { dueAt: string | null; stopAtDue: boolean }, now: number) {
@@ -536,4 +543,9 @@ export function turnInLines(assignment: Jolli.Assignment, locale?: string): stri
           : `${task.title} · ${task.name} · ${isOptional(task) ? "optional, not submitted" : "not submitted"}`,
       ),
   ].map(clip)
+}
+
+export function assignmentGroupLines(group: NonNullable<StudentAssignment["group"]>): string[] {
+  const names = group.members.flatMap((member) => (member.name ? [member.name] : []))
+  return [`Group: ${group.name}`, `Members (${group.members.length}): ${names.join(", ") || "Names unavailable"}`]
 }

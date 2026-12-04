@@ -2,7 +2,7 @@ import { expect } from "bun:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "path"
-import { Clock, Deferred, Effect, Fiber, Logger, Stream } from "effect"
+import { Clock, Context, Deferred, Effect, Fiber, Logger, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { Command } from "@opencode/core/command"
 import { Bus } from "@opencode/core/bus"
@@ -14,13 +14,25 @@ import { Rpc } from "@opencode/core/rpc"
 import { Event } from "@opencode/schema/config"
 import { PluginModule } from "@opencode/core/plugin/module"
 import { Session } from "@opencode/core/session"
+import { SessionAdmission } from "@opencode/core/session/admission"
+import { SessionInbox } from "@opencode/core/session/inbox"
+import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionSchema } from "@opencode/core/session/schema"
+import { SessionMessage } from "@opencode/schema/session-message"
+import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { Location } from "@opencode/core/location"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { fromPromise } from "@opencode/plugin/promise/adapter"
 import { testEffect } from "./lib/effect"
-import { PluginTestLayer } from "./plugin/fixture"
+import { makePluginTestLayer, PluginTestLayer } from "./plugin/fixture"
 
 const it = testEffect(PluginTestLayer)
+const commandIt = testEffect(
+  makePluginTestLayer(undefined, undefined, [
+    SessionExecution.node.replace(SessionExecution.noopLayer),
+    Watcher.node.replace(Watcher.configured({ enabled: false })),
+  ]),
+)
 
 for (const scenario of [
   {
@@ -533,6 +545,135 @@ it.effect("normalizes Promise plugin API inputs through JSON", () =>
     expect(created).toEqual([true])
   }),
 )
+
+for (const adapter of ["Effect", "Promise"] as const) {
+  commandIt.live(`preserves experimental command identity and retries through ${adapter} plugins`, () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const inbox = yield* SessionInbox.Service
+      const location = yield* Location.Service
+      const session = yield* sessions.create({ location, title: "Command identity" })
+      const locations = yield* LocationServiceMap.Service
+      const context = yield* locations.contextEffect(session.location)
+      const plugins = Context.get(context, Plugin.Service)
+      const received: Array<SessionMessage.ID | undefined> = []
+      const definition: Plugin.Generation =
+        adapter === "Promise"
+          ? {
+              ...fromPromise({
+                id: "command-identity",
+                async setup(ctx) {
+                  await ctx.command.transform((editor) => {
+                    editor.add({
+                      name: "identity",
+                      async execute(input) {
+                        expect(input).not.toHaveProperty("messageID")
+                        received.push(input.experimental?.messageID)
+                        await ctx.session.prompt({
+                          sessionID: input.sessionID,
+                          id: input.experimental?.messageID,
+                          text: input.prompt.text,
+                          delivery: input.delivery,
+                          resume: false,
+                        })
+                      },
+                    })
+                  })
+                },
+              }),
+              revision: "1",
+            }
+          : {
+              id: "command-identity",
+              revision: "1",
+              effect: (ctx) =>
+                ctx.command.transform((editor) => {
+                  editor.add({
+                    name: "identity",
+                    execute: (input) =>
+                      Effect.gen(function* () {
+                        expect(input).not.toHaveProperty("messageID")
+                        received.push(input.experimental?.messageID)
+                        yield* ctx.session.prompt({
+                          sessionID: input.sessionID,
+                          id: input.experimental?.messageID,
+                          text: input.prompt.text,
+                          delivery: input.delivery,
+                          resume: false,
+                        })
+                      }),
+                  })
+                }),
+            }
+      yield* plugins.activate([definition])
+      yield* plugins.awaitActivation
+      const id = SessionMessage.ID.create()
+      const request = {
+        sessionID: session.id,
+        command: "identity",
+        text: "first input",
+        experimental: { messageID: id },
+      }
+      yield* SessionAdmission.withInteractiveCommand(
+        { sessionID: session.id, messageID: id, name: "identity", text: request.text },
+        sessions.command(request),
+      )
+      yield* sessions.command({ ...request, text: "pending retry" })
+      expect(yield* sessions.inbox(session.id)).toMatchObject([{ id, payload: { text: "first input" } }])
+      yield* inbox.promote(session.id, "input")
+      yield* sessions.command({ ...request, text: "delivered retry" })
+      expect(received).toEqual([id])
+      expect(yield* sessions.messages({ sessionID: session.id })).toMatchObject([{ id, text: "first input" }])
+      // A call without an ID stays independent, so the command sees none either.
+      yield* sessions.command({ sessionID: session.id, command: "identity", text: "without an ID" })
+      expect(received).toEqual([id, undefined])
+
+      // Signed dispatch alone cannot attest the prompt made by a plugin's command handler.
+      const course = yield* sessions.create({ location, metadata: { jolli: {} } })
+      const courseID = SessionMessage.ID.create()
+      const courseRequest = { ...request, sessionID: course.id, experimental: { messageID: courseID } }
+      const runCourse = () =>
+        SessionAdmission.withInteractiveCommand(
+          { sessionID: course.id, messageID: courseID, name: request.command, text: request.text },
+          sessions.command(courseRequest),
+        )
+      for (const expected of [
+        [id, undefined, courseID],
+        [id, undefined, courseID, courseID],
+      ]) {
+        const rejected = yield* runCourse().pipe(Effect.flip)
+        expect(rejected.message).toBe("课程会话需要通过可信客户端提交消息。")
+        expect(received).toEqual(expected)
+      }
+      expect(yield* sessions.inbox(course.id)).toEqual([])
+
+      const commands = Context.get(context, Command.Service)
+      yield* commands.transform((editor) =>
+        editor.add({
+          name: request.command,
+          execute: (input) =>
+            SessionAdmission.withExpandedCommand(
+              {
+                sessionID: input.sessionID,
+                messageID: input.experimental?.messageID,
+                name: request.command,
+                text: input.prompt.text,
+              },
+              { text: input.prompt.text, ranges: [[0, input.prompt.text.length]] },
+              sessions.prompt({
+                sessionID: input.sessionID,
+                id: input.experimental?.messageID,
+                text: input.prompt.text,
+                resume: false,
+              }),
+            ).pipe(Effect.asVoid),
+        }),
+      )
+      yield* runCourse()
+      expect(yield* sessions.inbox(course.id)).toMatchObject([{ id: courseID, payload: { text: request.text } }])
+    }),
+  )
+}
 
 it.effect("creates child sessions from a plugin at the parent's location", () =>
   Effect.gen(function* () {

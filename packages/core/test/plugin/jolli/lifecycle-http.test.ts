@@ -11,6 +11,7 @@ import { ManagedCredential } from "../../../src/managed-credential.js"
 import { JolliAuth } from "../../../src/plugin/jolli/auth.js"
 import { JolliCredentialIdentity } from "../../../src/plugin/jolli/credential-identity.js"
 import { JolliCredentialMirror } from "../../../src/plugin/jolli/credential-mirror.js"
+import { JolliCourseOwner } from "../../../src/plugin/jolli/course-owner.js"
 import { JolliTransport } from "../../../src/plugin/jolli/transport.js"
 import { tmpdirScoped } from "../../fixture/tmpdir.js"
 import { withEnv } from "../../fixture/env.js"
@@ -59,7 +60,7 @@ const withAuth = <A, E>(
     }),
   )
 
-const login = (now: number) =>
+const login = (now: number, subject: string | null = "student-a") =>
   Effect.gen(function* () {
     const managed = yield* ManagedCredential.Service
     yield* managed.preflight(JolliCredentialIdentity.integrationID)
@@ -72,7 +73,7 @@ const login = (now: number) =>
         {
           token: "http-access",
           refreshToken: "http-refresh",
-          subject: "student-a",
+          ...(subject ? { subject } : {}),
           baseUrl: "https://school.jolli.ai",
           expiresIn: 3600,
         },
@@ -153,6 +154,26 @@ for (const input of [
         }),
     )
   })
+
+it.live("a refresh keeps the sign-in's subject, so a course Session's owner never changes mid-sign-in", () =>
+  withAuth(
+    // The gateway reports a subject only now, for a credential imported without one.
+    () =>
+      Response.json({ access_token: "renewed", refresh_token: "renewed-refresh", expires_in: 3600, sub: "student-a" }),
+    () =>
+      Effect.gen(function* () {
+        const auth = yield* JolliAuth.Service
+        yield* login(0, null)
+        const before = yield* auth.current()
+        if (!before) return yield* Effect.die("Expected identity")
+        expect((yield* auth.request())?.request.token).toBe("renewed")
+        const after = yield* auth.current()
+        if (!after) return yield* Effect.die("Expected refreshed identity")
+        expect(after.subject).toBeUndefined()
+        expect(JolliCourseOwner.fingerprint(after)).toBe(JolliCourseOwner.fingerprint(before))
+      }),
+  ),
+)
 
 it.live("a temporary refresh failure keeps a valid token for ordinary use but not after the server refused it", () => {
   const calls: string[] = []

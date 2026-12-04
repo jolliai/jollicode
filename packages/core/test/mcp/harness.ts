@@ -18,6 +18,7 @@ import { McpPool } from "@opencode/core/mcp/pool"
 import { CommandPlugin } from "@opencode/core/plugin/command"
 import { McpSkillPlugin } from "@opencode/core/plugin/mcp-skill"
 import { AbsolutePath } from "@opencode/core/schema"
+import { SessionStore } from "@opencode/core/session/store"
 import { Skill } from "@opencode/core/skill"
 import { State } from "@opencode/core/state"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
@@ -142,7 +143,7 @@ const plugins = (config: boolean) =>
         )
       }),
     ),
-    deps: [Bus.node, Config.node, Mcp.node, Skill.node, Command.node, Location.node],
+    deps: [Bus.node, Config.node, Mcp.node, Skill.node, Command.node, Location.node, SessionStore.node],
   })
 
 export interface Configuration {
@@ -173,11 +174,14 @@ export interface Open extends Configuration {
  */
 export const world = Effect.gen(function* () {
   const shared = yield* Layer.build(
-    AppNodeBuilder.build(LayerNode.group([Bus.node, Credential.node, McpPool.node]), [TestDatabase.replacement]),
+    AppNodeBuilder.build(LayerNode.group([Bus.node, Credential.node, McpPool.node, SessionStore.node]), [
+      TestDatabase.replacement,
+    ]),
   )
   const bus = Context.get(shared, Bus.Service)
   const credentials = Context.get(shared, Credential.Service)
   const pool = Context.get(shared, McpPool.Service)
+  const sessions = Context.get(shared, SessionStore.Service)
 
   const open = Effect.fnUntraced(function* (input: Open = {}) {
     const directory = AbsolutePath.make(input.directory ?? DIRECTORIES[0])
@@ -212,6 +216,7 @@ export const world = Effect.gen(function* () {
           Bus.node.replace(Layer.succeed(Bus.Service, bus)),
           Credential.node.replace(Layer.succeed(Credential.Service, credentials)),
           McpPool.node.replace(Layer.succeed(McpPool.Service, pool)),
+          SessionStore.node.replace(Layer.succeed(SessionStore.Service, sessions)),
           Config.node.replace(Layer.succeed(Config.Service, Context.get(config, Config.Service))),
           Flag.node.replace(Flag.testLayer([], { overrides: input.flags ?? "mcp_skills" })),
           Location.node.replace(Layer.succeed(Location.Service, Location.Service.of(location({ directory })))),

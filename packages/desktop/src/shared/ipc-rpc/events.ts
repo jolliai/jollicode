@@ -79,6 +79,7 @@ export class PluginMenubarItemsChanged extends Schema.TaggedClass<PluginMenubarI
 // Main adopted another background service origin; every window moves its sidecar requests to it.
 export class SidecarChanged extends Schema.TaggedClass<SidecarChanged>()("SidecarChanged", {
   url: Schema.String,
+  localInteraction: Schema.optionalKey(Schema.Literal(true)),
 }) {}
 
 // The machine woke from sleep; every window checks its server event streams instead of waiting for them to time out.

@@ -1,4 +1,5 @@
 import type { OpenCodeClient, OpenCodeEvent } from "@opencode/client"
+import type { Jolli } from "@opencode/schema/jolli"
 import { createClientConnection, createPersistentPtyClient } from "@opencode/client/solid"
 import { createGlobalEmitter } from "@solid-primitives/event-bus"
 import { onCleanup } from "solid-js"
@@ -13,13 +14,27 @@ type ManagedService = {
 
 type ClientEventMap = { [Type in OpenCodeEvent["type"]]: Extract<OpenCodeEvent, { type: Type }> }
 
+export type InteractiveCourseTask = (
+  input: Omit<Parameters<OpenCodeClient["rpc"]["call"]>[0], "rpcID" | "method"> & { method: Jolli.CourseTaskMethod },
+) => ReturnType<OpenCodeClient["rpc"]["call"]>
+
 export const {
   use: useClient,
   provider: ClientProvider,
   context: ClientContext,
 } = createSimpleContext({
   name: "Client",
-  init: (props: { api: OpenCodeClient; url?: string; headers?: Record<string, string>; service?: ManagedService }) => {
+  init: (props: {
+    api: OpenCodeClient
+    url?: string
+    headers?: Record<string, string>
+    service?: ManagedService
+    interactivePrompt?: OpenCodeClient["session"]["prompt"]
+    interactiveCommand?: OpenCodeClient["session"]["command"]
+    interactivePermissionReply?: OpenCodeClient["permission"]["reply"]
+    interactiveFormReply?: OpenCodeClient["session"]["form"]["reply"]
+    interactiveCourseTask?: InteractiveCourseTask
+  }) => {
     const log = useLog({ component: "client" })
     const service = props.service
     const events = createGlobalEmitter<ClientEventMap>()
@@ -69,6 +84,11 @@ export const {
         listen: events.listen,
       },
       connection,
+      interactivePrompt: props.interactivePrompt,
+      interactiveCommand: props.interactiveCommand,
+      interactivePermissionReply: props.interactivePermissionReply,
+      interactiveFormReply: props.interactiveFormReply,
+      interactiveCourseTask: props.interactiveCourseTask,
       media,
       restart: service?.restart,
     }

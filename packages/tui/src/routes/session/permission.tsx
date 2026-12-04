@@ -5,6 +5,7 @@ import type { TextareaRenderable } from "@opentui/core"
 import { useTheme, useThemes } from "../../context/theme"
 import type { PermissionReply, PermissionRequest } from "@opencode/client"
 import { SplitBorder } from "../../ui/border"
+import { useClient } from "../../context/client"
 import { useData } from "../../context/data"
 import { filetype } from "../../util/filetype"
 import { permissionAlwaysLines, permissionOptionLabel, permissionPresentation } from "../../util/permission"
@@ -111,7 +112,9 @@ function EditBody(props: { file?: string; diff?: string; patch?: string }) {
 }
 
 export function PermissionPrompt(props: { request: PermissionRequest; directory?: string }) {
+  const client = useClient()
   const data = useData()
+  const interactive = useInteractivity()
   const toast = useToast()
   const [store, setStore] = createStore({
     stage: "permission" as PermissionStage,
@@ -132,8 +135,35 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
   })
 
   const theme = useTheme()
+  const requiresConfirmation = () => props.request.experimental?.confirmation === "required"
 
   function reply(value: PermissionReply, message?: string) {
+    if (requiresConfirmation() && value !== "reject") {
+      if (value !== "once" || !interactive() || !client.interactivePermissionReply) return
+      const request = props.request
+      void client
+        .interactivePermissionReply({
+          sessionID: request.sessionID,
+          requestID: request.id,
+          decision: "once",
+        })
+        .then(() => data.session.permission.invalidate(request.sessionID))
+        .catch((error: unknown) => toast.error(error))
+      return
+    }
+    if (value === "reject" && message && interactive() && client.interactivePermissionReply) {
+      const request = props.request
+      void client
+        .interactivePermissionReply({
+          sessionID: request.sessionID,
+          requestID: request.id,
+          decision: "reject",
+          message,
+        })
+        .then(() => data.session.permission.invalidate(request.sessionID))
+        .catch((error: unknown) => toast.error(error))
+      return
+    }
     void data.session.permission
       .reply({ sessionID: props.request.sessionID, requestID: props.request.id, decision: value, message })
       .catch((error: unknown) => toast.error(error))
@@ -162,12 +192,23 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
               metadata: props.request.metadata,
               input: source().input,
               toolMetadata: source().metadata,
+              confirmation: requiresConfirmation(),
             },
             pathFormatter.format,
           )
           const presentationBody = () =>
             props.request.action === "edit" ? (
               <EditBody file={current.file} diff={current.diff} patch={current.patch} />
+            ) : requiresConfirmation() ? (
+              <scrollbox flexGrow={1} minHeight={1} paddingLeft={1}>
+                <For each={current.lines}>
+                  {(line) => (
+                    <text fg={theme.text.base} wrapMode="word">
+                      {line}
+                    </text>
+                  )}
+                </For>
+              </scrollbox>
             ) : props.request.action === "external_directory" ? (
               <Show when={current.lines.length > 0}>
                 <box paddingLeft={1} gap={1}>
@@ -211,6 +252,11 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
                   <text fg={theme.text.base}>{current.title}</text>
                 </box>
               </Show>
+              <Show when={requiresConfirmation() && !client.interactivePermissionReply}>
+                <text fg={theme.text.feedback.warning.base}>
+                  Open this session in a supported interface to approve.
+                </text>
+              </Show>
             </box>
           )
 
@@ -230,13 +276,20 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
                 </Show>
               )}
               options={
-                props.request.save?.length
-                  ? {
-                      once: permissionOptionLabel("once"),
-                      always: permissionOptionLabel("always"),
-                      reject: permissionOptionLabel("reject"),
-                    }
-                  : { once: permissionOptionLabel("once"), reject: permissionOptionLabel("reject") }
+                requiresConfirmation()
+                  ? client.interactivePermissionReply
+                    ? {
+                        reject: permissionOptionLabel("reject"),
+                        once: props.request.action === "jolli_submit_task" ? "Submit task" : "Confirm once",
+                      }
+                    : { reject: permissionOptionLabel("reject") }
+                  : props.request.save?.length
+                    ? {
+                        once: permissionOptionLabel("once"),
+                        always: permissionOptionLabel("always"),
+                        reject: permissionOptionLabel("reject"),
+                      }
+                    : { once: permissionOptionLabel("once"), reject: permissionOptionLabel("reject") }
               }
               escapeKey="reject"
               fullscreen

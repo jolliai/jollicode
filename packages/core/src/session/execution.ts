@@ -90,7 +90,7 @@ export const layer = Layer.effect(
     } = {}
     const wake = (sessionID: SessionSchema.ID) =>
       Effect.suspend(() => (holder.coordinator ? holder.coordinator.wake(sessionID) : Effect.void))
-    const background = CodeModeJob.make(jobs, SessionSynthetic.make(store, inbox, wake), scope)
+    const background = CodeModeJob.make(jobs, SessionSynthetic.make(db, store, inbox, wake), scope)
     const subagentReport = SubagentReport.make({
       store,
       jobs,

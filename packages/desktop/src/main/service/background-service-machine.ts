@@ -242,7 +242,13 @@ function without(replies: readonly Reply[], reply: Reply) {
 }
 
 function same(a: Data, b: Data) {
-  return a.url === b.url && a.password === b.password
+  return (
+    a.url === b.url &&
+    a.password === b.password &&
+    a.interactionSocket === b.interactionSocket &&
+    a.interactionWindows?.port === b.interactionWindows?.port &&
+    a.interactionWindows?.sealedKey === b.interactionWindows?.sealedKey
+  )
 }
 
 function unchanged(state: State): Transition {

@@ -94,7 +94,12 @@ const getBase = (channel: Channel): Configuration => {
       {
         from: "resources/",
         to: "",
-        filter: ["opencode-cli", "opencode-cli.exe", "opencode-cli.version"],
+        filter: [
+          "opencode-cli",
+          "opencode-cli.exe",
+          "opencode-cli.version",
+          ...(target.os === "win32" ? ["icons/icon.ico"] : []),
+        ],
       },
     ],
     // Electron stores cookies in plain text by default. The browser pane keeps sign-ins, so encrypt them with the OS

@@ -33,6 +33,7 @@ impl State {
             metadata: data.metadata.clone(),
             source: data.source.clone(),
             message: data.message.clone(),
+            experimental: data.experimental.clone(),
         };
         let session = self.sessions.get_or_insert(&data.session_id);
         if let Some(read) = &mut session.permission_read {

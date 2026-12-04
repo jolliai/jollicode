@@ -60,6 +60,7 @@ export type ComposerQueue = {
 export type ComposerSession = {
   id: string
   directory: string
+  interactive?: Pick<ServerSDK["api"]["session"], "prompt" | "command"> | undefined
   // The timeline's optimistic prompt: shown on `set` (or `hold` while the send waits for the Location's agents and models),
   // held after `settle` until its admission echo, removed on `clear`.
   handoff: {
@@ -95,7 +96,7 @@ export type ComposerSession = {
   data: {
     location: { command: Pick<Data["location"]["command"], "list"> }
     session: {
-      prompt: (input: Parameters<Data["session"]["prompt"]>[0]) => ReturnType<Data["session"]["prompt"]>
+      prompt: Data["session"]["prompt"]
       // Runs a request in the session's send chain, after the sends made before it have settled.
       sequence: Data["session"]["sequence"]
       setStatus: Data["session"]["setStatus"]

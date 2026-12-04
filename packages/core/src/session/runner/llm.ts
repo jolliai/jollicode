@@ -1,6 +1,8 @@
 export * as SessionRunnerLLM from "./llm.js"
 
 import { Message } from "@opencode/ai/effect"
+import { randomUUID } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 import { and, desc, eq, inArray, sql } from "drizzle-orm"
 import { Cause, Effect, Exit, FiberMap, Layer } from "effect"
 import { Database } from "../../database/database.js"
@@ -9,6 +11,8 @@ import { CodeModeAgents } from "../../codemode/agents.js"
 import { Environment } from "../../environment/index.js"
 import { Flag } from "../../flag.js"
 import { LocationLifecycle } from "../../location-lifecycle.js"
+import { Permission } from "../../permission.js"
+import { PermissionConstraints } from "../../permission/constraints.js"
 import { Environments } from "../../environment/environments.js"
 import { SessionCwd } from "../cwd.js"
 import { InstructionState } from "../instruction-state.js"
@@ -16,10 +20,12 @@ import { SessionCompaction } from "../compaction.js"
 import { SessionContext } from "../context.js"
 import { SessionEvent } from "../event.js"
 import { SessionInbox } from "../inbox.js"
+import { SessionAdmission } from "../admission.js"
 import { SessionBackground } from "../background.js"
 import { Job } from "../../job.js"
 import { SessionHistory } from "../history.js"
 import { SessionModelRequest } from "../model-request.js"
+import type { SessionRequestContext } from "../request-context.js"
 import { SessionModelTransport } from "../model-transport.js"
 import { SessionMessage } from "../message.js"
 import { SessionSchema } from "../schema.js"
@@ -38,7 +44,17 @@ import { PersistentPty } from "../../persistent-pty/index.js"
 import { ToolOutput } from "../../tool-output.js"
 import { Plugin } from "../../plugin.js"
 import { PluginHooks } from "../../plugin/hooks.js"
+import { JolliCourseEgress } from "../../plugin/jolli/course-egress.js"
+import { JolliCourseSkills } from "../../plugin/jolli/course-skills.js"
+import { JolliCourseSources } from "../../plugin/jolli/course-sources.js"
+import { JolliCourseTitle } from "../../plugin/jolli/course-title.js"
+import { changeModel, markOverflowReplay, pendingStudent } from "../../plugin/jolli/course-turn.js"
+import { JolliSessionBinding } from "../../plugin/jolli/session-binding.js"
+import { modelSwitchAction, actualModel, proposal } from "../../plugin/jolli/course-model-switch.js"
+import { JolliTransport } from "../../plugin/jolli/transport.js"
+import type { Model } from "@opencode/schema/model"
 import { MAX_STEPS_PROMPT } from "./max-steps.js"
+import { toLLMMessages } from "./to-llm-message.js"
 
 const CONTINUE_AFTER_OUTPUT_LIMIT =
   "Your last response hit the output token limit (stop reason: length). Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces."
@@ -53,12 +69,16 @@ const layer = Layer.effect(
     const lifecycle = yield* LocationLifecycle.Service
     const store = yield* SessionStore.Service
     const context = yield* SessionContext.Service
+    const permission = yield* Permission.Service
     const modelTransport = yield* SessionModelTransport.Service
     const db = (yield* Database.Service).db
     const inbox = yield* SessionInbox.Service
     const compaction = yield* SessionCompaction.Service
     const plugins = yield* Plugin.Service
     const hooks = yield* PluginHooks.Service
+    const courseEgress = yield* JolliCourseEgress.Service
+    const courseSkills = yield* JolliCourseSkills.Service
+    const courseSources = yield* JolliCourseSources.Service
     const jobs = yield* Job.Service
     const title = yield* SessionTitle.Service
     const steps = yield* SessionStep.make
@@ -66,10 +86,34 @@ const layer = Layer.effect(
     const pty = yield* PersistentPty.Service
     // Title generation starts once input is visible and must not delay model execution.
     const titles = yield* FiberMap.make<SessionSchema.ID, void, never>()
+    const courseTitles = new Map<SessionSchema.ID, string>()
+    const startCourseTitle = Effect.fnUntraced(function* (admission: JolliCourseTitle.Admission) {
+      const sessionID = admission.session.id
+      if (courseTitles.get(sessionID) === admission.identity.generation) return
+      yield* FiberMap.run(
+        titles,
+        sessionID,
+        Effect.gen(function* () {
+          yield* title
+            .generate(sessionID)
+            .pipe(Effect.provideService(JolliCourseTitle.Current, admission), Effect.timeoutOption("30 seconds"))
+          const session = yield* store.get(sessionID)
+          if (!session?.title || SessionTitle.isUntitled(session) || !(yield* admission.valid)) return
+          courseTitles.delete(sessionID)
+          courseTitles.set(sessionID, admission.identity.generation)
+          if (courseTitles.size > 512) {
+            const oldest = courseTitles.keys().next().value
+            if (oldest !== undefined) courseTitles.delete(oldest)
+          }
+        }),
+        { onlyIfMissing: true },
+      )
+    })
 
     // Each drain is one turn and starts its own trace, whatever fiber woke it.
     const drain = Effect.fn("SessionRunner.drain", { root: true })(function* (input: DrainInput) {
       const sessionID = input.sessionID
+      const execution = { id: randomUUID() }
       const promotable = input.promotable ?? "input"
       let at: Position = input.at ?? { _tag: "Fresh", forced: false }
       // The step allowance. `at` carries it for a handoff: a mid-turn reset to step 1 always runs
@@ -110,7 +154,11 @@ const layer = Layer.effect(
                         yield* modelTransport.close(sessionID)
                         yield* bus.publishAll([
                           [SessionEvent.InboxDelivered, { sessionID, inboxID: item.id }],
-                          [SessionEvent.Moved, { sessionID, ...item.payload }],
+                          [
+                            SessionEvent.Moved,
+                            { sessionID, ...item.payload },
+                            SessionAdmission.automation(db, sessionID),
+                          ],
                         ])
                       }),
                     )
@@ -140,7 +188,9 @@ const layer = Layer.effect(
                       agent: selected.agent.id,
                     })
                     // Preview updates without admitting them after the already-delivered compaction marker.
-                    const history = yield* SessionHistory.preview(db, sessionID, selected.instructions, model.ref)
+                    const history = yield* SessionHistory.preview(db, sessionID, selected.instructions, model.ref, {
+                      restoreForkTranscript: JolliCourseSkills.replayForkTranscript(selected.session, model.ref),
+                    })
                     return yield* compaction.compact({
                       reason: "manual",
                       inputID,
@@ -202,7 +252,12 @@ const layer = Layer.effect(
                   )
                   // A control admitted during context preparation owns this boundary.
                   if (promoted === undefined) return undefined
-                  if (promoted > 0 && !selected.session.parentID && SessionTitle.isUntitled(selected.session))
+                  if (
+                    promoted > 0 &&
+                    !selected.session.parentID &&
+                    !JolliSessionBinding.marked(selected.session.metadata) &&
+                    SessionTitle.isUntitled(selected.session)
+                  )
                     yield* FiberMap.run(titles, sessionID, title.generate(sessionID), {
                       onlyIfMissing: true,
                     })
@@ -219,7 +274,7 @@ const layer = Layer.effect(
       while (true) {
         const next = yield* advanceToStep()
         if (next._tag !== "Ready") return next
-        const continuing = yield* runStep(next.context, step, input.interruption)
+        const continuing = yield* runStep(next.context, step, input.interruption, execution)
         step++
         at = continuing ? { _tag: "Continue", step } : { _tag: "BetweenTurns" }
         entering = false
@@ -240,48 +295,90 @@ const layer = Layer.effect(
       first: SessionContext.Loaded,
       step: number,
       interruption: DrainInput["interruption"],
+      execution: SessionRequestContext.Execution,
     ) {
       const sessionID = first.session.id
       let assistantMessageID = SessionMessage.ID.create()
       const retry = yield* SessionRunnerRetry.make(bus, sessionID)
-      let initial: SessionContext.Loaded | undefined = first
+      // Initial context was selected before promotion. A newly owned course can load its skill directory now.
+      let initial: SessionContext.Loaded | undefined =
+        step === 1 && (yield* courseSkills.bootstrap(first.session, first.model.ref)) ? undefined : first
+      let tryAutoCompaction = true
       let recoverOverflow = true
       let recoverContinuation = true
       let retryAttempt: number | undefined
+      const usedModels = new Set<string>()
       while (true) {
         // Reuse boundary preparation once; retries refresh context without delivering more input.
         const loaded = initial ?? (yield* prepareContext(sessionID).pipe(Effect.flatMap(context.load)))
         initial = undefined
+        usedModels.add(`${loaded.model.ref.providerID}/${loaded.model.ref.id}`)
         const estimate = SessionCompaction.estimatePrompt(loaded)
-        const compacted = yield* compaction.compact({ reason: "auto", context: loaded, estimate })
-        if (compacted.status === "failed") return yield* new StepFailedError({ error: compacted.error })
+        const compacted = tryAutoCompaction
+          ? yield* compaction.compact({ reason: "auto", context: loaded, estimate })
+          : { status: "skipped" as const }
+        if (compacted.status === "failed") {
+          if (compacted.error.type !== SessionCompaction.COURSE_REMOTE_SESSION_MISSING)
+            return yield* new StepFailedError({ error: compacted.error })
+          // Only the main request can open the gateway's course session.
+          tryAutoCompaction = false
+        }
         if (compacted.status === "completed") {
           assistantMessageID = SessionMessage.ID.create()
           continue
         }
         yield* compaction.precompute(Effect.succeed(loaded), estimate)
         const stepLimitReached = loaded.agent.info.steps !== undefined && step >= loaded.agent.info.steps
+        const restored = yield* courseSkills.restore(loaded.session, loaded.model.ref, loaded.messages).pipe(
+          Effect.mapError(
+            (error) =>
+              new StepFailedError({
+                error: { type: "jolli_course_skill_fork", message: error.message },
+              }),
+          ),
+        )
         const transcript = SessionModelRequest.baseTranscript({
           agent: loaded.agent.info,
           model: loaded.model,
           tools: loaded.tools,
           initial: loaded.initial,
-          messages: loaded.messages,
+          messages: restored?.messages ?? loaded.messages,
         })
+        const student =
+          transcript.checkpoint && !loaded.session.parentID && JolliSessionBinding.marked(loaded.session.metadata)
+            ? yield* pendingStudent({
+                db,
+                sessionID,
+                execution,
+                checkpoint: transcript.checkpoint,
+                before: first.messages,
+                visible: transcript.messages,
+              })
+            : undefined
+        const history = student ? [...loaded.messages, student] : loaded.messages
+        const messages = student
+          ? [...transcript.messages, ...toLLMMessages([student], loaded.model.ref, transcript.providerMetadataKey)]
+          : transcript.messages
+        const inputTokens = student ? SessionCompaction.estimatePrompt({ ...loaded, messages: history }) : estimate
         const prepared = yield* context.request
           .primary({
             session: loaded.session,
+            execution,
+            checkpoint: transcript.checkpoint,
+            courseSkillReferences: transcript.courseSkillReferences,
+            courseSkillForkSourceIDs: restored?.sourceIDs,
+            step,
+            attempt: retryAttempt ?? 1,
+            assistantMessageID,
             agent: loaded.agent.id,
             model: loaded.model,
             tools: loaded.tools,
             system: transcript.system,
-            messages: stepLimitReached
-              ? [...transcript.messages, Message.assistant(MAX_STEPS_PROMPT)]
-              : transcript.messages,
+            messages: stepLimitReached ? [...messages, Message.assistant(MAX_STEPS_PROMPT)] : messages,
             // Keep tool definitions on the final Step to preserve the provider's cached prefix.
             toolChoice: stepLimitReached ? "none" : undefined,
             webSocket: "session",
-            inputTokens: estimate,
+            inputTokens,
           })
           .pipe(
             // The hook event holds every message from before images are bounded, screenshots included, and is a separate
@@ -289,12 +386,32 @@ const layer = Layer.effect(
             // so they keep only what they use.
             Effect.map((prepared) => ({
               request: prepared.request,
+              envelope: prepared.event.experimental?.envelope,
               options: prepared.options,
               retry: prepared.retry,
               executeTool: prepared.executeTool,
             })),
           )
         const activeCwd = yield* cwd.current(sessionID)
+        const resolveTarget = (model: Model.Ref) =>
+          context.resolveModel({ ...loaded.session, model }, { kind: "primary", agent: loaded.agent.id }).pipe(
+            Effect.filterOrElse(
+              (resolved) =>
+                resolved.ref.providerID === model.providerID &&
+                resolved.ref.id === model.id &&
+                resolved.transport === "http" &&
+                JolliTransport.hasCoursePolicy(resolved.http),
+              () => Effect.fail(new Error("Course model is unavailable")),
+            ),
+            Effect.orElseSucceed(() => undefined),
+          )
+        const saveTarget = Effect.fnUntraced(function* (model: Model.Ref) {
+          const current = yield* store.get(sessionID)
+          if (!current || !isDeepStrictEqual(current.model, loaded.session.model)) return false
+          yield* bus.publish(SessionEvent.ModelSelected, { sessionID, model, previous: current.model })
+          return true
+        })
+        let responseModel = loaded.model
         const endsTurnTool =
           (yield* flags.enabled("codemode_agents")) &&
           CodeModeAgents.sessionMarker(loaded.session.id, loaded.session.metadata)?.structured === true
@@ -326,23 +443,112 @@ const layer = Layer.effect(
                 retry: proposed,
               }),
             recoverContinuation,
+            switchModel: (error) =>
+              Effect.gen(function* () {
+                const change = prepared.envelope && proposal(prepared.envelope, error)
+                if (!change) return "unhandled" as const
+                const key = `${change.model.providerID}/${change.model.id}`
+                if (loaded.session.parentID || usedModels.has(key) || !(yield* change.valid)) return "refused" as const
+                if (!(yield* resolveTarget(change.model))) return "refused" as const
+                const valid = Effect.gen(function* () {
+                  const current = yield* store.get(sessionID)
+                  return (
+                    current !== undefined &&
+                    isDeepStrictEqual(current.model, loaded.session.model) &&
+                    (yield* change.valid)
+                  )
+                })
+                const confirmed = yield* permission
+                  .assert({ sessionID, agent: loaded.agent.id, action: modelSwitchAction, resources: [key] })
+                  .pipe(
+                    Effect.provideService(PermissionConstraints.Execution, {
+                      type: "model-switch",
+                      key: `${prepared.envelope?.requestID}:${key}`,
+                      message: `当前课程模型不可用。是否改用 ${key} 并重发本次请求？`,
+                      valid,
+                    }),
+                    Effect.exit,
+                  )
+                if (Exit.hasInterrupts(confirmed)) return yield* Effect.interrupt
+                if (Exit.isFailure(confirmed) || !(yield* valid) || !(yield* resolveTarget(change.model)))
+                  return "refused" as const
+                if (!(yield* saveTarget(change.model))) return "refused" as const
+                changeModel(execution, loaded.model.ref, change.model)
+                return "switched" as const
+              }),
+            servedModel: Effect.gen(function* () {
+              const served = prepared.envelope && actualModel(prepared.envelope)
+              if (!served) return
+              const resolved = yield* resolveTarget(served)
+              if (!resolved)
+                return yield* new StepFailedError({
+                  error: { type: "jolli_course_model_unavailable", message: "网关实际使用的课程模型无法解析。" },
+                })
+              yield* saveTarget(served)
+              responseModel = resolved
+              return resolved
+            }),
             recoverOverflow: Effect.suspend(() =>
               recoverOverflow
                 ? compaction
-                    .compact({ reason: "overflow", context: loaded, estimate })
-                    .pipe(Effect.map((result) => result.status === "completed"))
+                    .compact({
+                      reason: "overflow",
+                      context: { ...loaded, messages: history },
+                      estimate: inputTokens,
+                    })
+                    .pipe(
+                      Effect.flatMap((result) =>
+                        Effect.gen(function* () {
+                          if (result.status !== "completed") return false
+                          if (JolliSessionBinding.marked(loaded.session.metadata)) {
+                            const replay = yield* store.context(sessionID).pipe(Effect.orElseSucceed(() => []))
+                            const checkpoint = replay[0]
+                            const boundary =
+                              checkpoint?.type === "compaction"
+                                ? yield* SessionHistory.completedCheckpointSeq(db, sessionID, checkpoint.id)
+                                : undefined
+                            markOverflowReplay(execution, boundary?.seq ?? Number.POSITIVE_INFINITY)
+                          }
+                          return true
+                        }),
+                      ),
+                    )
                 : Effect.succeed(false),
             ),
           })
-          .pipe(Effect.provideService(Environment.CurrentWorkingDirectory, activeCwd))
-        retryAttempt = undefined
+          .pipe(
+            Effect.provideService(Environment.CurrentWorkingDirectory, activeCwd),
+            Effect.provideService(JolliCourseTitle.OnAccepted, startCourseTitle),
+            // Its tool calls are done, so the step's signing key is too, even for a program left running.
+            Effect.ensuring(prepared.envelope ? courseEgress.finished(prepared.envelope) : Effect.void),
+          )
+        if (outcome._tag !== "ModelSwitched") retryAttempt = undefined
         const completed = yield* SessionStep.Outcome.$match(outcome, {
           Completed: Effect.fnUntraced(function* (outcome) {
+            if (prepared.envelope && loaded.session.parentID && JolliSessionBinding.marked(loaded.session.metadata))
+              yield* courseEgress.completed(prepared.envelope)
             // The Session is about to go idle, which leaves the background summary time to finish.
-            if (!outcome.needsContinuation)
+            if (!outcome.needsContinuation) {
+              // Step.Ended also covers steps that will continue. Only the runner knows the final decision.
+              if (JolliSessionBinding.marked(loaded.session.metadata))
+                yield* courseSources
+                  .completed({
+                    envelope: prepared.envelope,
+                    model: responseModel,
+                    request: prepared.request,
+                    agent: loaded.agent.id,
+                    history,
+                  })
+                  .pipe(
+                    Effect.catchCauseIf(
+                      (cause) => !Cause.hasInterruptsOnly(cause),
+                      () => Effect.logDebug("Could not register Jolli course sources", { sessionID }),
+                    ),
+                  )
               yield* compaction.precompute(
                 store.context(sessionID).pipe(Effect.map((messages) => ({ ...loaded, messages }))),
               )
+            }
             return outcome.needsContinuation
           }),
           Retry: Effect.fnUntraced(function* (outcome) {
@@ -382,7 +588,11 @@ const layer = Layer.effect(
                 },
               })
             if (outcome.needsContinuation) return true
-            yield* bus.publish(SessionEvent.Synthetic, { sessionID, text: CONTINUE_AFTER_OUTPUT_LIMIT })
+            yield* bus.publish(
+              SessionEvent.Synthetic,
+              { sessionID, text: CONTINUE_AFTER_OUTPUT_LIMIT },
+              SessionAdmission.automation(db, sessionID),
+            )
             assistantMessageID = SessionMessage.ID.create()
           }),
           Compacted: Effect.fnUntraced(function* () {
@@ -392,6 +602,7 @@ const layer = Layer.effect(
           RecoverFull: Effect.fnUntraced(function* () {
             recoverContinuation = false
           }),
+          ModelSwitched: () => Effect.void,
         })
         if (completed !== undefined) return completed
       }
@@ -462,6 +673,9 @@ export const node = makeLocationNode({
   service: Service,
   layer,
   deps: [
+    JolliCourseEgress.node,
+    JolliCourseSkills.node,
+    JolliCourseSources.node,
     Bus.node,
     Environment.node,
     Flag.node,
@@ -469,6 +683,7 @@ export const node = makeLocationNode({
     Environments.node,
     llmClient,
     SessionContext.node,
+    Permission.node,
     SessionModelTransport.node,
     SessionStore.node,
     SessionInbox.node,

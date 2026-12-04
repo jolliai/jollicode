@@ -151,8 +151,28 @@ test("shared packaging defaults", async () => {
   expect(await Bun.file(include).exists()).toBe(true)
   expect(config.files).toContain("!resources/opencode-cli*")
   expect(config.extraResources).toEqual([
-    { from: "resources/", to: "", filter: ["opencode-cli", "opencode-cli.exe", "opencode-cli.version"] },
+    {
+      from: "resources/",
+      to: "",
+      filter: [
+        "opencode-cli",
+        "opencode-cli.exe",
+        "opencode-cli.version",
+        ...(process.platform === "win32" ? ["icons/icon.ico"] : []),
+      ],
+    },
   ])
+})
+
+test.each(channels)("ships the Jolli Windows window icon for $channel", ({ channel }) => {
+  const config = load(channel, "windows-x64")
+  expect(config.win?.icon).toBe("resources/icons/icon.ico")
+  expect(config.nsis?.installerIcon).toBe(config.win?.icon)
+  expect(config.extraResources).toContainEqual({
+    from: "resources/",
+    to: "",
+    filter: expect.arrayContaining(["icons/icon.ico"]),
+  })
 })
 
 test("trims external dependencies without excluding runtime files", () => {

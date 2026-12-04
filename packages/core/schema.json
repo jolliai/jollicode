@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "a51636cf-42a7-43d5-b736-d86b8b59795d",
-  "prevIds": ["ea7fb45e-fef3-40b6-8e09-42b781c5bf23"],
+  "id": "8118ceb2-5ecd-4c92-bbb8-7ee3f8a77113",
+  "prevIds": ["d007047d-d5c5-4407-89a1-14056371d04d"],
   "ddl": [
     {
       "name": "account_state",
@@ -61,6 +61,10 @@
       "entityType": "tables"
     },
     {
+      "name": "jolli_session_egress",
+      "entityType": "tables"
+    },
+    {
       "name": "project_directory",
       "entityType": "tables"
     },
@@ -89,6 +93,14 @@
       "entityType": "tables"
     },
     {
+      "name": "session_admission",
+      "entityType": "tables"
+    },
+    {
+      "name": "session_command",
+      "entityType": "tables"
+    },
+    {
       "name": "session_inbox",
       "entityType": "tables"
     },
@@ -102,6 +114,10 @@
     },
     {
       "name": "session_v2",
+      "entityType": "tables"
+    },
+    {
+      "name": "session_tool_feedback",
       "entityType": "tables"
     },
     {
@@ -1158,6 +1174,46 @@
     },
     {
       "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "jolli_session_egress"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "first",
+      "entityType": "columns",
+      "table": "jolli_session_egress"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "seen",
+      "entityType": "columns",
+      "table": "jolli_session_egress"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "closed",
+      "entityType": "columns",
+      "table": "jolli_session_egress"
+    },
+    {
+      "type": "text",
       "notNull": true,
       "autoincrement": false,
       "default": null,
@@ -1587,6 +1643,146 @@
       "table": "instruction_state"
     },
     {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": true,
+      "default": null,
+      "generated": null,
+      "name": "sequence",
+      "entityType": "columns",
+      "table": "session_admission"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "message_id",
+      "entityType": "columns",
+      "table": "session_admission"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "session_admission"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "origin",
+      "entityType": "columns",
+      "table": "session_admission"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "delegation",
+      "entityType": "columns",
+      "table": "session_admission"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "report",
+      "entityType": "columns",
+      "table": "session_admission"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "command",
+      "entityType": "columns",
+      "table": "session_admission"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "message_id",
+      "entityType": "columns",
+      "table": "session_command"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "session_command"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "name",
+      "entityType": "columns",
+      "table": "session_command"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "admission_seq",
+      "entityType": "columns",
+      "table": "session_command"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "name": "dispatched",
+      "entityType": "columns",
+      "table": "session_command"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "completed_message_id",
+      "entityType": "columns",
+      "table": "session_command"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "name": "abandoned",
+      "entityType": "columns",
+      "table": "session_command"
+    },
+    {
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -1648,6 +1844,16 @@
     },
     {
       "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "admission_seq",
+      "entityType": "columns",
+      "table": "session_inbox"
+    },
+    {
+      "type": "integer",
       "notNull": true,
       "autoincrement": false,
       "default": null,
@@ -1693,6 +1899,16 @@
       "default": null,
       "generated": null,
       "name": "seq",
+      "entityType": "columns",
+      "table": "session_message"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "admission_seq",
       "entityType": "columns",
       "table": "session_message"
     },
@@ -1862,7 +2078,27 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
+      "name": "source_session_id",
+      "entityType": "columns",
+      "table": "session_v2"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
       "name": "fork_boundary",
+      "entityType": "columns",
+      "table": "session_v2"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "fork_message_prefix",
       "entityType": "columns",
       "table": "session_v2"
     },
@@ -2182,6 +2418,36 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
+      "name": "message_id",
+      "entityType": "columns",
+      "table": "session_tool_feedback"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "call_id",
+      "entityType": "columns",
+      "table": "session_tool_feedback"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "proof",
+      "entityType": "columns",
+      "table": "session_tool_feedback"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
       "name": "space",
       "entityType": "columns",
       "table": "space"
@@ -2351,6 +2617,17 @@
       "table": "jolli_credential_state"
     },
     {
+      "columns": ["session_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_jolli_session_egress_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "jolli_session_egress"
+    },
+    {
       "columns": ["project_id"],
       "tableTo": "project",
       "columnsTo": ["id"],
@@ -2412,7 +2689,40 @@
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
+      "name": "fk_session_command_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "session_command"
+    },
+    {
+      "columns": ["admission_seq"],
+      "tableTo": "session_admission",
+      "columnsTo": ["sequence"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "nameExplicit": false,
+      "name": "fk_session_command_admission_seq_session_admission_sequence_fk",
+      "entityType": "fks",
+      "table": "session_command"
+    },
+    {
+      "columns": ["session_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
       "name": "fk_session_inbox_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "session_inbox"
+    },
+    {
+      "columns": ["admission_seq"],
+      "tableTo": "session_admission",
+      "columnsTo": ["sequence"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "nameExplicit": false,
+      "name": "fk_session_inbox_admission_seq_session_admission_sequence_fk",
       "entityType": "fks",
       "table": "session_inbox"
     },
@@ -2424,6 +2734,17 @@
       "onDelete": "CASCADE",
       "nameExplicit": false,
       "name": "fk_session_message_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "session_message"
+    },
+    {
+      "columns": ["admission_seq"],
+      "tableTo": "session_admission",
+      "columnsTo": ["sequence"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "nameExplicit": false,
+      "name": "fk_session_message_admission_seq_session_admission_sequence_fk",
       "entityType": "fks",
       "table": "session_message"
     },
@@ -2459,6 +2780,28 @@
       "name": "fk_session_v2_project_id_project_id_fk",
       "entityType": "fks",
       "table": "session_v2"
+    },
+    {
+      "columns": ["source_session_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
+      "nameExplicit": false,
+      "name": "fk_session_v2_source_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "session_v2"
+    },
+    {
+      "columns": ["message_id"],
+      "tableTo": "session_message",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_session_tool_feedback_message_id_session_message_id_fk",
+      "entityType": "fks",
+      "table": "session_tool_feedback"
     },
     {
       "columns": ["project_id"],
@@ -2512,6 +2855,13 @@
       "name": "session_part_pk",
       "entityType": "pks",
       "table": "session_part"
+    },
+    {
+      "columns": ["message_id", "call_id"],
+      "nameExplicit": false,
+      "name": "session_tool_feedback_pk",
+      "entityType": "pks",
+      "table": "session_tool_feedback"
     },
     {
       "columns": ["space", "key"],
@@ -2612,6 +2962,13 @@
       "entityType": "pks"
     },
     {
+      "columns": ["session_id"],
+      "nameExplicit": false,
+      "name": "jolli_session_egress_pk",
+      "table": "jolli_session_egress",
+      "entityType": "pks"
+    },
+    {
       "columns": ["id"],
       "nameExplicit": false,
       "name": "project_pk",
@@ -2637,6 +2994,20 @@
       "nameExplicit": false,
       "name": "instruction_state_pk",
       "table": "instruction_state",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["sequence"],
+      "nameExplicit": false,
+      "name": "session_admission_pk",
+      "table": "session_admission",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["message_id"],
+      "nameExplicit": false,
+      "name": "session_command_pk",
+      "table": "session_command",
       "entityType": "pks"
     },
     {
@@ -2862,6 +3233,38 @@
     {
       "columns": [
         {
+          "value": "message_id",
+          "isExpression": false
+        },
+        {
+          "value": "session_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "session_admission_message_session_idx",
+      "entityType": "indexes",
+      "table": "session_admission"
+    },
+    {
+      "columns": [
+        {
+          "value": "session_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "session_command_session_idx",
+      "entityType": "indexes",
+      "table": "session_command"
+    },
+    {
+      "columns": [
+        {
           "value": "session_id",
           "isExpression": false
         },
@@ -3036,6 +3439,20 @@
       "where": null,
       "origin": "manual",
       "name": "session_v2_parent_idx",
+      "entityType": "indexes",
+      "table": "session_v2"
+    },
+    {
+      "columns": [
+        {
+          "value": "source_session_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "session_v2_source_idx",
       "entityType": "indexes",
       "table": "session_v2"
     },

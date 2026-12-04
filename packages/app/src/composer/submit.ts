@@ -862,7 +862,7 @@ function sendCommand(
     const sending = session.data.session.sequence(
       session.id,
       () =>
-        session.api.command({
+        (session.interactive?.command ?? session.api.command)({
           sessionID: session.id,
           name: command.command,
           text: command.arguments,
@@ -875,6 +875,7 @@ function sendCommand(
           agents: request.agents,
           skills: request.skills,
           delivery: value.delivery,
+          experimental: session.interactive ? { messageID: value.id } : undefined,
         }),
       // What the request waits for is not part of its place in the chain's order. A send cancelled while it waits on
       // the gate stops there, before the composer's selection is committed: nothing of it reaches the server.
@@ -1004,11 +1005,12 @@ async function admitPrompt(
   }
 
   if (turn.before) await turn.before
-  const sending = session.data.session.prompt(admission)
+  const send = () => session.data.session.prompt(admission, session.interactive?.prompt)
+  const sending = send()
 
   turn.joined()
   // An admission that fails is tried once more. A cancelled one is not: the person stopped it.
-  await sending.catch((error) => (error === CANCELLED ? Promise.reject(error) : session.data.session.prompt(admission)))
+  await sending.catch((error) => (error === CANCELLED ? Promise.reject(error) : send()))
   session.data.session.acceptSend(session.id)
 }
 

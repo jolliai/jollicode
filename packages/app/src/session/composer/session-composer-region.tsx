@@ -15,7 +15,8 @@ type SessionComposerRegionState = Pick<
   | "permissionResponding"
   | "decide"
   | "blocked"
->
+> &
+  Partial<Pick<SessionComposerRegionController["state"], "canConfirmPermission">>
 
 export type SessionComposerRegionViewController = Pick<
   SessionComposerRegionController,
@@ -75,6 +76,7 @@ export function SessionComposerRegion(props: {
                     <SessionPermissionDock
                       request={request}
                       responding={controller.state.permissionResponding()}
+                      canConfirm={controller.state.canConfirmPermission?.()}
                       onDecide={(response) => {
                         controller.onResponseSubmit()
                         controller.state.decide(response)

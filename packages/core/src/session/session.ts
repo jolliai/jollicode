@@ -9,11 +9,14 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { Instance } from "../instance/service.js"
+import { JolliSessionBinding } from "../plugin/jolli/session-binding.js"
+import { JolliSessionGate } from "../plugin/jolli/session-gate.js"
 import { ShellResult } from "../shell/result.js"
 import type { Skill } from "../skill.js"
 import {
   BusyError,
   CompactionConflictError,
+  CourseInputError,
   InboxConflictError,
   NotFoundError,
   PromptConflictError,
@@ -30,6 +33,7 @@ import { SessionSkill } from "./skill.js"
 import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
 import { SessionSynthetic } from "./synthetic.js"
+import { SessionAdmission } from "./admission.js"
 
 type PromptRequest = SessionPrompt.Input & {
   id?: SessionMessage.ID
@@ -40,7 +44,9 @@ type PromptRequest = SessionPrompt.Input & {
  * Build once in the host Scope: `const sessions = yield* Session.make()`.
  * Use `sessions.forSession(id)` for handles that share host services and reload current state.
  */
-export const make = Effect.fn("Session.make")(function* () {
+export const make = Effect.fn("Session.make")(function* (
+  afterRename?: (session: SessionSchema.Info, title: string) => Effect.Effect<void>,
+) {
   const bus = yield* Bus.Service
   const database = yield* Database.Service
   const store = yield* SessionStore.Service
@@ -70,8 +76,9 @@ export const make = Effect.fn("Session.make")(function* () {
     yield* bus.publish(SessionEvent.Viewed, { sessionID, idle: input.idle })
   })
   const rename = Effect.fn("Session.rename")(function* (sessionID: SessionSchema.ID, input: { title: string }) {
-    yield* get(sessionID)
+    const session = yield* get(sessionID)
     yield* bus.publish(SessionEvent.Renamed, { sessionID, title: input.title })
+    if (afterRename) yield* afterRename(session, input.title)
   })
   const archive = Effect.fn("Session.archive")(function* (sessionID: SessionSchema.ID) {
     const session = yield* get(sessionID)
@@ -104,7 +111,8 @@ export const make = Effect.fn("Session.make")(function* () {
     const session = yield* get(sessionID)
     // Without a stored agent the Session runs as its Location's default, which its last step records.
     const current =
-      session.agent ?? (yield* store.lastAssistantAfter({ sessionID }).pipe(Effect.orElseSucceed(() => undefined)))?.agent
+      session.agent ??
+      (yield* store.lastAssistantAfter({ sessionID }).pipe(Effect.orElseSucceed(() => undefined)))?.agent
     if (current === input.agent) return
     yield* bus.publish(SessionEvent.AgentSelected, { sessionID, agent: input.agent, previous: session.agent })
   })
@@ -163,6 +171,9 @@ export const make = Effect.fn("Session.make")(function* () {
         Effect.gen(function* () {
           const session = yield* get(sessionID)
           const messageID = input.id ?? SessionMessage.ID.create()
+          const origin = yield* SessionAdmission.trustedPromptOrigin(session.id, messageID, input.text)
+          if (!origin && (yield* JolliSessionBinding.inputProtected(database.db, session)))
+            return yield* new CourseInputError({ sessionID })
           const admitted = yield* Effect.gen(function* () {
             const existing = yield* admission.reconcile({
               id: messageID,
@@ -174,14 +185,27 @@ export const make = Effect.fn("Session.make")(function* () {
             // Preparation, the staged revert commit and admission share one acquisition of the session's location
             // services, so projections see its config whoever called prompt.
             return yield* Effect.gen(function* () {
-              const item = yield* restore(SessionPrompt.prepare({ session, messageID, input }))
+              const prepared = yield* restore(
+                SessionPrompt.prepare({
+                  session,
+                  messageID,
+                  input,
+                  authorizeRewrite:
+                    origin === "interactive"
+                      ? Effect.gen(function* () {
+                          if (
+                            JolliSessionBinding.marked(session.metadata) ||
+                            (yield* JolliSessionBinding.isProtected(database.db, session.id))
+                          )
+                            return yield* new CourseInputError({ sessionID })
+                        })
+                      : undefined,
+                }),
+              )
               // Commit a staged revert only after preparation succeeds, before admitting new work.
               if (session.revert) yield* SessionRevert.commit(bus, session)
-              return yield* admission.admit({
-                id: messageID,
-                sessionID: session.id,
-                item,
-              })
+              const admit = admission.admit({ id: messageID, sessionID: session.id, item: prepared.item })
+              return yield* prepared.rewritten ? SessionAdmission.withOrigin("unknown", messageID, admit) : admit
             }).pipe(
               instances.provide(session),
               Effect.provideService(Database.Service, database),
@@ -202,6 +226,8 @@ export const make = Effect.fn("Session.make")(function* () {
     input: { id?: SessionMessage.ID; command: string },
   ) {
     const session = yield* get(sessionID)
+    if (yield* JolliSessionGate.protectedSession(store, sessionID))
+      return yield* new ShellStartError({ sessionID, message: "课程会话的 shell 功能尚未开放。" })
     // The server owns completion recording even if the submitting client disconnects.
     const running = yield* Effect.gen(function* () {
       const started = yield* SessionShell.start({ session, command: input.command }).pipe(
@@ -213,7 +239,10 @@ export const make = Effect.fn("Session.make")(function* () {
             metadata: { source: "shell", state: "error" },
             resume: false,
           }).pipe(
-            Effect.catchTag("Session.NotFoundError", () => Effect.void),
+            Effect.catchTags({
+              "Session.NotFoundError": () => Effect.void,
+              "Session.CourseInputError": () => Effect.void,
+            }),
             Effect.orDie,
           ),
         ),
@@ -238,7 +267,10 @@ export const make = Effect.fn("Session.make")(function* () {
         ...ShellResult.userNotification(terminal),
         resume: false,
       }).pipe(
-        Effect.catchTag("Session.NotFoundError", () => Effect.void),
+        Effect.catchTags({
+          "Session.NotFoundError": () => Effect.void,
+          "Session.CourseInputError": () => Effect.void,
+        }),
         Effect.orDie,
       )
     }).pipe(Effect.forkIn(scope, { startImmediately: true }))
@@ -249,6 +281,10 @@ export const make = Effect.fn("Session.make")(function* () {
     input: { messageID?: SessionMessage.ID; skill: Skill.ID; resume?: boolean },
   ) {
     const session = yield* get(sessionID)
+    // An activated skill reaches the gateway as host context. In a course Session only course skills may, through
+    // the skill tool, so a local SKILL.md is refused here whoever asks.
+    if (yield* JolliSessionBinding.inputProtected(database.db, session))
+      return yield* new CourseInputError({ sessionID })
     const skill = yield* SessionSkill.get({ session, skill: input.skill }).pipe(
       Effect.provideService(Instance.Service, instances),
     )
@@ -260,7 +296,9 @@ export const make = Effect.fn("Session.make")(function* () {
         name: skill.name,
         text: skill.content,
       },
-      { id: input.messageID ? Event.ID.make(input.messageID.replace(/^msg_/, "evt_")) : undefined },
+      SessionAdmission.automation(database.db, sessionID, {
+        id: input.messageID ? Event.ID.make(input.messageID.replace(/^msg_/, "evt_")) : undefined,
+      }),
     )
     if (input.resume !== false)
       yield* execution
@@ -294,7 +332,7 @@ export const make = Effect.fn("Session.make")(function* () {
     yield* get(sessionID)
     yield* execution.resume(sessionID)
   })
-  const admitSynthetic = SessionSynthetic.make(store, admission, execution.wake)
+  const admitSynthetic = SessionSynthetic.make(database.db, store, admission, execution.wake)
   const synthetic = (sessionID: SessionSchema.ID, input: Omit<Parameters<typeof admitSynthetic>[0], "sessionID">) =>
     admitSynthetic({ ...input, sessionID })
   const interrupt = Effect.fn("Session.interrupt")(

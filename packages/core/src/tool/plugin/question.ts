@@ -1,6 +1,8 @@
 export * as QuestionTool from "./question.js"
 
 import type { Context } from "@opencode/plugin/effect/plugin"
+import { TypedText } from "@opencode/jolli/typed-text"
+import { SessionFeedback } from "../../session/feedback.js"
 import { ToolFailure } from "@opencode/ai/effect"
 import { Effect, Schema } from "effect"
 import { Form } from "../../form.js"
@@ -35,15 +37,34 @@ export class CancelledError extends Schema.TaggedError<CancelledError>()("Questi
   }
 }
 
-export const toModelContent = (questions: ReadonlyArray<Question.Prompt>, answers: ReadonlyArray<Question.Answer>) => {
-  const formatted = questions
-    .map(
-      (question, index) =>
-        `"${question.question}"="${answers[index]?.length ? answers[index].join(", ") : "Unanswered"}"`,
-    )
-    .join(", ")
-  return `User has answered your questions: ${formatted}. You can now continue with the user's answers in mind.`
+function renderAnswers(
+  questions: ReadonlyArray<Question.Prompt>,
+  answers: ReadonlyArray<Question.Answer>,
+  signed: boolean,
+) {
+  const formatted = questions.map((question, index) => {
+    const values = answers[index]
+    const text = values?.length
+      ? values.map((value) =>
+          signed && !question.options.some((option) => option.label === value) ? TypedText.typed(value) : value,
+        )
+      : ["Unanswered"]
+    // Keep empty answer slots in the same positions as Array.join in the existing result.
+    return TypedText.join([
+      `"${question.question}"="`,
+      ...text.flatMap((value, at) => (at === 0 ? [value] : [", ", value])),
+      '"',
+    ])
+  })
+  return TypedText.join([
+    "User has answered your questions: ",
+    TypedText.join(formatted, ", "),
+    ". You can now continue with the user's answers in mind.",
+  ])
 }
+
+export const toModelContent = (questions: ReadonlyArray<Question.Prompt>, answers: ReadonlyArray<Question.Answer>) =>
+  renderAnswers(questions, answers, false).text
 
 export const Plugin = {
   id: "opencode.tool.question",
@@ -84,29 +105,39 @@ export const Plugin = {
                     })
                     .pipe(Effect.orDie),
                 ),
-                Effect.flatMap((state) => {
-                  // Deliberate defect tunnel (see Permission.assert): a dismissal must dodge
-                  // leaf `mapError` blankets so it never becomes model-facing tool output; it
-                  // resurfaces as a typed failure at SessionModelRequest.executeTool.
-                  // A dismissal with a message (e.g. from a non-interactive client) is ordinary
-                  // model-facing feedback: the model continues instead of the step ending.
-                  if (state.status === "cancelled" && state.message !== undefined)
-                    return Effect.fail(new ToolFailure({ message: state.message }))
-                  if (state.status === "cancelled") return Effect.die(new CancelledError())
-                  const output = {
-                    answers: input.questions.map((_, index): Question.Answer => {
-                      const value = state.answer[`q${index}`]
-                      if (value === undefined) return []
-                      if (Array.isArray(value)) return Array.from(value)
-                      return [String(value)]
-                    }),
-                  }
-                  return Effect.succeed({
-                    output,
-                    content: toModelContent(input.questions, output.answers),
-                    metadata: { answers: output.answers },
-                  })
-                }),
+                Effect.flatMap(
+                  Effect.fnUntraced(function* (state) {
+                    // Deliberate defect tunnel (see Permission.assert): a dismissal must dodge
+                    // leaf `mapError` blankets so it never becomes model-facing tool output; it
+                    // resurfaces as a typed failure at SessionModelRequest.executeTool.
+                    // A dismissal with a message (e.g. from a non-interactive client) is ordinary
+                    // model-facing feedback: the model continues instead of the step ending.
+                    if (state.status === "cancelled" && state.message !== undefined)
+                      return yield* new ToolFailure({ message: state.message })
+                    if (state.status === "cancelled") return yield* Effect.die(new CancelledError())
+                    const output = {
+                      answers: input.questions.map((_, index): Question.Answer => {
+                        const value = state.answer[`q${index}`]
+                        if (value === undefined) return []
+                        if (Array.isArray(value)) return Array.from(value)
+                        return [String(value)]
+                      }),
+                    }
+                    const rendered = renderAnswers(
+                      input.questions,
+                      output.answers,
+                      SessionFeedback.isInteractive(state),
+                    )
+                    if (rendered.ranges.length)
+                      SessionFeedback.capture({
+                        sessionID: context.sessionID,
+                        callID: context.id,
+                        reply: state,
+                        value: rendered,
+                      })
+                    return { output, content: rendered.text, metadata: { answers: output.answers } }
+                  }),
+                ),
               ),
         }),
       )

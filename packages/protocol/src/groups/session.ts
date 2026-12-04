@@ -416,6 +416,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         params: { sessionID: Session.ID },
         payload: Schema.Struct({
           name: Schema.String,
+          experimental: Schema.Struct({ messageID: SessionMessage.ID.pipe(Schema.optional) }).pipe(Schema.optional),
           ...PromptInput.Prompt.fields,
           text: PromptInput.Prompt.fields.text.annotate({
             description: "The command's arguments.",
@@ -423,7 +424,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           delivery: SessionInbox.Delivery.pipe(Schema.optional),
         }),
         success: HttpApiSchema.NoContent,
-        error: [SessionNotFoundError, CommandNotFoundError, CommandExecutionError],
+        error: [SessionNotFoundError, CommandNotFoundError, CommandExecutionError, InvalidRequestError],
       })
         .middleware(sessionLocationMiddleware)
         .annotateMerge(
@@ -431,7 +432,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
             identifier: "session.command",
             summary: "Run command",
             description:
-              "Run a named command in the session. Most commands send a prompt, so like session.prompt this returns before the agent finishes. An archived session is unarchived.",
+              "Run a named command. Most commands admit a prompt and return before the agent finishes. To track its successful answer, supply experimental.messageID and look for that ID in experimental.session.command.completed in the session log or event stream. Commands that only change state or start a separate subagent session have no answer event. An archived session is unarchived.",
           }),
         ),
     )
@@ -479,13 +480,13 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           }),
         }),
         success: Schema.Struct({ data: SessionInbox.Synthetic }),
-        error: [ConflictError, SessionNotFoundError],
+        error: [InvalidRequestError, ConflictError, SessionNotFoundError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.synthetic",
           summary: "Add synthetic message",
           description:
-            "Add a message the model reads as user input but the user didn't type, such as a notification. Starts the agent unless resume is false or the session has a staged revert.",
+            "Add a message the model reads as user input but the user didn't type, such as a notification. Starts the agent unless resume is false or the session has a staged revert. Course sessions accept synthetic messages from trusted host producers.",
         }),
       ),
     )

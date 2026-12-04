@@ -236,21 +236,43 @@ describe("the assignment calls", () => {
     expect(started).toEqual({ opener: "Hi Jordan.", binding: { courseId: "7", assistantId: "13" } })
     expect(h.seen[0]?.url).toBe("https://acme.jolli.ai/api/courses/7/assignments/40/parts/42/jolli-code/sessions")
     expect(bodyOf(h.seen[0])).toEqual({ publicSessionId: "ses_a" })
-    expect(h.seen[0]?.headers["x-jolli-assignment-participation"]).toBe("1")
+    expect(h.seen[0]?.headers["x-jolli-assignment-participation"]).toBe("2")
   })
 
   test("preview and hand in send the same session, reflection and project; the hand-in names where to stop", async () => {
     const project = { remoteUrl: null, branch: "main", commits: [] }
+    const previewToken = "a".repeat(43)
     const h = stub((request) =>
-      request.url.endsWith("/preview") ? json(preview) : json({ part: part(), owedCount: 0 }),
+      request.url.endsWith("/preview") ? json({ ...preview, previewToken }) : json({ part: part(), owedCount: 0 }),
     )
     const ids = { courseId: 7, assignmentId: 40, partId: 42, publicSessionId: "ses_a", reflection: "why", project }
     const previewed = await Effect.runPromise(previewHandIn(REQUEST, ids).pipe(Effect.provide(h.layer)))
     expect(previewed.throughSeq).toBe(77)
-    const handed = await Effect.runPromise(handIn(REQUEST, { ...ids, throughSeq: 77 }).pipe(Effect.provide(h.layer)))
+    const handed = await Effect.runPromise(handIn(REQUEST, ids, previewed).pipe(Effect.provide(h.layer)))
     expect(handed.owedCount).toBe(0)
+    expect(h.seen.map((request) => request.headers["x-jolli-assignment-participation"])).toEqual(["2", "2"])
     expect(bodyOf(h.seen[0])).toEqual({ publicSessionId: "ses_a", reflection: "why", project })
-    expect(bodyOf(h.seen[1])).toEqual({ publicSessionId: "ses_a", reflection: "why", project, throughSeq: 77 })
+    expect(bodyOf(h.seen[1])).toEqual({
+      publicSessionId: "ses_a",
+      reflection: "why",
+      project,
+      throughSeq: 77,
+      previewToken,
+    })
+  })
+
+  test("a legacy preview can be read but never sends an unbound hand-in", async () => {
+    const h = stub(() => json(preview))
+    const ids = { courseId: 7, assignmentId: 40, partId: 42, publicSessionId: "ses_a" }
+    const result = await Effect.runPromise(
+      previewHandIn(REQUEST, ids).pipe(
+        Effect.flatMap((approved) => handIn(REQUEST, ids, approved)),
+        Effect.flip,
+        Effect.provide(h.layer),
+      ),
+    )
+    expect(result).toBeInstanceOf(JolliApiError)
+    expect(h.seen.map((request) => new URL(request.url).pathname.split("/").at(-1))).toEqual(["preview"])
   })
 
   /** ⚠ THE SENTENCE IS THE GATEWAY'S, WITH ITS NEXT STEP; THE TOOL PASSES IT ON AS IT IS. */

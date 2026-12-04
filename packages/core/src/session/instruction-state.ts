@@ -8,6 +8,7 @@ import { Instructions } from "../instructions/index.js"
 import { SessionEvent } from "./event.js"
 import { SessionSchema } from "./schema.js"
 import { InstructionBlobTable, InstructionStateTable } from "./sql.js"
+import { SessionAdmission } from "./admission.js"
 
 type DatabaseService = Database.Interface["db"]
 
@@ -52,11 +53,11 @@ export const commit = Effect.fn("InstructionState.commit")(function* (
       delta: observation.delta,
       ...(text.length > 0 ? { text } : {}),
     },
-    {
+    SessionAdmission.automation(db, observation.sessionID, {
       // Initial sync establishes the baseline; unlike later deltas it is not chronological history.
       ...(observation.initial ? { metadata: { instructions: { initial: true } } } : {}),
       commit: () => insertBlobs(db, observation.blobs),
-    },
+    }),
   )
 })
 

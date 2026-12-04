@@ -8,6 +8,7 @@ import type { TokenUsage } from "@opencode/schema/token-usage"
 import { Effect, Fiber, Iterable } from "effect"
 import { isReadonlyArrayNonEmpty } from "effect/Array"
 import { Bus } from "../../bus.js"
+import { SessionFeedback } from "../feedback.js"
 import { SessionEvent } from "../event.js"
 import { SessionMessage } from "../message.js"
 import { SessionSchema } from "../schema.js"
@@ -365,22 +366,33 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
     }
   })
 
-  const failTool = Effect.fnUntraced(function* (id: string, error: SessionError.Error, metadata?: Tool.Metadata) {
+  const failTool = Effect.fnUntraced(function* (
+    id: string,
+    error: SessionError.Error,
+    metadata?: Tool.Metadata,
+    proof?: SessionFeedback.Proof,
+  ) {
     const tool = tools.get(id)
     if (!tool || tool.settled) return false
     tool.settled = true
     LiveToolMetadata.clear(assistantMessageID, id)
-    yield* bus.publish(SessionEvent.Tool.Failed, {
-      sessionID: input.sessionID,
-      assistantMessageID,
-      id,
-      error:
-        tool.name === "subagent" && error.type === "aborted" && typeof tool.progress?.sessionID === "string"
-          ? { ...error, message: `${error.message} (sessionID: ${tool.progress.sessionID})` }
-          : error,
-      ...failureSnapshot(tool, metadata),
-      executed: tool.providerExecuted,
-    })
+    yield* SessionFeedback.publish(proof, (eventID) =>
+      bus.publish(
+        SessionEvent.Tool.Failed,
+        {
+          sessionID: input.sessionID,
+          assistantMessageID,
+          id,
+          error:
+            tool.name === "subagent" && error.type === "aborted" && typeof tool.progress?.sessionID === "string"
+              ? { ...error, message: `${error.message} (sessionID: ${tool.progress.sessionID})` }
+              : error,
+          ...failureSnapshot(tool, metadata),
+          executed: tool.providerExecuted,
+        },
+        { id: eventID },
+      ),
+    )
     return true
   })
 
@@ -580,7 +592,12 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
   })
 
   /** Publishes one canonical terminal event for a locally executed tool call. */
-  const toolExecution = Effect.fnUntraced(function* (id: string, name: string, result: Tool.NormalizedResult) {
+  const toolExecution = Effect.fnUntraced(function* (
+    id: string,
+    name: string,
+    result: Tool.NormalizedResult,
+    proof?: SessionFeedback.Proof,
+  ) {
     const tool = tools.get(id)
     if (!tool?.called) return yield* Effect.die(new Error(`Tool execution before call: ${id}`))
     if (tool.name !== name)
@@ -590,14 +607,20 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
     LiveToolMetadata.clear(assistantMessageID, id)
     const content = result.content
     if (!isReadonlyArrayNonEmpty(content)) return yield* Effect.die(new Error(`Tool execution has no content: ${id}`))
-    yield* bus.publish(SessionEvent.Tool.Success, {
-      sessionID: input.sessionID,
-      assistantMessageID,
-      id,
-      content,
-      ...(result.metadata === undefined ? {} : { metadata: result.metadata }),
-      executed: tool.providerExecuted,
-    })
+    yield* SessionFeedback.publish(proof, (eventID) =>
+      bus.publish(
+        SessionEvent.Tool.Success,
+        {
+          sessionID: input.sessionID,
+          assistantMessageID,
+          id,
+          content,
+          ...(result.metadata === undefined ? {} : { metadata: result.metadata }),
+          executed: tool.providerExecuted,
+        },
+        { id: eventID },
+      ),
+    )
   })
 
   return {

@@ -278,6 +278,7 @@ export function Session(props: {
   createEffect(() => {
     if (local.permission.mode !== "autoaccept") return
     permissions().forEach((request) => {
+      if (request.experimental?.confirmation === "required") return
       if (autoApproved.has(request.id)) return
       autoApproved.add(request.id)
       void data.session.permission

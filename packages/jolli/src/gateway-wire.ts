@@ -319,6 +319,7 @@ export const StartedTaskSession = Schema.Struct({
   ...OpenedConversation.fields,
   courseId: Schema.Number,
   courseAssistantId: Schema.Number,
+  groupId: Schema.optionalKey(Schema.Number),
 })
 
 /** jolliedu `common/src/types/SpaceMember.ts` — `SpaceMemberWithUser`, trimmed to what a picker reads. */
@@ -421,6 +422,7 @@ export const StudentAssignmentSubmission = Schema.Struct({
   completionKind: Schema.optional(Schema.Literals(["hand_in", "participation"])),
   attemptId: Schema.Number,
   submittedAt: Schema.String,
+  submittedByName: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
 
 /** One agent part, from the student's side. jolliedu `StudentAgentTask`, trimmed. */
@@ -463,7 +465,9 @@ export const StudentAssignmentOtherPart = Schema.Struct({
   id: Schema.Number,
   kind: Schema.String.check(Schema.makeFilter((kind) => kind !== "agent")),
   name: Schema.String,
-  submission: Schema.NullOr(Schema.Struct({ submittedAt: Schema.String })),
+  submission: Schema.NullOr(
+    Schema.Struct({ submittedAt: Schema.String, submittedByName: Schema.optionalKey(Schema.NullOr(Schema.String)) }),
+  ),
   owed: Schema.Boolean,
   /** Students may skip it: not needed to turn in. Absent from a server that predates optional tasks. */
   optional: Schema.optional(Schema.Boolean),
@@ -489,6 +493,13 @@ export type StudentAssignmentPart = typeof StudentAssignmentPart.Type
  * ⚠ `parts` ARE THE LIVE PARTS IN WORKSHEET ORDER, so a part's place in it is the "Task 2" the gateway
  * names it by in a hand-in preview.
  */
+const AssignmentGroup = Schema.Struct({
+  id: Schema.Number,
+  name: Schema.String,
+  members: Schema.Array(Schema.Struct({ id: Schema.Number, name: Schema.NullOr(Schema.String) })),
+  checksTurnInMembers: Schema.optionalKey(Schema.Literal(true)),
+})
+
 export const StudentAssignment = Schema.Struct({
   id: Schema.Number,
   courseId: Schema.Number,
@@ -500,6 +511,7 @@ export const StudentAssignment = Schema.Struct({
   status: Schema.String,
   progress: AssignmentProgress,
   authorName: Schema.NullOr(Schema.String),
+  group: Schema.optionalKey(AssignmentGroup),
   parts: Schema.Array(StudentAssignmentPart),
 }).annotate({ identifier: "JolliApi.StudentAssignment" })
 
@@ -545,6 +557,8 @@ export const SummaryDraft = Schema.Union([
 
 /** jolliedu `JolliCodeHandInPreview`: what handing a session in would hand in, for the student to approve. */
 export const HandInPreview = Schema.Struct({
+  previewToken: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/))),
+  group: Schema.optionalKey(AssignmentGroup),
   assignmentTitle: Schema.String,
   taskTitle: Schema.String,
   staffLabel: Schema.String,

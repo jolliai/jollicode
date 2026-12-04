@@ -7,6 +7,9 @@ import { Location } from "@opencode/core/location"
 import { Mcp } from "@opencode/core/mcp/index"
 import { CommandPlugin } from "@opencode/core/plugin/command"
 import { AbsolutePath } from "@opencode/core/schema"
+import { SessionStore } from "@opencode/core/session/store"
+import { Money } from "@opencode/schema/money"
+import { Project } from "@opencode/schema/project"
 import { Session } from "@opencode/schema/session"
 import { SessionInbox } from "@opencode/schema/session-inbox"
 import { SessionMessage } from "@opencode/schema/session-message"
@@ -25,10 +28,26 @@ const locationLayer = Layer.succeed(
   Location.Service,
   Location.Service.of(location({ directory }, { projectDirectory: project })),
 )
+const courseSession = Session.ID.make("ses_course_command")
+const sessionLayer = Layer.mock(SessionStore.Service)({
+  get: (id) =>
+    Effect.succeed(
+      Session.Info.make({
+        id,
+        projectID: Project.ID.global,
+        location: { directory },
+        time: { created: DateTime.makeUnsafe(0), updated: DateTime.makeUnsafe(0) },
+        cost: Money.USD.zero,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        ...(id === courseSession ? { metadata: { jolli: {} } } : {}),
+      }),
+    ),
+})
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Command.node, Mcp.node, Bus.node]), [
+  AppNodeBuilder.build(LayerNode.group([Command.node, Mcp.node, Bus.node, SessionStore.node]), [
     Mcp.node.replace(emptyMcpLayer),
     Location.node.replace(locationLayer),
+    SessionStore.node.replace(sessionLayer),
   ]),
 )
 
@@ -36,6 +55,7 @@ describe("CommandPlugin.Plugin", () => {
   it.effect("registers built-in init and review commands", () =>
     Effect.gen(function* () {
       const command = yield* Command.Service
+      const identities: Array<SessionMessage.ID | undefined> = []
       const prompts: {
         text: string
         files?: readonly { readonly uri: string }[]
@@ -51,6 +71,7 @@ describe("CommandPlugin.Plugin", () => {
           session: {
             prompt: (input) =>
               Effect.sync(() => {
+                identities.push(input.id)
                 prompts.push({ text: input.text, files: input.files, delivery: input.delivery })
                 return SessionInbox.User.make({
                   id: SessionMessage.ID.make("msg_test"),
@@ -90,6 +111,7 @@ describe("CommandPlugin.Plugin", () => {
         name: "review",
         invocation: {
           sessionID: Session.ID.make("ses_test"),
+          experimental: { messageID: SessionMessage.ID.make("msg_command_retry") },
           prompt: { text: "  branch $& $$ $` $'  " },
           delivery: "steer",
         },
@@ -110,6 +132,7 @@ describe("CommandPlugin.Plugin", () => {
           delivery: "steer",
         },
       })
+      expect(identities).toEqual([undefined, SessionMessage.ID.make("msg_command_retry"), undefined, undefined])
       expect(prompts).toEqual([
         {
           text: PROMPT_INITIALIZE.replace("${path}", project).replaceAll("$ARGUMENTS", "extra context"),
@@ -195,10 +218,10 @@ describe("CommandPlugin.Plugin", () => {
           },
         }),
       ).pipe(Effect.provideService(Mcp.Service, mcp), Effect.provide(locationLayer))
-      const run = (text: string) =>
+      const run = (text: string, sessionID = Session.ID.make("ses_test")) =>
         command.execute({
           name: "docs:explain",
-          invocation: { sessionID: Session.ID.make("ses_test"), prompt: { text }, delivery: "steer" },
+          invocation: { sessionID, prompt: { text }, delivery: "steer" },
         })
 
       yield* run("files")
@@ -209,6 +232,9 @@ describe("CommandPlugin.Plugin", () => {
       })
       expect(yield* run("rejected").pipe(Effect.flip)).toMatchObject({
         message: "MCP prompt docs:explain failed: Invalid topic",
+      })
+      expect(yield* run("files", courseSession).pipe(Effect.flip)).toMatchObject({
+        message: "课程会话的 MCP 命令尚未开放。",
       })
       expect(requested).toEqual([{ topic: "files" }, { topic: "rejected" }])
     }),

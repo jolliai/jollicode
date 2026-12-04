@@ -13,7 +13,7 @@ const makeRequest = Effect.fn(function* () {
     fs: { filewatcher: false },
     models: { fetch: false },
   })
-  return (path: string, method: string, body?: unknown) =>
+  return (path: string, method: string, body?: unknown, status?: number) =>
     Effect.promise(async () => {
       const response = await handler(
         new Request(`http://opencode.local${path}`, {
@@ -22,7 +22,8 @@ const makeRequest = Effect.fn(function* () {
           body: body === undefined ? undefined : JSON.stringify(body),
         }),
       )
-      expect(response.status).toBeLessThan(300)
+      if (status === undefined) expect(response.status).toBeLessThan(300)
+      if (status !== undefined) expect(response.status).toBe(status)
       return response.status === 204 ? undefined : response.json()
     })
 })
@@ -69,5 +70,24 @@ it.live("synthetic input leaves an archived session archived", () =>
     yield* request(`/api/session/${session.id}/synthetic`, "POST", { text: "background notice", resume: false })
 
     expect(yield* session.archived()).toBe(true)
+  }).pipe(Effect.scoped),
+)
+
+it.live("rejects a public synthetic notice for a course session before admission", () =>
+  Effect.gen(function* () {
+    const request = yield* makeRequest()
+    const course = Schema.decodeUnknownSync(SessionResponse)(
+      yield* request("/api/session", "POST", {
+        metadata: { jolli: { courseId: "example:course:3", assistantId: "example:course:5" } },
+      }),
+    ).data
+    const response = yield* request(
+      `/api/session/${course.id}/synthetic`,
+      "POST",
+      { text: "unsigned course notice", metadata: { origin: "automation" } },
+      400,
+    )
+    expect(response).toMatchObject({ message: "课程会话需要通过可信客户端提交消息。" })
+    expect(yield* request(`/api/session/${course.id}/inbox`, "GET")).toEqual({ data: [] })
   }).pipe(Effect.scoped),
 )

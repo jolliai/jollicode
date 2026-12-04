@@ -19,6 +19,7 @@ import {
 } from "@opencode/app/desktop"
 import { useTheme } from "@opencode/ui/theme/context"
 import type { BaseRouterProps } from "@solidjs/router"
+import { Schema } from "effect"
 import { createEffect, createMemo, createSignal, lazy, onCleanup, Show, Suspense, untrack } from "solid-js"
 import type { ElectronAPI } from "./api-types"
 import { DesktopFirstLaunchOnboarding } from "./onboarding"
@@ -49,6 +50,10 @@ import { getLastActiveUrl } from "./window/route-storage"
 import { DesktopMemoryRouter } from "./window/router"
 
 const offline = { url: "http://127.0.0.1:0" }
+
+const decodeLocalInteraction = Schema.decodeUnknownSync(
+  Schema.Struct({ method: Schema.Literal("POST"), body: Schema.String }),
+)
 
 const MigrationStatus = lazy(() => import("./migration-status").then((module) => ({ default: module.MigrationStatus })))
 
@@ -102,6 +107,24 @@ export function DesktopApp(props: { api: ElectronAPI; version: string }) {
         current: () => selectSidecar(startup.state()),
         update: (data) => startup.dispatch({ type: "sidecar.changed", data }),
       }),
+      get interactive() {
+        return selectSidecar(startup.state())?.localInteraction
+          ? async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+              const url = new URL(String(input))
+              const request = decodeLocalInteraction(init)
+
+              const reply = await props.api.localInteraction(
+                { origin: url.origin, target: url.pathname + url.search, body: request.body },
+                init?.signal ?? undefined,
+              )
+
+              return new Response(reply.body || null, {
+                status: reply.status,
+                headers: { "content-type": "application/json" },
+              })
+            }
+          : undefined
+      },
     }
 
     const servers = createMemo((): ServerConnection.Any[] => [

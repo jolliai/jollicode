@@ -1,3 +1,5 @@
+import { SessionRequest } from "@opencode/schema/session-request"
+import type { SessionFailures, SessionHooks } from "../effect/session.js"
 import { Tool } from "@opencode/schema/tool"
 import type { Rpc } from "@opencode/schema/rpc"
 import type { OpenCodeEvent } from "@opencode/client"
@@ -679,9 +681,7 @@ export function fromPromise(plugin: Plugin) {
           },
           session: {
             hook: (name, callback, options) =>
-              register(
-                host.session.hook(name, (event) => Effect.promise(() => Promise.resolve(callback(event))), options),
-              ),
+              register(host.session.hook(name, adaptSessionHook(name, callback), options)),
             list: adaptApiMethod(SessionEndpoints["session.list"], host.session.list),
             create: adaptApiMethod(SessionEndpoints["session.create"], host.session.create),
             get: adaptApiMethod(SessionEndpoints["session.get"], host.session.get),
@@ -773,3 +773,18 @@ const executePromiseTool = (tool: Info, input: any, context: Tool.Context) =>
     },
     catch: toolError,
   })
+
+/** Only the explicit admission hook converts a Promise rejection into a typed request refusal. */
+function adaptSessionHook<Name extends keyof SessionHooks>(
+  name: Name,
+  callback: (event: SessionHooks[Name]) => Promise<void> | void,
+) {
+  return (event: SessionHooks[Name]): Effect.Effect<void, SessionFailures[Name]> =>
+    Effect.tryPromise({ try: () => Promise.resolve(callback(event)), catch: (error) => error }).pipe(
+      Effect.catch((error) =>
+        name === "experimental.request.admit" && error instanceof SessionRequest.RejectedError
+          ? Effect.fail(error as SessionFailures[Name])
+          : Effect.die(error),
+      ),
+    )
+}

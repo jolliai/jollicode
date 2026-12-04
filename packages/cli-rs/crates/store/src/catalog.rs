@@ -13,8 +13,11 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::target::{Preparation, Prepared, TargetError};
 
-/// Catalog waits share one budget per command and bound themselves, so an optional one expires without failing it.
+/// Optional catalog waits share one budget per command and bound themselves, so one expires without failing it.
 const BUDGET: Duration = Duration::from_secs(20);
+/// A required directory waits for the server's own verdict. The server fails a refresh after 45 seconds, so this bound
+/// only covers a server that stops answering. Same value as the TypeScript CLI.
+const REQUIRED_WAIT: Duration = Duration::from_secs(60);
 const PRODUCT_PROVIDERS: &[&str] = &["jolli-openai-compatible", "jolli-openai", "jolli-anthropic", "jolli-google"];
 
 /// Authentication only needs the integration to register, not its model directory to finish. `ready` also
@@ -185,6 +188,7 @@ pub async fn wait(
     required: bool,
     deadline: Instant,
 ) -> Result<(), TargetError> {
+    let deadline = if required { Instant::now() + REQUIRED_WAIT } else { deadline };
     let location = Some(LocationQueryInput { directory: Some(location.directory.0.clone()) });
     let waiting = async move {
         loop {

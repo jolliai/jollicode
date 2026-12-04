@@ -203,7 +203,8 @@ function step(state: StartupState, event: StartupEvent): StartupTransition {
   if (state.status === "failed") return unchanged(state)
 
   if (event.type === "sidecar.changed") {
-    if (state.sidecar?.url === event.data.url) return unchanged(state)
+    if (state.sidecar?.url === event.data.url && state.sidecar.localInteraction === event.data.localInteraction)
+      return unchanged(state)
 
     return state.status === "booting" ? mount({ ...state, sidecar: event.data }) : to({ ...state, sidecar: event.data })
   }

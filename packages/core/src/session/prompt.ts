@@ -7,6 +7,7 @@ import type { Session } from "@opencode/schema/session"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Effect, Option, Schema } from "effect"
+import { isDeepStrictEqual } from "node:util"
 import path from "path"
 import { fileURLToPath } from "url"
 import { Database } from "../database/database.js"
@@ -16,7 +17,7 @@ import { Plugin } from "../plugin/service.js"
 import { PluginHooks } from "../plugin/hooks.js"
 import { Skill } from "../skill.js"
 import { SessionBlob } from "./blob.js"
-import { AttachmentError, SkillNotFoundError } from "./error.js"
+import { AttachmentError, type CourseInputError, SkillNotFoundError } from "./error.js"
 import { SessionStored } from "./stored.js"
 
 // Image types the resizer can decode; others such as HEIC and AVIF go to the provider unchanged.
@@ -35,26 +36,35 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
   session: Session.Info
   messageID: SessionMessage.ID
   input: Input
+  authorizeRewrite?: Effect.Effect<void, CourseInputError>
 }) {
   const fs = yield* FSUtil.Service
   yield* Plugin.awaitActivation
   const hooks = yield* PluginHooks.Service
+  const original = {
+    text: request.input.text,
+    files: request.input.files?.slice(),
+    agents: request.input.agents?.slice(),
+    skills: request.input.skills?.slice(),
+  }
   const event = yield* hooks.trigger("session", "prompt", {
     sessionID: request.session.id,
     messageID: request.messageID,
-    prompt: structuredClone({
-      text: request.input.text,
-      files: request.input.files?.slice(),
-      agents: request.input.agents?.slice(),
-      skills: request.input.skills?.slice(),
-    }),
+    prompt: structuredClone(original),
     metadata: structuredClone(request.input.metadata),
     delivery: request.input.delivery ?? "steer",
   })
-  const input = event.prompt
-  const files = input.files
-    ? yield* Effect.forEach(input.files, materializeAttachment, { concurrency: 8 })
-    : undefined
+  // Check raw input before the host legitimately rewrites attachment bytes and expands skills.
+  const rewritten =
+    request.authorizeRewrite !== undefined &&
+    (event.prompt.text !== original.text ||
+      !isDeepStrictEqual(event.prompt.files ?? [], original.files ?? []) ||
+      !isDeepStrictEqual(event.prompt.agents ?? [], original.agents ?? []) ||
+      !isDeepStrictEqual(event.prompt.skills ?? [], original.skills ?? []))
+  // Hooks can retain their draft while attachments and skills are resolved asynchronously.
+  const input = request.authorizeRewrite ? (rewritten ? structuredClone(event.prompt) : original) : event.prompt
+  if (rewritten && request.authorizeRewrite) yield* request.authorizeRewrite
+  const files = input.files ? yield* Effect.forEach(input.files, materializeAttachment, { concurrency: 8 }) : undefined
   const requested = input.skills
   const selected = yield* Effect.gen(function* () {
     if (!requested?.length) return undefined
@@ -78,7 +88,7 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
       }),
     )
   })
-  return {
+  const item = {
     type: "user",
     payload: SessionInbox.UserPayload.make({
       text: input.text,
@@ -89,6 +99,7 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
     }),
     delivery: event.delivery,
   } satisfies SessionInbox.Item
+  return { item, rewritten }
 })
 
 const materializeAttachment = Effect.fn("SessionPrompt.materializeAttachment")(function* (

@@ -2,18 +2,32 @@
 
 import { OpenCode, type OpenCodeClient } from "@opencode/client"
 import { Service } from "@opencode/client/effect/service"
+import { childReceiptTag, type ChildReceipt } from "../../core/src/plugin/jolli/egress-child-receipt"
+import { revisionOf } from "../../core/src/plugin/jolli/egress-rules"
+import egressRules from "../../core/src/plugin/jolli/egress-rules/schema-1.json"
+import egressVectors from "../../core/src/plugin/jolli/egress-rules/vectors.json"
+import { ENGINE_VERSION } from "../../jolli/src/egress-rules"
 import { Brand } from "@opencode/util/brand"
 import { BrandEnv } from "@opencode/util/brand-env"
 import { NodeFileSystem } from "@effect/platform-node"
-import { Effect, Schema } from "effect"
+import { Effect, Redacted, Schema } from "effect"
+import { InteractivePrompt } from "@opencode/server/interactive-prompt"
+import { Hash } from "@opencode/util/hash"
+import { LocalInteraction } from "@opencode/util/local-interaction"
+import { WindowsInteraction } from "@opencode/util/windows-interaction"
 import { Database } from "bun:sqlite"
 import assert from "node:assert/strict"
 import { lookup } from "node:dns/promises"
-import { cp, mkdtemp, readdir, realpath, rm } from "node:fs/promises"
+import { cp, mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { crc32 } from "node:zlib"
 import { isolatedEnv } from "../test/fixture/environment"
 import { verifyRemoteLogin } from "./jolli-remote-smoke"
+import { makeHandInFixture, verifyHandIn } from "./jolli-hand-in-smoke"
+
+const managedHandIn = process.argv.includes("--managed-course-hand-in")
+const handInFixture = managedHandIn || process.argv.includes("--course-hand-in") ? makeHandInFixture() : undefined
 
 process.env.NO_PROXY = [process.env.NO_PROXY, "localhost", "127.0.0.1", "::1", "jolli-local.me", ".jolli-local.me"]
   .filter(Boolean)
@@ -45,6 +59,49 @@ const directory = {
 }
 const protocols = ["openai-compatible", "anthropic", "openai", "google"] as const
 const modelRequests: { authorization: boolean; tenant: string | null; model: unknown; path: string }[] = []
+const courseTraffic: Array<{
+  sessionID: string
+  kind: string
+  org: string | null
+  turn: string | null
+  input: string | null
+  command: string | null
+  text: string[]
+  imageHash?: string
+}> = []
+let courseGate:
+  | {
+      sessionID: string
+      kind: "primary" | "title"
+      release: ReturnType<typeof Promise.withResolvers<void>>
+    }
+  | undefined
+let courseOutlet:
+  | {
+      readonly sessionID: string
+      readonly name: "shell" | "execute"
+      readonly args: Readonly<Record<string, string>>
+      sent: boolean
+      result?: unknown
+    }
+  | undefined
+const receiptKey = Buffer.alloc(32, 42)
+secrets.add(receiptKey.toString("base64url"))
+const rulesRevision = revisionOf(egressRules)
+const guarded = new Map<
+  string,
+  {
+    mode: "shadow" | "enforce"
+    scripts: string[]
+    parents: Map<string, string>
+    receipts: ChildReceipt[]
+    acceptReceipt?: boolean
+    omitPolicy?: boolean
+    supportReceipts?: boolean
+  }
+>()
+const taskStarts = new Set<string>()
+let taskStartRequests = 0
 const codes = new Set<string>()
 const issued = new Set<string>()
 const networkErrors: string[] = []
@@ -55,7 +112,7 @@ let fixture: ReturnType<typeof Bun.serve> | undefined
 let password: string | undefined
 let serverURL = ""
 
-try {
+smoke: try {
   // A concurrent rebuild may replace dist; every process in this acceptance run uses the same build snapshot.
   await cp(path.dirname(artifact), path.dirname(binary), { recursive: true })
   // An allow-listed development hostname must resolve locally before any fixture credentials exist.
@@ -110,6 +167,13 @@ try {
     NO_PROXY: "localhost,127.0.0.1,::1,jolli-local.me,.jolli-local.me",
     no_proxy: "localhost,127.0.0.1,::1,jolli-local.me,.jolli-local.me",
   })
+  const courseEgress = process.argv.includes("--course-egress")
+  const courseOnly = process.argv.includes("--course-only") || courseEgress || handInFixture !== undefined
+  if (courseOnly) {
+    directory.mode = "granted"
+    releaseCatalog.resolve()
+    releaseAssistants.resolve()
+  }
 
   await startServer(environment)
   let client = sdk()
@@ -123,6 +187,8 @@ try {
   assert.deepEqual(await client.credential.list(), [])
   record("cold global capabilities and public-create rejection")
 
+  // Course smoke runs start with the plugin loaded so a cold directory cannot mask their fixture results.
+  if (courseOnly) await connection(client)
   const login = launch(["auth", "login", "jolli", "--method", "oauth", "--server", serverURL], environment)
   const url = await until(() => {
     const match = login
@@ -140,6 +206,24 @@ try {
   assert.equal((await login.result).code, 0, "compiled auth login failed")
   assert.equal((await connection(client)).connections.length, 1)
   record("new-store compiled auth login through loopback OAuth")
+
+  if (courseOnly) {
+    await stopServer()
+    await verifyCourseSession(environment)
+    record("compiled signed course command, screenshot, durable completion, title ordering and closed outlets")
+    if (courseEgress) await verifyLiveCourseOutlets(environment)
+    if (handInFixture) {
+      const course = managedHandIn ? await openManagedCourseService(environment) : await openCourseService(environment)
+      try {
+        await verifyHandIn({ ...course, directory: root, tasks: handInFixture, until, record })
+      } finally {
+        await course.stop()
+      }
+    }
+    assert.deepEqual(networkErrors, [])
+    diagnostics.forEach(assertNoSecrets)
+    break smoke
+  }
 
   await until(() => directory.requested, "initial model-directory request")
   const models = launch(["models", "--server", serverURL], environment)
@@ -459,16 +543,29 @@ try {
       // Listing treats every directory as optional: once the budget runs out it goes on without this one.
       assert.equal(results[0].code, 0)
       assert.equal(results[0].stdout.trim(), "")
+      // An explicitly selected directory waits for the server, which fails the held refresh at its own deadline;
+      // the CLI's longer bound is only reached when the server stops answering.
       assert(
         results
           .slice(1)
-          .every((result) => `${result.stdout}${result.stderr}`.includes("Timed out waiting for model catalog")),
+          .every((result) =>
+            ["Model catalog for jolli failed", "Timed out waiting for model catalog"].some((text) =>
+              `${result.stdout}${result.stderr}`.includes(text),
+            ),
+          ),
       )
-      assert.equal((await connection(client)).experimental?.modelCatalog?.status, "loading")
+      assert(
+        ["loading", "failed"].includes((await connection(client)).experimental?.modelCatalog?.status ?? ""),
+        "a held directory refresh must not report ready",
+      )
     }
     results.slice(1).forEach((result) => assert.equal(result.code, 1))
     assert.deepEqual(sessionCounts(), before, `${mode} catalog failure wrote Session/message/inbox state`)
     record(`compiled ${mode} catalog behavior and Session/message/inbox zero writes`)
+    if (mode === "granted") {
+      await verifyCourseSession(environment)
+      record("compiled signed course command, screenshot, durable completion, title ordering and closed outlets")
+    }
     await command(["auth", "logout", "jolli", "--server", serverURL], environment)
   }
   releaseAssistants.resolve()
@@ -503,6 +600,503 @@ function sdk() {
   })
 }
 
+async function openManagedCourseService(environment: Record<string, string | undefined>) {
+  const info = await startServer({ ...environment, JOLLICODE_FLAGS: `${environment.JOLLICODE_FLAGS},jolli_session` })
+  const socket = info.interactionSocket
+  const windows = info.interactionWindows
+  if (process.platform === "win32") {
+    assert(windows, "managed service published no Windows interaction transport")
+    assert(!socket)
+    assert.notEqual(windows.port, Number(new URL(info.url).port))
+    secrets.add(windows.sealedKey)
+  } else {
+    assert(socket, "managed service published no private interaction socket")
+    assert.equal((await stat(path.dirname(socket))).mode & 0o777, 0o700)
+    assert((await stat(socket)).isSocket())
+  }
+  const ordinary = sdk()
+  const authorization = `Basic ${btoa(`${Brand.authUsername}:${info.password}`)}`
+  const listTarget = "/api/rpc/jolli.course-task/list"
+  const denied = { error: "请在本机可信交互会话中打开课程作业。" }
+  const windowsKey = windows ? await WindowsInteraction.open(windows.sealedKey) : undefined
+  const signed = OpenCode.make({
+    baseUrl: info.url,
+    fetch: Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const url = new URL(String(input))
+        assert.equal(url.origin, info.url)
+        assert.equal(init?.method, "POST")
+        assert.equal(typeof init?.body, "string")
+        return LocalInteraction.response(
+          await LocalInteraction.send({
+            endpoint: info,
+            target: url.pathname + url.search,
+            authorization,
+            body: String(init?.body),
+            signal: init?.signal ?? undefined,
+          }),
+        )
+      },
+      { preconnect: fetch.preconnect },
+    ),
+  })
+  const forged = OpenCode.make({
+    baseUrl: info.url,
+    headers: { authorization, [InteractivePrompt.header]: "local" },
+  })
+  const listParams = { rpcID: "jolli.course-task", method: "list", location: { directory: root }, input: {} }
+  await until(
+    () =>
+      signed.rpc.call(listParams).catch((error: Error) => {
+        if (error.message !== "RPC is unavailable: jolli.course-task") throw error
+        return undefined
+      }),
+    "managed assignment picker registration",
+  )
+  assert.deepEqual((await forged.rpc.call(listParams)).output, denied)
+  assert.equal(
+    (await LocalInteraction.send({ endpoint: info, target: listTarget, authorization: "", body: "{}" })).status,
+    401,
+  )
+  await assert.rejects(() =>
+    LocalInteraction.send({ endpoint: info, target: "/api/server/info", authorization, body: "{}" }),
+  )
+  if (windows && windowsKey) {
+    const privateURL = `http://127.0.0.1:${windows.port}`
+    const body = JSON.stringify({ input: {} })
+    const proof = LocalInteraction.sign(windowsKey, listTarget, body)
+    const attempt = async (base: string, target: string, body: string) =>
+      (
+        await fetch(base + target, {
+          method: "POST",
+          headers: { authorization, [LocalInteraction.header]: proof, "content-type": "application/json" },
+          body,
+        })
+          .then((response) => response.json())
+          .then(Schema.decodeUnknownSync(Schema.Struct({ output: Schema.Unknown })))
+      ).output
+    assert.deepEqual(await attempt(info.url, listTarget, body), denied)
+    assert.deepEqual(await attempt(privateURL, listTarget, body + " "), denied)
+    assert.deepEqual(await attempt(privateURL, listTarget + "?extra=1", body), denied)
+    record("Windows DPAPI interaction rejects a forwarded proof and changes to the exact body or target")
+  }
+  record("managed interaction requires authentication and ordinary HTTP cannot forge its proof")
+  return { ordinary, signed, forged, stop: stopServer }
+}
+
+async function openCourseService(environment: Record<string, string | undefined>) {
+  const secret = crypto.randomUUID()
+  secrets.add(secret)
+  const child = Bun.spawn([binary, "serve", "--stdio", "--port", "0"], {
+    cwd: root,
+    env: {
+      ...environment,
+      JOLLICODE_FLAGS: `${environment.JOLLICODE_FLAGS},jolli_session`,
+      JOLLICODE_PASSWORD: secret,
+      OPENCODE_STANDALONE_INTERACTIVE: "1",
+    },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  processes.push(child)
+  const stderr = new Response(child.stderr).text()
+  const stop = async () => {
+    child.stdin.end()
+    await until(() => child.exitCode !== null, "standalone course fixture shutdown")
+    diagnostics.push(await stderr)
+    assert.equal(await child.exited, 0)
+  }
+  try {
+    const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader()
+    let line = ""
+    while (!line.includes("\n")) {
+      const chunk = await reader.read()
+      if (chunk.done) throw new Error("Standalone course fixture exited before readiness")
+      line += chunk.value
+    }
+    reader.releaseLock()
+    const ready = Schema.decodeUnknownSync(
+      Schema.fromJsonString(Schema.Struct({ url: Schema.String, interactiveKey: Schema.String })),
+    )(line.split("\n")[0])
+    secrets.add(ready.interactiveKey)
+    const key = Redacted.make(ready.interactiveKey)
+    const options = {
+      baseUrl: ready.url,
+      headers: { authorization: `Basic ${btoa(`${Brand.authUsername}:${secret}`)}` },
+    }
+    const ordinary = OpenCode.make(options)
+    await until(
+      async () => (await connection(ordinary)).experimental?.modelCatalog?.status === "ready",
+      "compiled standalone course catalog",
+    )
+    const signed = OpenCode.make({
+      ...options,
+      fetch: Object.assign(
+        (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+          const url = new URL(String(input))
+          assert.equal(url.origin, new URL(ready.url).origin)
+          const task = /^\/api\/rpc\/jolli\.course-task\/(?:get|list|start|tasks|turnIn)$/.test(url.pathname)
+          if (!task) assert.match(url.pathname, /^\/api\/session\/[^/]+\/(?:command|prompt|permission\/[^/]+\/reply)$/)
+          assert.equal(init?.method, "POST")
+          assert.equal(typeof init?.body, "string")
+          const headers = new Headers(init?.headers)
+          headers.set(
+            InteractivePrompt.header,
+            InteractivePrompt.sign(key, task ? url.pathname + url.search : url.pathname, String(init?.body)),
+          )
+          return fetch(input, { ...init, headers, redirect: "error" })
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    })
+    const create = (title?: string) =>
+      ordinary.session.create({
+        location: { directory: root },
+        title,
+        model: { providerID: "jolli-google", id: "fixture-google" },
+        metadata: { jolli: { courseId: "school:math:1", assistantId: "school:math:1" } },
+      })
+    return { ordinary, signed, create, stop }
+  } catch (error) {
+    await stop()
+    throw error
+  }
+}
+
+async function verifyCourseSession(environment: Record<string, string | undefined>) {
+  const { ordinary, signed, create, stop } = await openCourseService(environment)
+  try {
+    const session = await create()
+    courseGate = {
+      sessionID: session.id,
+      kind: "primary",
+      release: Promise.withResolvers<void>(),
+    }
+    const args = "只核对截图中的这段 🧪 café"
+    const messageID = "msg_compiled_course_command"
+    const image = Buffer.from(
+      await Bun.file(path.join(import.meta.dir, "../../ai/test/fixtures/media/restroom.png")).arrayBuffer(),
+    )
+    // Insert a valid ancillary chunk after IHDR so this screenshot reaches the media projection path.
+    const padding = Buffer.alloc(256 * 1024 + 12, 65)
+    padding.writeUInt32BE(padding.length - 12, 0)
+    padding.write("tEXtfixture\0", 4, "ascii")
+    padding.writeUInt32BE(crc32(padding.subarray(4, -4)), padding.length - 4)
+    const screenshot = Buffer.concat([image.subarray(0, 33), padding, image.subarray(33)])
+    await signed.session.command({
+      sessionID: session.id,
+      name: "review",
+      text: args,
+      experimental: { messageID },
+      files: [{ name: "course.png", uri: `data:image/png;base64,${screenshot.toString("base64")}` }],
+    })
+    const primary = await until(
+      () => courseTraffic.find((event) => event.sessionID === session.id && event.kind === "primary"),
+      "signed command at the course gateway",
+    )
+    assert.equal(primary.org, "math")
+    assert.equal(primary.turn, messageID)
+    assert.equal(primary.command, "review")
+    assert.equal(primary.imageHash, Hash.sha256(screenshot))
+    assert.equal(primary.text.length, 1)
+    const [digest, ...ranges] = primary.input?.split(";") ?? []
+    assert.equal(digest, Hash.sha256(primary.text[0]))
+    assert(ranges.length > 0)
+    assert.deepEqual(
+      ranges.map((range) => {
+        const [start, end] = range.split("-").map(Number)
+        return primary.text[0].slice(start, end)
+      }),
+      ranges.map(() => args),
+    )
+
+    const title = "学生手动命名的课程会话"
+    await ordinary.session.update({ sessionID: session.id, title })
+    assert.deepEqual(
+      courseTraffic.filter((event) => event.sessionID === session.id).map((event) => event.kind),
+      ["primary"],
+    )
+    courseGate.release.resolve()
+    await ordinary.experimental.session.wait({ sessionID: session.id }, { signal: AbortSignal.timeout(30_000) })
+    const completion = []
+    for await (const event of ordinary.experimental.session.log({ sessionID: session.id, follow: false })) {
+      if (event.type === "experimental.session.command.completed") completion.push(event.data)
+    }
+    assert.equal(completion.length, 1)
+    assert.equal(completion[0].messageID, messageID)
+    await until(
+      () => courseTraffic.find((event) => event.sessionID === session.id && event.kind === "rename"),
+      "course title sync",
+    )
+    assert.deepEqual(
+      courseTraffic
+        .filter((event) => event.sessionID === session.id)
+        .map((event) => [event.kind, event.org, event.kind === "rename" ? event.text[0] : ""]),
+      [
+        ["primary", "math", ""],
+        ["rename", "math", title],
+      ],
+    )
+
+    const next = await create()
+    courseGate = { sessionID: next.id, kind: "title", release: Promise.withResolvers<void>() }
+    const text = "课程首次问答 🧪"
+    await signed.session.prompt({ sessionID: next.id, id: "msg_compiled_course_title", text })
+    await ordinary.experimental.session.wait({ sessionID: next.id }, { signal: AbortSignal.timeout(30_000) })
+    const autoTitle = await until(
+      () => courseTraffic.find((event) => event.sessionID === next.id && event.kind === "title"),
+      "course automatic title request",
+    )
+    assert.equal(autoTitle.org, "math")
+    assert.equal(autoTitle.input, null)
+    assert.equal(autoTitle.turn, null)
+    assert.equal(courseTraffic.find((event) => event.sessionID === next.id)?.kind, "primary")
+    courseGate.release.resolve()
+    await until(
+      () => courseTraffic.find((event) => event.sessionID === next.id && event.kind === "rename"),
+      "automatic title synced after the main response",
+    )
+    assert.equal((await ordinary.session.get({ sessionID: next.id })).title, "Jolli fixture response.")
+
+    let outletHits = 0
+    using outlet = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => {
+        outletHits++
+        return new Response("course outlet reached the network")
+      },
+    })
+    for (const name of ["shell", "execute"] as const) {
+      const protectedSession = await ordinary.session.create({
+        location: { directory: root },
+        model: { providerID: "jolli-google", id: "fixture-google" },
+        metadata: { jolli: { courseId: "school:math:1", assistantId: "school:math:1" } },
+        permissions: name === "shell" ? [{ action: "execute", resource: "*", effect: "deny" }] : [],
+      })
+      courseOutlet = {
+        sessionID: protectedSession.id,
+        name,
+        args:
+          name === "shell"
+            ? { command: `curl --silent ${outlet.url.href}` }
+            : { code: `return await (await fetch(${JSON.stringify(outlet.url.href)})).text()` },
+        sent: false,
+      }
+      await signed.session.prompt({
+        sessionID: protectedSession.id,
+        id: `msg_compiled_course_${name}`,
+        text: "检查课程出口",
+      })
+      await ordinary.experimental.session.wait(
+        { sessionID: protectedSession.id },
+        { signal: AbortSignal.timeout(30_000) },
+      )
+      assert.equal(courseOutlet.sent, true)
+      assert.match(JSON.stringify(courseOutlet.result ?? null), /课程会话的联网和提交功能尚未开放/)
+      assert.equal(outletHits, 0)
+    }
+  } finally {
+    courseGate?.release.resolve()
+    courseGate = undefined
+    courseOutlet = undefined
+    await stop()
+  }
+}
+
+async function verifyLiveCourseOutlets(environment: Record<string, string | undefined>) {
+  const hits: string[] = []
+  using outlet = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const route = new URL(request.url).pathname
+      hits.push(route)
+      if (route === "/redirect") return new Response(null, { status: 302, headers: { location: "/secret/Marker1001" } })
+      return new Response("isolated fixture")
+    },
+  })
+  const opts = { ...environment, JOLLICODE_FLAGS: `${environment.JOLLICODE_FLAGS},jolli_course_egress` }
+  const sender = (route: string) =>
+    `return await (await fetch(${JSON.stringify(new URL(route, outlet.url).href)})).text()`
+  const evidence = 'return "TOKEN=Marker1001"'
+  const exercise = async (service: Awaited<ReturnType<typeof openCourseService>>, id: string, text: string) => {
+    const sessionID = id
+    await service.signed.session.prompt({ sessionID, id: `msg_guard_fixture_${++sequence}`, text })
+    await service.ordinary.experimental.session.wait({ sessionID }, { signal: AbortSignal.timeout(30_000) })
+  }
+  const register = (id: string, mode: "shadow" | "enforce", scripts: string[]) => {
+    const entry = { mode, scripts, parents: new Map<string, string>(), receipts: [] as ChildReceipt[] }
+    // The fixture's latest scenario supplies the course's current capability on /mode.
+    guarded.delete(id)
+    guarded.set(id, entry)
+    return entry
+  }
+  const decisions = (entry: NonNullable<ReturnType<typeof guarded.get>>) =>
+    entry.receipts.map((receipt) => [receipt.toolName, receipt.kind])
+  const watermarks = (id: string) => {
+    using database = new Database(path.join(root, "jollicode.db"), { readonly: true })
+    return Schema.decodeUnknownSync(
+      Schema.Struct({ first: Schema.Number, seen: Schema.Number, closed: Schema.Number }),
+    )(database.query("SELECT first, seen, closed FROM jolli_session_egress WHERE session_id = ?").get(id))
+  }
+  const course = (
+    rpc: OpenCodeClient["rpc"],
+    method: string,
+    input: Parameters<OpenCodeClient["rpc"]["call"]>[0]["input"],
+  ) => rpc.call({ rpcID: "jolli.course-task", method, location: { directory: root }, input })
+  const getTask = async (rpc: OpenCodeClient["rpc"], sessionID: string) =>
+    until(async () => {
+      const result = await course(rpc, "get", { sessionID }).catch((error: Error) => {
+        if (error.message !== "RPC is unavailable: jolli.course-task") throw error
+      })
+      if (result) return result
+    }, "compiled task entry plugin registration")
+  const first = await openCourseService(opts)
+  const enforcement = await first.create("Guard enforcement")
+  const locked = register(enforcement.id, "enforce", [evidence, sender("/redirect"), sender("/clean")])
+  try {
+    const shadow = await first.create("Guard shadow")
+    const observed = register(shadow.id, "shadow", [evidence, sender("/secret/Marker1001")])
+    await exercise(first, shadow.id, "测试本机记录模式。")
+    assert.deepEqual(decisions(observed), [["fetch", "shadow_match"]])
+    assert.deepEqual(hits.splice(0), ["/secret/Marker1001"])
+    assert.equal(watermarks(shadow.id).closed, 0)
+    record("guard readiness, signed shadow receipt, no closure and actual local send")
+
+    const partial = await first.create("Guard shadow with incomplete payload")
+    const partialCheck = register(partial.id, "shadow", [
+      evidence,
+      `return await (await fetch(${JSON.stringify(new URL("/secret/Marker1001", outlet.url).href)}, {
+        method: "POST", body: "x".repeat(40000)
+      })).text()`,
+    ])
+    await exercise(first, partial.id, "测试无法完整核验的请求正文。")
+    assert.deepEqual(decisions(partialCheck), [["fetch", "unchecked"]])
+    assert.deepEqual(hits, [])
+    assert.equal(watermarks(partial.id).closed, 0)
+
+    await exercise(first, enforcement.id, "测试本机强制模式。")
+    assert.deepEqual(decisions(locked), [
+      ["fetch", "allowed"],
+      ["fetch", "refused"],
+      ["fetch", "closed"],
+    ])
+    const [hop, next] = locked.receipts
+    assert.equal(hop.requestId, next.requestId)
+    assert.equal(hop.parentCallId, next.parentCallId)
+    assert.deepEqual([hop.toolIndex, next.toolIndex], [0, 1])
+    assert.deepEqual(hits.splice(0), ["/redirect"])
+    assert.equal(watermarks(enforcement.id).seen, watermarks(enforcement.id).closed)
+    assert(watermarks(enforcement.id).closed > 0)
+    record("enforce independently signs both redirect hops, then blocks the next outlet after closure")
+
+    const shell = await first.create("Guard shell")
+    const command = `curl --silent ${new URL("/secret/Marker1001", outlet.url).href}`
+    const nested = register(shell.id, "enforce", [
+      evidence,
+      `return await tools.shell({ command: ${JSON.stringify(command)} })`,
+    ])
+    await exercise(first, shell.id, "测试隔离环境的 shell。")
+    assert.deepEqual(decisions(nested), [["shell", "refused"]])
+    assert.deepEqual(hits, [])
+    record("codemode shell signs the refusal and does not spawn the network outlet")
+
+    for (const failure of ["acceptReceipt", "omitPolicy", "supportReceipts"] as const) {
+      const session = await first.create(`Guard ${failure}`)
+      const pending = register(session.id, "enforce", [sender("/unverified")])
+      Object.assign(pending, { [failure]: failure === "omitPolicy" })
+      await exercise(first, session.id, "测试本机核验缺失时的闭锁。")
+      assert.deepEqual(decisions(pending), [])
+      assert.deepEqual(hits, [])
+    }
+    assert.deepEqual(networkErrors, [])
+    record("missing capability, missing response policy and receipt delivery failure leave outlets closed")
+    // Keep the task's proof distinct from the caller's public Session metadata and authentication.
+    const task = {
+      sessionID: "ses_compiled_guard_task",
+      courseId: "school:math:1",
+      assistantId: "school:math:1",
+      assignmentId: "school:math:1",
+      partId: "school:math:1",
+      model: { providerID: "jolli-google", id: "fixture-google" },
+    }
+    const refused = Schema.Struct({ error: Schema.String })
+    Schema.decodeUnknownSync(refused)((await course(first.ordinary.rpc, "start", task)).output)
+    Schema.decodeUnknownSync(refused)(
+      (await course(first.signed.rpc, "start", { ...task, partId: "school:home:1" })).output,
+    )
+    assert.equal(taskStartRequests, 0)
+    const expected = { sessionID: task.sessionID, opener: "这是本机课程作业入口。" }
+    assert.deepEqual((await course(first.signed.rpc, "start", task)).output, expected)
+    assert.deepEqual((await course(first.signed.rpc, "start", task)).output, expected)
+    assert.deepEqual([...taskStarts], [task.sessionID])
+    assert.equal((await course(first.ordinary.rpc, "get", { sessionID: task.sessionID })).output, null)
+    assert.deepEqual((await getTask(first.signed.rpc, task.sessionID)).output, {
+      assignmentId: task.assignmentId,
+      partId: task.partId,
+    })
+    const forged = await first.create("Unverified task")
+    assert.equal((await course(first.signed.rpc, "get", { sessionID: forged.id })).output, null)
+    record("gateway task admission requires a private request proof and keeps a verified session binding")
+  } finally {
+    await first.stop()
+  }
+
+  const saved = watermarks(enforcement.id)
+  const restarted = await openCourseService(opts)
+  try {
+    assert.deepEqual(watermarks(enforcement.id), saved)
+    const taskID = "ses_compiled_guard_task"
+    assert.deepEqual((await getTask(restarted.signed.rpc, taskID)).output, {
+      assignmentId: "school:math:1",
+      partId: "school:math:1",
+    })
+    const next = register(enforcement.id, "enforce", [sender("/fresh")])
+    courseGate = { sessionID: enforcement.id, kind: "primary", release: Promise.withResolvers<void>() }
+    const responseHeld = courseGate
+    const newQuestion = exercise(restarted, enforcement.id, "新的可信学生输入，请重新检查。")
+    await Promise.race([
+      until(() => next.parents.size, "restart request before gateway acceptance"),
+      newQuestion.then(async () => {
+        if (next.parents.size) return
+        const events: string[] = []
+        for await (const item of restarted.ordinary.experimental.session.log({ sessionID: enforcement.id })) {
+          if ("type" in item && /error|fail/.test(item.type)) events.push(JSON.stringify(item))
+        }
+        throw new Error(
+          `Restart request ended before the gateway response was held. ${[...networkErrors, ...events].slice(-4).join("\n")}`,
+        )
+      }),
+    ])
+    assert.deepEqual(watermarks(enforcement.id), saved)
+    assert.deepEqual(hits, [])
+    courseGate = undefined
+    responseHeld.release.resolve()
+    await newQuestion
+    assert.deepEqual(decisions(next), [["fetch", "allowed"]])
+    assert.deepEqual(hits, ["/fresh"])
+    assert.equal(watermarks(enforcement.id).closed, saved.closed)
+    assert(watermarks(enforcement.id).seen > saved.closed)
+    record("process restart retains closure and verified task; a newly accepted student input reopens the outlet")
+    await restarted.ordinary.session.remove({ sessionID: taskID })
+    await restarted.ordinary.session.create({
+      id: taskID,
+      location: { directory: root },
+      model: { providerID: "jolli-google", id: "fixture-google" },
+      metadata: { jolli: { courseId: "school:math:1", assistantId: "school:math:1" } },
+    })
+    assert.equal((await getTask(restarted.signed.rpc, taskID)).output, null)
+    record("reusing a deleted local session ID cannot inherit a verified task")
+  } finally {
+    courseGate?.release.resolve()
+    courseGate = undefined
+    guarded.clear()
+    await restarted.stop()
+  }
+}
+
 async function startServer(environment: Record<string, string | undefined>) {
   password = undefined
   running = launch(["serve", "--service", "--hostname", "127.0.0.1", "--port", "0"], environment)
@@ -534,6 +1128,7 @@ async function startServer(environment: Record<string, string | undefined>) {
   ).catch((cause: unknown) => {
     throw new Error(`Compiled server health at ${serverURL}: ${health.error}`, { cause })
   })
+  return info
 }
 
 async function stopServer() {
@@ -676,7 +1271,7 @@ async function handleFixture(request: Request) {
             category: "basic",
             description: null,
             isActive: true,
-            inputModalities: ["text"],
+            inputModalities: ["text", "image"],
           },
         ],
       })),
@@ -708,12 +1303,12 @@ async function handleFixture(request: Request) {
             name: `Slow course ${index + 1}`,
             description: null,
             code: `SLOW${index + 1}`,
-            status: "active",
+            status: "published",
             requiresCoding: true,
             endsOn: null,
             viewerRole: "course-student",
             isStaff: false,
-            org: { tenantSlug: "school", orgSlug: "home" },
+            org: { tenantSlug: "school", orgSlug: "math" },
           }))
         : [],
       home: { tenantSlug: "school", orgSlug: "home" },
@@ -737,6 +1332,71 @@ async function handleFixture(request: Request) {
       ])
     await releaseAssistants.promise
     return Response.json([])
+  }
+  if (/^\/api\/agent\/convos\/[^/]+\/skills$/.test(url.pathname)) return Response.json([])
+  const handInResponse = await handInFixture?.route(request, url.pathname)
+  if (handInResponse) return handInResponse
+  if (url.pathname === "/api/courses/1/assignments/1/parts/1/jolli-code/sessions") {
+    assert.equal(request.method, "POST")
+    assert.equal(request.headers.get("x-org-slug"), "math")
+    assert.equal(request.headers.get("x-jolli-assignment-participation"), "2")
+    const body = Schema.decodeUnknownSync(Schema.Struct({ publicSessionId: Schema.String }))(await request.json())
+    taskStartRequests++
+    taskStarts.add(body.publicSessionId)
+    return Response.json({ courseId: 1, courseAssistantId: 1, config: { opener: { text: "这是本机课程作业入口。" } } })
+  }
+  if (url.pathname === "/api/jollicode/egress/mode") {
+    const entry = [...guarded.values()].at(-1)
+    if (!entry) return Response.json({ mode: "off" })
+    assert.equal(request.headers.get("x-org-slug"), "math")
+    return Response.json(
+      entry.supportReceipts === false ? { mode: entry.mode } : { mode: entry.mode, childReceipts: 1 },
+    )
+  }
+  if (url.pathname === "/api/jollicode/egress/rules") {
+    return Response.json({ schemaVersion: 1, revision: rulesRevision, rules: egressRules, vectors: egressVectors })
+  }
+  if (url.pathname === "/api/jollicode/egress/receipts") {
+    assert.equal(request.method, "POST")
+    assert.equal(request.headers.get("x-org-slug"), "math")
+    const { tag, ...receipt } = Schema.decodeUnknownSync(
+      Schema.Struct({
+        conversationId: Schema.String,
+        requestId: Schema.String,
+        parentCallId: Schema.String,
+        toolName: Schema.Literals(["fetch", "shell"]),
+        toolIndex: Schema.Number,
+        mode: Schema.Literals(["shadow", "enforce"]),
+        kind: Schema.Literals(["allowed", "shadow_match", "refused", "closed", "unchecked"]),
+        engine: Schema.Number,
+        rules: Schema.String,
+        tag: Schema.String,
+      }),
+      { onExcessProperty: "error" },
+    )(await request.json())
+    const entry = guarded.get(receipt.conversationId)
+    assert(entry)
+    assert.equal(receipt.parentCallId, entry.parents.get(receipt.requestId))
+    assert.equal(receipt.engine, ENGINE_VERSION)
+    assert.equal(receipt.rules, rulesRevision)
+    assert.equal(receipt.mode, entry.mode)
+    assert.equal(tag, childReceiptTag(receiptKey, receipt))
+    if (entry.acceptReceipt === false) return new Response(null, { status: 503 })
+    entry.receipts.push(receipt)
+    return new Response(null, { status: 204 })
+  }
+  if (request.method === "PATCH" && /^\/api\/agent\/convos\/[^/]+$/.test(url.pathname)) {
+    const body = Schema.decodeUnknownSync(Schema.Struct({ title: Schema.String }))(await request.json())
+    courseTraffic.push({
+      sessionID: decodeURIComponent(url.pathname.split("/").at(-1) ?? ""),
+      kind: "rename",
+      org: request.headers.get("x-org-slug"),
+      turn: null,
+      input: null,
+      command: null,
+      text: [body.title],
+    })
+    return Response.json({})
   }
   if (url.pathname === "/api/v1/chat/completions") {
     const body = Schema.decodeUnknownSync(Schema.Struct({ model: Schema.String, stream: Schema.Boolean }))(
@@ -777,9 +1437,124 @@ async function handleFixture(request: Request) {
       "/api/v1beta/models/fixture-upstream-google:streamGenerateContent",
     ].includes(url.pathname)
   ) {
-    const body = Schema.decodeUnknownSync(Schema.Struct({ model: Schema.optional(Schema.String) }))(
-      await request.json(),
-    )
+    const body = Schema.decodeUnknownSync(
+      Schema.Struct({
+        model: Schema.optional(Schema.String),
+        tools: Schema.optional(
+          Schema.Array(
+            Schema.Struct({
+              functionDeclarations: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.String }))),
+            }),
+          ),
+        ),
+        contents: Schema.optional(
+          Schema.Array(
+            Schema.Struct({
+              role: Schema.String,
+              parts: Schema.Array(
+                Schema.Struct({
+                  text: Schema.optional(Schema.String),
+                  inlineData: Schema.optional(Schema.Struct({ data: Schema.String })),
+                  functionResponse: Schema.optional(Schema.Struct({ name: Schema.String, response: Schema.Unknown })),
+                }),
+              ),
+            }),
+          ),
+        ),
+      }),
+    )(await request.json())
+    const courseSession = request.headers.get("x-jolli-conversation-id")
+    const responseHeaders = new Headers({ "content-type": "text/event-stream" })
+    if (courseSession) {
+      const parts = body.contents?.flatMap((entry) => (entry.role === "user" ? entry.parts : [])) ?? []
+      const kind = request.headers.get("x-jolli-request-kind") ?? "primary"
+      const image = parts.find((part) => part.inlineData)?.inlineData
+      if (handInFixture && kind === "primary" && url.pathname.includes("fixture-upstream-google")) {
+        assert.equal(request.headers.get("x-jolli-assignment-participation"), "2")
+        const advertised =
+          body.tools?.some((group) => group.functionDeclarations?.some((tool) => tool.name === "jolli_submit_task")) ??
+          false
+        const result = parts.findLast((part) => part.functionResponse?.name === "jolli_submit_task")?.functionResponse
+          ?.response
+        const call = handInFixture.model(courseSession, advertised, result)
+        if (call) {
+          const frame = {
+            candidates: [{ content: { role: "model", parts: [{ functionCall: call }] }, finishReason: "STOP" }],
+          }
+          return new Response(`data: ${JSON.stringify(frame)}\n\n`, { headers: responseHeaders })
+        }
+      }
+      const live = guarded.get(courseSession)
+      if (live && kind === "primary") {
+        assert.equal(request.headers.get("x-org-slug"), "math")
+        const declaration = request.headers.get("x-jolli-egress-guard")
+        const expected =
+          live.supportReceipts === false ? null : `engine=${ENGINE_VERSION}; schema=1; rules=${rulesRevision}`
+        if (declaration !== expected) {
+          networkErrors.push(`Unexpected guard declaration ${declaration ?? "(absent)"} in ${live.mode}`)
+          return Response.json({ error: { code: 403, message: "Invalid guard declaration" } }, { status: 403 })
+        }
+        if (!live.omitPolicy && live.supportReceipts !== false)
+          responseHeaders.set(
+            "x-jolli-egress",
+            `mode=${live.mode}; rules=${rulesRevision}; key=${receiptKey.toString("base64url")}`,
+          )
+        const code = live.scripts.shift()
+        if (code !== undefined) {
+          const requestID = request.headers.get("x-jolli-request-id")
+          assert(requestID)
+          const id = `fixture-guard-${++sequence}`
+          live.parents.set(requestID, id)
+          if (courseGate?.sessionID === courseSession && courseGate.kind === kind) await courseGate.release.promise
+          const frame = {
+            candidates: [
+              {
+                content: { role: "model", parts: [{ functionCall: { id, name: "execute", args: { code } } }] },
+                finishReason: "STOP",
+              },
+            ],
+          }
+          return new Response(`data: ${JSON.stringify(frame)}\n\n`, { headers: responseHeaders })
+        }
+      } else if (kind !== "primary") {
+        assert.equal(request.headers.get("x-jolli-egress-guard"), null)
+      }
+      if (
+        courseOutlet?.sessionID === courseSession &&
+        kind === "primary" &&
+        url.pathname.includes("fixture-upstream-google")
+      ) {
+        const outlet = courseOutlet
+        if (!outlet.sent) {
+          outlet.sent = true
+          const frame = {
+            candidates: [
+              {
+                content: { role: "model", parts: [{ functionCall: { name: outlet.name, args: outlet.args } }] },
+                finishReason: "STOP",
+              },
+            ],
+          }
+          return new Response(`data: ${JSON.stringify(frame)}\n\n`, {
+            headers: { "content-type": "text/event-stream" },
+          })
+        }
+        outlet.result = parts.find((part) => part.functionResponse?.name === outlet.name)?.functionResponse?.response
+      }
+      courseTraffic.push({
+        sessionID: courseSession,
+        kind,
+        org: request.headers.get("x-org-slug"),
+        turn: request.headers.get("x-jolli-turn-id"),
+        input: request.headers.get("x-jolli-input-text"),
+        command: request.headers.get("x-jolli-command"),
+        text: parts.flatMap((part) => (part.text === undefined ? [] : [part.text])),
+        imageHash: image && Hash.sha256(Buffer.from(image.data, "base64")),
+      })
+      if (courseGate && courseGate.sessionID === courseSession && courseGate.kind === kind) {
+        await courseGate.release.promise
+      }
+    }
     const protocol = url.pathname.endsWith("messages")
       ? "anthropic"
       : url.pathname.endsWith("responses")
@@ -817,7 +1592,7 @@ async function handleFixture(request: Request) {
               },
             ]
     return new Response(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""), {
-      headers: { "content-type": "text/event-stream" },
+      headers: responseHeaders,
     })
   }
   networkErrors.push(`Unexpected fixture request: ${request.method} ${url.pathname}`)

@@ -60,3 +60,21 @@ for (const method of ["dies", "throws", "raw", "undeclared", "invalidError"] as 
     }),
   )
 }
+
+const Signed = Rpc.define({
+  id: "signed",
+  methods: { interactive: { input: Schema.Undefined, output: Schema.Boolean } },
+  events: {},
+})
+
+it.effect("a client call never runs as the user's verified interaction, whatever its caller's Context says", () =>
+  Effect.gen(function* () {
+    const rpc = yield* Rpc.Service
+    yield* rpc.register(Signed, { interactive: () => Rpc.Interactive })
+    // A plugin holding a client can name the Context key, but only the server's verified route calls as the user.
+    expect(yield* rpc.client(Signed).interactive().pipe(Effect.provideService(Rpc.Interactive, true))).toBe(false)
+    expect(yield* rpc.call("signed", "interactive", undefined).pipe(Effect.provideService(Rpc.Interactive, true))).toBe(
+      true,
+    )
+  }),
+)

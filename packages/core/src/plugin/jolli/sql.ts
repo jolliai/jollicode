@@ -1,5 +1,6 @@
 import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { Timestamps } from "../../database/schema.sql.js"
+import { SessionTable } from "../../session/sql.js"
 
 /**
  * THE SIGNED-IN STUDENT'S JOLLI CREDENTIAL, IN THE DATABASE BOTH SURFACES ALREADY SHARE.
@@ -77,3 +78,14 @@ export const JolliGroupChatCacheTable = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.account_id, table.chat_id] })],
 )
+
+/** Policy watermarks only. Input provenance belongs to the native Session admission tables. */
+export const JolliSessionEgressTable = sqliteTable("jolli_session_egress", {
+  session_id: text()
+    .$type<typeof SessionTable.$inferSelect.id>()
+    .primaryKey()
+    .references(() => SessionTable.id, { onDelete: "cascade" }),
+  first: integer().notNull(),
+  seen: integer().notNull().default(0),
+  closed: integer().notNull().default(0),
+})

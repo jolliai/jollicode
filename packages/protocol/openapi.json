@@ -2297,7 +2297,7 @@
             }
           }
         },
-        "description": "Run a named command in the session. Most commands send a prompt, so like session.prompt this returns before the agent finishes. An archived session is unarchived.",
+        "description": "Run a named command. Most commands admit a prompt and return before the agent finishes. To track its successful answer, supply experimental.messageID and look for that ID in experimental.session.command.completed in the session log or event stream. Commands that only change state or start a separate subagent session have no answer event. An archived session is unarchived.",
         "summary": "Run command",
         "requestBody": {
           "content": {
@@ -2307,6 +2307,29 @@
                 "properties": {
                   "name": {
                     "type": "string"
+                  },
+                  "experimental": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "messageID": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/Session.Message.ID"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "text": {
                     "type": "string",
@@ -2525,7 +2548,7 @@
             }
           }
         },
-        "description": "Add a message the model reads as user input but the user didn't type, such as a notification. Starts the agent unless resume is false or the session has a staged revert.",
+        "description": "Add a message the model reads as user input but the user didn't type, such as a notification. Starts the agent unless resume is false or the session has a staged revert. Course sessions accept synthetic messages from trusted host producers.",
         "summary": "Add synthetic message",
         "requestBody": {
           "content": {
@@ -9607,6 +9630,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Respond to a pending permission request owned by a session.",
@@ -10754,6 +10787,7 @@
                     "session.step.streamed",
                     "session.step.ended",
                     "session.step.failed",
+                    "experimental.session.command.completed",
                     "session.text.started",
                     "session.text.delta",
                     "session.text.ended",
@@ -10867,6 +10901,7 @@
                           "session.step.streamed",
                           "session.step.ended",
                           "session.step.failed",
+                          "experimental.session.command.completed",
                           "session.text.started",
                           "session.text.delta",
                           "session.text.ended",
@@ -19247,6 +19282,12 @@
               "all_flags": {
                 "type": "boolean"
               },
+              "jolli_session": {
+                "type": "boolean"
+              },
+              "jolli_course_egress": {
+                "type": "boolean"
+              },
               "jolli_login": {
                 "type": "boolean"
               },
@@ -24212,6 +24253,16 @@
           },
           "message": {
             "type": "string"
+          },
+          "experimental": {
+            "type": "object",
+            "properties": {
+              "confirmation": {
+                "type": "string",
+                "enum": ["required"]
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": ["id", "sessionID", "action", "resources"],
@@ -25981,6 +26032,9 @@
           },
           {
             "$ref": "#/components/schemas/session.step.failed"
+          },
+          {
+            "$ref": "#/components/schemas/experimental.session.command.completed"
           },
           {
             "$ref": "#/components/schemas/session.text.started"
@@ -28666,6 +28720,9 @@
             "$ref": "#/components/schemas/session.step.failed"
           },
           {
+            "$ref": "#/components/schemas/experimental.session.command.completed"
+          },
+          {
             "$ref": "#/components/schemas/session.text.started"
           },
           {
@@ -29731,6 +29788,64 @@
         "required": ["id", "created", "type", "data"],
         "additionalProperties": false
       },
+      "experimental.session.command.completed": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["experimental.session.command.completed"]
+          },
+          "durable": {
+            "type": "object",
+            "properties": {
+              "aggregateID": {
+                "type": "string"
+              },
+              "seq": {
+                "$ref": "#/components/schemas/Event.Seq"
+              },
+              "version": {
+                "$ref": "#/components/schemas/Event.VersionEncoded_c77c5abcb68d"
+              }
+            },
+            "required": ["aggregateID", "seq", "version"],
+            "additionalProperties": false
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "messageID": {
+                "$ref": "#/components/schemas/Session.Message.ID"
+              },
+              "assistantMessageID": {
+                "$ref": "#/components/schemas/Session.Message.ID"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["sessionID", "messageID", "assistantMessageID", "name"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "durable", "data"],
+        "additionalProperties": false
+      },
       "experimental.space.deleted": {
         "type": "object",
         "properties": {
@@ -30285,6 +30400,16 @@
               },
               "message": {
                 "type": "string"
+              },
+              "experimental": {
+                "type": "object",
+                "properties": {
+                  "confirmation": {
+                    "type": "string",
+                    "enum": ["required"]
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "required": ["id", "sessionID", "action", "resources"],

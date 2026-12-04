@@ -6,6 +6,8 @@
 export const Brand = {
   /** User-facing product/app name. */
   name: "Jolli Code",
+  /** Name shown in window titles and the titlebar menu. */
+  windowTitle: "JolliCode",
   /**
    * The platform an account belongs to, as every sign-in surface names it.
    *

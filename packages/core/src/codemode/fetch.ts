@@ -5,6 +5,7 @@ import { isRecord } from "@opencode/util/record"
 import { Effect, Option } from "effect"
 import { Location } from "../location.js"
 import { Permission } from "../permission.js"
+import { PermissionConstraints } from "../permission/constraints.js"
 import { CodeModeApi } from "./api.js"
 import { CodeModeBun } from "./bun.js"
 import { CodeModeExecution } from "./execution.js"
@@ -19,9 +20,15 @@ type Init = {
 
 const fetch = (input: string | URL, given: Init = {}) =>
   Effect.gen(function* () {
+    const execution = yield* CodeModeExecution.Service
+    const permission = yield* Permission.Service
+    const capture = yield* permission.requiresPayload(execution.sessionID)
     // A BunFile reaches here as a plain copy, which `globalThis.fetch` would send as "[object Object]", as it would any
     // other object, such as a response or its stream.
-    const init: Init = { ...given, body: yield* CodeModeBun.body(given.body) }
+    const init: Init = {
+      ...given,
+      body: yield* CodeModeBun.body(given.body, capture ? PermissionConstraints.MAX_EXECUTION_BYTES : undefined),
+    }
     if (
       typeof init.body === "object" &&
       init.body !== null &&
@@ -41,43 +48,55 @@ const fetch = (input: string | URL, given: Init = {}) =>
     // Rules match the URL, so `https://user@evil.com` would slip past a rule for `https://evil.com/*`.
     if (parsed?.username || parsed?.password)
       return yield* Effect.fail(new TypeError("fetch cannot be used with credentials in the URL."))
-    if (parsed?.protocol === "opencode:") return yield* fetchOpencode(url, init)
-    const execution = yield* CodeModeExecution.Service
-    const permission = yield* Permission.Service
+    if (parsed?.protocol === "opencode:") return yield* fetchOpencode(url, init, capture)
     const source = { type: "tool" as const, messageID: execution.messageID, id: execution.id }
-    // The same rules as the webfetch tool, so a URL denied there is denied here.
-    yield* permission
-      .assert({
-        action: "webfetch",
-        resources: [url],
-        save: Permission.site(url),
-        metadata: display([input, init]),
-        sessionID: execution.sessionID,
-        agent: execution.agent,
-        source,
-      })
-      .pipe(
-        // The feedback is the user talking to the model, so it must reach the program as the error's message.
-        Effect.catchTag("Permission.CorrectedError", (error) =>
-          Effect.fail(new Error(`The user rejected fetching ${url}: ${error.feedback}`)),
-        ),
-      )
-    // Redirects are followed here so each new URL meets the same deny rules as the webfetch tool's hops.
-    const check = (next: string) =>
-      permission.assertNotDenied({
-        action: "webfetch",
-        resources: [next],
-        metadata: { ...display([next, init]), redirectedFrom: url },
-        sessionID: execution.sessionID,
-        agent: execution.agent,
-        source,
-      })
-    const signal = AbortSignal.any([execution.signal, AbortSignal.timeout(TIMEOUT_MS)])
+    // Construct the exact next-hop Request before authorizing it. Request normalizes headers and body encoding;
+    // checking the original init would miss redirect method changes and stripped credentials.
+    let signal = execution.signal
     let target = url
     let request = init
     for (let redirects = 0; ; redirects++) {
+      const wire = yield* Effect.try({
+        try: () => {
+          requirePayloadSize(request.body, capture)
+          return new Request(target, { ...request, redirect: "manual", signal })
+        },
+        catch: (error) => error,
+      })
+      const payload = {
+        ...(yield* snapshot(wire, capture)),
+        file: request.body === undefined ? undefined : CodeModeBun.source(given.body),
+        codeModeHTTP: true as const,
+      }
+      const nextHop = {
+        action: "webfetch",
+        resources: [target],
+        sessionID: execution.sessionID,
+        agent: execution.agent,
+        source,
+      }
+      yield* (
+        redirects === 0
+          ? permission.assert({
+              ...nextHop,
+              save: Permission.site(target),
+              metadata: display([target, request]),
+            })
+          : permission.assertNotDenied({
+              ...nextHop,
+              metadata: { ...display([target, request]), redirectedFrom: url },
+            })
+      ).pipe(
+        Effect.provideService(PermissionConstraints.Execution, payload),
+        Effect.catchTag("Permission.CorrectedError", (error) =>
+          Effect.fail(new Error(`The user rejected fetching ${target}: ${error.feedback}`)),
+        ),
+      )
+      yield* permission.assertOutlet(nextHop, payload)
+      // Approval can wait for the student; the network deadline starts when sending begins.
+      if (redirects === 0) signal = AbortSignal.any([execution.signal, AbortSignal.timeout(TIMEOUT_MS)])
       const response = yield* Effect.tryPromise({
-        try: () => globalThis.fetch(target, { ...request, redirect: "manual", signal }),
+        try: () => globalThis.fetch(wire, { signal }),
         catch: (error) => error,
       })
       const location = response.headers.get("location")
@@ -92,7 +111,6 @@ const fetch = (input: string | URL, given: Init = {}) =>
       if (next.username || next.password)
         return yield* Effect.fail(new Error("fetch cannot follow a redirect with credentials in the URL."))
       next.hash = ""
-      yield* check(next.href)
       request = redirected(request, response.status, target, next)
       target = next.href
     }
@@ -102,7 +120,7 @@ export const MAX_REDIRECTS = 20
 const redirectStatuses = new Set([301, 302, 303, 307, 308])
 
 // No timeout: the request runs in this process and ends with the execute call.
-const fetchOpencode = (url: string, init: Init) =>
+const fetchOpencode = (url: string, init: Init, capture: boolean) =>
   Effect.gen(function* () {
     const execution = yield* CodeModeExecution.Service
     const permission = yield* Permission.Service
@@ -110,8 +128,23 @@ const fetchOpencode = (url: string, init: Init) =>
     const api = Option.getOrElse(yield* Effect.serviceOption(CodeModeApi.Service), () => CodeModeApi.unavailable)
     const method = (init.method ?? "GET").toUpperCase()
     const source = { type: "tool" as const, messageID: execution.messageID, id: execution.id }
-    // The call is checked as the `opencode api` command that would make it, so shell rules for that command cover it
-    // too, and saving approval saves what the shell tool saves for it.
+    const headers = new Headers(init.headers)
+    const location = yield* Effect.serviceOption(Location.Service)
+    if (Option.isSome(location) && !headers.has("x-opencode-directory") && !path.includes("location[directory]="))
+      headers.set("x-opencode-directory", encodeURIComponent(location.value.directory))
+    const wire = yield* Effect.try({
+      try: () => {
+        requirePayloadSize(method === "GET" || method === "HEAD" ? undefined : init.body, capture)
+        return new Request(new URL(path, "http://opencode.local").href, {
+          method,
+          headers,
+          body: method === "GET" || method === "HEAD" ? undefined : init.body,
+          signal: execution.signal,
+        })
+      },
+      catch: (error) => error,
+    })
+    const payload = yield* snapshot(wire, capture)
     yield* permission
       .assert({
         action: "shell",
@@ -123,25 +156,46 @@ const fetchOpencode = (url: string, init: Init) =>
         source,
       })
       .pipe(
+        Effect.provideService(PermissionConstraints.Execution, payload),
         Effect.catchTag("Permission.CorrectedError", (error) =>
           Effect.fail(new Error(`The user rejected fetching ${url}: ${error.feedback}`)),
         ),
       )
-    const headers = new Headers(init.headers)
-    // Without a directory the server would answer for its own default Location, not the session's.
-    const location = yield* Effect.serviceOption(Location.Service)
-    if (Option.isSome(location) && !headers.has("x-opencode-directory") && !path.includes("location[directory]="))
-      headers.set("x-opencode-directory", encodeURIComponent(location.value.directory))
-    const response = yield* api.fetch(
-      new Request(new URL(path, "http://opencode.local").href, {
-        method,
-        headers,
-        body: method === "GET" || method === "HEAD" ? undefined : init.body,
-        signal: execution.signal,
-      }),
-    )
+    const response = yield* api.fetch(wire)
     return new Extension.StreamingResponse(response, false)
   })
+
+const snapshot = (wire: Request, capture: boolean) =>
+  Effect.gen(function* () {
+    return {
+      type: "fetch" as const,
+      url: wire.url,
+      method: wire.method,
+      headers: Array.from(wire.headers),
+      body:
+        !capture || wire.body === null
+          ? undefined
+          : yield* Effect.tryPromise({
+              try: async () => new Uint8Array(await wire.clone().arrayBuffer()),
+              catch: (error) => error,
+            }),
+      bodyOmitted: !capture && wire.body !== null ? (true as const) : undefined,
+    }
+  })
+
+function requirePayloadSize(body: Init["body"], capture: boolean) {
+  if (!capture) return
+  if (
+    (body instanceof Blob
+      ? body.size
+      : body instanceof Uint8Array
+        ? body.byteLength
+        : body === undefined
+          ? 0
+          : Buffer.byteLength(String(body))) > PermissionConstraints.MAX_EXECUTION_BYTES
+  )
+    throw new Error("The request body is too large for the active permission policy.")
+}
 
 // The request a browser sends after a redirect: 303, and 301/302 after a POST, become a GET without a body, and
 // credentials are not sent to another origin.

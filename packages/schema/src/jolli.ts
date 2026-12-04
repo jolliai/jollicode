@@ -767,6 +767,39 @@ export const AssignmentSummary = Schema.Struct({
   optionalTotal: optional(Schema.Int),
 }).annotate({ identifier: "Jolli.AssignmentSummary" })
 
+export const CourseTaskChoice = Schema.Struct({
+  title: Schema.String,
+  assistantId: Schema.String,
+  partId: Schema.String,
+  model: Schema.Struct({ providerID: Schema.String, id: Schema.String }),
+  sessionID: Schema.optionalKey(Schema.String),
+})
+export const CourseAssignmentChoice = Schema.Struct({
+  ...AssignmentSummary.fields,
+  turnedInAt: Schema.optionalKey(Schema.String),
+})
+export const CourseAssignmentGroup = Schema.Struct({
+  id: Schema.Number,
+  lines: Schema.Array(Schema.String),
+  submitted: Schema.Array(Schema.String),
+})
+export const CourseTurnInReceipt = Schema.Struct({
+  status: Schema.Literal("submitted"),
+  turnedInAt: Schema.String,
+  groupName: Schema.optionalKey(Schema.String),
+})
+export const CourseTurnInStatus = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("blocked"), message: Schema.String }),
+  Schema.Struct({ status: Schema.Literal("ready"), confirmationID: Schema.String, lines: Schema.Array(Schema.String) }),
+  CourseTurnInReceipt,
+])
+export const CourseTurnInAnswer = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("rejected") }),
+  Schema.Struct({ status: Schema.Literal("blocked"), message: Schema.String }),
+  CourseTurnInReceipt,
+])
+export type CourseTaskMethod = "list" | "tasks" | "start" | "get" | "turnIn"
+
 /**
  * WHAT `/jolli/assignment` ANSWERS: THE TODO ASSIGNMENTS, DUE SOONEST FIRST.
  *

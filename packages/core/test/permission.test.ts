@@ -9,6 +9,7 @@ import { Location } from "@opencode/core/location"
 import { Permission } from "@opencode/core/permission"
 import { PermissionPolicy } from "@opencode/core/permission/policy"
 import { PermissionTable } from "@opencode/core/permission/sql"
+import { PermissionConstraints } from "@opencode/core/permission/constraints"
 import { PermissionSaved } from "@opencode/core/permission/saved"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Project } from "@opencode/core/project"
@@ -35,6 +36,7 @@ const it = testEffect(
       Bus.node,
       SessionStore.node,
       PermissionSaved.node,
+      PermissionConstraints.node,
       Agent.node,
       PluginHooks.node,
       Permission.node,
@@ -634,6 +636,44 @@ describe("Permission", () => {
     }),
   )
 
+  it.effect("a rejection made while an approval revalidates wins, and nothing is saved", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const pending = yield* waitForRequest({ save: ["*"] })
+      const bus = yield* Bus.Service
+      const replies: string[] = []
+      yield* bus.listen((event) => {
+        if (event.type === Permission.Event.Replied.type)
+          replies.push(Schema.decodeUnknownSync(Permission.Event.Replied.data)(event.data).reply)
+        return Effect.void
+      })
+      // Hold the approval inside revalidation until another client has rejected the request.
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const constraints = yield* PermissionConstraints.Service
+      yield* constraints.register(() =>
+        Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.as({ effect: "allow" as const }),
+        ),
+      )
+      const approving = yield* pending.service
+        .reply({ requestID: pending.request.id, reply: "always" })
+        .pipe(Effect.result, Effect.forkChild({ startImmediately: true }))
+      yield* Deferred.await(entered)
+      yield* pending.service.reply({ requestID: pending.request.id, reply: "reject" })
+      yield* Deferred.succeed(release, undefined)
+      expect(yield* Fiber.join(approving)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "Permission.NotFoundError" },
+      })
+      expect((yield* Fiber.await(pending.fiber))._tag).toBe("Failure")
+      expect(replies).toEqual(["reject"])
+      const saved = yield* PermissionSaved.Service
+      expect(yield* saved.list({ projectID: Project.ID.global })).toEqual([])
+    }),
+  )
+
   it.effect("resolves an asked permission once", () =>
     Effect.gen(function* () {
       yield* setup()
@@ -1225,4 +1265,274 @@ describe("shell scanner permission impact", () => {
       }),
     )
   }
+})
+
+describe("Permission constraints", () => {
+  it.effect("leaves unmarked orphan sessions to ordinary permissions and missing sessions to NotFound", () =>
+    Effect.gen(function* () {
+      yield* setup([{ action: "webfetch", resource: "*", effect: "allow" }])
+      const database = yield* Database.Service
+      yield* database.db
+        .update(SessionTable)
+        .set({ parent_id: Session.ID.make("ses_missing") })
+        .where(eq(SessionTable.id, Session.ID.make("ses_test")))
+        .run()
+        .pipe(Effect.orDie)
+      const permission = yield* Permission.Service
+      yield* permission.assert(assertion({ action: "webfetch", resources: ["https://example.test"] }))
+      expect(
+        yield* permission
+          .assert(assertion({ sessionID: Session.ID.make("ses_missing"), action: "webfetch" }))
+          .pipe(Effect.result),
+      ).toMatchObject({ _tag: "Failure", failure: { _tag: "Session.NotFoundError" } })
+    }),
+  )
+
+  for (const effect of ["ask", "deny"] as const) {
+    it.effect(`preserves configured ${effect} for course searches and external directories`, () =>
+      Effect.gen(function* () {
+        yield* setup(["glob", "grep", "external_directory"].map((action) => ({ action, resource: "*", effect })))
+        const database = yield* Database.Service
+        yield* database.db
+          .update(SessionTable)
+          .set({ metadata: { jolli: {} } })
+          .where(eq(SessionTable.id, Session.ID.make("ses_test")))
+          .run()
+          .pipe(Effect.orDie)
+        const permission = yield* Permission.Service
+        for (const action of ["glob", "grep", "external_directory"])
+          expect(yield* permission.ask(assertion({ id: Permission.ID.create(), action }))).toMatchObject({ effect })
+      }),
+    )
+  }
+
+  for (const guard of ["configured deny", "mandatory deny", "missing Session"] as const) {
+    it.effect(`settles a pending approval when revalidation finds ${guard}`, () =>
+      Effect.gen(function* () {
+        yield* setup()
+        const pending = yield* waitForRequest({ save: ["*"] })
+        const bus = yield* Bus.Service
+        const replies: string[] = []
+        yield* bus.listen((event) => {
+          if (event.type === Permission.Event.Replied.type)
+            replies.push(Schema.decodeUnknownSync(Permission.Event.Replied.data)(event.data).reply)
+          return Effect.void
+        })
+        if (guard === "configured deny") yield* setRules([{ action: "read", resource: "*", effect: "deny" }])
+        if (guard === "mandatory deny") {
+          const constraints = yield* PermissionConstraints.Service
+          yield* constraints.register(() => Effect.succeed({ effect: "mandatory-deny", message: "blocked now" }))
+        }
+        if (guard === "missing Session") {
+          const database = yield* Database.Service
+          yield* database.db
+            .delete(SessionTable)
+            .where(eq(SessionTable.id, pending.request.sessionID))
+            .run()
+            .pipe(Effect.orDie)
+        }
+        expect(
+          yield* pending.service.reply({ requestID: pending.request.id, reply: "always" }).pipe(Effect.result),
+        ).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: guard === "missing Session" ? "Permission.NotFoundError" : "Permission.BlockedError" },
+        })
+        expect(yield* pending.service.list()).toEqual([])
+        const outcome = yield* Fiber.await(pending.fiber)
+        expect(outcome._tag).toBe("Failure")
+        if (outcome._tag === "Failure" && guard !== "missing Session")
+          expect(Cause.squash(outcome.cause)).toMatchObject({
+            _tag: "Permission.BlockedError",
+            ...(guard === "mandatory deny" ? { reason: "blocked now" } : {}),
+          })
+        expect(replies).toEqual(["reject"])
+        const saved = yield* PermissionSaved.Service
+        expect(yield* saved.list({ projectID: Project.ID.global })).toEqual([])
+      }),
+    )
+  }
+
+  it.effect("takes the strictest independent constraint after mutable plugins and saved/unattended allow", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const saved = yield* PermissionSaved.Service
+      yield* saved.add({ projectID: Project.ID.global, action: "read", resources: ["*"] })
+      const hooks = yield* PluginHooks.Service
+      yield* hooks.register("permission", "evaluate", (event) =>
+        Effect.sync(() => {
+          event.effect = "deny"
+        }),
+      )
+      yield* hooks.register("permission", "evaluate", (event) =>
+        Effect.sync(() => {
+          event.effect = "allow"
+        }),
+      )
+      const constraints = yield* PermissionConstraints.Service
+      yield* constraints.register(() => Effect.succeed({ effect: "mandatory-deny", message: "protected" }))
+      yield* constraints.register(() => Effect.succeed({ effect: "allow" }))
+      const service = yield* Permission.Service
+      expect(
+        yield* service
+          .ask(assertion())
+          .pipe(Effect.provideService(Permission.Unattended, [{ action: "*", resource: "*", effect: "allow" }])),
+      ).toMatchObject({ effect: "deny" })
+      expect(yield* service.list()).toEqual([])
+      expect(yield* service.allows(assertion())).toBe(false)
+      expect(yield* service.assertNotDenied(assertion()).pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "Permission.BlockedError", reason: "protected" },
+      })
+      expect(yield* service.assert(assertion()).pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "Permission.BlockedError" },
+      })
+    }),
+  )
+
+  it.effect("requires a one-shot internal interaction and excludes ordinary once/always plus bulk grants", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const constraints = yield* PermissionConstraints.Service
+      yield* constraints.register((input) =>
+        Effect.succeed({
+          effect: input.resources.includes("protected") ? "interactive-required" : "allow",
+          key: "preview-v1",
+        }),
+      )
+      const input = assertion({ resources: ["protected"], save: ["*"] })
+      const service = yield* Permission.Service
+      expect(yield* service.allows(input)).toBe(false)
+      expect(yield* service.assertNotDenied(input).pipe(Effect.result)).toMatchObject({ _tag: "Failure" })
+      const pending = yield* waitForRequest(input)
+      expect(pending.request.experimental).toEqual({ confirmation: "required" })
+      for (const reply of ["once", "always"] as const)
+        expect(yield* service.reply({ requestID: pending.request.id, reply }).pipe(Effect.result)).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "Permission.ConfirmationRequiredError" },
+        })
+      const ordinary = yield* waitForRequest({
+        id: Permission.ID.create("per_ordinary"),
+        resources: ["ordinary"],
+        save: ["*"],
+      })
+      yield* service.reply({ requestID: ordinary.request.id, reply: "always" })
+      yield* Fiber.join(ordinary.fiber)
+      expect(yield* service.get(pending.request.id)).toBeDefined()
+      const interaction = yield* service.interaction(pending.request.id)
+      yield* interaction.approve
+      yield* Fiber.join(pending.fiber)
+      expect(yield* interaction.approve.pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "Permission.NotFoundError" },
+      })
+      expect(yield* service.get(pending.request.id)).toBeUndefined()
+    }),
+  )
+
+  it.effect("keeps strong requests out of ordinary replies and saved-grant batches after constraint disposal", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const constraints = yield* PermissionConstraints.Service
+      const registration = yield* constraints.register(() => Effect.succeed({ effect: "interactive-required" }))
+      const pending = yield* waitForRequest({ save: ["*"] })
+      // Public Request objects are not authority, including when an in-process plugin edits one.
+      Object.assign(pending.request, { experimental: undefined })
+      yield* registration.dispose
+      expect(
+        yield* pending.service.reply({ requestID: pending.request.id, reply: "once" }).pipe(Effect.result),
+      ).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "Permission.ConfirmationRequiredError" },
+      })
+      const ordinary = yield* waitForRequest({ id: Permission.ID.create("per_grant"), save: ["*"] })
+      yield* ordinary.service.reply({ requestID: ordinary.request.id, reply: "always" })
+      yield* Fiber.join(ordinary.fiber)
+      expect(yield* pending.service.get(pending.request.id)).toBeDefined()
+      yield* pending.service.reply({ requestID: pending.request.id, reply: "reject", message: "cancel" })
+      expect(yield* Fiber.await(pending.fiber)).toMatchObject({ _tag: "Failure" })
+    }),
+  )
+
+  it.effect("revalidates the exact private payload and constraint preview before confirmation", () =>
+    Effect.gen(function* () {
+      yield* setup([{ action: "*", resource: "*", effect: "allow" }])
+      const constraints = yield* PermissionConstraints.Service
+      let preview = "v1"
+      yield* constraints.register((input) => {
+        expect(input.execution).toEqual({
+          type: "file-write",
+          path: "/project/a",
+          content: new Uint8Array([42]),
+          append: false,
+        })
+        return Effect.succeed({ effect: "interactive-required", key: preview })
+      })
+      const pending = yield* waitForRequest().pipe(
+        Effect.provideService(PermissionConstraints.Execution, {
+          type: "file-write",
+          path: "/project/a",
+          content: new Uint8Array([42]),
+          append: false,
+        }),
+      )
+      expect(pending.request.metadata).toBeUndefined()
+      const interaction = yield* pending.service.interaction(pending.request.id)
+      preview = "v2"
+      expect(yield* interaction.approve.pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "Permission.ConfirmationChangedError" },
+      })
+      // Approving again could only meet the same change, so the tool learns it and may ask again.
+      expect(yield* pending.service.get(pending.request.id)).toBeUndefined()
+      const outcome = yield* Fiber.await(pending.fiber)
+      expect(outcome._tag).toBe("Failure")
+      if (outcome._tag === "Failure")
+        expect(Cause.squash(outcome.cause)).toMatchObject({ _tag: "Permission.CorrectedError" })
+    }),
+  )
+
+  it.effect("settles a signed approval whose rules now deny it instead of leaving the tool waiting", () =>
+    Effect.gen(function* () {
+      yield* setup([{ action: "*", resource: "*", effect: "allow" }])
+      const constraints = yield* PermissionConstraints.Service
+      let effect: "interactive-required" | "mandatory-deny" = "interactive-required"
+      yield* constraints.register(() => Effect.succeed({ effect, message: "closed now" }))
+      const pending = yield* waitForRequest()
+      const interaction = yield* pending.service.interaction(pending.request.id)
+      effect = "mandatory-deny"
+      expect(yield* interaction.approve.pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "Permission.ConfirmationChangedError" },
+      })
+      expect(yield* pending.service.list()).toEqual([])
+      const outcome = yield* Fiber.await(pending.fiber)
+      expect(outcome._tag).toBe("Failure")
+      if (outcome._tag === "Failure")
+        expect(Cause.squash(outcome.cause)).toMatchObject({ _tag: "Permission.BlockedError", reason: "closed now" })
+    }),
+  )
+
+  it.effect("does not let unattended rules settle an interactive constraint", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const constraints = yield* PermissionConstraints.Service
+      yield* constraints.register(() => Effect.succeed({ effect: "interactive-required" }))
+      const service = yield* Permission.Service
+      expect(
+        yield* service
+          .ask(assertion())
+          .pipe(Effect.provideService(Permission.Unattended, [{ action: "*", resource: "*", effect: "allow" }])),
+      ).toMatchObject({ effect: "deny" })
+      expect(yield* service.list()).toEqual([])
+      expect(
+        yield* service
+          .assert(assertion())
+          .pipe(
+            Effect.provideService(Permission.Unattended, [{ action: "*", resource: "*", effect: "allow" }]),
+            Effect.result,
+          ),
+      ).toMatchObject({ _tag: "Failure", failure: { _tag: "Permission.BlockedError" } })
+    }),
+  )
 })

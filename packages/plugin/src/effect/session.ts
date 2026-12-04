@@ -5,6 +5,7 @@ import type { Model } from "@opencode/schema/model"
 import type { PromptInput } from "@opencode/schema/prompt-input"
 import type { Session } from "@opencode/schema/session"
 import type { SessionInbox } from "@opencode/schema/session-inbox"
+import type { RejectedError } from "@opencode/schema/session-request"
 import type { SessionError } from "@opencode/schema/session-error"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import type { TokenUsage } from "@opencode/schema/token-usage"
@@ -25,7 +26,29 @@ export type SessionRequestOptions = Types.DeepMutable<GenerationOptionsFields> &
 /** A request message. `metadata` is the stored Session message's metadata, for reading only; it is not sent to the model. */
 export type SessionRequestMessage = Message & { readonly metadata?: Record<string, unknown> }
 
+/** Immutable identity and source boundary of one prepared request. Experimental. */
+export interface SessionRequestEnvelope {
+  readonly requestID: string
+  readonly kind: SessionRequestKind
+  readonly step: number
+  readonly attempt: number
+  readonly assistantMessageID?: SessionMessage.ID
+  readonly session: Readonly<Pick<Session.Info, "id" | "parentID" | "location" | "metadata">>
+  /** The pre-hook source projection. A source's presence alone does not establish trusted student origin. */
+  readonly sources: ReadonlyArray<{
+    readonly messageID?: string
+    readonly role: string
+    readonly texts: ReadonlyArray<string>
+    readonly origin: "interactive" | "agent" | "automation" | "unknown" | "import"
+    readonly sequence?: number
+  }>
+}
+
 export interface SessionRequest {
+  readonly experimental?: {
+    /** Present on native Session requests; optional for compatibility with older hook callers. */
+    readonly envelope?: SessionRequestEnvelope
+  }
   readonly sessionID: Session.ID
   readonly model: Model.Ref
   /**
@@ -82,6 +105,10 @@ export interface SessionModelResolve {
 }
 
 export interface SessionModelRequest {
+  readonly experimental?: {
+    /** Present on native Session requests; optional for compatibility with older hook callers. */
+    readonly envelope?: SessionRequestEnvelope
+  }
   readonly sessionID: Session.ID
   readonly agent: Agent.ID
   readonly model: Model.Ref
@@ -91,6 +118,10 @@ export interface SessionModelRequest {
 }
 
 export interface SessionHttpRequest {
+  readonly experimental?: {
+    /** Present on native Session requests; optional for compatibility with older hook callers. */
+    readonly envelope?: SessionRequestEnvelope
+  }
   readonly sessionID: Session.ID
   readonly agent: Agent.ID
   readonly model: Model.Ref
@@ -99,6 +130,10 @@ export interface SessionHttpRequest {
 }
 
 export interface SessionHttpResponse {
+  readonly experimental?: {
+    /** Present on native Session requests; optional for compatibility with older hook callers. */
+    readonly envelope?: SessionRequestEnvelope
+  }
   readonly sessionID: Session.ID
   readonly agent: Agent.ID
   readonly model: Model.Ref
@@ -112,6 +147,8 @@ export interface SessionHttpResponse {
  * Session's socket is selected; changing `url` or `headers` reopens the socket. Experimental.
  */
 export interface SessionWebSocketHandshake {
+  /** Present on native Session requests; optional for compatibility with older hook callers. Experimental. */
+  readonly envelope?: SessionRequestEnvelope
   readonly sessionID: Session.ID
   readonly agent: Agent.ID
   readonly model: Model.Ref
@@ -126,6 +163,8 @@ export interface SessionWebSocketHandshake {
  * provider's replies, so a rewrite that changes protocol meaning is on the plugin. Experimental.
  */
 export interface SessionWebSocketSend {
+  /** Present on native Session requests; optional for compatibility with older hook callers. Experimental. */
+  readonly envelope?: SessionRequestEnvelope
   readonly sessionID: Session.ID
   readonly agent: Agent.ID
   readonly model: Model.Ref
@@ -138,6 +177,8 @@ export interface SessionWebSocketSend {
  * `frame` hands the replacement to the driver verbatim. Experimental.
  */
 export interface SessionWebSocketReceive {
+  /** Present on native Session requests; optional for compatibility with older hook callers. Experimental. */
+  readonly envelope?: SessionRequestEnvelope
   readonly sessionID: Session.ID
   readonly agent: Agent.ID
   readonly model: Model.Ref
@@ -148,6 +189,10 @@ export interface SessionWebSocketReceive {
 export type SessionRetryDecision = { retry: false } | { retry: true; delay: number }
 
 export interface SessionRetry {
+  readonly experimental?: {
+    /** The request whose execution is being retried. */
+    readonly envelope?: SessionRequestEnvelope
+  }
   readonly sessionID: Session.ID
   readonly agent: Agent.ID
   readonly model: Model.Ref
@@ -204,6 +249,17 @@ export interface SessionIdle {
   readonly background: ReadonlyArray<SessionIdleBackground>
 }
 
+/** Final structured preflight; a failure stops execution before any provider request. Experimental. */
+export interface SessionRequestAdmit {
+  readonly sessionID: Session.ID
+  readonly agent: Agent.ID
+  readonly model: Model.Ref
+  readonly kind: SessionRequestKind
+  readonly envelope: SessionRequestEnvelope
+  readonly system: ReadonlyArray<SystemPart>
+  readonly messages: ReadonlyArray<SessionRequestMessage>
+}
+
 export interface SessionHooks {
   readonly fork: { readonly sessionID: Session.ID }
   readonly prompt: SessionPrompt
@@ -212,6 +268,7 @@ export interface SessionHooks {
   readonly generate: SessionGenerate
   readonly title: SessionTitle
   readonly "experimental.model.resolve": SessionModelResolve
+  readonly "experimental.request.admit": SessionRequestAdmit
   readonly "model.request": SessionModelRequest
   readonly "http.request": SessionHttpRequest
   readonly "http.response": SessionHttpResponse
@@ -220,6 +277,10 @@ export interface SessionHooks {
   readonly "experimental.ws.receive": SessionWebSocketReceive
   readonly retry: SessionRetry
   readonly "experimental.idle": SessionIdle
+}
+
+export type SessionFailures = {
+  readonly [Name in keyof SessionHooks]: Name extends "experimental.request.admit" ? RejectedError : never
 }
 
 export type SessionDomain = Pick<
@@ -241,5 +302,5 @@ export type SessionDomain = Pick<
   | "context"
 > &
   Pick<ExperimentalSessionApi<unknown>, "wait" | "instructions"> & {
-    readonly hook: ModelHooks<SessionHooks>
+    readonly hook: ModelHooks<SessionHooks, SessionFailures>
   }
