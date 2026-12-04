@@ -5,7 +5,7 @@ import { Provider } from "@/provider/provider"
 import { ProviderError } from "@/provider/error"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { serviceUse } from "@opencode-ai/core/effect/service-use"
-import { Context, Effect, Layer } from "effect"
+import { Cause, Context, Effect, Layer } from "effect"
 import * as Stream from "effect/Stream"
 import { APICallError, streamText, wrapLanguageModel, type ModelMessage, type Tool } from "ai"
 import type { LLMEvent } from "@opencode-ai/llm"
@@ -33,6 +33,7 @@ import { LLMNativeRuntime } from "./llm/native-runtime"
 import { LLMRequestPrep } from "./llm/request"
 import { JolliInput } from "./jolli-input"
 import type { JolliEgressGuard, JolliRequestKind } from "@opencode-ai/core/jolli/coding-headers"
+import { JOLLI_REVERT_RESULTS_HEADER, type RevertRequest } from "@opencode-ai/core/jolli/reverted-from"
 import { bindingOf, EGRESS_HEADER, EgressSteps, type EgressMode } from "@opencode-ai/core/jolli/egress-step"
 import {
   isJolliProviderId,
@@ -112,6 +113,8 @@ export type StreamInput = PreparedModelInput & {
   readEgressMode?: Effect.Effect<EgressMode>
   toolErrors?: ReadonlyArray<string>
   skillMessageIds?: ReadonlyArray<number>
+  /** The committed undo positions this step carries for the gateway. */
+  revert?: RevertRequest
   model: Provider.Model
   agent: Agent.Info
   permission?: PermissionV1.Ruleset
@@ -124,6 +127,8 @@ export type StreamInput = PreparedModelInput & {
    * holds the session the request names. Never runs for any other provider, or for a request it refused.
    */
   onJolliAdmitted?: () => Effect.Effect<void, unknown>
+  /** A revert receipt may arrive even when provider generation was refused. */
+  onJolliRevertResponse?: (headers: Readonly<Record<string, string>> | undefined) => Effect.Effect<void, unknown>
   onModelSwitchPrepare?: (model: Provider.Model) => Effect.Effect<PreparedModelInput, unknown>
   onModelSwitchProposal?: (
     model: Provider.Model,
@@ -480,7 +485,12 @@ const live: Layer.Layer<
                   return args.params
                 },
                 async wrapStream({ doStream }) {
-                  const result = await doStream()
+                  const result = await Promise.resolve(doStream()).catch(async (error: unknown) => {
+                    const headers = APICallError.isInstance(error) ? error.responseHeaders : undefined
+                    if (input.onJolliRevertResponse && headers?.[JOLLI_REVERT_RESULTS_HEADER] !== undefined)
+                      await bridge.promise(input.onJolliRevertResponse(headers))
+                    throw error
+                  })
                   if (input.onResponseHeaders) {
                     await bridge.promise(input.onResponseHeaders(result.response?.headers))
                   }
@@ -506,6 +516,17 @@ const live: Layer.Layer<
       let emitted = false
       let pendingStart: LLMEvent | undefined
       let servedModelKey = `${input.model.providerID}/${input.model.id}`
+      const jolli = isJolliProviderId(input.model.providerID)
+      const saveRevert = jolli ? input.onJolliRevertResponse : undefined
+      const onJolliRevertResponse: StreamInput["onJolliRevertResponse"] = saveRevert
+        ? (headers) =>
+            Effect.suspend(() => saveRevert(headers)).pipe(
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterrupts(cause),
+                () => Effect.logWarning("Could not save the Jolli revert receipt", { sessionID: input.sessionID }),
+              ),
+            )
+        : undefined
       // Only a step of a turn names a request the gateway judges, so only a step is bound to its egress
       // mode, rules and key. A title, a source selection or a compaction binds nothing.
       const egressStep =
@@ -527,9 +548,14 @@ const live: Layer.Layer<
             const result = yield* run({
               ...input,
               abort: ctrl.signal,
+              onJolliRevertResponse,
               onResponseHeaders:
-                isJolliProviderId(input.model.providerID) &&
-                (input.onModelSwitch || input.onJolliAdmitted || input.onEgressAdmitted || egressStep)
+                jolli &&
+                (input.onModelSwitch ||
+                  input.onJolliAdmitted ||
+                  onJolliRevertResponse ||
+                  input.onEgressAdmitted ||
+                  egressStep)
                   ? (headers) =>
                       Effect.gen(function* () {
                         // Bound before any tool of this response runs. The key is held in memory only and
@@ -543,6 +569,7 @@ const live: Layer.Layer<
                           )
                         }
                         if (input.onEgressAdmitted) yield* input.onEgressAdmitted()
+                        if (onJolliRevertResponse) yield* onJolliRevertResponse(headers)
                         if (input.onJolliAdmitted) yield* input.onJolliAdmitted()
                         if (!input.onModelSwitch) return
                         const protocol = headers?.["x-jolli-served-provider"]
@@ -586,7 +613,7 @@ const live: Layer.Layer<
       ).pipe(
         Stream.catch((error) => {
           const target = modelSwitch(error)
-          if (!target || emitted || !isJolliProviderId(input.model.providerID)) return Stream.fail(error)
+          if (!target || emitted || !jolli) return Stream.fail(error)
           const providerID = ProviderV2.ID.make(providerIdFor(target.provider))
           const modelID = ModelV2.ID.make(target.model)
           const key = `${providerID}/${modelID}`

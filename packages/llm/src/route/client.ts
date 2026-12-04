@@ -2,7 +2,7 @@ import { Cause, Context, Effect, Layer, Schema, Stream } from "effect"
 import * as Option from "effect/Option"
 import { Auth, type Auth as AuthDef } from "./auth"
 import { Endpoint, type EndpointPatch } from "./endpoint"
-import { RequestExecutor } from "./executor"
+import { RequestExecutor, type ObserveResponseHeaders } from "./executor"
 import type { Framing } from "./framing"
 import { HttpTransport } from "./transport"
 import type { Transport, TransportRuntime } from "./transport"
@@ -155,7 +155,12 @@ export interface Interface {
 }
 
 export interface StreamMethod {
-  (request: LLMRequest): Stream.Stream<LLMEvent, LLMError>
+  (request: LLMRequest, options?: StreamOptions): Stream.Stream<LLMEvent, LLMError>
+}
+
+export interface StreamOptions {
+  /** Observes HTTP response headers before status handling or reading the response stream. */
+  readonly onResponseHeaders?: ObserveResponseHeaders
 }
 
 export interface GenerateMethod {
@@ -371,13 +376,27 @@ const prepareWith = Effect.fn("LLMClient.prepare")(function* (request: LLMReques
   })
 })
 
-const streamRequestWith = (runtime: TransportRuntime) => (request: LLMRequest) =>
-  Stream.unwrap(
-    Effect.gen(function* () {
-      const compiled = yield* compile(request)
-      return compiled.route.streamPrepared(compiled.prepared, compiled.request, runtime)
-    }),
-  )
+const streamRequestWith =
+  (runtime: TransportRuntime): StreamMethod =>
+  (request, options) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const compiled = yield* compile(request)
+        const onResponseHeaders = options?.onResponseHeaders
+        return compiled.route.streamPrepared(
+          compiled.prepared,
+          compiled.request,
+          onResponseHeaders
+            ? {
+                ...runtime,
+                http: {
+                  execute: (request) => runtime.http.execute(request, onResponseHeaders),
+                },
+              }
+            : runtime,
+        )
+      }),
+    )
 
 const generateWith = (stream: Interface["stream"]) =>
   Effect.fn("LLM.generate")(function* (request: LLMRequest) {
@@ -393,10 +412,10 @@ const generateWith = (stream: Interface["stream"]) =>
 export const prepare = <Body = unknown>(request: LLMRequest) =>
   prepareWith(request) as Effect.Effect<PreparedRequestOf<Body>, LLMError>
 
-export function stream(request: LLMRequest): Stream.Stream<LLMEvent, LLMError> {
+export function stream(request: LLMRequest, options?: StreamOptions): Stream.Stream<LLMEvent, LLMError> {
   return Stream.unwrap(
     Effect.gen(function* () {
-      return (yield* Service).stream(request)
+      return (yield* Service).stream(request, options)
     }),
   ) as Stream.Stream<LLMEvent, LLMError>
 }

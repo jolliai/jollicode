@@ -59,11 +59,18 @@ import { Ripgrep } from "@opencode-ai/core/ripgrep"
 import { Format } from "../../src/format"
 import { TestInstance } from "../fixture/fixture"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
-import { reply, TestLLMServer } from "../lib/llm-server"
+import { httpError, reply, TestLLMServer } from "../lib/llm-server"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { providerIdFor } from "@opencode-ai/core/jolli/gateway-config"
+import {
+  JOLLI_REVERT_APPLIED_HEADER,
+  JOLLI_REVERT_QUEUE_HEADER,
+  JOLLI_REVERT_RESULTS_HEADER,
+  JOLLI_REVERTED_FROM_HEADER,
+} from "@opencode-ai/core/jolli/coding-headers"
+import { REVERTED_FROM_KEY, revertedFromQueueOf } from "@opencode-ai/core/jolli/reverted-from"
 import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
 import { EgressSteps } from "@opencode-ai/core/jolli/egress-step"
 import { LocationServiceMap, locationServiceMapLayer } from "@opencode-ai/core/location-services"
@@ -1254,6 +1261,190 @@ it.instance("another provider's title is asked for at once, whatever becomes of 
     yield* llm.wait(2)
 
     expect((yield* llm.hits).filter(isTitleHit)).toHaveLength(1)
+  }),
+)
+
+/**
+ * A first turn, then a second message the student undoes. The message after it commits the undo, so
+ * the session is left where the next step has to tell the gateway its transcript is shorter.
+ */
+const undoneTurn = Effect.fn("test.undoneTurn")(function* (model: typeof ref) {
+  const llm = yield* TestLLMServer
+  const prompt = yield* SessionPrompt.Service
+  const sessions = yield* Session.Service
+  const chat = yield* sessions.create({
+    title: "Pinned",
+    permission: [{ permission: "*", pattern: "*", action: "allow" }],
+    ...(model === jolliRef ? { metadata: { jolli: { courseId: "7", assistantId: "12" } } } : {}),
+  })
+  const input = { typed: "student" as const, sessionID: chat.id, agent: "build", model }
+  yield* llm.text("first answer")
+  yield* prompt.prompt({ ...input, parts: [{ type: "text", text: "first" }] })
+  yield* llm.text("undone answer")
+  yield* prompt.prompt({ ...input, parts: [{ type: "text", text: "undone" }] })
+  const messages = yield* sessions.messages({ sessionID: chat.id }).pipe(Effect.orDie)
+  const undone = messages.findLast((message) => message.info.role === "user")
+  if (!undone) throw new Error("Expected an admitted user message to undo")
+  yield* sessions.setRevert({ sessionID: chat.id, summary: undefined, revert: { messageID: undone.info.id } })
+  yield* prompt.prompt({ ...input, noReply: true, parts: [{ type: "text", text: "instead" }] })
+  return { chat, undone, sent: (yield* llm.hits).length }
+})
+
+it.instance("the first Jolli step after an undo names where it cut the conversation, the next does not", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(jolliProviderCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const { chat, undone, sent } = yield* undoneTurn(jolliRef)
+    // Kept in the session row, so a restart before the next step does not lose it.
+    expect(revertedFromQueueOf(yield* sessions.get(chat.id))[0].anchors[0].from).toBe(undone.info.id)
+
+    yield* llm.push(
+      reply()
+        .tool("glob", { pattern: "**/*.txt" })
+        .headers({ [JOLLI_REVERT_APPLIED_HEADER]: "1" }),
+    )
+    yield* llm.text("done")
+    yield* prompt.loop({ sessionID: chat.id })
+
+    const steps = (yield* llm.hits).slice(sent)
+    expect(steps.map((hit) => hit.headers[JOLLI_REVERTED_FROM_HEADER] ?? "")).toEqual([undone.info.id, ""])
+    expect((yield* sessions.get(chat.id)).metadata?.[REVERTED_FROM_KEY]).toBeUndefined()
+  }),
+)
+
+it.instance("an undo is still named after the gateway refused the step that carried it", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(jolliProviderCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const { chat, undone, sent } = yield* undoneTurn(jolliRef)
+
+    yield* llm.error(403, { error: { message: "not admitted" } })
+    yield* prompt.loop({ sessionID: chat.id })
+    expect(revertedFromQueueOf(yield* sessions.get(chat.id))[0].anchors[0].from).toBe(undone.info.id)
+    yield* llm.push(
+      reply()
+        .text("done")
+        .stop()
+        .headers({ [JOLLI_REVERT_APPLIED_HEADER]: "1" }),
+    )
+    yield* followUpTurn(chat.id, jolliRef)
+
+    const steps = (yield* llm.hits).slice(sent)
+    expect(steps.map((hit) => hit.headers[JOLLI_REVERTED_FROM_HEADER])).toEqual([undone.info.id, undone.info.id])
+    expect((yield* sessions.get(chat.id)).metadata?.[REVERTED_FROM_KEY]).toBeUndefined()
+  }),
+)
+
+it.instance("a successful Jolli step without a revert acknowledgement keeps the position for the next step", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(jolliProviderCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const { chat, undone, sent } = yield* undoneTurn(jolliRef)
+
+    yield* llm.tool("glob", { pattern: "**/*.txt" })
+    yield* llm.text("done")
+    yield* prompt.loop({ sessionID: chat.id })
+
+    const steps = (yield* llm.hits).slice(sent)
+    expect(steps.map((hit) => hit.headers[JOLLI_REVERTED_FROM_HEADER])).toEqual([undone.info.id, undone.info.id])
+    expect(revertedFromQueueOf(yield* sessions.get(chat.id))[0].anchors[0].from).toBe(undone.info.id)
+  }),
+)
+
+it.instance("consumes a revert receipt from a failed gateway response before starting the next Jolli step", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(jolliProviderCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const { chat, undone, sent } = yield* undoneTurn(jolliRef)
+    const marker = revertedFromQueueOf(yield* sessions.get(chat.id))[0]
+    yield* llm.push(
+      httpError(
+        503,
+        { error: { message: "Gateway unavailable" } },
+        {
+          "retry-after": "0",
+          [JOLLI_REVERT_RESULTS_HEADER]: encodeURIComponent(
+            JSON.stringify([{ revision: marker.revision, status: "applied" }]),
+          ),
+        },
+      ),
+      reply().tool("glob", { pattern: "**/*.txt" }),
+      reply().text("Done").stop(),
+    )
+    yield* prompt.loop({ sessionID: chat.id })
+
+    const steps = (yield* llm.hits).slice(sent)
+    expect(steps[0].headers[JOLLI_REVERTED_FROM_HEADER]).toBe(undone.info.id)
+    expect(steps.at(-1)?.headers[JOLLI_REVERT_QUEUE_HEADER]).toBeUndefined()
+    expect(revertedFromQueueOf(yield* sessions.get(chat.id))).toEqual([])
+  }),
+)
+
+it.instance(
+  "sends both cuts when a gateway step may have recorded a new turn without acknowledging the first undo",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(jolliProviderCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const { chat, undone, sent } = yield* undoneTurn(jolliRef)
+      const first = revertedFromQueueOf(yield* sessions.get(chat.id))[0]
+      yield* llm.error(403, { error: { message: "the next model request failed" } })
+      yield* prompt.loop({ sessionID: chat.id })
+      const history = yield* sessions.messages({ sessionID: chat.id }).pipe(Effect.orDie)
+      const failed = history.findLast((message) => message.info.role === "user")
+      if (!failed) throw new Error("Expected the user message named by the failed step")
+      yield* sessions.setRevert({ sessionID: chat.id, summary: undefined, revert: { messageID: failed.info.id } })
+      yield* prompt.prompt({
+        typed: "student",
+        sessionID: chat.id,
+        agent: "build",
+        model: jolliRef,
+        noReply: true,
+        parts: [{ type: "text", text: "Try a different question" }],
+      })
+
+      const queue = revertedFromQueueOf(yield* sessions.get(chat.id))
+      expect(queue.map((marker) => marker.anchors[0].from)).toEqual([undone.info.id, failed.info.id])
+      expect(queue[0].revision).toBe(first.revision)
+      yield* llm.push(
+        reply()
+          .text("Done")
+          .stop()
+          .headers({
+            [JOLLI_REVERT_RESULTS_HEADER]: encodeURIComponent(
+              JSON.stringify(queue.map((marker) => ({ revision: marker.revision, status: "applied" }))),
+            ),
+          }),
+      )
+      yield* prompt.loop({ sessionID: chat.id })
+      const steps = (yield* llm.hits).slice(sent)
+      expect(steps.map((hit) => JSON.parse(decodeURIComponent(hit.headers[JOLLI_REVERT_QUEUE_HEADER])))).toEqual([
+        [first],
+        queue,
+      ])
+      expect(revertedFromQueueOf(yield* sessions.get(chat.id))).toEqual([])
+    }),
+)
+
+it.instance("a session on another provider never stores or names an undo", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const { chat } = yield* undoneTurn(ref)
+    expect((yield* sessions.get(chat.id)).metadata?.[REVERTED_FROM_KEY]).toBeUndefined()
+
+    yield* llm.text("done")
+    yield* prompt.loop({ sessionID: chat.id })
+
+    const hits = yield* llm.hits
+    expect(hits.length).toBeGreaterThan(1)
+    for (const hit of hits) expect(hit.headers[JOLLI_REVERTED_FROM_HEADER]).toBeUndefined()
   }),
 )
 

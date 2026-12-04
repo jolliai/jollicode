@@ -5,6 +5,9 @@ import {
   JOLLI_CODE_PARTICIPATION_HEADER,
   JOLLI_EGRESS_GUARD_HEADER,
   JOLLI_CODE_PARTICIPATION_VERSION,
+  JOLLI_REVERTED_FROM_HEADER,
+  JOLLI_REVERT_QUEUE_HEADER,
+  JOLLI_REVERT_TOOL_INDEX_HEADER,
   overrideHeaders,
 } from "../src/jolli/coding-headers"
 import { providerIdFor } from "../src/jolli/gateway-config"
@@ -185,4 +188,23 @@ test("never adds x-jolli-egress-guard to a helper request", () => {
 test("omits x-jolli-egress-guard when the guard is not ready", () => {
   expect(jolliCodingAgentHeaders(turn)).not.toHaveProperty(JOLLI_EGRESS_GUARD_HEADER)
   expect(jolliCodingAgentHeaders({ ...turn, providerID: "anthropic", egressGuard })).toEqual({})
+})
+
+test("a Jolli step includes the source turn only in the undo batch", () => {
+  const markers = [
+    {
+      revision: "first",
+      anchors: [{ from: "msg_a1:call_1", toolIndex: 0, sourceTurnId: "msg_u1" }, { from: "msg_u2" }],
+    },
+    { revision: "second", anchors: [{ from: "msg_u3" }] },
+  ]
+  const revert = { markers, value: encodeURIComponent(JSON.stringify(markers)) }
+  const headers = jolliCodingAgentHeaders({ ...turn, revert })
+  expect(Object.fromEntries(Object.entries(headers).filter(([name]) => name.startsWith("x-jolli-revert")))).toEqual({
+    [JOLLI_REVERTED_FROM_HEADER]: "msg_a1:call_1",
+    [JOLLI_REVERT_QUEUE_HEADER]: revert.value,
+    [JOLLI_REVERT_TOOL_INDEX_HEADER]: "0",
+  })
+  expect(jolliCodingAgentHeaders(turn)).not.toHaveProperty(JOLLI_REVERTED_FROM_HEADER)
+  expect(jolliCodingAgentHeaders({ ...turn, providerID: "anthropic", revert })).toEqual({})
 })

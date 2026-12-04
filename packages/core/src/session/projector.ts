@@ -1,6 +1,6 @@
 export * as SessionProjector from "./projector"
 
-import { and, desc, eq, gt, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gt, or, sql } from "drizzle-orm"
 import { DateTime, Effect, Layer, Schema } from "effect"
 import { Database } from "../database/database"
 import { EventV2 } from "../event"
@@ -14,6 +14,7 @@ import { SessionInput } from "./input"
 import { WorkspaceV2 } from "../workspace"
 import { MessageTable, PartTable, SessionInputTable, SessionMessageTable, SessionTable } from "./sql"
 import type { DeepMutable } from "../schema"
+import { revertedFromAfterV2Commit } from "../jolli/reverted-from"
 
 type DatabaseService = Database.Interface["db"]
 
@@ -412,18 +413,33 @@ const layer = Layer.effectDiscard(
     )
     yield* events.project(SessionEvent.RevertEvent.Committed, (event) =>
       Effect.gen(function* () {
-        const boundary = yield* db
-          .select({ seq: SessionMessageTable.seq })
+        const history = yield* db
+          .select({
+            id: SessionMessageTable.id,
+            seq: SessionMessageTable.seq,
+            type: SessionMessageTable.type,
+            providerID: sql<string | null>`json_extract(${SessionMessageTable.data}, '$.model.providerID')`,
+            finish: sql<string | null>`json_extract(${SessionMessageTable.data}, '$.finish')`,
+          })
           .from(SessionMessageTable)
-          .where(
-            and(
-              eq(SessionMessageTable.session_id, event.data.sessionID),
-              eq(SessionMessageTable.id, event.data.messageID),
-            ),
-          )
+          .where(eq(SessionMessageTable.session_id, event.data.sessionID))
+          .orderBy(asc(SessionMessageTable.seq))
+          .all()
+          .pipe(Effect.orDie)
+        const boundary = history.find((message) => message.id === event.data.messageID)
+        if (!boundary) return yield* Effect.die(`Revert boundary message not found: ${event.data.messageID}`)
+        const session = yield* db
+          .select({ metadata: SessionTable.metadata })
+          .from(SessionTable)
+          .where(eq(SessionTable.id, event.data.sessionID))
           .get()
           .pipe(Effect.orDie)
-        if (!boundary) return yield* Effect.die(`Revert boundary message not found: ${event.data.messageID}`)
+        const metadata = revertedFromAfterV2Commit(
+          { id: event.data.sessionID, metadata: session?.metadata ?? undefined },
+          history,
+          boundary.id,
+          event.id,
+        )
         yield* db
           .delete(SessionMessageTable)
           .where(
@@ -443,7 +459,7 @@ const layer = Layer.effectDiscard(
           .pipe(Effect.orDie)
         yield* db
           .update(SessionTable)
-          .set({ revert: null, time_updated: DateTime.toEpochMillis(event.data.timestamp) })
+          .set({ metadata, revert: null, time_updated: DateTime.toEpochMillis(event.data.timestamp) })
           .where(eq(SessionTable.id, event.data.sessionID))
           .run()
           .pipe(Effect.orDie)
