@@ -113,6 +113,190 @@ for (const signedOut of [true, false]) {
   )
 }
 
+it.live("client event streams isolate watched answers and retain revocation recipients", () =>
+  Effect.gen(function* () {
+    const fixture = yield* make()
+    const first: typeof fixture.events = []
+    const second: typeof fixture.events = []
+    yield* Stream.runForEach(fixture.feed.eventsFor("one"), (event) => Effect.sync(() => first.push(event))).pipe(
+      Effect.forkScoped({ startImmediately: true }),
+    )
+    yield* Stream.runForEach(fixture.feed.eventsFor("two"), (event) => Effect.sync(() => second.push(event))).pipe(
+      Effect.forkScoped({ startImmediately: true }),
+    )
+    yield* fixture.openClient("one")
+    yield* fixture.openClient("two")
+    yield* fixture.feed.watch("one", id, true)
+    yield* wait(() => fixture.state.baselines === 1)
+    fixture.push("convo", { type: "content_chunk", content: "only one watches" })
+    yield* wait(() =>
+      first.some((event) => event.type === "jolli.groupChat.answer" && event.data.content === "only one watches"),
+    )
+    fixture.push("convo", { type: "session_revoked" })
+    yield* wait(() => first.some((event) => event.type === "jolli.groupChat.revoked"))
+    expect(
+      second.filter((event) => event.type === "jolli.groupChat.answer" || event.type === "jolli.groupChat.revoked"),
+    ).toEqual([])
+    yield* fixture.logout()
+    expect(first.some((event) => event.type === "jolli.groupChat.reset")).toBe(true)
+    expect(second.some((event) => event.type === "jolli.groupChat.reset")).toBe(true)
+  }),
+)
+
+it.live("a batched answer exceeding relay capacity asks for a reread instead of retaining partial text", () =>
+  Effect.gen(function* () {
+    const fixture = yield* make()
+    yield* fixture.openClient()
+    yield* fixture.feed.watch("window-1", id, true)
+    yield* wait(
+      () => fixture.state.baselines === 1 && fixture.events.some((event) => event.type === "jolli.groupChat.changed"),
+    )
+    const before = fixture.events.filter((event) => event.type === "jolli.groupChat.changed").length
+    fixture.push("convo", {
+      type: "conversation_frames",
+      frames: Array.from({ length: JolliGroupChatFeed.RelayChatCapacity * 4 }, (_, index) => ({
+        type: "content_chunk",
+        content: `part ${index}`,
+      })),
+    })
+    yield* wait(() => fixture.events.filter((event) => event.type === "jolli.groupChat.changed").length > before)
+    expect(fixture.contents()).toEqual([])
+    fixture.push("convo", { type: "content_chunk", content: "after reread" })
+    yield* wait(() => fixture.contents().includes("after reread"))
+  }),
+)
+
+it.live("relay credentials are checked once per bounded batch", () =>
+  Effect.gen(function* () {
+    const fixture = yield* make()
+    yield* fixture.openClient()
+    yield* fixture.feed.watch("window-1", id, true)
+    yield* wait(
+      () => fixture.state.baselines === 1 && fixture.events.some((event) => event.type === "jolli.groupChat.changed"),
+    )
+    const state = { reads: 0 }
+    const current = fixture.auth.current
+    fixture.auth.current = () => current().pipe(Effect.tap(() => Effect.sync(() => state.reads++)))
+    fixture.push("convo", {
+      type: "conversation_frames",
+      frames: Array.from({ length: JolliGroupChatFeed.RelayBatchSize * 2 }, (_, index) => ({
+        type: "content_chunk",
+        content: `part ${index}`,
+      })),
+    })
+    yield* wait(() => fixture.contents().length === JolliGroupChatFeed.RelayBatchSize * 2)
+    expect(state.reads).toBeLessThan(JolliGroupChatFeed.RelayBatchSize)
+  }),
+)
+// A single failed read keeps the consumers' data because the recheck confirms the account; an identity that still
+// cannot be read asks them to drop it.
+;(
+  [
+    { failure: "credentials", reads: 1, reset: { sameAccount: true } },
+    { failure: "clock", reads: 0, reset: { sameAccount: true } },
+    { failure: "identity", reads: 2, reset: {} },
+  ] as const
+).forEach(({ failure, reads, reset }) => {
+  it.live(`relay recovers overflow after a ${failure} failure`, () =>
+    Effect.gen(function* () {
+      const clock = yield* Clock.Clock
+      const state = { armed: false, credentials: 0, failures: 0 }
+      const unavailable = new Error(`One ${failure} read failed`)
+      const fixture = yield* make({
+        clock: Object.assign(Object.create(Object.getPrototypeOf(clock)), clock, {
+          currentTimeMillis: Effect.suspend(() => {
+            if (!state.armed) return clock.currentTimeMillis
+            state.armed = false
+            if (reads > 0) {
+              state.credentials = reads
+              return clock.currentTimeMillis
+            }
+            state.failures++
+            return Effect.die(unavailable)
+          }),
+        }),
+      })
+      // Fail only the relay's preparation, after the incoming batch has passed transport authentication.
+      const current = fixture.auth.current
+      const request = fixture.auth.request
+      const assertCurrent = fixture.auth.assertCurrent
+      fixture.auth.current = () =>
+        Effect.suspend(() => {
+          if (!state.credentials) return current().pipe(Effect.provideService(Clock.Clock, clock))
+          state.credentials--
+          state.failures++
+          return Effect.die(unavailable)
+        })
+      fixture.auth.request = () => request().pipe(Effect.provideService(Clock.Clock, clock))
+      fixture.auth.assertCurrent = (identity) => assertCurrent(identity).pipe(Effect.provideService(Clock.Clock, clock))
+      yield* fixture.openClient()
+      yield* fixture.feed.watch("window-1", id, true)
+      yield* wait(
+        () =>
+          fixture.state.baselines === 1 &&
+          fixture.events.some((event) => event.type === "jolli.groupChat.changed") &&
+          fixture.events.some((event) => event.type === "jolli.groupChat.listChanged"),
+      )
+      state.armed = true
+      fixture.push("convo", {
+        type: "conversation_frames",
+        frames: Array.from({ length: JolliGroupChatFeed.RelayChatCapacity * 4 }, (_, index) => ({
+          type: "content_chunk",
+          content: `discarded part ${index}`,
+        })),
+      })
+      yield* wait(() => fixture.events.some((event) => event.type === "jolli.groupChat.reset"))
+      expect(state.failures).toBe(Math.max(reads, 1))
+      expect(fixture.contents()).toEqual([])
+      expect(fixture.events.find((event) => event.type === "jolli.groupChat.reset")?.data).toEqual(reset)
+      fixture.push("convo", { type: "content_chunk", content: `after ${failure} recovery` })
+      yield* wait(() => fixture.contents().includes(`after ${failure} recovery`))
+      expect(fixture.contents()).toEqual([`after ${failure} recovery`])
+    }),
+  )
+})
+
+it.live("an external signout during batch preparation discards the entire queued batch", () =>
+  Effect.gen(function* () {
+    const clock = yield* Clock.Clock
+    const state: { action?: Effect.Effect<void> } = {}
+    const fixture = yield* make({
+      clock: Object.assign(Object.create(Object.getPrototypeOf(clock)), clock, {
+        currentTimeMillis: Effect.suspend(() => {
+          const action = state.action
+          state.action = undefined
+          return action ? action.pipe(Effect.andThen(clock.currentTimeMillis)) : clock.currentTimeMillis
+        }),
+      }),
+    })
+    // Storage reads keep their own clock; the controlled clock marks only the feed's publish boundary.
+    const current = fixture.auth.current
+    const request = fixture.auth.request
+    const assertCurrent = fixture.auth.assertCurrent
+    fixture.auth.current = () => current().pipe(Effect.provideService(Clock.Clock, clock))
+    fixture.auth.request = () => request().pipe(Effect.provideService(Clock.Clock, clock))
+    fixture.auth.assertCurrent = (identity) => assertCurrent(identity).pipe(Effect.provideService(Clock.Clock, clock))
+    yield* fixture.openClient()
+    yield* fixture.feed.watch("window-1", id, true)
+    yield* wait(
+      () => fixture.state.baselines === 1 && fixture.events.some((event) => event.type === "jolli.groupChat.changed"),
+    )
+    yield* wait(() => fixture.state.active >= 3)
+    yield* fixture.feed.request()
+    // Another process can commit credentials while this process awaits a batch's timestamp.
+    state.action = fixture.externalLogout().pipe(Effect.asVoid, Effect.orDie)
+    fixture.push("convo", {
+      type: "conversation_frames",
+      frames: Array.from({ length: JolliGroupChatFeed.RelayBatchSize * 2 }, (_, index) => ({
+        type: "content_chunk",
+        content: `old account part ${index}`,
+      })),
+    })
+    yield* wait(() => fixture.events.some((event) => event.type === "jolli.groupChat.reset"))
+    expect(fixture.contents()).toEqual([])
+  }),
+)
+
 it.live("scoped EventFeed-shaped connections release their upstream leases", () =>
   Effect.gen(function* () {
     const fixture = yield* make()

@@ -26,10 +26,12 @@ import { isolatedEnv } from "../test/fixture/environment"
 import { verifyRemoteLogin } from "./jolli-remote-smoke"
 import { makeHandInFixture, verifyHandIn } from "./jolli-hand-in-smoke"
 import { makeMcpFixture, verifyMcp } from "./jolli-mcp-fixture"
+import { makeApiFixture, verifyApi } from "./jolli-api-fixture"
 
 const managedHandIn = process.argv.includes("--managed-course-hand-in")
 const handInFixture = managedHandIn || process.argv.includes("--course-hand-in") ? makeHandInFixture() : undefined
 const mcpFixture = process.argv.includes("--course-mcp") ? makeMcpFixture() : undefined
+const apiFixture = process.argv.includes("--jolli-api") ? makeApiFixture() : undefined
 
 process.env.NO_PROXY = [process.env.NO_PROXY, "localhost", "127.0.0.1", "::1", "jolli-local.me", ".jolli-local.me"]
   .filter(Boolean)
@@ -161,7 +163,9 @@ smoke: try {
   )
   Object.assign(environment, {
     JOLLI_URL: origin,
-    JOLLICODE_FLAGS: "jolli_login,-home_memory,-sqlite_fts",
+    JOLLICODE_FLAGS: apiFixture
+      ? "jolli_login,jolli_session,jolli_group_chat,-home_memory,-sqlite_fts"
+      : "jolli_login,-home_memory,-sqlite_fts",
     JOLLICODE_CONFIG_CONTENT: "{}",
     JOLLICODE_DISABLE_MODELS_FETCH: "true",
     NODE_EXTRA_CA_CERTS: certificate,
@@ -171,7 +175,11 @@ smoke: try {
   })
   const courseEgress = process.argv.includes("--course-egress")
   const courseOnly =
-    process.argv.includes("--course-only") || courseEgress || handInFixture !== undefined || mcpFixture !== undefined
+    process.argv.includes("--course-only") ||
+    courseEgress ||
+    handInFixture !== undefined ||
+    mcpFixture !== undefined ||
+    apiFixture !== undefined
   if (courseOnly) {
     directory.mode = "granted"
     releaseCatalog.resolve()
@@ -189,6 +197,10 @@ smoke: try {
   )
   assert.deepEqual(await client.credential.list(), [])
   record("cold global capabilities and public-create rejection")
+  if (apiFixture) {
+    assert.equal((await client.experimental.jolli.course.list()).status, "unreachable")
+    record("compiled generated course catalog reports unreachable before login")
+  }
 
   // Course smoke runs start with the plugin loaded so a cold directory cannot mask their fixture results.
   if (courseOnly) await connection(client)
@@ -212,6 +224,52 @@ smoke: try {
 
   if (courseOnly) {
     await stopServer()
+    if (apiFixture) {
+      const active = { course: undefined as Awaited<ReturnType<typeof openCourseService>> | undefined }
+      try {
+        await verifyApi({
+          fixture: apiFixture,
+          directory: root,
+          until,
+          record,
+          restart: async (groupChat = true) => {
+            await active.course?.stop()
+            active.course = await openCourseService({
+              ...environment,
+              JOLLICODE_FLAGS: `${environment.JOLLICODE_FLAGS},${groupChat ? "jolli_group_chat" : "-jolli_group_chat"}`,
+            })
+            return active.course
+          },
+          relogin: async (service) => {
+            const login = launch(
+              ["auth", "login", "jolli", "--method", "oauth", "--server", service.endpoint.baseUrl],
+              {
+                ...environment,
+                JOLLICODE_PASSWORD: service.password,
+              },
+            )
+            const url = await until(() => {
+              const match = login
+                .stdout()
+                .replace(/\x1b\[[0-9;]*m/g, "")
+                .match(/https:\/\/jolli-local\.me:\d+\/login\?[^\s│]+/)
+              if (match) return match[0]
+              assert.equal(login.process.exitCode, null, "API reauthorization exited before publishing its URL")
+            }, "compiled API reauthorization URL")
+            const browser = await fetch(url, { redirect: "manual", tls: { ca } })
+            const callback = browser.headers.get("location")
+            assert(callback)
+            assert((await fetch(callback)).ok)
+            assert.equal((await login.result).code, 0)
+          },
+        })
+      } finally {
+        await active.course?.stop()
+      }
+      assert.deepEqual(networkErrors, [])
+      diagnostics.forEach(assertNoSecrets)
+      break smoke
+    }
     if (mcpFixture) {
       const course = await openCourseService(environment)
       try {
@@ -1273,7 +1331,7 @@ async function handleFixture(request: Request) {
   if (url.pathname === "/api/auth/cli-exchange") {
     const body = Schema.decodeUnknownSync(Schema.Struct({ code: Schema.String }))(await request.json())
     if (!codes.delete(body.code)) return Response.json({ error: "unknown code" }, { status: 404 })
-    const token = `fixture-access-${sequence}`
+    const token = apiFixture?.token(sequence) ?? `fixture-access-${sequence}`
     const refresh = `fixture-refresh-${sequence}`
     secrets.add(token)
     secrets.add(refresh)
@@ -1282,12 +1340,22 @@ async function handleFixture(request: Request) {
       access_token: token,
       refresh_token: refresh,
       expires_in: 3_600,
-      sub: mcpFixture?.state.subject ?? "fixture-student",
+      sub: apiFixture?.state.subject ?? mcpFixture?.state.subject ?? "fixture-student",
       email: "fixture@example.invalid",
       baseUrl: `${url.origin}/school`,
     })
   }
+  if (apiFixture && url.pathname === "/api/auth/cli-refresh") {
+    const body = Schema.decodeUnknownSync(Schema.Struct({ refresh_token: Schema.String }))(await request.json())
+    assert(body.refresh_token.startsWith("fixture-refresh-"))
+    const token = apiFixture.token(++sequence)
+    secrets.add(token)
+    issued.add(token)
+    return Response.json({ access_token: token, expires_in: 3_600 })
+  }
   const token = request.headers.get("authorization")?.replace(/^Bearer /, "")
+  const apiResponse = await apiFixture?.route(request, !!token && issued.has(token))
+  if (apiResponse) return apiResponse
   const mcpResponse = await mcpFixture?.route(request, !!token && issued.has(token))
   if (mcpResponse) return mcpResponse
   if (!token || !issued.has(token) || request.headers.get("x-tenant-slug") !== "school") {
@@ -1309,7 +1377,7 @@ async function handleFixture(request: Request) {
           {
             id: protocol === "openai-compatible" ? "fixture-model" : `fixture-${protocol}`,
             name: protocol === "openai-compatible" ? "fixture-upstream" : `fixture-upstream-${protocol}`,
-            category: "basic",
+            category: apiFixture ? "Basic" : "basic",
             description: null,
             isActive: true,
             inputModalities: ["text", "image"],

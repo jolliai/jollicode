@@ -32,6 +32,7 @@ import type { Integration } from "@opencode/schema/integration"
 import type { Mcp } from "@opencode/schema/mcp"
 import type { PtyTicket } from "@opencode/schema/pty-ticket"
 import type { Credential } from "@opencode/schema/credential"
+import type { Jolli } from "@opencode/schema/jolli"
 import type { PermissionSaved } from "@opencode/schema/permission-saved"
 import type { FileSystem } from "@opencode/schema/filesystem"
 import type { Command } from "@opencode/schema/command"
@@ -1954,6 +1955,271 @@ export interface CredentialApi<E = never> {
   readonly remove: CredentialRemoveOperation<E>
 }
 
+export type ExperimentalJolliCourseListInput = { readonly fresh?: boolean | undefined }
+export type ExperimentalJolliCourseListOutput = Jolli.Catalog
+export type ExperimentalJolliCourseListOperation<E = never> = (
+  input?: ExperimentalJolliCourseListInput,
+) => Effect.Effect<ExperimentalJolliCourseListOutput, E>
+
+export type ExperimentalJolliSessionStartInput = {
+  readonly id?: Session.ID | undefined
+  readonly title?: string | undefined
+  readonly agent?: Agent.ID | undefined
+  readonly model?: Model.Ref | undefined
+  readonly location?: Location.PublicRef | undefined
+  readonly courseId: string
+  readonly assistantId: string
+}
+export type ExperimentalJolliSessionStartOutput = Jolli.StartResult
+export type ExperimentalJolliSessionStartOperation<E = never> = (
+  input: ExperimentalJolliSessionStartInput,
+) => Effect.Effect<ExperimentalJolliSessionStartOutput, E>
+
+export type ExperimentalJolliSessionGetInput = { readonly sessionID: Session.ID }
+export type ExperimentalJolliSessionGetOutput = Jolli.SessionState
+export type ExperimentalJolliSessionGetOperation<E = never> = (
+  input: ExperimentalJolliSessionGetInput,
+) => Effect.Effect<ExperimentalJolliSessionGetOutput, E>
+
+export type ExperimentalJolliShareGetInput = { readonly sessionID: Session.ID }
+export type ExperimentalJolliShareGetOutput = Jolli.SessionShare
+export type ExperimentalJolliShareGetOperation<E = never> = (
+  input: ExperimentalJolliShareGetInput,
+) => Effect.Effect<ExperimentalJolliShareGetOutput, E>
+
+export type ExperimentalJolliShareReadersInput = { readonly sessionID: Session.ID }
+export type ExperimentalJolliShareReadersOutput = Jolli.SessionShare
+export type ExperimentalJolliShareReadersOperation<E = never> = (
+  input: ExperimentalJolliShareReadersInput,
+) => Effect.Effect<ExperimentalJolliShareReadersOutput, E>
+
+export type ExperimentalJolliShareAddInput = { readonly sessionID: Session.ID; readonly subject: Jolli.ShareSubject }
+export type ExperimentalJolliShareAddOutput = Jolli.SessionShare
+export type ExperimentalJolliShareAddOperation<E = never> = (
+  input: ExperimentalJolliShareAddInput,
+) => Effect.Effect<ExperimentalJolliShareAddOutput, E>
+
+export type ExperimentalJolliShareRemoveInput = { readonly sessionID: Session.ID; readonly subject: string }
+export type ExperimentalJolliShareRemoveOutput = Jolli.SessionShare
+export type ExperimentalJolliShareRemoveOperation<E = never> = (
+  input: ExperimentalJolliShareRemoveInput,
+) => Effect.Effect<ExperimentalJolliShareRemoveOutput, E>
+
+export type ExperimentalJolliReferenceReadInput = {
+  readonly target: Jolli.ReferenceTarget
+  readonly reference: Jolli.Reference
+  readonly operation: "read" | "content" | "page" | "map" | "plan"
+}
+export type ExperimentalJolliReferenceReadOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliReferenceReadOperation<E = never> = (
+  input: ExperimentalJolliReferenceReadInput,
+) => Effect.Effect<ExperimentalJolliReferenceReadOutput, E>
+
+export type ExperimentalJolliGroupChatListInput = { readonly courseId?: string | undefined }
+export type ExperimentalJolliGroupChatListOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatListOperation<E = never> = (
+  input?: ExperimentalJolliGroupChatListInput,
+) => Effect.Effect<ExperimentalJolliGroupChatListOutput, E>
+
+export type ExperimentalJolliGroupChatGetInput = { readonly chatID: Jolli.GroupChatID }
+export type ExperimentalJolliGroupChatGetOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatGetOperation<E = never> = (
+  input: ExperimentalJolliGroupChatGetInput,
+) => Effect.Effect<ExperimentalJolliGroupChatGetOutput, E>
+
+export type ExperimentalJolliGroupChatCreateInput = {
+  readonly courseId: string
+  readonly participantIds: ReadonlyArray<number>
+  readonly title?: string | undefined
+}
+export type ExperimentalJolliGroupChatCreateOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatCreateOperation<E = never> = (
+  input: ExperimentalJolliGroupChatCreateInput,
+) => Effect.Effect<ExperimentalJolliGroupChatCreateOutput, E>
+
+export type ExperimentalJolliGroupChatPeopleInput = { readonly courseId: string }
+export type ExperimentalJolliGroupChatPeopleOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatPeopleOperation<E = never> = (
+  input: ExperimentalJolliGroupChatPeopleInput,
+) => Effect.Effect<ExperimentalJolliGroupChatPeopleOutput, E>
+
+export type ExperimentalJolliGroupChatMaterialsInput = { readonly courseId: string }
+export type ExperimentalJolliGroupChatMaterialsOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatMaterialsOperation<E = never> = (
+  input: ExperimentalJolliGroupChatMaterialsInput,
+) => Effect.Effect<ExperimentalJolliGroupChatMaterialsOutput, E>
+
+export type ExperimentalJolliGroupChatPostInput = {
+  readonly chatID: Jolli.GroupChatID
+  readonly message: string
+  readonly clientRequestId: string
+  readonly mentionedAssistantId?: number | undefined
+  readonly mentionedUserIds?: ReadonlyArray<number> | undefined
+  readonly mentionsAll?: boolean | undefined
+  readonly attachmentIds?: ReadonlyArray<number> | undefined
+  readonly pinnedMaterialIds?: ReadonlyArray<number> | undefined
+  readonly modelId?: string | undefined
+}
+export type ExperimentalJolliGroupChatPostOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatPostOperation<E = never> = (
+  input: ExperimentalJolliGroupChatPostInput,
+) => Effect.Effect<ExperimentalJolliGroupChatPostOutput, E>
+
+export type ExperimentalJolliGroupChatSubscribeInput = { readonly stream: string }
+export type ExperimentalJolliGroupChatSubscribeOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatSubscribeOperation<E = never> = (
+  input: ExperimentalJolliGroupChatSubscribeInput,
+) => Effect.Effect<ExperimentalJolliGroupChatSubscribeOutput, E>
+
+export type ExperimentalJolliGroupChatUnsubscribeInput = { readonly stream: string }
+export type ExperimentalJolliGroupChatUnsubscribeOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatUnsubscribeOperation<E = never> = (
+  input: ExperimentalJolliGroupChatUnsubscribeInput,
+) => Effect.Effect<ExperimentalJolliGroupChatUnsubscribeOutput, E>
+
+export type ExperimentalJolliGroupChatWatchInput = {
+  readonly chatID: Jolli.GroupChatID
+  readonly stream: string
+  readonly active: boolean
+}
+export type ExperimentalJolliGroupChatWatchOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatWatchOperation<E = never> = (
+  input: ExperimentalJolliGroupChatWatchInput,
+) => Effect.Effect<ExperimentalJolliGroupChatWatchOutput, E>
+
+export type ExperimentalJolliGroupChatCancelInput = { readonly chatID: Jolli.GroupChatID }
+export type ExperimentalJolliGroupChatCancelOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatCancelOperation<E = never> = (
+  input: ExperimentalJolliGroupChatCancelInput,
+) => Effect.Effect<ExperimentalJolliGroupChatCancelOutput, E>
+
+export type ExperimentalJolliGroupChatRenameInput = { readonly chatID: Jolli.GroupChatID; readonly title: string }
+export type ExperimentalJolliGroupChatRenameOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatRenameOperation<E = never> = (
+  input: ExperimentalJolliGroupChatRenameInput,
+) => Effect.Effect<ExperimentalJolliGroupChatRenameOutput, E>
+
+export type ExperimentalJolliGroupChatAddPeopleInput = {
+  readonly chatID: Jolli.GroupChatID
+  readonly userIds: ReadonlyArray<number>
+}
+export type ExperimentalJolliGroupChatAddPeopleOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatAddPeopleOperation<E = never> = (
+  input: ExperimentalJolliGroupChatAddPeopleInput,
+) => Effect.Effect<ExperimentalJolliGroupChatAddPeopleOutput, E>
+
+export type ExperimentalJolliGroupChatRemovePersonInput = {
+  readonly chatID: Jolli.GroupChatID
+  readonly userId: number
+}
+export type ExperimentalJolliGroupChatRemovePersonOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatRemovePersonOperation<E = never> = (
+  input: ExperimentalJolliGroupChatRemovePersonInput,
+) => Effect.Effect<ExperimentalJolliGroupChatRemovePersonOutput, E>
+
+export type ExperimentalJolliGroupChatReadInput = { readonly chatID: Jolli.GroupChatID; readonly seq: number }
+export type ExperimentalJolliGroupChatReadOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatReadOperation<E = never> = (
+  input: ExperimentalJolliGroupChatReadInput,
+) => Effect.Effect<ExperimentalJolliGroupChatReadOutput, E>
+
+export type ExperimentalJolliGroupChatTargetInput = {
+  readonly chatID: Jolli.GroupChatID
+  readonly assistantId?: number | undefined
+}
+export type ExperimentalJolliGroupChatTargetOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatTargetOperation<E = never> = (
+  input: ExperimentalJolliGroupChatTargetInput,
+) => Effect.Effect<ExperimentalJolliGroupChatTargetOutput, E>
+
+export type ExperimentalJolliGroupChatFeaturesInput = { readonly chatID: Jolli.GroupChatID }
+export type ExperimentalJolliGroupChatFeaturesOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatFeaturesOperation<E = never> = (
+  input: ExperimentalJolliGroupChatFeaturesInput,
+) => Effect.Effect<ExperimentalJolliGroupChatFeaturesOutput, E>
+
+export type ExperimentalJolliGroupChatShareGetInput = { readonly chatID: Jolli.GroupChatID }
+export type ExperimentalJolliGroupChatShareGetOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatShareGetOperation<E = never> = (
+  input: ExperimentalJolliGroupChatShareGetInput,
+) => Effect.Effect<ExperimentalJolliGroupChatShareGetOutput, E>
+
+export type ExperimentalJolliGroupChatShareAddInput = {
+  readonly chatID: Jolli.GroupChatID
+  readonly subject: number | "everyone" | { readonly groupId: number }
+}
+export type ExperimentalJolliGroupChatShareAddOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatShareAddOperation<E = never> = (
+  input: ExperimentalJolliGroupChatShareAddInput,
+) => Effect.Effect<ExperimentalJolliGroupChatShareAddOutput, E>
+
+export type ExperimentalJolliGroupChatShareRemoveInput = {
+  readonly chatID: Jolli.GroupChatID
+  readonly subject: string
+}
+export type ExperimentalJolliGroupChatShareRemoveOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatShareRemoveOperation<E = never> = (
+  input: ExperimentalJolliGroupChatShareRemoveInput,
+) => Effect.Effect<ExperimentalJolliGroupChatShareRemoveOutput, E>
+
+export type ExperimentalJolliGroupChatShareRemoveGroupInput = {
+  readonly chatID: Jolli.GroupChatID
+  readonly groupId: number
+}
+export type ExperimentalJolliGroupChatShareRemoveGroupOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatShareRemoveGroupOperation<E = never> = (
+  input: ExperimentalJolliGroupChatShareRemoveGroupInput,
+) => Effect.Effect<ExperimentalJolliGroupChatShareRemoveGroupOutput, E>
+
+export type ExperimentalJolliGroupChatAttachmentStatusInput = {
+  readonly chatID: Jolli.GroupChatID
+  readonly attachmentId: number
+}
+export type ExperimentalJolliGroupChatAttachmentStatusOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatAttachmentStatusOperation<E = never> = (
+  input: ExperimentalJolliGroupChatAttachmentStatusInput,
+) => Effect.Effect<ExperimentalJolliGroupChatAttachmentStatusOutput, E>
+
+export interface ExperimentalJolliApi<E = never> {
+  readonly course: { readonly list: ExperimentalJolliCourseListOperation<E> }
+  readonly session: {
+    readonly start: ExperimentalJolliSessionStartOperation<E>
+    readonly get: ExperimentalJolliSessionGetOperation<E>
+  }
+  readonly share: {
+    readonly get: ExperimentalJolliShareGetOperation<E>
+    readonly readers: ExperimentalJolliShareReadersOperation<E>
+    readonly add: ExperimentalJolliShareAddOperation<E>
+    readonly remove: ExperimentalJolliShareRemoveOperation<E>
+  }
+  readonly reference: { readonly read: ExperimentalJolliReferenceReadOperation<E> }
+  readonly groupChat: {
+    readonly list: ExperimentalJolliGroupChatListOperation<E>
+    readonly get: ExperimentalJolliGroupChatGetOperation<E>
+    readonly create: ExperimentalJolliGroupChatCreateOperation<E>
+    readonly people: ExperimentalJolliGroupChatPeopleOperation<E>
+    readonly materials: ExperimentalJolliGroupChatMaterialsOperation<E>
+    readonly post: ExperimentalJolliGroupChatPostOperation<E>
+    readonly subscribe: ExperimentalJolliGroupChatSubscribeOperation<E>
+    readonly unsubscribe: ExperimentalJolliGroupChatUnsubscribeOperation<E>
+    readonly watch: ExperimentalJolliGroupChatWatchOperation<E>
+    readonly cancel: ExperimentalJolliGroupChatCancelOperation<E>
+    readonly rename: ExperimentalJolliGroupChatRenameOperation<E>
+    readonly addPeople: ExperimentalJolliGroupChatAddPeopleOperation<E>
+    readonly removePerson: ExperimentalJolliGroupChatRemovePersonOperation<E>
+    readonly read: ExperimentalJolliGroupChatReadOperation<E>
+    readonly target: ExperimentalJolliGroupChatTargetOperation<E>
+    readonly features: ExperimentalJolliGroupChatFeaturesOperation<E>
+    readonly share: {
+      readonly get: ExperimentalJolliGroupChatShareGetOperation<E>
+      readonly add: ExperimentalJolliGroupChatShareAddOperation<E>
+      readonly remove: ExperimentalJolliGroupChatShareRemoveOperation<E>
+      readonly removeGroup: ExperimentalJolliGroupChatShareRemoveGroupOperation<E>
+    }
+    readonly attachment: { readonly status: ExperimentalJolliGroupChatAttachmentStatusOperation<E> }
+  }
+}
+
 export type ProjectListInput = { readonly archived?: boolean | undefined }
 export type ProjectListOutput = ReadonlyArray<Project.Info>
 export type ProjectListOperation<E = never> = (input?: ProjectListInput) => Effect.Effect<ProjectListOutput, E>
@@ -3367,6 +3633,7 @@ export interface AppApi<E = never> {
     readonly integration: ExperimentalIntegrationApi<E>
     readonly mcp: ExperimentalMcpApi<E>
     readonly credential: ExperimentalCredentialApi<E>
+    readonly jolli: ExperimentalJolliApi<E>
     readonly file: ExperimentalFileApi<E>
     readonly migration: ExperimentalMigrationApi<E>
     readonly usage: ExperimentalUsageApi<E>

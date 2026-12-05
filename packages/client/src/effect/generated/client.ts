@@ -184,6 +184,64 @@ import type {
   CredentialActivateOutput,
   CredentialRemoveInput,
   CredentialRemoveOutput,
+  ExperimentalJolliCourseListInput,
+  ExperimentalJolliCourseListOutput,
+  ExperimentalJolliSessionStartInput,
+  ExperimentalJolliSessionStartOutput,
+  ExperimentalJolliSessionGetInput,
+  ExperimentalJolliSessionGetOutput,
+  ExperimentalJolliShareGetInput,
+  ExperimentalJolliShareGetOutput,
+  ExperimentalJolliShareReadersInput,
+  ExperimentalJolliShareReadersOutput,
+  ExperimentalJolliShareAddInput,
+  ExperimentalJolliShareAddOutput,
+  ExperimentalJolliShareRemoveInput,
+  ExperimentalJolliShareRemoveOutput,
+  ExperimentalJolliReferenceReadInput,
+  ExperimentalJolliReferenceReadOutput,
+  ExperimentalJolliGroupChatListInput,
+  ExperimentalJolliGroupChatListOutput,
+  ExperimentalJolliGroupChatGetInput,
+  ExperimentalJolliGroupChatGetOutput,
+  ExperimentalJolliGroupChatCreateInput,
+  ExperimentalJolliGroupChatCreateOutput,
+  ExperimentalJolliGroupChatPeopleInput,
+  ExperimentalJolliGroupChatPeopleOutput,
+  ExperimentalJolliGroupChatMaterialsInput,
+  ExperimentalJolliGroupChatMaterialsOutput,
+  ExperimentalJolliGroupChatPostInput,
+  ExperimentalJolliGroupChatPostOutput,
+  ExperimentalJolliGroupChatSubscribeInput,
+  ExperimentalJolliGroupChatSubscribeOutput,
+  ExperimentalJolliGroupChatUnsubscribeInput,
+  ExperimentalJolliGroupChatUnsubscribeOutput,
+  ExperimentalJolliGroupChatWatchInput,
+  ExperimentalJolliGroupChatWatchOutput,
+  ExperimentalJolliGroupChatCancelInput,
+  ExperimentalJolliGroupChatCancelOutput,
+  ExperimentalJolliGroupChatRenameInput,
+  ExperimentalJolliGroupChatRenameOutput,
+  ExperimentalJolliGroupChatAddPeopleInput,
+  ExperimentalJolliGroupChatAddPeopleOutput,
+  ExperimentalJolliGroupChatRemovePersonInput,
+  ExperimentalJolliGroupChatRemovePersonOutput,
+  ExperimentalJolliGroupChatReadInput,
+  ExperimentalJolliGroupChatReadOutput,
+  ExperimentalJolliGroupChatTargetInput,
+  ExperimentalJolliGroupChatTargetOutput,
+  ExperimentalJolliGroupChatFeaturesInput,
+  ExperimentalJolliGroupChatFeaturesOutput,
+  ExperimentalJolliGroupChatShareGetInput,
+  ExperimentalJolliGroupChatShareGetOutput,
+  ExperimentalJolliGroupChatShareAddInput,
+  ExperimentalJolliGroupChatShareAddOutput,
+  ExperimentalJolliGroupChatShareRemoveInput,
+  ExperimentalJolliGroupChatShareRemoveOutput,
+  ExperimentalJolliGroupChatShareRemoveGroupInput,
+  ExperimentalJolliGroupChatShareRemoveGroupOutput,
+  ExperimentalJolliGroupChatAttachmentStatusInput,
+  ExperimentalJolliGroupChatAttachmentStatusOutput,
   ProjectListInput,
   ProjectListOutput,
   ProjectUpdateInput,
@@ -1356,6 +1414,268 @@ const adaptGroupCredential = (raw: RawClient["server.credential"]) => ({
   remove: EndpointCredentialRemove(raw),
 })
 
+const EndpointExperimentalJolliCourseList =
+  (raw: RawClient["server.jolli"]) => (input?: ExperimentalJolliCourseListInput) =>
+    preserveEffect<ExperimentalJolliCourseListOutput>()(
+      raw["course.list"]({ query: { fresh: input?.["fresh"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliSessionStart =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliSessionStartInput) =>
+    preserveEffect<ExperimentalJolliSessionStartOutput>()(
+      raw["session.start"]({
+        payload: {
+          id: input["id"],
+          title: input["title"],
+          agent: input["agent"],
+          model: input["model"],
+          location: input["location"],
+          courseId: input["courseId"],
+          assistantId: input["assistantId"],
+        },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliSessionGet =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliSessionGetInput) =>
+    preserveEffect<ExperimentalJolliSessionGetOutput>()(
+      raw["session.get"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliShareGet = (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliShareGetInput) =>
+  preserveEffect<ExperimentalJolliShareGetOutput>()(
+    raw["share.get"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointExperimentalJolliShareReaders =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliShareReadersInput) =>
+    preserveEffect<ExperimentalJolliShareReadersOutput>()(
+      raw["share.readers"]({ params: { sessionID: input["sessionID"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliShareAdd = (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliShareAddInput) =>
+  preserveEffect<ExperimentalJolliShareAddOutput>()(
+    raw["share.add"]({ params: { sessionID: input["sessionID"] }, payload: { subject: input["subject"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointExperimentalJolliShareRemove =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliShareRemoveInput) =>
+    preserveEffect<ExperimentalJolliShareRemoveOutput>()(
+      raw["share.remove"]({ params: { sessionID: input["sessionID"], subject: input["subject"] } }).pipe(
+        Effect.mapError(mapClientError),
+      ),
+    )
+
+const EndpointExperimentalJolliReferenceRead =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliReferenceReadInput) =>
+    preserveEffect<ExperimentalJolliReferenceReadOutput>()(
+      raw["reference.read"]({
+        payload: { target: input["target"], reference: input["reference"], operation: input["operation"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliGroupChatList =
+  (raw: RawClient["server.jolli"]) => (input?: ExperimentalJolliGroupChatListInput) =>
+    preserveEffect<ExperimentalJolliGroupChatListOutput>()(
+      raw["groupChat.list"]({ query: { courseId: input?.["courseId"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliGroupChatGet =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatGetInput) =>
+    preserveEffect<ExperimentalJolliGroupChatGetOutput>()(
+      raw["groupChat.get"]({ params: { chatID: input["chatID"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliGroupChatCreate =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatCreateInput) =>
+    preserveEffect<ExperimentalJolliGroupChatCreateOutput>()(
+      raw["groupChat.create"]({
+        params: { courseId: input["courseId"] },
+        payload: { participantIds: input["participantIds"], title: input["title"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliGroupChatPeople =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatPeopleInput) =>
+    preserveEffect<ExperimentalJolliGroupChatPeopleOutput>()(
+      raw["groupChat.people"]({ params: { courseId: input["courseId"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliGroupChatMaterials =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatMaterialsInput) =>
+    preserveEffect<ExperimentalJolliGroupChatMaterialsOutput>()(
+      raw["groupChat.materials"]({ params: { courseId: input["courseId"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliGroupChatPost =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatPostInput) =>
+    preserveEffect<ExperimentalJolliGroupChatPostOutput>()(
+      raw["groupChat.post"]({
+        params: { chatID: input["chatID"] },
+        payload: {
+          message: input["message"],
+          clientRequestId: input["clientRequestId"],
+          mentionedAssistantId: input["mentionedAssistantId"],
+          mentionedUserIds: input["mentionedUserIds"],
+          mentionsAll: input["mentionsAll"],
+          attachmentIds: input["attachmentIds"],
+          pinnedMaterialIds: input["pinnedMaterialIds"],
+          modelId: input["modelId"],
+        },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliGroupChatSubscribe =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatSubscribeInput) =>
+    preserveEffect<ExperimentalJolliGroupChatSubscribeOutput>()(
+      raw["groupChat.subscribe"]({ payload: { stream: input["stream"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliGroupChatUnsubscribe =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatUnsubscribeInput) =>
+    preserveEffect<ExperimentalJolliGroupChatUnsubscribeOutput>()(
+      raw["groupChat.unsubscribe"]({ payload: { stream: input["stream"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliGroupChatWatch =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatWatchInput) =>
+    preserveEffect<ExperimentalJolliGroupChatWatchOutput>()(
+      raw["groupChat.watch"]({
+        params: { chatID: input["chatID"] },
+        payload: { stream: input["stream"], active: input["active"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliGroupChatCancel =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatCancelInput) =>
+    preserveEffect<ExperimentalJolliGroupChatCancelOutput>()(
+      raw["groupChat.cancel"]({ params: { chatID: input["chatID"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliGroupChatRename =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatRenameInput) =>
+    preserveEffect<ExperimentalJolliGroupChatRenameOutput>()(
+      raw["groupChat.rename"]({ params: { chatID: input["chatID"] }, payload: { title: input["title"] } }).pipe(
+        Effect.mapError(mapClientError),
+      ),
+    )
+
+const EndpointExperimentalJolliGroupChatAddPeople =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatAddPeopleInput) =>
+    preserveEffect<ExperimentalJolliGroupChatAddPeopleOutput>()(
+      raw["groupChat.addPeople"]({ params: { chatID: input["chatID"] }, payload: { userIds: input["userIds"] } }).pipe(
+        Effect.mapError(mapClientError),
+      ),
+    )
+
+const EndpointExperimentalJolliGroupChatRemovePerson =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatRemovePersonInput) =>
+    preserveEffect<ExperimentalJolliGroupChatRemovePersonOutput>()(
+      raw["groupChat.removePerson"]({ params: { chatID: input["chatID"], userId: input["userId"] } }).pipe(
+        Effect.mapError(mapClientError),
+      ),
+    )
+
+const EndpointExperimentalJolliGroupChatRead =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatReadInput) =>
+    preserveEffect<ExperimentalJolliGroupChatReadOutput>()(
+      raw["groupChat.read"]({ params: { chatID: input["chatID"] }, payload: { seq: input["seq"] } }).pipe(
+        Effect.mapError(mapClientError),
+      ),
+    )
+
+const EndpointExperimentalJolliGroupChatTarget =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatTargetInput) =>
+    preserveEffect<ExperimentalJolliGroupChatTargetOutput>()(
+      raw["groupChat.target"]({
+        params: { chatID: input["chatID"] },
+        payload: { assistantId: input["assistantId"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliGroupChatFeatures =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatFeaturesInput) =>
+    preserveEffect<ExperimentalJolliGroupChatFeaturesOutput>()(
+      raw["groupChat.features"]({ params: { chatID: input["chatID"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliGroupChatShareGet =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatShareGetInput) =>
+    preserveEffect<ExperimentalJolliGroupChatShareGetOutput>()(
+      raw["groupChat.share.get"]({ params: { chatID: input["chatID"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliGroupChatShareAdd =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatShareAddInput) =>
+    preserveEffect<ExperimentalJolliGroupChatShareAddOutput>()(
+      raw["groupChat.share.add"]({ params: { chatID: input["chatID"] }, payload: { subject: input["subject"] } }).pipe(
+        Effect.mapError(mapClientError),
+      ),
+    )
+
+const EndpointExperimentalJolliGroupChatShareRemove =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatShareRemoveInput) =>
+    preserveEffect<ExperimentalJolliGroupChatShareRemoveOutput>()(
+      raw["groupChat.share.remove"]({ params: { chatID: input["chatID"], subject: input["subject"] } }).pipe(
+        Effect.mapError(mapClientError),
+      ),
+    )
+
+const EndpointExperimentalJolliGroupChatShareRemoveGroup =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatShareRemoveGroupInput) =>
+    preserveEffect<ExperimentalJolliGroupChatShareRemoveGroupOutput>()(
+      raw["groupChat.share.removeGroup"]({ params: { chatID: input["chatID"], groupId: input["groupId"] } }).pipe(
+        Effect.mapError(mapClientError),
+      ),
+    )
+
+const EndpointExperimentalJolliGroupChatAttachmentStatus =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatAttachmentStatusInput) =>
+    preserveEffect<ExperimentalJolliGroupChatAttachmentStatusOutput>()(
+      raw["groupChat.attachment.status"]({
+        params: { chatID: input["chatID"], attachmentId: input["attachmentId"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const adaptGroupExperimentalJolli = (raw: RawClient["server.jolli"]) => ({
+  course: { list: EndpointExperimentalJolliCourseList(raw) },
+  session: { start: EndpointExperimentalJolliSessionStart(raw), get: EndpointExperimentalJolliSessionGet(raw) },
+  share: {
+    get: EndpointExperimentalJolliShareGet(raw),
+    readers: EndpointExperimentalJolliShareReaders(raw),
+    add: EndpointExperimentalJolliShareAdd(raw),
+    remove: EndpointExperimentalJolliShareRemove(raw),
+  },
+  reference: { read: EndpointExperimentalJolliReferenceRead(raw) },
+  groupChat: {
+    list: EndpointExperimentalJolliGroupChatList(raw),
+    get: EndpointExperimentalJolliGroupChatGet(raw),
+    create: EndpointExperimentalJolliGroupChatCreate(raw),
+    people: EndpointExperimentalJolliGroupChatPeople(raw),
+    materials: EndpointExperimentalJolliGroupChatMaterials(raw),
+    post: EndpointExperimentalJolliGroupChatPost(raw),
+    subscribe: EndpointExperimentalJolliGroupChatSubscribe(raw),
+    unsubscribe: EndpointExperimentalJolliGroupChatUnsubscribe(raw),
+    watch: EndpointExperimentalJolliGroupChatWatch(raw),
+    cancel: EndpointExperimentalJolliGroupChatCancel(raw),
+    rename: EndpointExperimentalJolliGroupChatRename(raw),
+    addPeople: EndpointExperimentalJolliGroupChatAddPeople(raw),
+    removePerson: EndpointExperimentalJolliGroupChatRemovePerson(raw),
+    read: EndpointExperimentalJolliGroupChatRead(raw),
+    target: EndpointExperimentalJolliGroupChatTarget(raw),
+    features: EndpointExperimentalJolliGroupChatFeatures(raw),
+    share: {
+      get: EndpointExperimentalJolliGroupChatShareGet(raw),
+      add: EndpointExperimentalJolliGroupChatShareAdd(raw),
+      remove: EndpointExperimentalJolliGroupChatShareRemove(raw),
+      removeGroup: EndpointExperimentalJolliGroupChatShareRemoveGroup(raw),
+    },
+    attachment: { status: EndpointExperimentalJolliGroupChatAttachmentStatus(raw) },
+  },
+})
+
 const EndpointProjectList = (raw: RawClient["server.project"]) => (input?: ProjectListInput) =>
   preserveEffect<ProjectListOutput>()(
     raw["project.list"]({ query: { archived: input?.["archived"] } }).pipe(Effect.mapError(mapClientError)),
@@ -2275,6 +2595,7 @@ const adaptClient = (raw: RawClient) => {
       integration: adaptGroupExperimentalIntegration(raw["server.integration"]),
       mcp: adaptGroupExperimentalMcp(raw["server.mcp"]),
       credential: adaptGroupExperimentalCredential(raw["server.credential"]),
+      jolli: adaptGroupExperimentalJolli(raw["server.jolli"]),
       file: adaptGroupExperimentalFile(raw["server.fs"]),
       migration: adaptGroupExperimentalMigration(raw["server.migration"]),
       usage: adaptGroupExperimentalUsage(raw["server.usage"]),

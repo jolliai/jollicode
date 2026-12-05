@@ -310,6 +310,104 @@ export type CredentialPreflight = {
 
 export type CredentialKey = { type: "key"; key: string; metadata?: { [x: string]: JsonValue } }
 
+export type JolliCatalogStatus = "ok" | "unreachable"
+
+export type JolliCourseKind = "standard" | "code"
+
+export type JolliAccent = 1 | 2 | 3 | 4 | 5
+
+export type JolliCourseEntryState = "open" | "draft" | "not-yet" | "ended" | "archived"
+
+export type JolliAssistantKind = "standard" | "code"
+
+export type JolliAssistantIcon =
+  | "Sparkles"
+  | "Gavel"
+  | "FlaskConical"
+  | "Clock"
+  | "GitPullRequest"
+  | "Terminal"
+  | "MessageCircleQuestion"
+  | "Presentation"
+  | "UserCheck"
+  | "BookOpen"
+  | "Compass"
+  | "Lightbulb"
+  | "Microscope"
+  | "PenLine"
+  | "Scale"
+  | "Users"
+
+export type JolliAssistantGuardrails = {
+  neverGiveDirectAnswers: boolean
+  restrictToMaterials: boolean
+  showCitations: boolean
+  weeklyTokenCap: number
+}
+
+export type JolliCoachingRubric = {
+  coachTheQuestion: boolean
+  coachTheProcess: boolean
+  coachTheModelChoice: boolean
+  instructions: string
+}
+
+export type JolliAssistantSkill = { skillId: string; name: string; instructions: string; description?: string }
+
+export type JolliModelTier = "premium" | "economy"
+
+export type JolliViewer = { name?: string; email?: string }
+
+export type JolliSessionState = { opened: boolean; opener?: string }
+
+export type JolliShareStatus = "ok" | "unsynced" | "unreachable" | "refused"
+
+export type JolliShareAccess = "view" | "comment"
+
+export type JolliShareMember = { userId: number; name: string; detail?: string; kind: "staff" | "student" }
+
+export type JolliShareRefusal =
+  | "access_not_writable"
+  | "subject_not_in_course"
+  | "subject_is_owner"
+  | "conversation_has_no_course"
+  | "unknown"
+
+export type JolliGroupChatID = string
+
+export type JolliChatPerson = {
+  userId: number
+  name: string
+  picture?: string
+  role?: string | null
+  creator?: boolean
+}
+
+export type JolliChatAlias = { alias: string; userId: number }
+
+export type JolliChatAssistant = { id: number; name: string }
+
+export type JolliChatTurn = {
+  turnId: number
+  mode: string
+  assistantId: number | null
+  askerId: number
+  triggerSeq: number | null
+}
+
+export type JolliChatMessage = {
+  kind: "message"
+  id: number
+  seq: number
+  turnId: number
+  role: string
+  content: string
+  authorId?: number
+  payload?: JsonValue | null
+  timestamp: string
+  incomplete?: boolean
+}
+
 export type ProjectVcs = string
 
 export type ProjectIcon = { url?: string; override?: string; color?: string }
@@ -883,6 +981,73 @@ export type McpServer = {
 }
 
 export type McpResourceCatalog = { resources: Array<McpResource>; templates: Array<McpResourceTemplate> }
+
+export type JolliCourse = {
+  id: string
+  code: string
+  title: string
+  kind: JolliCourseKind
+  description?: string
+  accent: JolliAccent
+  assistantIds: Array<string>
+  status: "draft" | "published" | "archived"
+  entryState: JolliCourseEntryState
+  endsOn: string | null
+  isStaff?: boolean
+  org?: { institutionName: string; orgName: string }
+}
+
+export type JolliAssistant = {
+  id: string
+  courseId: string
+  name: string
+  kind: JolliAssistantKind
+  blurb: string
+  icon: JolliAssistantIcon
+  accent: JolliAccent
+  isDefault?: boolean
+  instructions: string
+  allowedModelIds: Array<string>
+  modelId?: string
+  guardrails: JolliAssistantGuardrails
+  coaching: JolliCoachingRubric
+  skills: Array<JolliAssistantSkill>
+  status: "draft" | "live" | "paused"
+  brief?: string
+  startsAt?: string | null
+  endsAt?: string | null
+  directChatEnabled?: boolean
+  opensConversation?: boolean
+  includeAssignments?: boolean
+}
+
+export type JolliSessionReader =
+  | { kind: "person"; userId: number; name: string; detail?: string; access: JolliShareAccess }
+  | { kind: "class"; classSize: number; access: JolliShareAccess }
+
+export type JolliGroupChatSummary = {
+  id: JolliGroupChatID
+  title: string
+  courseId: string
+  courseCode: string
+  updatedAt: string
+  participantCount: number
+  unreadCount: number
+  processing: boolean
+  ownership: string
+}
+
+export type JolliGroupChatInfo = {
+  assignmentGroupId?: number
+  ownerId?: number
+  participants: Array<JolliChatPerson>
+  formerPeople: Array<JolliChatPerson>
+  aliases: Array<JolliChatAlias>
+  mentionable?: Array<JolliChatAssistant>
+  turns?: Array<JolliChatTurn>
+  composerTargetAssistantId?: number | null
+  lastReadSeq?: number | null
+}
 
 export type Project = {
   id: ProjectID
@@ -2315,6 +2480,68 @@ export type ExperimentalSpaceDeleted = {
   data: { space: SpaceName; key: SpaceKey; revision: SpaceRevision }
 }
 
+export type JolliGroupChatChanged = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "jolli.groupChat.changed"
+  location?: LocationRef
+  data: { chatID?: string }
+}
+
+export type JolliGroupChatRevoked = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "jolli.groupChat.revoked"
+  location?: LocationRef
+  data: { chatID: string }
+}
+
+export type JolliGroupChatAnswer = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "jolli.groupChat.answer"
+  location?: LocationRef
+  data: {
+    chatID: string
+    type: string
+    content?: string
+    seq?: number
+    frameSeq?: number
+    reset?: boolean
+    truncated?: boolean
+  }
+}
+
+export type JolliGroupChatMention = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "jolli.groupChat.mention"
+  location?: LocationRef
+  data: { chatID: string }
+}
+
+export type JolliGroupChatListChanged = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "jolli.groupChat.listChanged"
+  location?: LocationRef
+  data: { chatID?: string }
+}
+
+export type JolliGroupChatReset = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "jolli.groupChat.reset"
+  location?: LocationRef
+  data: { sameAccount?: boolean }
+}
+
 export type SessionToolSuccess = {
   id: EventID
   created: number
@@ -2384,6 +2611,40 @@ export type VoiceSessionResponse = { data: { transport: VoiceTransport } }
 export type CredentialValue = CredentialOAuth | CredentialKey | CredentialExternal
 
 export type ConnectionInfo = ConnectionCredentialInfo | ConnectionEnvInfo
+
+export type JolliCatalog = {
+  status: JolliCatalogStatus
+  courses: Array<JolliCourse>
+  assistants: Array<JolliAssistant>
+  modelTiers: { [x: string]: JolliModelTier }
+  viewer?: JolliViewer
+  account?: string
+}
+
+export type JolliSessionShare = {
+  status: JolliShareStatus
+  courseId: string | null
+  courseCode: string | null
+  readers: Array<JolliSessionReader>
+  members: Array<JolliShareMember>
+  classSize: number
+  roster: "ok" | "unavailable"
+  refusal?: JolliShareRefusal
+}
+
+export type JolliGroupChat = {
+  id: JolliGroupChatID
+  title: string
+  viewerId: number | null
+  webBaseUrl?: string
+  courseId: string
+  access: "owner" | "participant" | "reader"
+  processing: boolean
+  locked?: boolean
+  shareBlocked?: boolean
+  group: JolliGroupChatInfo
+  messages: Array<JolliChatMessage>
+}
 
 export type PtyCreated = {
   id: EventID
@@ -2812,6 +3073,7 @@ export type ConfigEntry =
           jolli_session?: boolean
           jolli_course_egress?: boolean
           jolli_login?: boolean
+          jolli_group_chat?: boolean
           todo?: boolean
           media_blob?: boolean
           artifacts?: boolean
@@ -2923,6 +3185,24 @@ export type CredentialEntry = {
   value: CredentialValue
 }
 
+export type JolliGroupChatAnswer2 = {
+  status: "ok" | "unreachable" | "refused" | "revoked" | "unsupported" | "signed-out"
+  code?: string
+  httpStatus?: number
+  message?: string
+  complete?: boolean
+  resource?: JsonValue
+  source?: "server" | "cache"
+  validatedAt?: number | "Infinity" | "-Infinity" | "NaN"
+  truncated?: boolean
+  enabledCourseIds?: Array<string>
+  chat?: JolliGroupChat
+  chats?: Array<JolliGroupChatSummary>
+  people?: Array<JolliChatPerson>
+  createdId?: JolliGroupChatID
+  owner?: string
+}
+
 export type ExperimentalJobUpdated = {
   id: EventID
   created: number
@@ -2957,6 +3237,11 @@ export type SessionsResponse = {
   data: Array<SessionInfo>
   cursor: { previous?: SessionsCursor | null; next?: SessionsCursor | null }
 }
+
+export type JolliStartResult =
+  | { status: "started"; session: SessionInfo; opener: boolean }
+  | { status: "refused"; code?: string }
+  | { status: "unreachable" }
 
 export type AutomationInfo = {
   id: AutomationID
@@ -3247,6 +3532,12 @@ export type V2Event =
   | ExperimentalSpaceResync
   | ExperimentalSpaceUpdated
   | ExperimentalSpaceDeleted
+  | JolliGroupChatChanged
+  | JolliGroupChatRevoked
+  | JolliGroupChatAnswer
+  | JolliGroupChatMention
+  | JolliGroupChatListChanged
+  | JolliGroupChatReset
   | V2EventRpc
   | V2EventServerConnected
 
@@ -3485,6 +3776,19 @@ export const isMcpServerNotFoundError = (value: unknown): value is McpServerNotF
 export type ForbiddenError = { readonly _tag: "ForbiddenError"; readonly message: string }
 export const isForbiddenError = (value: unknown): value is ForbiddenError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ForbiddenError"
+
+export type JolliGroupChatSignedOutError = { readonly _tag: "JolliGroupChatSignedOutError"; readonly message: string }
+export const isJolliGroupChatSignedOutError = (value: unknown): value is JolliGroupChatSignedOutError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "JolliGroupChatSignedOutError"
+
+export type JolliGroupChatUpstreamError = {
+  readonly _tag: "JolliGroupChatUpstreamError"
+  readonly message: string
+  readonly code?: string | undefined
+  readonly upstreamStatus?: number | undefined
+}
+export const isJolliGroupChatUpstreamError = (value: unknown): value is JolliGroupChatUpstreamError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "JolliGroupChatUpstreamError"
 
 export type ProjectNotFoundError = {
   readonly _tag: "ProjectNotFoundError"
@@ -4588,6 +4892,235 @@ export type CredentialActivateOutput = void
 export type CredentialRemoveInput = { readonly credentialID: string }
 
 export type CredentialRemoveOutput = void
+
+export type ExperimentalJolliCourseListInput = { readonly fresh?: boolean | undefined }
+
+export type ExperimentalJolliCourseListOutput = JolliCatalog
+
+export type ExperimentalJolliSessionStartInput = {
+  readonly id?: string | undefined
+  readonly title?: string | undefined
+  readonly agent?: string | undefined
+  readonly model?: { readonly id: string; readonly providerID: string; readonly variant?: string } | undefined
+  readonly location?: { readonly directory: string } | undefined
+  readonly courseId: string
+  readonly assistantId: string
+}
+
+export type ExperimentalJolliSessionStartOutput = JolliStartResult
+
+export type ExperimentalJolliSessionGetInput = { readonly sessionID: string }
+
+export type ExperimentalJolliSessionGetOutput = JolliSessionState
+
+export type ExperimentalJolliShareGetInput = { readonly sessionID: string }
+
+export type ExperimentalJolliShareGetOutput = JolliSessionShare
+
+export type ExperimentalJolliShareReadersInput = { readonly sessionID: string }
+
+export type ExperimentalJolliShareReadersOutput = JolliSessionShare
+
+export type ExperimentalJolliShareAddInput = { readonly sessionID: string; readonly subject: number | "everyone" }
+
+export type ExperimentalJolliShareAddOutput = JolliSessionShare
+
+export type ExperimentalJolliShareRemoveInput = { readonly sessionID: string; readonly subject: string }
+
+export type ExperimentalJolliShareRemoveOutput = JolliSessionShare
+
+export type ExperimentalJolliReferenceReadInput = {
+  readonly target:
+    | { readonly kind: "group"; readonly chatID: string }
+    | { readonly kind: "course"; readonly courseId: string }
+    | { readonly kind: "account" }
+  readonly reference:
+    | { readonly kind: "material"; readonly materialId: number }
+    | {
+        readonly kind: "assignment"
+        readonly courseId: number
+        readonly assignmentId: number
+        readonly staffView: boolean
+      }
+    | { readonly kind: "artifact"; readonly artifactId: string; readonly version?: number }
+    | { readonly kind: "attachment"; readonly attachmentId: number }
+    | {
+        readonly kind: "assignmentFile"
+        readonly courseId: number
+        readonly assignmentId: number
+        readonly taskId: number
+        readonly fileId: number
+      }
+    | {
+        readonly kind: "assignmentDoc"
+        readonly courseId: number
+        readonly assignmentId: number
+        readonly taskId: number
+        readonly docId: number
+        readonly submitted: boolean
+      }
+  readonly operation: "read" | "content" | "page" | "map" | "plan"
+}
+
+export type ExperimentalJolliReferenceReadOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatListInput = { readonly courseId?: string | undefined }
+
+export type ExperimentalJolliGroupChatListOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatGetInput = { readonly chatID: string }
+
+export type ExperimentalJolliGroupChatGetOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatCreateInput = {
+  readonly courseId: string
+  readonly participantIds: ReadonlyArray<number>
+  readonly title?: string | undefined
+}
+
+export type ExperimentalJolliGroupChatCreateOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatPeopleInput = { readonly courseId: string }
+
+export type ExperimentalJolliGroupChatPeopleOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatMaterialsInput = { readonly courseId: string }
+
+export type ExperimentalJolliGroupChatMaterialsOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatPostInput = {
+  readonly chatID: string
+  readonly message: string
+  readonly clientRequestId: string
+  readonly mentionedAssistantId?: number | undefined
+  readonly mentionedUserIds?: ReadonlyArray<number> | undefined
+  readonly mentionsAll?: boolean | undefined
+  readonly attachmentIds?: ReadonlyArray<number> | undefined
+  readonly pinnedMaterialIds?: ReadonlyArray<number> | undefined
+  readonly modelId?: string | undefined
+}
+
+export type ExperimentalJolliGroupChatPostOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatSubscribeInput = { readonly stream: string }
+
+export type ExperimentalJolliGroupChatSubscribeOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatUnsubscribeInput = { readonly stream: string }
+
+export type ExperimentalJolliGroupChatUnsubscribeOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatWatchInput = {
+  readonly chatID: string
+  readonly stream: string
+  readonly active: boolean
+}
+
+export type ExperimentalJolliGroupChatWatchOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatCancelInput = { readonly chatID: string }
+
+export type ExperimentalJolliGroupChatCancelOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatRenameInput = { readonly chatID: string; readonly title: string }
+
+export type ExperimentalJolliGroupChatRenameOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatAddPeopleInput = {
+  readonly chatID: string
+  readonly userIds: ReadonlyArray<number>
+}
+
+export type ExperimentalJolliGroupChatAddPeopleOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatRemovePersonInput = { readonly chatID: string; readonly userId: string }
+
+export type ExperimentalJolliGroupChatRemovePersonOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatReadInput = { readonly chatID: string; readonly seq: number }
+
+export type ExperimentalJolliGroupChatReadOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatTargetInput = {
+  readonly chatID: string
+  readonly assistantId?: number | undefined
+}
+
+export type ExperimentalJolliGroupChatTargetOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatFeaturesInput = { readonly chatID: string }
+
+export type ExperimentalJolliGroupChatFeaturesOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatShareGetInput = { readonly chatID: string }
+
+export type ExperimentalJolliGroupChatShareGetOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatShareAddInput = {
+  readonly chatID: string
+  readonly subject: number | "everyone" | { readonly groupId: number }
+}
+
+export type ExperimentalJolliGroupChatShareAddOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatShareRemoveInput = { readonly chatID: string; readonly subject: string }
+
+export type ExperimentalJolliGroupChatShareRemoveOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatShareRemoveGroupInput = { readonly chatID: string; readonly groupId: string }
+
+export type ExperimentalJolliGroupChatShareRemoveGroupOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatAttachmentStatusInput = { readonly chatID: string; readonly attachmentId: string }
+
+export type ExperimentalJolliGroupChatAttachmentStatusOutput = JolliGroupChatAnswer2
+
+export type ExperimentalJolliGroupChatAttachmentUploadInput = {
+  readonly chatID: string
+  readonly "x-filename": string
+  readonly "x-file-size": string
+  readonly payload: globalThis.Uint8Array | globalThis.Blob
+}
+
+export type ExperimentalJolliGroupChatAttachmentUploadOutput = JsonValue
+
+export type ExperimentalJolliGroupChatAttachmentDownloadInput = {
+  readonly chatID: string
+  readonly attachmentId: string
+  readonly filename: string
+}
+
+export type ExperimentalJolliGroupChatAttachmentDownloadOutput = globalThis.Uint8Array
+
+export type ExperimentalJolliGroupChatVoiceTranscribeInput = {
+  readonly chatID: string
+  readonly "x-request-id"?: string | undefined
+  readonly "x-voice-session"?: string | undefined
+  readonly "x-voice-locale"?: string | undefined
+  readonly payload: globalThis.Uint8Array | globalThis.Blob
+}
+
+export type ExperimentalJolliGroupChatVoiceTranscribeOutput = JsonValue
+
+export type ExperimentalJolliGroupChatVoicePollInput = { readonly chatID: string; readonly requestId: string }
+
+export type ExperimentalJolliGroupChatVoicePollOutput = JsonValue
+
+export type ExperimentalJolliGroupChatVoiceReadAloudInput = {
+  readonly chatID: string
+  readonly messageId: number
+  readonly segment: number
+  readonly narrationVersion?: string | undefined
+}
+
+export type ExperimentalJolliGroupChatVoiceReadAloudOutput = globalThis.Uint8Array
+
+export type ExperimentalJolliGroupChatVoiceReleaseInput = {
+  readonly chatID: string
+  readonly "x-voice-session"?: string | undefined
+}
+
+export type ExperimentalJolliGroupChatVoiceReleaseOutput = JsonValue
 
 export type ProjectListInput = { readonly archived?: boolean | undefined }
 

@@ -13,15 +13,17 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Bus } from "../src/bus.js"
 import { Database } from "../src/database/database.js"
-import { EventTable } from "../src/event/sql.js"
+import { EventSequenceTable, EventTable } from "../src/event/sql.js"
 import { Image } from "../src/image.js"
 import { Instance } from "../src/instance/service.js"
 import { Location } from "../src/location.js"
+import { KVTable } from "../src/kv/sql.js"
 import { Plugin } from "../src/plugin.js"
 import { PluginHooks } from "../src/plugin/hooks.js"
+import { JolliSessionOpen } from "../src/plugin/jolli/session-open.js"
 import { ProjectTable } from "../src/project/sql.js"
 import { AbsolutePath, RelativePath } from "../src/schema.js"
-import { InboxConflictError, NotFoundError, PromptConflictError } from "../src/session/error.js"
+import { InboxConflictError, MetadataConflictError, NotFoundError, PromptConflictError } from "../src/session/error.js"
 import { SessionEvent } from "../src/session/event.js"
 import { SessionAdmission } from "../src/session/admission.js"
 import { SessionExecution } from "../src/session/execution.js"
@@ -168,6 +170,50 @@ const setup = Effect.fnUntraced(function* (options?: {
 })
 
 describe("Session-owned handles", () => {
+  it.effect("rejects late course bindings without changing metadata or durable history", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const inbox = yield* SessionInbox.Service
+      for (const id of [sessionID, otherID])
+        yield* fixture.sessions.forSession(id).setMetadata({ metadata: { label: "Original metadata" } })
+      yield* inbox.admit({
+        sessionID,
+        id: SessionMessage.ID.create(),
+        item: { type: "user", payload: { text: "An ordinary conversation" }, delivery: "steer" },
+      })
+      yield* inbox.promote(sessionID, "input")
+      yield* fixture.db
+        .insert(KVTable)
+        .values({ key: JolliSessionOpen.key(otherID), value: {} })
+        .run()
+
+      for (const id of [sessionID, otherID]) {
+        const events = yield* fixture.db.select().from(EventTable).where(eq(EventTable.aggregate_id, id)).all()
+        const sequence = yield* fixture.db
+          .select()
+          .from(EventSequenceTable)
+          .where(eq(EventSequenceTable.aggregate_id, id))
+          .get()
+        expect(
+          yield* fixture.sessions
+            .forSession(id)
+            .setMetadata({
+              metadata: {
+                jolli: { courseId: "shared:math:7", assistantId: "shared:math:8" },
+                label: "Rejected metadata",
+              },
+            })
+            .pipe(Effect.flip),
+        ).toBeInstanceOf(MetadataConflictError)
+        expect((yield* fixture.store.get(id))?.metadata).toEqual({ label: "Original metadata" })
+        expect(yield* fixture.db.select().from(EventTable).where(eq(EventTable.aggregate_id, id)).all()).toEqual(events)
+        expect(
+          yield* fixture.db.select().from(EventSequenceTable).where(eq(EventSequenceTable.aggregate_id, id)).get(),
+        ).toEqual(sequence)
+      }
+    }),
+  )
+
   it.live("keeps interactive provenance only for the submitted prompt fields", () =>
     Effect.gen(function* () {
       const fixture = yield* setup({

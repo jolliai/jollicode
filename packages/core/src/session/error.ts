@@ -72,6 +72,14 @@ export class CourseInputError extends Schema.TaggedError<CourseInputError>()("Se
   }
 }
 
+export class MetadataConflictError extends Schema.TaggedError<MetadataConflictError>()(
+  "Session.MetadataConflictError",
+  {
+    sessionID: SessionSchema.ID,
+    message: Schema.String,
+  },
+) {}
+
 export class SyntheticConflictError extends Schema.TaggedError<SyntheticConflictError>()(
   "Session.SyntheticConflictError",
   {

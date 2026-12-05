@@ -3,12 +3,15 @@ export * as JolliSessionBinding from "./session-binding.js"
 import { courseBindingOf, type CourseBinding } from "@opencode/jolli/binding"
 import { parseCourseBinding } from "@opencode/jolli/org-scoped-id"
 import type { Session } from "@opencode/schema/session"
-import { inArray, or, sql } from "drizzle-orm"
+import { openedOnGateway } from "@opencode/jolli/opener"
+import { eq, inArray, or, sql } from "drizzle-orm"
 import { Effect } from "effect"
 import type { Database } from "../../database/database.js"
 import { KVTable } from "../../kv/sql.js"
-import { SessionTable } from "../../session/sql.js"
+import { MetadataConflictError } from "../../session/error.js"
+import { SessionMessageTable, SessionTable } from "../../session/sql.js"
 import type { SessionStore } from "../../session/store.js"
+import { JolliSessionOpen } from "./session-open.js"
 
 export function marked(metadata: Session.Metadata | null | undefined) {
   return metadata != null && Object.hasOwn(metadata, "jolli")
@@ -27,6 +30,7 @@ export function removeSessionKeys(db: Database.Interface["db"], sessionID: Sessi
           taskProofKey(sessionID),
           `jolli:course-owner:${sessionID}`,
           `jolli:course-title-admission:${sessionID}`,
+          JolliSessionOpen.key(sessionID),
         ]),
         sql`substr(${KVTable.key}, 1, ${skillForks.length}) = ${skillForks}`,
       ),
@@ -40,6 +44,34 @@ export function preserve(incoming: Session.Metadata | null | undefined, existing
   const binding = existing?.jolli
   return binding === undefined ? incoming : { ...incoming, jolli: binding }
 }
+
+/** JOLLI: metadata updates cannot reinterpret a conversation that already contains messages or was opened remotely. */
+export const assertUpdate = Effect.fn("JolliSessionBinding.assertUpdate")(function* (
+  db: Database.Interface["db"],
+  sessionID: Session.ID,
+  incoming: Session.Metadata,
+  existing: Session.Metadata | null | undefined,
+) {
+  if (marked(existing) || !marked(incoming)) return
+  const record = yield* db
+    .select({ key: KVTable.key })
+    .from(KVTable)
+    .where(eq(KVTable.key, JolliSessionOpen.key(sessionID)))
+    .get()
+    .pipe(Effect.orDie)
+  const message = yield* db
+    .select({ id: SessionMessageTable.id })
+    .from(SessionMessageTable)
+    .where(eq(SessionMessageTable.session_id, sessionID))
+    .limit(1)
+    .get()
+    .pipe(Effect.orDie)
+  if (!record && !message && !openedOnGateway({ id: sessionID, metadata: existing ?? undefined })) return
+  return yield* new MetadataConflictError({
+    sessionID,
+    message: "Cannot attach a course binding after a session contains messages or has been opened remotely",
+  })
+})
 
 const lineage = (sessionID: Session.ID) => sql`
   lineage(id, parent_id, marked) AS (

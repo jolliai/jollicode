@@ -51,6 +51,8 @@ export const groupNames = {
   "server.usage": "usage",
   "server.flag": "flag",
   "server.credential": "credential",
+  // JOLLI: URL-based experimental namespacing also applies to this dedicated group.
+  "server.jolli": "jolli",
   "server.form": "form",
   "server.permission": "permission",
   "server.fs": "file",
@@ -114,6 +116,13 @@ export const promiseOmitEndpoints = new Set([
   "generate.textLegacy",
 ])
 export const effectOmitEndpoints = new Set([
+  // JOLLI: Binary uploads and raw voice responses use the Promise client or authenticated fetch.
+  "groupChat.attachment.upload",
+  "groupChat.attachment.download",
+  "groupChat.voice.transcribe",
+  "groupChat.voice.poll",
+  "groupChat.voice.readAloud",
+  "groupChat.voice.release",
   "fs.read",
   "fs.write",
   "media.get",
