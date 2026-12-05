@@ -34,9 +34,13 @@ import { EventFeed } from "./event-feed"
 import { SpaceStore } from "./space-store"
 import { MigrationHandler } from "./handlers/migration"
 import { ConfigHandler } from "./handlers/config"
+// JOLLI: experimental API and explicitly subscribed group-chat event streams.
+import { JolliHandler } from "./handlers/jolli"
+import { JolliGroupChatExtension } from "./jolli-group-chat-extension"
 
 export const handlers = Layer.mergeAll(
   ServerHandler,
+  JolliHandler,
   DebugHandler,
   MigrationHandler,
   LocationHandler,
@@ -61,7 +65,14 @@ export const handlers = Layer.mergeAll(
   CommandHandler,
   SkillHandler,
   RpcHandler,
-  EventHandler.pipe(Layer.provide(EventFeed.layer(SpaceStore.extension))),
+  EventHandler.pipe(
+    Layer.provide(
+      EventFeed.layer<SpaceStore.Service | JolliGroupChatExtension.Service>(
+        SpaceStore.extension,
+        JolliGroupChatExtension.extension,
+      ),
+    ),
+  ),
   PtyHandler,
   PersistentPtyHandler,
   ShellHandler,

@@ -8713,6 +8713,2692 @@
         "summary": "Activate credential"
       }
     },
+    "/api/experimental/jolli/course": {
+      "get": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.course.list",
+        "parameters": [
+          {
+            "name": "fresh",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.Catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.Catalog"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "List Jolli courses and assistants. Experimental: may change without compatibility guarantees.",
+        "summary": "List Jolli courses and assistants"
+      }
+    },
+    "/api/experimental/jolli/session": {
+      "post": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.session.start",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.StartResult",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.StartResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Start a Jolli course session. Experimental: may change without compatibility guarantees.",
+        "summary": "Start a Jolli course session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Jolli.StartPayload"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/jolli/session/{sessionID}": {
+      "get": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.session.get",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.SessionState",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.SessionState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Read the Jolli session opener. Experimental: may change without compatibility guarantees.",
+        "summary": "Read the Jolli session opener"
+      }
+    },
+    "/api/experimental/jolli/session/{sessionID}/share": {
+      "get": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.share.get",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.SessionShare",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.SessionShare"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Read Jolli session sharing. Experimental: may change without compatibility guarantees.",
+        "summary": "Read Jolli session sharing"
+      },
+      "post": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.share.add",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.SessionShare",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.SessionShare"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Share a Jolli session. Experimental: may change without compatibility guarantees.",
+        "summary": "Share a Jolli session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "subject": {
+                    "$ref": "#/components/schemas/Jolli.ShareSubject"
+                  }
+                },
+                "required": ["subject"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/jolli/session/{sessionID}/share/readers": {
+      "get": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.share.readers",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.SessionShare",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.SessionShare"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Read Jolli session readers. Experimental: may change without compatibility guarantees.",
+        "summary": "Read Jolli session readers"
+      }
+    },
+    "/api/experimental/jolli/session/{sessionID}/share/{subject}": {
+      "delete": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.share.remove",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "subject",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.SessionShare",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.SessionShare"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Remove a Jolli session reader. Experimental: may change without compatibility guarantees.",
+        "summary": "Remove a Jolli session reader"
+      }
+    },
+    "/api/experimental/jolli/reference": {
+      "post": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.reference.read",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read a Jolli reference. Experimental: may change without compatibility guarantees.",
+        "summary": "Read a Jolli reference",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Jolli.ReferenceRequest"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/jolli/group-chat": {
+      "get": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.list",
+        "parameters": [
+          {
+            "name": "courseId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "List Jolli group chats. Experimental: may change without compatibility guarantees.",
+        "summary": "List Jolli group chats"
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}": {
+      "get": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.get",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Open a Jolli group chat. Experimental: may change without compatibility guarantees.",
+        "summary": "Open a Jolli group chat"
+      },
+      "patch": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.rename",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Rename a Jolli group chat. Experimental: may change without compatibility guarantees.",
+        "summary": "Rename a Jolli group chat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": ["title"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/jolli/course/{courseId}/group-chat": {
+      "post": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.create",
+        "parameters": [
+          {
+            "name": "courseId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Create a Jolli group chat. Experimental: may change without compatibility guarantees.",
+        "summary": "Create a Jolli group chat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "participantIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": ["participantIds"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/jolli/course/{courseId}/group-chat/people": {
+      "get": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.people",
+        "parameters": [
+          {
+            "name": "courseId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "List people who can join a Jolli group chat. Experimental: may change without compatibility guarantees.",
+        "summary": "List people who can join a Jolli group chat"
+      }
+    },
+    "/api/experimental/jolli/course/{courseId}/material": {
+      "get": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.materials",
+        "parameters": [
+          {
+            "name": "courseId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read Jolli course materials. Experimental: may change without compatibility guarantees.",
+        "summary": "Read Jolli course materials"
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/messages": {
+      "post": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.post",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Post a Jolli group chat message. Experimental: may change without compatibility guarantees.",
+        "summary": "Post a Jolli group chat message",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Jolli.GroupChatPost"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/jolli/group-chat/subscribe": {
+      "post": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.subscribe",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Subscribe this event stream to Jolli group chats. Experimental: may change without compatibility guarantees.",
+        "summary": "Subscribe this event stream to Jolli group chats",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "stream": {
+                    "type": "string"
+                  }
+                },
+                "required": ["stream"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/jolli/group-chat/unsubscribe": {
+      "post": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.unsubscribe",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Stop relaying Jolli group chats to this event stream. Experimental: may change without compatibility guarantees.",
+        "summary": "Stop relaying Jolli group chats to this event stream",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "stream": {
+                    "type": "string"
+                  }
+                },
+                "required": ["stream"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/watch": {
+      "post": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.watch",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Watch a Jolli group chat on a subscribed event stream. Experimental: may change without compatibility guarantees.",
+        "summary": "Watch a Jolli group chat on a subscribed event stream",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "stream": {
+                    "type": "string"
+                  },
+                  "active": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["stream", "active"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/cancel": {
+      "post": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.cancel",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Cancel the active Jolli group chat answer. Experimental: may change without compatibility guarantees.",
+        "summary": "Cancel the active Jolli group chat answer"
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/participants": {
+      "post": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.addPeople",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Add Jolli group chat participants. Experimental: may change without compatibility guarantees.",
+        "summary": "Add Jolli group chat participants",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "userIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "maximum": 9007199254740991,
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                },
+                "required": ["userIds"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/participants/{userId}": {
+      "delete": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.removePerson",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Remove a Jolli group chat participant. Experimental: may change without compatibility guarantees.",
+        "summary": "Remove a Jolli group chat participant"
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/read": {
+      "post": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.read",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Mark a Jolli group chat as read. Experimental: may change without compatibility guarantees.",
+        "summary": "Mark a Jolli group chat as read",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "seq": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": ["seq"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/composer-target": {
+      "put": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.target",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Set the Jolli group chat composer target. Experimental: may change without compatibility guarantees.",
+        "summary": "Set the Jolli group chat composer target",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Jolli.GroupChatTarget"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/features": {
+      "get": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.features",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read Jolli group chat features. Experimental: may change without compatibility guarantees.",
+        "summary": "Read Jolli group chat features"
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/share": {
+      "get": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.share.get",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read Jolli group chat sharing. Experimental: may change without compatibility guarantees.",
+        "summary": "Read Jolli group chat sharing"
+      },
+      "post": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.share.add",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Share a Jolli group chat. Experimental: may change without compatibility guarantees.",
+        "summary": "Share a Jolli group chat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "subject": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "maximum": 9007199254740991,
+                        "exclusiveMinimum": 0
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["everyone"]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "groupId": {
+                            "type": "integer",
+                            "maximum": 9007199254740991,
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": ["groupId"],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "required": ["subject"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/share/{subject}": {
+      "delete": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.share.remove",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          },
+          {
+            "name": "subject",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Remove a Jolli group chat reader. Experimental: may change without compatibility guarantees.",
+        "summary": "Remove a Jolli group chat reader"
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/share/groups/{groupId}": {
+      "delete": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.share.removeGroup",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          },
+          {
+            "name": "groupId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Remove a Jolli group chat reader group. Experimental: may change without compatibility guarantees.",
+        "summary": "Remove a Jolli group chat reader group"
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/attachment/{attachmentId}": {
+      "get": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.attachment.status",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          },
+          {
+            "name": "attachmentId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.GroupChatAnswer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.GroupChatAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read Jolli attachment processing status. Experimental: may change without compatibility guarantees.",
+        "summary": "Read Jolli attachment processing status"
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/attachment": {
+      "post": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.attachment.upload",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          },
+          {
+            "name": "x-filename",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "x-file-size",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JolliGroupChatSignedOutError | UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/JolliGroupChatSignedOutErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "JolliGroupChatUpstreamError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JolliGroupChatUpstreamErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Upload a Jolli group chat attachment. Experimental: may change without compatibility guarantees.",
+        "summary": "Upload a Jolli group chat attachment",
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/attachment/{attachmentId}/content": {
+      "get": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.attachment.download",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          },
+          {
+            "name": "attachmentId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "filename",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JolliGroupChatSignedOutError | UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/JolliGroupChatSignedOutErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "JolliGroupChatUpstreamError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JolliGroupChatUpstreamErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Download a Jolli group chat attachment. Experimental: may change without compatibility guarantees.",
+        "summary": "Download a Jolli group chat attachment"
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/voice/transcription": {
+      "post": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.voice.transcribe",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          },
+          {
+            "name": "x-request-id",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "x-voice-session",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "x-voice-locale",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JolliGroupChatSignedOutError | UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/JolliGroupChatSignedOutErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "JolliGroupChatUpstreamError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JolliGroupChatUpstreamErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Transcribe audio for a Jolli group chat. Experimental: may change without compatibility guarantees.",
+        "summary": "Transcribe audio for a Jolli group chat",
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/voice/transcription/{requestId}": {
+      "get": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.voice.poll",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          },
+          {
+            "name": "requestId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JolliGroupChatSignedOutError | UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/JolliGroupChatSignedOutErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "JolliGroupChatUpstreamError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JolliGroupChatUpstreamErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read Jolli transcription progress. Experimental: may change without compatibility guarantees.",
+        "summary": "Read Jolli transcription progress"
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/voice/read-aloud": {
+      "post": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.voice.readAloud",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JolliGroupChatSignedOutError | UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/JolliGroupChatSignedOutErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "JolliGroupChatUpstreamError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JolliGroupChatUpstreamErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read a Jolli group chat message aloud. Experimental: may change without compatibility guarantees.",
+        "summary": "Read a Jolli group chat message aloud",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "messageId": {
+                    "type": "integer",
+                    "maximum": 9007199254740991,
+                    "exclusiveMinimum": 0
+                  },
+                  "segment": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "narrationVersion": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["messageId", "segment"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/experimental/jolli/group-chat/{chatID}/voice/session": {
+      "delete": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.groupChat.voice.release",
+        "parameters": [
+          {
+            "name": "chatID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Jolli.GroupChatID"
+            },
+            "required": true
+          },
+          {
+            "name": "x-voice-session",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JolliGroupChatSignedOutError | UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/JolliGroupChatSignedOutErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "JolliGroupChatUpstreamError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JolliGroupChatUpstreamErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Release a Jolli voice session. Experimental: may change without compatibility guarantees.",
+        "summary": "Release a Jolli voice session"
+      }
+    },
     "/api/project": {
       "get": {
         "tags": ["project"],
@@ -19291,6 +21977,9 @@
               "jolli_login": {
                 "type": "boolean"
               },
+              "jolli_group_chat": {
+                "type": "boolean"
+              },
               "todo": {
                 "type": "boolean"
               },
@@ -23122,6 +25811,1280 @@
           }
         },
         "required": ["kind", "id", "sessionID", "status", "time", "path"],
+        "additionalProperties": false
+      },
+      "Jolli.Accent": {
+        "type": "number",
+        "enum": [1, 2, 3, 4, 5]
+      },
+      "Jolli.Assistant": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "courseId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/Jolli.AssistantKind"
+          },
+          "blurb": {
+            "type": "string"
+          },
+          "icon": {
+            "$ref": "#/components/schemas/Jolli.AssistantIcon"
+          },
+          "accent": {
+            "$ref": "#/components/schemas/Jolli.Accent"
+          },
+          "isDefault": {
+            "type": "boolean"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "allowedModelIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "modelId": {
+            "type": "string"
+          },
+          "guardrails": {
+            "$ref": "#/components/schemas/Jolli.AssistantGuardrails"
+          },
+          "coaching": {
+            "$ref": "#/components/schemas/Jolli.CoachingRubric"
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jolli.AssistantSkill"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": ["draft", "live", "paused"]
+          },
+          "brief": {
+            "type": "string"
+          },
+          "startsAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "endsAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "directChatEnabled": {
+            "type": "boolean"
+          },
+          "opensConversation": {
+            "type": "boolean"
+          },
+          "includeAssignments": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "courseId",
+          "name",
+          "kind",
+          "blurb",
+          "icon",
+          "accent",
+          "instructions",
+          "allowedModelIds",
+          "guardrails",
+          "coaching",
+          "skills",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "Jolli.AssistantGuardrails": {
+        "type": "object",
+        "properties": {
+          "neverGiveDirectAnswers": {
+            "type": "boolean"
+          },
+          "restrictToMaterials": {
+            "type": "boolean"
+          },
+          "showCitations": {
+            "type": "boolean"
+          },
+          "weeklyTokenCap": {
+            "type": "number"
+          }
+        },
+        "required": ["neverGiveDirectAnswers", "restrictToMaterials", "showCitations", "weeklyTokenCap"],
+        "additionalProperties": false
+      },
+      "Jolli.AssistantIcon": {
+        "type": "string",
+        "enum": [
+          "Sparkles",
+          "Gavel",
+          "FlaskConical",
+          "Clock",
+          "GitPullRequest",
+          "Terminal",
+          "MessageCircleQuestion",
+          "Presentation",
+          "UserCheck",
+          "BookOpen",
+          "Compass",
+          "Lightbulb",
+          "Microscope",
+          "PenLine",
+          "Scale",
+          "Users"
+        ]
+      },
+      "Jolli.AssistantKind": {
+        "type": "string",
+        "enum": ["standard", "code"]
+      },
+      "Jolli.AssistantSkill": {
+        "type": "object",
+        "properties": {
+          "skillId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": ["skillId", "name", "instructions"],
+        "additionalProperties": false
+      },
+      "Jolli.Catalog": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/Jolli.CatalogStatus"
+          },
+          "courses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jolli.Course"
+            }
+          },
+          "assistants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jolli.Assistant"
+            }
+          },
+          "modelTiers": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Jolli.ModelTier"
+            }
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/Jolli.Viewer"
+          },
+          "account": {
+            "type": "string"
+          }
+        },
+        "required": ["status", "courses", "assistants", "modelTiers"],
+        "additionalProperties": false
+      },
+      "Jolli.CatalogStatus": {
+        "type": "string",
+        "enum": ["ok", "unreachable"]
+      },
+      "Jolli.ChatAlias": {
+        "type": "object",
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["alias", "userId"],
+        "additionalProperties": false
+      },
+      "Jolli.ChatAssistant": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "name"],
+        "additionalProperties": false
+      },
+      "Jolli.ChatMessage": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["message"]
+          },
+          "id": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "turnId": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "role": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "authorId": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "payload": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timestamp": {
+            "type": "string"
+          },
+          "incomplete": {
+            "type": "boolean"
+          }
+        },
+        "required": ["kind", "id", "seq", "turnId", "role", "content", "timestamp"],
+        "additionalProperties": false
+      },
+      "Jolli.ChatPerson": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "name": {
+            "type": "string"
+          },
+          "picture": {
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "creator": {
+            "type": "boolean"
+          }
+        },
+        "required": ["userId", "name"],
+        "additionalProperties": false
+      },
+      "Jolli.ChatTurn": {
+        "type": "object",
+        "properties": {
+          "turnId": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "mode": {
+            "type": "string"
+          },
+          "assistantId": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "askerId": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "triggerSeq": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["turnId", "mode", "assistantId", "askerId", "triggerSeq"],
+        "additionalProperties": false
+      },
+      "Jolli.CoachingRubric": {
+        "type": "object",
+        "properties": {
+          "coachTheQuestion": {
+            "type": "boolean"
+          },
+          "coachTheProcess": {
+            "type": "boolean"
+          },
+          "coachTheModelChoice": {
+            "type": "boolean"
+          },
+          "instructions": {
+            "type": "string"
+          }
+        },
+        "required": ["coachTheQuestion", "coachTheProcess", "coachTheModelChoice", "instructions"],
+        "additionalProperties": false
+      },
+      "Jolli.Course": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/Jolli.CourseKind"
+          },
+          "description": {
+            "type": "string"
+          },
+          "accent": {
+            "$ref": "#/components/schemas/Jolli.Accent"
+          },
+          "assistantIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": ["draft", "published", "archived"]
+          },
+          "entryState": {
+            "$ref": "#/components/schemas/Jolli.CourseEntryState"
+          },
+          "endsOn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "isStaff": {
+            "type": "boolean"
+          },
+          "org": {
+            "type": "object",
+            "properties": {
+              "institutionName": {
+                "type": "string"
+              },
+              "orgName": {
+                "type": "string"
+              }
+            },
+            "required": ["institutionName", "orgName"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "code", "title", "kind", "accent", "assistantIds", "status", "entryState", "endsOn"],
+        "additionalProperties": false
+      },
+      "Jolli.CourseEntryState": {
+        "type": "string",
+        "enum": ["open", "draft", "not-yet", "ended", "archived"]
+      },
+      "Jolli.CourseKind": {
+        "type": "string",
+        "enum": ["standard", "code"]
+      },
+      "Jolli.GroupChat": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Jolli.GroupChatID"
+          },
+          "title": {
+            "type": "string"
+          },
+          "viewerId": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "webBaseUrl": {
+            "type": "string"
+          },
+          "courseId": {
+            "type": "string"
+          },
+          "access": {
+            "type": "string",
+            "enum": ["owner", "participant", "reader"]
+          },
+          "processing": {
+            "type": "boolean"
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "shareBlocked": {
+            "type": "boolean"
+          },
+          "group": {
+            "$ref": "#/components/schemas/Jolli.GroupChatInfo"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jolli.ChatMessage"
+            }
+          }
+        },
+        "required": ["id", "title", "viewerId", "courseId", "access", "processing", "group", "messages"],
+        "additionalProperties": false
+      },
+      "Jolli.GroupChatAnswer": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["ok", "unreachable", "refused", "revoked", "unsupported", "signed-out"]
+          },
+          "code": {
+            "type": "string"
+          },
+          "httpStatus": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "message": {
+            "type": "string"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "resource": {},
+          "source": {
+            "type": "string",
+            "enum": ["server", "cache"]
+          },
+          "validatedAt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "enabledCourseIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "chat": {
+            "$ref": "#/components/schemas/Jolli.GroupChat"
+          },
+          "chats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jolli.GroupChatSummary"
+            }
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jolli.ChatPerson"
+            }
+          },
+          "createdId": {
+            "$ref": "#/components/schemas/Jolli.GroupChatID"
+          },
+          "owner": {
+            "type": "string"
+          }
+        },
+        "required": ["status"],
+        "additionalProperties": false
+      },
+      "Jolli.GroupChatID": {
+        "type": "string"
+      },
+      "Jolli.GroupChatInfo": {
+        "type": "object",
+        "properties": {
+          "assignmentGroupId": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "ownerId": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "participants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jolli.ChatPerson"
+            }
+          },
+          "formerPeople": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jolli.ChatPerson"
+            }
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jolli.ChatAlias"
+            }
+          },
+          "mentionable": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jolli.ChatAssistant"
+            }
+          },
+          "turns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jolli.ChatTurn"
+            }
+          },
+          "composerTargetAssistantId": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastReadSeq": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["participants", "formerPeople", "aliases"],
+        "additionalProperties": false
+      },
+      "Jolli.GroupChatPost": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "clientRequestId": {
+            "type": "string"
+          },
+          "mentionedAssistantId": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "mentionedUserIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "mentionsAll": {
+            "type": "boolean"
+          },
+          "attachmentIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "pinnedMaterialIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "modelId": {
+            "type": "string"
+          }
+        },
+        "required": ["message", "clientRequestId"],
+        "additionalProperties": false
+      },
+      "Jolli.GroupChatSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Jolli.GroupChatID"
+          },
+          "title": {
+            "type": "string"
+          },
+          "courseId": {
+            "type": "string"
+          },
+          "courseCode": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "participantCount": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "unreadCount": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "processing": {
+            "type": "boolean"
+          },
+          "ownership": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "courseId",
+          "courseCode",
+          "updatedAt",
+          "participantCount",
+          "unreadCount",
+          "processing",
+          "ownership"
+        ],
+        "additionalProperties": false
+      },
+      "Jolli.GroupChatTarget": {
+        "type": "object",
+        "properties": {
+          "assistantId": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
+      },
+      "Jolli.ModelTier": {
+        "type": "string",
+        "enum": ["premium", "economy"]
+      },
+      "Jolli.Reference": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["material"]
+              },
+              "materialId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["kind", "materialId"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["assignment"]
+              },
+              "courseId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "assignmentId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "staffView": {
+                "type": "boolean"
+              }
+            },
+            "required": ["kind", "courseId", "assignmentId", "staffView"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["artifact"]
+              },
+              "artifactId": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["kind", "artifactId"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["attachment"]
+              },
+              "attachmentId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["kind", "attachmentId"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["assignmentFile"]
+              },
+              "courseId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "assignmentId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "taskId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "fileId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["kind", "courseId", "assignmentId", "taskId", "fileId"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["assignmentDoc"]
+              },
+              "courseId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "assignmentId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "taskId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "docId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "submitted": {
+                "type": "boolean"
+              }
+            },
+            "required": ["kind", "courseId", "assignmentId", "taskId", "docId", "submitted"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "Jolli.ReferenceRequest": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/Jolli.ReferenceTarget"
+          },
+          "reference": {
+            "$ref": "#/components/schemas/Jolli.Reference"
+          },
+          "operation": {
+            "type": "string",
+            "enum": ["read", "content", "page", "map", "plan"]
+          }
+        },
+        "required": ["target", "reference", "operation"],
+        "additionalProperties": false
+      },
+      "Jolli.ReferenceTarget": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["group"]
+              },
+              "chatID": {
+                "$ref": "#/components/schemas/Jolli.GroupChatID"
+              }
+            },
+            "required": ["kind", "chatID"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["course"]
+              },
+              "courseId": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "courseId"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["account"]
+              }
+            },
+            "required": ["kind"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "Jolli.SessionReader": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["person"]
+              },
+              "userId": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "name": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "access": {
+                "$ref": "#/components/schemas/Jolli.ShareAccess"
+              }
+            },
+            "required": ["kind", "userId", "name", "access"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["class"]
+              },
+              "classSize": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "access": {
+                "$ref": "#/components/schemas/Jolli.ShareAccess"
+              }
+            },
+            "required": ["kind", "classSize", "access"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "Jolli.SessionShare": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/Jolli.ShareStatus"
+          },
+          "courseId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "courseCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "readers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jolli.SessionReader"
+            }
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Jolli.ShareMember"
+            }
+          },
+          "classSize": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "roster": {
+            "type": "string",
+            "enum": ["ok", "unavailable"]
+          },
+          "refusal": {
+            "$ref": "#/components/schemas/Jolli.ShareRefusal"
+          }
+        },
+        "required": ["status", "courseId", "courseCode", "readers", "members", "classSize", "roster"],
+        "additionalProperties": false
+      },
+      "Jolli.SessionState": {
+        "type": "object",
+        "properties": {
+          "opened": {
+            "type": "boolean"
+          },
+          "opener": {
+            "type": "string"
+          }
+        },
+        "required": ["opened"],
+        "additionalProperties": false
+      },
+      "Jolli.ShareAccess": {
+        "type": "string",
+        "enum": ["view", "comment"]
+      },
+      "Jolli.ShareMember": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "name": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["staff", "student"]
+          }
+        },
+        "required": ["userId", "name", "kind"],
+        "additionalProperties": false
+      },
+      "Jolli.ShareRefusal": {
+        "type": "string",
+        "enum": [
+          "access_not_writable",
+          "subject_not_in_course",
+          "subject_is_owner",
+          "conversation_has_no_course",
+          "unknown"
+        ]
+      },
+      "Jolli.ShareStatus": {
+        "type": "string",
+        "enum": ["ok", "unsynced", "unreachable", "refused"]
+      },
+      "Jolli.ShareSubject": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          {
+            "type": "string",
+            "enum": ["everyone"]
+          }
+        ]
+      },
+      "Jolli.StartPayload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "title": {
+            "type": "string"
+          },
+          "agent": {
+            "$ref": "#/components/schemas/Agent.ID"
+          },
+          "model": {
+            "$ref": "#/components/schemas/Model.Ref"
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.PublicRef"
+          },
+          "courseId": {
+            "type": "string"
+          },
+          "assistantId": {
+            "type": "string"
+          }
+        },
+        "required": ["courseId", "assistantId"],
+        "additionalProperties": false
+      },
+      "Jolli.StartResult": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["started"]
+              },
+              "session": {
+                "$ref": "#/components/schemas/Session.Info"
+              },
+              "opener": {
+                "type": "boolean"
+              }
+            },
+            "required": ["status", "session", "opener"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["refused"]
+              },
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": ["status"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["unreachable"]
+              }
+            },
+            "required": ["status"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "Jolli.Viewer": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "JolliGroupChatSignedOutErrorEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": ["JolliGroupChatSignedOutError"]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["_tag", "message"],
+        "additionalProperties": false
+      },
+      "JolliGroupChatUpstreamErrorEncoded": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": ["JolliGroupChatUpstreamError"]
+          },
+          "message": {
+            "type": "string"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "upstreamStatus": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["_tag", "message"],
         "additionalProperties": false
       },
       "Location.PublicInfo": {
@@ -28915,6 +32878,24 @@
             "$ref": "#/components/schemas/experimental.space.deleted"
           },
           {
+            "$ref": "#/components/schemas/jolli.groupChat.changed"
+          },
+          {
+            "$ref": "#/components/schemas/jolli.groupChat.revoked"
+          },
+          {
+            "$ref": "#/components/schemas/jolli.groupChat.answer"
+          },
+          {
+            "$ref": "#/components/schemas/jolli.groupChat.mention"
+          },
+          {
+            "$ref": "#/components/schemas/jolli.groupChat.listChanged"
+          },
+          {
+            "$ref": "#/components/schemas/jolli.groupChat.reset"
+          },
+          {
             "$ref": "#/components/schemas/V2Event.rpc"
           },
           {
@@ -30194,6 +34175,223 @@
             "not": {
               "type": "null"
             }
+          }
+        },
+        "required": ["id", "created", "type", "data"],
+        "additionalProperties": false
+      },
+      "jolli.groupChat.answer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["jolli.groupChat.answer"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "chatID": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "seq": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "frameSeq": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "reset": {
+                "type": "boolean"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": ["chatID", "type"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "data"],
+        "additionalProperties": false
+      },
+      "jolli.groupChat.changed": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["jolli.groupChat.changed"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "chatID": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "data"],
+        "additionalProperties": false
+      },
+      "jolli.groupChat.listChanged": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["jolli.groupChat.listChanged"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "chatID": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "data"],
+        "additionalProperties": false
+      },
+      "jolli.groupChat.mention": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["jolli.groupChat.mention"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "chatID": {
+                "type": "string"
+              }
+            },
+            "required": ["chatID"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "data"],
+        "additionalProperties": false
+      },
+      "jolli.groupChat.reset": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["jolli.groupChat.reset"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "sameAccount": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "data"],
+        "additionalProperties": false
+      },
+      "jolli.groupChat.revoked": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["jolli.groupChat.revoked"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "chatID": {
+                "type": "string"
+              }
+            },
+            "required": ["chatID"],
+            "additionalProperties": false
           }
         },
         "required": ["id", "created", "type", "data"],
@@ -34478,6 +38676,9 @@
     },
     {
       "name": "credential"
+    },
+    {
+      "name": "jolli"
     },
     {
       "name": "project",

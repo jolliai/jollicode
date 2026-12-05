@@ -7,6 +7,31 @@ import { JolliGroupChat } from "../src/jolli-group-chat.js"
 import { JolliGroupChatEvent } from "../src/jolli-group-chat-event.js"
 
 describe("Jolli contracts", () => {
+  test("course start owns bindings and rejects native mutation and task fields", () => {
+    const payload = { courseId: "7", assistantId: "9" }
+    expect(Schema.encodeSync(Jolli.StartPayload)({ ...payload, id: undefined })).toEqual(payload)
+    for (const excess of [
+      { metadata: { jolli: {} } },
+      { permissions: [] },
+      { parentID: "ses_parent" },
+      { assignmentId: "1", partId: "2" },
+    ]) {
+      expect(
+        Schema.decodeUnknownResult(Jolli.StartPayload, { onExcessProperty: "error" })({ ...payload, ...excess })._tag,
+      ).toBe("Failure")
+    }
+    expect(Schema.decodeUnknownSync(Jolli.StartPayload)(payload)).toEqual(payload)
+  })
+
+  test("session state distinguishes an opened session without an opener from one never opened", () => {
+    expect(Schema.encodeSync(Jolli.SessionState)({ opened: false, opener: undefined })).toEqual({ opened: false })
+    expect(Schema.decodeUnknownSync(Jolli.SessionState)({ opened: true })).toEqual({ opened: true })
+    expect(Schema.decodeUnknownSync(Jolli.SessionState)({ opened: true, opener: "Welcome" })).toEqual({
+      opened: true,
+      opener: "Welcome",
+    })
+  })
+
   test("keeps old catalogues readable without optional identity and organization fields", () => {
     const course = {
       id: "7",
@@ -156,6 +181,9 @@ describe("Jolli contracts", () => {
     expect(Jolli.GroupChatAnswer).toBe(JolliGroupChat.GroupChatAnswer)
     const identifiers = [
       Jolli.CourseSkillReference,
+      Jolli.StartPayload,
+      Jolli.StartResult,
+      Jolli.SessionState,
       Jolli.Course,
       Jolli.Viewer,
       Jolli.Catalog,

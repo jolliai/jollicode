@@ -4113,12 +4113,8 @@ describe("SessionRunnerLLM", () => {
   })
 
   scenario("preserves the admitted course prompt when its first primary overflows before acceptance", function* (s) {
-    const earlier = SessionMessage.ID.create()
-    yield* SessionAdmission.withOrigin(
-      "interactive",
-      earlier,
-      s.session.prompt({ sessionID, id: earlier, text: "Earlier question ".repeat(700), resume: false }),
-    )
+    // Course binding and transport must be installed before the first message, as they are in a real course session.
+    yield* coursePrompt(s, "Earlier question ".repeat(700), recoveryModel)
     yield* s.llm.push(TestLLM.text("Earlier answer", "text-earlier"))
     yield* s.resume
     s.requests.length = 0

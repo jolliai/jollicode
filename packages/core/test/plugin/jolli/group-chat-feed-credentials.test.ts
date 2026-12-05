@@ -2,10 +2,67 @@ import { expect } from "bun:test"
 import { Clock, Deferred, Duration, Effect, Fiber } from "effect"
 import { SignedOutError } from "../../../src/plugin/jolli/auth.js"
 import { JolliCredentialLifecycle } from "../../../src/plugin/jolli/credential-lifecycle.js"
+import { JolliGroupChatFeed } from "../../../src/plugin/jolli/group-chat-feed.js"
+import { Bus } from "../../../src/bus.js"
 import { id, layer, make, record, until } from "../../fixture/jolli-group-feed.js"
 import { testEffect } from "../../lib/effect.js"
 
 const it = testEffect(layer)
+
+it.live("catalogue reads receive their full credential identity and reject a replacement while waiting", () =>
+  Effect.gen(function* () {
+    const fixture = yield* make()
+    const bus = yield* Bus.Service
+    const identity = yield* fixture.auth.current()
+    if (!identity) return yield* Effect.die("Missing fixture identity")
+    const entered = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    const run = Effect.runPromiseWith(yield* Effect.context())
+    const feed = yield* JolliGroupChatFeed.make({
+      auth: fixture.auth,
+      bus,
+      readCatalog: async (_request, expectedIdentity) => {
+        expect(expectedIdentity).toEqual(identity)
+        await run(Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))))
+        return { home: { tenantSlug: "school", orgSlug: "course" } }
+      },
+    })
+    yield* Effect.gen(function* () {
+      const reading = yield* feed
+        .authorized((request, chat) => chat.knownGroupHome(request))
+        .pipe(Effect.result, Effect.forkChild({ startImmediately: true }))
+      yield* Deferred.await(entered)
+      yield* fixture.login("student", "same-account-replacement")
+      yield* Deferred.succeed(release, undefined)
+      const result = yield* Fiber.join(reading)
+      if (result._tag !== "Failure") return yield* Effect.die("A superseded catalogue read succeeded")
+      expect(result.failure).toMatchObject({ code: "account_changed", status: 409 })
+    }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)))
+  }),
+)
+
+it.live("catalogue refresh nudges reject the replaced credential and notify the current one", () =>
+  Effect.gen(function* () {
+    const fixture = yield* make()
+    yield* fixture.openClient()
+    const identity = yield* fixture.auth.current()
+    if (!identity) return yield* Effect.die("Missing fixture identity")
+    const changes = () => fixture.events.filter((event) => event.type === "jolli.groupChat.listChanged")
+    yield* Effect.promise(() => until(() => changes().length > 0))
+    const initial = changes().length
+    yield* fixture.feed.refreshList(identity)
+    yield* Effect.promise(() => until(() => changes().length === initial + 1))
+    yield* fixture.login("student", "same-account-replacement")
+    const replaced = yield* fixture.feed.refreshList(identity).pipe(Effect.result)
+    if (replaced._tag !== "Failure") return yield* Effect.die("A replaced credential notified the list")
+    expect(replaced.failure).toMatchObject({ code: "account_changed", status: 409 })
+    expect(changes()).toHaveLength(initial + 1)
+    const current = yield* fixture.auth.current()
+    if (!current) return yield* Effect.die("Missing replacement identity")
+    yield* fixture.feed.refreshList(current)
+    yield* Effect.promise(() => until(() => changes().length === initial + 2))
+  }),
+)
 
 it.live("buffered sender admission fails when logout follows its chunk identity check", () =>
   Effect.gen(function* () {

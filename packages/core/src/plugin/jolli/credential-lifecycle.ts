@@ -28,6 +28,10 @@ export function sameAccount(previous: AccountIdentity | undefined, current: Acco
   )
 }
 
+export function matches(previous: AccountIdentity | undefined, current: AccountIdentity | undefined) {
+  return key(previous) === key(current) && sameAccount(previous, current)
+}
+
 export const watch = Effect.fn("JolliCredentialLifecycle.watch")(function* (
   auth: Pick<ManagedGatewayAuth, "current">,
   bus: Pick<Bus.Interface, "listen">,

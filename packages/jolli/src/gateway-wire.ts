@@ -4,8 +4,10 @@ import type { OrgScope } from "./org-scoped-id.js"
 
 export class JolliApiError extends Schema.TaggedError<JolliApiError>()("Jolli.ApiError", {
   path: Schema.String,
-  /** Absent when the request never got a response. */
+  /** The response or locally synthesized failure status used by admission and recovery. */
   status: Schema.optional(Schema.Number),
+  /** An observed HTTP response status; local transport failures and account changes leave it unset. */
+  responseStatus: Schema.optional(Schema.Number),
   /**
    * The machine-readable reason a write was refused, when the gateway sent one. Read by the share
    * writes ({@link shareConversation}) and by {@link openConversation}.

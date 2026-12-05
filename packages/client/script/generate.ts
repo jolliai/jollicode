@@ -24,6 +24,7 @@ import { Instruction } from "@opencode/schema/instruction"
 import { InstructionEntry } from "@opencode/schema/instruction-entry"
 import { Integration } from "@opencode/schema/integration"
 import { Job } from "@opencode/schema/job"
+import { Jolli } from "@opencode/schema/jolli"
 import { Location } from "@opencode/schema/location"
 import { Mcp } from "@opencode/schema/mcp"
 import { Model } from "@opencode/schema/model"
@@ -84,6 +85,8 @@ const effectTypeReferences = [
   ...namespaceTypes("InstructionEntry", "@opencode/schema/instruction-entry", InstructionEntry),
   ...namespaceTypes("Integration", "@opencode/schema/integration", Integration),
   ...namespaceTypes("Job", "@opencode/schema/job", Job),
+  // JOLLI: Keep generated Effect DTOs tied to their canonical browser-safe schemas.
+  ...namespaceTypes("Jolli", "@opencode/schema/jolli", Jolli),
   typeReference("Location.PublicRef", "@opencode/schema/location", Location.PublicRef),
   typeReference("Location.PublicInfo", "@opencode/schema/location", Location.PublicInfo),
   ...namespaceTypes("Mcp", "@opencode/schema/mcp", Mcp),

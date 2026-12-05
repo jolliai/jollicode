@@ -477,19 +477,20 @@ describe("Jolli course MCP connection", () => {
       yield* TestClock.adjust("999 millis")
       expect(tokens).toEqual(["Bearer token-a"])
       yield* TestClock.adjust("1 millis")
-      yield* Effect.forEach(
-        [2, 3],
-        (settled) =>
-          Effect.gen(function* () {
-            yield* until(
-              "network retry scheduled",
-              Effect.sync(() => attempts.settled === settled && sleeps.pending() === 2),
-              (ready) => ready,
-            )
-            yield* TestClock.adjust("1 second")
-          }),
-        { concurrency: 1, discard: true },
-      )
+      for (const settled of [2, 3]) {
+        // One clock adjustment can also run the following network retry before returning.
+        const progress = yield* until(
+          "network retry scheduled",
+          Effect.sync(() => ({
+            settled: attempts.settled,
+            pending: sleeps.pending(),
+            completed: discovery.pollUnsafe() !== undefined,
+          })),
+          (progress) => progress.completed || (progress.settled >= settled && progress.pending === 2),
+        )
+        if (progress.completed) break
+        yield* TestClock.adjust("1 second")
+      }
       expect(yield* Fiber.join(discovery)).toEqual(configuration)
       expect(attempts.settled).toBe(4)
       expect(tokens).toEqual(["Bearer token-a", "Bearer token-a"])
