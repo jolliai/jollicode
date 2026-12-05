@@ -32,6 +32,7 @@ export interface Snapshot {
   readonly identity: AccountIdentity
   readonly generation: string
   readonly catalog?: CatalogSnapshot
+  readonly error?: JolliApiError
 }
 
 export class Service extends Context.Service<
@@ -40,7 +41,7 @@ export class Service extends Context.Service<
     readonly options: JolliProviderConfig.Options
     readonly catalog: JolliCatalog.Interface
     readonly cached: () => Effect.Effect<Snapshot | undefined, unknown>
-    readonly load: () => Effect.Effect<Snapshot | undefined, unknown>
+    readonly load: (options?: { readonly fresh?: boolean }) => Effect.Effect<Snapshot | undefined, unknown>
     readonly invalidate: () => Effect.Effect<void>
     readonly ensureEgressRules: (
       identity: AccountIdentity,
@@ -191,18 +192,19 @@ export function layer(options: JolliProviderConfig.Options = { mode: "cli" }) {
         yield* auth.assertCurrent(snapshot.identity)
         return { identity: snapshot.identity, generation: state.generation, catalog: cached }
       })
-      const load = Effect.fn("JolliHost.load")(function* () {
+      const load = Effect.fn("JolliHost.load")(function* (options?: { readonly fresh?: boolean }) {
         const snapshot = yield* auth.request()
         if (!snapshot) return undefined
         yield* synchronize(snapshot.identity)
         const generation = state.generation
         const loaded = yield* catalog
-          .loadCatalog(snapshot.request, { timeout: "45 seconds" })
+          .loadCatalog(snapshot.request, { timeout: "45 seconds", fresh: options?.fresh })
           .pipe(Effect.provideService(CurrentRequest, snapshot))
         yield* auth.assertCurrent(snapshot.identity)
-        if (loaded.kind === "unreachable") return yield* Effect.fail(new Error("Jolli model directory is unavailable"))
+        if (loaded.kind === "unreachable")
+          return yield* Effect.fail(new Error("Jolli model directory is unavailable", { cause: loaded.error }))
         if (generation !== state.generation) return yield* Effect.fail(new Error("The Jolli model directory changed"))
-        return { identity: snapshot.identity, generation, catalog: loaded.snapshot }
+        return { identity: snapshot.identity, generation, catalog: loaded.snapshot, error: loaded.error }
       })
       const invalidate = () =>
         Effect.gen(function* () {

@@ -13,6 +13,10 @@ import { FileSystemSearch } from "@opencode/core/filesystem/search"
 import { Credential } from "@opencode/core/credential"
 import { ManagedCredential } from "@opencode/core/managed-credential"
 import { JolliHost } from "@opencode/core/plugin/jolli/host"
+// JOLLI: account-wide APIs and stream leases are shared across all Locations.
+import { JolliApi } from "@opencode/core/plugin/jolli/http-api"
+import { JolliGroupChatApi } from "@opencode/core/plugin/jolli/group-chat-api"
+import { JolliGroupChatExtension } from "./jolli-group-chat-extension"
 import { Config } from "@opencode/core/config"
 import { PermissionSaved } from "@opencode/core/permission/saved"
 import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel"
@@ -122,6 +126,10 @@ const applicationServiceNodes = [
   PushList.node,
   PushSender.node,
   PushWatcher.node,
+  // JOLLI: acquire after native Session services so the daemon keeps its native shutdown order.
+  JolliApi.node,
+  JolliGroupChatApi.node,
+  JolliGroupChatExtension.node,
 ] as const
 const applicationServices = LayerNode.group(applicationServiceNodes)
 

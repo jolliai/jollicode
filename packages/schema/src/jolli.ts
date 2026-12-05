@@ -1,6 +1,10 @@
 export * as Jolli from "./jolli.js"
 
 import { Schema } from "effect"
+import { Agent } from "./agent.js"
+import { Location } from "./location.js"
+import { Model } from "./model.js"
+import { Session } from "./session.js"
 import { optional } from "./schema.js"
 
 /** Public identity of a private server snapshot; instruction bodies never cross this contract. */
@@ -21,6 +25,25 @@ export const CourseSkillReference = Schema.Struct({
   toolCallId: Schema.String,
 }).annotate({ identifier: "Jolli.CourseSkillReference" })
 export interface CourseSkillReference extends Schema.Schema.Type<typeof CourseSkillReference> {}
+
+/** Course admission owns the binding; callers cannot supply metadata, permissions or a task identity. */
+export const StartPayload = Schema.Struct({
+  id: Session.ID.pipe(optional),
+  title: Schema.String.pipe(optional),
+  agent: Agent.ID.pipe(optional),
+  model: Model.Ref.pipe(optional),
+  location: Location.PublicRef.pipe(optional),
+  courseId: Schema.String,
+  assistantId: Schema.String,
+}).annotate({ identifier: "Jolli.StartPayload" })
+export interface StartPayload extends Schema.Schema.Type<typeof StartPayload> {}
+
+/** An opener is display-only; this record never represents admitted student input. */
+export const SessionState = Schema.Struct({
+  opened: Schema.Boolean,
+  opener: Schema.String.pipe(optional),
+}).annotate({ identifier: "Jolli.SessionState" })
+export interface SessionState extends Schema.Schema.Type<typeof SessionState> {}
 
 /**
  * THE COURSE AND ASSISTANT SHAPES THE JOLLI GATEWAY SERVES, AS THIS REPO'S OWN DOMAIN TYPES.
@@ -845,6 +868,16 @@ export const AssignmentAnswer = Schema.Struct({
   assignment: Assignment.pipe(optional),
   message: Schema.String.pipe(optional),
 }).annotate({ identifier: "Jolli.AssignmentAnswer" })
+
+export const StartResult = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("started"), session: Session.Info, opener: Schema.Boolean }),
+  Schema.Struct({
+    status: Schema.Literal("refused"),
+    code: Schema.String.pipe(optional),
+  }),
+  Schema.Struct({ status: Schema.Literal("unreachable") }),
+]).annotate({ identifier: "Jolli.StartResult" })
+export type StartResult = typeof StartResult.Type
 
 export {
   GroupChatID,

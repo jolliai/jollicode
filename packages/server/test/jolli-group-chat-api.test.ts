@@ -1,0 +1,490 @@
+import path from "node:path"
+import { expect } from "bun:test"
+import { OpenCode } from "@opencode/client"
+import { Bus } from "@opencode/core/bus"
+import { JolliAuth } from "@opencode/core/plugin/jolli/auth"
+import { JolliHost } from "@opencode/core/plugin/jolli/host"
+import { JolliGroupChatApi } from "@opencode/core/plugin/jolli/group-chat-api"
+import type { CatalogSnapshot } from "@opencode/core/plugin/jolli/cache"
+import { Context, Deferred, Effect, Fiber, Layer } from "effect"
+import { id, layer, make, org, until } from "../../core/test/fixture/jolli-group-feed"
+import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
+import { testEffect } from "../../core/test/lib/effect"
+import { ServerFetch } from "../src/fetch"
+
+const it = testEffect(layer)
+const authorization = `Basic ${btoa("jolli:secret")}`
+const group = {
+  ownerId: 1,
+  participants: [{ userId: 1, name: "Student", role: "staff", creator: true }],
+  formerPeople: [],
+  aliases: [],
+  mentionable: [],
+  turns: [],
+  composerTargetAssistantId: null,
+}
+const opened = { access: "owner", detail: { title: "Study group", spaceId: 7, kind: "group", group, timeline: [] } }
+const catalog: CatalogSnapshot = {
+  fetchedAt: 0,
+  home: org,
+  courses: [
+    {
+      id: 7,
+      code: "MATH",
+      name: "Math",
+      description: null,
+      status: "published",
+      requiresCoding: true,
+      endsOn: null,
+      viewerRole: "course-student",
+      isStaff: false,
+      org,
+    },
+  ],
+  assistants: {},
+  models: [],
+}
+
+const fixture = Effect.fn(function* (setup: { readonly cachedOnly?: boolean } = {}) {
+  const account = yield* make()
+  const bus = yield* Bus.Service
+  const directory = (yield* tmpdirScoped("jolli-group-api-")).path
+  const channels = new Map<string, Set<ReadableStreamDefaultController<Uint8Array>>>()
+  const loadStarted = yield* Deferred.make<void>()
+  const state = {
+    unavailable: false,
+    revoked: false,
+    active: 0,
+    loads: 0,
+    snapshot: undefined as JolliHost.Snapshot | undefined,
+    hold: undefined as Promise<Response> | undefined,
+    arrived: Promise.withResolvers<void>(),
+    requests: [] as { method: string; path: string; org: string | null; body: unknown }[],
+  }
+  const gateway = yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        idleTimeout: 0,
+        async fetch(request) {
+          const url = new URL(request.url)
+          const route = url.pathname
+          state.requests.push({
+            method: request.method,
+            path: route,
+            org: request.headers.get("x-org-slug"),
+            body: request.headers.get("content-type")?.includes("application/json") ? await request.json() : null,
+          })
+          if (route === "/api/me/courses") return Response.json({ home: org, courses: [{ id: 7, org }] })
+          if (route === "/api/auth/session-config")
+            return Response.json({ groupChatsEnabled: true, voice: { input: true, readAloud: true } })
+          if (route === "/api/profile") return Response.json({ userId: 1 })
+          if (route === "/api/mercure/config") return Response.json({ enabled: false })
+          if (route.endsWith("/turn-baseline")) return Response.json({ running: false })
+          if (route.endsWith("/stream")) {
+            const peers = channels.get(route) ?? new Set<ReadableStreamDefaultController<Uint8Array>>()
+            channels.set(route, peers)
+            const attached: { current?: ReadableStreamDefaultController<Uint8Array> } = {}
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  attached.current = controller
+                  peers.add(controller)
+                  state.active++
+                  controller.enqueue(new TextEncoder().encode('data: {"type":"connected"}\n\n'))
+                },
+                cancel() {
+                  if (attached.current && peers.delete(attached.current)) state.active--
+                },
+              }),
+              { headers: { "content-type": "text/event-stream" } },
+            )
+          }
+          if (route === "/api/me/agent-convos")
+            return state.unavailable
+              ? Response.json({}, { status: 503 })
+              : Response.json({
+                  convos: [
+                    {
+                      id: "chat-1",
+                      kind: "group",
+                      title: "Study group",
+                      courseSpaceId: 7,
+                      updatedAt: "2026-12-04T00:00:00Z",
+                      org,
+                      ownership: "owned",
+                    },
+                  ],
+                  unavailable: [],
+                })
+          if (route.endsWith("/open")) {
+            if (state.hold) {
+              state.arrived.resolve()
+              return state.hold
+            }
+            if (state.revoked) return Response.json({ code: "conversation_access_revoked" }, { status: 404 })
+            return state.unavailable ? Response.json({}, { status: 503 }) : Response.json(opened)
+          }
+          if (route === "/api/courses/7/group-chats" && request.method === "POST")
+            return Response.json({ publicSessionId: "new-group" })
+          if (route === "/api/courses/7/group-chats/people") return Response.json(group.participants)
+          if (route === "/api/courses/7/readings") return Response.json({ readings: [] })
+          if (route === "/api/courses/7/materials/8/view") return Response.json({ title: "Reference material" })
+          if (route === "/api/spaces/7/members") return Response.json({ members: group.participants })
+          if (route === "/api/courses/7/groups") return Response.json({ groups: [] })
+          if (route === "/api/attachments/10") return Response.json({ id: 10, index: { status: "ready" } })
+          if (route.startsWith("/api/agent/convos/chat-1")) return Response.json({ success: true })
+          return Response.json({ error: "Unknown fixture route" }, { status: 404 })
+        },
+      }),
+    ),
+    (server) => Effect.promise(() => server.stop(true)),
+  )
+  const auth: JolliAuth.Interface = {
+    ...account.auth,
+    request: (scope) =>
+      account.auth.request().pipe(
+        Effect.map(
+          (snapshot) =>
+            snapshot && {
+              ...snapshot,
+              request: { ...snapshot.request, origin: gateway.url.origin, ...(scope ? { scope } : {}) },
+            },
+        ),
+      ),
+  }
+  const server = yield* ServerFetch.makeWithContext(
+    {
+      password: "secret",
+      app: { channel: "dev", version: "test" },
+      database: { path: path.join(directory, "server.db") },
+      config: {
+        directory,
+        project: false,
+        claude: false,
+        content: JSON.stringify({ experimental: { jolli_login: true, jolli_session: true, jolli_group_chat: true } }),
+      },
+      models: { fetch: false },
+      fs: { filewatcher: false },
+    },
+    {
+      overrides: [
+        JolliAuth.node.replace(Layer.succeed(JolliAuth.Service, auth)),
+        Bus.node.replace(Layer.succeed(Bus.Service, bus)),
+        ...(setup.cachedOnly
+          ? [
+              JolliHost.node.replace(
+                JolliHost.node.mapLayer((base) =>
+                  Layer.effect(
+                    JolliHost.Service,
+                    Effect.gen(function* () {
+                      const host = yield* JolliHost.Service
+                      return {
+                        ...host,
+                        cached: () => Effect.sync(() => state.snapshot),
+                        load: () =>
+                          Effect.sync(() => {
+                            state.loads++
+                          }).pipe(
+                            Effect.andThen(Deferred.succeed(loadStarted, undefined)),
+                            Effect.andThen(Effect.never),
+                          ),
+                      }
+                    }),
+                  ).pipe(Layer.provide(base)),
+                ),
+              ),
+            ]
+          : []),
+      ],
+    },
+  )
+  const options = {
+    baseUrl: "http://opencode.local",
+    headers: { authorization },
+    fetch: Object.assign(
+      (input: string | URL | Request, init?: RequestInit) => server.handler(new Request(input, init)),
+      { preconnect: fetch.preconnect },
+    ),
+  }
+  return {
+    account,
+    state,
+    loadStarted,
+    client: OpenCode.make(options),
+    observer: OpenCode.make(options),
+    server,
+    groups: Context.get(server.context, JolliGroupChatApi.Service),
+    directory,
+    push: (frame: object) =>
+      channels
+        .get("/api/agent/convos/chat-1/stream")
+        ?.forEach((controller) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`))),
+  }
+})
+
+it.live("lists chats from cached catalogue metadata without waiting for an unfinished refresh", () =>
+  Effect.gen(function* () {
+    const api = yield* fixture({ cachedOnly: true })
+    const identity = yield* api.account.auth.current()
+    if (!identity) return yield* Effect.die("Expected signed-in fixture")
+    api.state.snapshot = { identity, generation: "cached", catalog }
+    // HTTP flag resolution starts Location plugins, whose independent catalogue refresh is allowed.
+    const groups = api.groups
+    const list = () =>
+      Effect.raceFirst(
+        groups.list(),
+        Deferred.await(api.loadStarted).pipe(
+          Effect.andThen(Effect.die("Group chat list waited for catalogue refresh")),
+        ),
+      )
+    expect(yield* groups.get(id)).toMatchObject({ status: "ok", source: "server" })
+    expect(yield* list()).toMatchObject({ status: "ok", complete: true, chats: [{ id, courseId: "7" }] })
+    api.state.unavailable = true
+    expect(yield* list()).toMatchObject({
+      status: "ok",
+      source: "cache",
+      chats: [{ id, courseId: "7", courseCode: "MATH" }],
+    })
+    expect(api.state.loads).toBe(0)
+  }),
+)
+
+it.live("ignores the previous account's catalogue and offline chats after an account switch", () =>
+  Effect.gen(function* () {
+    const api = yield* fixture({ cachedOnly: true })
+    const identity = yield* api.account.auth.current()
+    if (!identity) return yield* Effect.die("Expected signed-in fixture")
+    api.state.snapshot = { identity, generation: "old-account", catalog }
+    const groups = api.groups
+    const list = () =>
+      Effect.raceFirst(
+        groups.list(),
+        Deferred.await(api.loadStarted).pipe(
+          Effect.andThen(Effect.die("Group chat list waited for catalogue refresh")),
+        ),
+      )
+    const initial = yield* groups.get(id)
+    yield* api.account.login("different-student", "different-token")
+    // Keep returning the old snapshot to exercise the caller's account boundary independently of the host cache.
+    expect(yield* list()).toMatchObject({ status: "ok", complete: false, chats: [{ id }] })
+    api.state.unavailable = true
+    const empty = yield* list()
+    expect(empty).toMatchObject({ status: "ok", source: "cache", chats: [] })
+    expect(empty.owner).not.toBe(initial.owner)
+    api.state.unavailable = false
+    const current = yield* groups.get(id)
+    expect(current.owner).not.toBe(initial.owner)
+    api.state.unavailable = true
+    expect(yield* list()).toMatchObject({
+      status: "ok",
+      source: "cache",
+      owner: current.owner,
+      chats: [{ id, courseCode: "" }],
+    })
+    expect(api.state.loads).toBe(0)
+  }),
+)
+
+it.live("dispatches generated JSON APIs to scoped group-chat resources and actions", () =>
+  Effect.gen(function* () {
+    const api = yield* fixture()
+    const client = api.client.experimental.jolli
+    yield* Effect.promise(async () => {
+      expect(await client.groupChat.list()).toMatchObject({
+        status: "ok",
+        chats: [{ id, title: "Study group" }],
+        enabledCourseIds: ["7"],
+      })
+      expect(await client.groupChat.get({ chatID: id })).toMatchObject({
+        status: "ok",
+        chat: { id, viewerId: 1, courseId: "7" },
+        source: "server",
+      })
+      expect(await client.groupChat.create({ courseId: "7", participantIds: [1], title: "New" })).toEqual({
+        status: "ok",
+        createdId: "school:course:new-group",
+      })
+      expect(await client.groupChat.people({ courseId: "7" })).toMatchObject({
+        status: "ok",
+        people: group.participants,
+      })
+      await client.groupChat.cancel({ chatID: id })
+      await client.groupChat.rename({ chatID: id, title: "Renamed" })
+      await client.groupChat.addPeople({ chatID: id, userIds: [2] })
+      await client.groupChat.removePerson({ chatID: id, userId: "2" })
+      await client.groupChat.read({ chatID: id, seq: 3 })
+      await client.groupChat.target({ chatID: id })
+      expect(await client.groupChat.features({ chatID: id })).toMatchObject({
+        status: "ok",
+        resource: { input: true, readAloud: true },
+      })
+      expect(await client.groupChat.materials({ courseId: "7" })).toEqual({ status: "ok", resource: { readings: [] } })
+      expect(await client.groupChat.share.get({ chatID: id })).toMatchObject({
+        status: "ok",
+        resource: { role: "staff" },
+      })
+      await client.groupChat.share.add({ chatID: id, subject: "everyone" })
+      await client.groupChat.share.remove({ chatID: id, subject: "everyone" })
+      await client.groupChat.share.removeGroup({ chatID: id, groupId: "4" })
+      expect(await client.groupChat.attachment.status({ chatID: id, attachmentId: "10" })).toEqual({
+        status: "ok",
+        resource: { id: 10, index: { status: "ready" } },
+      })
+      expect(await client.groupChat.post({ chatID: id, message: "Hi", clientRequestId: "plain-message" })).toEqual({
+        status: "ok",
+      })
+      expect(
+        await client.reference.read({
+          target: { kind: "course", courseId: "7" },
+          reference: { kind: "material", materialId: 8 },
+          operation: "read",
+        }),
+      ).toEqual({ status: "ok", resource: { title: "Reference material" } })
+      expect(api.state.requests).toContainEqual({
+        method: "PUT",
+        path: "/api/agent/convos/chat-1/composer-target",
+        org: null,
+        body: { assistantId: null },
+      })
+      expect(api.state.requests.find((request) => request.path.endsWith("/messages"))?.body).toMatchObject({
+        sentFrom: "jolli_code",
+      })
+      expect(api.state.requests).toContainEqual({
+        method: "POST",
+        path: "/api/agent/convos/chat-1/shares",
+        org: null,
+        body: { subjectUserId: "everyone", access: "view" },
+      })
+    })
+  }),
+)
+
+it.live("serves confirmed offline copies, purges revocation and rejects results from a replaced account", () =>
+  Effect.gen(function* () {
+    const api = yield* fixture()
+    const client = api.client.experimental.jolli.groupChat
+    const initial = yield* Effect.promise(() => client.get({ chatID: id }))
+    expect(initial.status).toBe("ok")
+    api.state.unavailable = true
+    expect(yield* Effect.promise(() => client.get({ chatID: id }))).toMatchObject({
+      status: "ok",
+      source: "cache",
+      owner: initial.owner,
+    })
+    expect(yield* Effect.promise(() => client.list())).toMatchObject({ status: "ok", source: "cache", chats: [{ id }] })
+    api.state.revoked = true
+    expect(yield* Effect.promise(() => client.get({ chatID: id }))).toMatchObject({ status: "revoked" })
+    api.state.revoked = false
+    expect(yield* Effect.promise(() => client.get({ chatID: id }))).toEqual({ status: "unreachable" })
+    api.state.unavailable = false
+    const reply = Promise.withResolvers<Response>()
+    api.state.hold = reply.promise
+    const pending = yield* Effect.promise(() => client.get({ chatID: id })).pipe(
+      Effect.forkChild({ startImmediately: true }),
+    )
+    yield* Effect.promise(() => api.state.arrived.promise)
+    yield* api.account.login("different-student", "different-token")
+    reply.resolve(Response.json(opened))
+    expect(yield* Fiber.join(pending)).toMatchObject({ status: "refused", code: "account_changed", httpStatus: 409 })
+  }),
+)
+
+it.live("returns invalid voice input as 400 and signed-out raw operations as 401", () =>
+  Effect.gen(function* () {
+    const api = yield* fixture()
+    yield* Effect.promise(async () => {
+      await Promise.all(
+        ['{"messageId":"bad","segment":0}', "{"].map(async (body) => {
+          const invalid = await api.server.handler(
+            new Request(`http://opencode.local/api/experimental/jolli/group-chat/${id}/voice/read-aloud`, {
+              method: "POST",
+              headers: { authorization, "content-type": "application/json" },
+              body,
+            }),
+          )
+          expect(invalid.status).toBe(400)
+        }),
+      )
+    })
+    yield* api.account.logout()
+    yield* Effect.promise(async () => {
+      const response = await api.server.handler(
+        new Request(`http://opencode.local/api/experimental/jolli/group-chat/${id}/voice/session`, {
+          method: "DELETE",
+          headers: { authorization },
+        }),
+      )
+      expect(response.status).toBe(401)
+      expect(await response.json()).toMatchObject({ _tag: "JolliGroupChatSignedOutError" })
+    })
+  }),
+)
+
+it.live("bridges real event-route streams only after generated subscribe and watch calls", () =>
+  Effect.gen(function* () {
+    const api = yield* fixture()
+    const abort = yield* Effect.acquireRelease(
+      Effect.sync(() => new AbortController()),
+      (controller) => Effect.sync(() => controller.abort()),
+    )
+    const observerAbort = yield* Effect.acquireRelease(
+      Effect.sync(() => new AbortController()),
+      (controller) => Effect.sync(() => controller.abort()),
+    )
+    yield* Effect.promise(async () => {
+      const first = api.client.event.subscribe({ signal: abort.signal })[Symbol.asyncIterator]()
+      const second = api.observer.event
+        .subscribe({
+          types: [
+            "session.created",
+            "jolli.groupChat.answer",
+            "jolli.groupChat.changed",
+            "jolli.groupChat.listChanged",
+          ],
+          signal: observerAbort.signal,
+        })
+        [Symbol.asyncIterator]()
+      const connected = await first.next()
+      if (connected.done || connected.value.type !== "server.connected") throw new Error("Expected connected event")
+      const stream = connected.value.data.stream
+      if (!stream) throw new Error("Expected stream ID")
+      const observerConnected = await second.next()
+      if (observerConnected.done || observerConnected.value.type !== "server.connected")
+        throw new Error("Expected observer connected event")
+      const observerStream = observerConnected.value.data.stream
+      if (!observerStream) throw new Error("Expected observer stream ID")
+      await api.client.experimental.jolli.groupChat.subscribe({ stream })
+      await api.client.experimental.jolli.groupChat.watch({
+        chatID: id,
+        stream,
+        active: true,
+      })
+      await until(() => api.state.requests.some((request) => request.path.endsWith("/turn-baseline")))
+      api.push({ type: "content_chunk", content: "through public event stream" })
+      const next = async (): Promise<void> => {
+        const event = (await first.next()).value
+        if (event.type !== "jolli.groupChat.answer" || event.data.content !== "through public event stream")
+          return next()
+      }
+      await next()
+      await api.client.session.create({ location: { directory: api.directory } })
+      expect((await second.next()).value.type).toBe("session.created")
+      await api.observer.experimental.jolli.groupChat.subscribe({ stream: observerStream })
+      await api.observer.experimental.jolli.groupChat.watch({ chatID: id, stream: observerStream, active: true })
+      abort.abort()
+      await first.return?.()
+      api.push({ type: "content_chunk", content: "the second lease survives" })
+      const remaining = async (): Promise<void> => {
+        const event = (await second.next()).value
+        if (event.type !== "jolli.groupChat.answer" || event.data.content !== "the second lease survives")
+          return remaining()
+      }
+      await remaining()
+      expect(api.state.active).toBeGreaterThan(0)
+      observerAbort.abort()
+    })
+    yield* Effect.promise(() => until(() => api.state.active === 0))
+  }),
+)

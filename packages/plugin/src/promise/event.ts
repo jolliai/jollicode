@@ -1,8 +1,9 @@
 import type { OpenCodeEvent } from "@opencode/client"
+import type { EventSubscribeInput } from "@opencode/client/effect/api"
 import type { SelectedEvent, SubscribeOptions } from "@opencode/client/promise/api"
 
-// Space events go only to event stream subscribers of their space, never to plugins.
-type EventType = Exclude<OpenCodeEvent["type"], "server.connected" | `experimental.space.${string}`>
+// Feed extensions deliver directly to subscribed streams; plugin subscriptions only select Bus and RPC events.
+export type EventType = NonNullable<EventSubscribeInput["types"]>[number]
 
 export interface EventDomain {
   readonly subscribe: <Type extends EventType = EventType>(

@@ -10,7 +10,7 @@ import { KVTable } from "../../kv/sql.js"
 import { SessionStore } from "../../session/store.js"
 import type { AccountIdentity } from "./gateway-auth.js"
 
-interface Interface {
+export interface Interface {
   readonly allows: (sessionID: Session.ID, identity: AccountIdentity, reserve?: boolean) => Effect.Effect<boolean>
 }
 

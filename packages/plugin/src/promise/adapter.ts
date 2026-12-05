@@ -12,6 +12,7 @@ import { AssertInput } from "../permission.js"
 import type { Plugin } from "./plugin.js"
 import type { Info, ToolHooks } from "./tool.js"
 import type { RpcDomain, RpcHandlers } from "./rpc.js"
+import type { EventType } from "./event.js"
 
 type HostRegistration = { readonly dispose: Effect.Effect<void> }
 type Registration = { readonly dispose: () => Promise<void> }
@@ -370,11 +371,7 @@ export function fromPromise(plugin: Plugin) {
             activate: adaptApiMethod(CredentialEndpoints["credential.activate"], host.credential.activate),
           },
           event: {
-            subscribe: <
-              Type extends Exclude<OpenCodeEvent["type"], "server.connected" | `experimental.space.${string}`>,
-            >(
-              options?: SubscribeOptions<Type>,
-            ) =>
+            subscribe: <Type extends EventType>(options?: SubscribeOptions<Type>) =>
               streams(
                 host.event.subscribe({ types: options?.types }).pipe(
                   Stream.mapEffect((event) => encodeOpenCodeEvent(event)),
