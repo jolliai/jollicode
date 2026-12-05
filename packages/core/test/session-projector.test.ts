@@ -10,6 +10,8 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Bus } from "@opencode/core/bus"
 import { Event } from "@opencode/schema/event"
 import { EventTable } from "@opencode/core/event/sql"
+import { KVTable } from "@opencode/core/kv/sql"
+import { JolliSessionOpen } from "@opencode/core/plugin/jolli/session-open"
 import { Model } from "@opencode/core/model"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
@@ -127,6 +129,43 @@ const seedSession = (overrides?: Partial<typeof SessionTable.$inferInsert>) =>
   })
 
 describe("SessionProjector", () => {
+  it.effect("replays admitted metadata identically with or without a local opener record", () =>
+    Effect.gen(function* () {
+      const db = yield* seedSession()
+      const bus = yield* Bus.Service
+      const store = yield* SessionStore.Service
+      const metadata = { jolli: { courseId: "shared:math:7", assistantId: "shared:math:8" }, label: "Admitted" }
+      const event = {
+        id: Event.ID.create(),
+        created: 1,
+        aggregateID: sessionID,
+        seq: 0,
+        type: Bus.versionedType(SessionEvent.MetadataUpdated.type, 1),
+        data: { sessionID, metadata },
+      }
+
+      yield* bus.replay(event)
+      const withoutOpener = yield* store.get(sessionID)
+      expect(withoutOpener?.metadata).toEqual(metadata)
+
+      yield* bus.remove(sessionID)
+      yield* db
+        .update(SessionTable)
+        .set({ metadata: null, time_updated: 0 })
+        .where(eq(SessionTable.id, sessionID))
+        .run()
+      yield* db
+        .insert(KVTable)
+        .values({ key: JolliSessionOpen.key(sessionID), value: {} })
+        .run()
+      yield* bus.replay(event)
+      expect(yield* store.get(sessionID)).toEqual(withoutOpener)
+      expect(yield* db.select().from(EventTable).where(eq(EventTable.aggregate_id, sessionID)).all()).toMatchObject([
+        { id: event.id, seq: 0, data: event.data },
+      ])
+    }),
+  )
+
   it.effect("does not settle a pending manual compaction on an auto failure", () =>
     Effect.gen(function* () {
       const db = yield* seedSession()

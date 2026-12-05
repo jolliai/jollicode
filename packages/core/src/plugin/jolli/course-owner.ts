@@ -9,8 +9,11 @@ import { Database } from "../../database/database.js"
 import { KVTable } from "../../kv/sql.js"
 import { SessionStore } from "../../session/store.js"
 import type { AccountIdentity } from "./gateway-auth.js"
+import { JolliCourseOwnerKey } from "./course-owner-key.js"
 
-interface Interface {
+export { key } from "./course-owner-key.js"
+
+export interface Interface {
   readonly allows: (sessionID: Session.ID, identity: AccountIdentity, reserve?: boolean) => Effect.Effect<boolean>
 }
 
@@ -48,7 +51,7 @@ const layer = Layer.effect(
           if (source === undefined) break
           id = source
         }
-        const key = `jolli:course-owner:${id}`
+        const key = JolliCourseOwnerKey.key(id)
         const owner = fingerprint(identity)
         // Two processes racing the first request must agree on the account before any course data is sent.
         if (reserve && id === sessionID)

@@ -357,6 +357,7 @@ export function make(input: {
     throw new JolliApiError({
       path,
       status: response.status,
+      responseStatus: response.status,
       // Tenant refusals such as `sso_required` put their code in `error` on some servers.
       code: detail?.code ?? (detail?.error && /^[a-z][a-z0-9_]*$/.test(detail.error) ? detail.error : undefined),
       explanation: detail?.error,

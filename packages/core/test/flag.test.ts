@@ -30,7 +30,7 @@ const document = (experimental?: ConstructorParameters<typeof ConfigExperimental
     info: new Info(experimental === undefined ? {} : { experimental: new ConfigExperimental.Info(experimental) }),
   })
 
-// todo is opt-in only, so the build defaults and both wildcards leave it off.
+// Opt-in-only flags stay off for build defaults and both wildcards.
 const every = (
   state: Flag.State,
   opencode_api: Flag.State = { enabled: false, source: "default" },
@@ -39,6 +39,7 @@ const every = (
   todo: { enabled: false, source: "default" },
   jolli_session: { enabled: false, source: "default" },
   jolli_course_egress: { enabled: false, source: "default" },
+  jolli_group_chat: { enabled: false, source: "default" },
   opencode_api,
 })
 
@@ -54,7 +55,7 @@ describe("Flag.resolve", () => {
     )
   })
 
-  test.each(["todo", "jolli_session"] as const)(
+  test.each(["todo", "jolli_session", "jolli_group_chat"] as const)(
     "%s is opt-in only: on only when named in OPENCODE_FLAGS or experimental.%s",
     (key) => {
       expect(Flag.resolve({ entries: [], channel: "dev", overrides: "all" })[key]).toEqual({

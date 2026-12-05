@@ -1,5 +1,6 @@
 import { expect } from "bun:test"
-import { Clock, Effect, Layer } from "effect"
+import { utimes } from "node:fs/promises"
+import { Clock, Context, Effect, Layer, Scope } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -11,6 +12,7 @@ import { Database } from "../../../src/database/database.js"
 import { ManagedCredential } from "../../../src/managed-credential.js"
 import { JolliAuth } from "../../../src/plugin/jolli/auth.js"
 import { JolliHost } from "../../../src/plugin/jolli/host.js"
+import { JolliAccountMemory } from "../../../src/plugin/jolli/account-memory.js"
 import { JolliCredentialIdentity } from "../../../src/plugin/jolli/credential-identity.js"
 import { JolliCredentialMirror } from "../../../src/plugin/jolli/credential-mirror.js"
 import { JolliCredentialTable } from "../../../src/plugin/jolli/sql.js"
@@ -28,8 +30,13 @@ const withHost = <A, E>(
     | Database.Service
     | Global.Service
     | ConfigHost.Service
+    | JolliAccountMemory.Service
+    | HttpClient.HttpClient
+    | Scope.Scope
   >,
   divergent = false,
+  seen?: string[],
+  reply?: (path: string) => Response | undefined,
 ) =>
   Effect.gen(function* () {
     const directory = yield* tmpdirScoped()
@@ -43,6 +50,7 @@ const withHost = <A, E>(
           return HttpClient.make((request) =>
             Effect.gen(function* () {
               const path = new URL(request.url).pathname
+              seen?.push(path)
               if (divergent && path === "/api/agent/models")
                 yield* database.db
                   .update(JolliCredentialTable)
@@ -50,7 +58,8 @@ const withHost = <A, E>(
                   .where(eq(JolliCredentialTable.id, "student"))
                   .run()
                   .pipe(Effect.orDie)
-              const response = path === "/api/me/courses" ? new Response("", { status: 404 }) : Response.json([])
+              const response =
+                reply?.(path) ?? (path === "/api/me/courses" ? new Response("", { status: 404 }) : Response.json([]))
               return HttpClientResponse.fromWeb(request, response)
             }).pipe(Effect.orDie),
           )
@@ -67,6 +76,8 @@ const withHost = <A, E>(
             Database.node,
             Global.node,
             ConfigHost.node,
+            JolliAccountMemory.node,
+            httpClient,
           ]),
           [
             httpClient.replace(remote),
@@ -101,6 +112,63 @@ const login = Effect.gen(function* () {
       "https://auth.jolli.ai",
       yield* Clock.currentTimeMillis,
     ),
+  )
+})
+
+it.live("uses the fresh option to refresh even a standing catalog snapshot", () => {
+  const seen: string[] = []
+  return withHost(
+    Effect.gen(function* () {
+      const host = yield* JolliHost.Service
+      yield* login
+      yield* host.load()
+      const loaded = seen.length
+      expect(loaded).toBeGreaterThan(0)
+      yield* host.load()
+      expect(seen).toHaveLength(loaded)
+      yield* host.load({ fresh: true })
+      expect(seen.length).toBeGreaterThan(loaded)
+    }),
+    false,
+    seen,
+  )
+})
+
+it.live("serves an expired snapshot and retains 401 diagnostics while reconciling the credential once", () => {
+  const state = { refused: 0, expired: false }
+  return withHost(
+    Effect.gen(function* () {
+      const auth = yield* JolliAuth.Service
+      yield* login
+      const host = Context.get(
+        yield* Layer.build(JolliHost.layer()).pipe(
+          Effect.provideService(JolliAuth.Service, {
+            ...auth,
+            refused: () =>
+              Effect.sync(() => {
+                state.refused++
+                return undefined
+              }),
+          }),
+        ),
+        JolliHost.Service,
+      )
+      const initial = yield* host.load()
+      if (!initial?.catalog) return yield* Effect.die("Expected initial catalog snapshot")
+      const account = yield* auth.request()
+      if (!account) return yield* Effect.die("Expected fixture account")
+      const expired = new Date(Date.now() - 6 * 60_000)
+      yield* Effect.promise(() => utimes(host.catalog.catalogCachePath(account.request), expired, expired))
+      state.expired = true
+      const stale = yield* host.load()
+      expect(stale?.catalog).toMatchObject(initial.catalog)
+      expect(stale?.error?.status).toBe(401)
+      expect(state.refused).toBe(1)
+    }),
+    false,
+    undefined,
+    (path) =>
+      state.expired && path === "/api/agent/models" ? Response.json({ error: "Expired" }, { status: 401 }) : undefined,
   )
 })
 

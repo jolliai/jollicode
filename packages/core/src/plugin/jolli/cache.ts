@@ -61,6 +61,8 @@ export interface LoadOptions {
   readonly timeout?: Duration.Input
 
   readonly fresh?: boolean
+  /** Wait for a partial snapshot's shared retry instead of returning its stale answer immediately. */
+  readonly wait?: boolean
 }
 
 type RefreshAsk = {
@@ -530,20 +532,32 @@ export const make = Effect.fn("JolliCatalog.make")(function* (input: {
     started: string,
     options?: LoadOptions,
   ) {
+    const pending = options?.wait && !options.fresh ? shared.get(`${file}|${started}`) : undefined
+    if (pending) return yield* awaitRefresh(request, file, started, pending, options)
     const requested = yield* Clock.currentTimeMillis
     if (!options?.fresh && (yield* isFresh(file))) {
       const cached = yield* readSnapshot(file)
-      if (cached && (cached.fetchedAt ?? requested) <= requested && (yield* stands(file, cached)))
+      if (cached && (cached.fetchedAt ?? requested) <= requested && (yield* stands(file, cached))) {
+        // A retry can touch the file while the reads above wait, making its stale answer look fresh.
+        const pending = options?.wait ? shared.get(`${file}|${started}`) : undefined
+        if (pending) return yield* awaitRefresh(request, file, started, pending, options)
         return {
           kind: "ok",
           snapshot: cached,
           error: failureOver(file, request, cached, started),
         } satisfies CatalogLoad
+      }
       // Serve a usable snapshot without waiting for a file lock. The background refresh marks the retry
       // after acquiring its lease. A concurrent retry can satisfy it by publishing or touching the file.
       const answeredAt = cached?.fetchedAt ?? Number.NEGATIVE_INFINITY
       if (cached && answeredAt <= requested && requested - answeredAt < Duration.toMillis(TTL)) {
-        yield* refreshShared(request, file, { requested, since: answeredAt + 1, fresh: false, generation: started })
+        const attempt = yield* refreshShared(request, file, {
+          requested,
+          since: answeredAt + 1,
+          fresh: false,
+          generation: started,
+        })
+        if (options?.wait) return yield* awaitRefresh(request, file, started, attempt, options)
         return {
           kind: "ok",
           snapshot: cached,
@@ -558,6 +572,16 @@ export const make = Effect.fn("JolliCatalog.make")(function* (input: {
       fetchedAt !== undefined && fetchedAt > (yield* Clock.currentTimeMillis) ? fetchedAt : undefined
     const ask = { requested, since: requested, fresh: options?.fresh ?? false, generation: started, futureSnapshot }
     const attempt = ask.fresh ? yield* forkRefresh(request, file, ask) : yield* refreshShared(request, file, ask)
+    return yield* awaitRefresh(request, file, started, attempt, options)
+  })
+
+  const awaitRefresh = Effect.fn("Jolli.awaitRefresh")(function* (
+    request: GatewayRequest,
+    file: string,
+    started: string,
+    attempt: Fiber.Fiber<Refreshed>,
+    options: LoadOptions | undefined,
+  ) {
     const refreshed = yield* Fiber.join(attempt).pipe(
       Effect.timeout(options?.timeout ?? REFRESH_DEADLINE),
       Effect.catchCause((cause) => Effect.succeed(refreshFailed(file, cause))),

@@ -43,6 +43,7 @@ import {
   InvalidListCursorError,
   MessageDecodeError,
   MessageNotFoundError,
+  MetadataConflictError,
   NotFoundError,
   PromptConflictError,
   ShellStartError,
@@ -124,6 +125,7 @@ export {
   InvalidListCursorError,
   MessageDecodeError,
   MessageNotFoundError,
+  MetadataConflictError,
   NotFoundError,
   PromptConflictError,
   ShellStartError,
@@ -215,7 +217,7 @@ export interface Interface {
   readonly setMetadata: (input: {
     sessionID: SessionSchema.ID
     metadata: SessionSchema.Metadata
-  }) => Effect.Effect<void, NotFoundError>
+  }) => Effect.Effect<void, NotFoundError | MetadataConflictError>
   readonly setPermissions: (input: {
     sessionID: SessionSchema.ID
     permissions: Permission.Ruleset

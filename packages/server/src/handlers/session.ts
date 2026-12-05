@@ -242,31 +242,37 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         "session.update",
         Effect.fn(function* (ctx) {
           const info = yield* requireSession(ctx.params.sessionID)
-          if (ctx.payload.title !== undefined) {
-            if (ctx.payload.title) {
-              yield* session
-                .rename({ sessionID: ctx.params.sessionID, title: ctx.payload.title })
-                .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
-            } else {
-              yield* SessionTitle.Service.use((title) => title.generate(ctx.params.sessionID)).pipe(
-                instances.provide(info),
-                locationErrors,
-              )
-            }
-          }
-          if (ctx.payload.metadata !== undefined)
-            yield* session
-              .setMetadata({ sessionID: ctx.params.sessionID, metadata: ctx.payload.metadata })
-              .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
-          if (ctx.payload.permissions !== undefined)
-            yield* session
-              .setPermissions({ sessionID: ctx.params.sessionID, permissions: ctx.payload.permissions })
-              .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
-          if (ctx.payload.archived !== undefined)
-            yield* (ctx.payload.archived ? session.archive : session.unarchive)(ctx.params.sessionID).pipe(
-              Effect.catchTag("Session.NotFoundError", missingSession),
-            )
-          return HttpApiSchema.NoContent.make()
+          const update = (regenerate = Effect.void) =>
+            Effect.gen(function* () {
+              if (ctx.payload.metadata !== undefined)
+                yield* session.setMetadata({ sessionID: ctx.params.sessionID, metadata: ctx.payload.metadata }).pipe(
+                  Effect.catchTag(
+                    "Session.MetadataConflictError",
+                    (error) => new InvalidRequestError({ message: error.message, field: "metadata" }),
+                  ),
+                  Effect.catchTag("Session.NotFoundError", missingSession),
+                )
+              if (ctx.payload.title)
+                yield* session
+                  .rename({ sessionID: ctx.params.sessionID, title: ctx.payload.title })
+                  .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+              yield* regenerate
+              if (ctx.payload.permissions !== undefined)
+                yield* session
+                  .setPermissions({ sessionID: ctx.params.sessionID, permissions: ctx.payload.permissions })
+                  .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+              if (ctx.payload.archived !== undefined)
+                yield* (ctx.payload.archived ? session.archive : session.unarchive)(ctx.params.sessionID).pipe(
+                  Effect.catchTag("Session.NotFoundError", missingSession),
+                )
+              return HttpApiSchema.NoContent.make()
+            })
+          if (ctx.payload.title !== "") return yield* update()
+          // Resolve regeneration's Location before changing metadata, keeping generation in its instance context.
+          return yield* SessionTitle.Service.use((title) => update(title.generate(ctx.params.sessionID))).pipe(
+            instances.provide(info),
+            locationErrors,
+          )
         }),
       )
       .handle(

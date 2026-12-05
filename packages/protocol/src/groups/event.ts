@@ -2,6 +2,7 @@ import { Space } from "@opencode/schema/space"
 import { Event } from "@opencode/schema/event"
 import { EventManifest } from "@opencode/schema/event-manifest"
 import { Location } from "@opencode/schema/location"
+import { JolliGroupChatEvent } from "@opencode/schema/jolli-group-chat-event"
 import type { Definition } from "@opencode/schema/event"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
@@ -26,6 +27,8 @@ const schema = <const Definitions extends ReadonlyArray<Definition>>(definitions
     ...definitions,
     // Sent only by the event feed to streams subscribed to their space, never on the bus, so plugins do not see them.
     ...Space.Event.Definitions,
+    // JOLLI: Sent only by EventFeed to explicitly subscribed streams, never on the Bus.
+    ...JolliGroupChatEvent.Event.Definitions,
     rpcEvent,
     ...(definitions.some((definition) => definition.type === "server.connected")
       ? []

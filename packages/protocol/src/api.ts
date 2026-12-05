@@ -31,6 +31,8 @@ import { UsageGroup } from "./groups/usage.js"
 import { FlagGroup } from "./groups/flag.js"
 import { makeMcpGroup } from "./groups/mcp.js"
 import { CredentialGroup } from "./groups/credential.js"
+// JOLLI: Keep the experimental application API in its own group.
+import { makeJolliGroup } from "./groups/jolli.js"
 import { ProjectGroup } from "./groups/project.js"
 import { WorktreeGroup } from "./groups/worktree.js"
 import { VcsGroup } from "./groups/vcs.js"
@@ -104,6 +106,7 @@ type ApiGroups<
   | typeof VoiceGroup
   | typeof ExperimentalGroup
   | typeof CredentialGroup
+  | ReturnType<typeof makeJolliGroup<SessionLocationId, SessionLocationService>>
   | typeof ProjectGroup
   | LocationGroups<LocationId>
   | LocationGroup<LocationId, LocationService>
@@ -180,6 +183,8 @@ const makeApiFromGroup = <
     .add(IntegrationGroup.middleware(locationMiddleware))
     .add(makeMcpGroup(locationMiddleware))
     .add(CredentialGroup)
+    // JOLLI: Only session-owned routes use the native session Location middleware.
+    .add(makeJolliGroup(sessionLocationMiddleware))
     .add(ProjectGroup)
     .add(makeFormGroup(locationMiddleware))
     .add(makePermissionGroup(locationMiddleware, sessionLocationMiddleware))

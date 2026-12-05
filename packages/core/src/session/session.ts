@@ -94,8 +94,15 @@ export const make = Effect.fn("Session.make")(function* (
     sessionID: SessionSchema.ID,
     input: { metadata: SessionSchema.Metadata },
   ) {
-    yield* get(sessionID)
-    yield* bus.publish(SessionEvent.MetadataUpdated, { sessionID, metadata: input.metadata })
+    const session = yield* get(sessionID)
+    yield* bus.publish(
+      SessionEvent.MetadataUpdated,
+      { sessionID, metadata: input.metadata },
+      {
+        // Admission uses the previous binding and rolls back the event if live operational state forbids it.
+        commit: () => JolliSessionBinding.assertUpdate(database.db, sessionID, input.metadata, session.metadata),
+      },
+    )
   })
   const setPermissions = Effect.fn("Session.setPermissions")(function* (
     sessionID: SessionSchema.ID,

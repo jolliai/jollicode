@@ -1061,6 +1061,44 @@ describe("loadCatalog with an org that did not answer", () => {
     const loaded = await Effect.runPromise(cache.loadCatalog(req(origin)))
     expect(http.seen).toEqual([])
     expect(loaded.kind === "ok" && loaded.snapshot.courses.map((c) => c.code)).toEqual(["CS 101"])
+    expect((await Effect.runPromise(cache.loadCatalog(req(origin), { wait: true }))).kind).toBe("ok")
+    expect(http.seen).toEqual([])
+  })
+
+  test("can wait for a partial snapshot's shared retry without forcing a fresh load", async () => {
+    const gate = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    const state = { settled: false }
+    using server = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        started.resolve()
+        await gate.promise
+        const pathname = new URL(request.url).pathname
+        if (pathname === "/api/me/courses") return json(listed([course()]))
+        if (pathname === "/api/agent/models") return json(providers)
+        return json([choice(13)])
+      },
+    })
+    const origin = server.url.origin
+    await seed(origin, partial(), 2 * 60_000)
+    const stale = await Effect.runPromise(cache.loadCatalog(req(origin)))
+    expect(stale.kind === "ok" && stale.snapshot.courses[0]?.code).toBe("CS 101")
+    await started.promise
+    const pending = Effect.runPromise(cache.loadCatalog(req(origin), { wait: true })).then((loaded) => {
+      state.settled = true
+      return loaded
+    })
+    // The running retry has touched the file; ordinary callers may keep reading the stale answer.
+    const next = await Effect.runPromise(cache.loadCatalog(req(origin)))
+    expect(next.kind === "ok" && next.snapshot.courses[0]?.code).toBe("CS 101")
+    try {
+      expect(state.settled).toBe(false)
+    } finally {
+      gate.resolve()
+    }
+    const loaded = await pending
+    expect(loaded.kind === "ok" && loaded.snapshot.courses.map((item) => item.code)).toEqual(["CS 310"])
   })
 
   /**

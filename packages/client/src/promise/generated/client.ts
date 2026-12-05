@@ -178,6 +178,76 @@ import type {
   CredentialActivateOutput,
   CredentialRemoveInput,
   CredentialRemoveOutput,
+  ExperimentalJolliCourseListInput,
+  ExperimentalJolliCourseListOutput,
+  ExperimentalJolliSessionStartInput,
+  ExperimentalJolliSessionStartOutput,
+  ExperimentalJolliSessionGetInput,
+  ExperimentalJolliSessionGetOutput,
+  ExperimentalJolliShareGetInput,
+  ExperimentalJolliShareGetOutput,
+  ExperimentalJolliShareReadersInput,
+  ExperimentalJolliShareReadersOutput,
+  ExperimentalJolliShareAddInput,
+  ExperimentalJolliShareAddOutput,
+  ExperimentalJolliShareRemoveInput,
+  ExperimentalJolliShareRemoveOutput,
+  ExperimentalJolliReferenceReadInput,
+  ExperimentalJolliReferenceReadOutput,
+  ExperimentalJolliGroupChatListInput,
+  ExperimentalJolliGroupChatListOutput,
+  ExperimentalJolliGroupChatGetInput,
+  ExperimentalJolliGroupChatGetOutput,
+  ExperimentalJolliGroupChatCreateInput,
+  ExperimentalJolliGroupChatCreateOutput,
+  ExperimentalJolliGroupChatPeopleInput,
+  ExperimentalJolliGroupChatPeopleOutput,
+  ExperimentalJolliGroupChatMaterialsInput,
+  ExperimentalJolliGroupChatMaterialsOutput,
+  ExperimentalJolliGroupChatPostInput,
+  ExperimentalJolliGroupChatPostOutput,
+  ExperimentalJolliGroupChatSubscribeInput,
+  ExperimentalJolliGroupChatSubscribeOutput,
+  ExperimentalJolliGroupChatUnsubscribeInput,
+  ExperimentalJolliGroupChatUnsubscribeOutput,
+  ExperimentalJolliGroupChatWatchInput,
+  ExperimentalJolliGroupChatWatchOutput,
+  ExperimentalJolliGroupChatCancelInput,
+  ExperimentalJolliGroupChatCancelOutput,
+  ExperimentalJolliGroupChatRenameInput,
+  ExperimentalJolliGroupChatRenameOutput,
+  ExperimentalJolliGroupChatAddPeopleInput,
+  ExperimentalJolliGroupChatAddPeopleOutput,
+  ExperimentalJolliGroupChatRemovePersonInput,
+  ExperimentalJolliGroupChatRemovePersonOutput,
+  ExperimentalJolliGroupChatReadInput,
+  ExperimentalJolliGroupChatReadOutput,
+  ExperimentalJolliGroupChatTargetInput,
+  ExperimentalJolliGroupChatTargetOutput,
+  ExperimentalJolliGroupChatFeaturesInput,
+  ExperimentalJolliGroupChatFeaturesOutput,
+  ExperimentalJolliGroupChatShareGetInput,
+  ExperimentalJolliGroupChatShareGetOutput,
+  ExperimentalJolliGroupChatShareAddInput,
+  ExperimentalJolliGroupChatShareAddOutput,
+  ExperimentalJolliGroupChatShareRemoveInput,
+  ExperimentalJolliGroupChatShareRemoveOutput,
+  ExperimentalJolliGroupChatShareRemoveGroupInput,
+  ExperimentalJolliGroupChatShareRemoveGroupOutput,
+  ExperimentalJolliGroupChatAttachmentStatusInput,
+  ExperimentalJolliGroupChatAttachmentStatusOutput,
+  ExperimentalJolliGroupChatAttachmentUploadInput,
+  ExperimentalJolliGroupChatAttachmentUploadOutput,
+  ExperimentalJolliGroupChatAttachmentDownloadInput,
+  ExperimentalJolliGroupChatAttachmentDownloadOutput,
+  ExperimentalJolliGroupChatVoiceTranscribeInput,
+  ExperimentalJolliGroupChatVoiceTranscribeOutput,
+  ExperimentalJolliGroupChatVoicePollInput,
+  ExperimentalJolliGroupChatVoicePollOutput,
+  ExperimentalJolliGroupChatVoiceReadAloudInput,
+  ExperimentalJolliGroupChatVoiceReadAloudOutput,
+  ExperimentalJolliGroupChatVoiceReleaseInput,
+  ExperimentalJolliGroupChatVoiceReleaseOutput,
   ProjectListInput,
   ProjectListOutput,
   ProjectUpdateInput,
@@ -1446,6 +1516,460 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ),
+      },
+      jolli: {
+        course: {
+          list: (input?: ExperimentalJolliCourseListInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliCourseListOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/jolli/course`,
+                query: { fresh: input?.["fresh"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+        },
+        session: {
+          start: (input: ExperimentalJolliSessionStartInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliSessionStartOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/jolli/session`,
+                body: {
+                  id: input["id"],
+                  title: input["title"],
+                  agent: input["agent"],
+                  model: input["model"],
+                  location: input["location"],
+                  courseId: input["courseId"],
+                  assistantId: input["assistantId"],
+                },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          get: (input: ExperimentalJolliSessionGetInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliSessionGetOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/jolli/session/${encodeURIComponent(input.sessionID)}`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+        },
+        share: {
+          get: (input: ExperimentalJolliShareGetInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliShareGetOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/jolli/session/${encodeURIComponent(input.sessionID)}/share`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          readers: (input: ExperimentalJolliShareReadersInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliShareReadersOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/jolli/session/${encodeURIComponent(input.sessionID)}/share/readers`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          add: (input: ExperimentalJolliShareAddInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliShareAddOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/jolli/session/${encodeURIComponent(input.sessionID)}/share`,
+                body: { subject: input["subject"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          remove: (input: ExperimentalJolliShareRemoveInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliShareRemoveOutput>(
+              {
+                method: "DELETE",
+                path: `/api/experimental/jolli/session/${encodeURIComponent(input.sessionID)}/share/${encodeURIComponent(input.subject)}`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+        },
+        reference: {
+          read: (input: ExperimentalJolliReferenceReadInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliReferenceReadOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/jolli/reference`,
+                body: { target: input["target"], reference: input["reference"], operation: input["operation"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+        },
+        groupChat: {
+          list: (input?: ExperimentalJolliGroupChatListInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatListOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/jolli/group-chat`,
+                query: { courseId: input?.["courseId"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          get: (input: ExperimentalJolliGroupChatGetInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatGetOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          create: (input: ExperimentalJolliGroupChatCreateInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatCreateOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/jolli/course/${encodeURIComponent(input.courseId)}/group-chat`,
+                body: { participantIds: input["participantIds"], title: input["title"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          people: (input: ExperimentalJolliGroupChatPeopleInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatPeopleOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/jolli/course/${encodeURIComponent(input.courseId)}/group-chat/people`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          materials: (input: ExperimentalJolliGroupChatMaterialsInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatMaterialsOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/jolli/course/${encodeURIComponent(input.courseId)}/material`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          post: (input: ExperimentalJolliGroupChatPostInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatPostOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/messages`,
+                body: {
+                  message: input["message"],
+                  clientRequestId: input["clientRequestId"],
+                  mentionedAssistantId: input["mentionedAssistantId"],
+                  mentionedUserIds: input["mentionedUserIds"],
+                  mentionsAll: input["mentionsAll"],
+                  attachmentIds: input["attachmentIds"],
+                  pinnedMaterialIds: input["pinnedMaterialIds"],
+                  modelId: input["modelId"],
+                },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          subscribe: (input: ExperimentalJolliGroupChatSubscribeInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatSubscribeOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/jolli/group-chat/subscribe`,
+                body: { stream: input["stream"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          unsubscribe: (input: ExperimentalJolliGroupChatUnsubscribeInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatUnsubscribeOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/jolli/group-chat/unsubscribe`,
+                body: { stream: input["stream"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          watch: (input: ExperimentalJolliGroupChatWatchInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatWatchOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/watch`,
+                body: { stream: input["stream"], active: input["active"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          cancel: (input: ExperimentalJolliGroupChatCancelInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatCancelOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/cancel`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          rename: (input: ExperimentalJolliGroupChatRenameInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatRenameOutput>(
+              {
+                method: "PATCH",
+                path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}`,
+                body: { title: input["title"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          addPeople: (input: ExperimentalJolliGroupChatAddPeopleInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatAddPeopleOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/participants`,
+                body: { userIds: input["userIds"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          removePerson: (input: ExperimentalJolliGroupChatRemovePersonInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatRemovePersonOutput>(
+              {
+                method: "DELETE",
+                path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/participants/${encodeURIComponent(input.userId)}`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          read: (input: ExperimentalJolliGroupChatReadInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatReadOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/read`,
+                body: { seq: input["seq"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          target: (input: ExperimentalJolliGroupChatTargetInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatTargetOutput>(
+              {
+                method: "PUT",
+                path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/composer-target`,
+                body: { assistantId: input["assistantId"] },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          features: (input: ExperimentalJolliGroupChatFeaturesInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatFeaturesOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/features`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          share: {
+            get: (input: ExperimentalJolliGroupChatShareGetInput, requestOptions?: RequestOptions) =>
+              request<ExperimentalJolliGroupChatShareGetOutput>(
+                {
+                  method: "GET",
+                  path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/share`,
+                  successStatus: 200,
+                  declaredStatuses: [400, 401, 403],
+                  empty: false,
+                },
+                requestOptions,
+              ),
+            add: (input: ExperimentalJolliGroupChatShareAddInput, requestOptions?: RequestOptions) =>
+              request<ExperimentalJolliGroupChatShareAddOutput>(
+                {
+                  method: "POST",
+                  path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/share`,
+                  body: { subject: input["subject"] },
+                  successStatus: 200,
+                  declaredStatuses: [400, 401, 403],
+                  empty: false,
+                },
+                requestOptions,
+              ),
+            remove: (input: ExperimentalJolliGroupChatShareRemoveInput, requestOptions?: RequestOptions) =>
+              request<ExperimentalJolliGroupChatShareRemoveOutput>(
+                {
+                  method: "DELETE",
+                  path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/share/${encodeURIComponent(input.subject)}`,
+                  successStatus: 200,
+                  declaredStatuses: [400, 401, 403],
+                  empty: false,
+                },
+                requestOptions,
+              ),
+            removeGroup: (input: ExperimentalJolliGroupChatShareRemoveGroupInput, requestOptions?: RequestOptions) =>
+              request<ExperimentalJolliGroupChatShareRemoveGroupOutput>(
+                {
+                  method: "DELETE",
+                  path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/share/groups/${encodeURIComponent(input.groupId)}`,
+                  successStatus: 200,
+                  declaredStatuses: [400, 401, 403],
+                  empty: false,
+                },
+                requestOptions,
+              ),
+          },
+          attachment: {
+            status: (input: ExperimentalJolliGroupChatAttachmentStatusInput, requestOptions?: RequestOptions) =>
+              request<ExperimentalJolliGroupChatAttachmentStatusOutput>(
+                {
+                  method: "GET",
+                  path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/attachment/${encodeURIComponent(input.attachmentId)}`,
+                  successStatus: 200,
+                  declaredStatuses: [400, 401, 403],
+                  empty: false,
+                },
+                requestOptions,
+              ),
+            upload: (input: ExperimentalJolliGroupChatAttachmentUploadInput, requestOptions?: RequestOptions) =>
+              request<ExperimentalJolliGroupChatAttachmentUploadOutput>(
+                {
+                  method: "POST",
+                  path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/attachment`,
+                  headers: { "x-filename": input["x-filename"], "x-file-size": input["x-file-size"] },
+                  body: input["payload"],
+                  successStatus: 200,
+                  declaredStatuses: [400, 401, 403, 502],
+                  empty: false,
+                  binaryBody: true,
+                },
+                requestOptions,
+              ),
+            download: (input: ExperimentalJolliGroupChatAttachmentDownloadInput, requestOptions?: RequestOptions) =>
+              request<ExperimentalJolliGroupChatAttachmentDownloadOutput>(
+                {
+                  method: "GET",
+                  path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/attachment/${encodeURIComponent(input.attachmentId)}/content`,
+                  query: { filename: input["filename"] },
+                  successStatus: 200,
+                  declaredStatuses: [400, 401, 403, 502],
+                  empty: false,
+                  binary: true,
+                },
+                requestOptions,
+              ),
+          },
+          voice: {
+            transcribe: (input: ExperimentalJolliGroupChatVoiceTranscribeInput, requestOptions?: RequestOptions) =>
+              request<ExperimentalJolliGroupChatVoiceTranscribeOutput>(
+                {
+                  method: "POST",
+                  path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/voice/transcription`,
+                  headers: {
+                    "x-request-id": input["x-request-id"],
+                    "x-voice-session": input["x-voice-session"],
+                    "x-voice-locale": input["x-voice-locale"],
+                  },
+                  body: input["payload"],
+                  successStatus: 200,
+                  declaredStatuses: [400, 401, 403, 502],
+                  empty: false,
+                  binaryBody: true,
+                },
+                requestOptions,
+              ),
+            poll: (input: ExperimentalJolliGroupChatVoicePollInput, requestOptions?: RequestOptions) =>
+              request<ExperimentalJolliGroupChatVoicePollOutput>(
+                {
+                  method: "GET",
+                  path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/voice/transcription/${encodeURIComponent(input.requestId)}`,
+                  successStatus: 200,
+                  declaredStatuses: [400, 401, 403, 502],
+                  empty: false,
+                },
+                requestOptions,
+              ),
+            readAloud: (input: ExperimentalJolliGroupChatVoiceReadAloudInput, requestOptions?: RequestOptions) =>
+              request<ExperimentalJolliGroupChatVoiceReadAloudOutput>(
+                {
+                  method: "POST",
+                  path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/voice/read-aloud`,
+                  body: {
+                    messageId: input["messageId"],
+                    segment: input["segment"],
+                    narrationVersion: input["narrationVersion"],
+                  },
+                  successStatus: 200,
+                  declaredStatuses: [400, 401, 403, 502],
+                  empty: false,
+                  binary: true,
+                },
+                requestOptions,
+              ),
+            release: (input: ExperimentalJolliGroupChatVoiceReleaseInput, requestOptions?: RequestOptions) =>
+              request<ExperimentalJolliGroupChatVoiceReleaseOutput>(
+                {
+                  method: "DELETE",
+                  path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/voice/session`,
+                  headers: { "x-voice-session": input["x-voice-session"] },
+                  successStatus: 200,
+                  declaredStatuses: [400, 401, 403, 502],
+                  empty: false,
+                },
+                requestOptions,
+              ),
+          },
+        },
       },
       file: {
         write: (input: ExperimentalFileWriteInput, requestOptions?: RequestOptions) =>

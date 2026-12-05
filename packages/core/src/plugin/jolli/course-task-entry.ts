@@ -25,8 +25,10 @@ import { JolliCourseTaskBinding } from "./course-task-binding.js"
 import { JolliAuth } from "./auth.js"
 import { JolliCourseOwner } from "./course-owner.js"
 import { JolliCourseRequest } from "./course-request.js"
+import { JolliCourseSessionClaim } from "./course-session-claim.js"
 import { JolliHost } from "./host.js"
 import { JolliSessionBinding } from "./session-binding.js"
+import { JolliSessionOpen } from "./session-open.js"
 import { JolliCourseAssignmentTurnIn } from "./course-assignment-turn-in.js"
 
 const gatewayError = Schema.Struct({ error: Schema.String })
@@ -332,21 +334,19 @@ export const layer = Layer.effect(
           const session =
             existing ??
             (yield* sessions.create({ id: sessionID, location, model: input.model, metadata: { jolli: binding } }))
-          if (session.parentID || session.fork || !(yield* owners.allows(session.id, account.identity, true)))
-            return { error: "无法保留作业会话的账号归属。" }
-          const selected = yield* JolliSessionBinding.read(store, session.id)
           if (
-            selected.type !== "course" ||
-            selected.selection.courseId !== input.courseId ||
-            selected.selection.assistantId !== input.assistantId ||
-            session.location.directory !== location.directory ||
-            session.location.workspaceID !== location.workspaceID ||
             session.model?.id !== input.model.id ||
             session.model?.providerID !== input.model.providerID ||
             session.model?.variant !== variant
           )
             return { error: "作业会话的课程绑定、模型或工作目录已改变。" }
-          yield* auth.assertCurrent(account.identity)
+          const claimed = yield* JolliCourseSessionClaim.claim({ store, owners, auth }, session, {
+            binding,
+            location,
+            identity: account.identity,
+          })
+          if (claimed === "mismatch") return { error: "作业会话的课程绑定、模型或工作目录已改变。" }
+          if (claimed === "owned") return { error: "无法保留作业会话的账号归属。" }
           yield* kv.set(JolliCourseTaskBinding.key(session.id), {
             ...binding,
             owner: JolliCourseOwner.fingerprint(account.identity),
@@ -355,7 +355,8 @@ export const layer = Layer.effect(
             ...(started.groupId === undefined ? {} : { groupID: started.groupId }),
             task: { assignmentId: input.assignmentId, partId: input.partId },
           })
-          return { sessionID: session.id, ...(started.opener === undefined ? {} : { opener: started.opener }) }
+          const record = yield* JolliSessionOpen.write(kv, session.id, started.opener)
+          return { sessionID: session.id, ...(record.text === undefined ? {} : { opener: record.text }) }
         }).pipe(Effect.orElseSucceed(() => ({ error: "作业无法在当前课程账号或模型下开启。" })))
       }),
       get: Effect.fn("JolliCourseTaskEntry.get")(function* (input) {

@@ -345,7 +345,11 @@ export const make = Effect.fn("JolliGroupChatResources.make")(function* (options
   async function voiceRequest(
     request: GatewayRequest,
     id: Jolli.GroupChatID,
-    incoming: Request,
+    incoming: {
+      readonly headers: Pick<Headers, "get">
+      readonly body: Request["body"]
+      readonly signal: AbortSignal
+    },
     operation: "transcription" | "poll" | "read-aloud" | "release",
     requestId?: string,
   ) {
@@ -405,7 +409,7 @@ export const make = Effect.fn("JolliGroupChatResources.make")(function* (options
     return new Response(body, { status: response.status, headers: output })
   }
 
-  async function narrationPayload(incoming: Request, path: string, conversationId: string) {
+  async function narrationPayload(incoming: Pick<Request, "body" | "signal">, path: string, conversationId: string) {
     try {
       const body = incoming.body && voiceBody(incoming.body, path, incoming.signal)
       const payload = Schema.decodeUnknownSync(
