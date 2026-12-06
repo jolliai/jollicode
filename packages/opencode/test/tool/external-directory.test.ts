@@ -1,16 +1,19 @@
-import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { describe, expect } from "bun:test"
+import fs from "node:fs/promises"
 import path from "path"
-import { Effect } from "effect"
+import { Cause, Effect, Exit } from "effect"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
+import { Global } from "@opencode-ai/core/global"
 import type { Tool } from "@/tool/tool"
 import { assertExternalDirectoryEffect } from "../../src/tool/external-directory"
 import { Filesystem } from "@/util/filesystem"
 import { TestInstance, tmpdirScoped } from "../fixture/fixture"
-import type { Permission } from "../../src/permission"
+import { Permission } from "../../src/permission"
+import { TRUNCATION_DIR } from "../../src/tool/truncation-dir"
 import { SessionID, MessageID } from "../../src/session/schema"
 import { testEffect } from "../lib/effect"
+import { withEnv } from "../lib/with-env"
 
 const it = testEffect(LayerNode.compile(CrossSpawnSpawner.node))
 
@@ -28,7 +31,7 @@ const glob = (p: string) =>
   process.platform === "win32" ? Filesystem.normalizePathPattern(p) : p.replaceAll("\\", "/")
 
 function makeCtx() {
-  const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+  const requests: Array<Omit<Permission.AskInput, "id" | "sessionID" | "tool" | "ruleset">> = []
   const ctx: Tool.Context = {
     ...baseCtx,
     ask: (req) =>
@@ -59,6 +62,86 @@ describe("tool.assertExternalDirectory", () => {
 
       expect(requests.length).toBe(0)
     }),
+  )
+
+  it.instance("asks for existing and missing paths under an external symlink in managed mode", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const outside = yield* tmpdirScoped()
+      const { requests, ctx } = makeCtx()
+      const link = path.join(test.directory, "linked")
+      yield* Effect.promise(async () => {
+        await fs.symlink(outside, link, "junction")
+        await Bun.write(path.join(outside, "existing.txt"), "fixture")
+      })
+
+      const env = process.env["JOLLICODE_MANAGED_CLI"]
+      process.env["JOLLICODE_MANAGED_CLI"] = "1"
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (env === undefined) delete process.env["JOLLICODE_MANAGED_CLI"]
+          else process.env["JOLLICODE_MANAGED_CLI"] = env
+        }),
+      )
+      expect(yield* assertExternalDirectoryEffect(ctx, path.join(link, "existing.txt"))).toBe(true)
+      expect(yield* assertExternalDirectoryEffect(ctx, path.join(link, "missing", "new.txt"))).toBe(true)
+      if (process.platform !== "win32") {
+        const parentRelative = [link, "..", "new.txt"].join(path.sep)
+        expect(yield* assertExternalDirectoryEffect(ctx, parentRelative)).toBe(true)
+        expect(requests.pop()?.metadata.filepath).toBe(path.join(path.dirname(outside), "new.txt"))
+      }
+      expect(yield* assertExternalDirectoryEffect(ctx, path.join(test.directory, "new.txt"))).toBe(false)
+      expect(requests.map((request) => request.metadata.filepath)).toEqual([
+        path.join(outside, "existing.txt"),
+        path.join(outside, "missing", "new.txt"),
+      ])
+    }),
+  )
+
+  it.instance("keeps a built-in directory grant within the canonical directory", () =>
+    withEnv({ JOLLICODE_MANAGED_CLI: "1" }, () =>
+      Effect.gen(function* () {
+        const tmp = yield* tmpdirScoped()
+        const { requests, ctx } = makeCtx()
+        const link = path.join(TRUNCATION_DIR, path.basename(tmp))
+        yield* Effect.promise(async () => {
+          await fs.mkdir(TRUNCATION_DIR, { recursive: true })
+          await fs.symlink(tmp, link, "junction")
+        })
+        yield* Effect.addFinalizer(() => Effect.promise(() => fs.unlink(link)))
+        yield* assertExternalDirectoryEffect(ctx, path.join(TRUNCATION_DIR, "fixture.txt"))
+        yield* assertExternalDirectoryEffect(ctx, path.join(link, "fixture.txt"))
+
+        expect(requests[0][Permission.BuiltInExternalDirectory]?.grant).toBe(path.join(TRUNCATION_DIR, "*"))
+        expect(requests[1][Permission.BuiltInExternalDirectory]).toBeUndefined()
+        expect(requests[1].metadata.filepath).toBe(path.join(tmp, "fixture.txt"))
+
+        const plans = path.join(Global.Path.data, "plans")
+        yield* assertExternalDirectoryEffect(ctx, path.join(plans, "fixture.md"))
+        yield* assertExternalDirectoryEffect({ ...ctx, agent: "plan" }, path.join(plans, "fixture.md"))
+        yield* assertExternalDirectoryEffect(ctx, path.join(Global.Path.tmp, "fixture.txt"))
+        expect(requests[2][Permission.BuiltInExternalDirectory]).toBeUndefined()
+        expect(requests[3][Permission.BuiltInExternalDirectory]?.grant).toBe(path.join(plans, "*"))
+        expect(requests[4][Permission.BuiltInExternalDirectory]?.grant).toBe(path.join(Global.Path.tmp, "*"))
+      }),
+    ),
+  )
+
+  it.instance("reports a contextual tool error when a path cannot be resolved", () =>
+    withEnv({ JOLLICODE_MANAGED_CLI: "1" }, () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const { requests, ctx } = makeCtx()
+        const link = path.join(test.directory, "unavailable")
+        yield* Effect.promise(() => fs.symlink(path.join(test.directory, "missing"), link, "junction"))
+
+        const result = yield* assertExternalDirectoryEffect(ctx, link).pipe(Effect.exit)
+        expect(Exit.isFailure(result) && Cause.squash(result.cause)).toMatchObject({
+          message: `Could not resolve ${link} for external-directory approval`,
+        })
+        expect(requests).toEqual([])
+      }),
+    ),
   )
 
   it.instance("asks with a single canonical glob", () =>

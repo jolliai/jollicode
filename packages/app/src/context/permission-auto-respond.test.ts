@@ -104,6 +104,17 @@ describe("autoRespondsPermission", () => {
 
     expect(autoRespondsPermission(autoAccept, sessions, permission("child"), directory)).toBe(true)
   })
+
+  test("requires approval for a server-marked tool even when auto-accept is on", () => {
+    const directory = "/tmp/project"
+    const sessions = [session({ id: "root" }), session({ id: "child", parentID: "root" })]
+    const autoAccept = { [`${base64Encode(directory)}/*`]: true, root: true }
+    for (const tool of ["bash", "external_directory"]) {
+      const asked = { sessionID: "child", permission: tool, metadata: { requireExplicitApproval: true } }
+      expect(sessionAutoAccept(autoAccept, sessions, asked, directory)).toBe(false)
+      expect(autoRespondsPermission(autoAccept, sessions, asked, directory)).toBe(false)
+    }
+  })
 })
 
 describe("isDirectoryAutoAccepting", () => {

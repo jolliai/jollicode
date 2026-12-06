@@ -15,6 +15,7 @@ import { SessionID, MessageID } from "../../src/session/schema"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { withEnv } from "../lib/with-env"
 
 const ctx = {
   sessionID: SessionID.make("ses_test-write-session"),
@@ -59,6 +60,32 @@ const run = Effect.fn("WriteToolTest.run")(function* (
 })
 
 describe("tool.write", () => {
+  it.instance("protects Git metadata even when the path is inside the checkout", () =>
+    withEnv({ JOLLICODE_MANAGED_CLI: "1" }, () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const protectedPath = path.join(test.directory, ".git", "test-note")
+        yield* Effect.promise(() => fs.mkdir(path.dirname(protectedPath), { recursive: true }))
+        const outcome = yield* Effect.exit(run({ filePath: protectedPath, content: "an ordinary note" }))
+        expect(outcome._tag).toBe("Failure")
+        if (process.platform !== "win32") {
+          const marker = path.dirname(protectedPath)
+          yield* Effect.promise(async () => {
+            await fs.mkdir(path.join(marker, "objects"), { recursive: true })
+            await fs.symlink(path.join(marker, "objects"), path.join(test.directory, "objects-link"), "dir")
+          })
+          const linked = yield* Effect.exit(
+            run({ filePath: `${test.directory}/objects-link/../test-note`, content: "an ordinary note" }),
+          )
+          expect(linked._tag).toBe("Failure")
+        }
+        expect(yield* Effect.promise(() => Bun.file(protectedPath).exists())).toBe(false)
+        const ordinary = yield* run({ filePath: "test-note", content: "an ordinary note" })
+        expect(ordinary.metadata.exists).toBe(false)
+      }),
+    ),
+  )
+
   describe("new file creation", () => {
     it.instance("writes content to new file", () =>
       Effect.gen(function* () {

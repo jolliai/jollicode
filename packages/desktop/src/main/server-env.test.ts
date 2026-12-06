@@ -82,6 +82,8 @@ describe("createSidecarEnv", () => {
        */
       "JOLLICODE_GATEWAY_URL",
       "OPENCODE_GATEWAY_URL",
+      "JOLLICODE_MANAGED_CLI",
+      "OPENCODE_MANAGED_CLI",
     ]) {
       set(key, "student-supplied")
     }
@@ -101,6 +103,8 @@ describe("createSidecarEnv", () => {
       "JOLLICODE_MODELS_URL",
       "JOLLICODE_GATEWAY_URL",
       "OPENCODE_GATEWAY_URL",
+      "JOLLICODE_MANAGED_CLI",
+      "OPENCODE_MANAGED_CLI",
     ]) {
       expect(result[key]).toBeUndefined()
     }

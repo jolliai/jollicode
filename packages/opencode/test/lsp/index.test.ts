@@ -27,6 +27,25 @@ const disabledDownloadIt = testEffect(
 
 describe("lsp.spawn", () => {
   it.instance(
+    "managed CLI does not start automatic language servers",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const lsp = yield* LSP.Service
+        const managed = process.env["JOLLICODE_MANAGED_CLI"]
+        process.env["JOLLICODE_MANAGED_CLI"] = "1"
+        try {
+          expect(yield* lsp.hasClients(path.join(directory, "inside.fixture"))).toBe(false)
+          expect(yield* lsp.hasClients(path.join(directory, "inside.ts"))).toBe(false)
+        } finally {
+          if (managed === undefined) delete process.env["JOLLICODE_MANAGED_CLI"]
+          else process.env["JOLLICODE_MANAGED_CLI"] = managed
+        }
+      }),
+    { config: { lsp: { fixture: { command: [process.execPath, fakeServerPath], extensions: [".fixture"] } } } },
+  )
+
+  it.instance(
     "does not spawn builtin LSP for files outside instance",
     () =>
       LSP.Service.use((lsp) =>

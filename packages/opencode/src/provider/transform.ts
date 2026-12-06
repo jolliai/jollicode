@@ -98,6 +98,25 @@ function sdkKey(npm: string): string | undefined {
   return undefined
 }
 
+function requiresMistralToolCallIds(model: Provider.Model) {
+  const modelID = model.api.id.toLowerCase()
+  return (
+    model.providerID === "mistral" ||
+    ["mistral", "devstral", "codestral", "pixtral", "mixtral"].some((family) => modelID.includes(family))
+  )
+}
+
+/** Shared between message serialization and the audit report that identifies tool results. */
+export function toolCallIdTransform(model: Provider.Model) {
+  if (requiresMistralToolCallIds(model))
+    return (id: string) =>
+      id
+        .replace(/[^a-zA-Z0-9]/g, "")
+        .slice(0, 9)
+        .padEnd(9, "0")
+  if (model.api.id.includes("claude")) return (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, "_")
+}
+
 // TODO: fix this stupid inefficient dogshit function
 function normalizeMessages(
   msgs: ModelMessage[],
@@ -222,15 +241,15 @@ function normalizeMessages(
       .filter((msg): msg is ModelMessage => msg !== undefined && msg.content !== "")
   }
 
-  if (model.api.id.includes("claude")) {
-    const scrub = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, "_")
+  const toolCallId = toolCallIdTransform(model)
+  if (toolCallId) {
     msgs = msgs.map((msg) => {
       if (msg.role === "assistant" && Array.isArray(msg.content)) {
         return {
           ...msg,
           content: msg.content.map((part) => {
             if (part.type === "tool-call" || part.type === "tool-result") {
-              return { ...part, toolCallId: scrub(part.toolCallId) }
+              return { ...part, toolCallId: toolCallId(part.toolCallId) }
             }
             return part
           }),
@@ -241,7 +260,7 @@ function normalizeMessages(
           ...msg,
           content: msg.content.map((part) => {
             if (part.type === "tool-result") {
-              return { ...part, toolCallId: scrub(part.toolCallId) }
+              return { ...part, toolCallId: toolCallId(part.toolCallId) }
             }
             return part
           }),
@@ -251,38 +270,12 @@ function normalizeMessages(
     })
   }
 
-  const modelID = model.api.id.toLowerCase()
-  if (
-    model.providerID === "mistral" ||
-    ["mistral", "devstral", "codestral", "pixtral", "mixtral"].some((family) => modelID.includes(family))
-  ) {
-    const scrub = (id: string) => {
-      return id
-        .replace(/[^a-zA-Z0-9]/g, "") // Remove non-alphanumeric characters
-        .substring(0, 9) // Take first 9 characters
-        .padEnd(9, "0") // Pad with zeros if less than 9 characters
-    }
+  if (requiresMistralToolCallIds(model)) {
     const result: ModelMessage[] = []
     for (let i = 0; i < msgs.length; i++) {
       const msg = msgs[i]
       const nextMsg = msgs[i + 1]
 
-      if (msg.role === "assistant" && Array.isArray(msg.content)) {
-        msg.content = msg.content.map((part) => {
-          if (part.type === "tool-call" || part.type === "tool-result") {
-            return { ...part, toolCallId: scrub(part.toolCallId) }
-          }
-          return part
-        })
-      }
-      if (msg.role === "tool" && Array.isArray(msg.content)) {
-        msg.content = msg.content.map((part) => {
-          if (part.type === "tool-result") {
-            return { ...part, toolCallId: scrub(part.toolCallId) }
-          }
-          return part
-        })
-      }
       result.push(msg)
 
       // Fix message sequence: tool messages cannot be followed by user messages

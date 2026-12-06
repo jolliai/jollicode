@@ -17,6 +17,7 @@ import PROMPT_TITLE from "./prompt/title.txt"
 import { Permission } from "@/permission"
 import { mergeDeep, pipe, sortBy, values } from "remeda"
 import { Global } from "@opencode-ai/core/global"
+import { Flag } from "@opencode-ai/core/flag/flag"
 import path from "path"
 import { Plugin } from "@/plugin"
 import { Skill } from "../skill"
@@ -293,9 +294,8 @@ const layer = Layer.effect(
           item.permission = Permission.merge(item.permission, Permission.fromConfig(value.permission ?? {}))
         }
 
-        // Ensure Truncate.GLOB is allowed unless explicitly configured
-        for (const name in agents) {
-          const agent = agents[name]
+        // Preserve the legacy truncation exception in ordinary mode. Managed permissions keep normal rule precedence.
+        for (const agent of Flag.JOLLICODE_MANAGED_CLI ? [] : Object.values(agents)) {
           const explicit = agent.permission.some((r) => {
             if (r.permission !== "external_directory") return false
             if (r.action !== "deny") return false
@@ -303,8 +303,8 @@ const layer = Layer.effect(
           })
           if (explicit) continue
 
-          agents[name].permission = Permission.merge(
-            agents[name].permission,
+          agent.permission = Permission.merge(
+            agent.permission,
             Permission.fromConfig({ external_directory: { [Truncate.GLOB]: "allow" } }),
           )
         }

@@ -970,6 +970,29 @@ describe("tool.shell permissions", () => {
     }),
   )
 
+  each("asks for managed bash approval even with a local cd only", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const env = process.env["JOLLICODE_MANAGED_CLI"]
+      process.env["JOLLICODE_MANAGED_CLI"] = "1"
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (env === undefined) delete process.env["JOLLICODE_MANAGED_CLI"]
+          else process.env["JOLLICODE_MANAGED_CLI"] = env
+        }),
+      )
+      yield* runIn(
+        tmp,
+        Effect.gen(function* () {
+          const stop = new Error("stop after permission")
+          const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+          expect(yield* fail({ command: "cd ." }, capture(requests, stop))).toMatchObject({ message: stop.message })
+          expect(requests).toMatchObject([{ permission: "bash", patterns: ["cd ."] }])
+        }),
+      )
+    }),
+  )
+
   each("matches redirects in permission pattern", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()

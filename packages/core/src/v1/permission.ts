@@ -3,6 +3,19 @@ export * as PermissionV1 from "./permission"
 import { Schema } from "effect"
 export * from "@opencode-ai/schema/permission-v1"
 import { ID } from "@opencode-ai/schema/permission-v1"
+import type { Request } from "@opencode-ai/schema/permission-v1"
+
+export function isManagedPermission(permission: string) {
+  return permission === "bash" || permission === "external_directory"
+}
+
+export function requiresExplicitApproval(request: Partial<Pick<Request, "permission" | "metadata">>) {
+  return (
+    request.metadata?.["requireExplicitApproval"] === true &&
+    request.permission !== undefined &&
+    isManagedPermission(request.permission)
+  )
+}
 
 export class RejectedError extends Schema.TaggedErrorClass<RejectedError>()("PermissionRejectedError", {}) {
   override get message() {

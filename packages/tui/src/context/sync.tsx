@@ -33,6 +33,7 @@ import path from "path"
 import { useKV } from "./kv"
 import { usePermission } from "./permission"
 import { isNeverAutoApproved } from "@opencode-ai/core/jolli/assignment"
+import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 
 /**
  * How often to re-ask whether a credential is still held — see `refreshConnected`.
@@ -259,7 +260,11 @@ export const {
         case "permission.asked": {
           const request = event.properties
           // Handing work in counts only when the student answers; `--auto` and the toggle never do.
-          if (permission.mode === "auto" && !isNeverAutoApproved(request.permission)) {
+          if (
+            permission.mode === "auto" &&
+            !isNeverAutoApproved(request.permission) &&
+            !PermissionV1.requiresExplicitApproval(request)
+          ) {
             void sdk.client.permission.reply({
               requestID: request.id,
               reply: "once",

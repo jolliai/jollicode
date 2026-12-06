@@ -7,11 +7,22 @@ import os from "os"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { HAND_IN_PERMISSIONS } from "@opencode-ai/core/jolli/assignment"
+import { Flag } from "@opencode-ai/core/flag/flag"
 
 export const Event = PermissionV1.Event
 
+/** Attached by the local tool path check after canonical containment. */
+export const BuiltInExternalDirectory = Symbol("BuiltInExternalDirectory")
+
+export type AskInput = PermissionV1.AskInput & {
+  [BuiltInExternalDirectory]?: {
+    grant: string
+    aliases: ReadonlyMap<string, string>
+  }
+}
+
 export interface Interface {
-  readonly ask: (input: PermissionV1.AskInput) => Effect.Effect<void, PermissionV1.Error>
+  readonly ask: (input: AskInput) => Effect.Effect<void, PermissionV1.Error>
   readonly reply: (input: PermissionV1.ReplyInput) => Effect.Effect<void, PermissionV1.NotFoundError>
   readonly list: () => Effect.Effect<ReadonlyArray<PermissionV1.Request>>
 }
@@ -19,6 +30,7 @@ export interface Interface {
 interface PendingEntry {
   info: PermissionV1.Request
   deferred: Deferred.Deferred<void, PermissionV1.RejectedError | PermissionV1.CorrectedError>
+  onceOnly: boolean
 }
 
 interface State {
@@ -27,10 +39,21 @@ interface State {
 }
 
 export function evaluate(permission: string, pattern: string, ...rulesets: PermissionV1.Ruleset[]): PermissionV1.Rule {
+  return evaluateRule(permission, pattern, undefined, rulesets.flat())
+}
+
+function evaluateRule(
+  permission: string,
+  pattern: string,
+  alias: string | undefined,
+  ruleset: PermissionV1.Ruleset,
+): PermissionV1.Rule {
   return (
-    rulesets
-      .flat()
-      .findLast((rule) => Wildcard.match(permission, rule.permission) && Wildcard.match(pattern, rule.pattern)) ?? {
+    ruleset.findLast(
+      (rule) =>
+        Wildcard.match(permission, rule.permission) &&
+        (Wildcard.match(pattern, rule.pattern) || (alias !== undefined && Wildcard.match(alias, rule.pattern))),
+    ) ?? {
       action: "ask",
       permission,
       pattern: "*",
@@ -65,13 +88,25 @@ const layer = Layer.effect(
       }),
     )
 
-    const ask = Effect.fn("Permission.ask")(function* (input: PermissionV1.AskInput) {
+    const ask = Effect.fn("Permission.ask")(function* (input: AskInput) {
       const { approved, pending } = yield* InstanceState.get(state)
       const { ruleset, ...request } = input
+      const onceOnly = Flag.JOLLICODE_MANAGED_CLI && PermissionV1.isManagedPermission(request.permission)
+      const builtIn =
+        onceOnly && request.permission === "external_directory" ? input[BuiltInExternalDirectory] : undefined
+      const builtInGranted =
+        builtIn !== undefined &&
+        ruleset.some(
+          (rule) =>
+            rule.permission === "external_directory" && rule.pattern === builtIn.grant && rule.action === "allow",
+        )
+      const patterns = onceOnly && request.patterns.length === 0 ? ["*"] : request.patterns
+      const evaluationRules = onceOnly ? ruleset : merge(ruleset, approved)
       let needsAsk = false
 
-      for (const pattern of request.patterns) {
-        const rule = evaluate(request.permission, pattern, ruleset, approved)
+      for (const pattern of patterns) {
+        const alias = builtIn?.aliases.get(pattern)
+        const rule = evaluateRule(request.permission, pattern, alias, evaluationRules)
         yield* Effect.logInfo("evaluated", {
           permission: request.permission,
           pattern: logged(request.permission, pattern),
@@ -82,7 +117,7 @@ const layer = Layer.effect(
             ruleset: ruleset.filter((rule) => Wildcard.match(request.permission, rule.permission)),
           })
         }
-        if (rule.action === "allow") continue
+        if (rule.action === "allow" && (!onceOnly || (builtInGranted && alias !== undefined))) continue
         needsAsk = true
       }
 
@@ -93,9 +128,9 @@ const layer = Layer.effect(
         id,
         sessionID: request.sessionID,
         permission: request.permission,
-        patterns: request.patterns,
-        metadata: request.metadata,
-        always: request.always,
+        patterns,
+        metadata: onceOnly ? { ...request.metadata, requireExplicitApproval: true } : request.metadata,
+        always: onceOnly ? [] : request.always,
         tool: request.tool,
       }
       yield* Effect.logInfo("asking", {
@@ -105,7 +140,7 @@ const layer = Layer.effect(
       })
 
       const deferred = yield* Deferred.make<void, PermissionV1.RejectedError | PermissionV1.CorrectedError>()
-      pending.set(id, { info, deferred })
+      pending.set(id, { info, deferred, onceOnly })
       yield* events.publish(Event.Asked, info)
       return yield* Effect.ensuring(
         Deferred.await(deferred),
@@ -119,15 +154,16 @@ const layer = Layer.effect(
       const { approved, pending } = yield* InstanceState.get(state)
       const existing = pending.get(input.requestID)
       if (!existing) return yield* new PermissionV1.NotFoundError({ requestID: input.requestID })
+      const reply = existing.onceOnly && input.reply === "always" ? "once" : input.reply
 
       pending.delete(input.requestID)
       yield* events.publish(Event.Replied, {
         sessionID: existing.info.sessionID,
         requestID: existing.info.id,
-        reply: input.reply,
+        reply,
       })
 
-      if (input.reply === "reject") {
+      if (reply === "reject") {
         yield* Deferred.fail(
           existing.deferred,
           input.message
@@ -149,7 +185,7 @@ const layer = Layer.effect(
       }
 
       yield* Deferred.succeed(existing.deferred, undefined)
-      if (input.reply === "once") return
+      if (reply === "once") return
 
       for (const pattern of existing.info.always) {
         approved.push({
@@ -160,7 +196,7 @@ const layer = Layer.effect(
       }
 
       for (const [id, item] of pending.entries()) {
-        if (item.info.sessionID !== existing.info.sessionID) continue
+        if (item.onceOnly || item.info.sessionID !== existing.info.sessionID) continue
         const ok = item.info.patterns.every(
           (pattern) => evaluate(item.info.permission, pattern, approved).action === "allow",
         )

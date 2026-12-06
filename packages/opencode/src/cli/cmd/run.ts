@@ -1,5 +1,5 @@
 import { HAND_IN_ELSEWHERE, isNeverAutoApproved } from "@opencode-ai/core/jolli/assignment"
-import type { PermissionV1 } from "@opencode-ai/core/v1/permission"
+import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Brand } from "@opencode-ai/core/brand"
 // CLI entry point for `jollicode run` and `jollicode --mini`.
@@ -819,7 +819,7 @@ export const RunCommand = effectCmd({
                   reply: "reject",
                   message: HAND_IN_ELSEWHERE,
                 })
-              } else if (auto) {
+              } else if (auto && !PermissionV1.requiresExplicitApproval(permission)) {
                 await client.permission.reply({
                   requestID: permission.id,
                   reply: "once",

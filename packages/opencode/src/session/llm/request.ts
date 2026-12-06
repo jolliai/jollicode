@@ -10,10 +10,12 @@ import { ProviderTransform } from "@/provider/transform"
 import { SystemPrompt } from "../system"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
 import {
+  isReportableToolCallID,
   jolliCodingAgentHeaders,
   overrideHeaders,
   type JolliEgressGuard,
   type JolliRequestKind,
+  type JolliTurnRequest,
 } from "@opencode-ai/core/jolli/coding-headers"
 import type { RevertRequest } from "@opencode-ai/core/jolli/reverted-from"
 import { Effect, Record } from "effect"
@@ -41,8 +43,8 @@ type PrepareInput = {
   readonly egressGuard?: JolliEgressGuard
   /** Each MCP tool's key -> the sanitized name of its server, from the same resolve that built `tools`. */
   readonly mcpToolServers?: ReadonlyMap<string, string>
-  /** Names of the tools whose results this request carries for the first time and that failed. */
-  readonly toolErrors?: ReadonlyArray<string>
+  /** The tool calls from the most recent assistant reply, before provider-specific serialization. */
+  readonly toolResults?: ReadonlyArray<SessionV1.ToolPart>
   readonly skillMessageIds?: ReadonlyArray<number>
   /** A step can carry committed undo positions. Helper requests carry none. */
   readonly revert?: RevertRequest
@@ -77,31 +79,48 @@ export type Prepared = {
 
 export { jolliCodingAgentHeaders } from "@opencode-ai/core/jolli/coding-headers"
 
-/** How many failed tool results one request reports; the backend keeps no more. */
-const JOLLI_TOOL_ERRORS_MAX = 32
+export function latestToolCalls(history: ReadonlyArray<SessionV1.WithParts>) {
+  return (history.findLast((msg) => msg.info.role === "assistant")?.parts ?? []).filter((part) => part.type === "tool")
+}
 
 /**
- * The names of the failed tools among the results a Jolli request sends for the first time, for the
- * backend's MCP failure stats: the OpenAI and Google protocols carry no error flag on a tool result.
- * Only the latest assistant message's tool calls are new — every earlier result already went out with
- * the step that followed it — so each failure is reported once, not again on every later step. A call
- * the user or a permission rule refused, or one cut off by an abort or crash, is not a tool failure.
- * Undefined when the latest assistant message ran no tools.
+ * Report outcomes only for the latest reply. The gateway can associate them using the same call
+ * IDs written into provider messages. If normalization makes two results indistinguishable or the
+ * client never observed an outcome, leave that result unknown.
  */
-export function jolliToolErrors(history: ReadonlyArray<SessionV1.WithParts>): ReadonlyArray<string> | undefined {
-  const calls = (history.findLast((msg) => msg.info.role === "assistant")?.parts ?? []).filter(
-    (part) => part.type === "tool",
-  )
-  if (calls.length === 0) return undefined
-  return calls
-    .filter(
-      (part) =>
-        part.state.status === "error" &&
-        part.state.metadata?.interrupted !== true &&
-        part.state.metadata?.rejected !== true,
-    )
-    .map((part) => part.tool)
-    .slice(-JOLLI_TOOL_ERRORS_MAX)
+export function jolliToolReport(
+  calls: ReadonlyArray<SessionV1.ToolPart> | undefined,
+  model: Provider.Model,
+): Pick<JolliTurnRequest, "toolErrors" | "toolSuccesses" | "toolErrorsComplete" | "toolDurations"> {
+  if (!calls?.length) return {}
+  const toolCallId = ProviderTransform.toolCallIdTransform(model)
+  const byId = Map.groupBy(calls, (part) => toolCallId?.(part.callID) ?? part.callID)
+  const known = Array.from(byId).flatMap(([id, parts]) => {
+    const part = parts[0]
+    const state = part.state
+    if (
+      parts.length !== 1 ||
+      !isReportableToolCallID(id) ||
+      part.metadata?.providerExecuted === true ||
+      (state.status !== "completed" && state.status !== "error") ||
+      state.metadata?.interrupted === true ||
+      state.metadata?.rejected === true
+    ) {
+      return []
+    }
+    // The elapsed interval can include time waiting for permission or user input.
+    const duration = state.time.end - state.time.start
+    return [{ id, failed: state.status === "error", duration }]
+  })
+  const toolSuccesses = known.filter((result) => !result.failed).map((result) => result.id)
+  return {
+    toolErrors: known.filter((result) => result.failed).map((result) => result.id),
+    ...(toolSuccesses.length ? { toolSuccesses } : {}),
+    toolErrorsComplete: known.length === calls.length,
+    toolDurations: known.flatMap(({ id, duration }) =>
+      Number.isSafeInteger(duration) && duration >= 0 && duration <= 2_147_483_647 ? [[id, duration] as const] : [],
+    ),
+  }
 }
 
 /**
@@ -307,7 +326,7 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
               modelID: input.model.id,
               continuesTurn: input.continuesTurn,
               command: input.user.command,
-              toolErrors: input.toolErrors,
+              ...jolliToolReport(input.toolResults, input.model),
               skillMessageIds: input.skillMessageIds,
               egressGuard: input.egressGuard,
               revert: input.revert,

@@ -16,6 +16,7 @@ import { Effect, Layer, Path, Schema, Scope, Context } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { AppProcess } from "@opencode-ai/core/process"
+import { GitCommand } from "@opencode-ai/core/git-command"
 import { InstanceState } from "@/effect/instance-state"
 import { WorktreeEvent } from "@opencode-ai/schema/worktree-event"
 
@@ -154,8 +155,12 @@ const layer: Layer.Layer<
 
     const git = Effect.fnUntraced(
       function* (args: string[], opts?: { cwd?: string }) {
-        const result = yield* appProcess.run(
-          ChildProcess.make("git", args, { cwd: opts?.cwd, extendEnv: true, stdin: "ignore" }),
+        const result = yield* GitCommand.run(
+          appProcess,
+          args,
+          { cwd: opts?.cwd, extendEnv: true, stdin: "ignore" },
+          undefined,
+          args[0] === "status" ? ["-c", "core.fsmonitor=false"] : [],
         )
         return {
           code: result.exitCode,
@@ -594,7 +599,7 @@ const layer: Layer.Layer<
         (r) => new ResetFailedError({ message: r.stderr || r.text || "Failed to clean submodules" }),
       )
 
-      const status = yield* git(["-c", "core.fsmonitor=false", "status", "--porcelain=v1"], { cwd: worktreePath })
+      const status = yield* git(["status", "--porcelain=v1"], { cwd: worktreePath })
       if (status.code !== 0) {
         return yield* new ResetFailedError({ message: status.stderr || status.text || "Failed to read git status" })
       }

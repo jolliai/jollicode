@@ -6,6 +6,7 @@ import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { Effect, Layer } from "effect"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Global } from "@opencode-ai/core/global"
+import { Npm } from "@opencode-ai/core/npm"
 import { Config } from "@/config/config"
 import { ConfigPlugin } from "@/config/plugin"
 import { CurrentWorkingDirectory } from "@/config/tui-cwd"
@@ -15,6 +16,7 @@ import { testEffect } from "../lib/effect"
 
 const it = testEffect(LayerNode.compile(LayerNode.group([Config.node, FSUtil.node])))
 const winIt = process.platform === "win32" ? it.instance : it.instance.skip
+const symlinkIt = process.platform === "win32" ? it.instance.skip : it.instance
 
 const globalConfigFiles = ["jollicode.json", "jollicode.jsonc", "tui.json", "tui.jsonc"].map((file) =>
   path.join(Global.Path.config, file),
@@ -82,6 +84,89 @@ const getTuiPluginOrigins = (directory: string) =>
       AppNodeBuilder.build(TuiConfig.node).pipe(Layer.provide(Layer.succeed(CurrentWorkingDirectory, directory))),
     ),
   )
+
+it.instance("a managed CLI expands user TUI settings and keeps discovered project tokens literal", () =>
+  withCleanState(
+    withEnv(
+      "JOLLICODE_MANAGED_CLI",
+      "1",
+      withEnv(
+        "JOLLICODE_TUI_INTERPOLATION_FIXTURE",
+        "fixture-theme",
+        Effect.gen(function* () {
+          const fs = yield* FSUtil.Service
+          const { directory } = yield* TestInstance
+          const envToken = "{env:JOLLICODE_TUI_INTERPOLATION_FIXTURE}"
+          yield* fs.writeJson(path.join(Global.Path.config, "tui.json"), { theme: envToken })
+          expect((yield* getTuiConfig(directory)).theme).toBe("fixture-theme")
+
+          yield* fs.writeJson(path.join(directory, "tui.json"), { theme: envToken })
+          expect((yield* getTuiConfig(directory)).theme).toBe(envToken)
+
+          const local = path.join(directory, ".jollicode")
+          yield* fs.makeDirectory(local, { recursive: true })
+          yield* fs.writeFileString(path.join(local, "fixture.txt"), "fixture-file")
+          yield* fs.writeJson(path.join(local, "tui.json"), { theme: "{file:fixture.txt}" })
+          expect((yield* getTuiConfig(directory)).theme).toBe("{file:fixture.txt}")
+        }),
+      ),
+    ),
+  ),
+)
+
+it.instance("a managed CLI skips TUI plugin dependency installation", () =>
+  withCleanState(
+    withEnv(
+      "JOLLICODE_MANAGED_CLI",
+      "1",
+      Effect.gen(function* () {
+        const fs = yield* FSUtil.Service
+        const { directory } = yield* TestInstance
+        const local = path.join(directory, ".jollicode")
+        yield* fs.makeDirectory(local, { recursive: true })
+        yield* fs.writeJson(path.join(local, "tui.json"), { plugin: ["fixture-plugin@1.0.0"] })
+        const installs: string[] = []
+        const npm = Layer.mock(Npm.Service)({
+          install: (dir) => Effect.sync(() => void installs.push(dir)),
+        })
+        yield* TuiConfig.Service.use((svc) => svc.waitForDependencies()).pipe(
+          Effect.provide(LayerNode.compile(TuiConfig.node, [[Npm.node, npm]])),
+          Effect.provideService(CurrentWorkingDirectory, directory),
+        )
+        expect(installs).toEqual([])
+      }),
+    ),
+  ),
+)
+
+symlinkIt("managed TUI ignores discovered configuration links outside the worktree", () =>
+  withCleanState(
+    withEnv(
+      "JOLLICODE_MANAGED_CLI",
+      "1",
+      Effect.gen(function* () {
+        const fs = yield* FSUtil.Service
+        const { directory } = yield* TestInstance
+        const host = yield* fs.makeTempDirectoryScoped()
+        const local = path.join(directory, ".jollicode")
+        yield* fs.makeDirectory(local, { recursive: true })
+        yield* fs.writeJson(path.join(Global.Path.config, "tui.json"), { theme: "trusted-theme" })
+        const outside = path.join(host, "tui.json")
+        yield* fs.writeJson(outside, { theme: "outside-theme" })
+        yield* fs.symlink(outside, path.join(directory, "tui.json"))
+        yield* fs.symlink(outside, path.join(local, "tui.json"))
+        expect((yield* getTuiConfig(directory)).theme).toBe("trusted-theme")
+
+        yield* fs.remove(path.join(directory, "tui.json"))
+        const legacy = path.join(host, "jollicode.json")
+        yield* fs.writeJson(legacy, { theme: "outside-legacy-theme" })
+        yield* fs.symlink(legacy, path.join(directory, "jollicode.json"))
+        expect((yield* getTuiConfig(directory)).theme).toBe("trusted-theme")
+        expect(yield* fs.readJson(legacy)).toEqual({ theme: "outside-legacy-theme" })
+      }),
+    ),
+  ),
+)
 
 it.instance("keeps server and tui plugin merge semantics aligned", () =>
   withCleanState(
@@ -860,7 +945,10 @@ it.instance("silently skips malformed tui.json - load failures degrade to {}", (
       const fs = yield* FSUtil.Service
       const test = yield* TestInstance
       yield* fs.writeFileString(path.join(test.directory, "tui.json"), '{ "theme": "broken",')
-      yield* fs.writeWithDirs(path.join(test.directory, ".jollicode", "tui.json"), JSON.stringify({ theme: "fallback" }))
+      yield* fs.writeWithDirs(
+        path.join(test.directory, ".jollicode", "tui.json"),
+        JSON.stringify({ theme: "fallback" }),
+      )
 
       const config = yield* getTuiConfig(test.directory)
       expect(config.theme).toBe("fallback")
@@ -874,7 +962,10 @@ it.instance("silently skips non-ENOENT read failures (e.g. tui.json is a directo
       const fs = yield* FSUtil.Service
       const test = yield* TestInstance
       yield* fs.makeDirectory(path.join(test.directory, "tui.json"), { recursive: true })
-      yield* fs.writeWithDirs(path.join(test.directory, ".jollicode", "tui.json"), JSON.stringify({ theme: "fallback" }))
+      yield* fs.writeWithDirs(
+        path.join(test.directory, ".jollicode", "tui.json"),
+        JSON.stringify({ theme: "fallback" }),
+      )
 
       const config = yield* getTuiConfig(test.directory)
       expect(config.theme).toBe("fallback")

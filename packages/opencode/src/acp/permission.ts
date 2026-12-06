@@ -13,6 +13,7 @@ import type { ACPSession } from "./session"
 import { pendingToolCall, toLocations, type ToolInput } from "./tool"
 import { Effect } from "effect"
 import { HAND_IN_ELSEWHERE, isNeverAutoApproved } from "@opencode-ai/core/jolli/assignment"
+import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 
 type PermissionEvent = Extract<Event, { type: "permission.asked" }>
 type Reply = "once" | "always" | "reject"
@@ -69,6 +70,7 @@ export class Handler {
       return
     }
 
+    const onceOnly = PermissionV1.requiresExplicitApproval(permission)
     const result = await this.input.connection
       .requestPermission({
         sessionId: permission.sessionID,
@@ -77,7 +79,7 @@ export class Handler {
           toolName: permission.permission,
           input: permission.metadata,
         }),
-        options: permissionOptions,
+        options: onceOnly ? permissionOptions.filter((option) => option.optionId !== "always") : permissionOptions,
       })
       .catch(async () => {
         await this.reply(permission.id, "reject", session.cwd)
@@ -87,7 +89,7 @@ export class Handler {
     if (!result) return
 
     const reply = selectedReply(result)
-    if (reply !== "once" && reply !== "always") {
+    if (reply === "reject" || (onceOnly && reply === "always")) {
       await this.reply(permission.id, "reject", session.cwd)
       return
     }

@@ -15,6 +15,7 @@ import { Plugin } from "../../src/plugin"
 import { Provider } from "../../src/provider/provider"
 import { Skill } from "../../src/skill"
 import { Truncate } from "../../src/tool/truncate"
+import { withEnv } from "../lib/with-env"
 
 const agentLayer = (flags: Partial<RuntimeFlags.Info> = {}) =>
   LayerNode.compile(
@@ -549,6 +550,15 @@ it.instance("global tmp directory children are allowed for external_directory", 
     ).toBe("allow")
     expect(Permission.evaluate("external_directory", "/some/other/path", build!.permission).action).toBe("ask")
   }),
+)
+
+it.instance("managed mode respects a global external-directory deny for truncated output", () =>
+  withEnv({ JOLLICODE_MANAGED_CLI: "1", JOLLICODE_PERMISSION: '{"external_directory":"deny"}' }, () =>
+    Effect.gen(function* () {
+      const build = yield* load((svc) => svc.get("build"))
+      expect(Permission.evaluate("external_directory", Truncate.GLOB, build!.permission).action).toBe("deny")
+    }),
+  ),
 )
 
 it.instance(

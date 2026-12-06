@@ -111,7 +111,7 @@ export type StreamInput = PreparedModelInput & {
   egressGuard?: JolliEgressGuard
   /** Deferred, login-scoped mode check shared by protected operations if the response loses its policy header. */
   readEgressMode?: Effect.Effect<EgressMode>
-  toolErrors?: ReadonlyArray<string>
+  toolResults?: ReadonlyArray<SessionV1.ToolPart>
   skillMessageIds?: ReadonlyArray<number>
   /** The committed undo positions this step carries for the gateway. */
   revert?: RevertRequest

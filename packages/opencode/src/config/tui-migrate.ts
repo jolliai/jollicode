@@ -20,6 +20,7 @@ const decodeDiffStyle = Schema.decodeUnknownOption(TuiConfig.DiffStyle)
 interface MigrateInput {
   cwd: string
   directories: string[]
+  includeProject: boolean
 }
 
 /**
@@ -113,12 +114,14 @@ async function backupAndStripLegacy(file: string, source: string) {
     .catch(() => false)
 }
 
-async function opencodeFiles(input: { directories: string[]; cwd: string }) {
+async function opencodeFiles(input: MigrateInput) {
   const files = [
     ...ConfigPaths.fileInDirectory(Global.Path.config, Brand.bin),
-    ...(await Filesystem.findUp([`${Brand.bin}.json`, `${Brand.bin}.jsonc`], input.cwd, undefined, {
-      rootFirst: true,
-    })),
+    ...(input.includeProject
+      ? await Filesystem.findUp([`${Brand.bin}.json`, `${Brand.bin}.jsonc`], input.cwd, undefined, {
+          rootFirst: true,
+        })
+      : []),
   ]
   for (const dir of unique(input.directories)) {
     files.push(...ConfigPaths.fileInDirectory(dir, Brand.bin))

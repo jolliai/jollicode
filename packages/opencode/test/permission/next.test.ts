@@ -12,6 +12,10 @@ import { testEffect } from "../lib/effect"
 import { MessageID, SessionID } from "../../src/session/schema"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import path from "node:path"
+import { assertExternalDirectoryEffect } from "../../src/tool/external-directory"
+import { TRUNCATION_DIR } from "../../src/tool/truncation-dir"
+import { withEnv } from "../lib/with-env"
 
 const noopBootstrap = Layer.succeed(InstanceBootstrap.Service, InstanceBootstrap.Service.of({ run: Effect.void }))
 const env = AppNodeBuilder.build(
@@ -554,6 +558,126 @@ test("disabled - specific allow overrides wildcard deny", () => {
 })
 
 // ask tests
+
+it.instance("managed tool access distinguishes built-in output grants from wildcard grants", () =>
+  withEnv({ JOLLICODE_MANAGED_CLI: "1" }, () =>
+    Effect.gen(function* () {
+      const permission = yield* Permission.Service
+      const sessionID = SessionID.make("session_managed")
+      const fixture = path.join(TRUNCATION_DIR, "fixture.txt")
+      const output = { [path.join(TRUNCATION_DIR, "*")]: "allow" } as const
+      const access = (ruleset: PermissionV1.Ruleset) =>
+        assertExternalDirectoryEffect(
+          {
+            sessionID,
+            messageID: MessageID.make("msg_managed"),
+            agent: "build",
+            abort: new AbortController().signal,
+            messages: [],
+            metadata: () => Effect.void,
+            ask: (input) => permission.ask({ ...input, sessionID, ruleset }).pipe(Effect.orDie),
+          },
+          fixture,
+        )
+
+      expect(
+        yield* access(Permission.fromConfig({ external_directory: { "*": "ask", ...output } })).pipe(
+          Effect.timeout("1 second"),
+        ),
+      ).toBe(true)
+      expect(yield* list()).toEqual([])
+
+      const blocked = yield* fail(
+        access(
+          Permission.merge(
+            Permission.fromConfig({ external_directory: output }),
+            Permission.fromConfig({ external_directory: "deny" }),
+          ),
+        ),
+      )
+      expect(blocked).toBeInstanceOf(PermissionV1.DeniedError)
+
+      const pending = yield* access(Permission.fromConfig({ "*": "allow" })).pipe(Effect.forkScoped)
+      const [request] = yield* waitForPending(1)
+      expect(request.metadata).toMatchObject({ requireExplicitApproval: true })
+      yield* reply({ requestID: request.id, reply: "once" })
+      yield* Fiber.join(pending)
+    }),
+  ),
+)
+
+it.instance("managed tool approval ignores remembered grants and only answers one request", () =>
+  Effect.gen(function* () {
+    const env = process.env["JOLLICODE_MANAGED_CLI"]
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (env === undefined) delete process.env["JOLLICODE_MANAGED_CLI"]
+        else process.env["JOLLICODE_MANAGED_CLI"] = env
+      }),
+    )
+    delete process.env["JOLLICODE_MANAGED_CLI"]
+    const input = {
+      sessionID: SessionID.make("session_managed"),
+      permission: "bash",
+      patterns: ["echo fixture"],
+      metadata: {},
+      always: ["*"],
+      ruleset: [],
+    }
+    const ordinary = yield* ask(input).pipe(Effect.forkScoped)
+    const [ordinaryRequest] = yield* waitForPending(1)
+    yield* reply({ requestID: ordinaryRequest.id, reply: "always" })
+    yield* Fiber.join(ordinary)
+
+    process.env["JOLLICODE_MANAGED_CLI"] = "1"
+    const denied = yield* fail(ask({ ...input, ruleset: Permission.fromConfig({ bash: "deny" }) }))
+    expect(denied).toBeInstanceOf(PermissionV1.DeniedError)
+
+    const a = yield* ask(input).pipe(Effect.forkScoped)
+    const [first] = yield* waitForPending(1)
+    expect(first.always).toEqual([])
+    expect(first.metadata).toMatchObject({ requireExplicitApproval: true })
+
+    const b = yield* ask(input).pipe(Effect.forkScoped)
+    const [, second] = yield* waitForPending(2)
+    yield* reply({ requestID: first.id, reply: "always" })
+    yield* Fiber.join(a)
+    expect(yield* list()).toEqual([second])
+    yield* reply({ requestID: second.id, reply: "once" })
+    yield* Fiber.join(b)
+  }),
+)
+
+it.instance("managed tool approval prompts under wildcard allow even with no parsed patterns", () =>
+  Effect.gen(function* () {
+    const env = process.env["JOLLICODE_MANAGED_CLI"]
+    process.env["JOLLICODE_MANAGED_CLI"] = "1"
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (env === undefined) delete process.env["JOLLICODE_MANAGED_CLI"]
+        else process.env["JOLLICODE_MANAGED_CLI"] = env
+      }),
+    )
+    const ruleset = Permission.fromConfig({ "*": "allow" })
+    for (const [permission, patterns] of [
+      ["bash", []],
+      ["external_directory", ["fixture/*"]],
+    ] as const) {
+      const pending = yield* ask({
+        sessionID: SessionID.make("session_managed"),
+        permission,
+        patterns,
+        metadata: {},
+        always: ["*"],
+        ruleset,
+      }).pipe(Effect.forkScoped)
+      const [request] = yield* waitForPending(1)
+      expect(request.permission).toBe(permission)
+      yield* reply({ requestID: request.id, reply: "once" })
+      yield* Fiber.join(pending)
+    }
+  }),
+)
 
 it.instance(
   "ask - resolves immediately when action is allow",

@@ -10,6 +10,7 @@ import { ModelsCommand } from "./cli/cmd/models"
 import { UI } from "./cli/ui"
 import { Brand } from "@opencode-ai/core/brand"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
+import { Flag } from "@opencode-ai/core/flag/flag"
 import { FormatError } from "./cli/error"
 import { ServeCommand } from "./cli/cmd/serve"
 import { DebugCommand } from "./cli/cmd/debug"
@@ -67,7 +68,7 @@ const cli = yargs(args)
   .middleware(async (opts) => {
     if (opts.printLogs) process.env.JOLLICODE_PRINT_LOGS = "1"
     if (opts.logLevel) process.env.JOLLICODE_LOG_LEVEL = opts.logLevel
-    if (opts.pure) {
+    if (opts.pure || Flag.JOLLICODE_MANAGED_CLI) {
       process.env.JOLLICODE_PURE = "1"
     }
 

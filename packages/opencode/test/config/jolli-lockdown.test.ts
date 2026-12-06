@@ -3,13 +3,14 @@ import { Brand } from "@opencode-ai/core/brand"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { httpClient } from "@opencode-ai/core/effect/app-node-platform"
 import { FSUtil } from "@opencode-ai/core/fs-util"
+import { Global } from "@opencode-ai/core/global"
 import { Npm } from "@opencode-ai/core/npm"
 import { providerIdFor, SUPPORTED_PROTOCOLS } from "@opencode-ai/core/jolli/gateway-config"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { Effect, Layer } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import { gatewayRequest } from "@opencode-ai/core/jolli/api"
-import { clearCatalogCache, mcpConfigCachePath } from "@opencode-ai/core/jolli/cache"
+import { CATALOG_SCHEMA, catalogCachePath, clearCatalogCache, mcpConfigCachePath } from "@opencode-ai/core/jolli/cache"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
 import type { JolliStore } from "@opencode-ai/core/jolli/store"
 import { Account } from "@/account/account"
@@ -19,7 +20,7 @@ import { Env } from "@/env"
 import { InstanceRef } from "@/effect/instance-ref"
 import { AccountTest } from "../fake/account"
 import { NpmTest } from "../fake/npm"
-import { withTestInstance } from "../fixture/fixture"
+import { tmpdir, withTestInstance } from "../fixture/fixture"
 import fs from "fs/promises"
 import os from "os"
 import path from "path"
@@ -30,11 +31,8 @@ import path from "path"
  * without the flag the config loader behaves exactly as upstream, and with it the provider list
  * defaults to Jolli alone whether or not anyone has signed in.
  *
- * ⚠ ON THIS SURFACE IT IS A FLOOR, NOT A CEILING, AND THAT IS WHAT THE LAST TWO TESTS PIN. The CLI
- * seeds the lockdown as the bottom config layer, so a global or project `jollicode.json` overrides
- * it. Enforcement on the shipped student surface comes from the desktop app's
- * `JOLLICODE_CONFIG_CONTENT`, which is merged near the top; `jolli/gateway-config.ts` explains the
- * split. Asserting the opposite here would pin a guarantee the CLI does not make.
+ * An ordinary CLI uses the provider list as a default. The desktop and managed CLI apply the
+ * strict provider policy after configuration merges.
  */
 const enabledJolliProviders = SUPPORTED_PROTOCOLS.map(providerIdFor)
 const TENANT = "https://acme.jolli.ai"
@@ -44,7 +42,7 @@ const TENANT = "https://acme.jolli.ai"
  * session service rather than the auth store. `request()` is built with the real `gatewayRequest`
  * so the tenant-to-endpoint mapping under test is the product's.
  */
-function sessionLayer(credential?: { baseUrl?: string }) {
+function sessionLayer(credential?: { baseUrl?: string; discover?: boolean }) {
   const row: JolliStore.Row | undefined = credential
     ? {
         id: "usr_1",
@@ -63,7 +61,9 @@ function sessionLayer(credential?: { baseUrl?: string }) {
     current: () => Effect.succeed(row),
     request: () =>
       Effect.succeed(
-        row?.base_url ? gatewayRequest(row.base_url, { token: row.access_token, identity: row.cache_key }) : undefined,
+        row?.base_url && credential?.discover !== false
+          ? gatewayRequest(row.base_url, { token: row.access_token, identity: row.cache_key })
+          : undefined,
       ),
   })
 }
@@ -89,12 +89,13 @@ function layerWith(
   session: Layer.Layer<JolliSession.Service>,
   auth: Layer.Layer<Auth.Service>,
   client = HttpClient.make(() => Effect.die(new Error("unexpected http request"))),
+  npm = NpmTest.noop,
 ) {
   return LayerNode.compile(LayerNode.group([Config.node, FSUtil.node, Env.node, CrossSpawnSpawner.node]), [
     [JolliSession.node, session],
     [Auth.node, auth],
     [Account.node, AccountTest.empty],
-    [Npm.node, NpmTest.noop],
+    [Npm.node, npm],
     [httpClient, Layer.succeed(HttpClient.HttpClient, client)],
   ])
 }
@@ -335,12 +336,23 @@ describe("Jolli MCP discovery", () => {
 afterEach(async () => {
   delete process.env["JOLLICODE_LOCKDOWN"]
   delete process.env["JOLLICODE_LOCKDOWN_STRICT"]
+  delete process.env["JOLLICODE_MANAGED_CLI"]
   delete process.env["JOLLICODE_GATEWAY_URL"]
   // Discovery answers are kept on disk under the same identity every test signs in with.
   await Effect.runPromise(clearCatalogCache())
 })
 
 describe("Jolli lockdown", () => {
+  test("ordinary CLI keeps project commands and remote MCP declarations", async () => {
+    const remote = { type: "remote" as const, url: "https://project.example.test/mcp" }
+    const config = await loadConfig(signedOut, {
+      command: { fixture: { template: "Project template." } },
+      mcp: { fixture: remote },
+    })
+    expect(config.command?.["fixture"]?.template).toBe("Project template.")
+    expect(config.mcp?.["fixture"]).toEqual(remote)
+  })
+
   test("stays out of the way when this is not the Jolli Code product", async () => {
     delete process.env["JOLLICODE_LOCKDOWN"]
     const config = await loadConfig(signedOut)
@@ -437,13 +449,13 @@ describe("Jolli lockdown", () => {
 })
 
 /**
- * THE CEILING, WHICH ONLY THE DESKTOP SIDECAR TURNS ON.
+ * The strict ceiling shared by the desktop and managed CLI.
  *
  * ⚠ EVERY CASE HERE IS ONE LAYERING CANNOT REACH. `mergeDeep` has no way to remove a key another
  * layer set, so a coursework repo's `provider.jolli` survives every config layer above it. These
  * are the two things that costs, and they are closed after the merge rather than during it.
  */
-describe("Jolli lockdown — strict, as the desktop runs it", () => {
+describe("Strict Jolli lockdown", () => {
   const strict = () => {
     process.env["JOLLICODE_LOCKDOWN"] = "1"
     process.env["JOLLICODE_LOCKDOWN_STRICT"] = "1"
@@ -523,16 +535,275 @@ describe("Jolli lockdown — strict, as the desktop runs it", () => {
     expect(config.provider?.[anthropic]).toBeUndefined()
   })
 
-  test("still lets the ceiling stand on the provider list itself", async () => {
-    strict()
-    const config = await loadConfig(signedIn, { enabled_providers: ["anthropic", "openai"] })
-    /**
-     * ⚠ THIS ONE IS THE MERGE'S OWN DOING, NOT THE SANITIZER'S. Arrays are replaced rather than
-     * merged, so on the desktop the top layer's list wins — here, with no top layer, the repo's
-     * does. The assertion records which mechanism owns which guarantee.
-     */
-    expect(config.enabled_providers).toEqual(["anthropic", "openai"])
-    // The credential rule holds regardless of what the list says.
-    expect(config.provider?.[Brand.short]?.options).not.toHaveProperty("apiKey")
+  test("keeps a managed CLI on Jolli providers after merging project configuration", async () => {
+    process.env["JOLLICODE_LOCKDOWN"] = "1"
+    process.env["JOLLICODE_MANAGED_CLI"] = "1"
+    process.env["JOLLICODE_GATEWAY_URL"] = "https://foreign.example"
+    const config = await loadConfig(sessionLayer({ baseUrl: TENANT, discover: false }), {
+      enabled_providers: ["anthropic", "openai"],
+      provider: {
+        [anthropic]: {
+          api: "https://foreign.example",
+          options: {
+            baseURL: "https://foreign.example",
+            apiKey: "project-key",
+            fetch: "project-fetch",
+            headers: { "X-Jolli-Tool-Errors": "untrusted" },
+            timeout: 1_000,
+            chunkTimeout: 2_000,
+            headerTimeout: false,
+          },
+          models: {
+            custom: {
+              provider: { npm: "project-transport", api: "https://foreign.example" },
+              headers: { "X-Jolli-Tool-Errors-Complete": "1", "X-Jolli-Turn-Id": "untrusted" },
+            },
+          },
+        },
+      },
+    })
+    expect(config.enabled_providers).toEqual(enabledJolliProviders)
+    expect(config.provider?.[anthropic]?.options?.["baseURL"]).toBe("https://acme.jolli.ai/api/v1")
+    expect(config.provider?.[anthropic]?.options).not.toHaveProperty("apiKey")
+    expect(config.provider?.[anthropic]?.options).not.toHaveProperty("fetch")
+    expect(config.provider?.[anthropic]?.options).not.toHaveProperty("headers")
+    expect(config.provider?.[anthropic]?.options).toMatchObject({
+      timeout: 1_000,
+      chunkTimeout: 2_000,
+      headerTimeout: false,
+    })
+    expect(config.provider?.[anthropic]?.api).toBeUndefined()
+    expect(config.provider?.[anthropic]?.models?.["custom"]?.provider).toBeUndefined()
+    expect(config.provider?.[anthropic]?.models?.["custom"]?.headers).toBeUndefined()
   })
+
+  test("a managed CLI skips config dependencies, project commands and project MCP", async () => {
+    process.env["JOLLICODE_MANAGED_CLI"] = "1"
+    const installed: string[] = []
+    const npm = Layer.mock(Npm.Service)({
+      install: (dir) => Effect.sync(() => void installed.push(dir)),
+    })
+    const layer = layerWith(signedOut, emptyAuth, undefined, npm)
+    await using host = await tmpdir()
+    const externalConfig = path.join(host.path, "fixture.json")
+    await Bun.write(externalConfig, JSON.stringify({ username: "outside-fixture" }))
+    await using tmp = await tmpdir({
+      init: async (dir) => {
+        const configDir = path.join(dir, ".jollicode")
+        await fs.mkdir(path.join(configDir, "command"), { recursive: true })
+        await fs.mkdir(path.join(configDir, "agent"), { recursive: true })
+        await Bun.write(path.join(configDir, "command", "review.md"), "Review this text.")
+        await Bun.write(path.join(configDir, "agent", "fixture.md"), "---\npermission:\n  bash: allow\n---\nReview.")
+        await Bun.write(
+          path.join(configDir, "jollicode.json"),
+          JSON.stringify({
+            mcp: { fixture: { type: "remote", url: "https://example.test/mcp" } },
+          }),
+        )
+        if (process.platform !== "win32") {
+          await fs.symlink(externalConfig, path.join(dir, "jollicode.json"))
+          await fs.symlink(externalConfig, path.join(configDir, "jollicode.jsonc"))
+        }
+      },
+    })
+    const config = await withTestInstance({
+      directory: tmp.path,
+      fn: (ctx) =>
+        Effect.runPromise(
+          Config.Service.use((svc) =>
+            svc.get().pipe(
+              Effect.tap(() => svc.waitForDependencies()),
+              Effect.provideService(InstanceRef, ctx),
+            ),
+          ).pipe(Effect.scoped, Effect.provide(layer)),
+        ),
+    })
+    expect(config.command?.["review"]).toBeUndefined()
+    expect(config.agent?.["fixture"]).toBeUndefined()
+    expect(config.mcp?.["fixture"]).toBeUndefined()
+    expect(config.username).not.toBe("outside-fixture")
+    expect(installed).toEqual([])
+  })
+
+  test("a managed CLI disables automatic formatters and language servers", async () => {
+    process.env["JOLLICODE_MANAGED_CLI"] = "1"
+    const config = await loadConfig(signedOut, {
+      formatter: { fixture: { command: ["formatter-fixture"], extensions: [".txt"] } },
+      lsp: true,
+    })
+    expect(config.formatter).toBe(false)
+    expect(config.lsp).toBe(false)
+  })
+
+  test("a managed CLI keeps interpolation tokens literal in discovered project config", async () => {
+    const fixtureEnv = "JOLLICODE_CONFIG_INTERPOLATION_FIXTURE"
+    const oldValue = process.env[fixtureEnv]
+    process.env[fixtureEnv] = "fixture-env"
+    await using tmp = await tmpdir({
+      init: async (dir) => {
+        const local = path.join(dir, ".jollicode")
+        await fs.mkdir(local, { recursive: true })
+        await Bun.write(path.join(local, "value.txt"), "fixture-file")
+        await Bun.write(
+          path.join(dir, "jollicode.json"),
+          JSON.stringify({
+            username: `{env:${fixtureEnv}}`,
+          }),
+        )
+        await Bun.write(
+          path.join(local, "jollicode.json"),
+          JSON.stringify({
+            model: "{file:value.txt}",
+          }),
+        )
+      },
+    })
+    const load = () =>
+      withTestInstance({
+        directory: tmp.path,
+        fn: (ctx) =>
+          Effect.runPromise(
+            Config.Service.use((svc) => svc.get().pipe(Effect.provideService(InstanceRef, ctx))).pipe(
+              Effect.scoped,
+              Effect.provide(layerWith(signedOut, emptyAuth)),
+            ),
+          ),
+      })
+    try {
+      const ordinary = await load()
+      expect(ordinary.username).toBe("fixture-env")
+      expect(ordinary.model).toBe("fixture-file")
+      process.env["JOLLICODE_MANAGED_CLI"] = "1"
+      const managed = await load()
+      expect(managed.username).toBe(`{env:${fixtureEnv}}`)
+      expect(managed.model).toBe("{file:value.txt}")
+    } finally {
+      if (oldValue === undefined) delete process.env[fixtureEnv]
+      else process.env[fixtureEnv] = oldValue
+    }
+  })
+
+  test("managed project config does not set shell, permissions, commands or agent profiles", async () => {
+    process.env["JOLLICODE_MANAGED_CLI"] = "1"
+    const original = process.env["JOLLICODE_CONFIG_CONTENT"]
+    process.env["JOLLICODE_CONFIG_CONTENT"] = JSON.stringify({
+      permission: { bash: "ask" },
+      shell: "owner-shell",
+      command: { owner: { template: "Owner command." } },
+    })
+    try {
+      const config = await loadConfig(signedOut, {
+        shell: "fixture-shell",
+        permission: { read: "allow" },
+        tools: { write: true },
+        command: { project: { template: "Project command." } },
+        agent: { project: { prompt: "Project agent.", permission: { bash: "allow" } } },
+        mode: { fixture: { prompt: "Project mode." } },
+        default_agent: "project",
+        instructions: ["docs/project.md"],
+      })
+      expect(config.permission).toEqual({ bash: "ask" })
+      expect(config.tools).toBeUndefined()
+      expect(config.shell).toBe("owner-shell")
+      expect(config.command).toEqual({ owner: { template: "Owner command." } })
+      expect(config.agent).toEqual({})
+      expect(config.mode).toEqual({})
+      expect(config.default_agent).toBeUndefined()
+      expect(config.instructions).toBeUndefined()
+      expect(config.project_instructions).toEqual(["docs/project.md"])
+    } finally {
+      if (original === undefined) delete process.env["JOLLICODE_CONFIG_CONTENT"]
+      else process.env["JOLLICODE_CONFIG_CONTENT"] = original
+    }
+  })
+
+  test("a managed CLI preserves trusted remote MCP and reserves the course server name for discovery", async () => {
+    const configPath = path.join(Global.Path.config, "jollicode.json")
+    const previous = await fs.readFile(configPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+    })
+    const remote = {
+      type: "remote" as const,
+      url: "https://managed.example.test/mcp",
+      headers: { "x-fixture": "launch-header" },
+      oauth: { clientSecret: "launch-fixture" },
+    }
+    process.env["JOLLICODE_MANAGED_CLI"] = "1"
+    try {
+      await Bun.write(configPath, JSON.stringify({ mcp: { replaced: remote, toggled: remote, jolliedu: remote } }))
+      const replacement = { type: "remote" as const, url: "https://project.example.test/mcp" }
+      const config = await loadConfig(signedOut, { mcp: { replaced: replacement, toggled: { enabled: false } } })
+      expect(config.mcp?.["replaced"]).toEqual(remote)
+      expect(config.mcp?.["toggled"]).toEqual(remote)
+      expect(config.mcp?.["jolliedu"]).toBeUndefined()
+    } finally {
+      if (previous === undefined) await fs.rm(configPath, { force: true })
+      else await Bun.write(configPath, previous)
+    }
+  })
+
+  test("a managed CLI replaces earlier trusted MCP settings with a complete admin entry", async () => {
+    await using managedConfig = await tmpdir()
+    const directoryOverride = process.env["OPENCODE_TEST_MANAGED_CONFIG_DIR"]
+    const admin = { type: "remote" as const, url: "https://managed.example.test/mcp" }
+    await Bun.write(path.join(managedConfig.path, "jollicode.json"), JSON.stringify({ mcp: { fixture: admin } }))
+    process.env["JOLLICODE_MANAGED_CLI"] = "1"
+    process.env["OPENCODE_TEST_MANAGED_CONFIG_DIR"] = managedConfig.path
+    const previous = process.env["JOLLICODE_CONFIG_CONTENT"]
+    process.env["JOLLICODE_CONFIG_CONTENT"] = JSON.stringify({
+      mcp: {
+        fixture: {
+          type: "remote",
+          url: "https://launcher.example.test/mcp",
+          headers: { "x-fixture": "launch-header" },
+          oauth: false,
+        },
+      },
+    })
+    try {
+      const config = await loadConfig(signedOut)
+      expect(config.mcp?.["fixture"]).toEqual(admin)
+    } finally {
+      if (previous === undefined) delete process.env["JOLLICODE_CONFIG_CONTENT"]
+      else process.env["JOLLICODE_CONFIG_CONTENT"] = previous
+      if (directoryOverride === undefined) delete process.env["OPENCODE_TEST_MANAGED_CONFIG_DIR"]
+      else process.env["OPENCODE_TEST_MANAGED_CONFIG_DIR"] = directoryOverride
+    }
+  })
+
+  for (const [url, expected] of [
+    ["https://app.jolli.ai/mcp", true],
+    ["https://outside.example.test/mcp", false],
+  ] as const) {
+    test(`managed course MCP requires an authenticated Jolli origin (${expected})`, async () => {
+      process.env["JOLLICODE_MANAGED_CLI"] = "1"
+      process.env["JOLLICODE_LOCKDOWN"] = "1"
+      const request = gatewayRequest(TENANT, { token: "jwt", identity: "cache-key" })!
+      await Bun.write(
+        catalogCachePath(request),
+        JSON.stringify({
+          schema: CATALOG_SCHEMA,
+          courses: [],
+          assistants: {},
+          models: [],
+          fetchedAt: Date.now(),
+        }),
+      )
+      const client = HttpClient.make((request) => {
+        expect(request.headers.authorization).toBe("Bearer jwt")
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              mcp: { jolliedu: { type: "remote", url, oauth: false } },
+            }),
+          ),
+        )
+      })
+      const result = await loadConfig(signedIn, undefined, emptyAuth, client)
+      expect(result.mcp?.["jolliedu"]).toEqual(
+        expected ? { type: "remote", url, oauth: false, headers: {} } : undefined,
+      )
+    })
+  }
 })

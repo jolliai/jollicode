@@ -63,14 +63,15 @@ export async function JolliAuthPlugin(_input: PluginInput, options: { bridge: Ef
          * cannot name — a demo build aimed at a fixture is the stated use. That exemption held for
          * the config's `baseURL` and not here, so such a build sent every model call to the right
          * place with no credential on it and 401ed on the first message — and returned below before
-         * the 401 handling, so nothing even noticed. Read once: it is a build constant, and
-         * `Flag.JOLLICODE_GATEWAY_URL` answers nothing unless the surface is the locked one.
+         * the 401 handling, so nothing even noticed. Read the flag once for the desktop build pin.
+         * Managed CLI takes its gateway URL from the signed-in tenant.
          *
          * ⚠ MATCHED AS A PREFIX, NOT AS AN ORIGIN, because a pin keeps its own path. The SDK appends
          * the protocol suffix and its own last segment to exactly this value, so anything the
          * provider legitimately calls starts with it — and nothing else on that host does.
          */
         const pinnedGateway = Flag.JOLLICODE_GATEWAY_URL?.replace(/\/+$/, "")
+        const managedCli = Flag.JOLLICODE_MANAGED_CLI
 
         return {
           apiKey: OAUTH_DUMMY_KEY,
@@ -87,6 +88,7 @@ export async function JolliAuthPlugin(_input: PluginInput, options: { bridge: Ef
              * the correct failure; silently obliging is not.
              */
             if (!isJolliOriginAllowed(url) && !(pinnedGateway && url.startsWith(`${pinnedGateway}/`))) {
+              if (managedCli) throw new Error("Managed Jolli Code requires a Jolli gateway for model requests")
               // Do not send SDK or config credentials to a destination outside the Jolli gateway.
               headers.delete("x-api-key")
               headers.delete("x-goog-api-key")
@@ -97,6 +99,7 @@ export async function JolliAuthPlugin(_input: PluginInput, options: { bridge: Ef
             const token = await use((service) => service.token())
             // The gateway authenticates with Bearer; vendor SDK headers stay intact for forwarding.
             headers.set("authorization", `Bearer ${token}`)
+            const requestInit: RequestInit = { ...init, headers, ...(managedCli ? { redirect: "error" } : {}) }
             /**
              * ⚠ CLONED BEFORE THE FIRST SEND, BECAUSE A SENT `Request` HAS NO BODY LEFT. The SDKs
              * hand us a `Request` on some paths and a URL plus `init` on others; only the first
@@ -108,7 +111,7 @@ export async function JolliAuthPlugin(_input: PluginInput, options: { bridge: Ef
              */
             const retryable =
               input instanceof Request ? input.clone() : init?.body instanceof ReadableStream ? undefined : input
-            const answer = await fetch(input, { ...init, headers })
+            const answer = await fetch(input, requestInit)
             if (answer.status !== 401) return answer
 
             /**
@@ -131,7 +134,7 @@ export async function JolliAuthPlugin(_input: PluginInput, options: { bridge: Ef
             // holds its connection open.
             await answer.body?.cancel()
             headers.set("authorization", `Bearer ${renewed}`)
-            return fetch(retryable, { ...init, headers })
+            return fetch(retryable, requestInit)
           },
         }
       },

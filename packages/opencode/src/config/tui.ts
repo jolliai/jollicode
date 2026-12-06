@@ -82,6 +82,13 @@ function dropUnknownKeybinds(input: Record<string, unknown>) {
 
 const loadState = Effect.fn("TuiConfig.loadState")(function* (ctx: { directory: string }) {
   const afs = yield* FSUtil.Service
+  const managedCli = Flag.JOLLICODE_MANAGED_CLI
+  const gitMarkers = managedCli
+    ? yield* afs.up({ targets: [".git"], start: ctx.directory }).pipe(Effect.orElseSucceed(() => []))
+    : []
+  const managedRoot = managedCli
+    ? yield* afs.resolve(gitMarkers[0] ? path.dirname(gitMarkers[0]) : ctx.directory)
+    : undefined
   let appliedOrder = 0
 
   const resolvePlugins = (config: Info, configFilepath: string): Effect.Effect<Info> =>
@@ -96,11 +103,13 @@ const loadState = Effect.fn("TuiConfig.loadState")(function* (ctx: { directory: 
       }
     })
 
-  const load = (text: string, configFilepath: string): Effect.Effect<Info> =>
+  const load = (text: string, configFilepath: string, expandVariables: boolean): Effect.Effect<Info> =>
     Effect.gen(function* () {
-      const expanded = yield* Effect.promise(() =>
-        ConfigVariable.substitute({ text, type: "path", path: configFilepath, missing: "empty" }),
-      )
+      const expanded = expandVariables
+        ? yield* Effect.promise(() =>
+            ConfigVariable.substitute({ text, type: "path", path: configFilepath, missing: "empty" }),
+          )
+        : text
       const data = ConfigParse.jsonc(expanded, configFilepath)
       if (!isRecord(data)) return {} as Info
       // Flatten a nested "tui" key so users who wrote `{ "tui": { ... } }` inside tui.json
@@ -128,7 +137,7 @@ const loadState = Effect.fn("TuiConfig.loadState")(function* (ctx: { directory: 
       ),
     )
 
-  const loadFile = (filepath: string): Effect.Effect<Info> =>
+  const loadFile = (filepath: string, expandVariables: boolean): Effect.Effect<Info> =>
     Effect.gen(function* () {
       // Silent-swallow non-NotFound read errors (perms, EISDIR, IO) → log + skip.
       // Matches how parse/schema/plugin failures in load() are handled — every
@@ -143,12 +152,14 @@ const loadState = Effect.fn("TuiConfig.loadState")(function* (ctx: { directory: 
       )
       if (!text) return {} as Info
       yield* Effect.logInfo("loading tui config", { path: filepath })
-      return yield* load(text, filepath)
+      return yield* load(text, filepath, expandVariables)
     })
 
-  const mergeFile = (acc: Acc, file: string) =>
+  const mergeFile = (acc: Acc, file: string, projectRoot?: string) =>
     Effect.gen(function* () {
-      const data = yield* loadFile(file)
+      const source = projectRoot ? yield* ConfigPaths.resolveProjectPath(afs, projectRoot, file) : file
+      if (!source) return
+      const data = yield* loadFile(source, !projectRoot)
       if (Object.keys(data).length) {
         appliedOrder += 1
         yield* Effect.logInfo("applying tui config", { path: file, order: appliedOrder })
@@ -170,10 +181,19 @@ const loadState = Effect.fn("TuiConfig.loadState")(function* (ctx: { directory: 
 
   // Every config dir we may read from: global config dir, any `.jollicode`
   // folders between cwd and home, and OPENCODE_CONFIG_DIR.
-  const directories = yield* ConfigPaths.directories(ctx.directory)
-  yield* Effect.promise(() => migrateTuiConfig({ directories, cwd: ctx.directory }))
+  const configDirs = yield* ConfigPaths.directories(ctx.directory, managedRoot)
+  // Legacy migration writes settings and backups. Leave managed project files untouched.
+  yield* Effect.promise(() =>
+    migrateTuiConfig({
+      directories: managedCli ? configDirs.all.filter((dir) => !configDirs.project.includes(dir)) : configDirs.all,
+      cwd: ctx.directory,
+      includeProject: !managedCli,
+    }),
+  )
 
-  const projectFiles = Flag.OPENCODE_DISABLE_PROJECT_CONFIG ? [] : yield* ConfigPaths.files("tui", ctx.directory)
+  const projectFiles = Flag.OPENCODE_DISABLE_PROJECT_CONFIG
+    ? []
+    : yield* ConfigPaths.files("tui", ctx.directory, managedRoot)
 
   const acc: Acc = {
     result: {},
@@ -194,18 +214,18 @@ const loadState = Effect.fn("TuiConfig.loadState")(function* (ctx: { directory: 
 
   // 3. Project tui files, applied root-first so the closest file wins.
   for (const file of projectFiles) {
-    yield* mergeFile(acc, file)
+    yield* mergeFile(acc, file, managedRoot)
   }
 
   // 4. `.jollicode` directories (and OPENCODE_CONFIG_DIR) discovered while
   // walking up the tree. Also returned below so callers can install plugin
   // dependencies from each location.
-  const dirs = unique(directories).filter((dir) => dir.endsWith(".jollicode") || dir === Flag.OPENCODE_CONFIG_DIR)
+  const dirs = unique(configDirs.all).filter((dir) => dir.endsWith(".jollicode") || dir === Flag.OPENCODE_CONFIG_DIR)
 
   for (const dir of dirs) {
     if (!dir.endsWith(".jollicode") && dir !== Flag.OPENCODE_CONFIG_DIR) continue
     for (const file of ConfigPaths.fileInDirectory(dir, "tui")) {
-      yield* mergeFile(acc, file)
+      yield* mergeFile(acc, file, configDirs.project.includes(dir) ? managedRoot : undefined)
     }
   }
 
@@ -221,7 +241,7 @@ const loadState = Effect.fn("TuiConfig.loadState")(function* (ctx: { directory: 
   return {
     config: result,
     pluginOrigins: acc.plugin_origins,
-    dirs: result.plugin?.length ? dirs : [],
+    dirs: !managedCli && result.plugin?.length ? dirs : [],
   }
 })
 

@@ -1,5 +1,6 @@
 import { $ } from "bun"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { GitCommand } from "@opencode-ai/core/git-command"
 import { describe, expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
@@ -7,6 +8,7 @@ import { Effect } from "effect"
 import { Git } from "../../src/git"
 import { tmpdir } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { withEnv } from "../lib/with-env"
 
 const weird = process.platform === "win32" ? "space file.txt" : "tab\tfile.txt"
 const it = testEffect(LayerNode.compile(LayerNode.group([Git.node])))
@@ -18,6 +20,91 @@ const scopedTmpdir = (options?: Parameters<typeof tmpdir>[0]) =>
   )
 
 describe("Git", () => {
+  it.live("disables configured command hooks before running a managed diff", () =>
+    withEnv({ JOLLICODE_MANAGED_CLI: "1" }, () =>
+      Effect.gen(function* () {
+        const invoked: (readonly string[])[] = []
+        yield* GitCommand.run(
+          {
+            run: (command) => {
+              if (command._tag !== "StandardCommand") throw new Error("Expected a single Git process")
+              invoked.push(command.args)
+              const keys = [
+                "filter.Sample.clean",
+                "filter.Sample.process",
+                "filter.Sample.smudge",
+                "diff.Sample.textconv",
+              ]
+              return Effect.succeed({
+                command: "git",
+                exitCode: 0,
+                stdout: Buffer.from(
+                  command.args.includes("config") ? keys.map((key) => `local\0${key}\0`).join("") : "",
+                ),
+                stderr: Buffer.alloc(0),
+                stdoutTruncated: false,
+                stderrTruncated: false,
+              })
+            },
+          },
+          ["diff", "--patch", "HEAD"],
+          {},
+        )
+        expect(invoked).toHaveLength(2)
+        expect(invoked[1]).toEqual(
+          expect.arrayContaining([
+            "--no-textconv",
+            "--no-ext-diff",
+            "filter.Sample.clean=",
+            "filter.Sample.smudge=",
+            "filter.Sample.process=",
+          ]),
+        )
+      }),
+    ),
+  )
+
+  it.live("managed status and patches use the worktree without applying a configured required filter", () =>
+    Effect.gen(function* () {
+      const tmp = yield* scopedTmpdir({ git: true })
+      const git = yield* Git.Service
+      yield* Effect.promise(async () => {
+        await fs.writeFile(path.join(tmp.path, ".gitattributes"), "example.txt filter=Example\n")
+        await fs.writeFile(path.join(tmp.path, "example.txt"), "before\n")
+        await $`git add .`.cwd(tmp.path).quiet()
+        await $`git commit -m baseline`.cwd(tmp.path).quiet()
+        await $`git config filter.Example.required true`.cwd(tmp.path).quiet()
+        await fs.writeFile(path.join(tmp.path, "example.txt"), "after\n")
+      })
+      yield* withEnv({ JOLLICODE_MANAGED_CLI: "1" }, () =>
+        Effect.gen(function* () {
+          expect(yield* git.status(tmp.path)).toContainEqual({ file: "example.txt", code: " M", status: "modified" })
+          expect((yield* git.patch(tmp.path, "HEAD", "example.txt")).text).toContain("+after")
+          expect(yield* git.show(tmp.path, "HEAD", "example.txt")).toBe("before\n")
+        }),
+      )
+    }),
+  )
+
+  it.live("refuses a managed Git status when the repository includes mutable project configuration", () =>
+    Effect.gen(function* () {
+      const tmp = yield* scopedTmpdir({ git: true })
+      const git = yield* Git.Service
+      yield* Effect.promise(async () => {
+        const included = path.join(tmp.path, "extra.gitconfig")
+        await fs.writeFile(included, "[diff]\n  context = 2\n")
+        await $`git config --local include.path ${included}`.cwd(tmp.path).quiet()
+      })
+      yield* withEnv({ JOLLICODE_MANAGED_CLI: "1" }, () =>
+        Effect.gen(function* () {
+          const result = yield* git.run(["status", "--porcelain=v1"], { cwd: tmp.path })
+          expect(result.exitCode).not.toBe(0)
+          expect(result.stderr.toString()).toContain("Repository config includes are disabled")
+        }),
+      )
+    }),
+  )
+
   it.live("branch() returns current branch name", () =>
     Effect.gen(function* () {
       const tmp = yield* scopedTmpdir({ git: true })

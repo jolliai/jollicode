@@ -10,6 +10,7 @@ import { AppProcess } from "./process"
 import { makeGlobalNode } from "./effect/app-node"
 import { File } from "./file"
 import { KeyedMutex } from "./effect/keyed-mutex"
+import { GitCommand } from "./git-command"
 
 export class Repository extends Schema.Class<Repository>("Git.Repository")({
   worktree: AbsolutePath,
@@ -313,12 +314,11 @@ const layer = Layer.effect(
       yield* operation("reset", repository.worktree, ["reset", "--hard", revision])
     })
 
-    const repositoryArgs = (repository: Repository, args: string[]) => [
+    const repositoryArgs = (repository: Repository) => [
       "--git-dir",
       repository.gitDirectory,
       "--work-tree",
       repository.worktree,
-      ...args,
     ]
 
     const repositoryOperation = Effect.fnUntraced(function* (
@@ -327,26 +327,27 @@ const layer = Layer.effect(
       args: string[],
       options?: { stdin?: string; env?: Record<string, string> },
     ) {
-      const result = yield* proc
-        .run(
-          ChildProcess.make("git", repositoryArgs(repository, args), {
-            cwd: repository.worktree,
-            env: options?.env,
-            extendEnv: true,
-          }),
-          { stdin: options?.stdin },
-        )
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new OperationError({
-                operation: operationName,
-                directory: repository.worktree,
-                message: cause.message,
-                cause,
-              }),
-          ),
-        )
+      const result = yield* GitCommand.run(
+        proc,
+        args,
+        {
+          cwd: repository.worktree,
+          env: options?.env,
+          extendEnv: true,
+        },
+        { stdin: options?.stdin },
+        repositoryArgs(repository),
+      ).pipe(
+        Effect.mapError(
+          (cause) =>
+            new OperationError({
+              operation: operationName,
+              directory: repository.worktree,
+              message: cause.message,
+              cause,
+            }),
+        ),
+      )
       const text = result.stdout.toString("utf8")
       if (result.exitCode === 0) return { text, stderr: result.stderr.toString("utf8") }
       return yield* new OperationError({
@@ -495,10 +496,14 @@ const layer = Layer.effect(
       if (!input.paths.length) return new Set<RelativePath>()
       const result = yield* proc
         .run(
-          ChildProcess.make("git", repositoryArgs(input.repository, ["check-ignore", "--no-index", "--stdin", "-z"]), {
-            cwd: input.repository.worktree,
-            extendEnv: true,
-          }),
+          ChildProcess.make(
+            "git",
+            [...repositoryArgs(input.repository), "check-ignore", "--no-index", "--stdin", "-z"],
+            {
+              cwd: input.repository.worktree,
+              extendEnv: true,
+            },
+          ),
           { stdin: input.paths.join("\0") + "\0" },
         )
         .pipe(
@@ -791,19 +796,15 @@ const layer = Layer.effect(
       path: AbsolutePath
       changes: ChangeSet
     }) {
-      const result = yield* proc
-        .run(
-          ChildProcess.make("git", ["apply", "-"], {
-            cwd: input.path,
-            extendEnv: true,
-            stdin: Stream.make(new TextEncoder().encode(input.changes)),
-          }),
-        )
-        .pipe(
-          Effect.mapError(
-            (cause) => new PatchError({ operation: "apply", directory: input.path, message: cause.message, cause }),
-          ),
-        )
+      const result = yield* GitCommand.run(proc, ["apply", "-"], {
+        cwd: input.path,
+        extendEnv: true,
+        stdin: Stream.make(new TextEncoder().encode(input.changes)),
+      }).pipe(
+        Effect.mapError(
+          (cause) => new PatchError({ operation: "apply", directory: input.path, message: cause.message, cause }),
+        ),
+      )
       if (result.exitCode === 0) return
       return yield* new PatchError({
         operation: "apply",
@@ -859,13 +860,11 @@ const layer = Layer.effect(
       worktreeDirectory?: AbsolutePath,
       cwd = repository.worktree,
     ) {
-      const result = yield* proc
-        .run(ChildProcess.make("git", args, { cwd, extendEnv: true, stdin: "ignore" }))
-        .pipe(
-          Effect.mapError(
-            (cause) => new WorktreeError({ operation, directory: worktreeDirectory, message: cause.message, cause }),
-          ),
-        )
+      const result = yield* GitCommand.run(proc, args, { cwd, extendEnv: true, stdin: "ignore" }).pipe(
+        Effect.mapError(
+          (cause) => new WorktreeError({ operation, directory: worktreeDirectory, message: cause.message, cause }),
+        ),
+      )
       if (result.exitCode === 0) return result.stdout.toString("utf8")
       const message = result.stderr.toString("utf8").trim() || result.stdout.toString("utf8").trim() || "Git failed"
       return yield* new WorktreeError({
@@ -958,24 +957,20 @@ function run(cwd: string, proc: AppProcess.Interface) {
 
 function execute(cwd: string, proc: AppProcess.Interface) {
   return (args: string[]) =>
-    proc
-      .run(
-        ChildProcess.make("git", args, {
-          cwd,
-          extendEnv: true,
-          stdin: "ignore",
-        }),
-      )
-      .pipe(
-        Effect.map(
-          (result) =>
-            ({
-              exitCode: result.exitCode,
-              text: result.stdout.toString("utf8"),
-              stderr: result.stderr.toString("utf8"),
-            }) satisfies Result,
-        ),
-      )
+    GitCommand.run(proc, args, {
+      cwd,
+      extendEnv: true,
+      stdin: "ignore",
+    }).pipe(
+      Effect.map(
+        (result) =>
+          ({
+            exitCode: result.exitCode,
+            text: result.stdout.toString("utf8"),
+            stderr: result.stderr.toString("utf8"),
+          }) satisfies Result,
+      ),
+    )
 }
 
 function resolvePath(cwd: string, value: string) {
