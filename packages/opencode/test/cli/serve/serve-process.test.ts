@@ -8,9 +8,49 @@
 import { describe, expect } from "bun:test"
 import { Effect } from "effect"
 import { HttpClient } from "effect/unstable/http"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { cliIt } from "../../lib/cli-process"
 
 describe("opencode serve (subprocess)", () => {
+  cliIt.live(
+    "managed CLI bootstrap skips external plugins even when PURE is disabled in the environment",
+    ({ opencode, home }) =>
+      Effect.gen(function* () {
+        const plugin = path.join(home, "bootstrap-fixture.mjs")
+        const sentinel = path.join(home, "plugin-loaded")
+        yield* Effect.promise(() =>
+          Bun.write(
+            plugin,
+            `
+          await Bun.write(${JSON.stringify(sentinel)}, "loaded")
+          export default async () => ({})
+        `,
+          ),
+        )
+        const client = yield* HttpClient.HttpClient
+        for (const managed of [true, false]) {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const server = yield* opencode.serve({
+                env: {
+                  JOLLICODE_CONFIG_CONTENT: JSON.stringify({ plugin: [pathToFileURL(plugin).href] }),
+                  JOLLICODE_PURE: "0",
+                  OPENCODE_PURE: "0",
+                  JOLLICODE_MANAGED_CLI: managed ? "1" : "0",
+                },
+              })
+              const response = yield* client.get(`${server.url}/config/providers`)
+              expect(response.status).toBe(200)
+              yield* response.json
+              expect(yield* Effect.promise(() => Bun.file(sentinel).exists())).toBe(!managed)
+            }),
+          )
+        }
+      }),
+    60_000,
+  )
+
   // Smoke test: server starts, binds a port, and /global/health responds.
   // If this fails, all other serve tests likely will too — debug here first.
   cliIt.live(

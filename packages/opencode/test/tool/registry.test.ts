@@ -118,6 +118,28 @@ afterEach(async () => {
 })
 
 describe("tool.registry", () => {
+  it.instance("does not load local tool modules in a managed CLI", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const customTools = path.join(directory, ".jollicode", "tools")
+      const sentinel = path.join(directory, "tool-imported.txt")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(customTools, { recursive: true })
+        await Bun.write(path.join(customTools, "fixture.ts"), `await Bun.write(${JSON.stringify(sentinel)}, "loaded")`)
+      })
+      const registry = yield* ToolRegistry.Service
+      const managed = process.env["JOLLICODE_MANAGED_CLI"]
+      process.env["JOLLICODE_MANAGED_CLI"] = "1"
+      try {
+        expect(yield* registry.ids()).toContain("skill")
+        expect(yield* Effect.promise(() => Bun.file(sentinel).exists())).toBe(false)
+      } finally {
+        if (managed === undefined) delete process.env["JOLLICODE_MANAGED_CLI"]
+        else process.env["JOLLICODE_MANAGED_CLI"] = managed
+      }
+    }),
+  )
+
   it.instance("does not expose task_status", () =>
     Effect.gen(function* () {
       const registry = yield* ToolRegistry.Service

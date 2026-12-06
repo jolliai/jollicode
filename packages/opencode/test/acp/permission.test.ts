@@ -183,6 +183,30 @@ describe("acp permissions", () => {
     expect(harness.replies).toEqual([{ requestID: "perm_1", reply: "once", directory: "/workspace" }])
   })
 
+  it("offers a managed tool approval once and rejects an unavailable persistent choice", async () => {
+    const harness = createHarness(({ options }) =>
+      Promise.resolve({ outcome: { outcome: "selected", optionId: options[0]?.optionId ?? "reject" } }),
+    )
+    await createSession(harness.session, "ses_a")
+    harness.subscription.handle(
+      permissionAsked("ses_a", "perm_managed", {
+        metadata: { command: "printf hello", requireExplicitApproval: true },
+      }),
+    )
+
+    await pollUntil(() => harness.replies.length === 1, "permission was never replied")
+    expect(harness.requests[0]?.options.map((option) => option.optionId)).toEqual(["once", "reject"])
+    expect(harness.replies).toEqual([{ requestID: "perm_managed", reply: "once", directory: "/workspace" }])
+
+    const legacy = createHarness(() => Promise.resolve({ outcome: { outcome: "selected", optionId: "always" } }))
+    await createSession(legacy.session, "ses_a")
+    legacy.subscription.handle(
+      permissionAsked("ses_a", "perm_managed_legacy", { metadata: { requireExplicitApproval: true } }),
+    )
+    await pollUntil(() => legacy.replies.length === 1, "permission was never replied")
+    expect(legacy.replies).toEqual([{ requestID: "perm_managed_legacy", reply: "reject", directory: "/workspace" }])
+  })
+
   /** ⚠ AN EDITOR'S PROMPT CANNOT SHOW WHAT WOULD BE HANDED IN, SO IT IS NEVER ASKED TO APPROVE ONE. */
   it("declines a hand-in without asking the editor, saying where to hand in", async () => {
     const harness = createHarness()

@@ -1,4 +1,5 @@
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { Flag } from "@opencode-ai/core/flag/flag"
 import path from "path"
 import { InstanceState } from "@/effect/instance-state"
 import { EffectBridge } from "@/effect/bridge"
@@ -12,6 +13,7 @@ import PROMPT_REVIEW from "./template/review.txt"
 import { LegacyEvent } from "@opencode-ai/schema/legacy-event"
 import { CommandTemplate } from "@/session/command-template"
 import { CourseSkillName } from "@opencode-ai/schema/course-skill-name"
+import { JOLLI_MCP_SERVER } from "@opencode-ai/core/jolli/mcp"
 
 type State = {
   commands: Record<string, Info>
@@ -62,6 +64,7 @@ const layer = Layer.effect(
 
     const init = Effect.fn("Command.state")(function* (ctx: InstanceContext) {
       const cfg = yield* config.get()
+      const managed = Flag.JOLLICODE_MANAGED_CLI
       const bridge = yield* EffectBridge.make()
       const commands: Record<string, Info> = {}
 
@@ -87,6 +90,7 @@ const layer = Layer.effect(
 
       for (const [name, command] of Object.entries(cfg.command ?? {})) {
         if (CourseSkillName.isCourse(name)) continue
+        if (managed && (name === Default.INIT || name === Default.REVIEW)) continue
         commands[name] = {
           name,
           agent: command.agent,
@@ -101,8 +105,10 @@ const layer = Layer.effect(
         }
       }
 
-      for (const [name, prompt] of Object.entries(yield* mcp.prompts())) {
+      const mcpPrompts = yield* mcp.prompts(managed ? JOLLI_MCP_SERVER : undefined)
+      for (const [name, prompt] of Object.entries(mcpPrompts)) {
         if (CourseSkillName.isCourse(name)) continue
+        if (managed && (prompt.client !== JOLLI_MCP_SERVER || commands[name])) continue
         commands[name] = {
           name,
           source: "mcp",

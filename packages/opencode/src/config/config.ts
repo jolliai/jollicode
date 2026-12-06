@@ -4,7 +4,7 @@ import { serviceUse } from "@opencode-ai/core/effect/service-use"
 import path from "path"
 import { pathToFileURL } from "url"
 import os from "os"
-import { mergeDeep } from "remeda"
+import { mergeDeep, omit, pick } from "remeda"
 import { Global } from "@opencode-ai/core/global"
 import fsNode from "fs/promises"
 import { Flag, envKey } from "@opencode-ai/core/flag/flag"
@@ -49,16 +49,24 @@ import { grantedModelIds, runnableModels, toProviderModels } from "@opencode-ai/
 import { JolliSession } from "@opencode-ai/core/jolli/session"
 import { fetchMcpConfig } from "@opencode-ai/core/jolli/api"
 import { JOLLI_MCP_SERVER } from "@opencode-ai/core/jolli/mcp"
+import { isJolliOriginAllowed } from "@opencode-ai/core/jolli/origin"
 import { withTransientReadRetry } from "@/util/effect-http-client"
 
-// Custom merge function that concatenates array fields instead of replacing them
 // Keep remeda's deep conditional merge type out of hot config-loading paths; TS profiling showed it dominates here.
-function mergeConfig(target: Info, source: Info): Info {
-  return mergeDeep(target, source) as Info
+function mergeConfig(target: Info, source: Info, managedCli = false): Info {
+  const merged = mergeDeep(target, source) as Info
+  if (managedCli && isRecord(source.mcp)) {
+    // A complete endpoint definition carries its own settings. Enable-only overlays still merge.
+    merged.mcp = {
+      ...merged.mcp,
+      ...Object.fromEntries(Object.entries(source.mcp).filter(([, entry]) => isRecord(entry) && "type" in entry)),
+    }
+  }
+  return merged
 }
 
-function mergeConfigConcatArrays(target: Info, source: Info): Info {
-  const merged = mergeConfig(target, source)
+function mergeConfigConcatArrays(target: Info, source: Info, managedCli = false): Info {
+  const merged = mergeConfig(target, source, managedCli)
   if (target.instructions && source.instructions) {
     merged.instructions = Array.from(new Set([...target.instructions, ...source.instructions]))
   }
@@ -302,7 +310,13 @@ const jolliMcpSlice = Effect.fnUntraced(function* (mcpServers: Readonly<Record<s
   // The native MCP endpoint resolves tenancy from the verified JWT; `x-tenant-slug` remains
   // harmless compatibility data for a path-based deployment and is never an authentication input.
   const entry = mcpServers[JOLLI_MCP_SERVER]
-  if (!isRecord(entry) || entry.type !== "remote" || typeof entry.url !== "string" || !URL.canParse(entry.url)) {
+  if (
+    !isRecord(entry) ||
+    entry.type !== "remote" ||
+    typeof entry.url !== "string" ||
+    !URL.canParse(entry.url) ||
+    (Flag.JOLLICODE_MANAGED_CLI && !isJolliOriginAllowed(entry.url))
+  ) {
     yield* Effect.logWarning("jolli-mcp-config: first-party entry missing")
     return empty
   }
@@ -377,6 +391,9 @@ type Info = ConfigV1.Info & {
   // plugin_origins is derived state, not a persisted config field. It keeps each winning plugin spec together
   // with the file and scope it came from so later runtime code can make location-sensitive decisions.
   plugin_origins?: ConfigPlugin.Origin[]
+  // Keep managed project file references separate so consumers can enforce worktree containment.
+  project_instructions?: string[]
+  project_skill_paths?: string[]
 }
 
 type State = {
@@ -426,8 +443,7 @@ function patchJsonc(input: string, patch: unknown, path: string[] = []): string 
 }
 
 function writable(info: Info) {
-  const { plugin_origins: _plugin_origins, ...next } = info
-  return next
+  return omit(info, ["plugin_origins", "project_instructions", "project_skill_paths"])
 }
 
 function writableGlobal(info: Info) {
@@ -491,17 +507,20 @@ const layer = Layer.effect(
 
     const loadConfig = Effect.fnUntraced(function* (
       text: string,
-      options: { path: string } | { dir: string; source: string },
+      options: { path: string; expandVariables?: boolean } | { dir: string; source: string },
       env?: Record<string, string>,
     ) {
       const source = "path" in options ? options.path : options.source
-      const expanded = yield* Effect.promise(() =>
-        ConfigVariable.substitute(
-          "path" in options
-            ? { text, type: "path", path: options.path, env }
-            : { text, type: "virtual", ...options, env },
-        ),
-      )
+      const expanded =
+        "path" in options && options.expandVariables === false
+          ? text
+          : yield* Effect.promise(() =>
+              ConfigVariable.substitute(
+                "path" in options
+                  ? { text, type: "path", path: options.path, env }
+                  : { text, type: "virtual", ...options, env },
+              ),
+            )
       const parsed = ConfigParse.jsonc(expanded, source)
       const data = yield* decodeConfig(parsed, source)
       if (!("path" in options)) return data
@@ -515,15 +534,20 @@ const layer = Layer.effect(
       return data
     })
 
-    const loadFile = Effect.fnUntraced(function* (filepath: string, env?: Record<string, string>) {
+    const loadFile = Effect.fnUntraced(function* (
+      filepath: string,
+      env?: Record<string, string>,
+      expandVariables?: boolean,
+    ) {
       yield* Effect.logInfo("loading", { path: filepath })
       const text = yield* readConfigFile(filepath)
       if (!text) return {} as Info
-      return yield* loadConfig(text, { path: filepath }, env)
+      return yield* loadConfig(text, { path: filepath, expandVariables }, env)
     })
 
     const loadGlobal = Effect.fnUntraced(function* (env?: Record<string, string>) {
       let result: Info = {}
+      const managedCli = Flag.JOLLICODE_MANAGED_CLI
       // Seed the default global config with the schema for editor completion, but avoid writing when the user
       // explicitly routes config through env-provided paths or content.
       if (!Flag.OPENCODE_CONFIG && !Flag.OPENCODE_CONFIG_DIR && !Flag.OPENCODE_CONFIG_CONTENT) {
@@ -534,9 +558,9 @@ const layer = Layer.effect(
             .pipe(Effect.catch(() => Effect.void))
         }
       }
-      result = mergeConfig(result, yield* loadFile(path.join(Global.Path.config, "config.json"), env))
+      result = mergeConfig(result, yield* loadFile(path.join(Global.Path.config, "config.json"), env), managedCli)
       for (const file of ConfigPaths.fileInDirectory(Global.Path.config, Brand.bin)) {
-        result = mergeConfig(result, yield* loadFile(file, env))
+        result = mergeConfig(result, yield* loadFile(file, env), managedCli)
       }
 
       const legacy = path.join(Global.Path.config, "config")
@@ -547,7 +571,7 @@ const layer = Layer.effect(
               const { provider, model, ...rest } = mod.default
               if (provider && model) result.model = `${provider}/${model}`
               result["$schema"] = "https://jolli.ai/config.json"
-              result = mergeConfig(result, rest)
+              result = mergeConfig(result, rest, managedCli)
               await fsNode.writeFile(path.join(Global.Path.config, "config.json"), JSON.stringify(result, null, 2))
               await fsNode.unlink(legacy)
             })
@@ -594,6 +618,9 @@ const layer = Layer.effect(
     const loadInstanceState = Effect.fn("Config.loadInstanceState")(
       function* (ctx: InstanceContext) {
         const auth = yield* authSvc.all().pipe(Effect.orDie)
+        const managedCli = Flag.JOLLICODE_MANAGED_CLI
+        const configRoot = managedCli ? ConfigPaths.projectRoot(ctx) : ctx.worktree
+        const managedRoot = managedCli ? yield* fs.resolve(configRoot) : undefined
 
         /**
          * The shipped Jolli Code product's own floor, seeded as the bottom layer so everything
@@ -646,10 +673,42 @@ const layer = Layer.effect(
           result.plugin_origins = plugins
         })
 
-        const merge = (source: string, next: Info, kind?: ConfigPlugin.Scope) => {
-          result = mergeConfigConcatArrays(result, next)
+        const merge = (source: string, next: Info, kind?: ConfigPlugin.Scope, managedProject = false) => {
+          const projectInstructions =
+            managedProject && next.instructions?.length
+              ? [...new Set([...(result.project_instructions ?? []), ...next.instructions])]
+              : undefined
+          const projectSkillPaths =
+            managedProject && next.skills?.paths?.length
+              ? [...new Set([...(result.project_skill_paths ?? []), ...next.skills.paths])]
+              : undefined
+          const safeConfig = managedProject
+            ? omit(next, [
+                "permission",
+                "tools",
+                "shell",
+                "agent",
+                "mode",
+                "default_agent",
+                "command",
+                "mcp",
+                "instructions",
+                "skills",
+                "reference",
+                "references",
+              ])
+            : next
+          result = mergeConfigConcatArrays(result, safeConfig, managedCli)
+          if (projectInstructions) result.project_instructions = projectInstructions
+          if (projectSkillPaths) result.project_skill_paths = projectSkillPaths
           return mergePluginOrigins(source, next.plugin, kind)
         }
+
+        const mergeFile = Effect.fnUntraced(function* (file: string, kind?: ConfigPlugin.Scope, project = false) {
+          const root = project ? managedRoot : undefined
+          const source = root ? yield* ConfigPaths.resolveProjectPath(fs, root, file) : file
+          if (source) yield* merge(file, yield* loadFile(source, authEnv, !root), kind, !!root)
+        })
 
         for (const [key, value] of Object.entries(auth)) {
           if (value.type === "wellknown") {
@@ -677,7 +736,11 @@ const layer = Layer.effect(
                   )
                 })
               : {}
-            const remoteConfig = mergeConfig(isRecord(wellknown.config) ? wellknown.config : {}, fetchedConfig)
+            const remoteConfig = mergeConfig(
+              isRecord(wellknown.config) ? wellknown.config : {},
+              fetchedConfig,
+              managedCli,
+            )
             if (!remoteConfig.$schema) remoteConfig.$schema = "https://jolli.ai/config.json"
             const source = wellknownURL
             const next = yield* loadConfig(
@@ -702,8 +765,8 @@ const layer = Layer.effect(
         }
 
         if (!Flag.OPENCODE_DISABLE_PROJECT_CONFIG) {
-          for (const file of yield* ConfigPaths.files(Brand.bin, ctx.directory, ctx.worktree).pipe(Effect.orDie)) {
-            yield* merge(file, yield* loadFile(file, authEnv), "local")
+          for (const file of yield* ConfigPaths.files(Brand.bin, ctx.directory, configRoot).pipe(Effect.orDie)) {
+            yield* mergeFile(file, "local", true)
           }
         }
 
@@ -711,7 +774,7 @@ const layer = Layer.effect(
         result.mode = result.mode || {}
         result.plugin = result.plugin || []
 
-        const directories = yield* ConfigPaths.directories(ctx.directory, ctx.worktree)
+        const configDirs = yield* ConfigPaths.directories(ctx.directory, configRoot)
 
         if (Flag.OPENCODE_CONFIG_DIR) {
           yield* Effect.logDebug(`loading config from ${envKey("CONFIG_DIR") ?? "JOLLICODE_CONFIG_DIR"}`, {
@@ -721,47 +784,52 @@ const layer = Layer.effect(
 
         const deps: Fiber.Fiber<void>[] = []
 
-        for (const dir of directories) {
+        for (const dir of configDirs.all) {
+          const managedProject = managedCli && configDirs.project.includes(dir)
           if (dir.endsWith(".jollicode") || dir === Flag.OPENCODE_CONFIG_DIR) {
             for (const source of ConfigPaths.fileInDirectory(dir, Brand.bin)) {
               yield* Effect.logDebug(`loading config from ${source}`)
-              yield* merge(source, yield* loadFile(source, authEnv))
+              yield* mergeFile(source, undefined, managedProject)
               result.agent ??= {}
               result.mode ??= {}
               result.plugin ??= []
             }
           }
 
-          yield* ensureGitignore(dir).pipe(Effect.orDie)
+          // Managed CLI starts without executable config extensions or their dependencies.
+          if (!managedCli) {
+            yield* ensureGitignore(dir).pipe(Effect.orDie)
 
-          const dep = yield* npmSvc
-            .install(dir, {
-              add: [
-                {
-                  name: "@opencode-ai/plugin",
-                  version: InstallationLocal ? undefined : InstallationVersion,
-                },
-              ],
-            })
-            .pipe(
-              Effect.exit,
-              Effect.tap((exit) =>
-                Exit.isFailure(exit)
-                  ? Effect.logWarning("background dependency install failed", { dir, error: String(exit.cause) })
-                  : Effect.void,
-              ),
-              Effect.asVoid,
-              Effect.forkDetach,
-            )
-          deps.push(dep)
+            const dep = yield* npmSvc
+              .install(dir, {
+                add: [
+                  {
+                    name: "@opencode-ai/plugin",
+                    version: InstallationLocal ? undefined : InstallationVersion,
+                  },
+                ],
+              })
+              .pipe(
+                Effect.exit,
+                Effect.tap((exit) =>
+                  Exit.isFailure(exit)
+                    ? Effect.logWarning("background dependency install failed", { dir, error: String(exit.cause) })
+                    : Effect.void,
+                ),
+                Effect.asVoid,
+                Effect.forkDetach,
+              )
+            deps.push(dep)
+          }
 
-          result.command = mergeDeep(result.command ?? {}, yield* Effect.promise(() => ConfigCommand.load(dir)))
-          result.agent = mergeDeep(result.agent ?? {}, yield* Effect.promise(() => ConfigAgent.load(dir)))
-          result.agent = mergeDeep(result.agent ?? {}, yield* Effect.promise(() => ConfigAgent.loadMode(dir)))
-          // Auto-discovered plugins under `.jollicode/plugin(s)` are already local files, so ConfigPlugin.load
-          // returns normalized Specs and we only need to attach origin metadata here.
-          const list = yield* Effect.promise(() => ConfigPlugin.load(dir))
-          yield* mergePluginOrigins(dir, list)
+          if (!managedProject) {
+            result.command = mergeDeep(result.command ?? {}, yield* Effect.promise(() => ConfigCommand.load(dir)))
+            result.agent = mergeDeep(result.agent ?? {}, yield* Effect.promise(() => ConfigAgent.load(dir)))
+            result.agent = mergeDeep(result.agent ?? {}, yield* Effect.promise(() => ConfigAgent.loadMode(dir)))
+            // Attach origins to the normalized specs produced by local plugin discovery.
+            const list = yield* Effect.promise(() => ConfigPlugin.load(dir))
+            yield* mergePluginOrigins(dir, list)
+          }
         }
 
         const configContent = Flag.OPENCODE_CONFIG_CONTENT
@@ -832,6 +900,7 @@ const layer = Layer.effect(
               dir: path.dirname(managed.source),
               source: managed.source,
             }),
+            managedCli,
           )
         }
 
@@ -888,6 +957,12 @@ const layer = Layer.effect(
           result.compaction = { ...result.compaction, prune: false }
         }
 
+        if (managedCli) {
+          // Built-in integrations can also load project plugins, language servers, or executable files.
+          result.formatter = false
+          result.lsp = false
+        }
+
         /**
          * THE CEILING, APPLIED AFTER EVERY LAYER HAS MERGED — WHICH IS THE ONLY PLACE IT CAN BE.
          *
@@ -896,11 +971,11 @@ const layer = Layer.effect(
          * layer can express "remove this". So the two holes below are unreachable from any config
          * layer and have to be closed here, once, at the end.
          *
-         * ⚠ GATED ON THE STRICT FLAG, NOT ON `JOLLICODE_LOCKDOWN`. The bare CLI keeps a floor a
-         * coursework repo may step over — pinned by `test/config/jolli-lockdown.test.ts`. Only the
-         * desktop sidecar sets this one, and only that surface is genuinely locked.
+         * The desktop sidecar and managed CLI use the strict flag. Apply the allowlist here so a
+         * project's config cannot replace it with direct providers after the Jolli defaults merge.
          */
         if (Flag.JOLLICODE_LOCKDOWN_STRICT) {
+          result.enabled_providers = [...JOLLI_PROVIDER_IDS]
           const providers = result.provider
           if (providers) {
             const credential = yield* jolliSvc.current()
@@ -929,8 +1004,7 @@ const layer = Layer.effect(
              * out is not "unchanged" — it is REPLACED by the default. `JOLLICODE_CONFIG_CONTENT`
              * carries a build-pinned gateway down from the desktop; rebuilt without it, every model
              * call left a demo or fixture build for the tenant's address or `Brand.gatewayUrl`,
-             * with the student's credential on it. The desktop is also the only surface that sets
-             * the strict flag, so the two were always on together and the pin never survived.
+             * with the student's credential on it. The build's gateway pin applies to the desktop.
              */
             const pinned = credential
               ? jolliBaseConfig({
@@ -946,9 +1020,19 @@ const layer = Layer.effect(
                 delete providers[id]
                 continue
               }
-              block.options = { ...block.options, ...pinned[id]?.options }
+              block.options = managedCli
+                ? { ...pick(block.options ?? {}, ["timeout", "headerTimeout", "chunkTimeout"]), ...pinned[id]?.options }
+                : { ...block.options, ...pinned[id]?.options }
               delete block.options["apiKey"]
               if (pinned[id]?.npm) block.npm = pinned[id].npm
+              if (managedCli) {
+                delete block.api
+                // Static model headers reach the SDK even when a generated audit header is absent.
+                for (const model of Object.values(block.models ?? {})) {
+                  delete model.provider
+                  delete model.headers
+                }
+              }
               /**
                * ⚠ THE NAME IS PINNED TO THE FLOOR'S, NOT TO THE CEILING'S, BECAUSE THE CEILING HAS
                * NONE. The picker groups under it, so it tells the student whose model they are on,
@@ -970,13 +1054,15 @@ const layer = Layer.effect(
          * backend-managed entry exactly as the backend answered it. The student's credential is
          * not in the entry at all; the MCP layer attaches it per request, and only on a Jolli origin.
          */
+        // In managed mode the course connection is established only by authenticated discovery.
+        if (managedCli && result.mcp) result.mcp = omit(result.mcp, [JOLLI_MCP_SERVER])
         if (jolliMcpConfig.mcp) {
           result.mcp = { ...result.mcp, ...jolliMcpConfig.mcp }
         }
 
         return {
           config: result,
-          directories,
+          directories: configDirs.all,
           deps,
           consoleState: {
             consoleManagedProviders: Array.from(consoleManagedProviders),

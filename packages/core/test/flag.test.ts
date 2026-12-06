@@ -94,13 +94,15 @@ describe("envKey reports the actual source prefix", () => {
  * allowlist (`jolli/gateway-config.ts`) and the provider's own `fetch` attaches the student's
  * credential to it (`plugin/jolli.ts`) — which is what a build aimed at a fixture needs, and what
  * an exported shell variable must never be able to claim. The value only means anything when
- * `createSidecarEnv()` put it there, and that is the only thing that sets the strict flag.
+ * `createSidecarEnv()` put it there. A managed CLI does not accept a build pin.
  */
 describe("Flag.JOLLICODE_GATEWAY_URL is only honoured on the locked surface", () => {
   afterEach(() => {
     delete process.env.JOLLICODE_GATEWAY_URL
     delete process.env.OPENCODE_GATEWAY_URL
     delete process.env.JOLLICODE_LOCKDOWN_STRICT
+    delete process.env.JOLLICODE_MANAGED_CLI
+    delete process.env.OPENCODE_MANAGED_CLI
   })
 
   test("answers nothing without strict lockdown, whichever prefix carries it", () => {
@@ -115,6 +117,23 @@ describe("Flag.JOLLICODE_GATEWAY_URL is only honoured on the locked surface", ()
   test("answers the pin the sidecar env carries", () => {
     process.env.JOLLICODE_LOCKDOWN_STRICT = "1"
     process.env.JOLLICODE_GATEWAY_URL = "https://fixture.internal/gw"
+    expect(Flag.JOLLICODE_GATEWAY_URL).toBe("https://fixture.internal/gw")
+  })
+
+  test("the canonical managed CLI flag overrides its alias and disables gateway pins", () => {
+    process.env.JOLLICODE_MANAGED_CLI = "1"
+    process.env.OPENCODE_MANAGED_CLI = "0"
+    process.env.JOLLICODE_GATEWAY_URL = "https://fixture.internal/gw"
+    expect(Flag.JOLLICODE_MANAGED_CLI).toBe(true)
+    expect(Flag.JOLLICODE_LOCKDOWN_STRICT).toBe(true)
+    expect(Flag.JOLLICODE_GATEWAY_URL).toBeUndefined()
+
+    process.env.JOLLICODE_LOCKDOWN_STRICT = "1"
+    expect(Flag.JOLLICODE_GATEWAY_URL).toBeUndefined()
+
+    process.env.JOLLICODE_MANAGED_CLI = "0"
+    process.env.OPENCODE_MANAGED_CLI = "1"
+    expect(Flag.JOLLICODE_MANAGED_CLI).toBe(false)
     expect(Flag.JOLLICODE_GATEWAY_URL).toBe("https://fixture.internal/gw")
   })
 

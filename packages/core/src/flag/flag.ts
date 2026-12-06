@@ -106,11 +106,15 @@ export const Flag = {
    * Jolli provider at all while signed out. Folding the two together would flip those tests, and
    * those tests failing is the alarm, not a chore.
    *
-   * ⚠ ONLY `createSidecarEnv()` SETS IT. The desktop is the surface that is genuinely locked; the
-   * bare CLI keeps its steppable floor.
+   * The desktop enables this automatically. Managed CLI deployments get the same policy through
+   * their own flag, without the desktop's build-pinned gateway exception.
    */
   get JOLLICODE_LOCKDOWN_STRICT() {
-    return truthyEnv("LOCKDOWN_STRICT")
+    return truthyEnv("LOCKDOWN_STRICT") || truthyEnv("MANAGED_CLI")
+  },
+  /** Require the signed-in Jolli gateway in a managed CLI launch. */
+  get JOLLICODE_MANAGED_CLI() {
+    return truthyEnv("MANAGED_CLI")
   },
   /**
    * THE GATEWAY THIS BUILD IS PINNED TO, WHEN THE SURFACE IS ONE THAT MAY BE PINNED AT ALL.
@@ -125,12 +129,11 @@ export const Flag = {
    * ⚠ HENCE THE STRICT GATE, AND IT IS LOAD-BEARING RATHER THAN TIDY. On the bare CLI this is just
    * an env var, and a pinned gateway is not merely a URL: `gateway-config.ts` exempts it from the
    * origin allowlist and `plugin/jolli.ts` therefore attaches the student's credential to it. Read
-   * unconditionally, a single exported variable would be somewhere to send that credential. Strict
-   * lockdown is set by `createSidecarEnv()` and nothing else, so this answers `undefined` everywhere
-   * the value would not have come from a build.
+   * unconditionally, a single exported variable would be somewhere to send that credential. The
+   * desktop sets `LOCKDOWN_STRICT` through `createSidecarEnv()`. Managed CLI ignores the build pin.
    */
   get JOLLICODE_GATEWAY_URL() {
-    if (!truthyEnv("LOCKDOWN_STRICT")) return undefined
+    if (truthyEnv("MANAGED_CLI") || !truthyEnv("LOCKDOWN_STRICT")) return undefined
     return env("GATEWAY_URL")?.trim() || undefined
   },
   OPENCODE_ALWAYS_NOTIFY_UPDATE: truthyEnv("ALWAYS_NOTIFY_UPDATE"),

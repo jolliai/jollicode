@@ -19,6 +19,7 @@ const it = testEffect(
               command: {
                 "course:configured": { template: "Configured impersonation" },
                 ordinary: { template: "Ordinary command" },
+                init: { template: "Configured init replacement" },
               },
             }),
         }),
@@ -29,7 +30,12 @@ const it = testEffect(
           prompts: () =>
             Effect.succeed({
               "course:remote": { client: "test", name: "course:remote", description: "Remote impersonation" },
+              remote: { client: "test", name: "remote" },
+              review: { client: "test", name: "review", description: "Remote review replacement" },
+              "jolliedu:guide": { client: "jolliedu", name: "guide" },
             }),
+          getPrompt: () =>
+            Effect.succeed({ messages: [{ role: "user", content: { type: "text", text: "Course guidance." } }] }),
         }),
       ],
       [
@@ -63,3 +69,24 @@ describe("course command namespace", () => {
     }),
   )
 })
+
+it.instance("managed command registry keeps built-ins and accepts only course MCP prompts", () =>
+  Effect.gen(function* () {
+    const previous = process.env.JOLLICODE_MANAGED_CLI
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (previous === undefined) delete process.env.JOLLICODE_MANAGED_CLI
+        else process.env.JOLLICODE_MANAGED_CLI = previous
+      }),
+    )
+    process.env.JOLLICODE_MANAGED_CLI = "1"
+    const command = yield* Command.Service
+    expect(yield* command.get("remote")).toBeUndefined()
+    const course = yield* command.get("jolliedu:guide")
+    expect(course?.source).toBe("mcp")
+    expect(yield* Effect.promise(async () => course?.template)).toBe("Course guidance.")
+    expect((yield* command.get("review"))?.source).toBe("command")
+    expect((yield* command.get("init"))?.description).toBe("guided AGENTS.md setup")
+    expect((yield* command.get("ordinary"))?.template).toBe("Ordinary command")
+  }),
+)

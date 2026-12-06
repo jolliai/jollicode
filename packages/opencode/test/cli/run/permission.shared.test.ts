@@ -7,8 +7,10 @@ import {
   permissionCancel,
   permissionEscape,
   permissionInfo,
+  permissionOptions,
   permissionReject,
   permissionRun,
+  permissionShift,
 } from "@/cli/cmd/run/permission.shared"
 
 function req(input: Partial<PermissionRequest> = {}): PermissionRequest {
@@ -24,6 +26,12 @@ function req(input: Partial<PermissionRequest> = {}): PermissionRequest {
 }
 
 describe("run permission shared", () => {
+  test("managed approval only shows and navigates between allow once and reject", () => {
+    const state = createPermissionBodyState("perm-1")
+    expect(permissionOptions(state.stage, true)).toEqual(["once", "reject"])
+    expect(permissionShift(state, 1, true).selected).toBe("reject")
+  })
+
   test("replies immediately for allow once", () => {
     const out = permissionRun(createPermissionBodyState("perm-1"), "perm-1", "once")
 

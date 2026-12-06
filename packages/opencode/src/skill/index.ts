@@ -10,7 +10,9 @@ import { Global } from "@opencode-ai/core/global"
 import { SkillPlugin } from "@opencode-ai/core/plugin/skill"
 import { Permission } from "@/permission"
 import { FSUtil } from "@opencode-ai/core/fs-util"
+import { Flag } from "@opencode-ai/core/flag/flag"
 import { Config } from "@/config/config"
+import { ConfigPaths } from "@/config/paths"
 import { FrontmatterError } from "@opencode-ai/core/v1/config/error"
 import { ConfigMarkdown } from "@/config/markdown"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -146,12 +148,14 @@ const scan = Effect.fnUntraced(function* (
   state: ScanState,
   root: string,
   pattern: string,
-  opts?: { dot?: boolean; scope?: string },
+  opts?: { dot?: boolean; scope?: string; resolveProjectPath?: (entry: string) => Effect.Effect<string | undefined> },
 ) {
+  const cwd = opts?.resolveProjectPath ? yield* opts.resolveProjectPath(root) : root
+  if (!cwd) return
   const matches = yield* Effect.tryPromise({
     try: () =>
       Glob.scan(pattern, {
-        cwd: root,
+        cwd,
         absolute: true,
         include: "file",
         symlink: true,
@@ -168,8 +172,10 @@ const scan = Effect.fnUntraced(function* (
   )
 
   for (const match of matches) {
-    state.matches.add(match)
-    state.dirs.add(path.dirname(match))
+    const file = opts?.resolveProjectPath ? yield* opts.resolveProjectPath(match) : match
+    if (!file) continue
+    state.matches.add(file)
+    state.dirs.add(path.dirname(file))
   }
 })
 
@@ -184,6 +190,12 @@ const discoverSkills = Effect.fnUntraced(function* (
   worktree: string,
 ) {
   const state: ScanState = { matches: new Set(), dirs: new Set() }
+  const projectRoot = Flag.JOLLICODE_MANAGED_CLI
+    ? yield* fsys.resolve(ConfigPaths.projectRoot({ directory, worktree }))
+    : undefined
+  const resolveProjectPath = projectRoot
+    ? (entry: string) => ConfigPaths.resolveProjectPath(fsys, projectRoot, entry)
+    : undefined
 
   const externalDirs: string[] = []
   if (!disableExternalSkills) {
@@ -197,17 +209,18 @@ const discoverSkills = Effect.fnUntraced(function* (
     }
 
     const upDirs = yield* fsys
-      .up({ targets: externalDirs, start: directory, stop: worktree })
+      .up({ targets: externalDirs, start: directory, stop: projectRoot ?? worktree })
       .pipe(Effect.catch(() => Effect.succeed([] as string[])))
 
     for (const root of upDirs) {
-      yield* scan(state, root, EXTERNAL_SKILL_PATTERN, { dot: true, scope: "project" })
+      yield* scan(state, root, EXTERNAL_SKILL_PATTERN, { dot: true, scope: "project", resolveProjectPath })
     }
   }
 
   const configDirs = yield* config.directories()
   for (const dir of configDirs) {
-    yield* scan(state, dir, JOLLICODE_SKILL_PATTERN)
+    const local = projectRoot && FSUtil.contains(projectRoot, dir)
+    yield* scan(state, dir, JOLLICODE_SKILL_PATTERN, { resolveProjectPath: local ? resolveProjectPath : undefined })
   }
 
   const cfg = yield* config.get()
@@ -219,7 +232,16 @@ const discoverSkills = Effect.fnUntraced(function* (
       continue
     }
 
-    yield* scan(state, dir, SKILL_PATTERN)
+    yield* scan(state, dir, SKILL_PATTERN, {
+      resolveProjectPath: path.isAbsolute(expanded) ? undefined : resolveProjectPath,
+    })
+  }
+
+  if (resolveProjectPath) {
+    for (const item of cfg.project_skill_paths ?? []) {
+      const dir = yield* resolveProjectPath(path.resolve(directory, item))
+      if (dir && (yield* fsys.isDir(dir))) yield* scan(state, dir, SKILL_PATTERN, { resolveProjectPath })
+    }
   }
 
   for (const url of cfg.skills?.urls ?? []) {

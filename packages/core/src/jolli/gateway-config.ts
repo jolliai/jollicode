@@ -11,15 +11,10 @@
  * per-model routing are how opencode has always let a gateway declare its catalogue
  * (`packages/opencode/src/provider/provider.ts`).
  *
- * ⚠ BOTH SURFACES BUILD THEIR CONFIG HERE, BUT THEY DO NOT ENFORCE IT EQUALLY, AND THE DIFFERENCE
- * IS DELIBERATE. The desktop app serialises it into `JOLLICODE_CONFIG_CONTENT`, which is merged
- * near the top and outranks anything a student writes into a coursework repo — that surface is
- * genuinely locked. The bare CLI/TUI seeds it as the BOTTOM layer of
- * `packages/opencode/src/config/config.ts`, so it is a default rather than a ceiling: because
- * `mergeConfigConcatArrays` lets remeda's `mergeDeep` REPLACE arrays, a single `enabled_providers`
- * in a global or project `jollicode.json` replaces it outright, and a `provider.jolli` block there
- * keeps whatever `options.baseURL` it declares. On the CLI this is a floor a config can step over,
- * and the tests in `test/config/jolli-lockdown.test.ts` pin it that way.
+ * The desktop and managed CLI apply a strict provider policy after configuration merges in
+ * `packages/opencode/src/config/config.ts`. The ordinary CLI seeds the same provider declarations
+ * at the bottom of that merge. Its global or project configuration can replace the resulting
+ * provider defaults, as covered by `test/config/jolli-lockdown.test.ts`.
  *
  * ⚠ THE DESKTOP'S COPY NO LONGER DEPENDS ON WHO IS SIGNED IN. It declares the ceiling — one
  * provider, one gateway — and the server's own floor declares the models and resolves the

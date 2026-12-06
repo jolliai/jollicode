@@ -32,9 +32,13 @@ const it = testEffect(
 
 const configLayer = Layer.succeed(Config.Service, TestConfig.make())
 
-const instructionLayer = (global: Partial<Global.Interface>, flags: Partial<RuntimeFlags.Info> = {}) =>
+const instructionLayer = (
+  global: Partial<Global.Interface>,
+  flags: Partial<RuntimeFlags.Info> = {},
+  config = configLayer,
+) =>
   AppNodeBuilder.build(Instruction.node, [
-    [Config.node, configLayer],
+    [Config.node, config],
     [Global.node, Global.layerWith(global)],
     [RuntimeFlags.node, RuntimeFlags.layer(flags)],
   ])
@@ -71,6 +75,45 @@ const tmpWithFiles = (files: Record<string, string>) =>
     yield* writeFiles(dir, files)
     return dir
   })
+
+const symlinkIt = process.platform === "win32" ? it.live.skip : it.live
+
+symlinkIt("managed instructions stay inside the worktree while trusted absolute instructions are retained", () =>
+  provideTmpdirInstance((directory) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const host = yield* tmpWithFiles({ "outside.md": "Outside fixture.", "trusted.md": "Trusted fixture." })
+      const outside = path.join(host, "outside.md")
+      yield* writeFiles(directory, { "docs/guide.md": "Project fixture.", "nested/source.txt": "Text." })
+      yield* fs.symlink(outside, path.join(directory, "AGENTS.md"))
+      yield* fs.symlink(outside, path.join(directory, "docs", "outside.md"))
+      yield* fs.symlink(outside, path.join(directory, "nested", "AGENTS.md"))
+
+      const config = TestConfig.layer({
+        get: () =>
+          Effect.succeed({
+            instructions: [path.join(host, "trusted.md")],
+            project_instructions: ["docs/*.md", outside, "https://example.test/instructions"],
+          }),
+      })
+      const managed = process.env["JOLLICODE_MANAGED_CLI"]
+      process.env["JOLLICODE_MANAGED_CLI"] = "1"
+      try {
+        yield* Effect.gen(function* () {
+          const instructions = yield* Instruction.Service
+          const content = (yield* instructions.system()).join("\n")
+          expect(content).toContain("Trusted fixture.")
+          expect(content).toContain("Project fixture.")
+          expect(content).not.toContain("Outside fixture.")
+          expect(yield* instructions.find(path.join(directory, "nested"))).toBeUndefined()
+        }).pipe(Effect.provide(instructionLayer({ config: host, home: host }, {}, config)))
+      } finally {
+        if (managed === undefined) delete process.env["JOLLICODE_MANAGED_CLI"]
+        else process.env["JOLLICODE_MANAGED_CLI"] = managed
+      }
+    }),
+  ),
+)
 
 function loaded(filepath: string): SessionV1.WithParts[] {
   const sessionID = SessionID.make("session-loaded-1")

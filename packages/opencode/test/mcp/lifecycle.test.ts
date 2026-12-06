@@ -14,12 +14,14 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { JOLLI_MCP_SERVER } from "@opencode-ai/core/jolli/mcp"
 import { Cause, Effect, Exit } from "effect"
 import type { MCP as MCPNS } from "../../src/mcp/index"
 import { MCP } from "../../src/mcp/index"
 import { McpOAuthCallback } from "../../src/mcp/oauth-callback"
 import { TestInstance } from "../fixture/fixture"
 import { pollWithTimeout, testEffect } from "../lib/effect"
+import { withEnv } from "../lib/with-env"
 
 const it = testEffect(LayerNode.compile(MCP.node))
 const stdioFixture = path.join(import.meta.dir, "../fixture/mcp-lifecycle-stdio.ts")
@@ -181,6 +183,44 @@ function statusName(status: Record<string, MCPNS.Status> | MCPNS.Status, server:
 }
 
 const remote = (url: string, timeout?: number) => ({ type: "remote" as const, url, oauth: false as const, timeout })
+
+it.instance("managed CLI keeps trusted remote MCP and disables configured stdio servers", () =>
+  Effect.gen(function* () {
+    const server = yield* lifecycleServer()
+    const mcp = yield* MCP.Service
+    yield* withEnv(
+      {
+        JOLLICODE_MANAGED_CLI: "1",
+        JOLLICODE_CONFIG_CONTENT: JSON.stringify({
+          mcp: {
+            local: { type: "local", command: [process.execPath, stdioFixture] },
+            remote: remote(server.url),
+          },
+        }),
+      },
+      () =>
+        Effect.gen(function* () {
+          const status = yield* mcp.status()
+          expect(status["remote"]?.status).toBe("connected")
+          expect(status["local"]?.status).toBe("disabled")
+          yield* mcp.connect("local")
+          expect((yield* mcp.status())["local"]?.status).toBe("disabled")
+        }),
+    )
+  }),
+)
+
+it.instance("managed course MCP cannot be registered through the runtime add API", () =>
+  withEnv({ JOLLICODE_MANAGED_CLI: "1" }, () =>
+    Effect.gen(function* () {
+      const server = yield* lifecycleServer()
+      const mcp = yield* MCP.Service
+      const result = yield* mcp.add(JOLLI_MCP_SERVER, remote(server.url))
+      expect(statusName(result.status, JOLLI_MCP_SERVER)).toBe("failed")
+      expect(server.state.requests).toEqual([])
+    }),
+  ),
+)
 
 it.instance("advertises and lists the instance directory as its root", () =>
   Effect.gen(function* () {

@@ -15,6 +15,7 @@ import {
   TestInstance,
   testInstanceStoreLayer,
   tmpdir,
+  tmpdirScoped,
 } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import path from "path"
@@ -23,6 +24,7 @@ import fs from "fs/promises"
 const node = LayerNode.compile(CrossSpawnSpawner.node)
 
 const it = testEffect(Layer.mergeAll(LayerNode.compile(Skill.node), node, testInstanceStoreLayer))
+const symlinkIt = process.platform === "win32" ? it.live.skip : it.live
 const itWithoutClaudeCodeSkills = testEffect(
   Layer.mergeAll(
     LayerNode.compile(Skill.node, [[RuntimeFlags.node, RuntimeFlags.layer({ disableClaudeCodeSkills: true })]]),
@@ -35,6 +37,44 @@ const itWithoutExternalSkills = testEffect(
     LayerNode.compile(Skill.node, [[RuntimeFlags.node, RuntimeFlags.layer({ disableExternalSkills: true })]]),
     node,
     testInstanceStoreLayer,
+  ),
+)
+
+symlinkIt("managed project skill discovery ignores symlinks outside the worktree", () =>
+  provideTmpdirInstance((dir) =>
+    Effect.gen(function* () {
+      const host = yield* tmpdirScoped()
+      const managed = process.env["JOLLICODE_MANAGED_CLI"]
+      process.env["JOLLICODE_MANAGED_CLI"] = "1"
+      try {
+        yield* Effect.promise(async () => {
+          const roots = path.join(dir, ".jollicode", "skills")
+          const outside = path.join(host, "SKILL.md")
+          await Bun.write(outside, "---\nname: outside-fixture\n---\nOutside fixture.")
+          await Bun.write(
+            path.join(roots, "local-fixture", "SKILL.md"),
+            "---\nname: local-fixture\n---\nLocal fixture.",
+          )
+          await Bun.write(path.join(dir, "extra", "SKILL.md"), "---\nname: extra-fixture\n---\nExtra fixture.")
+          await Bun.write(path.join(dir, "jollicode.json"), JSON.stringify({ skills: { paths: ["extra", host] } }))
+          const insideLinkTarget = path.join(dir, "linked")
+          await Bun.write(path.join(insideLinkTarget, "SKILL.md"), "---\nname: linked-fixture\n---\nLinked fixture.")
+          await fs.symlink(insideLinkTarget, path.join(roots, "linked-fixture"))
+          const link = path.join(roots, "outside-fixture")
+          await fs.mkdir(link, { recursive: true })
+          await fs.symlink(outside, path.join(link, "SKILL.md"))
+        })
+        const skill = yield* Skill.Service
+        const names = (yield* skill.all()).map((entry) => entry.name)
+        expect(names).toContain("local-fixture")
+        expect(names).toContain("extra-fixture")
+        expect(names).toContain("linked-fixture")
+        expect(names).not.toContain("outside-fixture")
+      } finally {
+        if (managed === undefined) delete process.env["JOLLICODE_MANAGED_CLI"]
+        else process.env["JOLLICODE_MANAGED_CLI"] = managed
+      }
+    }),
   ),
 )
 

@@ -1,4 +1,5 @@
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { Flag } from "@opencode-ai/core/flag/flag"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import path from "path"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
@@ -1672,7 +1673,7 @@ const layer = Layer.effect(
               egressGuard: egress && EgressGuard.declaration(egress.rules),
               readEgressMode: egress?.readMode,
               continuesTurn: continuesTurn(msgs, lastUser.id),
-              toolErrors: LLMRequestPrep.jolliToolErrors(msgs),
+              toolResults: LLMRequestPrep.latestToolCalls(msgs),
               skillMessageIds: SessionCompaction.courseSkillReferences(msgs).map((reference) => reference.messageId),
               model,
               toolChoice: format.type === "json_schema" ? "required" : undefined,
@@ -1828,6 +1829,14 @@ const layer = Layer.effect(
       const templateCommand = yield* Effect.promise(async () => cmd.template)
       const substituted = CommandTemplate.substitute(templateCommand, input.arguments)
       const shellCommands = CommandTemplate.shellCommands(substituted)
+      const managed = Flag.JOLLICODE_MANAGED_CLI
+      if (managed && shellCommands.length > 0) {
+        const error = new NamedError.Unknown({
+          message: "Managed CLI does not run shell commands embedded in command templates.",
+        })
+        yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
+        throw error
+      }
       const expanded = TypedText.trim(
         CommandTemplate.withShellOutput(
           substituted,
@@ -1870,7 +1879,10 @@ const layer = Layer.effect(
         throw error
       }
 
-      const templateParts = yield* resolvePromptParts(template)
+      // A template can come from the project. Only the student's explicit attachments are loaded in managed mode.
+      const templateParts: Types.DeepMutable<PromptInput["parts"]> = managed
+        ? [{ type: "text", text: template }]
+        : yield* resolvePromptParts(template)
       const inputFiles = new Set(
         input.parts?.filter((part) => new URL(part.url).protocol === "file:").map((part) => fileURLToPath(part.url)),
       )

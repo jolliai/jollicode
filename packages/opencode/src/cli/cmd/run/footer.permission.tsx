@@ -16,6 +16,7 @@ import { Brand } from "@opencode-ai/core/brand"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from "solid-js"
 import type { PermissionRequest } from "@opencode-ai/sdk/v2"
+import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import {
   createPermissionBodyState,
   permissionAlwaysLines,
@@ -142,7 +143,8 @@ export function RunPermissionBody(props: {
   const info = createMemo(() => permissionInfo(props.request))
   const ft = createMemo(() => toolFiletype(info().file))
   const narrow = createMemo(() => footerWidthPolicy(dims().width).dialog.narrow)
-  const opts = createMemo(() => permissionOptions(state().stage))
+  const onceOnly = createMemo(() => PermissionV1.requiresExplicitApproval(props.request))
+  const opts = createMemo(() => permissionOptions(state().stage, onceOnly()))
   const busy = createMemo(() => state().submitting)
   const title = createMemo(() => {
     if (state().stage === "always") {
@@ -166,7 +168,7 @@ export function RunPermissionBody(props: {
   })
 
   const shift = (dir: -1 | 1) => {
-    setState((prev) => permissionShift(prev, dir))
+    setState((prev) => permissionShift(prev, dir, onceOnly()))
   }
 
   const submit = async (next: PermissionReply) => {

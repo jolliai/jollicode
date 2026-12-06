@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test"
 import { Brand } from "@opencode-ai/core/brand"
 import { providerIdFor, SUPPORTED_PROTOCOLS } from "@opencode-ai/core/jolli/gateway-config"
 import { Effect } from "effect"
-import { jolliCodingAgentHeaders, jolliMcpReport, jolliToolErrors, LLMRequestPrep } from "@/session/llm/request"
+import {
+  jolliCodingAgentHeaders,
+  jolliMcpReport,
+  jolliToolReport,
+  latestToolCalls,
+  LLMRequestPrep,
+} from "@/session/llm/request"
 import { MessageID, PartID, SessionID } from "@/session/schema"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
@@ -250,7 +256,7 @@ describe("jolli coding-agent request headers", () => {
     expect(jolliCodingAgentHeaders(base)["x-jolli-mcp-tool-overrides"]).toBeUndefined()
   })
 
-  test("reports the failed tool names, or none, only when the request carries a new tool result", () => {
+  test("reports failed call IDs and measured durations for tool results", () => {
     const base = {
       providerID: providerIdFor("openai"),
       sessionID: SessionID.descending(),
@@ -258,15 +264,92 @@ describe("jolli coding-agent request headers", () => {
       clientAttemptID: "attempt-1",
       stepIndex: 1,
     }
-    expect(
-      jolliCodingAgentHeaders({ ...base, toolErrors: ["github_list", "github_list", "a,b"] })["x-jolli-tool-errors"],
-    ).toBe("github_list,github_list,a%2Cb")
+    expect(jolliCodingAgentHeaders({ ...base, toolErrors: ["call-1", "call-2", "a,b"] })["x-jolli-tool-errors"]).toBe(
+      "call-1,call-2,a%2Cb",
+    )
+    expect(jolliCodingAgentHeaders({ ...base, toolDurations: [["a,b=c", 15]] })["x-jolli-tool-durations"]).toBe(
+      "a%2Cb%3Dc=15",
+    )
+    expect(jolliCodingAgentHeaders(base)["x-jolli-tool-durations"]).toBeUndefined()
     expect(jolliCodingAgentHeaders({ ...base, toolErrors: [] })["x-jolli-tool-errors"]).toBe("none")
     expect(jolliCodingAgentHeaders(base)["x-jolli-tool-errors"]).toBeUndefined()
   })
+
+  test("bounds encoded tool error bytes and marks omitted entries incomplete", () => {
+    const base = {
+      providerID: providerIdFor("openai"),
+      sessionID: "ses_test",
+      turnID: "turn",
+      clientAttemptID: "attempt",
+      stepIndex: 1,
+    }
+    const recent = "近".repeat(80)
+    const headers = jolliCodingAgentHeaders({ ...base, toolErrors: ["旧".repeat(200), recent, "recent"] })
+    expect(headers["x-jolli-tool-errors-partial"]).toBe(`${encodeURIComponent(recent)},recent`)
+    expect(headers["x-jolli-tool-errors"]).toBeUndefined()
+    expect(headers["x-jolli-tool-errors-complete"]).toBeUndefined()
+    expect(jolliCodingAgentHeaders({ ...base, toolErrors: ["none"] })["x-jolli-tool-errors"]).toBe("%6Eone")
+    const boundary = jolliCodingAgentHeaders({ ...base, toolErrors: ["字".repeat(200), "字".repeat(27) + "1234"] })
+    expect(Buffer.byteLength(boundary["x-jolli-tool-errors"])).toBe(2_048)
+    expect(boundary["x-jolli-tool-errors-complete"]).toBe("1")
+    const malformed = jolliCodingAgentHeaders({ ...base, toolErrors: ["a".repeat(201), "\t", "valid"] })
+    expect(malformed["x-jolli-tool-errors-partial"]).toBe("valid")
+    expect(malformed["x-jolli-tool-errors"]).toBeUndefined()
+  })
+
+  test("marks exactly 32 complete errors differently from a truncated report", () => {
+    const base = {
+      providerID: providerIdFor("openai"),
+      sessionID: "ses_test",
+      turnID: "turn",
+      clientAttemptID: "attempt",
+      stepIndex: 1,
+    }
+    const ids = Array.from({ length: 33 }, (_, index) => `call-${index}`)
+    const exact = jolliCodingAgentHeaders({ ...base, toolErrors: ids.slice(1) })
+    const truncated = jolliCodingAgentHeaders({ ...base, toolErrors: ids })
+    expect(exact["x-jolli-tool-errors-complete"]).toBe("1")
+    expect(truncated["x-jolli-tool-errors-partial"]).toBe(ids.slice(1).join(","))
+    expect(truncated["x-jolli-tool-errors"]).toBeUndefined()
+    expect(truncated["x-jolli-tool-errors-complete"]).toBeUndefined()
+  })
+
+  test("keeps whole elapsed-time entries under the encoded byte limit", () => {
+    const headers = jolliCodingAgentHeaders({
+      providerID: providerIdFor("openai"),
+      sessionID: "ses_test",
+      turnID: "turn",
+      clientAttemptID: "attempt",
+      stepIndex: 1,
+      toolDurations: [
+        ["慢".repeat(200), 25],
+        ["fast", 0],
+        ["近".repeat(100), 4],
+      ],
+    })
+    expect(headers["x-jolli-tool-durations"]).toBe(`fast=0,${encodeURIComponent("近".repeat(100))}=4`)
+  })
+
+  test("keeps the newest 32 elapsed-time entries", () => {
+    const toolDurations = Array.from({ length: 33 }, (_, index) => [`call-${index}`, index] as const)
+    const headers = jolliCodingAgentHeaders({
+      providerID: providerIdFor("openai"),
+      sessionID: "ses_test",
+      turnID: "turn",
+      clientAttemptID: "attempt",
+      stepIndex: 1,
+      toolDurations,
+    })
+    expect(headers["x-jolli-tool-durations"]).toBe(
+      toolDurations
+        .slice(1)
+        .map((entry) => entry.join("="))
+        .join(","),
+    )
+  })
 })
 
-describe("jolliToolErrors", () => {
+describe("Jolli tool report", () => {
   const sessionID = SessionID.descending()
   const model = { providerID: ProviderV2.ID.make(providerIdFor("openai")), modelID: ModelV2.ID.make("gpt") }
 
@@ -299,7 +382,7 @@ describe("jolliToolErrors", () => {
         sessionID,
         messageID: id,
         type: "tool",
-        callID: PartID.ascending(),
+        callID: `call-${id}-${tool}-${state.status}`,
         tool,
         state,
       })),
@@ -311,29 +394,59 @@ describe("jolliToolErrors", () => {
   const failed = (metadata?: Record<string, unknown>) =>
     ({ status: "error", input: {}, error: "boom", time, ...(metadata ? { metadata } : {}) }) as const
 
-  test("names the failed tools of the latest assistant message", () => {
-    expect(
-      jolliToolErrors([
-        user(),
-        assistant(["github_list", ok], ["github_list", failed()], ["bash", failed()], ["github_search", ok]),
-      ]),
-    ).toEqual(["github_list", "bash"])
+  function report(history: ReadonlyArray<SessionV1.WithParts>, apiID = "gpt") {
+    return jolliToolReport(latestToolCalls(history), {
+      providerID: model.providerID,
+      api: { id: apiID },
+    } as Provider.Model)
+  }
+
+  test("uses the call ID of each failed invocation, even when another invocation of the same tool succeeds", () => {
+    const latest = assistant(["github_list", ok], ["github_list", failed()], ["bash", failed()], ["github_search", ok])
+    expect(report([user(), latest]).toolErrors).toEqual([
+      `call-${latest.info.id}-github_list-error`,
+      `call-${latest.info.id}-bash-error`,
+    ])
+  })
+
+  test("reports exact completed and failed durations without timing rejected or replayed calls", () => {
+    const earlier = assistant(["old", ok])
+    const latest = assistant(["read", ok], ["bash", failed()], ["write", failed({ rejected: true })])
+    expect(report([user(), earlier, latest]).toolDurations).toEqual([
+      [`call-${latest.info.id}-read-completed`, 1],
+      [`call-${latest.info.id}-bash-error`, 1],
+    ])
+  })
+
+  test("reports only elapsed times the gateway can store", () => {
+    const latest = assistant(
+      ["zero", { ...ok, time: { start: 1, end: 1 } }],
+      ["maximum", { ...ok, time: { start: 1, end: 2_147_483_648 } }],
+      ["overflow", { ...ok, time: { start: 0, end: 2_147_483_648 } }],
+      ["negative", { ...ok, time: { start: 1, end: 0 } }],
+      ["fraction", { ...ok, time: { start: 0, end: 0.5 } }],
+    )
+    expect(report([user(), latest]).toolDurations).toEqual([
+      [`call-${latest.info.id}-zero-completed`, 0],
+      [`call-${latest.info.id}-maximum-completed`, 2_147_483_647],
+    ])
   })
 
   test("does not report a failure again once a later step has carried it", () => {
     const history = [user(), assistant(["github_list", failed()]), assistant()]
-    expect(jolliToolErrors(history)).toBeUndefined()
-    expect(jolliToolErrors([...history, user()])).toBeUndefined()
-    expect(jolliToolErrors([...history, user(), assistant(["github_list", ok])])).toEqual([])
+    expect(report(history).toolErrors).toBeUndefined()
+    expect(report([...history, user()]).toolErrors).toBeUndefined()
+    expect(report([...history, user(), assistant(["github_list", ok])]).toolErrors).toEqual([])
   })
 
   test("reports a failure the turn ended on with the next turn's first request", () => {
-    expect(jolliToolErrors([user(), assistant(["github_list", failed()]), user()])).toEqual(["github_list"])
+    const latest = assistant(["github_list", failed()])
+    expect(report([user(), latest, user()]).toolErrors).toEqual([`call-${latest.info.id}-github_list-error`])
   })
 
   test("does not count a refused, aborted or unfinished call as a failure", () => {
     expect(
-      jolliToolErrors([
+      report([
         user(),
         assistant(
           ["github_list", failed({ rejected: true })],
@@ -341,20 +454,56 @@ describe("jolliToolErrors", () => {
           ["github_get", { status: "running", input: {}, time: { start: 0 } }],
         ),
       ]),
-    ).toEqual([])
+    ).toEqual({ toolErrors: [], toolErrorsComplete: false, toolDurations: [] })
+  })
+
+  test("reports completed siblings by ID even when another invocation was denied", () => {
+    const latest = assistant(["read", ok], ["bash", failed({ rejected: true })])
+    const headers = jolliCodingAgentHeaders({
+      providerID: providerIdFor("openai"),
+      sessionID: "ses_test",
+      turnID: "turn",
+      clientAttemptID: "attempt",
+      stepIndex: 1,
+      ...report([user(), latest]),
+    })
+    expect(headers["x-jolli-tool-successes-partial"]).toBe(`call-${latest.info.id}-read-completed`)
+    expect(headers["x-jolli-tool-errors"]).toBeUndefined()
+    expect(headers["x-jolli-tool-errors-partial"]).toBeUndefined()
+  })
+
+  test("leaves provider-executed tools and invalid IDs out of the result report", () => {
+    const latest = assistant(["remote", ok], ["empty", ok], ["invalid", ok], ["read", ok])
+    const parts = latest.parts.filter((part) => part.type === "tool")
+    parts[0].metadata = { providerExecuted: true }
+    parts[1].callID = ""
+    parts[2].callID = "invalid\u0000id"
+    const id = parts[3].callID
+    expect(report([latest])).toEqual({
+      toolErrors: [],
+      toolSuccesses: [id],
+      toolErrorsComplete: false,
+      toolDurations: [[id, 1]],
+    })
   })
 
   test("says none failed apart from carrying no tool result at all", () => {
-    expect(jolliToolErrors([user(), assistant(["bash", ok])])).toEqual([])
-    expect(jolliToolErrors([user(), assistant()])).toBeUndefined()
-    expect(jolliToolErrors([user()])).toBeUndefined()
+    expect(report([user(), assistant(["bash", ok])])).toMatchObject({ toolErrors: [], toolErrorsComplete: true })
+    expect(report([user(), assistant()]).toolErrors).toBeUndefined()
+    expect(report([user()]).toolErrors).toBeUndefined()
   })
 
-  test("keeps the most recent failures when more failed than the backend keeps", () => {
-    const names = Array.from({ length: 40 }, (_, i) => `tool_${i}`)
-    expect(
-      jolliToolErrors([assistant(...names.map((name): [string, SessionV1.ToolPart["state"]] => [name, failed()]))]),
-    ).toEqual(names.slice(-32))
+  test("does not attribute a failure or time to results whose serialized IDs collide", () => {
+    const latest = assistant(["tool", failed()], ["tool", ok], ["tool", failed()])
+    const ids = ["long-id-abc-1", "longidabc2", "otherid"]
+    for (const [index, part] of latest.parts.entries()) {
+      if (part.type === "tool") part.callID = ids[index]
+    }
+    expect(report([latest], "codestral")).toEqual({
+      toolErrors: ["otherid00"],
+      toolErrorsComplete: false,
+      toolDurations: [["otherid00", 1]],
+    })
   })
 })
 

@@ -5,6 +5,7 @@ import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { Effect, Layer, Context } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { Config } from "@/config/config"
+import { ConfigPaths } from "@/config/paths"
 import { InstanceState } from "@/effect/instance-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Flag } from "@opencode-ai/core/flag/flag"
@@ -76,11 +77,11 @@ const layer: Layer.Layer<
       ),
     )
 
-    const relative = Effect.fnUntraced(function* (instruction: string) {
+    const relative = Effect.fnUntraced(function* (instruction: string, projectRoot?: string) {
       const ctx = yield* InstanceState.context
       if (!Flag.OPENCODE_DISABLE_PROJECT_CONFIG) {
         return yield* fs
-          .globUp(instruction, ctx.directory, ctx.worktree)
+          .globUp(instruction, ctx.directory, projectRoot ?? ctx.worktree)
           .pipe(Effect.catch(() => Effect.succeed([] as string[])))
       }
       return yield* fs
@@ -111,6 +112,19 @@ const layer: Layer.Layer<
       const config = yield* cfg.get()
       const ctx = yield* InstanceState.context
       const paths = new Set<string>()
+      const root = Flag.JOLLICODE_MANAGED_CLI ? yield* fs.resolve(ConfigPaths.projectRoot(ctx)) : undefined
+
+      const addProjectPaths = Effect.fnUntraced(function* (matches: string[]) {
+        let found = false
+        for (const file of matches) {
+          const resolved = root ? yield* ConfigPaths.resolveProjectPath(fs, root, file) : path.resolve(file)
+          if (resolved && (!root || (yield* fs.isFile(resolved)))) {
+            paths.add(resolved)
+            found = true
+          }
+        }
+        return found
+      })
 
       for (const file of globalFiles) {
         if (yield* fs.existsSafe(file)) {
@@ -123,12 +137,9 @@ const layer: Layer.Layer<
       if (!Flag.OPENCODE_DISABLE_PROJECT_CONFIG) {
         for (const file of instructionFiles) {
           const matches = yield* fs
-            .findUp(file, ctx.directory, ctx.worktree)
+            .findUp(file, ctx.directory, root ?? ctx.worktree)
             .pipe(Effect.catch(() => Effect.succeed([])))
-          if (matches.length > 0) {
-            matches.forEach((item) => paths.add(path.resolve(item)))
-            break
-          }
+          if (yield* addProjectPaths(matches)) break
         }
       }
 
@@ -143,9 +154,28 @@ const layer: Layer.Layer<
                   absolute: true,
                   include: "file",
                 })
-              : relative(instruction)
+              : relative(instruction, root)
           ).pipe(Effect.catch(() => Effect.succeed([] as string[])))
-          matches.forEach((item) => paths.add(path.resolve(item)))
+          if (path.isAbsolute(instruction) || Flag.OPENCODE_DISABLE_PROJECT_CONFIG) {
+            matches.forEach((item) => paths.add(path.resolve(item)))
+          } else {
+            yield* addProjectPaths(matches)
+          }
+        }
+      }
+
+      if (root) {
+        for (const pattern of config.project_instructions ?? []) {
+          if (pattern.startsWith("~/") || pattern.split(/[\\/]/).includes("..")) continue
+          if (!path.isAbsolute(pattern) && /^[a-z][\w+.-]*:/i.test(pattern)) continue
+          const matches = yield* (
+            path.isAbsolute(pattern)
+              ? FSUtil.contains(root, path.resolve(pattern))
+                ? fs.glob(path.relative(root, pattern), { cwd: root, absolute: true, include: "file", dot: true })
+                : Effect.succeed([])
+              : relative(pattern, root)
+          ).pipe(Effect.catch(() => Effect.succeed([] as string[])))
+          yield* addProjectPaths(matches)
         }
       }
 
@@ -169,8 +199,16 @@ const layer: Layer.Layer<
     })
 
     const find = Effect.fn("Instruction.find")(function* (dir: string) {
+      const root = Flag.JOLLICODE_MANAGED_CLI
+        ? yield* fs.resolve(ConfigPaths.projectRoot(yield* InstanceState.context))
+        : undefined
       for (const file of instructionFiles) {
         const filepath = path.resolve(path.join(dir, file))
+        if (root) {
+          const resolved = yield* ConfigPaths.resolveProjectPath(fs, root, filepath)
+          if (resolved && (yield* fs.isFile(resolved))) return resolved
+          continue
+        }
         if (yield* fs.existsSafe(filepath)) return filepath
       }
       return undefined

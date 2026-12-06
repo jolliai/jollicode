@@ -1,5 +1,6 @@
 import { isNeverAutoApproved } from "@opencode-ai/core/jolli/assignment"
 import { base64Encode } from "@opencode-ai/core/util/encode"
+import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 
 export function acceptKey(sessionID: string, directory?: string) {
   if (!directory) return sessionID
@@ -46,7 +47,7 @@ function sessionLineage(session: { id: string; parentID?: string }[], sessionID:
  * the notification and the dock that hide what will be auto-answered — asks one of the two functions
  * below, so refusing here refuses everywhere. A toggle's own state is asked without one.
  */
-type Asked = { sessionID: string; permission?: string }
+type Asked = { sessionID: string } & Partial<Pick<PermissionV1.Request, "permission" | "metadata">>
 
 export function autoRespondsPermission(
   autoAccept: Record<string, boolean>,
@@ -54,7 +55,6 @@ export function autoRespondsPermission(
   permission: Asked,
   directory?: string,
 ) {
-  if (permission.permission !== undefined && isNeverAutoApproved(permission.permission)) return false
   const value = sessionAutoAccept(autoAccept, session, permission, directory)
   if (value !== undefined) return value
   return directory ? isDirectoryAutoAccepting(autoAccept, directory) : false
@@ -66,6 +66,7 @@ export function sessionAutoAccept(
   permission: Asked,
   directory?: string,
 ) {
+  if (PermissionV1.requiresExplicitApproval(permission)) return false
   // Handing work in counts only when the student clicked; see `isNeverAutoApproved`.
   if (permission.permission !== undefined && isNeverAutoApproved(permission.permission)) return false
   return sessionLineage(session, permission.sessionID)

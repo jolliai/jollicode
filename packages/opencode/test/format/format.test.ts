@@ -13,6 +13,31 @@ const it = testEffect(
 )
 
 describe("Format", () => {
+  it.instance(
+    "managed CLI does not run automatic formatters",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const file = `${directory}/test.txt`
+        yield* Effect.promise(() => Bun.write(file, "text"))
+        const managed = process.env["JOLLICODE_MANAGED_CLI"]
+        process.env["JOLLICODE_MANAGED_CLI"] = "1"
+        try {
+          const format = yield* Format.Service
+          expect(yield* format.status()).toEqual([])
+          expect(yield* format.file(file)).toBe(false)
+        } finally {
+          if (managed === undefined) delete process.env["JOLLICODE_MANAGED_CLI"]
+          else process.env["JOLLICODE_MANAGED_CLI"] = managed
+        }
+      }),
+    {
+      config: {
+        formatter: { fixture: { command: [process.execPath, "-e", "process.exit(0)"], extensions: [".txt"] } },
+      },
+    },
+  )
+
   it.instance("status() returns empty list when no formatters are configured", () =>
     Format.Service.use((fmt) =>
       Effect.gen(function* () {

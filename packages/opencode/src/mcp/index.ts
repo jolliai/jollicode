@@ -35,6 +35,7 @@ import { McpCatalog } from "./catalog"
 import { McpEvent } from "@opencode-ai/schema/mcp-event"
 import { McpBrowser } from "./browser"
 import { Brand } from "@opencode-ai/core/brand"
+import { Flag } from "@opencode-ai/core/flag/flag"
 import { JOLLI_MCP_SERVER, jolliMcpFetch } from "@opencode-ai/core/jolli/mcp"
 import { isJolliOriginAllowed } from "@opencode-ai/core/jolli/origin"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
@@ -194,7 +195,7 @@ export interface Interface {
    * caller asks from inside a model step; a later `tools()` reads the new manifest once it arrives.
    */
   readonly relist: (server: string) => Effect.Effect<void>
-  readonly prompts: () => Effect.Effect<Record<string, PromptInfo & { client: string }>>
+  readonly prompts: (clientName?: string) => Effect.Effect<Record<string, PromptInfo & { client: string }>>
   /**
    * `org` on the resource calls is the org of the session asking, when one is: a course server
    * answers in it (see `JolliMcpCall`). None for a call made for no session, or one with no org.
@@ -285,6 +286,13 @@ const layer = Layer.effect(
           status: { status: "failed" as const, error: `Invalid MCP URL for "${key}"` },
         }
       }
+      const managedCourse = Flag.JOLLICODE_MANAGED_CLI && key === JOLLI_MCP_SERVER
+      if (managedCourse && !isJolliOriginAllowed(mcp.url)) {
+        return {
+          client: undefined,
+          status: { status: "failed" as const, error: "Managed course MCP requires a Jolli origin" },
+        }
+      }
       let authProvider: McpOAuthProvider | undefined
 
       if (!oauthDisabled) {
@@ -305,17 +313,9 @@ const layer = Layer.effect(
         )
       }
 
-      /**
-       * The Jolliedu server authenticates with the student's rotating CLI credential, read per request.
-       *
-       * ⚠ THE CREDENTIAL FOLLOWS THE DESTINATION, NOT THE NAME. `jolliMcpFetch` attaches it only on an
-       * https Jolli origin — the allowlist sign-in and every gateway request are already held to — so
-       * a coursework repository's own `mcp.jolliedu` can at most point it at another Jolli host. Such
-       * a host is ours and takes no tenancy from itself: the backend resolves the workspace from the
-       * JWT's verified claims, and refuses a non-canonical host before reading any credential. An
-       * entry outside the allowlist, an http:// one included, connects without it, which is said
-       * once here because the only other symptom is a 401 on every call.
-       */
+      // The Jolliedu server reads the student's rotating credential per request. The ordinary
+      // CLI permits manually configured endpoints and sends that credential only to a Jolli origin.
+      // Managed setup reserves this server for discovery and pins its transport to the discovered origin.
       const credentialed =
         key === JOLLI_MCP_SERVER
           ? yield* Effect.gen(function* () {
@@ -335,6 +335,13 @@ const layer = Layer.effect(
                     refused: (token) => bridge.promise(jolli.refused(token)),
                   },
                   () => JolliMcpCall.current()?.org,
+                  managedCourse
+                    ? (target, init) => {
+                        if (new URL(target).origin !== url.origin)
+                          throw new Error("Managed course MCP cannot change origins")
+                        return fetch(target, { ...init, redirect: "error" })
+                      }
+                    : undefined,
                 ),
               }
             })
@@ -448,7 +455,7 @@ const layer = Layer.effect(
 
     const create = Effect.fn("MCP.create")(
       function* (key: string, mcp: ConfigMCPV1.Info) {
-        if (mcp.enabled === false) {
+        if (mcp.enabled === false || (mcp.type === "local" && Flag.JOLLICODE_MANAGED_CLI)) {
           return DISABLED_RESULT
         }
 
@@ -727,6 +734,9 @@ const layer = Layer.effect(
     })
 
     const add = Effect.fn("MCP.add")(function* (name: string, mcp: ConfigMCPV1.Info) {
+      if (Flag.JOLLICODE_MANAGED_CLI && name === JOLLI_MCP_SERVER) {
+        return { status: { status: "failed" as const, error: "Managed course MCP is configured by Jolli discovery" } }
+      }
       const s = yield* InstanceState.get(state)
       s.config[name] = mcp
       yield* createAndStore(name, mcp)
@@ -822,8 +832,14 @@ const layer = Layer.effect(
       })
     }
 
-    const prompts = Effect.fn("MCP.prompts")(function* () {
-      return yield* collectFromConnected(yield* InstanceState.get(state), McpCatalog.prompts, "prompts")
+    const prompts = Effect.fn("MCP.prompts")(function* (clientName?: string) {
+      return yield* collectFromConnected(
+        yield* InstanceState.get(state),
+        McpCatalog.prompts,
+        "prompts",
+        undefined,
+        clientName,
+      )
     })
 
     const resources = Effect.fn("MCP.resources")(function* (clientName?: string, org?: OrgScope) {

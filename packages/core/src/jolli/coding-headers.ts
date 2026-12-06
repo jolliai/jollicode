@@ -88,9 +88,18 @@ type JolliTurnFields = {
   readonly modelID?: string
   readonly continuesTurn?: boolean
   readonly command?: string
+  /** Connected server names for tools exposed in this request. */
   readonly mcpServers?: ReadonlyArray<string>
+  /** Explicit MCP ownership exceptions. An empty server identifies a local tool. */
   readonly mcpToolOverrides?: ReadonlyArray<readonly [tool: string, server: string]>
+  /** Failed provider call IDs from the latest tool-calling reply. */
   readonly toolErrors?: ReadonlyArray<string>
+  /** Known-success IDs that can be sent when the report is partial. */
+  readonly toolSuccesses?: ReadonlyArray<string>
+  /** Whether unlisted IDs can be inferred to have succeeded if the entire failure list fits. */
+  readonly toolErrorsComplete?: boolean
+  /** Elapsed tool-call time in milliseconds, including any approval or input wait. */
+  readonly toolDurations?: ReadonlyArray<readonly [callID: string, elapsedMs: number]>
   readonly skillMessageIds?: ReadonlyArray<number>
   /** The device's egress guard, given only while it is ready; see {@link JOLLI_EGRESS_GUARD_HEADER}. */
   readonly egressGuard?: JolliEgressGuard
@@ -195,15 +204,65 @@ export function jolliCodingAgentHeaders(input: JolliHelperRequest | JolliTurnReq
             .join(","),
         }
       : {}),
-    // Sent whenever the request carries a tool result for the first time, as "none" when none failed,
-    // so the backend can tell "nothing failed" from a client that does not report. Encoded like the
-    // override tool names; a name repeats once per failed call.
-    ...(input.toolErrors
-      ? {
-          "x-jolli-tool-errors": input.toolErrors.length
-            ? input.toolErrors.map((name) => encodeURIComponent(name.toWellFormed())).join(",")
-            : "none",
-        }
-      : {}),
+    ...toolOutcomeHeaders(input.toolErrors, input.toolErrorsComplete, input.toolSuccesses),
+    ...toolDurationHeader(input.toolDurations),
   }
+}
+
+const MAX_TOOL_REPORT_BYTES = 2048
+const MAX_TOOL_REPORT_ENTRIES = 32
+
+/** Matches the gateway's decoded ID limits. */
+export function isReportableToolCallID(id: string): boolean {
+  return id.length <= 400 && id.isWellFormed() && /^\P{Cc}{1,200}$/u.test(id)
+}
+
+function encodedCallID(id: string) {
+  if (!isReportableToolCallID(id)) return undefined
+  // The sentinel for an empty failure list shares the header with call IDs.
+  return id === "none" ? "%6Eone" : encodeURIComponent(id)
+}
+
+function boundedToolReport<T>(items: ReadonlyArray<T>, encode: (item: T) => string | undefined) {
+  const bounded = items.toReversed().reduce(
+    (current, item) => {
+      if (current.entries.length >= MAX_TOOL_REPORT_ENTRIES) return current
+      const entry = encode(item)
+      if (!entry) return current
+      const length = current.length + entry.length + (current.entries.length ? 1 : 0)
+      if (length > MAX_TOOL_REPORT_BYTES) return current
+      return { entries: [...current.entries, entry], length }
+    },
+    { entries: new Array<string>(), length: 0 },
+  )
+  return bounded.entries.reverse()
+}
+
+function toolOutcomeHeaders(
+  errors: ReadonlyArray<string> | undefined,
+  complete: boolean | undefined,
+  successes: ReadonlyArray<string> | undefined,
+): Record<string, string> {
+  if (!errors) return {}
+  const entries = boundedToolReport(errors, encodedCallID)
+  // Legacy readers treat a missing ID in the original header as a known success.
+  if (complete === false || entries.length !== errors.length) {
+    const knownSuccesses = boundedToolReport(successes ?? [], encodedCallID)
+    return {
+      ...(entries.length ? { "x-jolli-tool-errors-partial": entries.join(",") } : {}),
+      ...(knownSuccesses.length ? { "x-jolli-tool-successes-partial": knownSuccesses.join(",") } : {}),
+    }
+  }
+  return {
+    "x-jolli-tool-errors": entries.length ? entries.join(",") : "none",
+    "x-jolli-tool-errors-complete": "1",
+  }
+}
+
+function toolDurationHeader(durations: ReadonlyArray<readonly [string, number]> | undefined): Record<string, string> {
+  const value = boundedToolReport(durations ?? [], ([id, elapsed]) => {
+    const encoded = encodedCallID(id)
+    return encoded ? `${encoded}=${elapsed}` : undefined
+  }).join(",")
+  return value ? { "x-jolli-tool-durations": value } : {}
 }

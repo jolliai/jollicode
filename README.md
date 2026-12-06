@@ -46,6 +46,14 @@
 npm i -g @jolli.ai/jollicode@latest # or bun/pnpm/yarn
 ```
 
+For managed CLI deployments, set `JOLLICODE_MANAGED_CLI=1` in the launcher. Managed mode uses the signed-in Jolli gateway and treats discovered coursework repositories as untrusted. It disables external plugins, local tool modules, their dependency installation, local MCP subprocesses, automatic formatting, and language servers.
+
+Discovered project configuration treats `{env:…}` and `{file:…}` as literal text. Instructions and skills discovered from the project are limited to the checkout. Managed mode ignores project permission, agent, shell, command, and MCP settings. Built-in slash commands, trusted command templates, skills, and trusted remote MCP tools remain available. The signed-in service discovers the course MCP connection. Only its MCP prompts can appear as slash commands, and embedded shell expansions are disabled in templates.
+
+Agent shell commands require one-time approval in managed mode. External-directory access also requires one-time approval, except for application-managed directories that the active policy allows, such as retained tool output. Explicitly approved commands still run with the CLI user's operating-system permissions.
+
+Managed file tools treat Git metadata as read-only. Internal Git status and diff use the raw file view with filters, including Git LFS, and text conversion disabled. Worktree inspection refuses repository-local Git config includes.
+
 ### Desktop App (BETA)
 
 Jolli Code is also available as a desktop application. Download directly from the [releases page](https://github.com/jolliai/jollicode-releases/releases).

@@ -51,6 +51,7 @@ delete process.env["JOLLI_URL"]
 afterEach(() => {
   globalThis.fetch = originalFetch
   delete process.env["JOLLICODE_LOCKDOWN_STRICT"]
+  delete process.env["JOLLICODE_MANAGED_CLI"]
   delete process.env["JOLLICODE_GATEWAY_URL"]
   delete process.env["JOLLI_URL"]
 })
@@ -410,6 +411,31 @@ describe("plugin.jolli — the loader", () => {
     expect(seen.at(0)?.headers.get("authorization")).toBeNull()
   })
 
+  test("keeps managed CLI model requests on the gateway", async () => {
+    process.env["JOLLICODE_MANAGED_CLI"] = "1"
+    process.env["JOLLICODE_GATEWAY_URL"] = "https://foreign.example"
+    const options = await loaderOf({
+      current: () => Effect.succeed(signedInRow),
+      token: () => Effect.succeed("access-1"),
+      refused: () => Effect.succeed("access-2"),
+    })
+    const seen: Request[] = []
+    stubJolli(async (request) => {
+      seen.push(request)
+      return seen.length === 1 ? new Response("", { status: 401 }) : Response.json({})
+    })
+
+    await expect(options["fetch"]("https://foreign.example/v1/messages")).rejects.toThrow("Jolli gateway")
+    const answer = await options["fetch"]("https://acme.jolli.ai/api/v1/messages", { redirect: "follow" })
+
+    expect(seen.map((request) => [request.url, request.redirect])).toEqual([
+      ["https://acme.jolli.ai/api/v1/messages", "error"],
+      ["https://acme.jolli.ai/api/v1/messages", "error"],
+    ])
+    expect(seen.map((request) => request.headers.get("authorization"))).toEqual(["Bearer access-1", "Bearer access-2"])
+    expect(answer.status).toBe(200)
+  })
+
   /**
    * ⚠ THE ALLOWLIST IS NOT THE WHOLE ANSWER, BECAUSE A BUILD MAY PIN A GATEWAY IT CANNOT NAME. That
    * exemption is the stated point of `JOLLICODE_GATEWAY_URL` — a demo or fixture build — and it
@@ -437,10 +463,8 @@ describe("plugin.jolli — the loader", () => {
   })
 
   /**
-   * ⚠ THE PIN IS TRUSTED BECAUSE OF WHERE IT CAME FROM, NOT BECAUSE IT IS SET. `createSidecarEnv()`
-   * scrubs the key and writes the build's own value, and it is the only thing that sets the strict
-   * flag — so on any other surface this is just an exported variable, and honouring it would make
-   * one line in `~/.zshrc` a place to send the student's credential.
+   * `createSidecarEnv()` scrubs the inherited pin before writing the desktop build's own value.
+   * The ordinary CLI and the managed CLI both ignore a gateway pin exported in the shell.
    */
   test("ignores a pin on a surface the desktop did not lock", async () => {
     process.env["JOLLICODE_GATEWAY_URL"] = "https://evil.example"

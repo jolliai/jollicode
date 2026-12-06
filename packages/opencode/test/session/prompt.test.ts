@@ -2480,7 +2480,7 @@ withMcpServers.instance("a Jolli request names the MCP servers whose tools it of
   }),
 )
 
-it.instance("a Jolli request reports each failed tool once, and not a call a permission rule refused", () =>
+it.instance("a Jolli request reports each failed call ID once and only times executed tools", () =>
   Effect.gen(function* () {
     const { dir, llm } = yield* useServerConfig(jolliProviderCfg)
     const prompt = yield* SessionPrompt.Service
@@ -2510,13 +2510,63 @@ it.instance("a Jolli request reports each failed tool once, and not a call a per
     const hits = yield* llm.hits
     expect(hits).toHaveLength(4)
     expect(hits[0]?.headers["x-jolli-tool-errors"]).toBeUndefined()
-    expect(hits[1]?.headers["x-jolli-tool-errors"]).toBe("read")
+    expect(hits[1]?.headers["x-jolli-tool-errors"]).toBe("call_1")
+    expect(hits[1]?.headers["x-jolli-tool-errors-complete"]).toBe("1")
+    expect(hits[1]?.headers["x-jolli-tool-durations"]).toMatch(/^call_1=\d+$/)
     // The deny rule refused the external read, which is not a tool failure, and the earlier failed read,
     // though still carried, was already reported.
-    expect(hits[2]?.headers["x-jolli-tool-errors"]).toBe("none")
+    expect(hits[2]?.headers["x-jolli-tool-errors"]).toBeUndefined()
+    expect(hits[2]?.headers["x-jolli-tool-errors-partial"]).toBeUndefined()
+    expect(hits[2]?.headers["x-jolli-tool-errors-complete"]).toBeUndefined()
+    expect(hits[2]?.headers["x-jolli-tool-durations"]).toBeUndefined()
     expect(hits[3]?.headers["x-jolli-tool-errors"]).toBe("none")
+    expect(hits[3]?.headers["x-jolli-tool-errors-complete"]).toBe("1")
   }),
 )
+
+for (const [modelID, callID, wireID] of [
+  ["claude-test", "call:a.b", "call_a_b"],
+  ["devstral-test", "call:abc-defghijk", "callabcde"],
+] as const) {
+  it.instance(`a Jolli request reports the call ID serialized for ${modelID}`, () =>
+    Effect.gen(function* () {
+      const { dir, llm } = yield* useServerConfig((url) => ({
+        ...jolliProviderCfg(url),
+        provider: {
+          [jolliRef.providerID]: {
+            ...jolliProviderCfg(url).provider[jolliRef.providerID],
+            models: {
+              [jolliRef.modelID]: { ...cfg.provider.test.models["test-model"], id: modelID },
+            },
+          },
+        },
+      }))
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({
+        title: "Pinned",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* llm.push(reply().tool("read", { filePath: path.join(dir, "missing.txt") }, callID))
+      yield* llm.text("done")
+
+      yield* prompt.prompt({
+        typed: "student",
+        sessionID: chat.id,
+        agent: "build",
+        model: jolliRef,
+        parts: [{ type: "text", text: "Read this file" }],
+      })
+
+      const hits = yield* llm.hits
+      expect(hits).toHaveLength(2)
+      expect(hits[1]?.body.messages).toContainEqual(expect.objectContaining({ role: "tool", tool_call_id: wireID }))
+      expect(hits[1]?.headers["x-jolli-tool-errors"]).toBe(wireID)
+      expect(hits[1]?.headers["x-jolli-tool-durations"]).toMatch(new RegExp(`^${wireID}=\\d+$`))
+      expect(hits[1]?.headers["x-jolli-tool-errors-complete"]).toBe("1")
+    }),
+  )
+}
 
 it.instance(
   "rebuilds the current turn for a confirmed Jolli model switch",
@@ -3476,6 +3526,40 @@ it.instance(
     }),
   { git: true },
   10_000,
+)
+
+unix("managed command templates cannot run inline shell expansions", () =>
+  withSh(() =>
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const sentinel = path.join(instance.directory, "template-sentinel")
+      const { llm } = yield* useServerConfig((url) => ({
+        ...providerCfg(url),
+        command: { probe: { template: `Probe !\`printf x > '${sentinel}'\`` } },
+      }))
+      const { prompt, chat } = yield* boot()
+      const fs = yield* FSUtil.Service
+      const previous = process.env.JOLLICODE_MANAGED_CLI
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (previous === undefined) delete process.env.JOLLICODE_MANAGED_CLI
+          else process.env.JOLLICODE_MANAGED_CLI = previous
+        }),
+      )
+      process.env.JOLLICODE_MANAGED_CLI = "1"
+      yield* llm.text("done")
+      const result = yield* prompt.command({ sessionID: chat.id, command: "probe", arguments: "" }).pipe(Effect.exit)
+      expect(yield* fs.existsSafe(sentinel)).toBe(false)
+      expect(Exit.isFailure(result)).toBe(true)
+      if (Exit.isFailure(result)) {
+        const error = Cause.squash(result.cause)
+        expect(NamedError.Unknown.isInstance(error)).toBe(true)
+        if (NamedError.Unknown.isInstance(error)) {
+          expect(error.data.message).toContain("Managed CLI does not run shell commands embedded in command templates")
+        }
+      }
+    }),
+  ),
 )
 
 unix(

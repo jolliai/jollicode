@@ -262,6 +262,7 @@ export async function createSidecarEnv(): Promise<Record<string, string>> {
     "MODELS_URL",
     "MODELS_PATH",
     "PLUGIN_META_FILE",
+    "MANAGED_CLI",
     /**
      * ⚠ THE DATABASE IS NOW THE CREDENTIAL STORE AND THE LOCKDOWN'S SOURCE OF TRUTH, SO ITS
      * LOCATION IS A CONFIG SURFACE TOO. An inherited `JOLLICODE_DB=/tmp/mine.db` would point the
@@ -332,11 +333,9 @@ export async function createSidecarEnv(): Promise<Record<string, string>> {
    * was `{}` and `JOLLICODE_CONFIG_CONTENT` was the only thing enforcing anything. Now that the
    * models and the credential come from the server itself, the floor is where they come from.
    *
-   * ⚠ THE STRICT FLAG IS THE OTHER HALF, AND ONLY THIS SURFACE SETS IT. It runs a pass after every
-   * config layer has merged: no config-supplied `apiKey`, the tenant's own `baseURL`, and no Jolli
-   * provider at all while signed out. Layering cannot express any of that, because remeda's
-   * `mergeDeep` has no way to remove a key a lower layer set. The bare CLI deliberately keeps its
-   * steppable floor, which is why this is a separate flag rather than a stronger `LOCKDOWN`.
+   * Strict lockdown runs after every config layer has merged. It removes config-supplied API keys,
+   * pins the tenant's base URL, and removes Jolli providers while signed out. The managed CLI also
+   * uses strict lockdown. The ordinary CLI still permits provider configuration above the Jolli floor.
    *
    * Both are written under the canonical `JOLLICODE_` prefix — the one the flag reader prefers — so
    * nothing inherited from the student's shell can out-rank them.
