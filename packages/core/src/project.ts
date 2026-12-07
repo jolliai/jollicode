@@ -1,7 +1,6 @@
 export * as Project from "./project.js"
 
 import { Cache, Context, Duration, Effect, Layer, Schedule, Schema, Scope } from "effect"
-import { ChildProcess } from "effect/process"
 import { and, asc, desc, eq, gte, isNotNull, isNull, lt, lte, ne, sql } from "drizzle-orm"
 import path, { type PlatformPath } from "path"
 import { AbsolutePath } from "./schema.js"
@@ -10,9 +9,8 @@ import { Database } from "./database/database.js"
 import { EnvironmentHost } from "./environment/host.js"
 import { Worktree } from "@opencode/schema/worktree"
 import { FSUtil } from "@opencode/util/fs-util"
-import { BrandEnv } from "@opencode/util/brand-env"
 import { Git } from "./git.js"
-import { AppProcess } from "@opencode/util/process"
+import { HostHg } from "./host-hg.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Hash } from "@opencode/util/hash"
 import { ProjectSchema } from "./project/schema.js"
@@ -137,7 +135,7 @@ const layer = Layer.effect(
     const now = yield* Now
     const fs = yield* FSUtil.Service
     const git = yield* Git.Service
-    const proc = yield* AppProcess.Service
+    const hg = yield* HostHg.Service
     const bus = yield* Bus.Service
     const db = (yield* Database.Service).db
     const scope = yield* Scope.Scope
@@ -405,14 +403,8 @@ const layer = Layer.effect(
     // Mercurial identity uses the cached ID or the first root changeset; remote-derived
     // identity (the git `remote()` path) is a follow-up.
     const hgRoot = Effect.fnUntraced(function* (worktree: AbsolutePath) {
-      const result = yield* proc
-        .run(
-          ChildProcess.make("hg", ["log", "-r", "roots(all())", "-T", "{node}\n"], {
-            cwd: worktree,
-            env: { ...BrandEnv.childEnv(), HGPLAIN: "1" },
-            stdin: "ignore",
-          }),
-        )
+      const result = yield* hg
+        .run(["log", "-r", "roots(all())", "-T", "{node}\n"], { cwd: worktree })
         .pipe(Effect.orElseSucceed(() => undefined))
       if (!result || result.exitCode !== 0) return undefined
       const node = result.stdout
@@ -536,7 +528,7 @@ export function configured(options?: Options) {
   return makeGlobalNode({
     service: Service,
     layer: options?.now ? layer.pipe(Layer.provide(Layer.succeed(Now, options.now))) : layer,
-    deps: [Bus.node, EnvironmentHost.node, Database.node, FSUtil.node, Git.node, AppProcess.node],
+    deps: [Bus.node, EnvironmentHost.node, Database.node, FSUtil.node, Git.node, HostHg.node],
   })
 }
 

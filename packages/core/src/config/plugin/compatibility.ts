@@ -9,12 +9,15 @@ import { Watcher } from "../../filesystem/watcher.js"
 import { Skill } from "../../skill.js"
 import { SkillFile } from "./skill-file.js"
 import { SkillScan } from "./skill-scan.js"
+import { ProtectedPaths } from "../../isolation/paths.js"
+import { ProtectedFile } from "../../isolation/file.js"
 
 export const Plugin = define({
   id: "opencode.config.compatibility",
   effect: Effect.fn(function* (ctx) {
     const config = yield* Config.Service
     const fs = yield* FSUtil.Service
+    const paths = yield* ProtectedPaths.Service
     const watcher = yield* Watcher.Service
     const watches = yield* FiberMap.make<string>()
     const changes = yield* PubSub.sliding<string>(1)
@@ -23,10 +26,7 @@ export const Plugin = define({
     const compatibility = () =>
       config.compatibility ? config.compatibility() : Effect.succeed({ claude: [], agents: [] })
 
-    const watch = Effect.fn("ConfigCompatibilityPlugin.watch")(function* (
-      target: string,
-      type: "file" | "directory",
-    ) {
+    const watch = Effect.fn("ConfigCompatibilityPlugin.watch")(function* (target: string, type: "file" | "directory") {
       const updates = yield* watcher.subscribe(
         type === "directory" ? { path: target, type, ignore: SkillScan.ignore } : { path: target, type },
       )
@@ -48,8 +48,18 @@ export const Plugin = define({
           const resolved = yield* fs.realPath(directory).pipe(Effect.orElseSucceed(() => undefined))
           if (!resolved) continue
           yield* watch(resolved, "directory")
-          for (const filepath of yield* SkillScan.scan(resolved)) {
-            const content = yield* fs.readFileStringSafe(filepath).pipe(Effect.orElseSucceed(() => undefined))
+          for (const filepath of yield* SkillScan.scan(resolved).pipe(
+            Effect.provideService(ProtectedPaths.Service, paths),
+            Effect.catch((cause) =>
+              Effect.logWarning("skill directory skipped", { directory, cause }).pipe(Effect.as([] as string[])),
+            ),
+          )) {
+            const content = yield* paths.assert(filepath, "read").pipe(
+              Effect.andThen(ProtectedFile.readStringSafe(paths, fs, filepath)),
+              Effect.catch((cause) =>
+                Effect.logWarning("skill file skipped", { filepath, cause }).pipe(Effect.as(undefined)),
+              ),
+            )
             if (!content) continue
             const parsed = SkillFile.parse(resolved, filepath, content)
             if (parsed._tag === "Parsed") loaded.set(parsed.skill.id, parsed.skill)

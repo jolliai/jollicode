@@ -12,6 +12,7 @@ import { ClaudeSessionHooks } from "./session.js"
 import { ClaudeWebSearchProvider } from "./websearch.js"
 import { Environment } from "../../../environment/index.js"
 import type { PluginInternal } from "../../internal.js"
+import { HostPrograms } from "../../../host-programs.js"
 
 export const ID = "opencode.provider.claude-agent"
 
@@ -69,4 +70,11 @@ export const make = (io: ClaudeIO.Interface, registry = ClaudeSessions.registry(
     }),
   } satisfies PluginInternal.InternalPlugin)
 
-export const ClaudeAgentPlugin = make(ClaudeIO.real)
+const registry = ClaudeSessions.registry()
+export const ClaudeAgentPlugin = define({
+  id: ID,
+  effect: Effect.fn("ClaudeAgent.Plugin")(function* (ctx) {
+    const programs = yield* HostPrograms.Service
+    return yield* make({ ...ClaudeIO.real, which: () => programs.get("claude") }, registry).effect(ctx)
+  }),
+} satisfies PluginInternal.InternalPlugin)

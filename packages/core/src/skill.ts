@@ -6,6 +6,7 @@ import path from "path"
 import { Brand, Context, Effect, Layer, Schema, Types } from "effect"
 import { Skill } from "@opencode/schema/skill"
 import { Bus } from "./bus.js"
+import { ProtectedPaths } from "./isolation/paths.js"
 import { PermissionPolicy } from "./permission/policy.js"
 import { State } from "./state.js"
 import { SkillDiscovery } from "./skill/discovery.js"
@@ -164,15 +165,20 @@ export const prepare = Effect.fn("Skill.prepare")(function* (
     }
   }
   const directory = location.directory
+  const paths = yield* ProtectedPaths.Service
+  yield* paths.assert(directory, "read")
   const files =
     path.basename(skill.path) === "SKILL.md"
-      ? (yield* fs.scan("**/*", {
-          cwd: directory,
-          absolute: true,
-          include: "file",
-          dot: true,
-          ignore: FSUtil.ignoreGlobs,
-        }))
+      ? (yield* Effect.filter(
+          yield* fs.scan("**/*", {
+            cwd: directory,
+            absolute: true,
+            include: "file",
+            dot: true,
+            ignore: [...FSUtil.ignoreGlobs, ...(yield* paths.excludes(directory))],
+          }),
+          (file) => paths.classify(file).pipe(Effect.map((kind) => kind !== "secret")),
+        ))
           .filter((file) => path.basename(file) !== "SKILL.md")
           .toSorted()
           .slice(0, 10)
@@ -346,5 +352,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Bus.node],
+  deps: [Bus.node, ProtectedPaths.node],
 })

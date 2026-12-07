@@ -19,6 +19,7 @@ import { SessionTable } from "@opencode/core/session/sql"
 import { eq } from "drizzle-orm"
 import { Config } from "@opencode/core/config"
 import { ConfigCommandPlugin } from "@opencode/core/config/plugin/command"
+import { ProtectedPaths } from "@opencode/core/isolation/paths"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -33,6 +34,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { emptyCredentialNode, emptyWellknownNode } from "../fixture/config-nodes"
+import { childEnvFixture, withEnv } from "../fixture/env"
 import { emptyConfigLayer, emptyMcpLayer, testLocationLayer } from "../fixture/mcp"
 import { location } from "../fixture/location"
 import { tmpdir, tmpdirScoped } from "../fixture/tmpdir"
@@ -65,6 +67,7 @@ const it = testEffect(
       Job.node,
       SubagentJob.node,
       Agent.node,
+      ProtectedPaths.node,
     ]),
     [
       Mcp.node.replace(emptyMcpLayer),
@@ -80,6 +83,55 @@ const it = testEffect(
 const decode = Schema.decodeUnknownSync(Info)
 
 describe("ConfigCommandPlugin.Plugin", () => {
+  it.live("does not inherit host credentials during shell interpolation", () =>
+    withEnv(childEnvFixture, () =>
+      Effect.gen(function* () {
+        const command = yield* Command.Service
+        const sessions = yield* Session.Service
+        const tmp = yield* tmpdirScoped()
+        const script = path.join(tmp.path, "environment.cjs")
+        yield* Effect.promise(() =>
+          fs.writeFile(
+            script,
+            `
+          const hidden = ["JOLLICODE_PASSWORD", "OPENCODE_SERVER_PASSWORD", "JOLLICODE_JOLLI_TOKEN"]
+          console.log(hidden.every(key => process.env[key] === undefined) && process.env.CHILD_ENV_TEST_KEEP === "retained" ? "clean" : "leaked")
+        `,
+          ),
+        )
+        const workspace = location({ directory: AbsolutePath.make(tmp.path) })
+        yield* ConfigCommandPlugin.Plugin.effect(
+          host({
+            command: {
+              list: () => Effect.die("unused command.list"),
+              transform: command.transform,
+              reload: command.reload,
+            },
+            session: { prompt: (input) => sessions.prompt(input).pipe(Effect.orDie) },
+          }),
+        ).pipe(
+          Effect.provideService(Location.Service, workspace),
+          Effect.provide(
+            Config.testLayer([
+              new Document({
+                type: "document",
+                info: decode({ commands: { environment: { template: `!\`"${process.execPath}" "${script}"\`` } } }),
+              }),
+            ]),
+          ),
+        )
+        const session = yield* sessions.create({ location: workspace })
+        yield* command.execute({
+          name: "environment",
+          invocation: { sessionID: session.id, prompt: { text: "" }, delivery: "steer" },
+        })
+        expect(yield* sessions.inbox(session.id)).toMatchObject([
+          { payload: { text: expect.stringMatching(/^clean\s*$/) } },
+        ])
+      }),
+    ),
+  )
+
   for (const item of [
     {
       name: "merges a separate legacy variant",

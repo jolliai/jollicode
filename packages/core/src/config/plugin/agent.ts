@@ -18,6 +18,10 @@ import type { FileAccess } from "../../file-access.js"
 import type { ReadTool } from "../../tool/plugin/read.js"
 import type { EditTool } from "../../tool/plugin/edit.js"
 import { AbsolutePath } from "../../schema.js"
+import { ConfigTrust } from "../trust.js"
+import { Isolation } from "../../isolation.js"
+import { ProtectedPaths } from "../../isolation/paths.js"
+import { ProtectedFile } from "../../isolation/file.js"
 
 const legacySources = [
   { pattern: "{agent,agents}/**/*.md", primary: false },
@@ -39,19 +43,43 @@ export const Plugin = define({
     const config = yield* Config.Service
     const fs = yield* FSUtil.Service
     const global = yield* Global.Service
+    const isolation = yield* Isolation.Service
+    const paths = yield* ProtectedPaths.Service
     const loadEntry = Effect.fnUntraced(function* (entry: Entry) {
       if (entry.type === "document") return [entry]
       if (entry.type !== "directory") return []
       const files = yield* discover(fs, entry.path)
       return yield* Effect.forEach(files, (file) =>
-        fs.readFileStringSafe(file.filepath).pipe(
+        paths.assert(file.filepath, "read").pipe(
+          Effect.andThen(ProtectedFile.readStringSafe(paths, fs, file.filepath)),
           Effect.flatMap((content) => (content ? decode(file, content) : Effect.succeed(undefined))),
-          Effect.orElseSucceed(() => undefined),
+          Effect.catch((cause) =>
+            Effect.logWarning("agent file skipped", { filepath: file.filepath, cause }).pipe(Effect.as(undefined)),
+          ),
         ),
-      ).pipe(Effect.map((documents) => documents.filter((document): document is Document => document !== undefined)))
+      ).pipe(
+        Effect.map((documents) =>
+          documents
+            .filter((document): document is Document => document !== undefined)
+            .map((document) => (ConfigTrust.isTrusted(entry) ? ConfigTrust.trust(document) : document)),
+        ),
+      )
     })
     const load = Effect.fn("ConfigAgentPlugin.load")(function* () {
-      return yield* Effect.forEach(yield* config.entries(), loadEntry).pipe(Effect.map((documents) => documents.flat()))
+      const documents = (yield* Effect.forEach(yield* config.entries(), loadEntry)).flat()
+      if (isolation.active())
+        yield* Effect.forEach(documents, (document) => {
+          if (ConfigTrust.isTrusted(document)) return Effect.void
+          const rules = [
+            ...(document.info.permissions ?? []),
+            ...Object.values(document.info.agents ?? {}).flatMap((agent) => agent.permissions ?? []),
+          ]
+          if (!rules.some((rule) => rule.effect === "allow")) return Effect.void
+          return Effect.logWarning("untrusted configuration allow permissions ignored during isolation", {
+            source: document.path,
+          })
+        })
+      return documents
     })
     const loaded = yield* ConfigEntryObserver.observeSources({
       config,
@@ -60,15 +88,19 @@ export const Plugin = define({
       load,
       reload: ctx.agent.reload(),
     })
-    yield* ctx.agent.transform((editor) => {
-      const permissions = expandPermissions(
-        loaded.documents.flatMap((document) => document.info.permissions ?? []),
+    const permissions = (document: Document, rules: Permission.Ruleset) =>
+      expandPermissions(
+        isolation.active() && !ConfigTrust.isTrusted(document)
+          ? rules.filter((rule) => rule.effect !== "allow")
+          : rules,
         global.home,
       )
+    yield* ctx.agent.transform((editor) => {
+      const shared = loaded.documents.flatMap((document) => permissions(document, document.info.permissions ?? []))
       const configuredDefault = Config.latest(loaded.documents, "default_agent")
       if (configuredDefault !== undefined) editor.default(Agent.ID.make(configuredDefault))
       for (const current of editor.list()) {
-        editor.update(current.id, (agent) => agent.permissions.push(...permissions))
+        editor.update(current.id, (agent) => agent.permissions.push(...shared))
       }
 
       for (const document of loaded.documents) {
@@ -81,7 +113,7 @@ export const Plugin = define({
 
           const exists = editor.get(agentID) !== undefined
           editor.update(agentID, (agent) => {
-            if (!exists) agent.permissions.push(...permissions)
+            if (!exists) agent.permissions.push(...shared)
             if (item.model !== undefined)
               agent.model = {
                 id: item.model.model,
@@ -99,7 +131,7 @@ export const Plugin = define({
             if (item.color !== undefined) agent.color = item.color
             if (item.steps !== undefined) agent.steps = item.steps
             if (item.permissions !== undefined) {
-              agent.permissions.push(...expandPermissions(item.permissions, global.home))
+              agent.permissions.push(...permissions(document, item.permissions))
             }
           })
         }

@@ -10,6 +10,8 @@ import { Provider } from "@opencode/schema/provider"
 import { ID, Info, Output } from "@opencode/schema/shell"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { FSUtil } from "@opencode/util/fs-util"
+import { Isolation } from "@opencode/core/isolation"
+import { ProtectedPaths } from "@opencode/core/isolation/paths"
 import { Global } from "@opencode/util/global"
 import { Bus } from "../src/bus.js"
 import { Database } from "../src/database/database.js"
@@ -53,9 +55,14 @@ const it = testEffect(
       SessionStore.node,
       SessionInbox.node,
       FSUtil.node,
+      ProtectedPaths.node,
     ]),
     {
-      replacements: [Bus.node.replace(Bus.configured({ persist: true })), Global.node.replace(tempGlobalLayer)],
+      replacements: [
+        Bus.node.replace(Bus.configured({ persist: true })),
+        Global.node.replace(tempGlobalLayer),
+        Isolation.node.replace(Isolation.testLayer()),
+      ],
     },
   ),
 )
@@ -157,6 +164,7 @@ const setup = Effect.fnUntraced(function* (options?: {
       | Bus.Service
       | Database.Service
       | FSUtil.Service
+      | ProtectedPaths.Service
       | SessionStore.Service
       | Instance.Service
       | SessionExecution.Service
@@ -898,7 +906,7 @@ describe("SessionPrompt preparation", () => {
       }
       const items = yield* Effect.forEach([0, 1], () => SessionPrompt.prepare(request)).pipe(
         fixture.instances.provide(request.session),
-        Effect.satisfiesServicesType<FSUtil.Service | Database.Service>(),
+        Effect.satisfiesServicesType<FSUtil.Service | Database.Service | ProtectedPaths.Service>(),
       )
 
       expect(items[0]).toEqual(items[1])

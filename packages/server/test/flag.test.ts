@@ -36,7 +36,7 @@ it.live("reports full_codemode on by default in dev builds", () =>
     expect(result.status).toBe(200)
     expect(result.body).toEqual({
       location: expect.objectContaining({ directory: result.project }),
-      data: { full_codemode: true, jolli_login: true, jolli_session: false },
+      data: { full_codemode: true, jolli_login: true, jolli_session: false, same_user_isolation: true },
     })
   }),
 )
@@ -44,7 +44,12 @@ it.live("reports full_codemode on by default in dev builds", () =>
 it.live("reports full_codemode off by default in releases", () =>
   Effect.gen(function* () {
     const result = yield* request({ channel: "latest" })
-    expect(result.body.data).toEqual({ full_codemode: false, jolli_login: false, jolli_session: false })
+    expect(result.body.data).toEqual({
+      full_codemode: false,
+      jolli_login: false,
+      jolli_session: false,
+      same_user_isolation: false,
+    })
   }),
 )
 
@@ -52,8 +57,18 @@ it.live("follows the project's jollicode.json", () =>
   Effect.gen(function* () {
     const on = yield* request({ channel: "latest", project: { experimental: { full_codemode: true } } })
     const off = yield* request({ channel: "dev", project: { experimental: { full_codemode: false } } })
-    expect(on.body.data).toEqual({ full_codemode: true, jolli_login: false, jolli_session: false })
-    expect(off.body.data).toEqual({ full_codemode: false, jolli_login: true, jolli_session: false })
+    expect(on.body.data).toEqual({
+      full_codemode: true,
+      jolli_login: false,
+      jolli_session: false,
+      same_user_isolation: false,
+    })
+    expect(off.body.data).toEqual({
+      full_codemode: false,
+      jolli_login: true,
+      jolli_session: false,
+      same_user_isolation: true,
+    })
   }),
 )
 
@@ -65,15 +80,30 @@ it.live("lets OPENCODE_FLAGS override config", () =>
       project: { experimental: { full_codemode: false } },
     })
     const off = yield* request({ channel: "dev", overrides: "-full_codemode" })
-    expect(on.body.data).toEqual({ full_codemode: true, jolli_login: false, jolli_session: false })
-    expect(off.body.data).toEqual({ full_codemode: false, jolli_login: true, jolli_session: false })
+    expect(on.body.data).toEqual({
+      full_codemode: true,
+      jolli_login: false,
+      jolli_session: false,
+      same_user_isolation: false,
+    })
+    expect(off.body.data).toEqual({
+      full_codemode: false,
+      jolli_login: true,
+      jolli_session: false,
+      same_user_isolation: true,
+    })
   }),
 )
 
 it.live("only reports allowlisted flags", () =>
   Effect.gen(function* () {
     const result = yield* request({ channel: "dev", overrides: "all" })
-    expect(Object.keys(result.body.data)).toEqual(["full_codemode", "jolli_login", "jolli_session"])
+    expect(Object.keys(result.body.data)).toEqual([
+      "full_codemode",
+      "jolli_login",
+      "jolli_session",
+      "same_user_isolation",
+    ])
     expect(result.body.data.jolli_session).toBe(false)
   }),
 )
@@ -81,7 +111,12 @@ it.live("only reports allowlisted flags", () =>
 it.live("reports an explicitly enabled Jolli login independently of other flags", () =>
   Effect.gen(function* () {
     const result = yield* request({ channel: "latest", project: { experimental: { jolli_login: true } } })
-    expect(result.body.data).toEqual({ full_codemode: false, jolli_login: true, jolli_session: false })
+    expect(result.body.data).toEqual({
+      full_codemode: false,
+      jolli_login: true,
+      jolli_session: false,
+      same_user_isolation: false,
+    })
   }),
 )
 

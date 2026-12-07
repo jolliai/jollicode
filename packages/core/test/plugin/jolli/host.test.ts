@@ -10,6 +10,7 @@ import { eq } from "drizzle-orm"
 import { AppNodeBuilder } from "../../../src/effect/app-node-builder.js"
 import { Database } from "../../../src/database/database.js"
 import { ManagedCredential } from "../../../src/managed-credential.js"
+import { Isolation } from "../../../src/isolation.js"
 import { JolliAuth } from "../../../src/plugin/jolli/auth.js"
 import { JolliHost } from "../../../src/plugin/jolli/host.js"
 import { JolliAccountMemory } from "../../../src/plugin/jolli/account-memory.js"
@@ -81,6 +82,7 @@ const withHost = <A, E>(
           ]),
           [
             httpClient.replace(remote),
+            Isolation.node.replace(Isolation.testLayer(true)),
             Global.node.replace(
               Global.layerWith({
                 data: directory.path,

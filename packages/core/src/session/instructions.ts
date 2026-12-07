@@ -1,6 +1,6 @@
 export * as SessionInstructions from "./instructions.js"
 
-import { relative } from "path"
+import { relative, resolve } from "path"
 import { Context, Effect, Layer, Option, Ref, Schema } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Bus } from "../bus.js"
@@ -13,6 +13,8 @@ import { SessionHistory } from "./history.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
 import { SessionAdmission } from "./admission.js"
+import { ProtectedPaths } from "../isolation/paths.js"
+import { ProtectedFile } from "../isolation/file.js"
 
 const InjectedMetadata = Schema.Struct({
   instruction: Schema.Struct({ paths: Schema.Array(Schema.String) }),
@@ -22,7 +24,7 @@ export interface Interface {
   readonly load: (input: {
     readonly sessionID: SessionSchema.ID
     readonly paths: ReadonlyArray<string>
-  }) => Effect.Effect<void, MessageDecodeError | FSUtil.Error>
+  }) => Effect.Effect<void, MessageDecodeError | FSUtil.Error | Error>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionInstructions") {}
@@ -32,6 +34,7 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const bus = yield* Bus.Service
     const fs = yield* FSUtil.Service
+    const paths = yield* ProtectedPaths.Service
     const db = (yield* Database.Service).db
     const location = yield* Location.Service
     // Resolved once for the Location layer; the synthetic text and dedup ledger keep
@@ -61,13 +64,20 @@ const layer = Layer.effect(
         if (toInject.length === 0) return
         const files = yield* Effect.forEach(
           toInject,
-          (path) =>
-            fs
-              .readFileStringSafe(path)
-              .pipe(Effect.map((content) => (content === undefined ? undefined : { path, content }))),
+          (path) => {
+            const absolute = resolve(location.directory, path)
+            return paths.assert(absolute, "read").pipe(
+              Effect.andThen(ProtectedFile.readStringSafe(paths, fs, absolute)),
+              Effect.map((content) => (content === undefined ? undefined : { path: absolute, content })),
+              Effect.result,
+            )
+          },
           { concurrency: "unbounded" },
         )
-        const readable = files.filter((file): file is { path: string; content: string } => file !== undefined)
+        const readable = files.flatMap((file) => (file._tag === "Success" && file.success ? [file.success] : []))
+        // One refused candidate must not hide the others; the load fails only when nothing else could be read.
+        const refused = files.find((file) => file._tag === "Failure")
+        if (readable.length === 0 && refused?._tag === "Failure") return yield* Effect.fail(refused.failure)
         if (readable.length === 0) return
         // Publish directly rather than through Session.synthetic: a Location-scoped layer
         // cannot depend on Session (it routes through LocationServiceMap, forming a type
@@ -127,5 +137,5 @@ function describePath(root: string, path: string) {
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Bus.node, Database.node, FSUtil.node, Location.node],
+  deps: [Bus.node, Database.node, FSUtil.node, Location.node, ProtectedPaths.node],
 })

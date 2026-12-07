@@ -28,6 +28,11 @@ import { Form } from "@opencode/core/form"
 import { Generate } from "@opencode/core/generate"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
 import { Integration } from "@opencode/core/integration"
+import { Isolation } from "@opencode/core/isolation"
+import { ProtectedPaths } from "@opencode/core/isolation/paths"
+import { HostGit } from "@opencode/core/host-git"
+import { HostHg } from "@opencode/core/host-hg"
+import { HostPrograms } from "@opencode/core/host-programs"
 import { Job } from "@opencode/core/job"
 import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
@@ -50,6 +55,9 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Permission } from "@opencode/core/permission"
 import { PermissionConstraints } from "@opencode/core/permission/constraints"
 import { SessionStore } from "@opencode/core/session/store"
+import { SessionInstructions } from "@opencode/core/session/instructions"
+import { SubagentJob } from "@opencode/core/session/subagent-job"
+import { ShellSelect } from "@opencode/core/shell/select"
 import { Reference } from "@opencode/core/reference"
 import { Rpc } from "@opencode/core/rpc"
 import { Skill } from "@opencode/core/skill"
@@ -136,6 +144,11 @@ export const makePluginTestLayer = (
       JolliCourseTitle.node,
       ManagedCredential.node,
       Config.node,
+      Isolation.node,
+      ProtectedPaths.node,
+      HostGit.node,
+      HostHg.node,
+      HostPrograms.node,
       Flag.node,
       Database.node,
       Environment.node,
@@ -171,6 +184,9 @@ export const makePluginTestLayer = (
       Permission.node,
       PermissionConstraints.node,
       SessionStore.node,
+      SessionInstructions.node,
+      SubagentJob.node,
+      ShellSelect.node,
       PluginHooks.node,
       Reference.node,
       Rpc.node,
@@ -188,6 +204,7 @@ export const makePluginTestLayer = (
       Location.node.replace(tempLocationLayer),
       Npm.node.replace(npmLayer),
       Config.node.replace(configLayer),
+      Isolation.node.replace(Isolation.testLayer()),
       Mcp.node.replace(emptyMcpLayer),
       Generate.node.replace(generate),
       Permission.node.replace(permission),

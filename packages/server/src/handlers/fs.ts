@@ -4,7 +4,7 @@ import { FileWatch } from "@opencode/core/filesystem/file-watch"
 import { Location } from "@opencode/core/location"
 import { RelativePath } from "@opencode/core/schema"
 import { FileNotFoundError, ServiceUnavailableError } from "@opencode/protocol/errors"
-import { Effect, Option, Stream } from "effect"
+import { Cause, Effect, Option, Stream } from "effect"
 import { type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import path from "path"
@@ -28,7 +28,7 @@ export const FileSystemHandler = HttpApiBuilder.group(Api, "server.fs", (handler
               "FileSystem.UnavailableError": (error) => Effect.fail(serviceUnavailable(error)),
             }),
           )
-          return serveFile(ctx.request, file, ContentHeaders.download({ path, mime: file.mime }))
+          return yield* serveFile(ctx.request, file, path, ContentHeaders.download({ path, mime: file.mime }))
         }),
       )
       .handle("fs.list", (ctx) =>
@@ -120,9 +120,10 @@ function decodeRequestPath(url: string) {
   })
 }
 
-function serveFile(
+const serveFile = Effect.fnUntraced(function* (
   request: HttpServerRequest.HttpServerRequest,
   file: FileSystem.File,
+  path: RelativePath,
   content: ReturnType<typeof ContentHeaders.download>,
 ) {
   const etag = `W/"${file.size.toString(16)}-${Option.match(file.mtime, {
@@ -152,7 +153,20 @@ function serveFile(
 
   const offset = range?.start ?? 0
   const length = range === undefined ? file.size : range.end - range.start + 1
-  return HttpServerResponse.stream(length === 0 ? Stream.empty : file.stream({ offset, bytesToRead: length }), {
+  const body = yield* Effect.gen(function* () {
+    if (length === 0 || request.method === "HEAD") return Stream.empty
+    // A protected file can disappear after the stat probe. Read its first chunk before committing headers.
+    const pull = yield* Stream.toPull(file.stream({ offset, bytesToRead: length }))
+    const initial = yield* pull.pipe(
+      Effect.catch((error) =>
+        Cause.isDone(error) || error.reason._tag === "NotFound" || error.reason._tag === "BadResource"
+          ? Effect.fail(new FileNotFoundError({ path, message: `File not found: ${path}` }))
+          : Effect.die(error),
+      ),
+    )
+    return Stream.fromIterable(initial).pipe(Stream.concat(Stream.fromPull(Effect.succeed(pull))))
+  })
+  return HttpServerResponse.stream(body, {
     status: range === undefined ? 200 : 206,
     contentLength: length,
     headers: {
@@ -162,7 +176,7 @@ function serveFile(
       ...(range === undefined ? {} : { "content-range": `bytes ${range.start}-${range.end}/${file.size}` }),
     },
   })
-}
+})
 
 function isNotModified(request: HttpServerRequest.HttpServerRequest, etag: string, lastModified: string | undefined) {
   const ifNoneMatch = request.headers["if-none-match"]

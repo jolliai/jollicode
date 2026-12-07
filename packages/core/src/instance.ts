@@ -8,6 +8,7 @@ import { Provider } from "./provider.js"
 import { Command } from "./command.js"
 import { Config } from "./config.js"
 import { Flag } from "./flag.js"
+import { WritableRoots } from "./writable-roots.js"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Node } from "@opencode/util/effect/app-node"
 import { FileMutation } from "./file-mutation.js"
@@ -69,6 +70,7 @@ const nodes = [
   Environments.node,
   Config.node,
   Flag.node,
+  WritableRoots.node,
   Agent.node,
   Artifact.node,
   Command.node,

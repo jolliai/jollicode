@@ -6,6 +6,7 @@ import { drain } from "./lib/clock"
 import { App } from "@opencode/core/app"
 import { Config } from "@opencode/core/config"
 import { Flag } from "@opencode/core/flag"
+import { Isolation } from "@opencode/core/isolation"
 import { Document, Event, Info } from "@opencode/schema/config"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { ConfigFlag } from "@opencode/schema/config/flag"
@@ -36,6 +37,7 @@ const every = (
   opencode_api: Flag.State = { enabled: false, source: "default" },
 ): Record<Flag.Key, Flag.State> => ({
   ...Record.map(ConfigFlag.registry, () => state),
+  same_user_isolation: { enabled: false, source: "default" },
   todo: { enabled: false, source: "default" },
   jolli_session: { enabled: false, source: "default" },
   jolli_course_egress: { enabled: false, source: "default" },
@@ -55,7 +57,7 @@ describe("Flag.resolve", () => {
     )
   })
 
-  test.each(["todo", "jolli_session", "jolli_group_chat"] as const)(
+  test.each(["same_user_isolation", "todo", "jolli_session", "jolli_group_chat"] as const)(
     "%s is opt-in only: on only when named in OPENCODE_FLAGS or experimental.%s",
     (key) => {
       expect(Flag.resolve({ entries: [], channel: "dev", overrides: "all" })[key]).toEqual({
@@ -206,6 +208,7 @@ const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Flag.node, Bus.node]), [
     Config.node.replace(configLayer),
     App.node.replace(App.layer({ channel: "latest" })),
+    Isolation.node.replace(Isolation.testLayer()),
   ]).pipe(Layer.provideMerge(configLayer), Layer.provide(Layer.succeed(Flag.Overrides, "media_blob"))),
 )
 
@@ -255,3 +258,60 @@ describe("Flag.enabled", () => {
     }),
   )
 })
+
+for (const active of [false, true]) {
+  const frozen = testEffect(
+    AppNodeBuilder.build(LayerNode.group([Flag.node, Bus.node]), [
+      Config.node.replace(configLayer),
+      App.node.replace(App.layer({ channel: "dev" })),
+      Isolation.node.replace(Isolation.testLayer(active)),
+    ]).pipe(
+      Layer.provideMerge(configLayer),
+      Layer.provide(Layer.succeed(Flag.Overrides, "machines,opencode_api,-same_user_isolation")),
+    ),
+  )
+  frozen.effect(`preserves startup isolation=${active} across config reload and flag overrides`, () =>
+    Effect.gen(function* () {
+      const config = yield* Config.Test
+      const bus = yield* Bus.Service
+      const flags = yield* Flag.Service
+      for (const same_user_isolation of [!active, active]) {
+        yield* config.setEntries([document({ same_user_isolation, machines: true, opencode_api: true })])
+        yield* bus.publish(Event.Updated, {})
+        yield* drain
+        expect(flags.current().same_user_isolation.enabled).toBe(active)
+        expect((yield* flags.all).same_user_isolation.enabled).toBe(active)
+        expect(yield* flags.enabled("same_user_isolation")).toBe(active)
+        expect(yield* flags.enabled("machines")).toBe(!active)
+        expect(yield* flags.enabled("opencode_api")).toBe(!active)
+      }
+    }),
+  )
+}
+
+for (const [reasons, source] of [
+  [["environment", "development-build"], "env"],
+  [["startup-configuration"], "config"],
+  [["development-build", "account-history"], "default"],
+] as const) {
+  const isolated = testEffect(
+    AppNodeBuilder.build(LayerNode.group([Flag.node, Bus.node]), [
+      Config.node.replace(configLayer),
+      App.node.replace(App.layer({ channel: "dev" })),
+      Isolation.node.replace(
+        Layer.succeed(
+          Isolation.Service,
+          Isolation.Service.of({ active: () => true, reason: () => reasons, requireOnRestart: Effect.void }),
+        ),
+      ),
+    ]).pipe(Layer.provideMerge(configLayer)),
+  )
+  isolated.effect(`reports isolation frozen by ${reasons.join(" and ")} as ${source}`, () =>
+    Effect.gen(function* () {
+      const flags = (yield* Flag.Service).current()
+      expect(flags.same_user_isolation).toEqual({ enabled: true, source })
+      expect(flags.machines).toEqual({ enabled: false, source })
+      expect(flags.opencode_api).toEqual({ enabled: false, source })
+    }),
+  )
+}

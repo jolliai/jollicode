@@ -21,7 +21,7 @@ import { Permission } from "@opencode/core/permission"
 import { JolliSubmitTask } from "@opencode/core/tool/plugin/jolli-submit-task"
 import { JolliCourseTaskBinding } from "@opencode/core/plugin/jolli/course-task-binding"
 import { toSessionError } from "@opencode/core/session/to-session-error"
-import { AppProcess } from "@opencode/util/process"
+import { HostGit } from "@opencode/core/host-git"
 import { Model } from "@opencode/schema/model"
 import { Money } from "@opencode/schema/money"
 import { Skill } from "@opencode/schema/skill"
@@ -74,6 +74,7 @@ import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { SessionEvent } from "@opencode/core/session/event"
 import { Bus } from "@opencode/core/bus"
 import { Flag } from "@opencode/core/flag"
+import { Isolation } from "@opencode/core/isolation"
 import { JolliTransport } from "@opencode/core/plugin/jolli/transport"
 import { Credential } from "@opencode/core/credential"
 import { Job } from "@opencode/core/job"
@@ -86,8 +87,9 @@ import { jolliInputTextHash } from "../../../src/plugin/jolli/coding-hash.js"
 import { courseWireJson, courseWireUserText } from "../../../src/plugin/jolli/course-wire-json.js"
 import { testEffect } from "../../lib/effect.js"
 import { executeTool, registerToolPlugin } from "../../lib/tool.js"
-import { PluginTestLayer } from "../fixture.js"
+import { makePluginTestLayer } from "../fixture.js"
 
+const PluginTestLayer = makePluginTestLayer(undefined, undefined, [Isolation.node.replace(Isolation.testLayer(true))])
 const it = testEffect(PluginTestLayer)
 const endpoint = "https://school.jolli.ai/api"
 const use = { auth: Auth.none, endpoint: { baseURL: `${endpoint}/v1` } }
@@ -416,7 +418,11 @@ it.effect(
       const host = yield* JolliHost.Service
       const hooks = yield* PluginHooks.Service
       const inbox = yield* SessionInbox.Service
-      const flags = { ...(yield* Flag.Service), enabled: () => Effect.succeed(true) }
+      let isolated = true
+      const flags = {
+        ...(yield* Flag.Service),
+        enabled: (key: Flag.Key) => Effect.succeed(key !== "same_user_isolation" || isolated),
+      }
       const database = yield* Database.Service
       const bus = yield* Bus.Service
       const state = JolliEgressState.make(database)
@@ -618,6 +624,14 @@ it.effect(
           system: [],
           messages: [Message.make({ id, role: "user", content: text })],
         }
+        const unisolated = yield* requests.primary(input)
+        const sentBeforeIsolationCheck = sent.length
+        isolated = false
+        expect((yield* client.generate(unisolated.request, unisolated.options).pipe(Effect.flip)).message).toContain(
+          Isolation.restartMessage,
+        )
+        expect(sent).toHaveLength(sentBeforeIsolationCheck)
+        isolated = true
         if (fixture.protocol === "anthropic") yield* verifyUnsignedCourseHistory(input, requests, client, sent)
         for (const telemetry of [
           ...[
@@ -2763,7 +2777,7 @@ const verifySubmitPermission = Effect.fn(function* (
   if (!messageID) return yield* Effect.die("Expected a primary request with an assistant message ID")
   const registry = yield* Tool.Service
   const permission = yield* Permission.Service
-  const process = yield* AppProcess.Service
+  const git = yield* HostGit.Service
   const sessions = yield* Session.Service
   const owners = yield* JolliCourseOwner.Service
   const kv = yield* KV.Service
@@ -2878,8 +2892,8 @@ const verifySubmitPermission = Effect.fn(function* (
         return Effect.fail(rejection)
       },
     }),
-    Effect.provideService(AppProcess.Service, {
-      ...process,
+    Effect.provideService(HostGit.Service, {
+      ...git,
       run: () =>
         Effect.succeed({
           command: "git",

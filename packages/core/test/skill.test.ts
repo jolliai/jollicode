@@ -10,6 +10,7 @@ import { Config } from "@opencode/core/config"
 import { Document, Event } from "@opencode/schema/config"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Skill } from "@opencode/core/skill"
+import { ProtectedPaths } from "@opencode/core/isolation/paths"
 import { SkillInstructions } from "@opencode/core/skill/instructions"
 import { waitUntil } from "./lib/eventually"
 import { testEffect } from "./lib/effect"
@@ -18,9 +19,10 @@ import { registerIntegrationPolicy, setOrganizationPolicy } from "./fixture/poli
 
 const configLayer = Config.testLayer()
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Skill.node, SkillInstructions.node, Agent.node, Bus.node, FSUtil.node]), [
-    Config.node.replace(configLayer),
-  ]).pipe(Layer.provideMerge(configLayer)),
+  AppNodeBuilder.build(
+    LayerNode.group([Skill.node, SkillInstructions.node, Agent.node, Bus.node, FSUtil.node, ProtectedPaths.node]),
+    [Config.node.replace(configLayer)],
+  ).pipe(Layer.provideMerge(configLayer)),
 )
 
 const info = (id: string, description: string) =>

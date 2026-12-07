@@ -2,7 +2,7 @@ import { describe, expect } from "bun:test"
 import { $ } from "bun"
 import fs from "fs/promises"
 import path from "path"
-import { DateTime, Effect, Layer, Stream } from "effect"
+import { DateTime, Effect, Exit, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { Money } from "@opencode/schema/money"
 import { Shell } from "@opencode/schema/shell"
@@ -14,7 +14,14 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Hash } from "@opencode/util/hash"
 import { Bus } from "@opencode/core/bus"
-import { EventTable } from "@opencode/core/event/sql"
+import { EventSequenceTable, EventTable } from "@opencode/core/event/sql"
+import { Isolation } from "@opencode/core/isolation"
+import { KVTable } from "@opencode/core/kv/sql"
+import { Environment } from "@opencode/core/environment/index"
+import { WritableRoots } from "@opencode/core/writable-roots"
+import { ProtectedPaths } from "@opencode/core/isolation/paths"
+import { FSUtil } from "@opencode/util/fs-util"
+import { Global } from "@opencode/util/global"
 import { Instructions } from "@opencode/core/instructions/index"
 import { Location } from "@opencode/core/location"
 import { Model } from "@opencode/core/model"
@@ -63,6 +70,30 @@ const it = testEffect(
       Project.node.replace(globalProjectNode),
       LocationServiceMap.node.replace(promptLocationNode),
       SessionExecution.node.replace(SessionExecution.noopLayer),
+    ],
+  ),
+)
+
+const isolatedIt = testEffect(
+  AppNodeBuilder.build(
+    LayerNode.group([
+      Session.node,
+      Bus.node,
+      SessionInbox.node,
+      SessionProjector.node,
+      SessionStore.node,
+      Database.node,
+      Global.node,
+      FSUtil.node,
+      ProtectedPaths.node,
+      Isolation.node,
+    ]),
+    [
+      Bus.node.replace(Bus.configured({ persist: true })),
+      Project.node.replace(globalProjectNode),
+      LocationServiceMap.node.replace(promptLocationNode),
+      SessionExecution.node.replace(SessionExecution.noopLayer),
+      Isolation.node.replace(Isolation.testLayer(true)),
     ],
   ),
 )
@@ -169,6 +200,74 @@ function withTmp<A, E, R>(f: (directory: string) => Effect.Effect<A, E, R>) {
 }
 
 describe("Session.create", () => {
+  isolatedIt.live("records cwd and a denied pin when the initial project boundary cannot be resolved", () =>
+    withTmp((directory) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => fs.mkdir(path.join(directory, ".git", "commondir"), { recursive: true }))
+        const sessions = yield* Session.Service
+        const writable = yield* WritableRoots.persistence
+        const cwd = {
+          absolute: AbsolutePath.make(path.join(directory, "sub")),
+          environment: { id: Environment.ID.make("fixture") },
+        }
+        const created = yield* sessions.create({ location: { directory: AbsolutePath.make(directory) }, cwd })
+        expect(yield* sessions.cwd(created.id)).toEqual(cwd)
+        expect(yield* writable.get(created.id)).toEqual({ root: null, projectID: created.projectID })
+        expect(yield* sessions.get(created.id)).toEqual(created)
+      }),
+    ),
+  )
+
+  for (const operation of ["create", "fork"] as const)
+    isolatedIt.live(`rolls back ${operation} when its private writable pin cannot commit`, () =>
+      withTmp((directory) =>
+        Effect.gen(function* () {
+          const sessions = yield* Session.Service
+          const database = yield* Database.Service
+          const bus = yield* Bus.Service
+          const parent = yield* sessions.create({
+            location: { directory: AbsolutePath.make(directory) },
+            cwd: {
+              absolute: AbsolutePath.make(directory),
+              environment: { id: Environment.ID.make("fixture") },
+            },
+          })
+          yield* sessions.prompt({ sessionID: parent.id, text: "Fork boundary", resume: false })
+          yield* SessionInbox.promote(database.db, bus, parent.id, "steer")
+          const before = {
+            sessions: yield* database.db.select().from(SessionTable).all(),
+            pins: yield* database.db.select().from(KVTable).all(),
+            events: yield* database.db.select().from(EventTable).all(),
+            sequences: yield* database.db.select().from(EventSequenceTable).all(),
+          }
+          yield* database.db.run(`
+            CREATE TRIGGER reject_session_pin BEFORE INSERT ON kv
+            WHEN NEW.key LIKE 'isolation:writable-roots:v1:session:%'
+            BEGIN SELECT RAISE(ABORT, 'pin storage unavailable'); END
+          `)
+          const sessionID = Session.ID.create()
+          const attempt =
+            operation === "create"
+              ? sessions.create({ id: sessionID, location: parent.location })
+              : sessions.fork({ sessionID: parent.id })
+          expect(Exit.isFailure(yield* attempt.pipe(Effect.exit))).toBe(true)
+          expect(yield* database.db.select().from(SessionTable).all()).toEqual(before.sessions)
+          expect(yield* database.db.select().from(KVTable).all()).toEqual(before.pins)
+          expect(yield* database.db.select().from(EventTable).all()).toEqual(before.events)
+          expect(yield* database.db.select().from(EventSequenceTable).all()).toEqual(before.sequences)
+          yield* database.db.run("DROP TRIGGER reject_session_pin")
+          const retried = yield* attempt
+          expect(retried.id).not.toBe(parent.id)
+          expect(yield* WritableRoots.persistence.pipe(Effect.flatMap((writable) => writable.get(retried.id)))).toEqual(
+            {
+              root: directory,
+              projectID: parent.projectID,
+            },
+          )
+        }),
+      ),
+    )
+
   liveIt.live("preserves the project canonical directory when creating a session in another clone", () =>
     withTmp((directory) =>
       Effect.gen(function* () {

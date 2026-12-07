@@ -8,6 +8,8 @@ import { Database } from "@opencode/core/database/database"
 import { CredentialTable } from "@opencode/core/credential/sql"
 import { KVTable } from "@opencode/core/kv/sql"
 import { ManagedCredential } from "@opencode/core/managed-credential"
+import { Isolation } from "@opencode/core/isolation"
+import { Global } from "@opencode/util/global"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
 import { JolliCredentialIdentity } from "@opencode/core/plugin/jolli/credential-identity"
@@ -26,20 +28,42 @@ import { serveRoutes, pluginsLoaded } from "./fixture/routes"
 // Every case builds the real Server/SQLite graph; the OAuth cases also activate plugins and bind a loopback listener.
 setDefaultTimeout(10_000)
 
+// Credential migration writes backups under the data directory. Keep them out of the HOME the other suites
+// share: the startup isolation decision treats any `backups/jolli-*` file as account history.
+const contained = (directory: string) => [
+  Isolation.node.replace(Isolation.testLayer(true)),
+  Global.node.replace(
+    Global.layerWith({
+      data: directory,
+      cache: directory,
+      config: directory,
+      state: directory,
+      tmp: directory,
+      bin: directory,
+      log: directory,
+      repos: directory,
+    }),
+  ),
+]
+
 const managedRoutes = Effect.gen(function* () {
   const directory = yield* tmpdirScoped("jolli-preflight-routes-")
   const context = yield* Layer.build(
-    createRoutes({
-      password: "secret",
-      database: { path: ":memory:" },
-      models: { fetch: false },
-      fs: { filewatcher: false },
-      config: {
-        directory: directory.path,
-        project: false,
-        content: JSON.stringify({ experimental: { jolli_login: false } }),
+    createRoutes(
+      {
+        password: "secret",
+        database: { path: ":memory:" },
+        models: { fetch: false },
+        fs: { filewatcher: false },
+        config: {
+          directory: directory.path,
+          project: false,
+          content: JSON.stringify({ experimental: { jolli_login: false } }),
+        },
       },
-    }).pipe(Layer.provide(HttpServer.layerServices)),
+      () => [],
+      contained(directory.path),
+    ).pipe(Layer.provide(HttpServer.layerServices)),
   )
   const handler = Context.get(context, HttpRouter.HttpRouter).asHttpEffect().pipe(HttpEffect.toWebHandlerWith(context))
   return { context, handler, database: Context.get(context, Database.Service) }
@@ -94,7 +118,11 @@ for (const status of ["missing", "invalid"] as const) {
         credentials: database.db.select().from(CredentialTable).all(),
         legacy: database.db.select().from(JolliCredentialTable).all(),
         state: database.db.select().from(JolliCredentialStateTable).all(),
-        markers: database.db.select().from(KVTable).all(),
+        markers: database.db
+          .select()
+          .from(KVTable)
+          .all()
+          .pipe(Effect.map((rows) => rows.filter((row) => row.key.startsWith("jolli.credential.")))),
         cache: database.db.select().from(JolliGroupChatCacheTable).all(),
       })
       const before = yield* snapshot
@@ -126,17 +154,21 @@ it.live(
     Effect.gen(function* () {
       const directory = yield* tmpdirScoped("jolli-managed-credential-")
       const context = yield* Layer.build(
-        createRoutes({
-          password: "secret",
-          database: { path: ":memory:" },
-          models: { fetch: false },
-          fs: { filewatcher: false },
-          config: {
-            directory: directory.path,
-            project: false,
-            content: JSON.stringify({ experimental: { jolli_login: false } }),
+        createRoutes(
+          {
+            password: "secret",
+            database: { path: ":memory:" },
+            models: { fetch: false },
+            fs: { filewatcher: false },
+            config: {
+              directory: directory.path,
+              project: false,
+              content: JSON.stringify({ experimental: { jolli_login: false } }),
+            },
           },
-        }).pipe(Layer.provide(HttpServer.layerServices)),
+          () => [],
+          contained(directory.path),
+        ).pipe(Layer.provide(HttpServer.layerServices)),
       )
       const handler = Context.get(context, HttpRouter.HttpRouter)
         .asHttpEffect()
@@ -264,17 +296,20 @@ for (const legacy of [false, true])
     () =>
       Effect.gen(function* () {
         const directory = yield* tmpdirScoped("jolli-sdk-preflight-")
-        const routes = yield* serveRoutes({
-          password: "fixture",
-          database: { path: ":memory:" },
-          models: { fetch: false },
-          fs: { filewatcher: false },
-          config: {
-            directory: directory.path,
-            project: false,
-            content: JSON.stringify({ experimental: { jolli_login: true } }),
+        const routes = yield* serveRoutes(
+          {
+            password: "fixture",
+            database: { path: ":memory:" },
+            models: { fetch: false },
+            fs: { filewatcher: false },
+            config: {
+              directory: directory.path,
+              project: false,
+              content: JSON.stringify({ experimental: { jolli_login: true } }),
+            },
           },
-        })
+          contained(directory.path),
+        )
         const client = OpenCode.make({
           baseUrl: "http://opencode.local",
           headers: { authorization: `Basic ${btoa("jolli:fixture")}` },

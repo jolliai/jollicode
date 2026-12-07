@@ -3,16 +3,15 @@ export * as Git from "./git.js"
 import os from "os"
 import path from "path"
 import { Cause, Context, Deferred, Effect, Exit, Layer, Option, Schedule, Schema } from "effect"
-import { ChildProcess } from "effect/process"
-import { BrandEnv } from "@opencode/util/brand-env"
 import { AbsolutePath, RelativePath } from "./schema.js"
 import { FSUtil } from "@opencode/util/fs-util"
-import { AppProcess } from "@opencode/util/process"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { FileDiff } from "@opencode/schema/file-diff"
 import { KeyedMutex } from "./effect/keyed-mutex.js"
 import { VcsPatch } from "./vcs/patch.js"
-import { gitExecutable } from "./util/git-executable.js"
+import { HostGit } from "./host-git.js"
+import { Isolation } from "./isolation.js"
+import { ProtectedPaths } from "./isolation/paths.js"
 
 export class Repository extends Schema.Class<Repository>("Git.Repository")({
   worktree: AbsolutePath,
@@ -208,12 +207,15 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const fs = yield* FSUtil.Service
-    const proc = yield* AppProcess.Service
+    const host = yield* HostGit.Service
+    const isolation = yield* Isolation.Service
+    const protectedPaths = yield* ProtectedPaths.Service
     const locks = KeyedMutex.makeUnsafe<string>()
     const locked = <A, E, R>(repository: Repository, effect: Effect.Effect<A, E, R>) =>
       locks.withLock(repository.gitDirectory)(effect)
 
     const discover = Effect.fn("Git.repo.discover")(function* (input: AbsolutePath) {
+      if (isolation.active()) return yield* host.repository(input).pipe(Effect.orElseSucceed(() => undefined))
       const dotgit = yield* fs.up({ targets: [".git"], start: input, mode: "first" }).pipe(
         Effect.map((matches) => matches[0]),
         Effect.orElseSucceed(() => undefined),
@@ -221,7 +223,7 @@ const layer = Layer.effect(
       if (!dotgit) return undefined
 
       const cwd = path.dirname(dotgit)
-      const result = yield* run(cwd, proc, ["rev-parse", "--git-dir", "--git-common-dir", "--show-toplevel"])
+      const result = yield* run(cwd, host, ["rev-parse", "--git-dir", "--git-common-dir", "--show-toplevel"])
       const [gitDir, commonDir, topLevel] = result.text.split(/\r?\n/)
       if (!gitDir || !commonDir) return undefined
 
@@ -278,12 +280,14 @@ const layer = Layer.effect(
       return [gitDir, commonDir, head, ...files, ...stamps].join("\0")
     })
 
-    const command = (cwd: string, args: string[]) =>
-      execute(cwd, proc, args).pipe(Effect.mapError((cause) => new CommandError({ args, cause })))
+    const command = (repository: Repository, args: string[]) =>
+      execute(repository.worktree, host, args, repository).pipe(
+        Effect.mapError((cause) => new CommandError({ args, cause })),
+      )
 
     const remote = Effect.fn("Git.remote.get")(function* (repository: Repository, name = "origin") {
       const args = ["remote", "get-url", name]
-      const result = yield* command(repository.worktree, args)
+      const result = yield* command(repository, args)
       // Exit 2: no such remote.
       if (result.exitCode === 2) return undefined
       if (result.exitCode !== 0) return yield* new CommandError({ args, exitCode: result.exitCode })
@@ -292,7 +296,7 @@ const layer = Layer.effect(
 
     const roots = Effect.fn("Git.history.rootCommits")(function* (repository: Repository) {
       const args = ["rev-list", "--max-parents=0", "HEAD"]
-      const result = yield* command(repository.worktree, args)
+      const result = yield* command(repository, args)
       if (result.exitCode === 0)
         return result.text
           .split("\n")
@@ -300,19 +304,19 @@ const layer = Layer.effect(
           .filter(Boolean)
           .toSorted()
       // `rev-parse -q --verify` exits 1 only when HEAD doesn't resolve, i.e. it is unborn.
-      const verify = yield* command(repository.worktree, ["rev-parse", "-q", "--verify", "HEAD"])
+      const verify = yield* command(repository, ["rev-parse", "-q", "--verify", "HEAD"])
       if (verify.exitCode === 1) return []
       return yield* new CommandError({ args, exitCode: result.exitCode })
     })
 
     const head = Effect.fn("Git.history.head")(function* (repository: Repository) {
-      const result = yield* run(repository.worktree, proc, ["rev-parse", "HEAD"])
+      const result = yield* run(repository.worktree, host, ["rev-parse", "HEAD"], repository)
       if (result.exitCode !== 0) return undefined
       return result.text.trim() || undefined
     })
 
     const branch = Effect.fn("Git.history.branch")(function* (repository: Repository) {
-      const result = yield* run(repository.worktree, proc, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+      const result = yield* run(repository.worktree, host, ["symbolic-ref", "--quiet", "--short", "HEAD"], repository)
       if (result.exitCode !== 0) return undefined
       return result.text.trim() || undefined
     })
@@ -321,7 +325,12 @@ const layer = Layer.effect(
       repository: Repository,
       remoteName = "origin",
     ) {
-      const result = yield* run(repository.worktree, proc, ["symbolic-ref", `refs/remotes/${remoteName}/HEAD`])
+      const result = yield* run(
+        repository.worktree,
+        host,
+        ["symbolic-ref", `refs/remotes/${remoteName}/HEAD`],
+        repository,
+      )
       if (result.exitCode !== 0) return undefined
       return result.text.trim().replace(new RegExp(`^refs/remotes/${remoteName}/`), "") || undefined
     })
@@ -330,8 +339,15 @@ const layer = Layer.effect(
       operation: OperationError["operation"],
       directory: AbsolutePath,
       args: string[],
+      repository?: Repository,
     ) {
-      const result = yield* execute(directory, proc, args).pipe(Effect.mapError(spawnFailure(operation, directory)))
+      const result = yield* execute(
+        directory,
+        host,
+        args,
+        repository,
+        operation === "clone" || operation === "fetch" ? "network" : "local",
+      ).pipe(Effect.mapError(spawnFailure(operation, directory)))
       if (result.exitCode === 0) return
       return yield* commandFailure(operation, directory, result)
     })
@@ -364,7 +380,12 @@ const layer = Layer.effect(
       repository: Repository,
       input: { prune?: boolean } = {},
     ) {
-      yield* operation("fetch", repository.worktree, ["fetch", "--all", ...(input.prune === false ? [] : ["--prune"])])
+      yield* operation(
+        "fetch",
+        repository.worktree,
+        ["fetch", "--all", ...(input.prune === false ? [] : ["--prune"])],
+        repository,
+      )
     })
 
     const fetchBranch = Effect.fn("Git.sync.fetchBranch")(function* (
@@ -373,7 +394,12 @@ const layer = Layer.effect(
     ) {
       const remoteName = input.remote ?? "origin"
       const spec = `refs/heads/${input.branch}:refs/remotes/${remoteName}/${input.branch}`
-      yield* operation("fetch", repository.worktree, ["fetch", remoteName, input.force === false ? spec : `+${spec}`])
+      yield* operation(
+        "fetch",
+        repository.worktree,
+        ["fetch", remoteName, input.force === false ? spec : `+${spec}`],
+        repository,
+      )
     })
 
     const checkout = Effect.fn("Git.sync.checkoutRemoteBranch")(function* (
@@ -381,23 +407,20 @@ const layer = Layer.effect(
       input: { remote?: string; branch: string; reset?: boolean },
     ) {
       const remoteName = input.remote ?? "origin"
-      yield* operation("checkout", repository.worktree, [
+      yield* operation(
         "checkout",
-        ...(input.reset === false ? [input.branch] : ["-B", input.branch, `${remoteName}/${input.branch}`]),
-      ])
+        repository.worktree,
+        [
+          "checkout",
+          ...(input.reset === false ? [input.branch] : ["-B", input.branch, `${remoteName}/${input.branch}`]),
+        ],
+        repository,
+      )
     })
 
     const reset = Effect.fn("Git.sync.resetHard")(function* (repository: Repository, revision: string) {
-      yield* operation("reset", repository.worktree, ["reset", "--hard", revision])
+      yield* operation("reset", repository.worktree, ["reset", "--hard", revision], repository)
     })
-
-    const repositoryArgs = (repository: Repository, args: string[]) => [
-      "--git-dir",
-      repository.gitDirectory,
-      "--work-tree",
-      repository.worktree,
-      ...args,
-    ]
 
     const repositoryRun = (
       operationName: OperationError["operation"],
@@ -405,16 +428,14 @@ const layer = Layer.effect(
       args: string[],
       options?: RepositoryOptions,
     ) =>
-      proc
+      host
         .run(
-          ChildProcess.make(gitExecutable(), repositoryArgs(repository, args), {
+          args,
+          {
             cwd: repository.worktree,
-            env: {
-              ...BrandEnv.childEnv(),
-              ...options?.env,
-              ...(options?.index ? { GIT_INDEX_FILE: options.index } : {}),
-            },
-          }),
+            repository,
+            env: { ...options?.env, ...(options?.index ? { GIT_INDEX_FILE: options.index } : {}) },
+          },
           { stdin: options?.stdin, maxOutputBytes: options?.maxOutputBytes },
         )
         .pipe(Effect.mapError(spawnFailure(operationName, repository.worktree)))
@@ -569,9 +590,29 @@ const layer = Layer.effect(
     }) {
       const candidates = [...input.changes.tracked, ...input.changes.untracked]
       if (!candidates.length) return { skipped: [] }
-      const excluded =
+      const ignoredPaths =
         input.excluded ??
         (input.ignores ? yield* ignored({ repository: input.ignores, paths: candidates }) : new Set<RelativePath>())
+      // Under isolation a worktree name that resolves to a secret (a link or hard link into protected storage) is
+      // never hashed into the store, so no later snapshot diff can show its bytes; a tracked one keeps its last
+      // captured entry. An existing path whose policy cannot be determined is held back the same way.
+      const secret = protectedPaths.active()
+        ? new Set(
+            (yield* Effect.forEach(
+              candidates.filter((item) => !ignoredPaths.has(item)),
+              (item) => {
+                const file = path.join(input.repository.worktree, item)
+                return protectedPaths.classify(file).pipe(
+                  Effect.map((kind) => kind === "secret"),
+                  Effect.catch(() => fs.existsSafe(file)),
+                  Effect.map((held) => (held ? item : undefined)),
+                )
+              },
+              { concurrency: 8 },
+            )).filter((item): item is RelativePath => item !== undefined),
+          )
+        : new Set<RelativePath>()
+      const excluded = new Set([...ignoredPaths, ...secret])
       const maximum = input.maximumUntrackedFileBytes
       const skipped = maximum
         ? (yield* Effect.forEach(
@@ -587,7 +628,7 @@ const layer = Layer.effect(
       const skip = new Set(skipped)
       const added = candidates.filter((item) => !excluded.has(item) && !skip.has(item))
       // Untracked paths are not in the index, so only tracked paths that are now ignored need removing.
-      const removed = input.changes.tracked.filter((item) => excluded.has(item))
+      const removed = input.changes.tracked.filter((item) => ignoredPaths.has(item))
       // update-index takes literal paths, so large lists avoid add's quadratic pathspec matching.
       if (removed.length)
         yield* repositoryOperation("refresh", input.repository, ["update-index", "--force-remove", "-z", "--stdin"], {
@@ -1393,8 +1434,8 @@ const layer = Layer.effect(
       worktreeDirectory?: AbsolutePath,
       cwd = repository.worktree,
     ) {
-      const result = yield* proc
-        .run(ChildProcess.make(gitExecutable(), args, { cwd, env: BrandEnv.childEnv(), stdin: "ignore" }))
+      const result = yield* host
+        .run(args, { cwd, repository })
         .pipe(
           Effect.mapError(
             (cause) => new WorktreeError({ operation, directory: worktreeDirectory, message: cause.message, cause }),
@@ -1506,7 +1547,11 @@ const layer = Layer.effect(
   }),
 )
 
-export const node = makeGlobalNode({ service: Service, layer: layer, deps: [FSUtil.node, AppProcess.node] })
+export const node = makeGlobalNode({
+  service: Service,
+  layer: layer,
+  deps: [FSUtil.node, HostGit.node, Isolation.node, ProtectedPaths.node],
+})
 
 interface Result {
   readonly exitCode: number
@@ -1538,29 +1583,27 @@ function commandFailure(
   })
 }
 
-function run(cwd: string, proc: AppProcess.Interface, args: string[]) {
-  return execute(cwd, proc, args).pipe(Effect.orElseSucceed(() => ({ exitCode: 1, text: "", stderr: "" })))
+function run(cwd: string, host: HostGit.Interface, args: string[], repository?: Repository) {
+  return execute(cwd, host, args, repository).pipe(Effect.orElseSucceed(() => ({ exitCode: 1, text: "", stderr: "" })))
 }
 
-function execute(cwd: string, proc: AppProcess.Interface, args: string[]) {
-  return proc
-    .run(
-      ChildProcess.make(gitExecutable(), args, {
-        cwd,
-        env: BrandEnv.childEnv(),
-        stdin: "ignore",
-      }),
-    )
-    .pipe(
-      Effect.map(
-        (result) =>
-          ({
-            exitCode: result.exitCode,
-            text: result.stdout.toString("utf8"),
-            stderr: result.stderr.toString("utf8"),
-          }) satisfies Result,
-      ),
-    )
+function execute(
+  cwd: string,
+  host: HostGit.Interface,
+  args: string[],
+  repository?: Repository,
+  mode?: "local" | "network",
+) {
+  return host.run(args, { cwd, repository, mode }).pipe(
+    Effect.map(
+      (result) =>
+        ({
+          exitCode: result.exitCode,
+          text: result.stdout.toString("utf8"),
+          stderr: result.stderr.toString("utf8"),
+        }) satisfies Result,
+    ),
+  )
 }
 
 /** Split NUL-terminated git output into its records. */

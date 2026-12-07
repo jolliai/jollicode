@@ -2,6 +2,7 @@ import { Brand } from "@opencode/util/brand"
 import { Database } from "@opencode/core/database/database"
 import { V1Migration } from "@opencode/core/database/v1-migration"
 import { App } from "@opencode/core/app"
+import { Isolation } from "@opencode/core/isolation"
 import { CodeModeApi } from "@opencode/core/codemode/api"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Node } from "@opencode/util/effect/app-node"
@@ -77,6 +78,7 @@ import type { EmbeddedRoutesOptions, ServerOptions } from "./options"
 
 const applicationServiceNodes = [
   App.node,
+  Isolation.node,
   CodeModeApi.node,
   Global.node,
   FSUtil.node,
@@ -175,21 +177,18 @@ function makeRoutes(
   let internal: ((request: Request) => Promise<Response>) | undefined
   const standard: LayerNode.Replacements = [
     CodeModeApi.node.replace(
-      Layer.succeed(
-        CodeModeApi.Service,
-        CodeModeApi.Service.of({
-          fetch: (request) =>
-            Effect.suspend(() => {
-              const handle = internal
-              if (!handle) return Effect.fail(new Error("The OpenCode API is not ready yet."))
-              if (Option.isSome(credential)) request.headers.set("authorization", credential.value)
-              return Effect.tryPromise({
-                try: () => handle(request),
-                catch: (error) => (error instanceof Error ? error : new Error(String(error))),
-              })
-            }),
-        }),
-      ),
+      CodeModeApi.configured({
+        fetch: (request) =>
+          Effect.suspend(() => {
+            const handle = internal
+            if (!handle) return Effect.fail(new Error("The OpenCode API is not ready yet."))
+            if (Option.isSome(credential)) request.headers.set("authorization", credential.value)
+            return Effect.tryPromise({
+              try: () => handle(request),
+              catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+            })
+          }),
+      }),
     ),
     ...(options.experimental?.jolli
       ? [JolliHost.node.replace(JolliHost.configured({ ...options.experimental.jolli, defaults: true }))]
@@ -199,6 +198,7 @@ function makeRoutes(
     PersistentPty.node.replace(PersistentPty.configured(options.pty)),
     Bus.node.replace(Bus.configured({ persist: options.events?.persist })),
     App.node.replace(App.configured(options.app)),
+    Isolation.node.replace(Isolation.configured(options.config)),
     ModelsDev.node.replace(ModelsDev.configured(options.models)),
     httpFetch.replace(fetchLayer(options.fetch)),
     Watcher.node.replace(Watcher.configured({ enabled: options.fs?.filewatcher })),

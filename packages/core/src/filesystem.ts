@@ -7,6 +7,7 @@ import { Context, Effect, Layer, Option, PlatformError, Schema, Stream } from "e
 import { Environment } from "./environment/index.js"
 import { UnavailableError } from "./filesystem/error.js"
 import { FileSystemSearch } from "./filesystem/search.js"
+import { ProtectedTarget } from "./isolation/target.js"
 import { Location } from "./location.js"
 import { AbsolutePath, PositiveInt, RelativePath } from "./schema.js"
 export { Entry, Match, Submatch } from "@opencode/schema/filesystem"
@@ -117,14 +118,18 @@ const mapMissing = <A>(
     Effect.catchTags({
       "Environment.NotFound": () => Effect.fail(new NotFoundError({ path: target })),
       "Environment.WrongKind": () => Effect.fail(new NotFoundError({ path: target })),
-      "Environment.Failed": Effect.die,
+      "Environment.Failed": (error) =>
+        error.cause instanceof ProtectedTarget.Inaccessible
+          ? Effect.fail(new NotFoundError({ path: target }))
+          : Effect.die(error),
     }),
   )
 
 const toStreamError = (target: string, cause: Environment.NotFound | Environment.WrongKind | Environment.Failed) =>
   PlatformError.systemError({
     _tag:
-      cause._tag === "Environment.NotFound"
+      cause._tag === "Environment.NotFound" ||
+      (cause._tag === "Environment.Failed" && cause.cause instanceof ProtectedTarget.Inaccessible)
         ? "NotFound"
         : cause._tag === "Environment.WrongKind"
           ? "BadResource"

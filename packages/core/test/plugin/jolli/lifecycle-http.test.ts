@@ -8,6 +8,7 @@ import { httpClient } from "@opencode/util/effect/app-node-platform"
 import { AppNodeBuilder } from "../../../src/effect/app-node-builder.js"
 import { Database } from "../../../src/database/database.js"
 import { ManagedCredential } from "../../../src/managed-credential.js"
+import { Isolation } from "../../../src/isolation.js"
 import { JolliAuth } from "../../../src/plugin/jolli/auth.js"
 import { JolliCredentialIdentity } from "../../../src/plugin/jolli/credential-identity.js"
 import { JolliCredentialMirror } from "../../../src/plugin/jolli/credential-mirror.js"
@@ -47,6 +48,7 @@ const withAuth = <A, E>(
         Effect.provide(
           AppNodeBuilder.build(LayerNode.group([JolliAuth.node, ManagedCredential.node, Database.node]), [
             httpClient.replace(remote),
+            Isolation.node.replace(Isolation.testLayer(true)),
             Global.node.replace(
               Global.layerWith({
                 data: directory.path,

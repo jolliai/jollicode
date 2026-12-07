@@ -8,6 +8,7 @@ import { Service, type Endpoint } from "@opencode/client/effect/service"
 import { OpenCode, type OpenCodeClient, type SessionInfo } from "@opencode/client"
 import { Global } from "@opencode/util/global"
 import { noTimeoutFetch } from "@opencode/util/no-timeout-fetch"
+import { readIsolation } from "./isolation"
 import { ClipboardProvider, useClipboard } from "./context/clipboard"
 import { LogProvider, type LogSink } from "./context/log"
 import { ExitProvider, useExit } from "./context/exit"
@@ -233,12 +234,16 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
     fetch: noTimeoutFetch,
   }
   const api = OpenCode.make(options)
+  // External plugins need an explicit opt-out; an unknown startup policy stays isolated.
+  const isolation = (yield* Effect.promise(() => readIsolation(api))) !== false
   const location = yield* Effect.tryPromise(() => api.file.list({ location: { directory: process.cwd() } })).pipe(
     Effect.map((response) => response.location),
     Effect.catch(() => Effect.tryPromise(() => api.location.get())),
   )
   const directory = location.directory
-  const pluginDirectories = yield* Effect.promise(() => localPluginDirectories(process.cwd(), global.config))
+  const pluginDirectories = isolation
+    ? []
+    : yield* Effect.promise(() => localPluginDirectories(process.cwd(), global.config))
   const handoff = input.terminalHandoff ? yield* Effect.promise(input.terminalHandoff) : undefined
   const managed = input.server.service
   const service = managed
@@ -414,6 +419,14 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                           >
                                             <ClientProvider
                                               api={api}
+                                              isolation={{
+                                                active: isolation,
+                                                onRestartRequired: () => {
+                                                  exit.reason =
+                                                    "The server enabled isolation. Restart Jolli Code to continue."
+                                                  destroyRenderer(renderer)
+                                                },
+                                              }}
                                               interactivePrompt={input.server.interactivePrompt}
                                               interactiveCommand={input.server.interactiveCommand}
                                               interactivePermissionReply={input.server.interactivePermissionReply}

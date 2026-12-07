@@ -136,6 +136,10 @@ export const fakeDaemon = Effect.fn(function* () {
   const processes: Process[] = []
   const waiters = new Map<number, net.Socket[]>()
   const failTerminate = new Set<string>()
+  // Pipes another client removes just before this terminate arrives: the daemon then reports them missing.
+  const vanishOnTerminate = new Set<number>()
+  // Pipes the daemon unregisters but then fails to stop, as when shutdown times out.
+  const failStop = new Set<number>()
   const trap = new Set<number>()
   const failCreate = { message: undefined as string | undefined }
   // How long a prepared handoff's ticket stays valid.
@@ -252,8 +256,16 @@ export const fakeDaemon = Effect.fn(function* () {
     }
     if (request.op === "terminate") {
       if (failTerminate.has(`pty_persistent_${request.id}`)) return { type: "error", message: "terminate failed" }
+      if (vanishOnTerminate.has(Number(request.id))) {
+        const vanished = processes.findIndex((item) => item.id === request.id)
+        if (vanished !== -1) processes.splice(vanished, 1)
+      }
       const index = processes.findIndex((item) => item.id === request.id)
-      if (index === -1) return { type: "error", message: `terminal ${String(request.id)} not found` }
+      if (index === -1) return { type: "error", message: `process ${String(request.id)} not found` }
+      if (failStop.has(Number(request.id))) {
+        processes.splice(index, 1)
+        return { type: "error", message: "process shutdown timed out" }
+      }
       const [removed] = processes.splice(index, 1)
       waiters.get(removed.id)?.forEach((waiter) => waiter.end(frame({ type: "error", message: "terminated" })))
       waiters.delete(removed.id)
@@ -267,6 +279,8 @@ export const fakeDaemon = Effect.fn(function* () {
   })
   return {
     failTerminate,
+    vanishOnTerminate,
+    failStop,
     failCreate,
     holdCreate,
     holdList,

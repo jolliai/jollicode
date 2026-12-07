@@ -12,7 +12,7 @@ import { IntegrationConnection } from "../../integration/connection.js"
 import { Model } from "../../model.js"
 import { Provider } from "../../provider.js"
 import { SharedCache } from "../../shared-cache.js"
-import { which } from "../../util/which.js"
+import { HostPrograms } from "../../host-programs.js"
 import type { PluginInternal } from "../internal.js"
 import { configuredSettings } from "./configured.js"
 import { activeCredential } from "./credential-settings.js"
@@ -67,6 +67,8 @@ export function make(
     effect: Effect.fn(function* (ctx) {
       const configured = yield* configuredSettings(Provider.ID.azure)
       const processes = yield* AppProcess.Service
+      const programs = yield* HostPrograms.Service
+      const executable = programs.get("az")
       const credentials = yield* Credential.Service
       const providers = yield* Provider.Service
       const cache = yield* SharedCache.Service
@@ -84,14 +86,19 @@ export function make(
       } = {}
 
       const command = (args: string[]) =>
-        processes
-          .run(ChildProcess.make("az", args, { env: BrandEnv.childEnv(), extendEnv: false, stdin: "ignore" }), {
-            timeout: "10 seconds",
-          })
-          .pipe(
-            Effect.flatMap(AppProcess.requireSuccess),
-            Effect.flatMap((result) => decodeJSON(result.stdout.toString("utf8"))),
-          )
+        executable
+          ? processes
+              .run(
+                ChildProcess.make(executable, args, { env: BrandEnv.childEnv(), extendEnv: false, stdin: "ignore" }),
+                {
+                  timeout: "10 seconds",
+                },
+              )
+              .pipe(
+                Effect.flatMap(AppProcess.requireSuccess),
+                Effect.flatMap((result) => decodeJSON(result.stdout.toString("utf8"))),
+              )
+          : Effect.fail(new Error("Azure CLI is unavailable. Restart after installing it."))
 
       const token = Effect.fn("AzurePlugin.token")(function* (scope: string) {
         const now = yield* Clock.currentTimeMillis
@@ -121,7 +128,7 @@ export function make(
           ),
         )
 
-      const available = Boolean(which("az"))
+      const available = executable !== undefined
       const configuredResource = Boolean(resolveResourceName(configured) || typeof configured?.baseURL === "string")
 
       yield* ctx.integration.transform((editor) => {

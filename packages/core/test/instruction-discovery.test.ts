@@ -9,6 +9,8 @@ import { Config } from "@opencode/core/config"
 import { ConfigInstructionPlugin } from "@opencode/core/config/plugin/instruction"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
+import { Isolation } from "@opencode/core/isolation"
+import { ProtectedPaths } from "@opencode/core/isolation/paths"
 import { Location } from "@opencode/core/location"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Document, Info } from "@opencode/schema/config"
@@ -34,6 +36,7 @@ const instructionLayer = (input: {
   http?: HttpClient.HttpClient
   project?: boolean
   claude?: boolean
+  isolation?: boolean
 }) => {
   const watcher = Watcher.testLayer
   const config = Config.testLayer(input.instructions ? [configured(input.instructions)] : [])
@@ -47,6 +50,7 @@ const instructionLayer = (input: {
         Global.node,
         Location.node,
         Watcher.node,
+        ProtectedPaths.node,
       ]),
       [
         Config.node.replace(config),
@@ -66,6 +70,7 @@ const instructionLayer = (input: {
         ),
         Location.node.replace(input.locationServiceLayer),
         Watcher.node.replace(watcher),
+        Isolation.node.replace(Isolation.testLayer(input.isolation)),
         ...(input.filesystemLayer ? [FSUtil.node.replace(input.filesystemLayer)] : []),
       ],
     ),
@@ -201,6 +206,42 @@ describe("InstructionDiscovery", () => {
 })
 
 describe("ConfigInstructionPlugin.Plugin", () => {
+  it.live("skips protected absolute instructions and keeps ordinary sources", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((tmp) => {
+        const config = path.join(tmp.path, "config")
+        const privateFile = path.join(config, "service.json")
+        const ordinary = path.join(tmp.path, "instructions.md")
+        return Effect.gen(function* () {
+          yield* Effect.promise(async () => {
+            await Bun.write(privateFile, "SYNTHETIC_INSTRUCTION_SECRET")
+            await Bun.write(ordinary, "ordinary instructions")
+          })
+          const discovery = yield* start()
+          const loaded = yield* readInitial(yield* discovery.load())
+          expect(loaded.text).toContain("ordinary instructions")
+          expect(loaded.text).not.toContain("SYNTHETIC_INSTRUCTION_SECRET")
+          expect(loaded.text).not.toContain(privateFile)
+        }).pipe(
+          Effect.provide(
+            instructionLayer({
+              config,
+              home: tmp.path,
+              isolation: true,
+              project: false,
+              claude: false,
+              instructions: [privateFile, ordinary],
+              locationServiceLayer: Layer.succeed(
+                Location.Service,
+                location({ directory: AbsolutePath.make(tmp.path) }),
+              ),
+            }),
+          ),
+        )
+      }),
+    ),
+  )
+
   it.live("loads global and upward project files and rescans them on change", () =>
     tmpdirScoped().pipe(
       Effect.flatMap((tmp) => {

@@ -12,6 +12,8 @@ import path from "path"
 import { fileURLToPath } from "url"
 import { Database } from "../database/database.js"
 import { Image } from "../image.js"
+import { ProtectedPaths } from "../isolation/paths.js"
+import { ProtectedFile } from "../isolation/file.js"
 import { Mime } from "../mime.js"
 import { Plugin } from "../plugin/service.js"
 import { PluginHooks } from "../plugin/hooks.js"
@@ -183,6 +185,7 @@ const readBlobAttachment = Effect.fn("SessionPrompt.readBlobAttachment")(functio
 
 const readFileAttachment = Effect.fn("SessionPrompt.readFileAttachment")(function* (uri: string) {
   const fs = yield* FSUtil.Service
+  const paths = yield* ProtectedPaths.Service
   const url = yield* Effect.try({
     try: () => new URL(uri),
     catch: () => new AttachmentError({ uri, message: `Invalid attachment URI: ${uri}` }),
@@ -199,12 +202,22 @@ const readFileAttachment = Effect.fn("SessionPrompt.readFileAttachment")(functio
     },
     catch: () => new AttachmentError({ uri, message: `Invalid file URI: ${uri}` }),
   })
+  yield* paths
+    .assert(target, "read")
+    .pipe(Effect.mapError(() => new AttachmentError({ uri, message: `Unable to read attachment: ${uri}` })))
   const info = yield* fs
     .stat(target)
     .pipe(Effect.mapError(() => new AttachmentError({ uri, message: `Unable to read attachment: ${uri}` })))
   if (info.type === "Directory") {
     const entries = yield* fs
       .readDirectoryEntries(target)
+      .pipe(
+        Effect.flatMap((entries) =>
+          Effect.filter(entries, (entry) =>
+            paths.classify(path.join(target, entry.name)).pipe(Effect.map((kind) => kind !== "secret")),
+          ),
+        ),
+      )
       .pipe(Effect.mapError(() => new AttachmentError({ uri, message: `Unable to read attachment: ${uri}` })))
     return {
       bytes: Buffer.from(
@@ -227,9 +240,9 @@ const readFileAttachment = Effect.fn("SessionPrompt.readFileAttachment")(functio
       uri,
       message: `Attachment exceeds the ${MAX_ATTACHMENT_BYTES} byte limit: ${uri}`,
     })
-  const bytes = yield* fs
-    .readFile(target)
-    .pipe(Effect.mapError(() => new AttachmentError({ uri, message: `Unable to read attachment: ${uri}` })))
+  const bytes = yield* ProtectedFile.read(paths, fs, target).pipe(
+    Effect.mapError(() => new AttachmentError({ uri, message: `Unable to read attachment: ${uri}` })),
+  )
   return { bytes, source: { type: "uri" as const, uri }, start, end, name: path.basename(target), mime: undefined }
 })
 

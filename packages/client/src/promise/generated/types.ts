@@ -3070,6 +3070,7 @@ export type ConfigEntry =
           portable_shell_scanner?: boolean
           codemode_vm?: boolean
           all_flags?: boolean
+          same_user_isolation?: boolean
           jolli_session?: boolean
           jolli_course_egress?: boolean
           jolli_login?: boolean

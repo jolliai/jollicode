@@ -60,6 +60,7 @@ describe("FileAccess.authorizeRead", () => {
         {
           action: "read",
           resources: ["README.md"],
+          paths: [absolute],
           save: ["*"],
           sessionID: invocation.sessionID,
           agent: invocation.agent,

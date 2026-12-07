@@ -5,12 +5,27 @@ import type { Mcp } from "@opencode/schema/mcp"
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { httpFetch } from "@opencode/util/effect/app-node-platform"
-import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Latch, Layer, Schema, Scope, Semaphore, Stream } from "effect"
+import {
+  Cause,
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  FiberSet,
+  Latch,
+  Layer,
+  Schema,
+  Scope,
+  Semaphore,
+  Stream,
+} from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { KeyedMutex } from "../effect/keyed-mutex.js"
 import { EnvironmentHost } from "../environment/host.js"
 import { Environment } from "../environment/index.js"
+import { ProtectedPaths } from "../isolation/paths.js"
 import { SharedCache } from "../shared-cache.js"
 import { canonicalJson } from "../util/canonical-json.js"
 import type { McpClient } from "./client.js"
@@ -167,7 +182,8 @@ export const layer = Layer.effect(
     const run = yield* FiberSet.makeRuntime<never, void, never>()
     const hostCapability = yield* EnvironmentHost.Service
     const spawner = yield* ChildProcessSpawner
-    const host = hostCapability.available ? Environment.local(spawner) : Environment.bare(spawner)
+    const paths = yield* ProtectedPaths.Service
+    const host = hostCapability.available ? Environment.local(spawner, paths) : Environment.bare(spawner)
     const fetch = yield* FetchHttpClient.Fetch
     const slots = new Map<string, Slot>()
     const endpointLoads = KeyedMutex.makeUnsafe<string>()
@@ -460,5 +476,5 @@ export const layer = Layer.effect(
 export const node = makeGlobalNode({
   service: Service,
   layer,
-  deps: [EnvironmentHost.node, CrossSpawnSpawner.node, httpFetch],
+  deps: [EnvironmentHost.node, CrossSpawnSpawner.node, httpFetch, ProtectedPaths.node],
 })

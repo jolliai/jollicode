@@ -38,6 +38,8 @@ export type Reply = typeof Reply.Type
 export interface AssertInput extends Omit<Request, "id" | "message" | "experimental"> {
   readonly id?: ID
   readonly agent?: Agent.ID
+  /** Host-resolved local paths; never reconstructed from display resources by the baseline. */
+  readonly paths?: readonly string[]
 }
 
 /** The requester fields of a permission request made by a tool call. */
@@ -281,6 +283,7 @@ const layer = Layer.effect(
         agent: input.agent,
         action: input.action,
         resources: input.resources,
+        paths: input.paths,
         source: row(input.source),
         execution,
       })

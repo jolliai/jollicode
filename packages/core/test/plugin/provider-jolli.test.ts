@@ -17,6 +17,7 @@ import { JolliCredentialTable } from "@opencode/core/plugin/jolli/sql"
 import { Hash } from "@opencode/util/hash"
 import { App } from "@opencode/core/app"
 import { Integration } from "@opencode/core/integration"
+import { Isolation } from "@opencode/core/isolation"
 import { ManagedCredential } from "@opencode/core/managed-credential"
 import { Model } from "@opencode/core/model"
 import { ModelResolver } from "@opencode/core/model-resolver"
@@ -88,6 +89,7 @@ const outbound = Layer.succeed(
 )
 const it = testEffect(
   makePluginTestLayer(undefined, undefined, [
+    Isolation.node.replace(Isolation.testLayer(true)),
     Global.node.replace(directory),
     httpClient.replace(outbound),
     App.node.replace(App.layer({ channel: "dev" })),

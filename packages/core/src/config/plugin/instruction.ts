@@ -12,6 +12,8 @@ import { Watcher } from "../../filesystem/watcher.js"
 import { InstructionDiscovery } from "../../instruction-discovery.js"
 import { Instructions } from "../../instructions/index.js"
 import { Location } from "../../location.js"
+import { ProtectedPaths } from "../../isolation/paths.js"
+import { ProtectedFile } from "../../isolation/file.js"
 
 type Loaded =
   | { readonly type: "available"; readonly files: InstructionDiscovery.File[] }
@@ -26,6 +28,7 @@ export const Plugin = define({
     yield* Effect.gen(function* () {
       const config = yield* Config.Service
       const fs = yield* FSUtil.Service
+      const paths = yield* ProtectedPaths.Service
       const global = yield* Global.Service
       const http = HttpClient.filterStatusOk(yield* HttpClient.HttpClient)
       const location = yield* Location.Service
@@ -67,7 +70,14 @@ export const Plugin = define({
 
       // A missing file may be mid-save and is transient; a denied file (e.g. outside a sandbox grant) stays absent.
       const read = Effect.fn("ConfigInstructionPlugin.read")(function* (filepath: string) {
-        return yield* fs.readFileString(filepath).pipe(
+        const allowed = yield* paths.assert(filepath, "read").pipe(
+          Effect.as(true),
+          Effect.catch((cause) =>
+            Effect.logWarning("instruction file skipped", { filepath, cause }).pipe(Effect.as(false)),
+          ),
+        )
+        if (!allowed) return "denied" as const
+        return yield* ProtectedFile.readString(paths, fs, filepath).pipe(
           Effect.map((content) => new InstructionDiscovery.File({ path: filepath, content })),
           Effect.catchIf(
             (error) => error.reason._tag === "NotFound" || FSUtil.isAccessDenied(error),

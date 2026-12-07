@@ -5,6 +5,10 @@ import path from "path"
 import { Effect } from "effect"
 import { type ParseError, parse } from "jsonc-parser"
 import { FSUtil } from "@opencode/util/fs-util"
+import { BrandEnv } from "@opencode/util/brand-env"
+import { Isolation } from "../isolation.js"
+import { ProtectedPaths } from "../isolation/paths.js"
+import { ProtectedFile } from "../isolation/file.js"
 
 type ParseSource =
   | {
@@ -20,19 +24,32 @@ type ParseSource =
 type SubstituteInput = ParseSource & {
   text: string
   env?: Record<string, string>
+  trusted?: boolean
   /** Collects the resolved path of every {file:path} the text reads. */
   references?: Set<string>
 }
 
 /** Apply {env:VAR} and {file:path} substitutions to config text. */
 export const substitute = Effect.fn("ConfigVariable.substitute")(function* (input: SubstituteInput) {
+  const isolation = yield* Isolation.Service
+  const blocked = new Set<string>()
   const env = (escape: boolean) =>
     input.text.replace(/\{env:([^}]+)\}/g, (_, name: string) => {
+      if (isolation.active() && !input.trusted && BrandEnv.isSensitive(name)) {
+        blocked.add(name)
+        return ""
+      }
       const value = (input.env?.[name] ?? process.env[name]) || ""
       return escape ? JSON.stringify(value).slice(1, -1) : value
     })
   // Escape only when raw values break the JSON (e.g. Windows paths), so configs that parse today keep their meaning.
   const raw = yield* substituteFiles(input, env(false))
+  yield* Effect.forEach(blocked, (variable) =>
+    Effect.logWarning("configuration environment reference blocked", {
+      source: input.type === "path" ? input.path : input.source,
+      variable,
+    }),
+  )
   const errors: ParseError[] = []
   if (input.text.includes("{env:")) parse(raw, errors, { allowTrailingComma: true })
   if (!errors.length) return raw
@@ -41,6 +58,7 @@ export const substitute = Effect.fn("ConfigVariable.substitute")(function* (inpu
 
 const substituteFiles = Effect.fnUntraced(function* (input: SubstituteInput, text: string) {
   const fs = yield* FSUtil.Service
+  const paths = yield* ProtectedPaths.Service
   const configDir = input.type === "path" ? path.dirname(input.path) : input.dir
   const configSource = input.type === "path" ? input.path : input.source
   let out = ""
@@ -65,7 +83,7 @@ const substituteFiles = Effect.fnUntraced(function* (input: SubstituteInput, tex
     input.references?.add(resolvedPath)
     // Like a missing {env:VAR}, a missing or unreadable file substitutes empty so one stale secret
     // reference cannot take down every Location that loads this config.
-    const fileContent = yield* fs.readFileString(resolvedPath).pipe(
+    const fileContent = yield* ProtectedFile.readString(paths, fs, resolvedPath).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("config file reference is missing or unreadable", {
           source: configSource,

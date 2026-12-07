@@ -2,6 +2,7 @@ import { expect } from "bun:test"
 import { orgScopeHeaders } from "@opencode/jolli/org-scoped-id"
 import { openerTextOf } from "@opencode/jolli/opener"
 import { Model } from "@opencode/schema/model"
+import { Document, Info } from "@opencode/schema/config"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Context, Effect, Layer } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
@@ -11,6 +12,7 @@ import { Git } from "../../../src/git.js"
 import { KV } from "../../../src/kv.js"
 import { Location } from "../../../src/location.js"
 import { ManagedCredential } from "../../../src/managed-credential.js"
+import { Isolation } from "../../../src/isolation.js"
 import { PermissionConstraints } from "../../../src/permission/constraints.js"
 import { Rpc } from "../../../src/rpc.js"
 import { Session } from "../../../src/session.js"
@@ -28,10 +30,10 @@ import { JolliCredentialIdentity } from "../../../src/plugin/jolli/credential-id
 import { JolliSessionOpen } from "../../../src/plugin/jolli/session-open.js"
 import type { AccountIdentity } from "../../../src/plugin/jolli/gateway-auth.js"
 import type { CatalogSnapshot } from "../../../src/plugin/jolli/cache.js"
-import { PluginTestLayer } from "../fixture.js"
+import { makePluginTestLayer } from "../fixture.js"
 import { testEffect } from "../../lib/effect.js"
 
-const it = testEffect(PluginTestLayer)
+const it = testEffect(makePluginTestLayer(undefined, undefined, [Isolation.node.replace(Isolation.testLayer(true))]))
 const binding = { courseId: "shared:math:7", assistantId: "shared:math:8" }
 const identity: AccountIdentity = {
   cacheIdentity: "account-a",
@@ -162,6 +164,63 @@ const fixture = Effect.gen(function* () {
   )
   return { api, auth, state, requests, loads }
 })
+
+it.live("requires isolation before opening a course or sending any gateway request", () =>
+  Effect.gen(function* () {
+    const location = yield* Location.Service
+    const store = yield* SessionStore.Service
+    const data = yield* fixture.pipe(Effect.provide(Isolation.testLayer(false)))
+    const id = Session.ID.create()
+
+    expect(yield* data.api.start({ ...binding, id, location }).pipe(Effect.flip)).toMatchObject({
+      _tag: "JolliApi.InvalidRequest",
+      message: Isolation.restartMessage,
+    })
+    expect(data.loads).toEqual([])
+    expect(data.requests).toEqual([])
+    expect(yield* store.get(id)).toBeUndefined()
+  }),
+)
+
+it.live("requires isolation before creating a course-task Session through the interactive RPC", () =>
+  Effect.gen(function* () {
+    const host = yield* JolliHost.Service
+    const store = yield* SessionStore.Service
+    const data = yield* fixture
+    const tasks = yield* JolliCourseTaskEntry.Service.pipe(
+      Effect.provide(JolliCourseTaskEntry.layer, { local: true }),
+      Effect.provide(LayerNode.compile(Git.node)),
+      Effect.provide(
+        Flag.testLayer([new Document({ type: "document", info: new Info({ experimental: { jolli_session: true } }) })]),
+      ),
+      Effect.provideService(JolliCourseTaskBinding.Service, () => Effect.succeed(undefined)),
+      Effect.provideService(PermissionConstraints.ConfirmationChannel, true),
+      Effect.provideService(JolliAuth.Service, data.auth),
+      Effect.provideService(JolliHost.Service, {
+        ...host,
+        load: () => Effect.die("Course-task start must reject before loading the gateway catalogue"),
+      }),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("Course-task start must reject before sending a gateway request")),
+      ),
+    )
+    const sessionID = Session.ID.create()
+
+    expect(
+      yield* tasks
+        .start({
+          ...binding,
+          sessionID,
+          assignmentId: "shared:math:9",
+          partId: "shared:math:10",
+          model: Model.Ref.parse("jolli-openai/grant#default"),
+        })
+        .pipe(Effect.provideService(Rpc.Interactive, true)),
+    ).toEqual({ error: Isolation.restartMessage })
+    expect(yield* store.get(sessionID)).toBeUndefined()
+  }),
+)
 
 const openerCases = [
   { name: "missing", text: undefined, expected: undefined },

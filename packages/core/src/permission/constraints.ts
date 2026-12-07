@@ -10,6 +10,9 @@ import { Database } from "../database/database.js"
 import { JolliSessionGate } from "../plugin/jolli/session-gate.js"
 import { modelSwitchAction } from "../plugin/jolli/course-model-switch.js"
 import { SUBMIT_TASK_PERMISSION } from "@opencode/jolli/assignment"
+import { Isolation } from "../isolation.js"
+import { ProtectedPaths } from "../isolation/paths.js"
+import { WritableRoots } from "../writable-roots.js"
 
 export type Decision = "allow" | "ask" | "interactive-required" | "mandatory-deny"
 export interface Constraint {
@@ -68,6 +71,7 @@ export interface Input {
   readonly agent?: Agent.ID
   readonly action: string
   readonly resources: ReadonlyArray<string>
+  readonly paths?: readonly string[]
   readonly source?: Permission.Source
   readonly execution?: Execution
 }
@@ -102,6 +106,9 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const database = yield* Database.Service
+    const isolation = yield* Isolation.Service
+    const paths = yield* ProtectedPaths.Service
+    const roots = yield* WritableRoots.Service
     const confirmationChannel = yield* ConfirmationChannel
     const callbacks = new Map<
       object,
@@ -182,7 +189,54 @@ const layer = Layer.effect(
             .evaluate(input)
             .pipe(Effect.map((result) => ({ effect: result.effect, message: result.message, key: result.key }))),
         )
-        const decisions = [baseline, ...registered]
+        const filePolicy = yield* Effect.gen(function* (): Effect.fn.Return<Constraint, Error> {
+          if (!isolation.active() || !input.paths?.length) return { effect: "allow" }
+          const write = ["edit", "write", "session.move", "cd"].includes(input.action)
+          const kinds = yield* Effect.forEach(input.paths, (file) => paths.classify(file))
+          if (kinds.some((kind) => kind === "secret" || (write && kind === "readonly")))
+            return {
+              effect: "mandatory-deny",
+              message: "This path is protected by same-user isolation.",
+              key: "isolation-protected-path",
+            }
+          if (input.action === "edit" || input.action === "write") {
+            const blocked = yield* Effect.forEach(input.paths, (file) =>
+              paths.assert(file, "write").pipe(
+                Effect.as(false),
+                Effect.orElseSucceed(() => true),
+              ),
+            )
+            if (blocked.some(Boolean))
+              return {
+                effect: "mandatory-deny",
+                message: "This change would affect a protected path or its ancestor.",
+                key: "isolation-protected-path",
+              }
+          }
+          if (!write) return { effect: "allow" }
+          const internal = yield* Effect.forEach(input.paths, (file) => roots.contains(file, input.sessionID))
+          if (internal.every(Boolean)) return { effect: "allow" }
+          return confirmationChannel
+            ? {
+                effect: "interactive-required",
+                message: "Confirm this change outside the session's writable roots.",
+                key: "isolation-external-write",
+              }
+            : {
+                effect: "mandatory-deny",
+                message: "Changes outside writable roots require a local interactive client.",
+                key: "isolation-external-write",
+              }
+        }).pipe(
+          Effect.catch(() =>
+            Effect.succeed<Constraint>({
+              effect: "mandatory-deny",
+              message: "Same-user isolation could not verify this path.",
+              key: "isolation-unverified-path",
+            }),
+          ),
+        )
+        const decisions = [baseline, filePolicy, ...registered]
         if (version !== revision) return yield* evaluate(input)
         const result = decisions.reduce<Constraint>(
           (current, next) => (rank[next.effect] > rank[current.effect] ? next : current),
@@ -216,4 +270,8 @@ const layer = Layer.effect(
   }),
 )
 
-export const node = makeLocationNode({ service: Service, layer, deps: [Database.node, confirmationChannelNode] })
+export const node = makeLocationNode({
+  service: Service,
+  layer,
+  deps: [Database.node, confirmationChannelNode, Isolation.node, ProtectedPaths.node, WritableRoots.node],
+})

@@ -1,15 +1,18 @@
 import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
-import { Effect } from "effect"
+import { Effect, Layer, Stream } from "effect"
 import { ChildProcess } from "effect/process"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Environment } from "@opencode/core/environment/index"
+import { EnvironmentFiles } from "@opencode/core/environment/files"
 import { Location } from "@opencode/core/location"
 import { Ripgrep } from "@opencode/core/ripgrep"
 import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { RelativePath } from "@opencode/core/schema"
+import { Isolation } from "@opencode/core/isolation"
+import { Global } from "@opencode/util/global"
 import { GrepTool } from "@opencode/core/tool/plugin/grep"
 import { tmpdirScoped, withTempDir } from "./fixture/tmpdir"
 import { childEnvFixture, withEnv } from "./fixture/env"
@@ -19,8 +22,353 @@ import { tempLocationLayer } from "./fixture/location"
 const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Ripgrep.node, Environment.node]), [Location.node.replace(tempLocationLayer)]),
 )
+const isolated = testEffect(Layer.empty)
+const provideIsolation = (home: string) =>
+  Effect.provide(
+    AppNodeBuilder.build(LayerNode.group([Ripgrep.node, Environment.node]), [
+      Location.node.replace(tempLocationLayer),
+      Isolation.node.replace(Isolation.testLayer(true)),
+      Global.node.replace(
+        Global.layerWith({
+          home,
+          config: path.join(home, "config"),
+          data: path.join(home, "data"),
+          state: path.join(home, "state"),
+          cache: path.join(home, "cache"),
+          tmp: path.join(home, "tmp"),
+        }),
+      ),
+    ]),
+  )
 
 describe("Ripgrep", () => {
+  isolated.live("feeds verified streams to rg and preserves file scopes, regexes and the global match limit", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const cwd = path.join(tmp.path, "project")
+      yield* Effect.promise(() =>
+        Promise.all([
+          Bun.write(path.join(cwd, "src", "match.ts"), "NeeDle\nneedle\n"),
+          Bun.write(path.join(cwd, "src", ".hidden.ts"), "needle\nneedle\n"),
+          Bun.write(path.join(cwd, "src", "skip.txt"), "needle\nneedle\n"),
+          Bun.write(path.join(cwd, ".git", "config.ts"), "needle\n"),
+        ]),
+      )
+      yield* Effect.gen(function* () {
+        const original = yield* Environment.Service
+        const ripgrep = yield* Ripgrep.Service
+        const stream = original.files.stream
+        if (!stream) return yield* Effect.die("Local file streaming is missing")
+        const opened: string[] = []
+        const environment = {
+          ...original,
+          spawner: {
+            ...original.spawner,
+            spawn: (command: ChildProcess.Command) => {
+              if (command._tag === "StandardCommand" && !command.args.includes("--files")) {
+                expect(command.args.at(-1)).toBe("-")
+                expect(command.options.stdin).toBe("pipe")
+              }
+              return original.spawner.spawn(command)
+            },
+          },
+          files: {
+            ...original.files,
+            stream: (file: string) => {
+              opened.push(file)
+              return stream(file)
+            },
+          },
+        }
+        const matches = yield* ripgrep.grep({
+          environment,
+          cwd,
+          file: "src",
+          include: "*.ts",
+          pattern: "n(e+)dle",
+          caseSensitive: false,
+          limit: 10,
+        })
+        expect(matches.map((match) => match.entry.path).sort()).toEqual([
+          RelativePath.make("src/.hidden.ts"),
+          RelativePath.make("src/.hidden.ts"),
+          RelativePath.make("src/match.ts"),
+          RelativePath.make("src/match.ts"),
+        ])
+        expect(opened).toHaveLength(2)
+        expect(matches.find((match) => match.entry.path === "src/match.ts")?.submatches[0]?.text).toBe("NeeDle")
+        const file = yield* ripgrep.grep({
+          environment,
+          cwd,
+          file: "src/match.ts",
+          pattern: "NeeDle",
+          literal: true,
+          limit: 10,
+        })
+        expect(file.map((match) => match.entry.path)).toEqual([RelativePath.make("src/match.ts")])
+        const absolute = yield* ripgrep.grep({
+          environment,
+          cwd,
+          file: path.join(cwd, "src", "match.ts"),
+          pattern: "NeeDle",
+          literal: true,
+          limit: 10,
+        })
+        expect(absolute.map((match) => match.entry.path)).toEqual([RelativePath.make("src/match.ts")])
+        opened.splice(0)
+        const limited = yield* ripgrep.grep({
+          environment,
+          cwd,
+          include: "*.ts",
+          pattern: "needle",
+          caseSensitive: false,
+          limit: 1,
+        })
+        expect(limited).toHaveLength(1)
+        expect(opened).toHaveLength(1)
+        expect(
+          yield* ripgrep.grep({ environment, cwd, include: "*.missing", pattern: "(", limit: 10 }).pipe(Effect.flip),
+        ).toBeInstanceOf(Ripgrep.InvalidPatternError)
+      }).pipe(provideIsolation(tmp.path))
+    }),
+  )
+
+  isolated.live("fails the entire grep when a verified input stream fails after emitting bytes", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const cwd = path.join(tmp.path, "project")
+      yield* Effect.promise(() => Bun.write(path.join(cwd, "match.txt"), "needle\n"))
+      yield* Effect.gen(function* () {
+        const original = yield* Environment.Service
+        const ripgrep = yield* Ripgrep.Service
+        const stream = original.files.stream
+        if (!stream) return yield* Effect.die("Local file streaming is missing")
+        const environment = {
+          ...original,
+          files: {
+            ...original.files,
+            stream: (file: string) =>
+              stream(file).pipe(
+                Stream.concat(
+                  Stream.fail(
+                    new EnvironmentFiles.Failed({
+                      path: file,
+                      cause: new Error("synthetic verified read failure"),
+                    }),
+                  ),
+                ),
+              ),
+          },
+        }
+        const error = yield* ripgrep.grep({ environment, cwd, pattern: "needle", limit: 10 }).pipe(Effect.flip)
+        expect(error).toBeInstanceOf(Ripgrep.Error)
+        expect(error.message).toBe("Unable to read a search candidate")
+      }).pipe(provideIsolation(tmp.path))
+    }),
+  )
+
+  isolated.live("skips candidates removed after listing", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const cwd = path.join(tmp.path, "project")
+      yield* Effect.promise(() =>
+        Promise.all([
+          Bun.write(path.join(cwd, "match.txt"), "needle\n"),
+          Bun.write(path.join(cwd, "removed.txt"), "needle\n"),
+        ]),
+      )
+      yield* Effect.gen(function* () {
+        const original = yield* Environment.Service
+        const ripgrep = yield* Ripgrep.Service
+        const stream = original.files.stream
+        if (!stream) return yield* Effect.die("Local file streaming is missing")
+        const environment = {
+          ...original,
+          files: {
+            ...original.files,
+            stream: (file: string) =>
+              file.endsWith("removed.txt")
+                ? Stream.unwrap(Effect.promise(() => fs.rm(file)).pipe(Effect.as(stream(file))))
+                : stream(file),
+          },
+        }
+        const matches = yield* ripgrep.grep({ environment, cwd, pattern: "needle", limit: 10 })
+        expect(matches.map((match) => match.entry.path)).toEqual([RelativePath.make("match.txt")])
+      }).pipe(provideIsolation(tmp.path))
+    }),
+  )
+
+  describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)("unreadable candidates", () => {
+    isolated.live("skips candidates the current user cannot read", () =>
+      Effect.gen(function* () {
+        const tmp = yield* tmpdirScoped()
+        const cwd = path.join(tmp.path, "project")
+        const locked = path.join(cwd, "locked.txt")
+        yield* Effect.promise(async () => {
+          await Bun.write(path.join(cwd, "match.txt"), "needle\n")
+          await Bun.write(locked, "needle\n")
+          await fs.chmod(locked, 0o000)
+        })
+        yield* Effect.addFinalizer(() => Effect.promise(() => fs.chmod(locked, 0o600)))
+        yield* Effect.gen(function* () {
+          const environment = yield* Environment.Service
+          const ripgrep = yield* Ripgrep.Service
+          const matches = yield* ripgrep.grep({ environment, cwd, pattern: "needle", limit: 10 })
+          expect(matches.map((match) => match.entry.path)).toEqual([RelativePath.make("match.txt")])
+        }).pipe(provideIsolation(tmp.path))
+      }),
+    )
+  })
+
+  isolated.live("excludes protected descendants of every search root before callbacks and limits", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const config = path.join(tmp.path, "config")
+      yield* Effect.promise(async () => {
+        await Bun.write(path.join(config, "service.json"), "needle SYNTHETIC_SECRET")
+        await Bun.write(path.join(config, "ordinary.txt"), "needle ordinary")
+      })
+      return yield* Effect.gen(function* () {
+        const environment = yield* Environment.Service
+        const ripgrep = yield* Ripgrep.Service
+        for (const cwd of [tmp.path, config]) {
+          const expected = path.relative(cwd, path.join(config, "ordinary.txt")).replaceAll("\\", "/")
+          const seen: string[] = []
+          expect(
+            (yield* ripgrep.find({
+              environment,
+              cwd,
+              pattern: "**/*",
+              hidden: true,
+              limit: 1,
+              onEntry: (entry) =>
+                Effect.sync(() => {
+                  seen.push(entry.path)
+                }),
+            })).map((entry) => entry.path),
+          ).toEqual([RelativePath.make(expected)])
+          expect(seen).toEqual([expected])
+          expect(
+            (yield* ripgrep.glob({ environment, cwd, pattern: "**/*", hidden: true, limit: 1 })).map(
+              (entry) => entry.path,
+            ),
+          ).toEqual([RelativePath.make(expected)])
+          const matches = yield* ripgrep.grep({ environment, cwd, pattern: "needle", include: "**/*", limit: 1 })
+          expect(matches.map((match) => match.entry.path)).toEqual([RelativePath.make(expected)])
+          expect(matches[0]?.text).not.toContain("SYNTHETIC_SECRET")
+        }
+        const error = yield* ripgrep
+          .grep({ environment, cwd: config, file: "service.json", pattern: "needle", limit: 1 })
+          .pipe(Effect.flip)
+        expect(error).toBeInstanceOf(Ripgrep.Error)
+      }).pipe(
+        Effect.provide(
+          AppNodeBuilder.build(LayerNode.group([Ripgrep.node, Environment.node]), [
+            Location.node.replace(tempLocationLayer),
+            Isolation.node.replace(Isolation.testLayer(true)),
+            Global.node.replace(
+              Global.layerWith({
+                home: tmp.path,
+                config,
+                data: path.join(tmp.path, "data"),
+                state: path.join(tmp.path, "state"),
+                cache: path.join(tmp.path, "cache"),
+                tmp: path.join(tmp.path, "tmp"),
+              }),
+            ),
+          ]),
+        ),
+      )
+    }),
+  )
+
+  // Creating file symlinks can require elevation on Windows.
+  if (process.platform !== "win32")
+    isolated.live("filters followed aliases by their real target before indexing", () =>
+      Effect.gen(function* () {
+        const tmp = yield* tmpdirScoped()
+        const cwd = path.join(tmp.path, "project")
+        const config = path.join(tmp.path, "config")
+        yield* Effect.promise(async () => {
+          await Bun.write(path.join(config, "service.json"), "needle SYNTHETIC_SECRET")
+          await Bun.write(path.join(cwd, "ordinary.txt"), "needle ordinary")
+          await fs.symlink(path.join(config, "service.json"), path.join(cwd, "alias.txt"))
+        })
+        return yield* Effect.gen(function* () {
+          const environment = yield* Environment.Service
+          const ripgrep = yield* Ripgrep.Service
+          const seen: string[] = []
+          expect(
+            (yield* ripgrep.find({
+              environment,
+              cwd,
+              pattern: "*",
+              follow: true,
+              limit: 1,
+              onEntry: (entry) =>
+                Effect.sync(() => {
+                  seen.push(entry.path)
+                }),
+            })).map((entry) => entry.path),
+          ).toEqual([RelativePath.make("ordinary.txt")])
+          expect(seen).toEqual(["ordinary.txt"])
+          expect(
+            (yield* ripgrep.glob({ environment, cwd, pattern: "*.txt", follow: true, limit: 1 })).map(
+              (entry) => entry.path,
+            ),
+          ).toEqual([RelativePath.make("ordinary.txt")])
+          expect(
+            yield* ripgrep
+              .grep({ environment, cwd, file: "alias.txt", pattern: "needle", limit: 1 })
+              .pipe(Effect.isFailure),
+          ).toBe(true)
+        }).pipe(
+          Effect.provide(
+            AppNodeBuilder.build(LayerNode.group([Ripgrep.node, Environment.node]), [
+              Location.node.replace(tempLocationLayer),
+              Isolation.node.replace(Isolation.testLayer(true)),
+              Global.node.replace(Global.layerWith({ config })),
+            ]),
+          ),
+        )
+      }),
+    )
+
+  isolated.live("stops the isolated file listing once the match limit is reached", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const cwd = path.join(tmp.path, "project")
+      yield* Effect.promise(() =>
+        Promise.all(["a.ts", "b.ts", "c.ts"].map((name) => Bun.write(path.join(cwd, name), "needle\n"))),
+      )
+      yield* Effect.gen(function* () {
+        const original = yield* Environment.Service
+        const ripgrep = yield* Ripgrep.Service
+        // The listing never ends after its names, like a huge tree: only a search that streams names can finish.
+        const environment = {
+          ...original,
+          spawner: {
+            ...original.spawner,
+            spawn: (command: ChildProcess.Command) =>
+              original.spawner
+                .spawn(command)
+                .pipe(
+                  Effect.map((handle) =>
+                    command._tag === "StandardCommand" && command.args.includes("--files")
+                      ? { ...handle, stdout: Stream.concat(handle.stdout, Stream.never) }
+                      : handle,
+                  ),
+                ),
+          },
+        }
+        const matches = yield* ripgrep
+          .grep({ environment, cwd, pattern: "needle", limit: 1 })
+          .pipe(Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.die("listing was collected") }))
+        expect(matches).toHaveLength(1)
+      }).pipe(provideIsolation(tmp.path))
+    }),
+  )
+
   it.live("filters the local child environment and leaves remote inheritance to the remote spawner", () =>
     withEnv(childEnvFixture, () =>
       Effect.gen(function* () {

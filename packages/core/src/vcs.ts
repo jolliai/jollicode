@@ -10,6 +10,7 @@ import { VcsEvent } from "@opencode/schema/vcs-event"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Environment } from "./environment/index.js"
+import { ProtectedPaths } from "./isolation/paths.js"
 import { Location } from "./location.js"
 import { Project } from "./project.js"
 import { Bus } from "./bus.js"
@@ -62,6 +63,7 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const environment = yield* Environment.Service
     const fs = yield* FSUtil.Service
+    const paths = yield* ProtectedPaths.Service
     const location = yield* Location.Service
     const bus = yield* Bus.Service
     const root = yield* Effect.scope
@@ -78,6 +80,17 @@ const layer = Layer.effect(
     const decodeInfo = Schema.decodeUnknownEffect(Schema.toType(Info))
     const decodeBase = Schema.decodeUnknownEffect(Schema.NullOr(Base))
     const decodeBranches = Schema.decodeUnknownEffect(BranchList)
+    // Providers read the working tree with their own processes. A worktree name that now resolves to a secret
+    // (a link or hard link into protected storage) shows neither bytes nor line counts, and one whose policy cannot
+    // be determined fails closed. A deleted file's content comes from history, not the working tree. Closing the
+    // race between the provider's read and this check needs the planned process sandbox.
+    const readable = (row: { readonly file: string; readonly status: string }) =>
+      !environment.local || !paths.active() || row.status === "deleted"
+        ? Effect.succeed(true)
+        : paths.classify(path.join(scope.worktree, row.file)).pipe(
+            Effect.map((kind) => kind !== "secret"),
+            Effect.orElseSucceed(() => false),
+          )
     const decodeStatus = Schema.decodeUnknownEffect(Schema.Array(FileStatus))
     const decodeDiff = Schema.decodeUnknownEffect(Schema.Array(FileDiff.Info))
     const state: State.Interface<Data, VcsEditor> = State.create<Data, VcsEditor>({
@@ -231,17 +244,21 @@ const layer = Layer.effect(
       }),
       status: Effect.fn("Vcs.status")(function* () {
         const provider = selected()
-        if (provider)
-          return yield* protect(
-            provider,
-            "status",
-            provider.status(scope).pipe(
-              Effect.flatMap(decodeStatus),
-              Effect.map((rows) => Array.from(rows)),
-            ),
-            [],
-          )
-        return []
+        if (!provider) return []
+        const rows = yield* protect(
+          provider,
+          "status",
+          provider.status(scope).pipe(
+            Effect.flatMap(decodeStatus),
+            Effect.map((rows) => Array.from(rows)),
+          ),
+          [],
+        )
+        return yield* Effect.forEach(
+          rows,
+          (row) => readable(row).pipe(Effect.map((shown) => (shown ? row : { ...row, additions: 0, deletions: 0 }))),
+          { concurrency: 16 },
+        )
       }),
       diff: Effect.fn("Vcs.diff")(function* (mode: Mode, options?: DiffOptions) {
         const provider = selected()
@@ -260,8 +277,18 @@ const layer = Layer.effect(
             })
             .pipe(Effect.flatMap(decodeDiff)),
         )
+        const visible = yield* Effect.forEach(
+          rows,
+          (row) =>
+            readable(row).pipe(
+              Effect.map((shown) =>
+                shown ? row : { ...row, patch: emptyPatch(row.file), additions: 0, deletions: 0 },
+              ),
+            ),
+          { concurrency: 16 },
+        )
         let total = 0
-        return rows.map((row) => {
+        return visible.map((row) => {
           const bytes = Buffer.byteLength(row.patch)
           if (total + bytes > MAX_TOTAL_PATCH_BYTES) return { ...row, patch: emptyPatch(row.file) }
           total += bytes
@@ -275,5 +302,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer: layer,
-  deps: [Environment.node, FSUtil.node, Location.node, Bus.node],
+  deps: [Environment.node, FSUtil.node, Location.node, Bus.node, ProtectedPaths.node],
 })

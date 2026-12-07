@@ -13,6 +13,9 @@ import { Instance } from "../instance/service.js"
 import { Location } from "../location.js"
 import { LocationServiceMap } from "../location-service-map.js"
 import { Project } from "../project.js"
+import { Isolation } from "../isolation.js"
+import { Permission } from "../permission.js"
+import { WritableRoots } from "../writable-roots.js"
 import { AbsolutePath, RelativePath } from "../schema.js"
 import { NotFoundError } from "./error.js"
 import { SessionEvent } from "./event.js"
@@ -36,8 +39,12 @@ export class DestinationNotDirectoryError extends Schema.TaggedError<Destination
 
 export class DestinationUnavailableError extends Schema.TaggedError<DestinationUnavailableError>()(
   "Session.DestinationUnavailableError",
-  { directory: AbsolutePath },
-) {}
+  { directory: AbsolutePath, reason: Schema.optional(Schema.String) },
+) {
+  override get message() {
+    return this.reason ?? `Directory is unavailable: ${this.directory}`
+  }
+}
 
 export interface Interface {
   readonly move: (input: {
@@ -66,6 +73,7 @@ const layer = Layer.effect(
     const admission = yield* SessionInbox.Service
     const database = yield* Database.Service
     const bus = yield* Bus.Service
+    const isolation = yield* Isolation.Service
 
     const get = Effect.fn("SessionMove.get")(function* (sessionID: Session.ID) {
       const session = yield* store.get(sessionID)
@@ -81,6 +89,21 @@ const layer = Layer.effect(
       const directory = AbsolutePath.make(
         FileAccess.resolvePath(session.location.directory, input.directory.trim(), global.home),
       )
+      if (isolation.active())
+        yield* Effect.gen(function* () {
+          const roots = yield* WritableRoots.Service
+          yield* roots.pin(session.id)
+          const permission = yield* Permission.Service
+          yield* permission.assert({
+            sessionID: session.id,
+            action: "session.move",
+            resources: [directory],
+            paths: [directory],
+          })
+        }).pipe(
+          instances.provide(session),
+          Effect.mapError((error) => new DestinationUnavailableError({ directory, reason: error.message })),
+        )
       const info = yield* fs.stat(directory).pipe(Effect.orElseSucceed(() => undefined))
       if (!info) return yield* new DestinationNotFoundError({ directory })
       if (info.type !== "Directory") return yield* new DestinationNotDirectoryError({ directory })
@@ -200,5 +223,6 @@ export const node = makeGlobalNode({
     Database.node,
     Bus.node,
     SessionProjector.node,
+    Isolation.node,
   ],
 })

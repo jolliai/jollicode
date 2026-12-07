@@ -6,6 +6,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { AppNodeBuilder } from "../../src/effect/app-node-builder.js"
 import { Bus } from "../../src/bus.js"
 import { ManagedCredential } from "../../src/managed-credential.js"
+import { Isolation } from "../../src/isolation.js"
 import { Credential } from "../../src/credential.js"
 import { Database } from "../../src/database/database.js"
 import { JolliCredentialPolicy } from "../../src/plugin/jolli/credential-policy.js"
@@ -48,7 +49,7 @@ export const layer = AppNodeBuilder.build(
     JolliGroupChatCache.node,
     httpClient,
   ]),
-  [Global.node.replace(global)],
+  [Global.node.replace(global), Isolation.node.replace(Isolation.testLayer(true))],
 )
 export const org = { tenantSlug: "school", orgSlug: "course" }
 export const other = { tenantSlug: "school", orgSlug: "other" }

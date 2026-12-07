@@ -8,6 +8,7 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Config } from "@opencode/core/config"
 import { Environment } from "@opencode/core/environment/index"
 import { FileAccess } from "@opencode/core/file-access"
+import { FileWrite } from "@opencode/core/file-write"
 import { FileMutation } from "@opencode/core/file-mutation"
 import { Flag } from "@opencode/core/flag"
 import { Formatter } from "@opencode/core/formatter"
@@ -28,6 +29,7 @@ const patchToolNode = makeLocationNode({
   deps: [
     Tool.node,
     FileAccess.node,
+    FileWrite.node,
     FileMutation.node,
     Environment.node,
     Formatter.node,

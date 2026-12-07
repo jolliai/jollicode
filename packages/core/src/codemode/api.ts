@@ -2,6 +2,7 @@ export * as CodeModeApi from "./api.js"
 
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer } from "effect"
+import { Isolation } from "../isolation.js"
 
 export interface Interface {
   readonly fetch: (request: Request) => Effect.Effect<Response, Error>
@@ -15,14 +16,28 @@ const failing = (message: string): Interface => ({ fetch: () => Effect.fail(new 
 export const unavailable = failing("opencode:// URLs are unavailable in this environment.")
 
 export const disabled = failing(
-  'opencode:// URLs are off. In a local or dev build, enable them with OPENCODE_FLAGS=opencode_api or "experimental": { "opencode_api": true }.',
+  "opencode:// URLs are off. The opencode_api flag works only in local builds, and same-user isolation, which local and dev builds always enable, turns it off.",
 )
 
-export const node = makeGlobalNode({
-  service: Service,
-  layer: Layer.succeed(Service, unavailable),
-  deps: [],
-})
+export const configured = (api: Interface = unavailable) =>
+  makeGlobalNode({
+    service: Service,
+    layer: Layer.effect(
+      Service,
+      Effect.gen(function* () {
+        const isolation = yield* Isolation.Service
+        return Service.of({
+          fetch: (request) =>
+            isolation.active()
+              ? Effect.fail(new Error("opencode:// URLs are disabled by same-user isolation."))
+              : api.fetch(request),
+        })
+      }),
+    ),
+    deps: [Isolation.node],
+  })
+
+export const node = configured()
 
 /**
  * The API path and query an `opencode:///api/...` URL names, with `/api/session/current` naming the calling session.

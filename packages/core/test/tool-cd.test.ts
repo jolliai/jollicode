@@ -10,6 +10,7 @@ import { WorkspaceConnector } from "@opencode/core/environment/workspace-connect
 import { Environment, makeMemoryDriver } from "@opencode/core/environment/index"
 import { FileAccess } from "@opencode/core/file-access"
 import { Flag } from "@opencode/core/flag"
+import { Isolation } from "@opencode/core/isolation"
 import { Location } from "@opencode/core/location"
 import { Machines } from "@opencode/core/machine/machines"
 import { Permission } from "@opencode/core/permission"
@@ -25,6 +26,7 @@ import { SessionTable } from "@opencode/core/session/sql"
 import { toSessionError } from "@opencode/core/session/to-session-error"
 import { Tool } from "@opencode/core/tool"
 import { CdTool } from "@opencode/core/tool/plugin/cd"
+import { OpenCodeTools } from "@opencode/core/tool/plugin/opencode"
 import { execute } from "@opencode/core/tool/runtime"
 import { Worktree } from "@opencode/core/worktree"
 import { Workspace } from "@opencode/core/workspace"
@@ -71,6 +73,8 @@ const buildLayer = (options: {
   readonly machinesFlag?: boolean
   readonly assertions?: Permission.AssertInput[]
   readonly permissionBehavior?: "allow" | "block" | "correct"
+  readonly realPermissions?: boolean
+  readonly isolated?: boolean
   readonly worktrees?: readonly AbsolutePath[]
 }) =>
   AppNodeBuilder.build(
@@ -103,24 +107,29 @@ const buildLayer = (options: {
         }),
       ),
       Flag.node.replace(Flag.testLayer([], { overrides: options.machinesFlag === false ? "-machines" : "machines" })),
-      Permission.node.replace(
-        Layer.mock(Permission.Service, {
-          assert: (input) => {
-            options.assertions?.push(input)
-            if (options.permissionBehavior === "block" && input.action === "external_directory")
-              return Effect.fail(
-                new Permission.BlockedError({
-                  permission: input.action,
-                  resources: [...input.resources],
-                  rules: [],
-                }),
-              )
-            if (options.permissionBehavior === "correct" && input.action === "external_directory")
-              return Effect.fail(new Permission.CorrectedError({ feedback: "Stay inside this repo." }))
-            return Effect.void
-          },
-        }),
-      ),
+      Isolation.node.replace(Isolation.testLayer(options.isolated)),
+      ...(options.realPermissions
+        ? []
+        : [
+            Permission.node.replace(
+              Layer.mock(Permission.Service, {
+                assert: (input) => {
+                  options.assertions?.push(input)
+                  if (options.permissionBehavior === "block" && input.action === "external_directory")
+                    return Effect.fail(
+                      new Permission.BlockedError({
+                        permission: input.action,
+                        resources: [...input.resources],
+                        rules: [],
+                      }),
+                    )
+                  if (options.permissionBehavior === "correct" && input.action === "external_directory")
+                    return Effect.fail(new Permission.CorrectedError({ feedback: "Stay inside this repo." }))
+                  return Effect.void
+                },
+              }),
+            ),
+          ]),
       ...(options.worktrees
         ? [
             Worktree.node.replace(
@@ -177,6 +186,80 @@ const registerCd = Effect.gen(function* () {
 })
 
 describe("CdTool", () => {
+  it.live("keeps isolated workspace paths and permission resources separate from the local host", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const outside = yield* tmpdirScoped()
+      const calls: string[] = []
+      const memory = makeMemoryDriver()
+      const directory = AbsolutePath.make(tmp.path)
+      const sessionID = SessionSchema.ID.make("ses_cd_isolated_workspace")
+      yield* Effect.gen(function* () {
+        yield* seedSession(directory, sessionID)
+        const workspaces = yield* Workspace.Service
+        const workspaceID = yield* workspaces.create({ provider: "fake" })
+        yield* Environment.workspace(workspaceID, memory).files.mkdir("/workspace/next")
+        const agents = yield* Agent.Service
+        yield* agents.transform((editor) =>
+          editor.update(Agent.ID.make("build"), (agent) => {
+            agent.permissions = [
+              { action: "*", resource: "*", effect: "allow" },
+              { action: "cd", resource: "*", effect: "deny" },
+              { action: "cd", resource: `${workspaceID}:/workspace/next`, effect: "allow" },
+            ]
+          }),
+        )
+        const cd = yield* registerCd
+        if (!cd) throw new Error("expected cd tool")
+        const sessions = yield* Session.Service
+        const context = makeContext(sessionID)
+        yield* agents.transform((editor) =>
+          editor.update(Agent.ID.make("build"), (agent) => {
+            agent.permissions = [...agent.permissions, { action: "external_directory", resource: "*", effect: "deny" }]
+          }),
+        )
+        const blocked = yield* execute(cd, { path: `${workspaceID}:/workspace/next` }, context).pipe(Effect.flip)
+        expect(toSessionError(blocked).message).toContain("external_directory")
+        expect(yield* sessions.cwd(sessionID)).toBeUndefined()
+        yield* agents.transform((editor) =>
+          editor.update(Agent.ID.make("build"), (agent) => {
+            agent.permissions = [...agent.permissions, { action: "external_directory", resource: "*", effect: "allow" }]
+          }),
+        )
+        const result = yield* execute(cd, { path: `${workspaceID}:/workspace/next` }, makeContext(sessionID))
+        expect(result.output).toEqual({
+          cwd: `${workspaceID}:/workspace/next`,
+          environment: Environment.ID.make(workspaceID),
+        })
+        expect(yield* sessions.cwd(sessionID)).toEqual({
+          absolute: AbsolutePath.make("/workspace/next"),
+          environment: { id: Environment.ID.make(workspaceID) },
+        })
+        expect(calls).toEqual(["create", "connect"])
+        yield* agents.transform((editor) =>
+          editor.update(Agent.ID.make("build"), (agent) => {
+            agent.permissions = [{ action: "*", resource: "*", effect: "allow" }]
+          }),
+        )
+        const denied = yield* execute(cd, { path: `local:${outside.path}` }, makeContext(sessionID)).pipe(Effect.flip)
+        expect(toSessionError(denied).message).toContain("local interactive client")
+        expect(yield* sessions.cwd(sessionID)).toEqual({
+          absolute: AbsolutePath.make("/workspace/next"),
+          environment: { id: Environment.ID.make(workspaceID) },
+        })
+      }).pipe(
+        Effect.provide(
+          buildLayer({
+            directory,
+            driver: makeSandboxDriver(calls, memory),
+            realPermissions: true,
+            isolated: true,
+          }),
+        ),
+      )
+    }),
+  )
+
   it.live("stays unregistered when the machines flag is off", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
@@ -371,6 +454,44 @@ describe("CdTool", () => {
         yield* execute(cd, { path: sandboxWorktreePath }, makeContext(sessionID))
         expect(sandboxAssertions.some((item) => item.action === "external_directory")).toBe(true)
       }).pipe(Effect.provide(sandboxLayer))
+    }),
+  )
+
+  it.live("keeps a configured external_directory denial for isolated session moves", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const outside = yield* tmpdirScoped()
+      const directory = AbsolutePath.make(tmp.path)
+      const sessionID = SessionSchema.ID.make("ses_move_isolated_external")
+      yield* Effect.gen(function* () {
+        yield* seedSession(directory, sessionID)
+        const agents = yield* Agent.Service
+        yield* agents.transform((editor) =>
+          editor.update(Agent.ID.make("build"), (agent) => {
+            agent.permissions = [
+              { action: "*", resource: "*", effect: "allow" },
+              { action: "external_directory", resource: "*", effect: "deny" },
+            ]
+          }),
+        )
+        const plugins = yield* Plugin.Service
+        yield* OpenCodeTools.Plugin.effect(yield* PluginHost.make(plugins, OpenCodeTools.Plugin.id))
+        const move = (yield* (yield* Tool.Service).list()).find((tool) => tool.name === "move")
+        if (!move) throw new Error("expected session move tool")
+        const blocked = yield* execute(move, { directory: outside.path }, makeContext(sessionID)).pipe(Effect.flip)
+        expect(toSessionError(blocked).message).toContain("external_directory")
+        expect((yield* (yield* Session.Service).get(sessionID)).location.directory).toBe(directory)
+      }).pipe(
+        Effect.provide(
+          buildLayer({
+            directory,
+            driver: makeSandboxDriver([]),
+            realPermissions: true,
+            isolated: true,
+            machinesFlag: false,
+          }),
+        ),
+      )
     }),
   )
 })

@@ -23,6 +23,9 @@ import { Global } from "@opencode/util/global"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Config } from "@opencode/core/config"
 import { ConfigWorktreePlugin } from "@opencode/core/config/plugin/worktree"
+import { ConfigTrust } from "@opencode/core/config/trust"
+import { Isolation } from "@opencode/core/isolation"
+import { WritableRoots } from "@opencode/core/writable-roots"
 import { ConfigNormalize } from "@opencode/core/config/normalize"
 import { Document, Event, Info } from "@opencode/schema/config"
 import { EventManifest } from "@opencode/schema/event-manifest"
@@ -45,6 +48,7 @@ const it = testEffect(
       return Layer.mergeAll(
         Layer.succeed(Fixture, input),
         Config.testLayer(),
+        Isolation.testLayer(),
         worktreeLayer(input.sourceDirectory, input.projectID, database, bus, input.root.path),
       )
     }),
@@ -59,10 +63,20 @@ function worktreeLayer(
   bus: Bus.Interface,
   data: string,
   workspaceID?: Workspace.ID,
+  isolated = false,
 ) {
   return AppNodeBuilder.build(
-    LayerNode.group([Worktree.node, WorktreeStrategies.node, Git.node, FSUtil.node, Location.node, Global.node]),
+    LayerNode.group([
+      Worktree.node,
+      WorktreeStrategies.node,
+      WritableRoots.node,
+      Git.node,
+      FSUtil.node,
+      Location.node,
+      Global.node,
+    ]),
     [
+      Isolation.node.replace(Isolation.testLayer(isolated)),
       Database.node.replace(Layer.succeed(Database.Service, database)),
       Bus.node.replace(Layer.succeed(Bus.Service, bus)),
       Global.node.replace(Global.layerWith({ data })),
@@ -144,6 +158,234 @@ function stored(projectID: Project.ID) {
 }
 
 describe("Worktree", () => {
+  it.live("keeps isolated worktree creation in the application directory and registers only its result", () =>
+    Effect.gen(function* () {
+      const input = yield* setup()
+      const database = yield* Database.Service
+      const bus = yield* Bus.Service
+      const data = path.join(input.root.path, "app-data")
+      yield* Effect.gen(function* () {
+        const worktrees = yield* Worktree.Service
+        const strategies = yield* WorktreeStrategies.Service
+        const roots = yield* WritableRoots.Service
+        const outside = abs(path.join(input.root.path, "chosen-outside"))
+        yield* strategies.transform((editor) => editor.configure({ directory: outside }))
+        for (const name of ["../escape", "nested/name", "nested\\name", ".", "..", "", " "]) {
+          const error = yield* worktrees.create({ projectID: input.projectID, name }, strategies).pipe(Effect.flip)
+          expect(error).toBeInstanceOf(Worktree.OperationError)
+          expect(error.message).toContain("single safe directory name")
+        }
+        const created = yield* worktrees.create(
+          { projectID: input.projectID, directory: outside, name: "safe" },
+          strategies,
+        )
+        expect(created.directory).toBe(abs(path.join(data, "worktree", input.projectID.slice(0, 6), "safe")))
+        expect(yield* roots.contains(path.join(created.directory, "file"))).toBe(true)
+        expect(yield* roots.contains(path.join(data, "worktree", "other", "file"))).toBe(false)
+        expect(yield* Effect.promise(() => Bun.file(path.join(outside, "safe", ".git")).exists())).toBe(false)
+      }).pipe(
+        Effect.provide(worktreeLayer(input.sourceDirectory, input.projectID, database, bus, data, undefined, true)),
+      )
+    }),
+  )
+
+  it.live("registers isolated worktrees when the application data directory is a link", () =>
+    Effect.gen(function* () {
+      const input = yield* setup()
+      const database = yield* Database.Service
+      const bus = yield* Bus.Service
+      const data = path.join(input.root.path, "app-data-link")
+      const physical = path.join(input.root.path, "app-data")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(physical)
+        await fs.symlink(physical, data, process.platform === "win32" ? "junction" : "dir")
+      })
+      yield* Effect.gen(function* () {
+        const worktrees = yield* Worktree.Service
+        const strategies = yield* WorktreeStrategies.Service
+        const roots = yield* WritableRoots.Service
+        const created = yield* worktrees.create({ projectID: input.projectID, name: "linked-data" }, strategies)
+        expect(created.directory).toBe(abs(path.join(physical, "worktree", input.projectID.slice(0, 6), "linked-data")))
+        expect(yield* stored(input.projectID)).toContainEqual({ directory: created.directory, strategy: "git" })
+        expect(yield* roots.contains(path.join(created.directory, "file"))).toBe(true)
+        expect(yield* Effect.promise(() => Bun.file(path.join(created.directory, ".git")).exists())).toBe(true)
+        yield* worktrees.remove({ projectID: input.projectID, directory: created.directory, force: false }, strategies)
+        expect(yield* roots.contains(path.join(created.directory, "file"))).toBe(false)
+      }).pipe(
+        Effect.provide(worktreeLayer(input.sourceDirectory, input.projectID, database, bus, data, undefined, true)),
+      )
+    }),
+  )
+
+  it.live("creates nothing when an isolated source has no writable root", () =>
+    Effect.gen(function* () {
+      const input = yield* setup()
+      const database = yield* Database.Service
+      const bus = yield* Bus.Service
+      const data = path.join(input.root.path, "app-data")
+      // A linked checkout's `.git` is a file, so its writable pin has no root.
+      const linked = abs(`${input.root.path}-unpinned`)
+      yield* Effect.addFinalizer(() => Effect.promise(() => fs.rm(linked, { recursive: true, force: true })))
+      yield* Effect.promise(() => $`git worktree add ${linked} -b unpinned-${Date.now()}`.cwd(input.root.path).quiet())
+      const source = abs(yield* Effect.promise(() => fs.realpath(linked)))
+      yield* input.db
+        .insert(WorktreeTable)
+        .values({ project_id: input.projectID, directory: source })
+        .run()
+        .pipe(Effect.orDie)
+      yield* Effect.gen(function* () {
+        const worktrees = yield* Worktree.Service
+        const strategies = yield* WorktreeStrategies.Service
+        const error = yield* worktrees
+          .create({ projectID: input.projectID, from: source, name: "orphan" }, strategies)
+          .pipe(Effect.flip)
+        expect(error.message).toContain("no writable project root")
+      }).pipe(
+        Effect.provide(worktreeLayer(input.sourceDirectory, input.projectID, database, bus, data, undefined, true)),
+      )
+      const parent = path.join(data, "worktree")
+      expect(
+        yield* Effect.promise(() =>
+          fs.access(parent).then(
+            () => true,
+            () => false,
+          ),
+        ),
+      ).toBe(false)
+      const listed = yield* Effect.promise(() => $`git worktree list --porcelain`.cwd(input.root.path).text())
+      expect(listed).not.toContain("orphan")
+      expect(yield* stored(input.projectID)).not.toContainEqual(expect.objectContaining({ strategy: "git" }))
+    }),
+  )
+
+  it.live("leaves worktrees and rows it did not create when a strategy reports another directory", () =>
+    Effect.gen(function* () {
+      const input = yield* setup()
+      const database = yield* Database.Service
+      const bus = yield* Bus.Service
+      const data = path.join(input.root.path, "app-data")
+      const elsewhere = abs(path.join(input.root.path, "elsewhere"))
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(() => $`git worktree remove --force ${elsewhere}`.cwd(input.root.path).quiet().nothrow()),
+      )
+      yield* Effect.gen(function* () {
+        const worktrees = yield* Worktree.Service
+        const strategies = yield* WorktreeStrategies.Service
+        const git = yield* WorktreeGit.make
+        const removed: string[] = []
+        // The strategy creates a worktree elsewhere and then names the project's own checkout as the result.
+        yield* strategies.transform((editor) =>
+          editor.add({
+            ...git,
+            id: Worktree.StrategyID.make("misplaced"),
+            create: (request) =>
+              git.create({ ...request, directory: elsewhere }).pipe(Effect.as({ directory: input.sourceDirectory })),
+            remove: (request) => Effect.sync(() => void removed.push(request.directory)),
+          }),
+        )
+        const error = yield* worktrees
+          .create({ projectID: input.projectID, name: "misplaced" }, strategies)
+          .pipe(Effect.flip)
+        expect(error.message).toContain("different directory")
+        expect(removed).toEqual([])
+      }).pipe(
+        Effect.provide(worktreeLayer(input.sourceDirectory, input.projectID, database, bus, data, undefined, true)),
+      )
+      expect(yield* stored(input.projectID)).toEqual([{ directory: input.sourceDirectory, strategy: null }])
+      yield* Effect.promise(() => fs.access(path.join(input.sourceDirectory, ".git")))
+      yield* Effect.promise(() => fs.access(path.join(elsewhere, ".git")))
+    }),
+  )
+
+  for (const throwing of [false, true])
+    it.live(
+      `undoes the writable root and worktree when recording fails${throwing ? " and the strategy's remove throws" : ""}`,
+      () =>
+        Effect.gen(function* () {
+          const input = yield* setup()
+          const database = yield* Database.Service
+          const bus = yield* Bus.Service
+          const data = path.join(input.root.path, "app-data")
+          const directory = abs(path.join(data, "worktree", input.projectID.slice(0, 6), "unrecorded"))
+          yield* Effect.addFinalizer(() =>
+            Effect.promise(() => $`git worktree remove --force ${directory}`.cwd(input.root.path).quiet().nothrow()),
+          )
+          yield* Effect.gen(function* () {
+            const worktrees = yield* Worktree.Service
+            const strategies = yield* WorktreeStrategies.Service
+            const roots = yield* WritableRoots.Service
+            const git = yield* WorktreeGit.make
+            // Creation succeeds, then the project disappears, so the inventory insert fails its foreign key.
+            yield* strategies.transform((editor) =>
+              editor.add({
+                ...git,
+                id: Worktree.StrategyID.make("unrecorded"),
+                create: (request) =>
+                  git
+                    .create(request)
+                    .pipe(
+                      Effect.tap(() =>
+                        input.db
+                          .delete(ProjectTable)
+                          .where(eq(ProjectTable.id, input.projectID))
+                          .run()
+                          .pipe(Effect.orDie),
+                      ),
+                    ),
+                remove: throwing
+                  ? () => {
+                      throw new Error("plugin remove crashed")
+                    }
+                  : git.remove,
+              }),
+            )
+            const exit = yield* worktrees
+              .create({ projectID: input.projectID, name: "unrecorded" }, strategies)
+              .pipe(Effect.exit)
+            expect(Exit.isFailure(exit)).toBe(true)
+            expect(yield* roots.contains(path.join(directory, "file"))).toBe(false)
+          }).pipe(
+            Effect.provide(worktreeLayer(input.sourceDirectory, input.projectID, database, bus, data, undefined, true)),
+          )
+          const exists = yield* Effect.promise(() =>
+            fs.access(directory).then(
+              () => true,
+              () => false,
+            ),
+          )
+          expect(exists).toBe(throwing)
+        }),
+    )
+
+  it.live("keeps nested worktree names available when isolation is off", () =>
+    Effect.gen(function* () {
+      const input = yield* setup()
+      const worktrees = yield* fixtureWorktree()
+      const directory = abs(path.join(input.root.path, "worktrees"))
+      const created = yield* worktrees.create({ directory, name: "feature/login" })
+      expect(created.directory).toBe(abs(path.join(directory, "feature", "login")))
+    }),
+  )
+
+  it.live("ignores untrusted worktree placement while isolated", () =>
+    Effect.gen(function* () {
+      const input = yield* setup()
+      const config = yield* Config.Test
+      const strategies = yield* WorktreeStrategies.Service
+      yield* config.setEntries([
+        ConfigTrust.trust(
+          new Document({
+            type: "document",
+            info: new Info({ worktree: { directory: "trusted" } }),
+          }),
+        ),
+        new Document({ type: "document", info: new Info({ worktree: { directory: "untrusted" } }) }),
+      ])
+      yield* ConfigWorktreePlugin.Plugin.effect(host())
+      expect(strategies.get().directory).toBe(abs(path.join(input.sourceDirectory, "trusted")))
+    }).pipe(Effect.provide(Isolation.testLayer(true))),
+  )
+
   projectIt.live("tracks canonical and linked worktrees when a project resolves", () =>
     Effect.gen(function* () {
       const root = yield* tmpdirScoped()

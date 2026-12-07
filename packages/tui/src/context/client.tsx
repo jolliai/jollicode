@@ -7,6 +7,7 @@ import { onCleanup, useContext } from "solid-js"
 import { createSimpleContext } from "./helper"
 import { createMediaCache } from "../util/media"
 import { useLog } from "./log"
+import { readIsolation } from "../isolation"
 
 type ManagedService = {
   reconnect: (signal: AbortSignal) => Promise<{ api: OpenCodeClient; url?: string; headers?: Record<string, string> }>
@@ -30,6 +31,10 @@ export const {
     url?: string
     headers?: Record<string, string>
     service?: ManagedService
+    isolation?: {
+      readonly active: boolean
+      readonly onRestartRequired: () => void
+    }
     interactivePrompt?: OpenCodeClient["session"]["prompt"]
     interactiveCommand?: OpenCodeClient["session"]["command"]
     interactivePermissionReply?: OpenCodeClient["permission"]["reply"]
@@ -38,6 +43,7 @@ export const {
   }) => {
     const log = useLog({ component: "client" })
     const service = props.service
+    const isolation = props.isolation
     const events = createGlobalEmitter<ClientEventMap>()
     let api = props.api
     let url = props.url
@@ -46,16 +52,25 @@ export const {
     const media = createMediaCache(() => api)
 
     const connection = createClientConnection(api, {
-      reconnect: service
-        ? async (signal) => {
-            const next = await service.reconnect(signal)
-            api = next.api
-            if (next.url) url = next.url
-            headers = next.headers
-            if (url) persistentPty = createPersistentPtyClient(api, { url })
-            return api
-          }
-        : undefined,
+      reconnect:
+        service || isolation?.active === false
+          ? async (signal) => {
+              const next = service ? await service.reconnect(signal) : { api, url, headers }
+              if (isolation?.active === false) {
+                const active = await readIsolation(next.api, signal)
+                if (active === undefined) return api
+                if (active === true) {
+                  if (!signal.aborted) isolation.onRestartRequired()
+                  return api
+                }
+              }
+              api = next.api
+              if (next.url) url = next.url
+              headers = next.headers
+              if (url) persistentPty = createPersistentPtyClient(api, { url })
+              return api
+            }
+          : undefined,
       onEvent(event) {
         events.emit(event.type, event)
       },
@@ -85,6 +100,7 @@ export const {
         listen: events.listen,
       },
       connection,
+      isolated: isolation?.active ?? true,
       interactivePrompt: props.interactivePrompt,
       interactiveCommand: props.interactiveCommand,
       interactivePermissionReply: props.interactivePermissionReply,

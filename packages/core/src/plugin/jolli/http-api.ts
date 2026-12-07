@@ -11,6 +11,7 @@ import { httpClient } from "@opencode/util/effect/app-node-platform"
 import { Clock, Context, Data, Effect, Layer } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { Credential } from "../../credential.js"
+import { Isolation } from "../../isolation.js"
 import { KeyedMutex } from "../../effect/keyed-mutex.js"
 import { KV } from "../../kv.js"
 import { Location } from "../../location.js"
@@ -67,6 +68,7 @@ export const layer = Layer.effect(
     const host = yield* JolliHost.Service
     const memory = yield* JolliAccountMemory.Service
     const credentials = yield* Credential.Service
+    const isolation = yield* Isolation.Service
     const sessions = yield* Session.Service
     const store = yield* SessionStore.Service
     const owners = yield* JolliCourseOwner.Service
@@ -139,6 +141,10 @@ export const layer = Layer.effect(
           : { opened: true, ...(record.text === undefined ? {} : { opener: record.text }) }
       }),
       start: Effect.fn("JolliApi.start")(function* (input) {
+        if (!isolation.active()) {
+          yield* isolation.requireOnRestart
+          return yield* new InvalidRequest({ message: Isolation.restartMessage })
+        }
         const target = parseCourseBinding(input)
         if (!target) return yield* new InvalidRequest({ message: "Invalid Jolli course or assistant ID" })
         const id = input.id ?? Session.ID.create()
@@ -311,6 +317,7 @@ export const node = makeGlobalNode({
     JolliAccountMemory.node,
     JolliCourseOwner.node,
     Credential.node,
+    Isolation.node,
     KV.node,
     Session.node,
     SessionStore.node,

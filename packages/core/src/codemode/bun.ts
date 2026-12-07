@@ -182,13 +182,17 @@ const followed = (files: Environment.Files, absolute: string) =>
 const remove = (handle: Handle) =>
   call("unlink", handle.name, (host) =>
     Effect.gen(function* () {
-      const info = yield* handle.target.environment.files.stat(handle.target.absolute)
-      if (info.type === "directory")
-        return yield* new Environment.WrongKind({ path: handle.target.absolute, actual: info.type })
-      yield* host.fileWrite.authorize(handle.target, host.context)
-      yield* handle.target.environment.files.remove(handle.target.absolute)
-      // Removing a file builds no diff, so the change is recorded without counts.
-      yield* CodeModeDiffs.record({ file: handle.target.resource, status: "deleted" })
+      yield* host.fileWrite.check(handle.target)
+      return yield* Effect.gen(function* () {
+        const info = yield* handle.target.environment.files.stat(handle.target.absolute)
+        if (info.type === "directory")
+          return yield* new Environment.WrongKind({ path: handle.target.absolute, actual: info.type })
+        yield* host.fileWrite.authorize(handle.target, host.context)
+        yield* host.fileWrite.check(handle.target)
+        yield* handle.target.environment.files.remove(handle.target.absolute)
+        // Removing a file builds no diff, so the change is recorded without counts.
+        yield* CodeModeDiffs.record({ file: handle.target.resource, status: "deleted" })
+      }).pipe(host.fileWrite.withBoundary([handle.target]))
     }).pipe(host.fileMutation.withLock([handle.target])),
   )
 
@@ -221,6 +225,7 @@ const put = (
   call("open", typeof to === "string" ? to : to.name, (host) =>
     Effect.gen(function* () {
       const target = typeof to === "string" ? yield* host.fileWrite.target(to, host.context) : to.target
+      yield* host.fileWrite.check(target)
       return yield* Effect.gen(function* () {
         const capture = yield* host.permission.requiresPayload(host.context.sessionID)
         if (capture && bytes.byteLength > PermissionConstraints.MAX_EXECUTION_BYTES)
@@ -259,7 +264,7 @@ const put = (
           ? CodeModeDiffs.appended(target, status, after)
           : CodeModeDiffs.written(target, status, preview)
         return bytes.byteLength
-      }).pipe(host.fileMutation.withLock([target]))
+      }).pipe(host.fileWrite.withBoundary([target]), host.fileMutation.withLock([target]))
     }),
   )
 

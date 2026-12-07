@@ -14,9 +14,6 @@ import { parseOrgScopedId } from "@opencode/jolli/org-scoped-id"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { Session } from "@opencode/schema/session"
 import { Hash } from "@opencode/util/hash"
-import { AppProcess } from "@opencode/util/process"
-import { BrandEnv } from "@opencode/util/brand-env"
-import { ChildProcess } from "effect/process"
 import { DateTime, Effect, Schema, Scope } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { KeyedMutex } from "../../effect/keyed-mutex.js"
@@ -27,7 +24,7 @@ import { JolliAuth } from "../../plugin/jolli/auth.js"
 import { JolliCourseRequest } from "../../plugin/jolli/course-request.js"
 import { JolliCourseTaskBinding } from "../../plugin/jolli/course-task-binding.js"
 import { SessionRequestContext } from "../../session/request-context.js"
-import { gitExecutable } from "../../util/git-executable.js"
+import { HostGit } from "../../host-git.js"
 
 const input = Schema.Struct({
   reflection: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4000))).annotate({
@@ -72,7 +69,7 @@ export const Plugin = define<
   | JolliCourseTaskBinding.Service
   | JolliAuth.Service
   | Permission.Service
-  | AppProcess.Service
+  | HostGit.Service
   | HttpClient.HttpClient
   | Scope.Scope
 >({
@@ -81,7 +78,7 @@ export const Plugin = define<
     const tasks = yield* JolliCourseTaskBinding.Service
     const auth = yield* JolliAuth.Service
     const permission = yield* Permission.Service
-    const process = yield* AppProcess.Service
+    const git = yield* HostGit.Service
     const http = yield* HttpClient.HttpClient
     const locks = yield* KeyedMutex.make<Session.ID>()
     const gateway = <A, E>(request: Effect.Effect<A, E, HttpClient.HttpClient>) =>
@@ -177,22 +174,13 @@ export const Plugin = define<
               const project = yield* readProjectReport({
                 git: {
                   run: (args, options) =>
-                    process
-                      .run(
-                        ChildProcess.make(gitExecutable(), args, {
-                          cwd: options.cwd,
-                          env: BrandEnv.childEnv(),
-                          stdin: "ignore",
-                        }),
-                        { maxOutputBytes: 128 * 1024 },
-                      )
-                      .pipe(
-                        Effect.map((result) => ({
-                          exitCode: result.stdoutTruncated ? 1 : result.exitCode,
-                          text: () => result.stdout.toString("utf8"),
-                        })),
-                        Effect.orElseSucceed(() => ({ exitCode: 1, text: () => "" })),
-                      ),
+                    git.run(args, { cwd: options.cwd }, { maxOutputBytes: 128 * 1024 }).pipe(
+                      Effect.map((result) => ({
+                        exitCode: result.stdoutTruncated ? 1 : result.exitCode,
+                        text: () => result.stdout.toString("utf8"),
+                      })),
+                      Effect.orElseSucceed(() => ({ exitCode: 1, text: () => "" })),
+                    ),
                 },
                 cwd: task.session.location.directory,
                 startHead: task.proof.startHead,

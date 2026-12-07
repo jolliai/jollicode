@@ -1,5 +1,7 @@
 export * as ConfigCommandPlugin from "./command.js"
 
+import { BrandEnv } from "@opencode/util/brand-env"
+
 import { CommandTemplate } from "@opencode/jolli/command-template"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { Entry } from "@opencode/schema/config"
@@ -21,6 +23,8 @@ import { ShellSelect } from "../../shell/select.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import { ConfigMarkdown } from "../markdown.js"
 import { ConfigEntryObserver } from "./entry-observer.js"
+import { ProtectedPaths } from "../../isolation/paths.js"
+import { ProtectedFile } from "../../isolation/file.js"
 
 const decodeCommand = SchemaParser.decodeUnknownResult(ConfigCommand.Info)
 const formatIssue = SchemaIssue.makeFormatterDefault()
@@ -30,10 +34,11 @@ export const Plugin = define({
   effect: Effect.fn(function* (ctx) {
     const config = yield* Config.Service
     const fs = yield* FSUtil.Service
+    const paths = yield* ProtectedPaths.Service
     const loadEntry = Effect.fnUntraced(function* (entry: Entry) {
       if (entry.type === "document") return [{ commands: entry.info.commands }]
       if (entry.type !== "directory") return []
-      const commands = yield* loadDirectory(fs, entry.path)
+      const commands = yield* loadDirectory(fs, paths, entry.path)
       return [{ commands: Object.fromEntries(commands.map((command) => [command.name, command.info])) }]
     })
     const location = yield* Location.Service
@@ -151,15 +156,18 @@ export const Plugin = define({
 // Keep in sync with the loadDirectory scan pattern and the name-strip regex in decode.
 const sourceDirectories = ["command", "commands"] as const
 
-function loadDirectory(fs: FSUtil.Interface, directory: string) {
+function loadDirectory(fs: FSUtil.Interface, paths: ProtectedPaths.Interface, directory: string) {
   return Effect.gen(function* () {
     const files = yield* fs
       .scan("{command,commands}/**/*.md", { cwd: directory, absolute: true, dot: true, symlink: true })
       .pipe(Effect.orElseSucceed(() => [] as string[]))
     return yield* Effect.forEach(files.toSorted(), (filepath) =>
-      fs.readFileStringSafe(filepath).pipe(
+      paths.assert(filepath, "read").pipe(
+        Effect.andThen(ProtectedFile.readStringSafe(paths, fs, filepath)),
         Effect.flatMap((content) => (content === undefined ? Effect.undefined : decode(directory, filepath, content))),
-        Effect.orElseSucceed(() => undefined),
+        Effect.catch((cause) =>
+          Effect.logWarning("command file skipped", { filepath, cause }).pipe(Effect.as(undefined)),
+        ),
       ),
     ).pipe(
       Effect.map((commands) =>
@@ -228,6 +236,7 @@ function evaluateTemplate(
           .run(
             ChildProcess.make(shell, ShellSelect.args(shell, command.command), {
               cwd: services.location.directory,
+              env: BrandEnv.childEnv(),
               stdin: "ignore",
             }),
             { combineOutput: true },

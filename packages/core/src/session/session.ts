@@ -9,6 +9,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { Instance } from "../instance/service.js"
+import { ProtectedPaths } from "../isolation/paths.js"
 import { JolliSessionBinding } from "../plugin/jolli/session-binding.js"
 import { JolliSessionGate } from "../plugin/jolli/session-gate.js"
 import { ShellResult } from "../shell/result.js"
@@ -54,6 +55,7 @@ export const make = Effect.fn("Session.make")(function* (
   const execution = yield* SessionExecution.Service
   const admission = yield* SessionInbox.Service
   const fs = yield* FSUtil.Service
+  const paths = yield* ProtectedPaths.Service
   const scope = yield* Scope.Scope
 
   const get = Effect.fn("Session.get")(function* (sessionID: SessionSchema.ID) {
@@ -217,6 +219,7 @@ export const make = Effect.fn("Session.make")(function* (
               instances.provide(session),
               Effect.provideService(Database.Service, database),
               Effect.provideService(FSUtil.Service, fs),
+              Effect.provideService(ProtectedPaths.Service, paths),
             )
           }).pipe(
             Effect.catchTag("SessionInbox.LifecycleConflict", () => new PromptConflictError({ sessionID, messageID })),
