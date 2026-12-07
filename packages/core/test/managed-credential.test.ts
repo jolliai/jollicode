@@ -6,6 +6,7 @@ import { Credential } from "@opencode/core/credential"
 import { Database } from "@opencode/core/database/database"
 import { Integration } from "@opencode/core/integration"
 import { ManagedCredential } from "@opencode/core/managed-credential"
+import { Isolation } from "@opencode/core/isolation"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
@@ -15,7 +16,16 @@ import { testEffect } from "./lib/effect"
 
 const it = testEffect(
   AppNodeBuilder.build(
-    LayerNode.group([Credential.node, ManagedCredential.node, Integration.node, Database.node, Bus.node, Global.node]),
+    LayerNode.group([
+      Credential.node,
+      ManagedCredential.node,
+      Integration.node,
+      Isolation.node,
+      Database.node,
+      Bus.node,
+      Global.node,
+    ]),
+    [Isolation.node.replace(Isolation.testLayer(true))],
   ),
 )
 const id = JolliCredentialIdentity.integrationID
@@ -35,6 +45,31 @@ const login = Effect.fnUntraced(function* () {
   if (!saved || saved.value.type !== "oauth") return yield* Effect.die("Missing managed OAuth credential")
   return { ...saved, value: saved.value }
 })
+
+it.effect("rejects every managed login boundary when isolation was not active at startup", () =>
+  Effect.gen(function* () {
+    const managed = yield* ManagedCredential.Service
+    yield* managed.preflight(id)
+    const ticket = yield* managed.begin(id, "inactive-login")
+    if (!ticket) return yield* Effect.die("Missing managed ticket")
+    const fresh = yield* Layer.build(Layer.fresh(ManagedCredential.layer)).pipe(
+      Effect.provideService(Database.Service, yield* Database.Service),
+      Effect.provideService(Global.Service, yield* Global.Service),
+      Effect.provideService(Bus.Service, yield* Bus.Service),
+      Effect.provide(Isolation.testLayer()),
+    )
+    const inactive = Context.get(fresh, ManagedCredential.Service)
+    for (const operation of [
+      inactive.preflight(id).pipe(Effect.asVoid),
+      inactive.begin(id, "another").pipe(Effect.asVoid),
+      inactive.oauth(id, ticket, value()).pipe(Effect.asVoid),
+    ])
+      expect(yield* operation.pipe(Effect.flip)).toMatchObject({ message: Isolation.restartMessage })
+    const credentials = yield* Credential.Service
+    expect(yield* credentials.list(id)).toEqual([])
+    expect(yield* inactive.preflight(Integration.ID.make("ordinary"))).toEqual({ status: "ready" })
+  }),
+)
 
 it.effect("protects managed credentials before any plugin registers while retaining other integrations", () =>
   Effect.gen(function* () {
@@ -145,6 +180,7 @@ it.effect("announces a sign-out as a switch even when it is the first managed op
       Effect.provideService(Database.Service, yield* Database.Service),
       Effect.provideService(Global.Service, yield* Global.Service),
       Effect.provideService(Bus.Service, bus),
+      Effect.provideService(Isolation.Service, yield* Isolation.Service),
     )
     yield* Context.get(fresh, ManagedCredential.Service).logout(id)
     expect(yield* Deferred.await(switched)).toBeNull()
@@ -162,6 +198,7 @@ it.effect("treats the first read after an unreadable startup baseline as a crede
       Effect.provideService(Database.Service, database),
       Effect.provideService(Global.Service, yield* Global.Service),
       Effect.provideService(Bus.Service, yield* Bus.Service),
+      Effect.provideService(Isolation.Service, yield* Isolation.Service),
     )
     yield* database.db.run(sql`ALTER TABLE kv_unavailable RENAME TO kv`).pipe(Effect.orDie)
     const managed = Context.get(fresh, ManagedCredential.Service)

@@ -171,6 +171,26 @@ for (const item of targets) {
       }))
     },
   }
+  // ffi-rs requires every platform's binding, so Bun would embed all of them and fail the architecture check. Darwin
+  // and Windows name open descriptors through it; Linux reads /proc and never loads it.
+  const ffiBinding =
+    item.os === "linux" ? undefined : `@yuuang/ffi-rs-${item.os}-${item.arch}${item.os === "win32" ? "-msvc" : ""}`
+  const ffiBindingPlugin: BunPlugin = {
+    name: "ffi-rs-binding",
+    setup(build) {
+      build.onLoad({ filter: /[/\\]ffi-rs[/\\]index\.js$/ }, async (args) => {
+        const code = await Bun.file(args.path).text()
+        const start = code.indexOf("if (!nativeBinding) {")
+        if (start === -1) throw new Error("Failed to rewrite the ffi-rs native binding loader")
+        return {
+          contents: ffiBinding
+            ? `const nativeBinding = require(${JSON.stringify(ffiBinding)})\nconst loadError = undefined\n${code.slice(start)}`
+            : `throw new Error("ffi-rs is not bundled for ${item.os}")`,
+          loader: "js",
+        }
+      })
+    },
+  }
   const target = targetName(item)
   const name = target.replace(binary, "cli")
   const executablePath = await compileExecutable(item)
@@ -183,6 +203,7 @@ for (const item of targets) {
       solidPlugin,
       parcelWatcherPlugin,
       irohBindingPlugin,
+      ffiBindingPlugin,
       opencodePtyPlugin,
       pluginRuntimePlugin,
       wsReexportPlugin,

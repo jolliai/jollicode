@@ -11,6 +11,7 @@ import { Skill } from "@opencode/core/skill"
 import { Config } from "@opencode/core/config"
 import { Bus } from "@opencode/core/bus"
 import { SkillTool } from "@opencode/core/tool/plugin/skill"
+import { ProtectedPaths } from "@opencode/core/isolation/paths"
 import { Tool } from "@opencode/core/tool"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { Image } from "@opencode/core/image"
@@ -25,7 +26,7 @@ import { registerIntegrationPolicy, setOrganizationPolicy } from "./fixture/poli
 const skillToolNode = makeLocationNode({
   name: "test/skill-tool-plugin",
   layer: Layer.effectDiscard(registerToolPlugin(SkillTool.Plugin)),
-  deps: [Tool.node, FSUtil.node, Skill.node, Permission.node],
+  deps: [Tool.node, FSUtil.node, Skill.node, Permission.node, ProtectedPaths.node],
 })
 
 const sessionID = Session.ID.make("ses_skill_tool_test")

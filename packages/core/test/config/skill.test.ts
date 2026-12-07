@@ -18,6 +18,8 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Location } from "@opencode/core/location"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Skill } from "@opencode/core/skill"
+import { Isolation } from "@opencode/core/isolation"
+import { ProtectedPaths } from "@opencode/core/isolation/paths"
 import { SkillDiscovery } from "@opencode/core/skill/discovery"
 import { WellKnown } from "@opencode/core/wellknown"
 import { emptyCredentialNode, emptyWellknownNode } from "../fixture/config-nodes"
@@ -30,7 +32,12 @@ import { host } from "../plugin/host"
 const emptyDiscovery = SkillDiscovery.Service.of({ pull: () => Effect.succeed([]) })
 const watcherLayer = Watcher.testLayer
 const it = testEffect(
-  Layer.merge(AppNodeBuilder.build(LayerNode.group([Skill.node, Bus.node, FSUtil.node])), watcherLayer),
+  Layer.merge(
+    AppNodeBuilder.build(LayerNode.group([Skill.node, Bus.node, FSUtil.node, ProtectedPaths.node]), [
+      Isolation.node.replace(Isolation.testLayer()),
+    ]),
+    watcherLayer,
+  ),
 )
 const decode = Schema.decodeUnknownSync(Info)
 

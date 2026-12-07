@@ -7,6 +7,7 @@ import { Fff } from "#fff"
 import fuzzysort from "fuzzysort"
 import { FileSystem } from "@opencode/schema/filesystem"
 import { Environment } from "../environment/index.js"
+import { ProtectedPaths } from "../isolation/paths.js"
 import { Location } from "../location.js"
 import { Ripgrep } from "../ripgrep.js"
 import { RelativePath } from "../schema.js"
@@ -233,9 +234,12 @@ const layer = (options?: Options) =>
     Effect.gen(function* () {
       const location = yield* Location.Service
       const environment = yield* Environment.Service
+      const paths = yield* ProtectedPaths.Service
       // fff indexes a directory on the server's own disk in-process, so only the server's own environment can use it.
       // Ripgrep routes through the Location environment spawner.
       if (!environment.local) return ripgrepLayer
+      // The native indexer cannot enforce protected-path traversal exclusions.
+      if (paths.active()) return ripgrepLayer
       if (options?.fff === false || (options?.fff === undefined && process.platform === "win32") || !Fff.available())
         return ripgrepLayer
       // Non-VCS locations can contain many repositories, so avoid eagerly content-indexing the entire aggregate tree.
@@ -247,7 +251,7 @@ export function configured(options?: Options) {
   return makeLocationNode({
     service: Service,
     layer: layer(options),
-    deps: [Location.node, Environment.node, Ripgrep.node],
+    deps: [Location.node, Environment.node, Ripgrep.node, ProtectedPaths.node],
   })
 }
 

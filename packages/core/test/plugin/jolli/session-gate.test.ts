@@ -6,6 +6,7 @@ import { Agent } from "@opencode/schema/agent"
 import { Model } from "@opencode/schema/model"
 import { Credential } from "@opencode/core/credential"
 import { Flag } from "@opencode/core/flag"
+import { Isolation } from "@opencode/core/isolation"
 import { Location } from "@opencode/core/location"
 import { Session } from "@opencode/core/session"
 import { SessionStore } from "@opencode/core/session/store"
@@ -22,9 +23,9 @@ import { SessionRequestContext } from "@opencode/core/session/request-context"
 import { JolliSessionGate } from "@opencode/core/plugin/jolli/session-gate"
 import { JolliCourseEgress } from "@opencode/core/plugin/jolli/course-egress"
 import { testEffect } from "../../lib/effect.js"
-import { PluginTestLayer } from "../fixture.js"
+import { makePluginTestLayer } from "../fixture.js"
 
-const it = testEffect(PluginTestLayer)
+const it = testEffect(makePluginTestLayer(undefined, undefined, [Isolation.node.replace(Isolation.testLayer(true))]))
 
 it.effect("checks ordinary, protected, missing and cyclic permission ancestry with one query", () =>
   Effect.gen(function* () {
@@ -254,6 +255,44 @@ it.effect("scopes admission to Jolli transports and rejects every kind for a dam
       messages: [],
     })
     expect(ordinaryRequest.envelope.session.id).toBe(session.id)
+  }),
+)
+
+it.effect("refuses all course request kinds when isolation was not active at startup", () =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const location = yield* Location.Service
+    const plugin = yield* Plugin.Service
+    const hooks = yield* PluginHooks.Service
+    const flags = yield* Flag.Service
+    yield* JolliSessionGate.register(yield* PluginHost.make(plugin, "jolli.session.isolation.test")).pipe(
+      Effect.provideService(Flag.Service, {
+        ...flags,
+        enabled: (key) => Effect.succeed(key !== "same_user_isolation"),
+      }),
+    )
+    const session = yield* sessions.create({
+      location: { directory: location.directory },
+      metadata: { jolli: { courseId: "school:math:1", assistantId: "school:math:1" } },
+    })
+    for (const kind of ["primary", "compaction", "title", "generate"] as const) {
+      const failure = yield* hooks
+        .trigger("session", "experimental.request.admit", {
+          sessionID: session.id,
+          agent: Agent.ID.make("build"),
+          model: Model.Ref.parse("jolli-openai/model"),
+          kind,
+          envelope: { requestID: `request-${kind}`, kind, step: 0, attempt: 0, session, sources: [] },
+          system: [],
+          messages: [],
+        })
+        .pipe(Effect.flip)
+      expect(failure).toMatchObject({
+        _tag: "Session.RequestRejected",
+        type: "jolli_isolation_restart_required",
+        message: Isolation.restartMessage,
+      })
+    }
   }),
 )
 

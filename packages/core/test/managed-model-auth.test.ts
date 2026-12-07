@@ -3,6 +3,7 @@ import { Effect, Layer } from "effect"
 import { Credential } from "@opencode/core/credential"
 import { Database } from "@opencode/core/database/database"
 import { Integration } from "@opencode/core/integration"
+import { Isolation } from "@opencode/core/isolation"
 import { ManagedCredential } from "@opencode/core/managed-credential"
 import { ModelResolver } from "@opencode/core/model-resolver"
 import { Model } from "@opencode/core/model"
@@ -41,6 +42,7 @@ for (const pkg of ["@opencode/ai/providers/openai-compatible", "@ai-sdk/openai-c
       Layer.provideMerge(
         AppNodeBuilder.build(
           LayerNode.group([Credential.node, ManagedCredential.node, Integration.node, Database.node]),
+          [Isolation.node.replace(Isolation.testLayer(true))],
         ),
       ),
     ),

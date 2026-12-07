@@ -10,6 +10,7 @@ import { JolliCourseToolRules } from "@opencode/jolli/course-tools"
 import { JolliCourseToolPolicy } from "./course-tool-policy.js"
 import { Database } from "../../database/database.js"
 import { Flag } from "../../flag.js"
+import { Isolation } from "../../isolation.js"
 import type { PermissionConstraints } from "../../permission/constraints.js"
 import { SessionStore } from "../../session/store.js"
 import { JolliCourseTitle } from "./course-title.js"
@@ -87,6 +88,13 @@ export const register = Effect.fn("JolliSessionGate.register")(function* (ctx: C
         type: "jolli_session_disabled",
         message: "课程会话功能尚未开放。",
       })
+    if (!(yield* flags.enabled("same_user_isolation"))) {
+      yield* Isolation.requireOnRestart(database.db)
+      return yield* new SessionRequest.RejectedError({
+        type: "jolli_isolation_restart_required",
+        message: Isolation.restartMessage,
+      })
+    }
     if (input.envelope.kind === "title" || input.envelope.kind === "generate") {
       const title = input.envelope.kind === "title" ? yield* JolliCourseTitle.Current : undefined
       const sources = input.envelope.kind === "generate" ? yield* JolliSourceRequest.Current : undefined

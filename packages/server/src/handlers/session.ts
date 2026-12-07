@@ -293,7 +293,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 Effect.fail(new InvalidRequestError({ message: `Not a directory: ${error.directory}` })),
               ),
               Effect.catchTag("Session.DestinationUnavailableError", (error) =>
-                Effect.fail(new InvalidRequestError({ message: `Directory is unavailable: ${error.directory}` })),
+                Effect.fail(new InvalidRequestError({ message: error.message })),
               ),
             )
           return HttpApiSchema.NoContent.make()

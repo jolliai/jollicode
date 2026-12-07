@@ -2,6 +2,7 @@ import type { ContentBlock, ContentChunk, ResourceLink } from "@agentclientproto
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { Result } from "effect"
+import { FSUtil } from "@opencode/util/fs-util"
 
 export type PromptPart =
   | { readonly type: "text"; readonly text: string; readonly synthetic?: boolean; readonly ignored?: boolean }
@@ -52,7 +53,7 @@ function contentBlockToParts(block: ContentBlock): PromptPart[] {
       }
       const filename = filenameFromUri(block.resource.uri) ?? "file"
       // ACP makes `mimeType` optional, so infer it from the name rather than dropping the bytes.
-      const mime = block.resource.mimeType || Bun.file(filename).type.split(";")[0] || "application/octet-stream"
+      const mime = block.resource.mimeType || FSUtil.mimeType(filename)
       return [
         {
           type: "file",

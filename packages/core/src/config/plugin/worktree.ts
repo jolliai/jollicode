@@ -9,6 +9,8 @@ import { Location } from "../../location.js"
 import { AbsolutePath } from "../../schema.js"
 import { WorktreeStrategies } from "../../worktree/strategies.js"
 import { ConfigEntryObserver } from "./entry-observer.js"
+import { ConfigTrust } from "../trust.js"
+import { Isolation } from "../../isolation.js"
 
 export const Plugin = define({
   id: "opencode.config.worktree",
@@ -16,10 +18,12 @@ export const Plugin = define({
     const config = yield* Config.Service
     const location = yield* Location.Service
     const global = yield* Global.Service
+    const isolation = yield* Isolation.Service
     const worktrees = yield* WorktreeStrategies.Service
     const loaded = yield* ConfigEntryObserver.observe(config, ctx.event, worktrees.reload())
     yield* worktrees.transform((editor) => {
       for (const entry of loaded.entries) {
+        if (isolation.active() && !ConfigTrust.isTrusted(entry)) continue
         if (entry.type !== "document" || !entry.info.worktree) continue
         const directory = entry.info.worktree.directory
         editor.configure({

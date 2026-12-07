@@ -1,4 +1,5 @@
 import { Environment } from "@opencode/core/environment/index"
+import { ProtectedPaths } from "@opencode/core/isolation/paths"
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer } from "effect"
@@ -12,7 +13,7 @@ export const hostEnvironmentLayer = Layer.effect(
   Environment.Service,
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-    return Environment.local(spawner)
+    return Environment.local(spawner, ProtectedPaths.unprotected)
   }),
 ).pipe(Layer.provide(LayerNode.compile(CrossSpawnSpawner.node)))
 

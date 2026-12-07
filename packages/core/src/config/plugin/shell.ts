@@ -5,15 +5,21 @@ import { Effect } from "effect"
 import { Config } from "../../config.js"
 import { ShellSelect } from "../../shell/select.js"
 import { ConfigEntryObserver } from "./entry-observer.js"
+import { ConfigTrust } from "../trust.js"
+import { Isolation } from "../../isolation.js"
 
 export const Plugin = define({
   id: "opencode.config.shell",
   effect: Effect.fn(function* (ctx) {
     const config = yield* Config.Service
     const shell = yield* ShellSelect.Service
+    const isolation = yield* Isolation.Service
     const loaded = yield* ConfigEntryObserver.observe(config, ctx.event, shell.reload())
     yield* shell.transform((editor) => {
-      const configured = Config.latest(loaded.entries, "shell")
+      const configured = Config.latest(
+        loaded.entries.filter((entry) => !isolation.active() || ConfigTrust.isTrusted(entry)),
+        "shell",
+      )
       if (configured) editor.configure(configured)
     })
   }),

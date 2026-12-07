@@ -21968,6 +21968,9 @@
               "all_flags": {
                 "type": "boolean"
               },
+              "same_user_isolation": {
+                "type": "boolean"
+              },
               "jolli_session": {
                 "type": "boolean"
               },

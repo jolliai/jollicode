@@ -29,6 +29,7 @@ import { TextBoundary } from "@opencode/util/text-boundary"
 import { Bus } from "./bus.js"
 import { Environment } from "./environment/index.js"
 import { FileRetention } from "./file-retention.js"
+import { Isolation } from "./isolation.js"
 import { Location } from "./location.js"
 import { Global } from "@opencode/util/global"
 import { PersistentPty } from "./persistent-pty.js"
@@ -649,6 +650,30 @@ const daemonLayer = Layer.effect(
   Daemon,
   Effect.gen(function* () {
     const pty = yield* PersistentPty.Service
+    const isolation = yield* Isolation.Service
+    // Existing pipes have no proof of sandboxing. Clear them before any Location can recover them; user terminals
+    // use the daemon's separate PTY mode. A failed cleanup must prevent this server from accepting tool work.
+    if (isolation.active())
+      yield* pty.listPipes().pipe(
+        Effect.flatMap((pipes) =>
+          Effect.forEach(
+            pipes,
+            (pipe) =>
+              pty.terminatePipe(pipe.id).pipe(
+                // The daemon unregisters a pipe before it stops it (process-daemon `terminate`), so only its
+                // "not found" answer may be ignored: the pipe exited, or its previous owner is already ending it.
+                // Any other failure, such as a timed-out stop, can leave the process running.
+                Effect.catchIf(
+                  (error) =>
+                    error._tag === "PersistentPty.RequestError" && error.message === `process ${pipe.id} not found`,
+                  () => Effect.void,
+                ),
+              ),
+            { discard: true },
+          ),
+        ),
+        Effect.orDie,
+      )
     const pipe = (info: PersistentPty.PipeInfo): CommandProcess => ({
       info,
       store: (metadata) => pty.setPipeMetadata(info.id, metadata),
@@ -668,7 +693,7 @@ const daemonLayer = Layer.effect(
 export const daemonNode = makeGlobalNode({
   service: Daemon,
   layer: daemonLayer,
-  deps: [Bus.node, Global.node, PersistentPty.node],
+  deps: [Bus.node, Global.node, PersistentPty.node, Isolation.node],
 })
 
 const layer = () =>

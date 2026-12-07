@@ -36,6 +36,11 @@ import { ConfigWatch } from "./config/watch.js"
 import { ConfigIntegration } from "./config/integration.js"
 import { ConfigManaged } from "./config/managed.js"
 import { ConfigHost } from "./config/host.js"
+import { ConfigTrust } from "./config/trust.js"
+import { Isolation } from "./isolation.js"
+import { ProtectedPaths } from "./isolation/paths.js"
+import { ProtectedFile } from "./isolation/file.js"
+import { HostPrograms } from "./host-programs.js"
 import { JolliHost } from "./plugin/jolli/host.js"
 import { ManagedPolicy } from "./managed-policy.js"
 import { Connection } from "@opencode/schema/connection"
@@ -159,10 +164,15 @@ export const layer = (options?: Options) =>
       const processes = yield* AppProcess.Service
       const app = yield* App.Service
       const host = yield* ConfigHost.Service
+      const isolation = yield* Isolation.Service
+      const paths = yield* ProtectedPaths.Service
+      const programs = yield* HostPrograms.Service
       const overrides = yield* FlagResolve.Overrides
       const integrations = new Map<string, ConfigIntegration.Document>()
       // Integrations set their documents from outside this layer, so their reloads run with its services.
-      const context = yield* Effect.context<FSUtil.Service | Global.Service | Location.Service>()
+      const context = yield* Effect.context<
+        FSUtil.Service | Global.Service | Location.Service | Isolation.Service | ProtectedPaths.Service
+      >()
       const reloadLock = Semaphore.makeUnsafe(1)
       const updateLock = Semaphore.makeUnsafe(1)
       const decodeOptions = { errors: "all", onExcessProperty: "ignore" } as const
@@ -202,14 +212,31 @@ export const layer = (options?: Options) =>
         })
       })
 
-      const loadFile = Effect.fnUntraced(function* (filepath: string, references: Set<string>) {
-        const text = yield* fs.readFileStringSafe(filepath)
+      const loadFile = Effect.fnUntraced(function* (filepath: string, references: Set<string>, trusted = false) {
+        const text = yield* paths.active()
+          ? ProtectedFile.readString(paths, fs, filepath).pipe(
+              Effect.catch((cause) =>
+                cause.reason._tag === "NotFound"
+                  ? Effect.undefined
+                  : Effect.logWarning("skipping unreadable configuration file", { source: filepath, cause }).pipe(
+                      Effect.as(undefined),
+                    ),
+              ),
+            )
+          : fs.readFileStringSafe(filepath)
         if (text === undefined) return
         references.add(filepath)
-        const substituted = yield* ConfigVariable.substitute({ type: "path", path: filepath, text, references })
+        const substituted = yield* ConfigVariable.substitute({
+          type: "path",
+          path: filepath,
+          text,
+          references,
+          trusted,
+        })
         const info = yield* parseInfo(substituted, filepath)
         if (!info) return
-        return new Document({ type: "document", path: AbsolutePath.make(filepath), info })
+        const document = new Document({ type: "document", path: AbsolutePath.make(filepath), info })
+        return trusted ? ConfigTrust.trust(document) : document
       })
 
       const loadWellknownEntry = Effect.fnUntraced(function* (entry: WellKnown.Entry, references: Set<string>) {
@@ -235,16 +262,19 @@ export const layer = (options?: Options) =>
             dir: entry.origin,
             text: JSON.stringify(config),
             env: variables,
+            trusted: true,
             references,
           }).pipe(
             Effect.flatMap((text) => parseInfo(text, entry.origin)),
             Effect.map((info) =>
               info
-                ? new ConfigIntegration.WellKnownDocument({
-                    type: "document",
-                    info,
-                    integrationID: entry.integrationID,
-                  })
+                ? ConfigTrust.trust(
+                    new ConfigIntegration.WellKnownDocument({
+                      type: "document",
+                      info,
+                      integrationID: entry.integrationID,
+                    }),
+                  )
                 : undefined,
             ),
           ),
@@ -287,9 +317,28 @@ export const layer = (options?: Options) =>
         plist: AbsolutePath,
         references: Set<string>,
       ) {
+        const plutil = programs.get("plutil")
+        if (!plutil) {
+          yield* Effect.logWarning("managed preferences unavailable: plutil is missing", { source: plist })
+          return []
+        }
+        // Like an unreadable managed file, an unverifiable plist is skipped rather than failing every Location.
+        const verified = yield* Effect.gen(function* () {
+          yield* paths.assert(plist, "read")
+          return paths.active() ? yield* ProtectedFile.read(paths, fs, plist) : undefined
+        }).pipe(Effect.result)
+        if (verified._tag === "Failure") {
+          yield* Effect.logWarning("skipping unreadable managed preferences", {
+            source: plist,
+            cause: verified.failure,
+          })
+          return []
+        }
+        const input = verified.success
         const result = yield* processes
-          .run(ChildProcess.make("plutil", ["-convert", "json", "-o", "-", plist], { stdin: "ignore" }), {
+          .run(ChildProcess.make(plutil, ["-convert", "json", "-o", "-", input ? "-" : plist], { stdin: "ignore" }), {
             timeout: "10 seconds",
+            stdin: input,
           })
           .pipe(Effect.flatMap(AppProcess.requireSuccess), Effect.option)
         if (Option.isNone(result)) {
@@ -302,10 +351,11 @@ export const layer = (options?: Options) =>
           source: plist,
           dir: path.dirname(plist),
           text: ConfigDiscovery.stripPreferenceMetadata(result.value.stdout.toString()),
+          trusted: true,
           references,
         })
         const info = yield* parseInfo(text, plist)
-        return info ? [new Document({ type: "document", path: plist, info })] : []
+        return info ? [ConfigTrust.trust(new Document({ type: "document", path: plist, info }))] : []
       })
 
       const loadDirectory = Effect.fnUntraced(function* (
@@ -314,11 +364,12 @@ export const layer = (options?: Options) =>
         scope: NonNullable<Directory["scope"]>,
         names: readonly string[] = ConfigDiscovery.names,
       ) {
+        const entry = new Directory({ type: "directory", path: directory, scope })
         return [
-          ...(yield* Effect.forEach(names, (file) => loadFile(path.join(directory, file), references)).pipe(
-            Effect.map((configs) => configs.filter((config): config is Document => config !== undefined)),
-          )),
-          new Directory({ type: "directory", path: directory, scope }),
+          ...(yield* Effect.forEach(names, (file) =>
+            loadFile(path.join(directory, file), references, scope === "managed"),
+          ).pipe(Effect.map((configs) => configs.filter((config): config is Document => config !== undefined)))),
+          scope === "managed" ? ConfigTrust.trust(entry) : entry,
         ]
       })
 
@@ -343,10 +394,11 @@ export const layer = (options?: Options) =>
                 source: inlineSource,
                 dir: location.directory,
                 text: options.content,
+                trusted: true,
                 references,
               }).pipe(
                 Effect.flatMap((text) => parseInfo(text, inlineSource)),
-                Effect.map((info) => (info ? [new Document({ type: "document", info })] : [])),
+                Effect.map((info) => (info ? [ConfigTrust.trust(new Document({ type: "document", info }))] : [])),
                 Effect.orDie,
               )
             : []
@@ -365,18 +417,22 @@ export const layer = (options?: Options) =>
           .flatMap((entry) =>
             entry.type === "document" && entry.info.policies
               ? [
-                  new ConfigManaged.Document({
-                    type: "document",
-                    path: entry.path,
-                    info: new Info({ policies: entry.info.policies }),
-                  }),
+                  ConfigTrust.trust(
+                    new ConfigManaged.Document({
+                      type: "document",
+                      path: entry.path,
+                      info: new Info({ policies: entry.info.policies }),
+                    }),
+                  ),
                 ]
               : [],
           )
           .toReversed()
         const managedSettings = managed.map((entry) =>
           entry.type === "document"
-            ? new ConfigManaged.Document({ ...entry, info: new Info({ ...entry.info, policies: undefined }) })
+            ? ConfigTrust.trust(
+                new ConfigManaged.Document({ ...entry, info: new Info({ ...entry.info, policies: undefined }) }),
+              )
             : entry,
         )
         // Integration documents load right after managed policies: every remote, user, and project layer overrides
@@ -395,7 +451,11 @@ export const layer = (options?: Options) =>
         const lockdown = ManagedPolicy.statements(managedPolicies)
         const integrated = yield* Effect.forEach(integrations.values(), (document) =>
           supplies(lockdown, document.integrationID, document.connection).pipe(
-            Effect.map((allowed) => ConfigIntegration.result(document, allowed)),
+            Effect.map((allowed) => {
+              const result = ConfigIntegration.result(document, allowed)
+              ConfigTrust.trust(result.document)
+              return result
+            }),
           ),
         )
         const wellknownDocuments = yield* Effect.forEach(yield* loadWellknown(references).pipe(Effect.orDie), (entry) =>
@@ -403,12 +463,13 @@ export const layer = (options?: Options) =>
             Effect.map((allowed) =>
               allowed
                 ? entry.documents
-                : entry.documents.map(
-                    (document) =>
+                : entry.documents.map((document) =>
+                    ConfigTrust.trust(
                       new ConfigIntegration.WellKnownDocument({
                         ...document,
                         info: new Info({ policies: document.info.policies }),
                       }),
+                    ),
                   ),
             ),
           ),
@@ -437,21 +498,35 @@ export const layer = (options?: Options) =>
         const documents = host
           .documents()
           .filter((entry) => !entry.flag || flags[entry.flag].enabled)
-          .map((entry) => entry.document)
+          .map((entry) => ConfigTrust.trust(entry.document))
         const defaults = host
           .defaults()
           .filter((entry) => !entry.flag || flags[entry.flag].enabled)
-          .map((entry) => entry.document)
+          .map((entry) => ConfigTrust.trust(entry.document))
+        const configs = [
+          ...managedPolicies,
+          ...documents,
+          ...below.slice(managedPolicies.length),
+          ...extra,
+          ...above,
+          ...defaults,
+        ]
+        if (isolation.active())
+          yield* Effect.forEach(configs, (entry) => {
+            if (entry.type !== "document" || ConfigTrust.isTrusted(entry)) return Effect.void
+            const settings = [
+              ...(entry.info.shell ? ["shell"] : []),
+              ...(entry.info.worktree?.directory ? ["worktree.directory"] : []),
+            ]
+            if (settings.length === 0) return Effect.void
+            return Effect.logWarning("untrusted configuration settings ignored during isolation", {
+              source: entry.path,
+              settings,
+            })
+          })
         return {
           integrationResults: new Map(integrated.map((result) => [result.document.integrationID, result])),
-          configs: [
-            ...managedPolicies,
-            ...documents,
-            ...below.slice(managedPolicies.length),
-            ...extra,
-            ...above,
-            ...defaults,
-          ],
+          configs,
           sources: effective,
           isInput: yield* ConfigWatch.inputs(effective, references),
         }
@@ -569,8 +644,11 @@ export const layer = (options?: Options) =>
           const candidates = ConfigDiscovery.globalNames.toReversed().map((name) => path.join(directory, name))
           const target = yield* Effect.findFirstFilter(candidates, (filepath) =>
             Effect.gen(function* () {
+              yield* paths
+                .assert(filepath, "read")
+                .pipe(Effect.mapError((cause) => new FSUtil.FileSystemError({ method: "config.update", cause })))
               if (!(yield* fs.isFile(filepath))) return Result.failVoid
-              const text = yield* fs.readFileStringSafe(filepath)
+              const text = yield* ProtectedFile.readStringSafe(paths, fs, filepath)
               if (text === undefined) return Result.failVoid
               if (patch.shell === null) {
                 // Clearing a setting edits the file that supplied it, which can be a lower-priority file.
@@ -657,6 +735,9 @@ export function configured(options?: Options) {
       AppProcess.node,
       App.node,
       ConfigHost.node,
+      Isolation.node,
+      ProtectedPaths.node,
+      HostPrograms.node,
       JolliHost.node,
     ],
   })

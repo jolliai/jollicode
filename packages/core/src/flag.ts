@@ -8,6 +8,7 @@ import { Bus } from "./bus.js"
 import { App } from "./app.js"
 import { Config } from "./config.js"
 import { FlagResolve } from "./flag/resolve.js"
+import { Isolation } from "./isolation.js"
 
 export type Key = ConfigFlag.Key
 
@@ -30,9 +31,25 @@ const make = Effect.fnUntraced(function* (updates: Stream.Stream<unknown>) {
   const app = yield* App.Service
   const config = yield* Config.Service
   const overrides = yield* Overrides
+  const isolation = yield* Isolation.Service
   const changes = yield* PubSub.unbounded<ReadonlySet<Key>>()
   yield* Effect.addFinalizer(() => PubSub.shutdown(changes))
-  const resolveEntries = (entries: readonly Entry[]) => resolve({ entries, channel: app.channel, overrides })
+  const resolveEntries = (entries: readonly Entry[]) => {
+    const flags = resolve({ entries, channel: app.channel, overrides })
+    // Report what froze isolation on; a development build or account history is neither environment nor config.
+    const reasons = isolation.reason()
+    const source: State["source"] = reasons.some((reason) => reason.startsWith("environment"))
+      ? "env"
+      : reasons.some((reason) => reason.includes("configuration"))
+        ? "config"
+        : "default"
+    flags.same_user_isolation = { enabled: isolation.active(), source }
+    if (isolation.active()) {
+      flags.opencode_api = { enabled: false, source }
+      flags.machines = { enabled: false, source }
+    }
+    return flags
+  }
   let current = resolveEntries(yield* config.entries())
   const refresh = Effect.gen(function* () {
     const next = resolveEntries(yield* config.entries())
@@ -67,18 +84,23 @@ export const layer = Layer.effect(
 /** Static flag fixture. Use Flag.node with Config.testLayer to exercise config updates. */
 export const testLayer = (
   entries: Entry[] = [],
-  options?: { readonly app?: Partial<App.Info>; readonly overrides?: string },
+  options?: { readonly app?: Partial<App.Info>; readonly overrides?: string; readonly isolation?: boolean },
 ) =>
   Layer.effect(Service, make(Stream.never)).pipe(
     Layer.provideMerge(
-      Layer.mergeAll(App.layer(options?.app), Config.testLayer(entries), Layer.succeed(Overrides, options?.overrides)),
+      Layer.mergeAll(
+        App.layer(options?.app),
+        Config.testLayer(entries),
+        Layer.succeed(Overrides, options?.overrides),
+        Isolation.testLayer(options?.isolation),
+      ),
     ),
   )
 
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [App.node, Config.node, Bus.node],
+  deps: [App.node, Config.node, Bus.node, Isolation.node],
 })
 
 /** Every flag with its value and where it came from. */

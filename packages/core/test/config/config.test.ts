@@ -17,6 +17,9 @@ import { ConfigV1 } from "../fixture/v1-config/config"
 import { ConfigPermissionV1 } from "@opencode/core/v1/config/permission"
 import { ConfigNormalize } from "@opencode/core/config/normalize"
 import { ConfigVariable } from "@opencode/core/config/variable"
+import { ConfigTrust } from "@opencode/core/config/trust"
+import { Isolation } from "@opencode/core/isolation"
+import { ProtectedPaths } from "@opencode/core/isolation/paths"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { Bus } from "@opencode/core/bus"
@@ -31,7 +34,7 @@ import { ManagedPolicy } from "@opencode/core/managed-policy"
 import { Wildcard } from "@opencode/core/util/wildcard"
 import { Integration } from "@opencode/schema/integration"
 import { emptyCredentialNode, emptyWellknownNode } from "../fixture/config-nodes"
-import { withEnv } from "../fixture/env"
+import { childEnvFixture, withEnv } from "../fixture/env"
 import { location } from "../fixture/location"
 import { tmpdir, withTempDir } from "../fixture/tmpdir"
 import { advance, trackSleeps } from "../lib/clock"
@@ -80,6 +83,7 @@ function testLayer(
     Credential.node.replace(credentialNode),
     WellKnown.node.replace(wellknownNode),
     Watcher.node.replace(watcher),
+    Isolation.node.replace(Isolation.testLayer()),
   ])
   // Merge the watcher layer by reference so Watcher.Test resolves to the same
   // memoized instance the built graph uses.
@@ -97,6 +101,46 @@ const provider = {
 }
 
 describe("Config", () => {
+  it.live("keeps managed and inline authority separate from writable config files", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const system = path.join(tmp.path, "system")
+        const global = path.join(tmp.path, "global")
+        const explicit = path.join(tmp.path, "explicit.json")
+        yield* Effect.promise(async () => {
+          await Promise.all([fs.mkdir(system), fs.mkdir(global)])
+          await Promise.all([
+            fs.writeFile(path.join(system, "jollicode.json"), JSON.stringify({ username: "system" })),
+            fs.writeFile(path.join(global, "jollicode.json"), JSON.stringify({ username: "global" })),
+            fs.writeFile(path.join(tmp.path, "jollicode.json"), JSON.stringify({ username: "project" })),
+            fs.writeFile(explicit, JSON.stringify({ username: "explicit" })),
+          ])
+        })
+        yield* Effect.gen(function* () {
+          const config = yield* Config.Service
+          const entries = (yield* config.entries()).filter((entry) => entry.type === "document")
+          expect(
+            Object.fromEntries(entries.map((entry) => [entry.info.username, ConfigTrust.isTrusted(entry)])),
+          ).toEqual({
+            system: true,
+            global: false,
+            project: false,
+            explicit: false,
+            inline: true,
+          })
+        }).pipe(
+          Effect.provide(
+            testLayer(tmp.path, global, tmp.path, undefined, undefined, undefined, undefined, {
+              system,
+              file: explicit,
+              content: JSON.stringify({ username: "inline" }),
+            }),
+          ),
+        )
+      }),
+    ),
+  )
+
   it.live("excludes home-level claude and agents directories when global is disabled", () =>
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
       Effect.flatMap((tmp) => {
@@ -486,6 +530,11 @@ describe("Config", () => {
           const integration = Integration.ID.make("opencode")
           expect(names(yield* config.entries())).toEqual(["wellknown", "global", "project"])
           expect(
+            (yield* config.entries())
+              .filter(ConfigTrust.isTrusted)
+              .map((entry) => (entry.type === "document" ? entry.info.providers?.remote?.name : undefined)),
+          ).toEqual(["wellknown"])
+          expect(
             yield* updated(
               config.integration!(
                 integration,
@@ -497,6 +546,11 @@ describe("Config", () => {
               ),
             ),
           ).toEqual(["console", "wellknown", "global", "project"])
+          expect(
+            (yield* config.entries())
+              .filter(ConfigTrust.isTrusted)
+              .map((entry) => (entry.type === "document" ? entry.info.providers?.remote?.name : undefined)),
+          ).toEqual(["console", "wellknown"])
           expect(yield* updated(config.integration!(integration, undefined))).toEqual([
             "wellknown",
             "global",
@@ -1794,8 +1848,53 @@ describe("Config", () => {
         env: { QUOTED: String.raw`a\"b`, FRAGMENT: '{"k":"v"}' },
       })
       expect(JSON.parse(text)).toEqual({ quoted: 'a"b', fragment: { k: "v" } })
-    }).pipe(Effect.provide(AppNodeBuilder.build(FSUtil.node))),
+    }).pipe(
+      Effect.provide(
+        AppNodeBuilder.build(LayerNode.group([FSUtil.node, ProtectedPaths.node, Isolation.node]), [
+          Isolation.node.replace(Isolation.testLayer()),
+        ]),
+      ),
+    ),
   )
+
+  for (const item of [
+    { active: true, trusted: false, filtered: true },
+    { active: true, trusted: true, filtered: false },
+    { active: false, trusted: false, filtered: false },
+  ]) {
+    it.effect(
+      `filters sensitive environment references only for isolated untrusted config (${JSON.stringify(item)})`,
+      () =>
+        withEnv(childEnvFixture, () =>
+          Effect.gen(function* () {
+            const text = yield* ConfigVariable.substitute({
+              type: "virtual",
+              source: "test",
+              dir: "/",
+              trusted: item.trusted,
+              text: JSON.stringify({
+                agents: { build: { system: "{env:JOLLICODE_JOLLI_TOKEN}" } },
+                password: "{env:JOLLICODE_PASSWORD}",
+                legacy: "{env:OPENCODE_SERVER_PASSWORD}",
+                keep: "{env:CHILD_ENV_TEST_KEEP}",
+              }),
+            })
+            expect(JSON.parse(text)).toEqual({
+              agents: { build: { system: item.filtered ? "" : childEnvFixture.JOLLICODE_JOLLI_TOKEN } },
+              password: item.filtered ? "" : childEnvFixture.JOLLICODE_PASSWORD,
+              legacy: item.filtered ? "" : childEnvFixture.OPENCODE_SERVER_PASSWORD,
+              keep: childEnvFixture.CHILD_ENV_TEST_KEEP,
+            })
+          }).pipe(
+            Effect.provide(
+              AppNodeBuilder.build(LayerNode.group([FSUtil.node, ProtectedPaths.node, Isolation.node]), [
+                Isolation.node.replace(Isolation.testLayer(item.active)),
+              ]),
+            ),
+          ),
+        ),
+    )
+  }
 
   it.live("loads legacy config.json only globally and ignores OpenCode project config", () =>
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(

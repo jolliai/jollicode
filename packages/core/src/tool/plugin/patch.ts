@@ -11,6 +11,7 @@ import { Environment } from "../../environment/index.js"
 import { Formatter } from "../../formatter.js"
 import { FileMutation } from "../../file-mutation.js"
 import { FileAccess } from "../../file-access.js"
+import { FileWrite } from "../../file-write.js"
 import { Patch } from "@opencode/util/patch"
 import { Permission } from "../../permission.js"
 import DESCRIPTION from "../patch.txt"
@@ -52,6 +53,7 @@ export const Plugin = {
   effect: Effect.fn("PatchTool.Plugin")(function* (ctx: Context) {
     const access = yield* FileAccess.Service
     const fileMutation = yield* FileMutation.Service
+    const fileWrite = yield* FileWrite.Service
     const formatter = yield* Formatter.Service
     const permission = yield* Permission.Service
     const flags = yield* Flag.Service
@@ -102,6 +104,7 @@ export const Plugin = {
               const updates = new Map<string, { target: FileAccess.Target; content: string | null }>()
               const resolveTarget = Effect.fnUntraced(function* (value: string) {
                 const target = yield* access.resolve({ path: value, kind: "file" })
+                yield* fileWrite.check(target)
                 if (!target.externalDirectory) return target
                 yield* access.authorizeExternal([target], context, {
                   filepath: target.absolute,
@@ -112,84 +115,87 @@ export const Plugin = {
               for (const hunk of hunks) {
                 yield* Effect.gen(function* () {
                   const target = yield* resolveTarget(hunk.path)
-                  const file = FileAccess.key(target)
-                  if (hunk.type === "add") {
-                    prepared.push({
-                      ...hunk,
-                      target,
-                      content: hunk.contents,
-                      before: "",
-                      after: Bom.split(hunk.contents).text,
-                    })
-                    updates.set(file, { target, content: hunk.contents })
-                    return
-                  }
-                  if (hunk.type === "delete") {
+                  return yield* Effect.gen(function* () {
+                    const file = FileAccess.key(target)
+                    if (hunk.type === "add") {
+                      prepared.push({
+                        ...hunk,
+                        target,
+                        content: hunk.contents,
+                        before: "",
+                        after: Bom.split(hunk.contents).text,
+                      })
+                      updates.set(file, { target, content: hunk.contents })
+                      return
+                    }
+                    if (hunk.type === "delete") {
+                      const previous = updates.get(file)?.content
+                      if (previous === null) {
+                        return yield* new ToolFailure({
+                          message: `patch verification failed: Failed to delete ${target.resource}: file does not exist`,
+                        })
+                      }
+                      const before =
+                        previous !== undefined
+                          ? Bom.split(previous).text
+                          : (yield* FileMutation.readText(target.environment.files, target.absolute).pipe(
+                              Effect.mapError(
+                                (error) =>
+                                  new ToolFailure({
+                                    message: `patch verification failed: Failed to delete ${target.resource}: ${errorMessage(error)}`,
+                                  }),
+                              ),
+                            )).text
+                      prepared.push({ ...hunk, target, before, after: "" })
+                      updates.set(file, { target, content: null })
+                      return
+                    }
                     const previous = updates.get(file)?.content
                     if (previous === null) {
                       return yield* new ToolFailure({
-                        message: `patch verification failed: Failed to delete ${target.resource}: file does not exist`,
+                        message: `patch verification failed: Failed to read file to update ${target.absolute}: file does not exist`,
                       })
                     }
-                    const before =
-                      previous !== undefined
-                        ? Bom.split(previous).text
-                        : (yield* FileMutation.readText(target.environment.files, target.absolute).pipe(
-                            Effect.mapError(
-                              (error) =>
-                                new ToolFailure({
-                                  message: `patch verification failed: Failed to delete ${target.resource}: ${errorMessage(error)}`,
-                                }),
-                            ),
-                          )).text
-                    prepared.push({ ...hunk, target, before, after: "" })
-                    updates.set(file, { target, content: null })
-                    return
-                  }
-                  const previous = updates.get(file)?.content
-                  if (previous === null) {
-                    return yield* new ToolFailure({
-                      message: `patch verification failed: Failed to read file to update ${target.absolute}: file does not exist`,
+                    const original =
+                      previous ??
+                      (yield* Effect.gen(function* () {
+                        const content = yield* FileMutation.readEditableText(
+                          target.environment.files,
+                          target.absolute,
+                        ).pipe(
+                          Effect.mapError(
+                            (error) =>
+                              new ToolFailure({
+                                message: `patch verification failed: Failed to read file to update ${target.absolute}: ${errorMessage(error)}`,
+                              }),
+                          ),
+                        )
+                        return Bom.join(content.text, content.bom)
+                      }))
+                    const before = Bom.split(original).text
+                    const update = yield* Effect.try({
+                      try: () => Patch.derive(hunk.path, hunk.chunks, original),
+                      catch: (error) =>
+                        new ToolFailure({ message: `patch verification failed: ${errorMessage(error)}` }),
                     })
-                  }
-                  const original =
-                    previous ??
-                    (yield* Effect.gen(function* () {
-                      const content = yield* FileMutation.readEditableText(
-                        target.environment.files,
-                        target.absolute,
-                      ).pipe(
-                        Effect.mapError(
-                          (error) =>
-                            new ToolFailure({
-                              message: `patch verification failed: Failed to read file to update ${target.absolute}: ${errorMessage(error)}`,
-                            }),
-                        ),
-                      )
-                      return Bom.join(content.text, content.bom)
-                    }))
-                  const before = Bom.split(original).text
-                  const update = yield* Effect.try({
-                    try: () => Patch.derive(hunk.path, hunk.chunks, original),
-                    catch: (error) => new ToolFailure({ message: `patch verification failed: ${errorMessage(error)}` }),
-                  })
-                  const move = hunk.movePath ? yield* resolveTarget(hunk.movePath) : undefined
-                  const moveTarget = move && FileAccess.key(move) !== file ? move : undefined
-                  const next = Patch.joinBom(update.content, update.bom)
-                  prepared.push({
-                    ...hunk,
-                    target,
-                    content: next,
-                    before,
-                    after: update.content,
-                    moveTarget,
-                  })
-                  if (moveTarget) {
-                    updates.set(file, { target, content: null })
-                    updates.set(FileAccess.key(moveTarget), { target: moveTarget, content: next })
-                  } else {
-                    updates.set(file, { target, content: next })
-                  }
+                    const move = hunk.movePath ? yield* resolveTarget(hunk.movePath) : undefined
+                    const moveTarget = move && FileAccess.key(move) !== file ? move : undefined
+                    const next = Patch.joinBom(update.content, update.bom)
+                    prepared.push({
+                      ...hunk,
+                      target,
+                      content: next,
+                      before,
+                      after: update.content,
+                      moveTarget,
+                    })
+                    if (moveTarget) {
+                      updates.set(file, { target, content: null })
+                      updates.set(FileAccess.key(moveTarget), { target: moveTarget, content: next })
+                    } else {
+                      updates.set(file, { target, content: next })
+                    }
+                  }).pipe(fileWrite.withBoundary([target]))
                 }).pipe(Effect.mapError(toolFailure(`Unable to prepare patch at ${hunk.path}`)))
               }
 
@@ -198,101 +204,122 @@ export const Plugin = {
                 change.target,
                 ...(change.type === "update" && change.moveTarget ? [change.moveTarget] : []),
               ])
-              yield* permission.assert({
-                action: "edit",
-                resources: [...new Set(targets.map((target) => target.resource))],
-                save: [...new Set(targets.map(FileAccess.always))],
-                metadata: {
-                  filepath: targets.map((target) => target.resource).join(", "),
-                  diff: patchFiles.map((file) => `${file.patch}\n`).join(""),
-                  files: patchFiles,
-                },
-                ...Permission.invocation(context),
-              })
+              return yield* Effect.gen(function* () {
+                const paths = yield* Effect.forEach(
+                  targets.filter((target) => target.environment.local),
+                  fileWrite.check,
+                )
+                yield* permission.assert({
+                  action: "edit",
+                  resources: [...new Set(targets.map((target) => target.resource))],
+                  paths,
+                  save: [...new Set(targets.map(FileAccess.always))],
+                  metadata: {
+                    filepath: targets.map((target) => target.resource).join(", "),
+                    diff: patchFiles.map((file) => `${file.patch}\n`).join(""),
+                    files: patchFiles,
+                  },
+                  ...Permission.invocation(context),
+                })
 
-              yield* Effect.forEach(
-                prepared,
-                (change) =>
-                  Effect.gen(function* () {
-                    const moveTarget = change.type === "update" ? change.moveTarget : undefined
-                    const target = moveTarget ?? change.target
-                    // On macOS and Windows a move that only changes case targets the same file, so the new name already
-                    // exists, and writing it then removing the old one would delete the file. Such a move writes in
-                    // place and renames. Symlinks keep the write-and-remove path, which leaves their target alone.
-                    // The same path in another environment is another file, so a move there is never a rename.
-                    const recased =
-                      moveTarget !== undefined &&
-                      moveTarget.environment.id === change.target.environment.id &&
-                      moveTarget.absolute.toLowerCase() === change.target.absolute.toLowerCase() &&
-                      (yield* change.target.environment.files.stat(change.target.absolute).pipe(
-                        Effect.map((info) => info.type === "file"),
-                        Effect.orElseSucceed(() => false),
-                      )) &&
-                      (yield* moveTarget.environment.files.stat(moveTarget.absolute).pipe(
-                        Effect.as(true),
-                        Effect.orElseSucceed(() => false),
-                      ))
-                    if (change.type === "delete")
-                      yield* change.target.environment.files
-                        .remove(change.target.absolute)
-                        .pipe(Effect.mapError((error) => fail(`Failed to delete ${change.target.resource}`, error)))
-                    if (change.type !== "delete") {
-                      const written = recased ? change.target : target
-                      yield* written.environment.files
-                        .write(written.absolute, new TextEncoder().encode(change.content))
-                        .pipe(Effect.mapError((error) => fail(`Failed to write ${target.resource}`, error)))
-                    }
-                    if (moveTarget && recased)
-                      yield* change.target.environment.files
-                        .move(change.target.absolute, moveTarget.absolute)
-                        .pipe(Effect.mapError((error) => fail(`Failed to rename ${change.target.resource}`, error)))
-                    if (moveTarget && !recased)
-                      yield* change.target.environment.files
-                        .remove(change.target.absolute)
-                        .pipe(
-                          Effect.mapError((error) =>
-                            fail(`Wrote ${moveTarget.resource} but failed to remove ${change.target.resource}`, error),
-                          ),
-                        )
-                    completed.push(target.resource)
-                  }),
-                { discard: true },
-              )
-              const formatted = new Map<string, string>()
-              yield* Effect.forEach(
-                [...updates.values()].flatMap((update) => (update.content === null ? [] : [update.target])),
-                (target) =>
-                  Effect.gen(function* () {
-                    const current = yield* FileMutation.readText(target.environment.files, target.absolute).pipe(
-                      Effect.mapError((error) => fail(`Failed to read ${target.absolute}`, error)),
-                    )
-                    formatted.set(
-                      FileAccess.key(target),
-                      (yield* formatter.file(target))
-                        ? yield* FileMutation.syncTextBom(target.environment.files, target.absolute, current.bom).pipe(
-                            Effect.mapError((error) => fail(`Failed to sync ${target.absolute}`, error)),
+                yield* Effect.forEach(
+                  prepared,
+                  (change) =>
+                    Effect.gen(function* () {
+                      const moveTarget = change.type === "update" ? change.moveTarget : undefined
+                      const target = moveTarget ?? change.target
+                      yield* fileWrite.check(change.target)
+                      if (moveTarget) yield* fileWrite.check(moveTarget)
+                      // On macOS and Windows a move that only changes case targets the same file, so the new name already
+                      // exists, and writing it then removing the old one would delete the file. Such a move writes in
+                      // place and renames. Symlinks keep the write-and-remove path, which leaves their target alone.
+                      // The same path in another environment is another file, so a move there is never a rename.
+                      const recased =
+                        moveTarget !== undefined &&
+                        moveTarget.environment.id === change.target.environment.id &&
+                        moveTarget.absolute.toLowerCase() === change.target.absolute.toLowerCase() &&
+                        (yield* change.target.environment.files.stat(change.target.absolute).pipe(
+                          Effect.map((info) => info.type === "file"),
+                          Effect.orElseSucceed(() => false),
+                        )) &&
+                        (yield* moveTarget.environment.files.stat(moveTarget.absolute).pipe(
+                          Effect.as(true),
+                          Effect.orElseSucceed(() => false),
+                        ))
+                      if (change.type === "delete") {
+                        yield* fileWrite.check(change.target)
+                        yield* change.target.environment.files
+                          .remove(change.target.absolute)
+                          .pipe(Effect.mapError((error) => fail(`Failed to delete ${change.target.resource}`, error)))
+                      }
+                      if (change.type !== "delete") {
+                        const written = recased ? change.target : target
+                        yield* written.environment.files
+                          .write(written.absolute, new TextEncoder().encode(change.content))
+                          .pipe(Effect.mapError((error) => fail(`Failed to write ${target.resource}`, error)))
+                      }
+                      if (moveTarget && recased) {
+                        yield* fileWrite.check(change.target)
+                        yield* fileWrite.check(moveTarget)
+                        yield* change.target.environment.files
+                          .move(change.target.absolute, moveTarget.absolute)
+                          .pipe(Effect.mapError((error) => fail(`Failed to rename ${change.target.resource}`, error)))
+                      }
+                      if (moveTarget && !recased) {
+                        yield* fileWrite.check(change.target)
+                        yield* change.target.environment.files
+                          .remove(change.target.absolute)
+                          .pipe(
+                            Effect.mapError((error) =>
+                              fail(
+                                `Wrote ${moveTarget.resource} but failed to remove ${change.target.resource}`,
+                                error,
+                              ),
+                            ),
                           )
-                        : current.text,
-                    )
-                  }),
-                { discard: true },
-              )
-              const files = prepared.map((change) => {
-                if (change.type === "delete") return patchFile(change)
-                const target = change.type === "update" && change.moveTarget ? change.moveTarget : change.target
-                return patchFile(change, formatted.get(FileAccess.key(target)))
-              })
-              return {
-                // The multi-file patch contract intentionally leaves structured output empty.
-                output: {},
-                content: [
-                  "Success. Updated the following files:",
-                  ...files.map(
-                    (file) => `${file.status === "added" ? "A" : file.status === "deleted" ? "D" : "M"} ${file.file}`,
-                  ),
-                ].join("\n"),
-                metadata: { files },
-              }
+                      }
+                      completed.push(target.resource)
+                    }),
+                  { discard: true },
+                )
+                const formatted = new Map<string, string>()
+                yield* Effect.forEach(
+                  [...updates.values()].flatMap((update) => (update.content === null ? [] : [update.target])),
+                  (target) =>
+                    Effect.gen(function* () {
+                      const current = yield* FileMutation.readText(target.environment.files, target.absolute).pipe(
+                        Effect.mapError((error) => fail(`Failed to read ${target.absolute}`, error)),
+                      )
+                      formatted.set(
+                        FileAccess.key(target),
+                        (yield* formatter.file(target))
+                          ? yield* FileMutation.syncTextBom(
+                              target.environment.files,
+                              target.absolute,
+                              current.bom,
+                            ).pipe(Effect.mapError((error) => fail(`Failed to sync ${target.absolute}`, error)))
+                          : current.text,
+                      )
+                    }),
+                  { discard: true },
+                )
+                const files = prepared.map((change) => {
+                  if (change.type === "delete") return patchFile(change)
+                  const target = change.type === "update" && change.moveTarget ? change.moveTarget : change.target
+                  return patchFile(change, formatted.get(FileAccess.key(target)))
+                })
+                return {
+                  // The multi-file patch contract intentionally leaves structured output empty.
+                  output: {},
+                  content: [
+                    "Success. Updated the following files:",
+                    ...files.map(
+                      (file) => `${file.status === "added" ? "A" : file.status === "deleted" ? "D" : "M"} ${file.file}`,
+                    ),
+                  ].join("\n"),
+                  metadata: { files },
+                }
+              }).pipe(fileWrite.withBoundary(targets))
             }).pipe(fileMutation.withLock(lockTargets), Effect.mapError(toolFailure("Unable to apply patch")))
           },
         }),

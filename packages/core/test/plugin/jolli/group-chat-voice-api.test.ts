@@ -1,14 +1,15 @@
 import { expect } from "bun:test"
 import { Deferred, Effect, Fiber } from "effect"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { Isolation } from "../../../src/isolation.js"
 import { JolliGroupChatApi } from "../../../src/plugin/jolli/group-chat-api.js"
 import { JolliGroupChatCache } from "../../../src/plugin/jolli/group-chat-cache.js"
 import { JolliGroupChatFeed } from "../../../src/plugin/jolli/group-chat-feed.js"
 import { id, make } from "../../fixture/jolli-group-feed.js"
 import { testEffect } from "../../lib/effect.js"
-import { PluginTestLayer } from "../fixture.js"
+import { makePluginTestLayer } from "../fixture.js"
 
-const it = testEffect(PluginTestLayer)
+const it = testEffect(makePluginTestLayer(undefined, undefined, [Isolation.node.replace(Isolation.testLayer(true))]))
 const audio = new Uint8Array(64 * 1024).fill(42)
 
 function recording(init: RequestInit) {

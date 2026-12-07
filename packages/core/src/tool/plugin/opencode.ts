@@ -12,6 +12,7 @@ import { toolFailure } from "../runtime.js"
 import { FileAccess } from "../../file-access.js"
 import { Git } from "../../git.js"
 import { Permission } from "../../permission.js"
+import { Isolation } from "../../isolation.js"
 import { Worktree } from "../../worktree.js"
 
 export const RenameInput = Schema.Struct({
@@ -99,6 +100,7 @@ export const Plugin = {
   effect: Effect.fn("OpenCodeTools.Plugin")(function* (ctx: Context) {
     const access = yield* FileAccess.Service
     const permission = yield* Permission.Service
+    const isolation = yield* Isolation.Service
     const hook = (event: SessionHooks["context"]) =>
       Effect.sync(() => {
         const text =
@@ -159,8 +161,13 @@ export const Plugin = {
               const worktrees = target.externalDirectory
                 ? yield* ctx.worktree.list({ projectID: ctx.location.project.id })
                 : []
-              if (!worktrees.some((worktree) => FSUtil.contains(worktree.directory, directory)))
-                yield* access.authorizeExternal([target], context)
+              const external = worktrees.some((worktree) => FSUtil.contains(worktree.directory, directory))
+                ? undefined
+                : FileAccess.externalDirectoryRequest([target])
+              // Isolation asks for its own trusted move confirmation, so only a configured denial applies here.
+              if (external && isolation.active())
+                yield* permission.assertNotDenied({ ...external, ...Permission.invocation(context) })
+              if (external && !isolation.active()) yield* access.authorizeExternal([target], context)
               yield* ctx.session.move({
                 sessionID,
                 directory,
@@ -216,6 +223,7 @@ export const Plugin = {
               yield* permission.assert({
                 action: "edit",
                 resources: [target.resource],
+                paths: [target.absolute],
                 save: [FileAccess.always(target)],
                 ...Permission.invocation(context),
               })

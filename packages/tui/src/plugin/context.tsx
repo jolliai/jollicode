@@ -282,31 +282,35 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
     const id = ++reconciliationID
     const started = Date.now()
     log.info("plugin reconciliation started", { id })
-    await trace("watch", { reconciliation: id, directories: props.directories }, () =>
-      Promise.all(props.directories.map(watcher.wait)).then(() => undefined),
-    )
+    if (!client.isolated)
+      await trace("watch", { reconciliation: id, directories: props.directories }, () =>
+        Promise.all(props.directories.map(watcher.wait)).then(() => undefined),
+      )
     // Discovery admits TUI-only plugins while server inventory carries combined plugins.
     // Their overlap is intentional; explicit configuration remains the final authority.
-    const entries = mergePluginTargets(
-      [
-        ...(
-          await trace("discover", { reconciliation: id, directories: props.directories }, () =>
-            discoverPluginTargets(props.directories),
-          )
-        ).map((entry) => ({
-          entry,
-          install: true,
-          optional: true,
-        })),
-        ...serverTuiPlugins().map((plugin) => ({
-          entry: plugin.source.type === "package" ? plugin.source.target : plugin.source.path,
-          install: false,
-          optional: true,
-        })),
-        ...(config.data.plugins ?? []).map((entry) => ({ entry, install: true, optional: false })),
-      ],
-      directory,
-    )
+    const configured = (config.data.plugins ?? []).map((entry) => ({ entry, install: true, optional: false }))
+    const entries = client.isolated
+      ? mergePluginTargets(configured, directory)
+      : mergePluginTargets(
+          [
+            ...(
+              await trace("discover", { reconciliation: id, directories: props.directories }, () =>
+                discoverPluginTargets(props.directories),
+              )
+            ).map((entry) => ({
+              entry,
+              install: true,
+              optional: true,
+            })),
+            ...serverTuiPlugins().map((plugin) => ({
+              entry: plugin.source.type === "package" ? plugin.source.target : plugin.source.path,
+              install: false,
+              optional: true,
+            })),
+            ...configured,
+          ],
+          directory,
+        )
 
     // Resolve: fold entries into one desired generation. A source that fails
     // to import keeps its running previous version and only reports failure.
@@ -328,6 +332,7 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
         for (const item of selected) item.enabled = true
         continue
       }
+      if (client.isolated) continue
 
       const options = typeof entry === "string" ? undefined : entry.options
       const local = localSource(target, directory)
@@ -537,29 +542,34 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
     ),
   )
   const syncServerPlugins = () =>
-    client.api.plugin
-      .list({ location: data.location.default() })
-      .then((response) => {
-        const failed = response.data.filter(
-          (plugin) =>
-            plugin.state.status === "failed" &&
-            !serverPlugins().some(
-              (previous) =>
-                serverPluginName(previous) === serverPluginName(plugin) && isDeepEqual(previous.state, plugin.state),
-            ),
-        )
-        setServerPlugins(response.data)
-        const first = failed[0]
-        if (!first) return
-        host.toast.show({
-          variant: "error",
-          title: failed.length === 1 ? `Plugin failed: ${serverPluginName(first)}` : `${failed.length} plugins failed`,
-          message:
-            (failed.length > 1 ? `${failed.map(serverPluginName).join(", ")}\n` : "") + "Run /plugins to view details.",
-          action: { label: "Open plugins", run: () => host.keymap.dispatch("plugins.list") },
-        })
-      })
-      .catch(() => undefined)
+    client.isolated
+      ? Promise.resolve()
+      : client.api.plugin
+          .list({ location: data.location.default() })
+          .then((response) => {
+            const failed = response.data.filter(
+              (plugin) =>
+                plugin.state.status === "failed" &&
+                !serverPlugins().some(
+                  (previous) =>
+                    serverPluginName(previous) === serverPluginName(plugin) &&
+                    isDeepEqual(previous.state, plugin.state),
+                ),
+            )
+            setServerPlugins(response.data)
+            const first = failed[0]
+            if (!first) return
+            host.toast.show({
+              variant: "error",
+              title:
+                failed.length === 1 ? `Plugin failed: ${serverPluginName(first)}` : `${failed.length} plugins failed`,
+              message:
+                (failed.length > 1 ? `${failed.map(serverPluginName).join(", ")}\n` : "") +
+                "Run /plugins to view details.",
+              action: { label: "Open plugins", run: () => host.keymap.dispatch("plugins.list") },
+            })
+          })
+          .catch(() => undefined)
   createEffect(
     on(
       () => JSON.stringify(data.location.default()),

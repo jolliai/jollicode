@@ -3,6 +3,7 @@ export * as SkillScan from "./skill-scan.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import path from "path"
 import { Effect } from "effect"
+import { ProtectedPaths } from "../../isolation/paths.js"
 
 const MAX_DEPTH = 6
 
@@ -10,22 +11,25 @@ export const ignore = [...FSUtil.ignoreGlobs, "**/.*", "**/.*/**"]
 
 export const scan = Effect.fn("SkillScan.scan")(function* (root: string) {
   const fs = yield* FSUtil.Service
+  const paths = yield* ProtectedPaths.Service
   const files: string[] = []
   const queue = [{ directory: root, depth: 0 }]
   for (const item of queue) {
+    if ((yield* paths.classify(path.resolve(item.directory))) === "secret") continue
     const entries = yield* fs.readDirectoryEntries(item.directory).pipe(Effect.orElseSucceed(() => []))
-    const children = yield* Effect.forEach(
+    const readable = yield* Effect.filter(
       entries.filter((entry) => !entry.name.startsWith(".") && !FSUtil.ignoredDirectories.includes(entry.name)),
-      (entry) => {
-        const target = path.join(item.directory, entry.name)
-        if (entry.type !== "SymbolicLink") return Effect.succeed({ name: entry.name, path: target, type: entry.type })
-        return fs.stat(target).pipe(
-          Effect.map((info) => info.type),
-          Effect.orElseSucceed(() => "Unknown" as const),
-          Effect.map((type) => ({ name: entry.name, path: target, type })),
-        )
-      },
+      (entry) => paths.classify(path.resolve(item.directory, entry.name)).pipe(Effect.map((kind) => kind !== "secret")),
     )
+    const children = yield* Effect.forEach(readable, (entry) => {
+      const target = path.join(item.directory, entry.name)
+      if (entry.type !== "SymbolicLink") return Effect.succeed({ name: entry.name, path: target, type: entry.type })
+      return fs.stat(target).pipe(
+        Effect.map((info) => info.type),
+        Effect.orElseSucceed(() => "Unknown" as const),
+        Effect.map((type) => ({ name: entry.name, path: target, type })),
+      )
+    })
     const skill = children.find((child) => child.type === "File" && child.name === "SKILL.md")
     if (skill) {
       files.push(skill.path)

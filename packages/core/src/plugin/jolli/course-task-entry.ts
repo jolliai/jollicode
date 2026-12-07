@@ -10,6 +10,7 @@ import { httpClient } from "@opencode/util/effect/app-node-platform"
 import { Clock, Context, DateTime, Effect, Layer, Schema, Scope } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { Flag } from "../../flag.js"
+import { Isolation } from "../../isolation.js"
 import { Git } from "../../git.js"
 import { KV } from "../../kv.js"
 import { Location } from "../../location.js"
@@ -97,6 +98,7 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const flags = yield* Flag.Service
+    const isolation = yield* Isolation.Service
     const auth = yield* JolliAuth.Service
     const host = yield* JolliHost.Service
     const location = yield* Location.Service
@@ -263,6 +265,10 @@ export const layer = Layer.effect(
       turnIn: turnIn.reply,
       start: Effect.fn("JolliCourseTaskEntry.start")(function* (input) {
         if (!(yield* enabled)) return { error: "请在本机可信交互会话中开启课程作业。" }
+        if (!(yield* flags.enabled("same_user_isolation"))) {
+          yield* isolation.requireOnRestart
+          return { error: Isolation.restartMessage }
+        }
         const binding = { courseId: input.courseId, assistantId: input.assistantId }
         const target = parseCourseBinding(binding)
         const assignment = parseOrgScopedId(input.assignmentId)
@@ -374,6 +380,7 @@ export const node = makeLocationNode({
   service: Service,
   layer,
   deps: [
+    Isolation.node,
     Flag.node,
     JolliCourseTaskBinding.node,
     Git.node,

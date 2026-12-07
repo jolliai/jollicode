@@ -14,6 +14,7 @@ import { Location } from "../location.js"
 import { AbsolutePath } from "../schema.js"
 import type { Workspace } from "@opencode/schema/workspace"
 import { WorkspaceConnector } from "./workspace-connector.js"
+import { ProtectedPaths } from "../isolation/paths.js"
 
 // An environment's name: what a path will later use to say where it lives.
 export const ID = Schema.String.pipe(Schema.brand("Environment.ID"))
@@ -86,8 +87,8 @@ export const bare = (spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]
   make(localID, { spawner }, { path: path.posix, available: false })
 
 /** The computer the server runs on. Runtimes without local execution (such as workerd) construct a bare handle via `bare(...)` instead. */
-export const local = (spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]) =>
-  make(localID, makeLocalDriver(spawner), {
+export const local = (spawner: ChildProcessSpawner.ChildProcessSpawner["Service"], paths: ProtectedPaths.Interface) =>
+  make(localID, makeLocalDriver(spawner, paths), {
     local: true,
     home: Effect.sync(() => Global.Path.home),
     rg: Effect.succeed("rg"),
@@ -140,7 +141,8 @@ const layer = Layer.effect(
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const location = yield* Location.Service
     const connector = yield* WorkspaceConnector.Service
-    if (!location.workspaceID) return Service.of(host.available ? local(spawner) : bare(spawner))
+    const paths = yield* ProtectedPaths.Service
+    if (!location.workspaceID) return Service.of(host.available ? local(spawner, paths) : bare(spawner))
     // An unknown or destroyed placement surfaces on each operation, not here.
     return Service.of(workspace(location.workspaceID, yield* connector.connect(location.workspaceID)))
   }),
@@ -149,7 +151,7 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [EnvironmentHost.node, CrossSpawnSpawner.node, Location.node, WorkspaceConnector.node],
+  deps: [EnvironmentHost.node, CrossSpawnSpawner.node, Location.node, WorkspaceConnector.node, ProtectedPaths.node],
 })
 
 export * as EnvironmentService from "./environment.js"

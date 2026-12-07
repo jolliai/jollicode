@@ -6,16 +6,13 @@ import os from "os"
 import path from "path"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Effect } from "effect"
-import { ChildProcess } from "effect/process"
 import { FileDiff } from "@opencode/schema/file-diff"
 import { Base, BranchList, FileStatus, Info, Mode } from "@opencode/schema/vcs"
-import { BrandEnv } from "@opencode/util/brand-env"
-import { AppProcess } from "@opencode/util/process"
 import { Environment } from "../../environment/index.js"
 import { Location } from "../../location.js"
 import type { Adapter, BranchOptions, DiffOptions, Untracked } from "../../vcs.js"
 import { DiffError } from "../../vcs.js"
-import { gitExecutable } from "../../util/git-executable.js"
+import { HostGit } from "../../host-git.js"
 import {
   chunksByFile,
   emptyPatch,
@@ -35,7 +32,7 @@ export const Plugin = define({
     // Markerless locations need this definition to initialize their first repository.
     if (location.vcs && location.vcs.type !== "git") return
 
-    const processes = yield* AppProcess.Service
+    const processes = yield* HostGit.Service
     const adapter = make(processes, {
       directory: location.directory,
       worktree: location.project.directory,
@@ -47,13 +44,7 @@ export const Plugin = define({
         name: "Git",
         init: (input) =>
           Effect.gen(function* () {
-            const result = yield* processes.run(
-              ChildProcess.make(gitExecutable(), ["init"], {
-                cwd: input.worktree,
-                env: BrandEnv.childEnv(),
-                stdin: "ignore",
-              }),
-            )
+            const result = yield* processes.run(["init"], { cwd: input.worktree })
             if (result.exitCode !== 0) return yield* Effect.fail(new Error("Git initialization failed"))
           }),
         info: () => adapter.info(),
@@ -72,7 +63,7 @@ export const Plugin = define({
  * batched through one `git diff` invocation where possible and capped by
  * per-file and total byte budgets, falling back to empty patches when capped.
  */
-function make(proc: AppProcess.Interface, input: { directory: string; worktree: string }) {
+function make(proc: HostGit.Interface, input: { directory: string; worktree: string }) {
   // Listing commands scope pathspecs to the requested directory; per-file
   // commands run from the worktree root because git lists root-relative paths.
   const ctx: Ctx = { proc, git: makeGit(proc), directory: input.directory, worktree: input.worktree }
@@ -165,7 +156,7 @@ interface PatchOptions extends GitDiffOptions {
 }
 
 interface Ctx {
-  readonly proc: AppProcess.Interface
+  readonly proc: HostGit.Interface
   readonly git: GitOps
   readonly directory: string
   readonly worktree: string
@@ -210,16 +201,15 @@ const count = (value: string) => {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-function makeGit(proc: AppProcess.Interface, env?: Record<string, string>) {
+function makeGit(proc: HostGit.Interface, env?: Record<string, string>) {
   const run = Effect.fnUntraced(
     function* (args: string[], opts: { cwd: string; maxOutputBytes?: number }) {
       const result = yield* proc.run(
-        ChildProcess.make(gitExecutable(), [...cfg, ...args], {
-          cwd: opts.cwd,
-          env: { ...BrandEnv.childEnv(), ...env },
-          stdin: "ignore",
-        }),
-        { maxOutputBytes: opts.maxOutputBytes },
+        [...cfg, ...args],
+        { cwd: opts.cwd, env },
+        {
+          maxOutputBytes: opts.maxOutputBytes,
+        },
       )
       return {
         exitCode: result.exitCode,

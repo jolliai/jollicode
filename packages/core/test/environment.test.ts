@@ -10,6 +10,7 @@ import { AppNodeBuilder } from "../src/effect/app-node-builder"
 import { EnvironmentHost } from "../src/environment/host"
 import { EnvironmentUnavailable } from "../src/environment/unavailable"
 import { Location } from "../src/location"
+import { ProtectedPaths } from "../src/isolation/paths"
 import { AbsolutePath } from "../src/schema"
 import { location } from "./fixture/location"
 import { Ripgrep } from "../src/ripgrep"
@@ -210,7 +211,7 @@ environmentConformance("local environment", () =>
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const tmp = yield* Effect.promise(() => tmpdir("opencode-local-environment-"))
     return {
-      files: makeFiles(makeLocalDriver(spawner)),
+      files: makeFiles(makeLocalDriver(spawner, ProtectedPaths.unprotected)),
       root: tmp.path,
       ...(process.platform === "win32"
         ? {}

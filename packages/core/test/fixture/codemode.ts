@@ -10,6 +10,7 @@ import { Formatter } from "@opencode/core/formatter"
 import { Location } from "@opencode/core/location"
 import { Machines } from "@opencode/core/machine/machines"
 import { Permission } from "@opencode/core/permission"
+import { ProtectedPaths } from "@opencode/core/isolation/paths"
 import { AbsolutePath } from "@opencode/core/schema"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Layer } from "effect"
@@ -56,6 +57,7 @@ export const codeModeServices = (
               }),
             ),
             Permission.node.replace(permissionLayer(permission)),
+            ProtectedPaths.node.replace(ProtectedPaths.testLayer),
           ],
         ),
       ),

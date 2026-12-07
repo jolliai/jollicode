@@ -5,6 +5,7 @@ import { makeHandle, ProcessId } from "effect/process/ChildProcessSpawner"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Config } from "@opencode/core/config"
 import { Environment } from "@opencode/core/environment/index"
+import { ProtectedPaths } from "@opencode/core/isolation/paths"
 import { Location } from "@opencode/core/location"
 import { Shell } from "@opencode/core/shell"
 import { Global } from "@opencode/util/global"
@@ -43,6 +44,7 @@ const neverEnding = (record: (event: string) => Effect.Effect<unknown>) =>
               })
             }),
           ),
+          ProtectedPaths.unprotected,
         ),
       ),
     ),

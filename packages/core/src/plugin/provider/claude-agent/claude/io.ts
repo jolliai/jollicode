@@ -6,6 +6,7 @@ import path from "node:path"
 import { which } from "../../../../util/which.js"
 import { ClaudeFork } from "./fork.js"
 import { ClaudeSDK } from "./sdk.js"
+import { BrandEnv } from "@opencode/util/brand-env"
 
 // Everything that reaches outside opencode. Tests swap it for a fake `claude`.
 export interface Interface {
@@ -21,7 +22,7 @@ export interface Interface {
 
 export const real: Interface = {
   which: () => process.env.OPENCODE_CLAUDE_PATH || which("claude") || undefined,
-  env: () => process.env,
+  env: () => BrandEnv.childEnv(),
   sessionExists: async (sessionID, configDir) => {
     if (configDir) {
       // Look for the transcript the way the SDK does. Loading the SDK in a worker for this would slow every resume.
@@ -71,7 +72,7 @@ async function inFolder<Name extends keyof typeof helpers>(
 ): Promise<HelperResult<Name>> {
   const { Worker } = await import("node:worker_threads")
   const worker = new Worker(new URL("./claude-folder-worker.js", import.meta.url), {
-    env: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+    env: { ...BrandEnv.childEnv(), CLAUDE_CONFIG_DIR: configDir },
     workerData: { name, args },
   })
   return new Promise<HelperResult<Name>>((resolve, reject) => {

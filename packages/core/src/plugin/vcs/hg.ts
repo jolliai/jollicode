@@ -2,14 +2,14 @@ export * as VcsHgPlugin from "./hg.js"
 
 import path from "path"
 import { Effect } from "effect"
-import { ChildProcess } from "effect/process"
 import { define } from "@opencode/plugin/effect/plugin"
 import { FileDiff } from "@opencode/schema/file-diff"
 import { FileStatus, Info, Mode } from "@opencode/schema/vcs"
 import { FSUtil } from "@opencode/util/fs-util"
-import { BrandEnv } from "@opencode/util/brand-env"
-import { AppProcess } from "@opencode/util/process"
 import { Environment } from "../../environment/index.js"
+import { HostHg } from "../../host-hg.js"
+import { ProtectedFile } from "../../isolation/file.js"
+import { ProtectedPaths } from "../../isolation/paths.js"
 import { Location } from "../../location.js"
 import type { Adapter, DiffOptions } from "../../vcs.js"
 import { DiffError } from "../../vcs.js"
@@ -33,9 +33,10 @@ export const Plugin = define({
     // Markerless locations need this definition to initialize their first repository.
     if (location.vcs && location.vcs.type !== "hg") return
 
-    const processes = yield* AppProcess.Service
+    const processes = yield* HostHg.Service
     const fs = yield* FSUtil.Service
-    const adapter = make(processes, fs, {
+    const paths = yield* ProtectedPaths.Service
+    const adapter = make(processes, fs, paths, {
       directory: location.directory,
       worktree: location.project.directory,
     })
@@ -46,13 +47,7 @@ export const Plugin = define({
         name: "Mercurial",
         init: (input) =>
           Effect.gen(function* () {
-            const result = yield* processes.run(
-              ChildProcess.make("hg", ["init"], {
-                cwd: input.worktree,
-                env: { ...BrandEnv.childEnv(), HGPLAIN: "1" },
-                stdin: "ignore",
-              }),
-            )
+            const result = yield* processes.run(["init"], { cwd: input.worktree })
             if (result.exitCode !== 0) return yield* Effect.fail(new Error("Mercurial initialization failed"))
           }),
         info: () => adapter.info(),
@@ -70,8 +65,9 @@ export const Plugin = define({
  * appear in `hg diff`, so their patches are synthesized from file contents.
  */
 function make(
-  proc: AppProcess.Interface,
+  proc: HostHg.Interface,
   fs: FSUtil.Interface,
+  paths: ProtectedPaths.Interface,
   input: { directory: string; worktree: string },
 ): Adapter {
   const hg = makeHg(proc, input.worktree)
@@ -82,9 +78,13 @@ function make(
   const patchFor = Effect.fnUntraced(function* (item: Item, rev: string | undefined, chunk: string | undefined) {
     if (chunk !== undefined) return chunk
     if (item.code === "?") {
-      const content = yield* fs
-        .readFileString(path.join(input.worktree, item.file))
-        .pipe(Effect.orElseSucceed(() => undefined))
+      const file = path.join(input.worktree, item.file)
+      // Read only a regular file within the patch budget: a FIFO would block, and a huge file would be loaded only
+      // to be discarded.
+      const info = yield* fs.stat(file).pipe(Effect.orElseSucceed(() => undefined))
+      if (info?.type !== "File" || Number(info.size) > MAX_PATCH_BYTES) return emptyPatch(item.file)
+      // An untracked link may point at a protected file; read through the same verified handle as file tools.
+      const content = yield* ProtectedFile.readStringSafe(paths, fs, file).pipe(Effect.orElseSucceed(() => undefined))
       if (content === undefined || Buffer.byteLength(content) > MAX_PATCH_BYTES) return emptyPatch(item.file)
       return addPatch(item.file, content)
     }
@@ -166,17 +166,10 @@ const kind = (code: string): Kind => {
   return "modified"
 }
 
-function makeHg(proc: AppProcess.Interface, worktree: string) {
+function makeHg(proc: HostHg.Interface, worktree: string) {
   const run = Effect.fnUntraced(
     function* (args: string[], opts?: { maxOutputBytes?: number }) {
-      const result = yield* proc.run(
-        ChildProcess.make("hg", args, {
-          cwd: worktree,
-          env: { ...BrandEnv.childEnv(), HGPLAIN: "1" },
-          stdin: "ignore",
-        }),
-        { maxOutputBytes: opts?.maxOutputBytes },
-      )
+      const result = yield* proc.run(args, { cwd: worktree }, { maxOutputBytes: opts?.maxOutputBytes })
       return {
         exitCode: result.exitCode,
         text: () => result.stdout.toString("utf8"),

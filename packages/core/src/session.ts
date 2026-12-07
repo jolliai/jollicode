@@ -14,6 +14,7 @@ import { SessionAdmission } from "./session/admission.js"
 import { PromptInput } from "@opencode/schema/prompt-input"
 import { Bus } from "./bus.js"
 import { Instance } from "./instance/service.js"
+import { ProtectedPaths } from "./isolation/paths.js"
 import { Plugin } from "./plugin/service.js"
 import { PluginHooks } from "./plugin/hooks.js"
 import { JolliCourseTitle } from "./plugin/jolli/course-title.js"
@@ -71,6 +72,9 @@ import { Session } from "./session/session.js"
 import { SessionDiff, TurnRangeError } from "./session/diff.js"
 import { LocationServiceMap } from "./location-service-map.js"
 import { FSUtil } from "@opencode/util/fs-util"
+import { Global } from "@opencode/util/global"
+import { Isolation } from "./isolation.js"
+import { WritableRoots } from "./writable-roots.js"
 import type { EventLog } from "@opencode/schema/event-log"
 import type { FileDiff } from "@opencode/schema/file-diff"
 import { Job } from "./job.js"
@@ -306,6 +310,7 @@ const layer = Layer.effect(
     const jobs = yield* Job.Service
     const environments = yield* SessionEnvironment.Service
     const locations = yield* LocationServiceMap.Service
+    const writable = yield* WritableRoots.persistence
     const titles = yield* JolliCourseTitle.Service
     const sessions = yield* Session.make((session, title) =>
       JolliSessionBinding.marked(session.metadata)
@@ -342,6 +347,10 @@ const layer = Layer.effect(
         if (location === undefined)
           return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
         const project = yield* projects.resolve(location.directory)
+        const candidate = parent ? undefined : yield* writable.prepare(sessionID, location.directory, project.id)
+        const inherited =
+          input.cwd === undefined && input.parentID ? yield* SessionCwd.read(db, input.parentID) : undefined
+        const cwd = input.cwd ?? inherited
         const projected = yield* bus
           .publish(
             SessionEvent.Created,
@@ -361,7 +370,14 @@ const layer = Layer.effect(
               permissions: input.permissions ?? parent?.permissions,
               model: input.model,
             },
-            { location },
+            {
+              location,
+              commit: () =>
+                Effect.gen(function* () {
+                  yield* writable.created(sessionID, candidate).pipe(Effect.orDie)
+                  if (cwd) yield* SessionCwd.write(db, sessionID, cwd)
+                }),
+            },
           )
           .pipe(
             Effect.as({ type: "created" } as const),
@@ -380,10 +396,6 @@ const layer = Layer.effect(
             }),
           )
         if (projected.type === "existing") return projected.session
-        const inherited =
-          input.cwd === undefined && input.parentID ? yield* SessionCwd.read(db, input.parentID) : undefined
-        const cwd = input.cwd ?? inherited
-        if (cwd) yield* SessionCwd.write(db, sessionID, cwd)
         // TODO: Restore recorded sessions onto replacement synchronized workspaces in a future API slice.
         return yield* result.get(sessionID).pipe(Effect.orDie)
       }),
@@ -423,12 +435,16 @@ const layer = Layer.effect(
         // The parent's location, not the caller's, decides whether the copy's media is stored as blobs.
         const media = yield* mediaBlob(parent)
         yield* bus
-          .publish(SessionEvent.Forked, {
-            sessionID,
-            parentID: parent.id,
-            boundary: { type: input.before ? "before" : "through", messageID: boundary.id },
-            ...inherited,
-          })
+          .publish(
+            SessionEvent.Forked,
+            {
+              sessionID,
+              parentID: parent.id,
+              boundary: { type: input.before ? "before" : "through", messageID: boundary.id },
+              ...inherited,
+            },
+            { commit: () => writable.created(sessionID).pipe(Effect.orDie) },
+          )
           .pipe(Effect.provideService(SessionBlob.ForkMedia, media))
         const forked = yield* result.get(sessionID).pipe(Effect.orDie)
         yield* Effect.gen(function* () {
@@ -696,6 +712,9 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
     SessionProjector.node,
     LocationServiceMap.node,
     FSUtil.node,
+    ProtectedPaths.node,
+    Global.node,
+    Isolation.node,
     App.node,
   ],
 })

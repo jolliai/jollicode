@@ -16,6 +16,11 @@ import { Credential } from "../credential.js"
 import { Environment } from "../environment/index.js"
 import { Bus } from "../bus.js"
 import { Integration } from "../integration.js"
+import { Isolation } from "../isolation.js"
+import { ProtectedPaths } from "../isolation/paths.js"
+import { HostGit } from "../host-git.js"
+import { HostHg } from "../host-hg.js"
+import { HostPrograms } from "../host-programs.js"
 import { IntegrationConnection } from "../integration/connection.js"
 import { KV } from "../kv.js"
 import { Location } from "../location.js"
@@ -658,6 +663,11 @@ export const make = Effect.fn("PluginHost.make")(function* (
 })
 
 export const requirements = LayerNode.group([
+  HostGit.node,
+  HostHg.node,
+  HostPrograms.node,
+  ProtectedPaths.node,
+  Isolation.node,
   App.node,
   Agent.node,
   Artifact.node,

@@ -11,6 +11,7 @@ import { CredentialTable } from "./credential/sql.js"
 import { Database } from "./database/database.js"
 import { CredentialPolicy } from "./credential-policy.js"
 import { JolliCredentialPolicy } from "./plugin/jolli/credential-policy.js"
+import { Isolation } from "./isolation.js"
 
 export class Service extends Context.Service<
   Service,
@@ -50,6 +51,7 @@ export const layer = Layer.effect(
     const database = yield* Database.Service
     const global = yield* Global.Service
     const bus = yield* Bus.Service
+    const isolation = yield* Isolation.Service
     // This registry belongs to the host and survives plugin failure, reload and Location disposal.
     const builtin = JolliCredentialPolicy.make(database, global)
     const adapters = new Map([[builtin.integrationID, builtin]])
@@ -122,6 +124,10 @@ export const layer = Layer.effect(
       preflight: Effect.fn("ManagedCredential.preflight")(function* (id, confirmation) {
         const adapter = adapters.get(id)
         if (!adapter) return { status: "ready" as const }
+        if (!isolation.active()) {
+          yield* isolation.requireOnRestart
+          return yield* Effect.fail(new Error(Isolation.restartMessage))
+        }
         const result = yield* adapter.preflight(confirmation)
         yield* synchronize(id)
         return result
@@ -141,6 +147,10 @@ export const layer = Layer.effect(
       begin: Effect.fn("ManagedCredential.begin")(function* (id, attemptID) {
         const adapter = adapters.get(id)
         if (!adapter) return undefined
+        if (!isolation.active()) {
+          yield* isolation.requireOnRestart
+          return yield* Effect.fail(new Error(Isolation.restartMessage))
+        }
         yield* adapter.initialize
         yield* check(id)
         const ticket = yield* database.db.transaction((tx) => adapter.begin(tx, attemptID))
@@ -150,6 +160,10 @@ export const layer = Layer.effect(
       oauth: Effect.fn("ManagedCredential.oauth")(function* (id, ticket, value, label) {
         const adapter = adapters.get(id)
         if (!adapter) return undefined
+        if (!isolation.active()) {
+          yield* isolation.requireOnRestart
+          return yield* Effect.fail(new Error(Isolation.restartMessage))
+        }
         const result = yield* database.db.transaction((tx) => adapter.oauth(tx, { ticket, value, label }))
         yield* synchronize(id, result !== undefined)
         return result
@@ -186,5 +200,5 @@ export const layer = Layer.effect(
 export const node = makeGlobalNode({
   service: Service,
   layer,
-  deps: [Database.node, Global.node, Bus.node],
+  deps: [Database.node, Global.node, Bus.node, Isolation.node],
 })

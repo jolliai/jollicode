@@ -3,6 +3,7 @@ import fs from "fs/promises"
 import path from "path"
 import { pathToFileURL } from "url"
 import { Environment } from "@opencode/core/environment/index"
+import { ProtectedPaths } from "@opencode/core/isolation/paths"
 import { AbsolutePath } from "@opencode/core/schema"
 import { ReadTool } from "@opencode/core/tool/plugin/read"
 import { ReadToolFileSystem } from "@opencode/core/tool/read-filesystem"
@@ -18,7 +19,11 @@ const fixture = Effect.gen(function* () {
   const files = yield* FileSystem.FileSystem
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const directory = yield* files.makeTempDirectoryScoped()
-  return { environment: Environment.makeFiles(Environment.makeLocalDriver(spawner)), files, directory }
+  return {
+    environment: Environment.makeFiles(Environment.makeLocalDriver(spawner, ProtectedPaths.unprotected)),
+    files,
+    directory,
+  }
 })
 const absolute = (value: string) => AbsolutePath.make(value)
 

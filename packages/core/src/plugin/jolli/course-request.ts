@@ -23,6 +23,7 @@ import { Cause, Clock, Effect } from "effect"
 import type { HttpClientRequest } from "effect/http"
 import type { Database } from "../../database/database.js"
 import type { Flag } from "../../flag.js"
+import { Isolation } from "../../isolation.js"
 import type { Mcp } from "../../mcp/index.js"
 import { SessionAdmission } from "../../session/admission.js"
 import { SessionRequestContext } from "../../session/request-context.js"
@@ -395,6 +396,10 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
   if (binding.type !== "course") return yield* Effect.fail(new JolliCourseRequestError("无法确认此会话的课程绑定。"))
   if (!(yield* options.flags.enabled("jolli_session")))
     return yield* Effect.fail(new JolliCourseRequestError("课程会话功能尚未开放。"))
+  if (!(yield* options.flags.enabled("same_user_isolation"))) {
+    yield* Isolation.requireOnRestart(options.database)
+    return yield* Effect.fail(new JolliCourseRequestError(Isolation.restartMessage))
+  }
   const selection = envelope.kind === "generate" ? yield* JolliSourceRequest.Current : undefined
   if (envelope.kind === "generate" && !selection)
     return yield* Effect.fail(new JolliCourseRequestError("课程会话的辅助请求尚未开放。"))

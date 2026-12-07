@@ -34,7 +34,17 @@ export default Runtime.handler(
       ),
       Effect.provide(FetchHttpClient.layer),
     )
-    const connection = yield* ACP.connect(client, ndJsonStream(Writable.toWeb(process.stdout), Bun.stdin.stream()))
+    // `Bun.stdin` does not exist in the Node build. Without an encoding, stdin yields Buffers.
+    const stdin = process.stdin[Symbol.asyncIterator]()
+    const requests = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        const next = await stdin.next()
+        if (next.done) return controller.close()
+        controller.enqueue(next.value)
+      },
+      cancel: () => void stdin.return?.(),
+    })
+    const connection = yield* ACP.connect(client, ndJsonStream(Writable.toWeb(process.stdout), requests))
     const failure = yield* Effect.raceFirst(
       Effect.promise(() => connection.closed).pipe(
         Effect.map(() =>

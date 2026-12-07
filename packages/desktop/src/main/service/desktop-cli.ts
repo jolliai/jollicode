@@ -3,7 +3,7 @@ export * as DesktopCli from "./desktop-cli"
 import { Brand } from "@opencode/util/brand"
 import { BrandEnv } from "@opencode/util/brand-env"
 import { execFile, spawn } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { promisify } from "node:util"
 import { app } from "electron"
 import { Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
@@ -13,6 +13,7 @@ import { BUNDLED_CLI_VERSION_KEY } from "../storage/keys"
 import { getStore } from "../storage/store"
 import { parseCliVersion, stageName } from "./cli-version"
 import { DesktopCliState } from "./desktop-cli-state"
+import { CliIntegrity } from "./cli-integrity"
 
 const execFileAsync = promisify(execFile)
 
@@ -38,8 +39,14 @@ export const layer = Layer.effect(
     const path = yield* Path.Path
 
     // A failed lookup (for example a stage copy that antivirus held open) runs again on the next use.
-    const resolve = yield* DesktopCliState.make(
+    const lookup = yield* DesktopCliState.make(
       make().pipe(Effect.provide(yield* Effect.context<FileSystem.FileSystem | Path.Path>()), Effect.orDie),
+    )
+
+    // Cached path/version metadata does not prove the staged file still contains the bundled executable.
+    const resolve = lookup.pipe(
+      Effect.tap((cli) => (cli.validate ? Effect.tryPromise(cli.validate) : Effect.void)),
+      Effect.orDie,
     )
 
     const install = Effect.gen(function* () {
@@ -75,6 +82,7 @@ const make = Effect.fn("DesktopCli.resolve")(function* () {
           "src/index.ts",
         ],
         binary: undefined,
+        validate: undefined,
       }
     : yield* resolveBundledCli(!app.isPackaged && BrandEnv.get("DESKTOP_ISOLATED_SERVER") === "1")
 
@@ -91,9 +99,10 @@ const resolveBundledCli = Effect.fn("DesktopCli.resolveBundled")(function* (isol
 
   yield* Effect.logInfo("v2 CLI executable resolved", { bundled, packaged: app.isPackaged })
   const version = yield* bundledVersion(bundled)
-  const binary = app.isPackaged || isolated ? yield* installCli(bundled, version) : bundled
+  const staged = app.isPackaged || isolated ? yield* installCli(bundled, version) : undefined
+  const binary = staged?.binary ?? bundled
 
-  return { version, binary, command: [binary] }
+  return { version, binary, command: [binary], validate: staged?.validate }
 })
 
 // Spawning the bundled executable for `--version` costs ~400 ms of startup on a 200 MB binary (and
@@ -144,30 +153,16 @@ const VersionCache = Schema.Struct({ path: Schema.String, identity: Schema.Strin
 const ExecFailure = Schema.Struct({ stdout: Schema.optional(Schema.String), stderr: Schema.optional(Schema.String) })
 
 const installCli = Effect.fn("DesktopCli.install")(function* (source: string, version: string) {
-  const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   // x64 and ARM64 installers share userData on Windows ARM64, so a same-version switch must not reuse the other copy.
   const stage = stageName(version)
   const directory = path.join(app.getPath("userData"), "cli", stage)
   const destination = path.join(directory, executableName())
 
-  if (existsSync(destination)) {
-    yield* Effect.logInfo("v2 CLI staged executable reused", { path: destination, version })
+  const validate = yield* Effect.tryPromise(() => CliIntegrity.stage(source, destination))
+  yield* Effect.logInfo("v2 CLI executable verified", { source, path: destination, version })
 
-    return destination
-  }
-
-  const temp = destination + `.${process.pid}.tmp`
-  yield* fs.makeDirectory(directory, { recursive: true })
-  yield* fs.copyFile(source, temp)
-
-  if (process.platform !== "win32") yield* fs.chmod(temp, 0o755)
-  yield* fs
-    .rename(temp, destination)
-    .pipe(Effect.catch((error) => fs.remove(temp, { force: true }).pipe(Effect.andThen(Effect.fail(error)))))
-  yield* Effect.logInfo("v2 CLI executable staged", { source, path: destination, version })
-
-  return destination
+  return { binary: destination, validate }
 })
 
 const run = Effect.fn("DesktopCli.run")(function* (binary: string, args: string[]) {

@@ -15,6 +15,8 @@ import { Skill } from "../../skill.js"
 import { SkillDiscovery } from "../../skill/discovery.js"
 import { SkillFile } from "./skill-file.js"
 import { SkillScan } from "./skill-scan.js"
+import { ProtectedPaths } from "../../isolation/paths.js"
+import { ProtectedFile } from "../../isolation/file.js"
 
 type Source = Skill.DirectorySource | Skill.UrlSource
 
@@ -24,6 +26,7 @@ export const Plugin = define({
     const config = yield* Config.Service
     const discovery = yield* SkillDiscovery.Service
     const fs = yield* FSUtil.Service
+    const paths = yield* ProtectedPaths.Service
     const global = yield* Global.Service
     const location = yield* Location.Service
     const watcher = yield* Watcher.Service
@@ -124,10 +127,20 @@ export const Plugin = define({
       const roots = (yield* Effect.forEach(directories, watchDirectory)).flat()
       const skills: Skill.Info[] = []
       for (const directory of directories) {
-        for (const filepath of yield* SkillScan.scan(directory)) {
+        for (const filepath of yield* SkillScan.scan(directory).pipe(
+          Effect.provideService(ProtectedPaths.Service, paths),
+          Effect.catch((cause) =>
+            Effect.logWarning("skill directory skipped", { directory, cause }).pipe(Effect.as([] as string[])),
+          ),
+        )) {
           const resolved = yield* fs.realPath(filepath).pipe(Effect.orElseSucceed(() => filepath))
           if (!roots.some((root) => FSUtil.contains(root, resolved))) yield* watch(resolved, "file")
-          const content = yield* fs.readFileStringSafe(filepath).pipe(Effect.orElseSucceed(() => undefined))
+          const content = yield* paths.assert(filepath, "read").pipe(
+            Effect.andThen(ProtectedFile.readStringSafe(paths, fs, filepath)),
+            Effect.catch((cause) =>
+              Effect.logWarning("skill file skipped", { filepath, cause }).pipe(Effect.as(undefined)),
+            ),
+          )
           if (!content) continue
           const parsed = SkillFile.parse(directory, filepath, content)
           if (parsed._tag === "Skipped") {

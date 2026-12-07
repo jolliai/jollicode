@@ -1152,13 +1152,15 @@ test.each([false, true])("uses the resolved launch directory for new prompts (fa
     ]),
   ).toMatchObject({ text: "REMOTE_READY" })
   expect(await created.promise).toMatchObject({ location: { directory: target } })
-  expect(requests[0]?.pathname).toBe("/api/fs/list")
-  expect(requests[0]?.searchParams.get("location[directory]")).toBe(process.cwd())
+  // The isolation check reads a server-wide flag before plugins load; it carries no launch directory.
+  const located = requests.filter((url) => url.pathname !== "/api/experimental/flag")
+  expect(located[0]?.pathname).toBe("/api/fs/list")
+  expect(located[0]?.searchParams.get("location[directory]")).toBe(process.cwd())
   expect(
     requests.filter((url) => url.pathname === "/api/location" && !url.searchParams.has("location[directory]")),
   ).toHaveLength(fallback ? 1 : 0)
   expect(
-    requests
+    located
       .slice(1)
       .filter((url) => url.searchParams.has("location[directory]"))
       .every((url) => url.searchParams.get("location[directory]") === target),

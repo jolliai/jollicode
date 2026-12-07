@@ -55,6 +55,11 @@ import { Global } from "@opencode/util/global"
 import { Image } from "../image.js"
 import { InstructionDiscovery } from "../instruction-discovery.js"
 import { Integration } from "../integration.js"
+import { Isolation } from "../isolation.js"
+import { ProtectedPaths } from "../isolation/paths.js"
+import { HostGit } from "../host-git.js"
+import { HostHg } from "../host-hg.js"
+import { HostPrograms } from "../host-programs.js"
 import { Job } from "../job.js"
 import { KV } from "../kv.js"
 import { Location } from "../location.js"
@@ -165,6 +170,11 @@ const nodes = [
   Model.node,
   Command.node,
   Config.node,
+  Isolation.node,
+  ProtectedPaths.node,
+  HostGit.node,
+  HostHg.node,
+  HostPrograms.node,
   Credential.node,
   Database.node,
   JolliAuth.node,

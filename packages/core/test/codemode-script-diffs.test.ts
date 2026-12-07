@@ -57,6 +57,7 @@ const patchNode = makeLocationNode({
   deps: [
     Tool.node,
     FileAccess.node,
+    FileWrite.node,
     FileMutation.node,
     Environment.node,
     Formatter.node,

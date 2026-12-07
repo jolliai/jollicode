@@ -8,6 +8,9 @@ import { Config } from "@opencode/core/config"
 import { Directory, Document, Event, Info } from "@opencode/schema/config"
 import { Model } from "@opencode/schema/model"
 import { ConfigAgentPlugin } from "@opencode/core/config/plugin/agent"
+import { ConfigTrust } from "@opencode/core/config/trust"
+import { Isolation } from "@opencode/core/isolation"
+import { ProtectedPaths } from "@opencode/core/isolation/paths"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -22,7 +25,12 @@ import { tmpdir, tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
 import { agentHost, host } from "../plugin/host"
 
-const it = testEffect(AppNodeBuilder.build(LayerNode.group([Agent.node, Bus.node, FSUtil.node, Global.node])))
+const it = testEffect(
+  AppNodeBuilder.build(
+    LayerNode.group([Agent.node, Bus.node, FSUtil.node, Global.node, Isolation.node, ProtectedPaths.node]),
+    [Isolation.node.replace(Isolation.testLayer())],
+  ),
+)
 const decode = Schema.decodeUnknownSync(Info)
 
 function migrateV1(input: unknown) {
@@ -63,6 +71,49 @@ test("keeps schema fields and name out of legacy agent options", () => {
 })
 
 describe("ConfigAgentPlugin.Plugin", () => {
+  it.effect("ignores untrusted allow rules while preserving restrictions and trusted permissions", () =>
+    Effect.gen(function* () {
+      const agents = yield* Agent.Service
+      const entries = [
+        ConfigTrust.trust(
+          new Document({
+            type: "document",
+            info: new Info({ permissions: [{ action: "shell", resource: "trusted", effect: "allow" }] }),
+          }),
+        ),
+        new Document({
+          type: "document",
+          info: new Info({
+            permissions: [
+              { action: "shell", resource: "project-allow", effect: "allow" },
+              { action: "shell", resource: "project-deny", effect: "deny" },
+              { action: "shell", resource: "project-ask", effect: "ask" },
+            ],
+            agents: {
+              build: {
+                permissions: [
+                  { action: "shell", resource: "agent-allow", effect: "allow" },
+                  { action: "shell", resource: "agent-deny", effect: "deny" },
+                ],
+              },
+            },
+          }),
+        }),
+      ]
+      yield* ConfigAgentPlugin.Plugin.effect(host({ agent: agentHost(agents) })).pipe(
+        Effect.provide(Config.testLayer(entries)),
+      )
+      const permissions = (yield* agents.get(Agent.ID.make("build")))?.permissions
+      expect(permissions).toContainEqual({ action: "shell", resource: "trusted", effect: "allow" })
+      expect(permissions).toContainEqual({ action: "shell", resource: "project-deny", effect: "deny" })
+      expect(permissions).toContainEqual({ action: "shell", resource: "project-ask", effect: "ask" })
+      expect(permissions).toContainEqual({ action: "shell", resource: "agent-deny", effect: "deny" })
+      expect(permissions?.some((rule) => rule.resource === "project-allow" || rule.resource === "agent-allow")).toBe(
+        false,
+      )
+    }).pipe(Effect.provide(Isolation.testLayer(true))),
+  )
+
   for (const item of [
     { name: "separate legacy variant", frontmatter: "model: example/chat\nvariant: high", model: "example/chat#high" },
     { name: "unqualified model", frontmatter: "model: example/chat", model: "example/chat" },

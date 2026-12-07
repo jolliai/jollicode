@@ -14,6 +14,7 @@ import { PluginHost } from "@opencode/core/plugin/host"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { make } from "@opencode/core/plugin/provider/azure"
 import { Provider } from "@opencode/core/provider"
+import { HostPrograms } from "@opencode/core/host-programs"
 import { Integration } from "@opencode/core/integration"
 import { Location } from "@opencode/core/location"
 import { Session } from "@opencode/core/session"
@@ -119,6 +120,7 @@ const cliToken = (args: readonly string[]) => ({
 // run are answered in process.
 const fakeAzureCli = Effect.fn(function* (respond: (args: readonly string[]) => unknown = cliToken) {
   const processes = yield* AppProcess.Service
+  const programs = yield* HostPrograms.Service
   const directory = (yield* Location.Service).directory
   const windows = process.platform === "win32"
   const executable = `${directory}/${windows ? "az.cmd" : "az"}`
@@ -157,7 +159,14 @@ const fakeAzureCli = Effect.fn(function* (respond: (args: readonly string[]) => 
   return {
     commands,
     options,
-    provide: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provideService(AppProcess.Service, fake)),
+    provide: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.provideService(AppProcess.Service, fake),
+        Effect.provideService(HostPrograms.Service, {
+          get: (name) => (name === "az" ? executable : programs.get(name)),
+          aliases: programs.aliases,
+        }),
+      ),
   }
 })
 
@@ -248,7 +257,7 @@ describe("AzurePlugin connecting", () => {
   it.effect("hides Azure CLI authentication when the Azure CLI is not installed", () =>
     Effect.gen(function* () {
       yield* setEnv({ PATH: "/nonexistent" })
-      yield* addPlugin()
+      yield* addPlugin().pipe(Effect.provideService(HostPrograms.Service, { get: () => undefined, aliases: [] }))
       const integrations = yield* Integration.Service
       expect(required(yield* integrations.get(azureID)).methods.some((method) => method.type === "external")).toBe(
         false,

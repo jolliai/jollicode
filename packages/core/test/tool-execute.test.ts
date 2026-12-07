@@ -1154,7 +1154,7 @@ describe("Code Mode opencode:// fetch", () => {
       )
     const disabled = Context.add(never, CodeModeApi.Service, CodeModeApi.disabled)
     expect(await run(`try { await fetch("opencode:///api/info") } catch (e) { return e.message }`, disabled)).toContain(
-      "OPENCODE_FLAGS=opencode_api",
+      "same-user isolation",
     )
     expect(await run(`try { await fetch("opencode:///api/info") } catch (e) { return e.message }`)).toContain(
       "opencode:// URLs are unavailable",

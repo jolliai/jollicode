@@ -14,6 +14,7 @@ import { Agent } from "@opencode/core/agent"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { Watcher } from "@opencode/core/filesystem/watcher"
+import { HostPrograms } from "@opencode/core/host-programs"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Model } from "@opencode/core/model"
 import { Plugin } from "@opencode/core/plugin"
@@ -21,7 +22,6 @@ import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
-import { gitExecutable } from "@opencode/core/util/git-executable"
 import { CrossSpawnSpawner } from "@opencode/util/cross-spawn-spawner"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
@@ -114,7 +114,7 @@ const llmLayer = TestLLM.testLayer({ fallback: TestLLM.text("Done", "done") })
 const it = testEffect(
   Layer.merge(
     llmLayer,
-    AppNodeBuilder.build(LayerNode.group([Session.node, LocationServiceMap.node]), [
+    AppNodeBuilder.build(LayerNode.group([Session.node, LocationServiceMap.node, HostPrograms.node]), [
       Global.node.replace(tempGlobalLayer),
       offlineModels,
       Watcher.node.replace(Watcher.configured({ enabled: false })),
@@ -164,7 +164,9 @@ describe("boot work", () => {
       yield* Effect.promise(() =>
         Bun.write(path.join(tmp.path, "jollicode.json"), JSON.stringify({ providers: { azure: {} } })),
       )
-      const executable = gitExecutable()
+      const programs = yield* HostPrograms.Service
+      const executable = programs.get("git")
+      expect(executable).toBeDefined()
       counters.gitSpawns = []
       counters.gitLookups = 0
       yield* countingGitLookups

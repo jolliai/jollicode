@@ -6,6 +6,7 @@ import { Effect, Schema } from "effect"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Skill } from "../../skill.js"
 import { Permission } from "../../permission.js"
+import { ProtectedPaths } from "../../isolation/paths.js"
 
 export const name = "skill"
 
@@ -34,6 +35,7 @@ export const Plugin = {
     const fs = yield* FSUtil.Service
     const skills = yield* Skill.Service
     const permission = yield* Permission.Service
+    const paths = yield* ProtectedPaths.Service
     yield* ctx.tool
       .transform((editor) =>
         editor.add({
@@ -58,7 +60,7 @@ export const Plugin = {
                   fs,
                   { ...skill, content: yield* skills.instructions(skill.id) },
                   yield* skills.files(skill.id),
-                )
+                ).pipe(Effect.provideService(ProtectedPaths.Service, paths))
                 return {
                   output: { directory, content },
                   content,

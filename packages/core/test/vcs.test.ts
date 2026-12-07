@@ -8,6 +8,9 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { AppProcess } from "@opencode/util/process"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Git } from "@opencode/core/git"
+import { HostGit } from "@opencode/core/host-git"
+import { Isolation } from "@opencode/core/isolation"
+import { Global } from "@opencode/util/global"
 import { Bus } from "@opencode/core/bus"
 import { Environment, makeFiles, makeMemoryDriver } from "@opencode/core/environment/index"
 import { Location } from "@opencode/core/location"
@@ -31,12 +34,40 @@ const here = Location.node.replace(
 )
 const synthetic = testEffect(LayerNode.compile(LayerNode.group([Vcs.node, Bus.node]), { replacements: [here] }))
 
-const provide = (directory: string, input: { git?: boolean; worktree?: string } = {}) =>
+const provide = (
+  directory: string,
+  // `isolated` names the application home whose storage isolation protects.
+  input: { git?: boolean; worktree?: string; isolated?: string } = {},
+) =>
   Effect.provide(
     LayerNode.compile(
-      LayerNode.group([Vcs.node, Bus.node, Environment.node, Location.node, AppProcess.node, FSUtil.node, Git.node]),
+      LayerNode.group([
+        Vcs.node,
+        Bus.node,
+        Environment.node,
+        Location.node,
+        AppProcess.node,
+        FSUtil.node,
+        Git.node,
+        HostGit.node,
+      ]),
       {
         replacements: [
+          ...(input.isolated
+            ? [
+                Isolation.node.replace(Isolation.testLayer(true)),
+                Global.node.replace(
+                  Global.layerWith({
+                    home: input.isolated,
+                    data: path.join(input.isolated, "data"),
+                    config: path.join(input.isolated, "config"),
+                    state: path.join(input.isolated, "state"),
+                    cache: path.join(input.isolated, "cache"),
+                    tmp: path.join(input.isolated, "tmp"),
+                  }),
+                ),
+              ]
+            : []),
           Location.node.replace(
             Layer.succeed(
               Location.Service,
@@ -272,6 +303,81 @@ describe("Vcs", () => {
         expect(Buffer.byteLength(rows[0].patch)).toBeLessThan(1000)
         expect(rows[0].additions).toBe(1)
       }).pipe(provide(directory)),
+    ),
+  )
+
+  it.live("never shows the contents of a working tree file that resolves to a secret", () =>
+    withTmp((root) =>
+      Effect.gen(function* () {
+        const directory = path.join(root, "project")
+        const home = path.join(root, "app")
+        // A hard link into protected storage. Where permissions apply, also a directory whose policy cannot be
+        // determined, holding a live file and a deleted one.
+        const locked = process.platform === "win32" ? undefined : path.join(directory, "locked")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(path.join(home, "data"), { recursive: true })
+          await fs.writeFile(path.join(home, "data", "auth.json"), '{"token":"fixture-secret"}\n')
+          await fs.mkdir(directory)
+          await fs.link(path.join(home, "data", "auth.json"), path.join(directory, "notes.txt"))
+          await fs.writeFile(path.join(directory, "file.txt"), "hello\n")
+          if (!locked) return
+          await fs.mkdir(locked)
+          await fs.writeFile(path.join(locked, "inside.txt"), "token\n")
+          await fs.chmod(locked, 0o000)
+        })
+        if (locked) yield* Effect.addFinalizer(() => Effect.promise(() => fs.chmod(locked, 0o755)))
+        const changed = [
+          {
+            file: "notes.txt",
+            patch: '+{"token":"fixture-secret"}',
+            additions: 1,
+            deletions: 0,
+            status: "added" as const,
+          },
+          { file: "file.txt", patch: "+hello", additions: 1, deletions: 0, status: "added" as const },
+          ...(locked
+            ? [
+                { file: "locked/inside.txt", patch: "+token", additions: 1, deletions: 0, status: "added" as const },
+                // Its content comes from history, so an unresolvable working tree path is no reason to hide it.
+                { file: "locked/old.txt", patch: "-old", additions: 0, deletions: 1, status: "deleted" as const },
+              ]
+            : []),
+        ]
+        yield* Effect.gen(function* () {
+          const vcs = yield* Vcs.Service
+          yield* vcs.transform((editor) => {
+            editor.add(
+              provider({
+                status: () => Effect.succeed(changed.map(({ patch: _, ...row }) => row)),
+                diff: () => Effect.succeed(changed),
+              }),
+            )
+            editor.default.set("custom")
+          })
+          const expected = [
+            ["notes.txt", "", 0, 0],
+            ["file.txt", "+hello", 1, 0],
+            ...(locked
+              ? [
+                  ["locked/inside.txt", "", 0, 0],
+                  ["locked/old.txt", "-old", 0, 1],
+                ]
+              : []),
+          ]
+          const diff = yield* vcs.diff("working")
+          expect(diff.map((row) => [row.file, row.patch, row.additions, row.deletions])).toEqual(
+            expected.map(([file, patch, additions, deletions]) => [
+              file,
+              patch === "" ? expect.not.stringContaining("token") : patch,
+              additions,
+              deletions,
+            ]),
+          )
+          expect((yield* vcs.status()).map((row) => [row.file, row.additions, row.deletions])).toEqual(
+            expected.map(([file, , additions, deletions]) => [file, additions, deletions]),
+          )
+        }).pipe(provide(directory, { isolated: home }))
+      }),
     ),
   )
 
@@ -644,7 +750,7 @@ describe("Vcs", () => {
         })
         const index = yield* Effect.promise(() => fs.readFile(path.join(directory, ".git/index")))
         const vcs = yield* Vcs.Service
-        const processes = yield* AppProcess.Service
+        const processes = yield* HostGit.Service
         let spawned = 0
         const context = host()
         yield* VcsGitPlugin.Plugin.effect({
@@ -652,12 +758,12 @@ describe("Vcs", () => {
           vcs: { ...context.vcs, transform: vcs.transform, reload: vcs.reload },
         }).pipe(
           Effect.provideService(
-            AppProcess.Service,
-            AppProcess.Service.of({
+            HostGit.Service,
+            HostGit.Service.of({
               ...processes,
-              run: (command, options) => {
+              run: (args, options, runOptions) => {
                 spawned++
-                return processes.run(command, options)
+                return processes.run(args, options, runOptions)
               },
             }),
           ),
@@ -780,7 +886,7 @@ describe("Vcs", () => {
           await fs.writeFile(path.join(directory, "huge/z-visible.ts"), "visible\n")
         })
         const vcs = yield* Vcs.Service
-        const processes = yield* AppProcess.Service
+        const processes = yield* HostGit.Service
         const context = host()
         let statuses = 0
         yield* VcsGitPlugin.Plugin.effect({
@@ -788,12 +894,12 @@ describe("Vcs", () => {
           vcs: { ...context.vcs, transform: vcs.transform, reload: vcs.reload },
         }).pipe(
           Effect.provideService(
-            AppProcess.Service,
-            AppProcess.Service.of({
+            HostGit.Service,
+            HostGit.Service.of({
               ...processes,
-              run: (command, options) => {
-                if ("args" in command && command.args.includes("status")) statuses++
-                return processes.run(command, options)
+              run: (args, options, runOptions) => {
+                if (args.includes("status")) statuses++
+                return processes.run(args, options, runOptions)
               },
             }),
           ),
@@ -1420,7 +1526,7 @@ describe("Vcs", () => {
       expect(yield* vcs.initialize("git").pipe(Effect.flip)).toMatchObject({ kind: "unsupported" })
     }).pipe(
       Effect.provide(
-        LayerNode.compile(LayerNode.group([Vcs.node, Environment.node, Location.node, AppProcess.node]), {
+        LayerNode.compile(LayerNode.group([Vcs.node, Environment.node, Location.node, AppProcess.node, HostGit.node]), {
           replacements: [
             Location.node.replace(
               Layer.succeed(

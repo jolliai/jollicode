@@ -18,6 +18,7 @@ const STARTUP_BUSY_TIMEOUT_MS = 100
 
 export interface Interface {
   db: DatabaseShape
+  readonly file?: { readonly requested: string; readonly canonical: string }
 }
 
 export const Options = Schema.Struct({
@@ -29,7 +30,7 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/st
 
 // Only a database file the user opens imports their legacy auth.json; in-memory and injected databases belong to
 // embedders and tests, which must not pick up the user's credentials.
-const databaseLayer = (legacyCredentials = false, path?: string) =>
+const databaseLayer = (file?: Interface["file"]) =>
   Layer.effect(
     Service,
     Effect.gen(function* () {
@@ -46,11 +47,11 @@ const databaseLayer = (legacyCredentials = false, path?: string) =>
       }
       // Durable Object SQLite always enforces foreign keys and rejects the pragma.
       if (supportsForeignKeyToggle && !durableObject) yield* db.run("PRAGMA foreign_keys = ON")
-      yield* DatabaseMigration.apply(db, { legacyCredentials })
+      yield* DatabaseMigration.apply(db, { legacyCredentials: file !== undefined })
       if (supportsTuningPragmas && !durableObject) yield* db.run("PRAGMA busy_timeout = 5000")
 
-      return { db }
-    }).pipe(Effect.annotateLogs(path ? { databasePath: path } : {}), Effect.orDie),
+      return { db, file }
+    }).pipe(Effect.annotateLogs(file ? { databasePath: file.canonical } : {}), Effect.orDie),
   )
 
 export function layer(options: Options = { path: ":memory:" }) {
@@ -77,7 +78,7 @@ export function layer(options: Options = { path: ":memory:" }) {
           ),
         ),
       )
-      return databaseLayer(true, file).pipe(Layer.provide(connection))
+      return databaseLayer({ requested, canonical: file }).pipe(Layer.provide(connection))
     }),
   )
 }

@@ -11,6 +11,7 @@ import { EnvironmentPath } from "./environment/path.js"
 import { Flag } from "./flag.js"
 import { Location } from "./location.js"
 import { Permission } from "./permission.js"
+import { ProtectedPaths } from "./isolation/paths.js"
 import { Project } from "./project.js"
 import { AbsolutePath } from "./schema.js"
 import type { SessionErrors } from "./session/error.js"
@@ -132,6 +133,7 @@ const layer = Layer.effect(
     const currentWorkingDirectory = yield* Environment.workingDirectoryResolver
     const permission = yield* Permission.Service
     const flags = yield* Flag.Service
+    const paths = yield* ProtectedPaths.Service
     const environments = yield* Environments.Service
     // Checks `id === Environment.localID` rather than `environment.local` so bare server Locations on runtimes without
     // a host OS (such as workerd) can still address remote workspaces and paired machines, while sandboxed workspace
@@ -233,6 +235,10 @@ const layer = Layer.effect(
       const enabled = yield* flags.enabled("machines")
       const workingDirectory = yield* currentWorkingDirectory
       const located = yield* place(input.path, input.base, enabled, workingDirectory)
+      if (environment.local && located.environment.id === environment.id)
+        yield* paths
+          .assert(located.absolute, "read")
+          .pipe(Effect.mapError((cause) => new Environment.Failed({ path: located.absolute, cause })))
       // A machine path is another machine's absolute path: it is never internal to this Location and never this server's.
       if (located.environment.id !== environment.id) {
         const rules = workingDirectory.environment.path
@@ -367,6 +373,7 @@ const layer = Layer.effect(
       yield* permission.assert({
         action: "read",
         resources: [target.resource],
+        paths: target.environment.local ? [target.absolute] : undefined,
         save: [always(target)],
         ...Permission.invocation(context),
       })
@@ -380,5 +387,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Environment.node, Environments.node, Flag.node, Location.node, Permission.node],
+  deps: [Environment.node, Environments.node, Flag.node, Location.node, Permission.node, ProtectedPaths.node],
 })

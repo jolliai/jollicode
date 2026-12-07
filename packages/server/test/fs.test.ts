@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { expect } from "bun:test"
@@ -406,6 +407,28 @@ it.live("opens no file for HEAD and closes it when a download is aborted", () =>
         Effect.timeout("5 seconds"),
       ),
     ).toBe(0)
+  }),
+)
+
+it.live("streams a download larger than one read chunk completely, including a range", () =>
+  Effect.gen(function* () {
+    const tmp = yield* tmpdirScoped()
+    // The first chunk is read before headers are committed; the rest must stay readable until the body ends.
+    const content = randomBytes(1024 * 1024)
+    yield* Effect.promise(() => fs.writeFile(path.join(tmp.path, "large.bin"), content))
+    const server = yield* startServer(path.join(tmp.path, "config"))
+    const url = new URL("/api/fs/read/large.bin", server.base)
+    url.searchParams.set("location[directory]", tmp.path)
+    const full = yield* Effect.promise(() => fetch(url, { headers: server.headers }))
+    expect(full.status).toBe(200)
+    expect(Buffer.from(yield* Effect.promise(() => full.arrayBuffer())).equals(content)).toBe(true)
+    const ranged = yield* Effect.promise(() =>
+      fetch(url, { headers: { ...server.headers, range: "bytes=100000-900000" } }),
+    )
+    expect(ranged.status).toBe(206)
+    expect(
+      Buffer.from(yield* Effect.promise(() => ranged.arrayBuffer())).equals(content.subarray(100000, 900001)),
+    ).toBe(true)
   }),
 )
 

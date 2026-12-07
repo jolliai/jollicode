@@ -1,13 +1,16 @@
 export * as Ripgrep from "./ripgrep.js"
 
-import { Context, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Context, Effect, Fiber, Layer, PlatformError, Schema, Stream } from "effect"
 import { ChildProcess } from "effect/process"
 import { Entry, Match } from "@opencode/schema/filesystem"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { BrandEnv } from "@opencode/util/brand-env"
 import { collectStream, waitForAbort } from "@opencode/util/process"
 import { TextBoundary } from "@opencode/util/text-boundary"
+import path from "path"
 import type { Environment } from "./environment/index.js"
+import { EnvironmentFiles } from "./environment/files.js"
+import { ProtectedPaths } from "./isolation/paths.js"
 import { NonNegativeInt, PositiveInt, RelativePath } from "./schema.js"
 import { RipgrepBinary } from "./ripgrep/binary.js"
 
@@ -140,8 +143,9 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const binary = yield* RipgrepBinary.Service
+    const paths = yield* ProtectedPaths.Service
 
-    const run = <A>(input: {
+    const execute = <A, B>(input: {
       readonly environment: Environment.Interface
       readonly cwd: string
       readonly args: string[]
@@ -149,10 +153,26 @@ const layer = Layer.effect(
       readonly signal?: AbortSignal
       readonly parse: (line: string) => Effect.Effect<A | undefined, Error>
       readonly pattern?: string
-      readonly onItem?: (item: A) => Effect.Effect<void>
+      readonly file?: string
+      // Content already flows through a verified handle stream, so its path needs no second policy pass.
+      readonly stdin?: ReturnType<typeof EnvironmentFiles.stream>
+      readonly path: (item: A) => string
+      // Turns each surviving row into results lazily, so the result limit also stops the rows feeding it.
+      readonly expand: <E>(rows: Stream.Stream<A, E>) => Stream.Stream<B, E | Error | InvalidPatternError>
+      readonly onItem?: (item: B) => Effect.Effect<void>
     }) => {
+      const protect = input.environment.local && !input.stdin
       const program = Effect.scoped(
         Effect.gen(function* () {
+          if (protect) yield* paths.assert(path.resolve(input.cwd, input.file ?? "."), "read")
+          const excludes = protect ? yield* paths.excludes(input.cwd) : []
+          // Security excludes must follow positive includes and precede rg's positional arguments.
+          const boundary = input.args.includes("--") ? input.args.indexOf("--") : input.args.length - 1
+          const args = [
+            ...input.args.slice(0, boundary),
+            ...excludes.map((pattern) => `--glob=!${pattern}`),
+            ...input.args.slice(boundary),
+          ]
           const command = !input.environment.rg
             ? yield* failure(`Search is not available on ${input.environment.id} yet.`)
             : input.environment.local
@@ -161,35 +181,68 @@ const layer = Layer.effect(
                   Effect.mapError((cause) => failure(`Unable to resolve ripgrep on ${input.environment.id}`, cause)),
                 )
           const handle = yield* input.environment.spawner.spawn(
-            ChildProcess.make(command, input.args, {
+            ChildProcess.make(command, args, {
               cwd: input.cwd,
               env: input.environment.local ? BrandEnv.childEnv() : undefined,
               extendEnv: !input.environment.local,
-              stdin: "ignore",
+              stdin: input.stdin ? "pipe" : "ignore",
             }),
           )
           const stderrFiber = yield* collectStream(handle.stderr, ERROR_BYTES).pipe(
             Effect.map((output) => output.buffer.toString("utf8")),
             Effect.forkScoped,
           )
+          const stdinFiber = input.stdin
+            ? yield* input.stdin.pipe(
+                Stream.mapError((cause) => failure("Unable to read a search candidate", cause)),
+                Stream.run(handle.stdin),
+                // rg may reject a regex or stop on binary data before consuming stdin.
+                Effect.catchIf(
+                  (cause) =>
+                    cause instanceof PlatformError.PlatformError &&
+                    typeof cause.reason.cause === "object" &&
+                    cause.reason.cause !== null &&
+                    "code" in cause.reason.cause &&
+                    cause.reason.cause.code === "EPIPE",
+                  () => Effect.void,
+                ),
+                Effect.forkScoped,
+              )
+            : undefined
+          const inputFailure = stdinFiber ? Fiber.join(stdinFiber).pipe(Effect.andThen(Effect.never)) : Effect.never
           let observed = 0
-          const rows = yield* Stream.decodeText(handle.stdout).pipe(
+          const visible = Stream.decodeText(handle.stdout).pipe(
             Stream.splitLines,
             Stream.filter((line) => line.length > 0),
             Stream.mapEffect(input.parse),
             Stream.filter((row): row is A => row !== undefined),
+            // Classify rows concurrently; the stream still emits them in rg's order.
+            Stream.mapEffect(
+              (row) =>
+                protect
+                  ? paths
+                      .classify(path.resolve(input.cwd, input.path(row)))
+                      .pipe(Effect.map((kind) => (kind === "secret" ? undefined : row)))
+                  : Effect.succeed(row),
+              { concurrency: 16 },
+            ),
+            Stream.filter((row): row is A => row !== undefined),
+          )
+          const rows = yield* input.expand(visible).pipe(
             Stream.tap((row) => {
               if (!input.onItem || observed++ >= input.limit) return Effect.void
               return input.onItem(row)
             }),
             Stream.take(input.limit + 1),
             Stream.runCollect,
+            Effect.raceFirst(inputFailure),
           )
           const truncated = rows.length > input.limit
           if (truncated) return rows.slice(0, input.limit)
 
-          const code = yield* handle.exitCode
+          const code = yield* handle.exitCode.pipe(Effect.raceFirst(inputFailure))
           const stderr = yield* Fiber.join(stderrFiber)
+          if (stdinFiber) yield* Fiber.join(stdinFiber)
           if (code === 2) {
             // rg 13 omits the program name. Ignore-file diagnostics start with a path and line number.
             const prefix = /^(?:rg: )?error parsing glob /.exec(stderr)
@@ -214,6 +267,29 @@ const layer = Layer.effect(
       )
     }
 
+    const run = <A>(input: Omit<Parameters<typeof execute<A, A>>[0], "expand">) =>
+      execute({ ...input, expand: (rows) => rows })
+
+    const parseMatch = (line: string, file?: string) =>
+      decodeJsonRecord(line).pipe(
+        Effect.mapError((cause) => failure("Invalid ripgrep JSON output", cause)),
+        Effect.flatMap((json) => {
+          if (!json || typeof json !== "object" || !("type" in json) || json.type !== "match") return Effect.undefined
+          return Schema.decodeUnknownEffect(RawMatch)(json).pipe(
+            Effect.map((match) => ({
+              ...match.data,
+              lines: { text: preview(match.data.lines, match.data.submatches[0]?.start) },
+              path: { text: file ?? normalizePath(rawText(match.data.path)) },
+              submatches: match.data.submatches.slice(0, MAX_SUBMATCHES).map((submatch) => ({
+                ...submatch,
+                match: { text: rawText(submatch.match) },
+              })),
+            })),
+            Effect.mapError((cause) => failure("Invalid ripgrep match output", cause)),
+          )
+        }),
+      )
+
     return Service.of({
       glob: (input) =>
         run<string>({
@@ -233,6 +309,7 @@ const layer = Layer.effect(
             ".",
           ],
           parse: (line) => Effect.succeed(normalizePath(line)),
+          path: (row) => row,
         }).pipe(
           Effect.map((result) =>
             result.map((relative) =>
@@ -270,44 +347,88 @@ const layer = Layer.effect(
             )
           },
           onItem: input.onEntry,
+          path: (row) => row.path,
         }).pipe(Effect.catchTag("Ripgrep.InvalidPatternError", (cause) => Effect.fail(failure(cause.message, cause)))),
-      grep: (input) =>
-        run({
-          ...input,
-          args: [
-            "--no-config",
-            "--json",
-            "--hidden",
-            "--no-messages",
-            ...(input.literal ? ["--fixed-strings"] : []),
-            ...(input.caseSensitive === false ? ["--ignore-case"] : []),
-            ...(input.include ? [`--glob=${input.include}`] : []),
-            "--glob=!**/.git/**",
-            "--",
-            input.pattern,
-            input.file ?? ".",
-          ],
-          parse: (line) =>
-            decodeJsonRecord(line).pipe(
-              Effect.mapError((cause) => failure("Invalid ripgrep JSON output", cause)),
-              Effect.flatMap((json) => {
-                if (!json || typeof json !== "object" || !("type" in json) || json.type !== "match")
-                  return Effect.undefined
-                return Schema.decodeUnknownEffect(RawMatch)(json).pipe(
-                  Effect.map((match) => ({
-                    ...match.data,
-                    lines: { text: preview(match.data.lines, match.data.submatches[0]?.start) },
-                    path: { text: normalizePath(rawText(match.data.path)) },
-                    submatches: match.data.submatches.slice(0, MAX_SUBMATCHES).map((submatch) => ({
-                      ...submatch,
-                      match: { text: rawText(submatch.match) },
-                    })),
-                  })),
-                  Effect.mapError((cause) => failure("Invalid ripgrep match output", cause)),
-                )
-              }),
-            ),
-        }).pipe(
+      grep: (input) => {
+        const isolated = input.environment.local && paths.active()
+        const search = (file?: string) =>
+          run({
+            ...input,
+            file: isolated ? file : input.file,
+            limit: isolated ? input.limit + 1 : input.limit,
+            stdin: isolated
+              ? file
+                ? EnvironmentFiles.stream(
+                    input.environment.files,
+                    path.isAbsolute(file) ? file : `${input.cwd}${path.sep}${file}`,
+                  ).pipe(
+                    // Like rg's --no-messages, skip a candidate removed after listing or unreadable to this user.
+                    // A failed identity or policy check still fails the whole search.
+                    Stream.catchIf(
+                      (error) =>
+                        error._tag === "Environment.NotFound" ||
+                        (error._tag === "Environment.Failed" &&
+                          typeof error.cause === "object" &&
+                          error.cause !== null &&
+                          "code" in error.cause &&
+                          (error.cause.code === "EACCES" || error.cause.code === "EPERM")),
+                      () => Stream.empty,
+                    ),
+                  )
+                : Stream.empty
+              : undefined,
+            args: [
+              "--no-config",
+              "--json",
+              "--hidden",
+              "--no-messages",
+              ...(input.literal ? ["--fixed-strings"] : []),
+              ...(input.caseSensitive === false ? ["--ignore-case"] : []),
+              ...(!isolated && input.include ? [`--glob=${input.include}`] : []),
+              "--glob=!**/.git/**",
+              "--",
+              input.pattern,
+              isolated ? "-" : (input.file ?? "."),
+            ],
+            parse: (line) => parseMatch(line, isolated ? file : undefined),
+            path: (row) => row.path.text,
+          })
+        const result = isolated
+          ? Effect.gen(function* () {
+              if (!input.environment.files.stream)
+                return yield* failure("Verified file streaming is unavailable in this environment.")
+              let listed = 0
+              // rg only enumerates names. Every content read is owned by the environment's verified handle stream.
+              // Names feed the searches as rg lists them, so reaching the limit stops the listing too.
+              const matches = yield* execute({
+                ...input,
+                args: [
+                  "--no-config",
+                  "--files",
+                  "--hidden",
+                  "--no-messages",
+                  ...(input.include ? [`--glob=${input.include}`] : []),
+                  "--glob=!**/.git/**",
+                  "--",
+                  input.file ?? ".",
+                ],
+                parse: (line) =>
+                  Effect.succeed(normalizePath(path.isAbsolute(line) ? path.relative(input.cwd, line) : line)),
+                path: (file) => file,
+                // One rg per verified stream; overlap them in listing order, opening at most `limit` ahead.
+                expand: (files) =>
+                  files.pipe(
+                    Stream.tap(() => Effect.sync(() => listed++)),
+                    Stream.mapEffect((file) => search(file), { concurrency: Math.max(1, Math.min(8, input.limit)) }),
+                    Stream.flatMap((rows) => Stream.fromIterable(rows)),
+                  ),
+              })
+              // Every per-file search already checked the regex; validate it once when no file was listed.
+              if (listed === 0) return yield* search()
+              return matches
+            })
+          : search()
+        return result.pipe(
           Effect.map((result) =>
             result.map((match) =>
               Match.make({
@@ -326,9 +447,10 @@ const layer = Layer.effect(
               }),
             ),
           ),
-        ),
+        )
+      },
     })
   }),
 )
 
-export const node = makeLocationNode({ service: Service, layer, deps: [RipgrepBinary.node] })
+export const node = makeLocationNode({ service: Service, layer, deps: [RipgrepBinary.node, ProtectedPaths.node] })

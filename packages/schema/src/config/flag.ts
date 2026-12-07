@@ -8,6 +8,8 @@ export const wildcard = "all"
  * named explicitly in `experimental.<key>` or `OPENCODE_FLAGS`. Read a flag with Core's `Flag.enabled("<key>")`.
  */
 export const registry = {
+  same_user_isolation:
+    "Enable process-wide Jolli isolation safeguards. Decided at startup and cannot be disabled by project configuration; subprocess protection requires the sandbox implementation.",
   jolli_session:
     "Enable experimental Jolli course Session features. Off by default in every build; enabling it does not open course network outlets before their policies are ready.",
   jolli_course_egress: "Enable the opt-in local Jolli Code Mode HTTP outlet trial with a compatible gateway.",
@@ -45,9 +47,15 @@ export const registry = {
 export type Key = keyof typeof registry
 
 /** Flags the server reports to clients at `GET /api/experimental/flag`, so they can adapt their UI. */
-export const ui: readonly Key[] = ["full_codemode", "jolli_login", "jolli_session"]
+export const ui: readonly Key[] = ["full_codemode", "jolli_login", "jolli_session", "same_user_isolation"]
 
-export const optInOnly: ReadonlySet<Key> = new Set(["todo", "jolli_session", "jolli_course_egress", "jolli_group_chat"])
+export const optInOnly: ReadonlySet<Key> = new Set([
+  "same_user_isolation",
+  "todo",
+  "jolli_session",
+  "jolli_course_egress",
+  "jolli_group_chat",
+])
 
 /** Flags that stay off outside local and dev builds, whatever `OPENCODE_FLAGS` or config say. */
 export const localOnly: ReadonlySet<Key> = new Set(["opencode_api", "jolli_course_egress"])

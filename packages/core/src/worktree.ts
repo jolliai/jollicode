@@ -25,6 +25,10 @@ import { AppProcess } from "@opencode/util/process"
 import { ChildProcess } from "effect/process"
 import { EnvironmentHost } from "./environment/host.js"
 import { WorktreeStrategies } from "./worktree/strategies.js"
+import { Isolation } from "./isolation.js"
+import { ProtectedPaths } from "./isolation/paths.js"
+import { WritableRoots } from "./writable-roots.js"
+import { Global } from "@opencode/util/global"
 
 export type { Strategy, Editor } from "./worktree/strategies.js"
 
@@ -116,6 +120,9 @@ const layer = Layer.effect(
     const host = yield* EnvironmentHost.Service
     const local = host.available
     const locations = yield* LocationServiceMap.Service
+    const isolation = yield* Isolation.Service
+    const global = yield* Global.Service
+    const paths = yield* ProtectedPaths.Service
     const unavailable = () => new Worktree.OperationError({ message: "Worktrees require a local environment" })
     const project = Effect.fnUntraced(function* (projectID: Project.ID) {
       const row = yield* db.select().from(ProjectTable).where(eq(ProjectTable.id, projectID)).get().pipe(Effect.orDie)
@@ -211,16 +218,46 @@ const layer = Layer.effect(
       const row = yield* project(input.projectID)
       const settings = yield* load(row.worktree, current)
       const selected = yield* getStrategy(settings.selected, settings.strategies)
-      const directory = input.directory ?? settings.directory
+      const name = (isolation.active() ? input.name?.trim() : input.name) ?? Slug.create()
+      if (
+        isolation.active() &&
+        (!name || name === "." || name.includes("..") || /[\/\\\u0000-\u001f<>:"|?*]/.test(name))
+      )
+        return yield* new Worktree.OperationError({ message: "Worktree names must be a single safe directory name." })
+      const directory = isolation.active()
+        ? AbsolutePath.make(path.join(global.data, "worktree", input.projectID.slice(0, 6)))
+        : (input.directory ?? settings.directory)
+      if (isolation.active()) {
+        const data = yield* paths
+          .canonical(global.data)
+          .pipe(Effect.mapError((error) => operationError(selected.id, "create", error)))
+        const destination = yield* paths
+          .canonical(directory)
+          .pipe(Effect.mapError((error) => operationError(selected.id, "create", error)))
+        if (!FSUtil.contains(path.join(data, "worktree"), destination))
+          return yield* new Worktree.OperationError({
+            message: "The worktree destination is outside the application worktree directory.",
+          })
+      }
       const sourceDirectory = yield* source(input.projectID, input.from ?? row.worktree)
+      const writableRoots = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.provideService(Database.Service, database),
+          Effect.provideService(FSUtil.Service, fs),
+          Effect.provideService(Global.Service, global),
+          Effect.provideService(ProtectedPaths.Service, paths),
+          Effect.mapError((error) => operationError(selected.id, "create", error)),
+        )
+      if (isolation.active())
+        yield* writableRoots(WritableRoots.requireWorktreeSource(sourceDirectory, input.projectID))
       yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.orDie)
-      const name = input.name ?? Slug.create()
+      const parent = isolation.active() ? yield* canonical(fs, directory) : directory
       let suffix = 1
-      let worktreeDirectory = AbsolutePath.make(path.join(directory, name))
+      let worktreeDirectory = AbsolutePath.make(path.join(parent, name))
       while (yield* fs.existsSafe(worktreeDirectory)) {
         suffix++
         if (suffix > 10) return yield* new DestinationExistsError({ directory: worktreeDirectory })
-        worktreeDirectory = AbsolutePath.make(path.join(directory, `${name}-${suffix}`))
+        worktreeDirectory = AbsolutePath.make(path.join(parent, `${name}-${suffix}`))
       }
 
       const created = yield* selected
@@ -230,15 +267,48 @@ const layer = Layer.effect(
           branch: input.branch,
         })
         .pipe(Effect.mapError((error) => operationError(selected.id, "create", error)))
-      const result = { directory: yield* canonical(fs, created.directory) }
-      yield* changed(
-        input.projectID,
-        yield* ops.create(input.projectID, {
-          directory: result.directory,
-          strategy: selected.id,
-          replace: true,
+      // Until this block completes nothing reports the worktree, so any failure (or interruption) in it undoes it.
+      // The undo touches only what is keyed by the directory this call asked for, which did not exist before:
+      // its writable root, its inventory row (an interruption can land just after the insert) and the worktree
+      // itself. Whatever a strategy placed elsewhere is left alone, since it may be another worktree. Every step
+      // runs even if an earlier one fails, and a throwing strategy cannot skip the rest.
+      const recorded = yield* Effect.gen(function* () {
+        const directory = yield* canonical(fs, created.directory)
+        if (isolation.active()) {
+          if (directory !== worktreeDirectory)
+            return yield* new Worktree.OperationError({
+              message: "The worktree strategy returned a different directory.",
+            })
+          yield* writableRoots(WritableRoots.registerWorktree(sourceDirectory, directory, input.projectID))
+        }
+        return {
+          directory,
+          changes: yield* ops.create(input.projectID, { directory, strategy: selected.id, replace: true }),
+        }
+      }).pipe(
+        Effect.onError(() => {
+          const requested = fs.resolve(worktreeDirectory).pipe(Effect.map(AbsolutePath.make))
+          return Effect.all(
+            [
+              isolation.active()
+                ? requested.pipe(Effect.flatMap((directory) => WritableRoots.forgetWorktree(database, directory)))
+                : Effect.void,
+              requested.pipe(Effect.flatMap((directory) => ops.remove(input.projectID, directory))),
+              Effect.gen(function* () {
+                const directory = yield* requested
+                if ((yield* fs.resolve(created.directory)) === directory)
+                  return yield* selected.remove({ directory: created.directory, force: true })
+                yield* Effect.logWarning("leaving worktrees the strategy may have created; none is recorded", {
+                  requested: directory,
+                  returned: created.directory,
+                })
+              }),
+            ].map((step) => step.pipe(Effect.ignoreCause)),
+          )
         }),
       )
+      const result = { directory: recorded.directory }
+      yield* changed(input.projectID, recorded.changes)
       const command = row.commands?.start?.trim()
       if (command) {
         const windows = process.platform === "win32"
@@ -275,6 +345,10 @@ const layer = Layer.effect(
         })
         .pipe(Effect.mapError((error) => operationError(strategy.id, "remove", error)))
       yield* changed(input.projectID, yield* ops.remove(input.projectID, worktreeDirectory))
+      if (isolation.active())
+        yield* WritableRoots.forgetWorktree(database, worktreeDirectory).pipe(
+          Effect.mapError((error) => operationError(strategy.id, "remove", error)),
+        )
     }, Effect.scoped)
 
     const refresh = Effect.fn("Worktree.refresh")(function* (
@@ -348,7 +422,17 @@ const layer = Layer.effect(
 export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.global> = Node.makeGlobalNode({
   service: Service,
   layer,
-  deps: [FSUtil.node, Bus.node, Database.node, AppProcess.node, EnvironmentHost.node, LocationServiceMap.node],
+  deps: [
+    FSUtil.node,
+    Bus.node,
+    Database.node,
+    AppProcess.node,
+    EnvironmentHost.node,
+    LocationServiceMap.node,
+    Isolation.node,
+    Global.node,
+    ProtectedPaths.node,
+  ],
 })
 
 function operationError(strategy: StrategyID, operation: string, error: unknown) {

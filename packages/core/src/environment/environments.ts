@@ -8,6 +8,7 @@ import { Machines } from "../machine/machines.js"
 import { Workspace } from "../workspace.js"
 import { EnvironmentHost } from "./host.js"
 import { Environment } from "./index.js"
+import { ProtectedPaths } from "../isolation/paths.js"
 
 export interface Interface {
   /**
@@ -46,7 +47,8 @@ const layer = Layer.effect(
     const spawner = yield* ChildProcessSpawner
     const machines = yield* Machines.Service
     const workspaces = yield* Workspace.Service
-    const local = host.available ? Environment.local(spawner) : Environment.bare(spawner)
+    const paths = yield* ProtectedPaths.Service
+    const local = host.available ? Environment.local(spawner, paths) : Environment.bare(spawner)
 
     // Workspace.connect builds a lazy per-operation driver without waking or provisioning here.
     const sandbox = (id: Workspace.ID) =>
@@ -87,5 +89,5 @@ const layer = Layer.effect(
 export const node = makeGlobalNode({
   service: Service,
   layer,
-  deps: [EnvironmentHost.node, CrossSpawnSpawner.node, Machines.node, Workspace.node],
+  deps: [EnvironmentHost.node, CrossSpawnSpawner.node, Machines.node, Workspace.node, ProtectedPaths.node],
 })

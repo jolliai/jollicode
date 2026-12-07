@@ -7,6 +7,8 @@ import { Effect, Schema } from "effect"
 import { Environment } from "../../environment/index.js"
 import { FileAccess } from "../../file-access.js"
 import { Flag } from "../../flag.js"
+import { Isolation } from "../../isolation.js"
+import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
 import { SessionCwd } from "../../session/cwd.js"
 
@@ -29,6 +31,8 @@ export const Plugin = {
     const access = yield* FileAccess.Service
     const environment = yield* Environment.Service
     const sessions = yield* Session.Service
+    const isolation = yield* Isolation.Service
+    const permission = yield* Permission.Service
 
     yield* ctx.tool
       .transform((editor) => {
@@ -56,8 +60,7 @@ export const Plugin = {
                 return yield* new ToolFailure({ message: "Working directory path must not be empty." })
 
               const target = yield* access.resolve({ path: trimmed, kind: "directory" })
-              // Authorize leaving the current boundary before probing the target filesystem so denied calls
-              // cannot probe external paths or cold-wake a lazy sandbox. Only host-local project worktrees are exempt.
+              // Apply the existing external directory policy before any additional isolation confirmation.
               if (target.externalDirectory) {
                 const worktrees = target.environment.local
                   ? yield* ctx.worktree.list({ projectID: ctx.location.project.id })
@@ -65,6 +68,13 @@ export const Plugin = {
                 if (!worktrees.some((worktree) => FSUtil.contains(worktree.directory, target.absolute)))
                   yield* access.authorizeExternal([target], context, { cd: true })
               }
+              if (isolation.active())
+                yield* permission.assert({
+                  ...Permission.invocation(context),
+                  action: "cd",
+                  resources: [target.resource],
+                  paths: target.environment.local ? [target.absolute] : undefined,
+                })
 
               const type = yield* Environment.typeFollowing(target.environment.files, target.absolute).pipe(
                 Effect.catchTag("Environment.NotFound", () =>
