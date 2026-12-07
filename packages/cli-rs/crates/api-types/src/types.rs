@@ -7769,6 +7769,31 @@ impl JolliStartResult {
 /// Output of `Client::experimental_jolli_session_start`.
 pub type ExperimentalJolliSessionStartOutput = JolliStartResult;
 
+/// Input of `Client::experimental_jolli_session_list`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliSessionListInput {
+    pub course_id: String,
+    pub archived: Option<bool>,
+    pub search: Option<String>,
+    pub limit: Option<i64>,
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliSessionsResponseCursor {
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub next: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliSessionsResponse {
+    pub data: Vec<SessionInfo>,
+    pub cursor: JolliSessionsResponseCursor,
+}
+
+/// Output of `Client::experimental_jolli_session_list`.
+pub type ExperimentalJolliSessionListOutput = JolliSessionsResponse;
+
 /// Input of `Client::experimental_jolli_session_get`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExperimentalJolliSessionGetInput {
@@ -14868,6 +14893,8 @@ pub struct ConfigEntryDocumentInfoExperimental {
     pub codemode_vm: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all_flags: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_user_isolation: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jolli_session: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

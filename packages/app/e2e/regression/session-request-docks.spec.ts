@@ -546,6 +546,43 @@ test("shows an auto-accepted permission in the dock once its replies stop answer
   expect(attempts.count).toBe(3)
 })
 
+// JOLLI: a request that needs the student's own confirmation, such as handing in a course task, is never auto-accepted.
+test("leaves a permission that requires confirmation to the user when auto-accept is on", async ({ page }) => {
+  const permissionID = "permission-confirm"
+  const attempts = { count: 0 }
+  await mockWorkspace(page, {
+    name: "RequestDocks",
+    directory,
+    sessions: [{ id: sessionID, title }],
+    sessionPermissions: {
+      [sessionID]: [
+        {
+          id: permissionID,
+          sessionID,
+          action: "jolli_submit_task",
+          resources: ["task"],
+          metadata: {},
+          save: [],
+          experimental: { confirmation: "required" },
+        },
+      ],
+    },
+    seed: { settings: { permissions: { autoApprove: true } } },
+  })
+  await page.route(new RegExp(`/api/session/${sessionID}/permission/${permissionID}/reply(\\?|$)`), (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    attempts.count++
+
+    return route.fulfill({ status: 204 })
+  })
+
+  await page.goto(sessionHref(sessionID))
+  await expectSessionTitle(page, title)
+
+  await expect(page.locator('[data-component="dock-prompt"][data-kind="permission"]')).toBeVisible()
+  expect(attempts.count).toBe(0)
+})
+
 test("keeps a typed MCP elicitation answer across a session switch and submits it once", async ({ page }) => {
   const other = { id: "ses_request_docks_other", title: "Other request session" }
 

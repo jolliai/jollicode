@@ -1,0 +1,421 @@
+// The course assignments: choose an assignment, start or continue one of its tasks, and turn it in. Moved from the app's
+// `workspaces/course-assignments.tsx`; the rows are worded as the TUI's (`dialog-assignments.tsx`).
+import { usePlugin, type DialogHandle } from "@opencode/plugin/gui"
+import { Jolli } from "@opencode/schema/jolli"
+import { Session } from "@opencode/schema/session"
+import { Button } from "@opencode/ui/button"
+import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
+import { Icon } from "@opencode/ui/icon"
+import { Loader } from "@opencode/ui/loader"
+import { retry } from "@opencode/util/retry"
+import { Schema } from "effect"
+import { For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
+import { createStore, reconcile } from "solid-js/store"
+import type definition from "./index"
+import { assignmentDescription, standingLabel } from "./task-copy"
+import { transitionAssignments, type AssignmentsState } from "./assignments-machine"
+import type { CourseTaskInput, CourseTaskOutput } from "./task"
+
+type Assignment = typeof Jolli.CourseAssignmentChoice.Type
+
+type Task = typeof Jolli.CourseTaskChoice.Type
+
+const error = Schema.Struct({ error: Schema.String })
+
+const list = Schema.decodeUnknownSync(
+  Schema.Union([Schema.Struct({ assignments: Schema.Array(Jolli.CourseAssignmentChoice) }), error]),
+)
+
+const details = Schema.decodeUnknownSync(
+  Schema.Union([
+    Schema.Struct({
+      tasks: Schema.Array(Jolli.CourseTaskChoice),
+      unavailable: Schema.optionalKey(Schema.Array(Jolli.CourseTaskListing)),
+      group: Schema.optionalKey(Jolli.CourseAssignmentGroup),
+      turnIn: Jolli.CourseTurnInStatus,
+    }),
+    error,
+  ]),
+)
+
+const answer = Schema.decodeUnknownSync(Jolli.CourseTurnInAnswer)
+
+const opened = Schema.decodeUnknownSync(Schema.Union([Schema.Struct({ sessionID: Session.ID }), error]))
+
+export default function AssignmentsDialog(props: {
+  readonly dialog: DialogHandle
+  /** Calls the course-task RPC over the local interactive channel; resolves to the method's output. */
+  readonly call: (
+    method: Jolli.CourseTaskMethod,
+    input: CourseTaskInput,
+    signal: AbortSignal,
+  ) => Promise<CourseTaskOutput>
+  /** Opens a task's session. */
+  readonly open: (sessionID: string) => void
+  /** The assignment to show first, as the sidebar row that opened the dialog names it. */
+  readonly initial?: { readonly courseId: string; readonly id: string }
+  /** An assignment was turned in or a task started, so lists of what is left may read differently. */
+  readonly changed: () => void
+}) {
+  const ctx = usePlugin<typeof definition>()
+  const abort = new AbortController()
+  const [state, setState] = createStore<{ value: AssignmentsState }>({ value: { type: "loading" } })
+  // A task started again after a lost reply reuses its session ID, so Core opens one session, not two.
+  const retries = new Map<string, Session.ID>()
+  onCleanup(() => abort.abort())
+
+  function dispatch(event: Parameters<typeof transitionAssignments>[1]) {
+    if (abort.signal.aborted) return
+    setState("value", reconcile(transitionAssignments(state.value, event)))
+  }
+
+  const call = (method: Jolli.CourseTaskMethod, input: CourseTaskInput) =>
+    props.call(method, input, AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]))
+
+  // Starting a task and turning one in run to their end even when the dialog closes first: Core makes the session or
+  // records the turn-in either way, so the result still opens the session and refreshes what is left to do.
+  const commit = (method: Jolli.CourseTaskMethod, input: CourseTaskInput) =>
+    props.call(method, input, AbortSignal.timeout(30_000))
+
+  function failure(cause: unknown) {
+    dispatch({ type: "failed", message: cause instanceof Error ? cause.message : ctx.t("assignments.failed") })
+  }
+
+  function loadList() {
+    // Core's Jolli plugin may still be loading on a cold location.
+    void retry(() => call("list", {}), {
+      retryIf: (cause) =>
+        !abort.signal.aborted && cause instanceof Error && cause.message === "RPC is unavailable: jolli.course-task",
+    })
+      .then((output) => {
+        const items = list(output)
+
+        if ("error" in items) throw new Error(items.error)
+        dispatch({ type: "loaded", items: items.assignments })
+
+        const initial = items.assignments.find(
+          (item) => item.courseId === props.initial?.courseId && item.id === props.initial.id,
+        )
+
+        if (initial) select(initial)
+      })
+      .catch(failure)
+  }
+
+  onMount(loadList)
+
+  function retryFailed() {
+    const current = state.value
+
+    if (current.type !== "error") return
+    dispatch({ type: "retry" })
+
+    if (current.item) return void load(current.item)
+    loadList()
+  }
+
+  function select(item: Assignment) {
+    if (state.value.type !== "list") return
+    dispatch({ type: "selected", item })
+    void load(item)
+  }
+
+  function load(item: Assignment) {
+    return call("tasks", { courseId: item.courseId, assignmentId: item.id })
+      .then((output) => {
+        const view = details(output)
+
+        if ("error" in view) throw new Error(view.error)
+        dispatch({ type: "details", view })
+      })
+      .catch(failure)
+  }
+
+  function open(sessionID: string) {
+    props.dialog.close()
+    props.open(sessionID)
+  }
+
+  function start(task: Task, restart = false) {
+    const current = state.value
+
+    if (current.type !== "details") return
+
+    if (task.sessionID && !restart) return open(task.sessionID)
+
+    const groupID = current.view.group?.id
+    const key = JSON.stringify([current.item.id, task.partId, groupID, restart])
+    const sessionID = retries.get(key) ?? Session.ID.create()
+    retries.set(key, sessionID)
+    dispatch({ type: "starting" })
+
+    const request = {
+      sessionID,
+      courseId: current.item.courseId,
+      assignmentId: current.item.id,
+      assistantId: task.assistantId,
+      partId: task.partId,
+      model: task.model,
+    }
+
+    return commit("start", groupID === undefined ? request : { ...request, groupID })
+      .then((output) => {
+        const result = opened(output)
+
+        if ("error" in result) throw new Error(result.error)
+        // A task that started may change what is left to do; continuing one that has a session changes nothing.
+        props.changed()
+        open(result.sessionID)
+      })
+      .catch(failure)
+  }
+
+  function decide(decision: "confirm" | "reject") {
+    const current = state.value
+
+    if (current.type !== "preview") return
+    dispatch({ type: "answering" })
+
+    return commit("turnIn", {
+      courseId: current.item.courseId,
+      assignmentId: current.item.id,
+      confirmationID: current.preview.confirmationID,
+      decision,
+    })
+      .then((output) => {
+        const receipt = answer(output)
+
+        if (receipt.status === "submitted") {
+          dispatch({ type: "receipt", receipt })
+          props.changed()
+
+          return
+        }
+
+        dispatch(receipt.status === "blocked" ? { type: "refresh", message: receipt.message } : { type: "refresh" })
+
+        return load(current.item)
+      })
+      .catch(failure)
+  }
+
+  const choosing = () => {
+    const value = state.value
+
+    return value.type === "list" ? value : undefined
+  }
+
+  const selected = () => {
+    const value = state.value
+
+    return value.type === "details" ? value : undefined
+  }
+
+  const preview = () => {
+    const value = state.value
+
+    return value.type === "preview" ? value : undefined
+  }
+
+  const failed = () => {
+    const value = state.value
+
+    return value.type === "error" ? value : undefined
+  }
+
+  const action = (task: Task) => {
+    if (!task.sessionID) return ctx.t("task.start")
+
+    return task.restartable ? ctx.t("task.continuePracticing") : ctx.t("task.continue")
+  }
+
+  // A row the student picks: the whole width, its text set apart from the dialog's edges as the app's own lists are.
+  const ROW =
+    "flex min-h-11 w-full min-w-0 items-center gap-3 rounded-md px-3 py-2 text-start hover:bg-v2-overlay-simple-overlay-hover focus-visible:bg-v2-overlay-simple-overlay-hover focus-visible:outline-none"
+
+  return (
+    <Dialog size="tall" fit preventBackdropDismiss={!!preview()}>
+      <DialogHeader closeLabel={ctx.t("dialog.close")}>
+        <DialogTitleGroup title={preview() ? ctx.t("assignments.turnIn") : ctx.t("assignments.title")} />
+      </DialogHeader>
+      <DialogBody class="min-h-0 overflow-y-auto flex flex-col gap-4 px-4 pb-4 text-13 text-v2-text-text-base">
+        <Switch
+          fallback={
+            <div class="flex justify-center py-6">
+              <Loader role="status" aria-label={ctx.t("dialog.loading")} />
+            </div>
+          }
+        >
+          <Match when={choosing()} keyed>
+            {(value) => (
+              <div class="-mx-3 flex flex-col">
+                <For
+                  each={value.items}
+                  fallback={<p class="px-3 py-2 text-v2-text-text-tertiary">{ctx.t("assignments.empty")}</p>}
+                >
+                  {(item) => (
+                    <button type="button" class={ROW} onClick={() => select(item)}>
+                      <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span class="truncate font-medium">{item.title}</span>
+                        <span class="truncate text-12 text-v2-text-text-tertiary">
+                          {assignmentDescription(ctx.t, item)}
+                        </span>
+                      </span>
+                      <Show when={item.turnedInAt}>
+                        <span class="shrink-0 text-12 text-v2-text-text-tertiary">{ctx.t("assignments.receipt")}</span>
+                      </Show>
+                      <Icon name="chevron-right" size="small" class="shrink-0 text-v2-icon-icon-muted" />
+                    </button>
+                  )}
+                </For>
+              </div>
+            )}
+          </Match>
+          <Match when={selected()} keyed>
+            {(value) => (
+              <>
+                <div class="flex flex-col gap-1">
+                  <h3 class="text-14 font-medium">{value.item.title}</h3>
+                  <p class="text-12 text-v2-text-text-tertiary">{assignmentDescription(ctx.t, value.item)}</p>
+                  <For each={[...(value.view.group?.lines ?? []), ...(value.view.group?.submitted ?? [])]}>
+                    {(line) => <p class="text-12 text-v2-text-text-secondary">{line}</p>}
+                  </For>
+                </div>
+                <Show when={value.view.turnIn.status !== "submitted"}>
+                  <div class="flex flex-col divide-y divide-v2-border-border-base rounded-lg border border-v2-border-border-base">
+                    <For each={value.view.tasks}>
+                      {(task) => (
+                        <div class="flex min-h-12 items-center gap-3 px-3 py-2">
+                          <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <span class="truncate">{task.title}</span>
+                            <Show when={task.standing}>
+                              {(standing) => (
+                                <span class="truncate text-12 text-v2-text-text-tertiary">
+                                  {standingLabel(ctx.t, standing())}
+                                </span>
+                              )}
+                            </Show>
+                          </span>
+                          <Show when={task.restartable}>
+                            <Button size="small" variant="ghost" onClick={() => void start(task, true)}>
+                              {ctx.t("task.restart")}
+                            </Button>
+                          </Show>
+                          <Button
+                            size="small"
+                            variant={task.sessionID ? "neutral" : "contrast"}
+                            onClick={() => void start(task)}
+                          >
+                            {action(task)}
+                          </Button>
+                        </div>
+                      )}
+                    </For>
+                    {/* Tasks that cannot be started here, with the reason. */}
+                    <For each={value.view.unavailable}>
+                      {(listing) => (
+                        <div class="flex min-h-12 flex-col justify-center gap-0.5 px-3 py-2 text-v2-text-text-tertiary">
+                          <span class="truncate">{listing.title}</span>
+                          <span class="truncate text-12">{standingLabel(ctx.t, listing.standing)}</span>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+                <Show when={value.message}>
+                  {(message) => (
+                    <p role="status" class="text-12 text-v2-text-text-secondary">
+                      {message()}
+                    </p>
+                  )}
+                </Show>
+                <Switch>
+                  <Match when={value.view.turnIn.status === "blocked" && value.view.turnIn.message}>
+                    {(message) => (
+                      <p class="rounded-md bg-v2-background-bg-layer-01 px-3 py-2 text-12 text-v2-text-text-secondary">
+                        {message()}
+                      </p>
+                    )}
+                  </Match>
+                  <Match when={value.view.turnIn.status === "submitted" && value.view.turnIn}>
+                    {(receipt) => (
+                      <p role="status" class="flex items-center gap-2 text-v2-text-text-secondary">
+                        <Icon name="circle-check" size="small" class="shrink-0" />
+                        {ctx.t("assignments.receipt")} · {new Date(receipt().turnedInAt).toLocaleString()}
+                        {receipt().groupName ? ` · ${receipt().groupName}` : ""}
+                      </p>
+                    )}
+                  </Match>
+                </Switch>
+              </>
+            )}
+          </Match>
+          <Match when={preview()} keyed>
+            {(value) => (
+              <div class="flex flex-col divide-y divide-v2-border-border-base rounded-lg border border-v2-border-border-base">
+                <For each={value.preview.lines}>{(line) => <p class="break-words px-3 py-2">{line}</p>}</For>
+              </div>
+            )}
+          </Match>
+          <Match when={failed()}>
+            {(value) => (
+              <p role="alert" class="text-v2-text-text-secondary">
+                {value().message}
+              </p>
+            )}
+          </Match>
+        </Switch>
+      </DialogBody>
+      <Show when={preview()}>
+        <DialogFooter>
+          {/* Turning in speaks for the student: only a real click answers, never a scripted one. */}
+          <Button
+            variant="neutral"
+            autofocus
+            onClick={(event: MouseEvent) => {
+              if (event.isTrusted) void decide("reject")
+            }}
+          >
+            {ctx.t("dialog.cancel")}
+          </Button>
+          <Button
+            variant="submit"
+            onClick={(event: MouseEvent) => {
+              if (event.isTrusted) void decide("confirm")
+            }}
+          >
+            {ctx.t("assignments.turnIn")}
+          </Button>
+        </DialogFooter>
+      </Show>
+      <Show when={failed()}>
+        {(value) => (
+          <DialogFooter>
+            <Show when={value().items}>
+              <Button variant="ghost" icon="arrow-left" class="me-auto" onClick={() => dispatch({ type: "back" })}>
+                {ctx.t("assignments.title")}
+              </Button>
+            </Show>
+            <Button variant="neutral" autofocus onClick={retryFailed}>
+              {ctx.t("dialog.retry")}
+            </Button>
+          </DialogFooter>
+        )}
+      </Show>
+      <Show when={selected()}>
+        {(value) => (
+          <DialogFooter>
+            <Button variant="ghost" icon="arrow-left" class="me-auto" onClick={() => dispatch({ type: "back" })}>
+              {ctx.t("assignments.title")}
+            </Button>
+            <Show when={value().view.turnIn.status === "ready"}>
+              <Button variant="submit" onClick={() => dispatch({ type: "preview" })}>
+                {ctx.t("assignments.turnIn")}
+              </Button>
+            </Show>
+          </DialogFooter>
+        )}
+      </Show>
+    </Dialog>
+  )
+}

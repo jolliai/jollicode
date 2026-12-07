@@ -9,7 +9,7 @@ test("publishes all Jolli routes with an explicit feature-disabled error", () =>
     .flatMap(([, item]) =>
       [item.get, item.post, item.patch, item.put, item.delete].filter((value) => value !== undefined),
     )
-  expect(operations).toHaveLength(35)
+  expect(operations).toHaveLength(36)
   for (const operation of operations) {
     expect(operation.operationId).toStartWith("experimental.jolli.")
     expect(operation.description).toContain("Experimental: may change without compatibility guarantees.")

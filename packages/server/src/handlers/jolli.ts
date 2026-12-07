@@ -6,7 +6,7 @@ import { JolliApi } from "@opencode/core/plugin/jolli/http-api"
 import { JolliApiError } from "@opencode/core/plugin/jolli/api"
 import { groupChatFailure } from "@opencode/core/plugin/jolli/group-chat"
 import { JolliGroupChatApi } from "@opencode/core/plugin/jolli/group-chat-api"
-import { ForbiddenError, InvalidRequestError } from "@opencode/protocol/errors"
+import { ForbiddenError, InvalidCursorError, InvalidRequestError } from "@opencode/protocol/errors"
 import { GroupChatSignedOutError, GroupChatUpstreamError } from "@opencode/protocol/groups/jolli"
 import { Jolli } from "@opencode/schema/jolli"
 import { Global } from "@opencode/util/global"
@@ -158,6 +158,14 @@ export const JolliHandler = HttpApiBuilder.group(Api, "server.jolli", (handlers)
     const invalid = (error: JolliApi.InvalidRequest) => new InvalidRequestError({ message: error.message })
     return handlers
       .handle("course.list", (ctx) => globalFlags("jolli_login").pipe(Effect.andThen(api.catalog(ctx.query))))
+      // Sessions of every directory, as the catalogue is: the course list reads sign-in in the global configuration.
+      .handle("session.list", (ctx) =>
+        globalFlags("jolli_login").pipe(
+          Effect.andThen(api.sessions(ctx.query)),
+          Effect.map((page) => ({ data: page.data, cursor: { next: page.next } })),
+          Effect.catchTag("Session.InvalidListCursorError", (error) => new InvalidCursorError({ message: error.message })),
+        ),
+      )
       .handle("session.start", (ctx) =>
         Effect.gen(function* () {
           const location = ctx.payload.location ?? { directory: AbsolutePath.make(process.cwd()) }

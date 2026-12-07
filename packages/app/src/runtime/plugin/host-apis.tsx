@@ -35,7 +35,16 @@ import {
   type StorageScope,
   type Tabs,
 } from "@opencode/plugin/gui"
-import { BuiltinPanel, BuiltinPromptGate, type BuiltinOpenOptions, type BuiltinStoreFrom, type BuiltinStoreOptions } from "@opencode/plugin/gui/builtin"
+import {
+  BuiltinPanel,
+  BuiltinPromptGate,
+  type BuiltinInteractive,
+  type BuiltinProject,
+  type BuiltinLayout,
+  type BuiltinOpenOptions,
+  type BuiltinStoreFrom,
+  type BuiltinStoreOptions,
+} from "@opencode/plugin/gui/builtin"
 import { usePlatform } from "@/runtime/platform/platform"
 import { startDragOut } from "@/runtime/platform/drag-out"
 import { same } from "@/runtime/persistence/equality"
@@ -115,7 +124,9 @@ type Attached = {
   }
   settings: (page?: string) => void
   project: (server: string, title: string) => void
-  draft: Layout["draft"]
+  draft: BuiltinLayout["draft"]
+  closeDraft: BuiltinLayout["closeDraft"]
+  home: BuiltinLayout["home"]
   command: (id: string) => void
   run: (id: string) => boolean
   notify: (plugin: string, options: NotifyOptions) => Promise<NotifyResult>
@@ -127,6 +138,8 @@ type Attached = {
   matches: (command: string, event: KeyboardEvent) => boolean
   servers: Accessor<readonly string[]>
   server: (id: string) => ServerRef | undefined
+  interactive: (id: string) => BuiltinInteractive | undefined
+  projects: (id: string) => readonly BuiltinProject[]
 }
 
 /**
@@ -319,6 +332,13 @@ export function createHostApis() {
         if (/^(?:https?:\/\/|mailto:)/i.test(url) && URL.canParse(url)) platform.openExternal(url)
       },
     }),
+    // The local interactive channel carries the person's own input, so only a plugin that ships with the app gets it,
+    // and only its RPC calls: prompts and permission replies stay with the host's composer and docks.
+    interactive: (_plugin, _owner, _context, _register, builtin) => (id) =>
+      builtin ? current()?.interactive(id) : undefined,
+    // JOLLI: the projects Home lists, for a built-in that lists them elsewhere, such as the sidebar.
+    projects: (_plugin, _owner, _context, _register, builtin) => (id) =>
+      builtin ? (current()?.projects(id) ?? []) : [],
     desktop: () =>
       platform.platform === "desktop"
         ? {
@@ -461,7 +481,7 @@ export function createHostApis() {
       },
     }),
     // Before the interface mounts, reads return what an empty layout holds and writes wait for it.
-    layout: (plugin) => ({
+    layout: (plugin, _owner, _context, _register, builtin) => ({
       narrow,
       fitsSide: () => fitsSidePane(document.querySelector("[data-pane-row]")?.getBoundingClientRect().width ?? 0),
       ready: () => current()?.layout.ready() ?? false,
@@ -485,7 +505,16 @@ export function createHostApis() {
       },
       settings: (page) => write((value) => value.settings(page)),
       project: (server, title) => write((value) => value.project(server, title)),
-      draft: (input) => write((value) => value.draft(input)),
+      // Only a plugin that ships with the app names the draft's id; any other gets a new one.
+      draft: ({ draftID, ...input }) => write((value) => value.draft(builtin ? { ...input, draftID } : input)),
+      // JOLLI: only a plugin that ships with the app closes a draft by its id.
+      closeDraft: (draftID) => {
+        if (builtin) write((value) => value.closeDraft(draftID))
+      },
+      // JOLLI: only a plugin that ships with the app chooses what Home lists.
+      home: (input) => {
+        if (builtin) write((value) => value.home(input))
+      },
       command: (id) => write((value) => value.command(id)),
     }),
     embeds: () => embeds,
@@ -1192,7 +1221,26 @@ export function createPluginAttachment(apis: HostApis) {
     draft: (input) => {
       const server = servers.list.find((conn) => ServerConnection.key(conn) === input.server)
 
-      if (server) void tabs.newDraft({ server: ServerConnection.key(server), directory: input.directory }, input.prompt)
+      if (!server) return
+
+      // A named draft that is already open stays as it is.
+      if (input.draftID && tabs.store.some((tab) => tab.type === "draft" && tab.draftID === input.draftID)) return
+      void tabs.newDraft(
+        { server: ServerConnection.key(server), directory: input.directory, draftID: input.draftID },
+        input.prompt,
+      )
+    },
+    closeDraft: (draftID) => {
+      const index = tabs.store.findIndex((tab) => tab.type === "draft" && tab.draftID === draftID)
+
+      if (index !== -1) tabs.removeTab(index)
+    },
+    home: (input) => {
+      layout.home.setSelection(
+        input.directory ? { server: ServerConnection.Key.make(input.server), directory: input.directory } : { server: ServerConnection.Key.make(input.server) },
+      )
+
+      if (layout.route().type !== "home") tabs.toggleHome({ home: false })
     },
     command: (id) => void run(id),
     font: () => terminalFontFamily(settings.appearance.terminalFont()),
@@ -1202,6 +1250,16 @@ export function createPluginAttachment(apis: HostApis) {
     matches: command.matches,
     servers: () => global.servers.list().map(ServerConnection.key),
     server,
+    interactive: (id) => {
+      if (!connection(id)) return
+      const api = global.serverCtx(ServerConnection.Key.make(id))?.sdk.interactive
+
+      return api && { rpc: { call: api.rpc.call } }
+    },
+    projects: (id) =>
+      (global.serverCtx(ServerConnection.Key.make(id))?.projects.used() ?? []).map((project) =>
+        project.name ? { worktree: project.worktree, name: project.name } : { worktree: project.worktree },
+      ),
     // SAFETY: a plugin names a page it contributed through `SettingsPage`, which settings lists as a plugin tab.
     settings: (page) => surface.open(page as Parameters<typeof surface.open>[0]),
     layout: {

@@ -94,6 +94,7 @@
 "credential.remove":{"method":"DELETE","path":"/api/credential/:credentialID","fields":[["credentialID","params",false,"string"]],"body":null,"reply":"empty"},
 "experimental.jolli.course.list":{"method":"GET","path":"/api/experimental/jolli/course","fields":[["fresh","query",true,"boolean?"]],"body":null,"reply":"json"},
 "experimental.jolli.session.start":{"method":"POST","path":"/api/experimental/jolli/session","fields":[["id","payload",true,null],["title","payload",true,null],["agent","payload",true,null],["model","payload",true,null],["location","payload",true,null],["courseId","payload",false,null],["assistantId","payload",false,null]],"body":"object","reply":"json"},
+"experimental.jolli.session.list":{"method":"GET","path":"/api/experimental/jolli/session","fields":[["courseId","query",false,"string"],["archived","query",true,"boolean?"],["search","query",true,"string?"],["limit","query",true,"number?"],["cursor","query",true,"string?"]],"body":null,"reply":"json"},
 "experimental.jolli.session.get":{"method":"GET","path":"/api/experimental/jolli/session/:sessionID","fields":[["sessionID","params",false,"string"]],"body":null,"reply":"json"},
 "experimental.jolli.share.get":{"method":"GET","path":"/api/experimental/jolli/session/:sessionID/share","fields":[["sessionID","params",false,"string"]],"body":null,"reply":"json"},
 "experimental.jolli.share.readers":{"method":"GET","path":"/api/experimental/jolli/session/:sessionID/share/readers","fields":[["sessionID","params",false,"string"]],"body":null,"reply":"json"},

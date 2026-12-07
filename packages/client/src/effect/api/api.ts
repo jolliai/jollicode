@@ -1975,6 +1975,21 @@ export type ExperimentalJolliSessionStartOperation<E = never> = (
   input: ExperimentalJolliSessionStartInput,
 ) => Effect.Effect<ExperimentalJolliSessionStartOutput, E>
 
+export type ExperimentalJolliSessionListInput = {
+  readonly courseId: string
+  readonly archived?: boolean | undefined
+  readonly search?: string | undefined
+  readonly limit?: number | undefined
+  readonly cursor?: string | undefined
+}
+export type ExperimentalJolliSessionListOutput = {
+  readonly data: ReadonlyArray<Session.Info>
+  readonly cursor: { readonly next?: string | undefined }
+}
+export type ExperimentalJolliSessionListOperation<E = never> = (
+  input: ExperimentalJolliSessionListInput,
+) => Effect.Effect<ExperimentalJolliSessionListOutput, E>
+
 export type ExperimentalJolliSessionGetInput = { readonly sessionID: Session.ID }
 export type ExperimentalJolliSessionGetOutput = Jolli.SessionState
 export type ExperimentalJolliSessionGetOperation<E = never> = (
@@ -2184,6 +2199,7 @@ export interface ExperimentalJolliApi<E = never> {
   readonly course: { readonly list: ExperimentalJolliCourseListOperation<E> }
   readonly session: {
     readonly start: ExperimentalJolliSessionStartOperation<E>
+    readonly list: ExperimentalJolliSessionListOperation<E>
     readonly get: ExperimentalJolliSessionGetOperation<E>
   }
   readonly share: {

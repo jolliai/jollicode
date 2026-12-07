@@ -58,7 +58,7 @@ v1 的“有课但无 provider 时 `dispose + bootstrap` 自愈”不迁移，�
 | 课程 · 助手、开聊进度 | `prompt.footer.status`                | 32 字符截断                                                                                      |
 | 首页 Brief            | `home.footer`                         | 一行，按终端宽度截断                                                                             |
 | 会话 Brief 与开场白   | `experimental.session.header`（新增） | 固定在会话记录上方，Brief 一行、开场白最多两行；开场白读 `session.get`（Server 路由，不依赖 Core 插件加载），含 v1 `jolliOpener` 回退，读取失败或断线时仍在读取的，重连后重读 |
-| 任务头                | `session.composer.top`                | 签名 `get` + `tasks`；会话转为空闲时与每 30 秒刷新（`get` 返回 null 判定非任务会话后停止）；读取失败（含 Core 的 `{ error }` 回复）保留上次结果；任务不可再做时提示只读，暂不可用（助手关闭、未授权模型、顺序等待）时另行提示 |
+| 任务头                | `session.composer.top`                | 签名 `get` + `tasks`；会话由忙碌转为空闲时刷新（读数据层的会话状态，它由 `session.execution.*` 事件维护，重连后重新同步），空闲期间每 30 秒刷新（`get` 返回 null 判定非任务会话后停止）；读取失败（含 Core 的 `{ error }` 回复）保留上次结果；任务不可再做时提示只读，暂不可用（助手关闭、未授权模型、顺序等待）时另行提示 |
 | 引用来源              | `experimental.session.answer`（新增） | 课程会话中，除非目录明确说该助手不显示引用（Core 只为 `showCitations` 助手选择并保存来源，所以目录读不到或已不再列出该助手时仍显示已保存的来源）；插件级共享 store：同一时刻挂载的页脚按会话合并为一次 `jolli.course-sources/answers`（每次最多 100 条），全插件只订阅一次事件；本轮 `settled` 时只重读该页脚；读取失败（如冷 Location 上 Core 插件尚未加载）后在 `plugin.updated` 时重读；重连后重读所有尚未选好的页脚（含读取中，断线期间的 `settled` 会丢失）；重读失败时保留已显示的来源 |
 
 开场白与 v1 不同：v1 画在会话记录最上方。v2 的会话滚动区在分页加载时依赖子节点只有消息行，多放一个节点（哪怕高度为 0）就会让 8 项历史分页测试失败，所以改为固定头部。
@@ -164,5 +164,7 @@ Core 的 `jolli.course-task.tasks` 为此新增可选字段：每个可选任务
 - 真实课程 Skill 调用失败：根因在网关。v2 的 `skill` 工具沿用上游，参数为 `id`（v1 为 `name`），网关只读 `toolInput.name`，找不到调用即回 404；Gemini 课程另因网关合成的工具调用 ID 与客户端不同而失败。网关改动另提 PR：同时接受 `id` 与 `name`；引用新增可选字段 `clientToolCallId`，`toolCallId` 保持网关自己的 ID（网关的读取、恢复、复刻与 v1 的复刻配对都按它匹配）；为“会话不存在”的 404 补 `code: "session_not_found"`。三项对 v1 均兼容：v1 发 `name`，新字段会被 v1 与 v2 的非严格解码忽略，v1 遇到任何 404 都回退。客户端配套已在本阶段实现：`Jolli.CourseSkillReference` 增加可选的 `clientToolCallId`，调用时的 ID 检查和历史绑定改用 `clientToolCallId ?? toolCallId`；网关复刻返回的副本若不带该字段，沿用原引用的值。网关上线前行为不变。客户端不放宽无 `code` 的 404 回退：它也包括课程已不可达，回退会列出学生已无权访问的课程技能。客户端只在把失败映射为统一文案前记录目录、调用与调用 ID 不符的原因。
 - Windows TUI 缺 OpenTUI 原生库：验收用的 Windows 包以手工暂存原生包构建，`@opentui/core-win32-x64` 走了不嵌入 dll 的入口。须用标准构建脚本重出包；构建现在检查产物是否嵌入目标平台的 OpenTUI 库。
 - 窄屏 OAuth 输入框与提交按钮不可见：见上表 `dialog-prompt.tsx`。
+
+PR #98 再审（`c65e4bf69d`，7 项小问题）核实：任务头忙碌时也每 30 秒轮询（两次 RPC，一次到网关），改为只在空闲时轮询；修复复审另发现任务头监听的 `session.status` 事件在 v2 中没有任何发布者，“转为空闲时刷新”从未生效，改为读数据层的会话状态，由忙转闲时刷新；作业对话框“不可开始的任务”说明区无高度上限，改为每个任务一行（超长截断），最多占终端四分之一高度，放不下的计数并提示到网页查看全部任务（不用滚动区：焦点在选项列表上，键盘无法滚动它）；空 Enter 开聊未检查模型可用性，插件改为复用宿主的 `local.model.available`，不可用时给出与打字发送相同的提示（首页模型选择本身只挑可用模型，此路径只在记住的速度档位不在课程授权内时可达，Jolli provider 目前无速度档位）；`app.tsx` 中称 “JC” 来自 Brand 的注释不实，改为说明 `JC | ` 是固定前缀、由 `rebrand.ts` 防止改回。不改：旧格式引用结果 KV 只存在于未发布的开发数据；侧栏登录提示与 `/login` 一致（Core 只在当前 Location 打开 `jolli_login` 时注册 Jolli integration）；mini 模式 system 主题无终端配色时的回退与完整 TUI 一致（同为 opencode 配色）。
 
 待产品验收：真实账号与课程的登录、选课、提问、工具调用与作业提交；流式回答中退出的 AbortError；Windows Terminal、WSL 与 macOS 终端；共享服务（POSIX socket、Windows DPAPI）下的签名确认；开场白固定头部、作业不可开始任务的说明区、课程技能斜杠入口与界面语言（Core 中文错误文案）。

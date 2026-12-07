@@ -1,3 +1,4 @@
+import { Brand } from "@opencode/util/brand"
 import { createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch, untrack } from "solid-js"
 import { Portal } from "solid-js/web"
 import { useLocation } from "@solidjs/router"
@@ -42,6 +43,8 @@ import { ActivityRing } from "@opencode/ui/activity-ring"
 import { RecentlyClosedTabsMenu } from "./recently-closed-tabs-menu"
 import { useSettingsCommand, useSettingsDialog } from "@/settings/command"
 import { TitlebarItems, useTitlebarItems } from "@/runtime/plugin/titlebar-items"
+import { PluginSlot } from "@/runtime/plugin/render"
+import { useBuiltinSidebar } from "@/runtime/plugin/builtin-contracts"
 import { createRouteTabSync } from "./route-sync"
 import { createAutoTabSections } from "./auto-tab-sections"
 import {
@@ -132,6 +135,9 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
 
   const openSettings = useSettingsDialog()
   const dialog = useDialog()
+  // JOLLI: the brand's built-in draws the sidebar only while its sections show; otherwise the app's own rows stay.
+  const drawsSidebar = useBuiltinSidebar()
+  const builtinSidebar = () => Brand.builtinSidebar && drawsSidebar()
   const location = useLocation()
   const mobile = createMediaQuery("(max-width: 767px)")
   const bottom = createMemo(() => mobile() && settings.general.mobileTitlebarPosition() === "bottom")
@@ -554,35 +560,6 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
               </Show>
             )
 
-            const courseAssignmentsButton = (vertical = false) => (
-              <Show when={command.options.some((option) => option.id === "course.assignments")}>
-                <Show
-                  when={vertical}
-                  fallback={
-                    <Tooltip placement="bottom" value={language.t("course.assignments.title")} class="shrink-0">
-                      <IconButton
-                        type="button"
-                        variant="ghost-muted"
-                        size="large"
-                        class="!w-9 shrink-0"
-                        icon={<Icon name="checklist" />}
-                        onClick={() => command.trigger("course.assignments")}
-                        aria-label={language.t("course.assignments.title")}
-                      />
-                    </Tooltip>
-                  }
-                >
-                  <SidebarAction
-                    action="vertical-tabs-course-assignments"
-                    icon="checklist"
-                    label={language.t("course.assignments.title")}
-                    keybind={command.keybindParts("course.assignments")}
-                    onClick={() => command.trigger("course.assignments")}
-                  />
-                </Show>
-              </Show>
-            )
-
             command.register("titlebar-home", () => [
               {
                 id: "home.toggle",
@@ -865,7 +842,6 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                             {homeButton()}
                             <Show when={!settings.appearance.navigationPrototype()}>{searchButton()}</Show>
                             {automationsButton()}
-                            {courseAssignmentsButton()}
                           </div>
                         </Show>
 
@@ -990,7 +966,8 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                         class="flex h-7 shrink-0 items-center gap-2 rounded-[6px] px-2 text-[13px] leading-4 text-v2-text-text-faint hover:bg-v2-background-bg-layer-02 focus-visible:-outline-offset-2"
                                         onClick={() => {
                                           closeMobileTabs()
-                                          platform.openExternal("https://opencode.ai/desktop-feedback")
+                                          // JOLLI: help goes to Jolli's support inbox.
+                                          platform.openExternal(`mailto:${Brand.supportEmail}`)
                                         }}
                                       >
                                         <Icon name="help" />
@@ -1086,7 +1063,11 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                         <SidebarToggle handoff="out" />
                                       </div>
                                     </Show>
-                                    <div class="flex w-full shrink-0 flex-col gap-[3px]">
+                                    {/* JOLLI: a brand whose built-ins draw the sidebar leaves out these rows and the open tabs. */}
+                                    <div
+                                      class="flex w-full shrink-0 flex-col gap-[3px]"
+                                      classList={{ hidden: builtinSidebar() }}
+                                    >
                                       <Show when={!actionInSidebarHeader()}>{firstSidebarAction()}</Show>
                                       <Show
                                         when={settings.appearance.navigationPrototype()}
@@ -1104,15 +1085,35 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                         {automationsButton(true)}
                                         {settingsButton()}
                                       </Show>
-                                      {courseAssignmentsButton(true)}
+                                    </div>
+                                    {/* JOLLI: built-in sections such as courses and assignments, above the sessions. They
+                                        scroll past half the window, so the open tabs below always keep room. */}
+                                    <div
+                                      data-slot="vertical-sidebar-sections"
+                                      class="flex w-full flex-col overflow-y-auto"
+                                      classList={{
+                                        "min-h-0 flex-1": builtinSidebar(),
+                                        "max-h-[50vh] shrink-0": !builtinSidebar(),
+                                      }}
+                                    >
+                                      <PluginSlot at="sidebar.section" input={{}} />
                                     </div>
                                     <Show
-                                      when={isGroupedSidebarList()}
-                                      fallback={<div class="h-4 w-full shrink-0" aria-hidden="true" />}
+                                      when={isGroupedSidebarList() && !builtinSidebar()}
+                                      fallback={
+                                        <div
+                                          class="h-4 w-full shrink-0"
+                                          classList={{ hidden: builtinSidebar() }}
+                                          aria-hidden="true"
+                                        />
+                                      }
                                     >
                                       <VerticalTabGroupsControls />
                                     </Show>
-                                    <div class="flex min-h-0 flex-1 flex-col gap-1">
+                                    <div
+                                      class="flex min-h-0 flex-1 flex-col gap-1"
+                                      classList={{ hidden: builtinSidebar() }}
+                                    >
                                       <Switch fallback={defaultVerticalTabStrip()}>
                                         <Match when={prototype() && settings.appearance.navigation() === "list"}>
                                           <RecentSessions
@@ -1137,6 +1138,11 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                           <RecentSessions />
                                         </Match>
                                       </Switch>
+                                    </div>
+                                    {/* JOLLI: built-in content pinned at the bottom of the sidebar, outside the tabs' scrolling,
+                                        such as the projects and who is signed in. */}
+                                    <div data-slot="vertical-sidebar-footer" class="flex w-full shrink-0 flex-col">
+                                      <PluginSlot at="sidebar.footer" input={{}} />
                                     </div>
                                     <Show when={titlebarItems.ids().length > 0}>
                                       <div data-slot="vertical-tabs-footer" class="mt-2 flex w-full shrink-0 flex-col">

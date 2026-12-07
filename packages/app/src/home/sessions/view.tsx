@@ -42,6 +42,7 @@ import {
   type OpenSessionOptions,
 } from "./controller"
 import type { HomeSessionsFailure, HomeSessionsListView, HomeSessionsUnavailableReason } from "./load-machine"
+import { useSessionLabel } from "@/runtime/plugin/builtin-contracts"
 import {
   INITIAL_HOME_SESSION_ROW_STATE,
   selectLongPressMoved,
@@ -613,6 +614,8 @@ function HomeSessionSearchResultRow(
   },
 ) {
   const title = createMemo(() => sessionLabel(props.record.session))
+  // JOLLI: a built-in may put text before the shown title, such as the session's course code; renaming keeps the bare one.
+  const label = useSessionLabel()
   const location = createMemo(() => props.location(props.record))
   const showProjectName = () => props.showProjectName && props.record.projectName
   const key = () => homeSessionSearchKey(props.record)
@@ -655,7 +658,11 @@ function HomeSessionSearchResultRow(
     >
       <HomeSessionIndicators server={props.server} isOpenTab={props.isOpenTab} record={props.record} />
       <div data-slot="home-session-labels" class="flex min-w-0 flex-1 items-center gap-1.5">
-        <HomeSessionTitle title={title()} showProjectName={!!showProjectName()} search />
+        <HomeSessionTitle
+          title={label(props.server, props.record.session, title())}
+          showProjectName={!!showProjectName()}
+          search
+        />
         <Show when={showProjectName()}>
           <HomeSessionProjectName name={props.record.projectName} search />
         </Show>
@@ -713,6 +720,8 @@ function HomeSessionRow(
   },
 ) {
   const title = createMemo(() => sessionLabel(props.record.session))
+  // JOLLI: a built-in may put text before the shown title, such as the session's course code; renaming keeps the bare one.
+  const label = useSessionLabel()
   const location = createMemo(() => props.location(props.record))
   const showProjectName = () => props.showProjectName && props.record.projectName
   const sessionID = () => props.record.session.id
@@ -869,7 +878,10 @@ function HomeSessionRow(
             class="min-w-0 flex-1 items-center gap-1.5"
             classList={{ flex: props.desktop, contents: !props.desktop }}
           >
-            <HomeSessionTitle title={title()} showProjectName={!!showProjectName()} />
+            <HomeSessionTitle
+              title={label(props.server, props.record.session, title())}
+              showProjectName={!!showProjectName()}
+            />
             <Show when={showProjectName()}>
               <HomeSessionProjectName name={props.record.projectName} />
             </Show>

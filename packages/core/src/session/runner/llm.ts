@@ -52,7 +52,7 @@ import { changeModel, markOverflowReplay, pendingStudent } from "../../plugin/jo
 import { JolliSessionBinding } from "../../plugin/jolli/session-binding.js"
 import { modelSwitchAction, actualModel, proposal } from "../../plugin/jolli/course-model-switch.js"
 import { JolliTransport } from "../../plugin/jolli/transport.js"
-import type { Model } from "@opencode/schema/model"
+import { Model } from "../../model.js"
 import { MAX_STEPS_PROMPT } from "./max-steps.js"
 import { toLLMMessages } from "./to-llm-message.js"
 
@@ -69,6 +69,7 @@ const layer = Layer.effect(
     const lifecycle = yield* LocationLifecycle.Service
     const store = yield* SessionStore.Service
     const context = yield* SessionContext.Service
+    const models = yield* Model.Service
     const permission = yield* Permission.Service
     const modelTransport = yield* SessionModelTransport.Service
     const db = (yield* Database.Service).db
@@ -450,6 +451,8 @@ const layer = Layer.effect(
                 const key = `${change.model.providerID}/${change.model.id}`
                 if (loaded.session.parentID || usedModels.has(key) || !(yield* change.valid)) return "refused" as const
                 if (!(yield* resolveTarget(change.model))) return "refused" as const
+                // The student confirms a model by its name; the catalog may not list one the gateway offers.
+                const name = (yield* models.get(change.model.providerID, change.model.id))?.name
                 const valid = Effect.gen(function* () {
                   const current = yield* store.get(sessionID)
                   return (
@@ -464,7 +467,7 @@ const layer = Layer.effect(
                     Effect.provideService(PermissionConstraints.Execution, {
                       type: "model-switch",
                       key: `${prepared.envelope?.requestID}:${key}`,
-                      message: `当前课程模型不可用。是否改用 ${key} 并重发本次请求？`,
+                      message: `This course model is unavailable. Switch to ${name ?? "the course's backup model"} and send this request again?`,
                       valid,
                     }),
                     Effect.exit,
@@ -696,5 +699,6 @@ export const node = makeLocationNode({
     PersistentPty.node,
     ToolOutput.node,
     Database.node,
+    Model.node,
   ],
 })

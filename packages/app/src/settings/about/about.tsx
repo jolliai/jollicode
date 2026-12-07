@@ -1,3 +1,4 @@
+import { Brand } from "@opencode/util/brand"
 import { createEffect, createMemo, createResource, createSignal, onCleanup, untrack } from "solid-js"
 import { writeClipboard } from "@opencode/session-ui/copy"
 import { useDialog } from "@opencode/ui/context/dialog"
@@ -8,7 +9,7 @@ import { ExternalLink } from "@/runtime/platform/external-link"
 import { showToast } from "@/shell/notifications/toast"
 import legal from "./legal.svg"
 import anomalyBrush from "./anomaly-brush.svg"
-import { AnimatedWordmark } from "./animated-wordmark"
+import { Logo } from "@opencode/ui/logo"
 import { FALLBACK_OTHER_CONTRIBUTORS, loadOtherContributorCount } from "./contributors"
 import {
   INITIAL_ABOUT_COPY_STATE,
@@ -80,7 +81,9 @@ export function SettingsAbout(props: { active: boolean }) {
     const attempt = effect.attempt
     // Plain-HTTP LAN origins have no `navigator.clipboard`; `writeClipboard` falls back to a selected textarea there.
     void Promise.try(() =>
-      platform.writeClipboardText ? platform.writeClipboardText(effect.text).then(() => true) : writeClipboard(effect.text),
+      platform.writeClipboardText
+        ? platform.writeClipboardText(effect.text).then(() => true)
+        : writeClipboard(effect.text),
     ).then(
       (written) => dispatchCopy({ type: written ? "copy.succeeded" : "copy.failed", attempt }),
       () => dispatchCopy({ type: "copy.failed", attempt }),
@@ -147,7 +150,8 @@ export function SettingsAbout(props: { active: boolean }) {
         <p>{language.t("settings.about.license")}</p>
       </div>
 
-      <AnimatedWordmark active={props.active} />
+      {/* JOLLI: the Jolli logo in place of upstream's animated wordmark, whose letters spell its name. */}
+      <Logo class="h-8 w-auto shrink-0 text-v2-text-text-base" />
 
       <div class="settings-about-credits">
         <p>{language.rich("settings.about.writtenByNames", { names: language.list(writerCredits()) })}</p>
@@ -164,7 +168,8 @@ export function SettingsAbout(props: { active: boolean }) {
       </div>
 
       <p class="settings-about-faint">
-        <ExternalLink href="https://opencode.ai">
+        {/* JOLLI: the product's own site. */}
+        <ExternalLink href={Brand.url}>
           <bdi dir="ltr">{language.t("settings.about.website")}</bdi>
         </ExternalLink>
       </p>

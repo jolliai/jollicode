@@ -1,5 +1,5 @@
 import { Splash } from "@opencode/ui/logo"
-import { Wordmark } from "@opencode/ui/wordmark"
+import { JolliCodeWordmark } from "@opencode/ui/jolli-brand"
 import type { Platform } from "@opencode/app/desktop"
 import { onCleanup, onMount, Show } from "solid-js"
 import "./splash.css"
@@ -79,12 +79,9 @@ export function LoadingSplash(props: {
         <div class="relative size-full">
           <div class="absolute inset-x-0 top-[25.375%]">
             <div class="mx-auto w-full max-w-[720px]">
-              <Wordmark
-                outline
-                fade={false}
-                muted={false}
-                class="mx-auto block h-auto w-4/5 text-v2-icon-icon-faint opacity-50"
-              />
+              {/* JOLLI: the new-session page's Jolli Code hero, where that page shows it. The draw animation still runs
+                  on its paths, which only fill, so it ends on time without drawing an outline. */}
+              <JolliCodeWordmark class="mx-auto block h-auto w-4/5 text-v2-text-text-base" />
             </div>
           </div>
         </div>

@@ -1,5 +1,6 @@
 // @refresh reload
 
+import { Brand } from "@opencode/util/brand"
 import { createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createSimpleContext } from "../context/helper"
@@ -65,7 +66,8 @@ function knownThemes() {
 
 const names = new Map(
   Object.entries({
-    "oc-2": "OpenCode",
+    // JOLLI: the default theme carries the product name.
+    "oc-2": Brand.name,
     alabaster: "Alabaster",
     amoled: "AMOLED",
     aura: "Aura",

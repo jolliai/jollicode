@@ -13,10 +13,10 @@ export default {
   "close.failed": "Das Terminal konnte nicht geschlossen werden",
   "request.timedOut": "Der Server hat zu lange für eine Antwort gebraucht",
   "create.failed": "Es konnte kein Terminal erstellt werden",
-  "create.unsupported": "Dieser Server ist für Terminals zu alt. Aktualisieren Sie OpenCode auf diesem Server.",
+  "create.unsupported": "Dieser Server ist für Terminals zu alt. Aktualisieren Sie Jolli Code auf diesem Server.",
   "rename.failed": "Das Terminal konnte nicht umbenannt werden",
   "rename.unsupported":
-    "Das Umbenennen von Terminals ist nach einem Neustart des Terminal-Dienstes von OpenCode verfügbar",
+    "Das Umbenennen von Terminals ist nach einem Neustart des Terminal-Dienstes von Jolli Code verfügbar",
   disconnected: "Terminal getrennt",
   connectionFailed: "Terminal-Verbindung fehlgeschlagen",
   serverOutdated: "Dieser Server ist für Terminals zu alt; aktualisieren Sie OpenCode darauf",

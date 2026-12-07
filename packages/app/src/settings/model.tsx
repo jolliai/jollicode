@@ -1,6 +1,7 @@
 import { produce, reconcile, unwrap } from "solid-js/store"
 import { createEffect, createMemo } from "solid-js"
 import { createMediaQuery } from "@solid-primitives/media"
+import { Brand } from "@opencode/util/brand"
 import { Effect, Option, Predicate, Schema, SchemaGetter } from "effect"
 import { createSimpleContext } from "@opencode/ui/context"
 import { timelinePresets, type TimelineCategory, type TimelineDetail } from "@opencode/session-ui/timeline/detail"
@@ -534,6 +535,8 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         },
         // The List layout always uses the sidebar, and the prototype has no Inbox, so both read as side tabs.
         tabLayout: createMemo((): TabLayout => {
+          // JOLLI: the brand fixes the layout, so the sidebar's built-in sections are always there.
+          if (Brand.tabLayout) return Brand.tabLayout
           const stored = store.appearance?.tabLayout ?? defaultSettings.appearance.tabLayout
           const prototype = sidebarOrganize() === "consolidated"
 

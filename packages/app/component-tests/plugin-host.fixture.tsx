@@ -102,6 +102,8 @@ const layout: BuiltinLayout = {
   settings() {},
   project() {},
   draft() {},
+  closeDraft() {},
+  home() {},
   command() {},
 }
 
@@ -130,6 +132,8 @@ function fakeApis(storage: (plugin: string) => Storage): HostApiFactories {
     servers: () => servers,
     workspaces: () => workspaces,
     desktop: () => undefined,
+    interactive: () => () => undefined,
+    projects: () => () => [],
     sessions: () => ({ list: () => [], current: () => undefined }),
     screen: () => ({ current: () => undefined }),
     layout: () => layout,
@@ -398,6 +402,8 @@ function standIn(overrides: Partial<Interface>): Interface {
     settings() {},
     project() {},
     draft() {},
+    closeDraft() {},
+    home() {},
     command() {},
     run: () => false,
     notify: async () => ({ notification: false, sound: false }),
@@ -409,6 +415,8 @@ function standIn(overrides: Partial<Interface>): Interface {
     matches: () => false,
     servers: () => ["local"],
     server: () => undefined,
+    interactive: () => undefined,
+    projects: () => [],
     ...overrides,
   }
 }

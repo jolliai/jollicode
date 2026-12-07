@@ -1,3 +1,4 @@
+// The assignments dialog's steps: the list, one assignment's tasks, starting a task, and turning the assignment in.
 import type { Jolli } from "@opencode/schema/jolli"
 
 type Choice = typeof Jolli.CourseAssignmentChoice.Type
@@ -8,6 +9,8 @@ type Preview = Extract<typeof Jolli.CourseTurnInStatus.Type, { status: "ready" }
 
 type Details = {
   readonly tasks: ReadonlyArray<typeof Jolli.CourseTaskChoice.Type>
+  /** Tasks listed for their standing only, which cannot be started here. */
+  readonly unavailable?: ReadonlyArray<typeof Jolli.CourseTaskListing.Type>
   readonly group?: typeof Jolli.CourseAssignmentGroup.Type
   readonly turnIn: typeof Jolli.CourseTurnInStatus.Type
 }
@@ -16,7 +19,7 @@ type List = { readonly items: ReadonlyArray<Choice> }
 
 type Selection = List & { readonly item: Choice; readonly message?: string }
 
-export type CourseAssignmentsState =
+export type AssignmentsState =
   | { type: "loading" }
   | ({ type: "list" } & List)
   | ({ type: "loading-details" | "answering" } & Selection)
@@ -34,7 +37,7 @@ type Event =
   | { type: "back" | "preview" | "starting" | "answering" | "retry" }
   | { type: "failed"; message: string }
 
-export function transitionCourseAssignments(state: CourseAssignmentsState, event: Event): CourseAssignmentsState {
+export function transitionAssignments(state: AssignmentsState, event: Event): AssignmentsState {
   if (event.type === "failed") {
     if (state.type === "starting") return { ...state, type: "details", message: event.message }
 
@@ -64,7 +67,7 @@ export function transitionCourseAssignments(state: CourseAssignmentsState, event
   if (event.type === "answering" && state.type === "preview") return { ...state, type: "answering" }
 
   if (event.type === "refresh" && state.type === "answering") {
-    const next: CourseAssignmentsState = {
+    const next: AssignmentsState = {
       type: "loading-details",
       items: state.items,
       item: state.item,

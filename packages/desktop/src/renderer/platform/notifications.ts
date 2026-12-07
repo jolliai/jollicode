@@ -1,3 +1,4 @@
+import { Brand } from "@opencode/util/brand"
 import type { Platform } from "@opencode/app/desktop"
 import type { ElectronAPI } from "../api-types"
 
@@ -46,7 +47,8 @@ export function createDesktopNotify(
 
       const notification = new Notification(title, {
         body: description ?? "",
-        icon: "https://opencode.ai/favicon-96x96-v3.png",
+        // JOLLI: the product's own icon, as v1 showed it.
+        icon: `${Brand.url}/favicon.ico`,
         silent: true,
       })
 

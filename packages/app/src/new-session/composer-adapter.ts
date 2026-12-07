@@ -5,9 +5,10 @@ import { createMemo, createSignal, onCleanup, startTransition, untrack } from "s
 import type { ComposerSession, NewSessionComposerAdapter } from "@/composer/adapter"
 import { useComposerState } from "@/composer/persistence"
 import { createComposerControls, createComposerModelSelection } from "@/composer/selection"
+import { useComposerPolicy } from "@/runtime/plugin/builtin-contracts"
 import { createComposerProjectControls } from "./project/controller"
 import { useLanguage } from "@/runtime/i18n/language"
-import { useLocal } from "@/providers/models/selection"
+import { useLocal, type ModelKey } from "@/providers/models/selection"
 import { useData, useServer } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
 import { useTabs } from "@/shell/tabs/tabs"
@@ -92,11 +93,43 @@ export function createNewSessionComposerAdapter(props: {
   const serverSDK = useServerSDK()
   const tabs = useTabs()
   const language = useLanguage()
-  const model = createComposerModelSelection({ agent: () => local.agent.current() })
-  const controls = createComposerControls({ model })
+  const policy = useComposerPolicy()
+
+  const directory = () => {
+    const worktree = props.worktree()
+
+    if (worktree === "create") return undefined
+
+    return worktree === "main" ? props.root() : worktree
+  }
+
+  const target = () => ({
+    type: "draft" as const,
+    server: server.key,
+    draftID: props.draftID,
+    directory: directory(),
+    project: props.root(),
+  })
+
+  const allows = (model: ModelKey) => policy()?.allows?.({ target: target(), model }) ?? true
+
+  const model = createComposerModelSelection({
+    agent: () => local.agent.current(),
+    policy: () => {
+      const rules = policy()
+
+      return rules && { allows, preferred: () => rules.preferred?.(target()) }
+    },
+  })
+
+  const controls = createComposerControls({ model, allows })
 
   const adapter: NewSessionComposerAdapter = {
     kind: "new-session",
+    draftID: props.draftID,
+    directory,
+    project: props.root,
+    explicit: model.explicit,
     state,
     ready: prompt.ready,
     controls,
@@ -205,6 +238,12 @@ export function createNewSessionComposerAdapter(props: {
                       variant: selection.variant,
                     },
                     location: { directory: effect.directory },
+                    // JOLLI: a built-in's metadata for the draft's session, such as the course it belongs to.
+                    metadata: policy()?.metadata?.({
+                      target: { ...target(), directory: effect.directory },
+                      model: selection.model,
+                      explicit: model.explicit(),
+                    }),
                   })
                   .request.then(
                     () => {
@@ -280,6 +319,9 @@ export function createNewSessionComposerAdapter(props: {
     directory,
     handoff: server.ctx.handoff.forSession(id),
     api: serverSDK.api.session,
+    // The draft's first prompt is the person's own input, so it goes through the local interactive channel as every
+    // later prompt of the session does; without it the first one alone fell back to the plain API.
+    interactive: serverSDK.interactive?.session,
     file: serverSDK.api.file,
     data,
     current: () => data.session.get(id),

@@ -309,7 +309,8 @@ export const node = makeGlobalNode({ service: Service, layer, deps: [Database.no
 // register a lowercase function everywhere. GLOB is case-sensitive but supports character classes, so each cased
 // letter becomes a class of its single-character case forms ("т" -> "[тТ]"). The LIKE wildcards % and _ keep their
 // meaning, and GLOB metacharacters are wrapped in a class so they stay literal as they were under LIKE.
-function titlePattern(search: string) {
+// JOLLI: exported for the course session list, which searches titles the same way.
+export function titlePattern(search: string) {
   const chars = Array.from(search, (char) => {
     if (char === "%") return "*"
     if (char === "_") return "?"

@@ -4,10 +4,10 @@
   "version": "2.4.3",
   "type": "module",
   "license": "MIT",
-  "homepage": "https://opencode.ai",
+  "homepage": "https://jolli.ai",
   "author": {
-    "name": "OpenCode",
-    "email": "hello@opencode.ai"
+    "name": "Jolli",
+    "email": "hello@jolli.ai"
   },
   "scripts": {
     "typecheck": "bun check --no-script -b",

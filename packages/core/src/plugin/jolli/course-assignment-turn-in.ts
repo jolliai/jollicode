@@ -3,6 +3,7 @@ export * as JolliCourseAssignmentTurnIn from "./course-assignment-turn-in.js"
 import { assignmentGroupLines, turnInBlocker, turnInLines } from "@opencode/jolli/assignment"
 import type { StudentAssignment } from "@opencode/jolli/gateway-wire"
 import { parseOrgScopedId, sameOrg } from "@opencode/jolli/org-scoped-id"
+import { Brand } from "@opencode/util/brand"
 import type { Jolli } from "@opencode/schema/jolli"
 import { Clock, Effect } from "effect"
 import { randomUUID } from "node:crypto"
@@ -25,7 +26,8 @@ export function target(input: Selection) {
   return { org: course.org, courseId: course.id, assignmentId: assignment.id }
 }
 
-const reopen = "请重新打开作业，核对当前状态后再确认送审。"
+// JOLLI: shown as is in the assignments dialog and the TUI, in English like the course's other permission messages.
+const reopen = "Open the assignment again, check where it stands, then confirm the turn-in."
 const blocked = (message: string) => ({ status: "blocked" as const, message })
 
 function receipt(assignment: StudentAssignment): typeof Jolli.CourseTurnInReceipt.Type | undefined {
@@ -69,9 +71,9 @@ export const make = Effect.fn("JolliCourseAssignmentTurnIn.make")(function* (opt
   const description = (read: Read) =>
     turnInBlocker(read.projected) ??
     (read.assignment.group && !read.assignment.group.checksTurnInMembers
-      ? "当前课程服务不支持核验小组成员，请在网页送审。"
+      ? "This course can't check your group's members here. Turn the assignment in on the web."
       : !read.projected.readyToTurnIn
-        ? "该作业当前不接受送审。"
+        ? "This assignment can't be turned in right now."
         : undefined)
 
   return {
@@ -80,22 +82,42 @@ export const make = Effect.fn("JolliCourseAssignmentTurnIn.make")(function* (opt
       read: Read,
     ): Effect.fn.Return<typeof Jolli.CourseTurnInStatus.Type> {
       const key = keyOf(selection)
-      pending.delete(key)
+      // Replaced in place, never removed first: a confirm running between a removal and the write back would be
+      // refused although its confirmation is about to stand again.
+      const existing = pending.get(key)
       const previous = receipt(read.assignment)
-      if (previous) return previous
+      if (previous) {
+        pending.delete(key)
+        return previous
+      }
       const reason = description(read)
-      if (reason) return blocked(reason)
+      if (reason) {
+        pending.delete(key)
+        return blocked(reason)
+      }
       const now = yield* Clock.currentTimeMillis
-      for (const [key, confirmation] of pending) if (confirmation.expiresAt <= now) pending.delete(key)
-      if (pending.size >= 64) {
+      Array.from(pending)
+        .filter(([other, confirmation]) => other !== key && confirmation.expiresAt <= now)
+        .forEach(([other]) => pending.delete(other))
+      if (!pending.has(key) && pending.size >= 64) {
         const oldest = pending.keys().next()
         if (!oldest.done) pending.delete(oldest.value)
       }
+      const current = snapshot(read)
+      // A read of the same state keeps the confirmation already handed out, and its expiry: the task header asks for the
+      // tasks every 30 seconds, and another window may too, and a new id each time would refuse the click on the
+      // dialog's preview, while a new expiry each time would keep a preview opened hours ago valid. A changed state,
+      // another account or an expired confirmation gets a new id, so the student reviews it again.
+      const kept =
+        existing &&
+        existing.expiresAt > now &&
+        isDeepStrictEqual(existing.identity, read.identity) &&
+        isDeepStrictEqual(existing.snapshot, current)
       const state = {
-        id: randomUUID(),
+        id: kept ? existing.id : randomUUID(),
         identity: read.identity,
-        snapshot: snapshot(read),
-        expiresAt: now + 10 * 60 * 1000,
+        snapshot: current,
+        expiresAt: kept ? existing.expiresAt : now + 10 * 60 * 1000,
       }
       pending.set(key, state)
       return { status: "ready", confirmationID: state.id, lines: state.snapshot.lines }
@@ -103,7 +125,7 @@ export const make = Effect.fn("JolliCourseAssignmentTurnIn.make")(function* (opt
     reply: Effect.fn("JolliCourseAssignmentTurnIn.reply")(function* (
       input: Reply,
     ): Effect.fn.Return<typeof Jolli.CourseTurnInAnswer.Type> {
-      if (!(yield* options.enabled)) return blocked("请在本机可信交互会话中确认作业送审。")
+      if (!(yield* options.enabled)) return blocked(`Confirm the turn-in in ${Brand.name} on this computer.`)
       const key = keyOf(input)
       return yield* locks.withLock(key)(
         Effect.gen(function* () {
@@ -136,7 +158,10 @@ export const make = Effect.fn("JolliCourseAssignmentTurnIn.make")(function* (opt
             return blocked(reopen)
           return (
             receipt(after.assignment) ??
-            blocked(description(after) ?? "无法确认作业是否已送审。请重新打开作业核对回执。")
+            blocked(
+              description(after) ??
+                "Couldn't confirm whether the assignment was turned in. Open it again to check for a receipt.",
+            )
           )
         }),
       )

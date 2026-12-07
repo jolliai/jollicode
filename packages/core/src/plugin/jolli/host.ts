@@ -79,7 +79,8 @@ export function layer(options: JolliProviderConfig.Options = { mode: "cli" }) {
             }),
             ...(options.mode === "cli" ? { flag: "jolli_login" as const } : {}),
           },
-          options.mode === "cli",
+          // JOLLI: a release build installs a ceiling, as Desktop does, but one that still follows `jolli_login`.
+          options.mode === "cli" && !options.release,
         )
       const outbound = yield* HttpClient.HttpClient
       const http = HttpClient.make((request) =>

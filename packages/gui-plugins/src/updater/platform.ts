@@ -2,6 +2,7 @@ import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { app, autoUpdater } from "electron"
 import pkg from "electron-updater"
+import { Brand } from "@opencode/util/brand"
 import { Effect } from "effect"
 import type { Platform } from "./machine"
 
@@ -27,7 +28,7 @@ export const make = Effect.fn("Updater.platform")(function* (
     readonly onQuitPendingChanged?: () => void
   },
 ) {
-  const userAgent = `opencode/${channel === "prod" ? "latest" : channel}/${app.getVersion()}/desktop`
+  const userAgent = Brand.userAgent(channel === "prod" ? "latest" : channel, app.getVersion(), "desktop")
   const runFork = Effect.runForkWith(yield* Effect.context())
 
   const quitState = {

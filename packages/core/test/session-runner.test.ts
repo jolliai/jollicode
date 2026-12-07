@@ -256,6 +256,7 @@ const makeRunnerState = (
     alternateModels: new Map<string, LanguageModel>(),
     confirmSwitch: Effect.void,
     switchPrompts: new Array<string>(),
+    switchMessages: new Array<string>(),
     compaction,
     http,
     modelResolveHook: resolvesModel,
@@ -338,6 +339,7 @@ const layer = Layer.unwrap(
                 if (check?.type !== "model-switch" || !(yield* check.valid))
                   return yield* Effect.die("Expected a verified model confirmation")
                 state.switchPrompts.push(input.resources[0])
+                state.switchMessages.push(check.message)
                 yield* state.confirmSwitch
               }),
       })),
@@ -485,7 +487,13 @@ const layer = Layer.unwrap(
       }),
     ])
     const promptModels = Layer.mock(Model.Service, {
-      get: () => Effect.undefined,
+      // The course's backup model, so a switch prompt can name it.
+      get: (providerID, modelID) =>
+        Effect.succeed(
+          `${providerID}/${modelID}` === "jolli-openai/next-model"
+            ? Model.Info.make({ ...Model.Info.default(providerID, modelID), name: "Next Model" })
+            : undefined,
+        ),
       all: () => Effect.succeed([]),
       available: () => Effect.succeed([]),
       default: () => Effect.undefined,
@@ -4218,6 +4226,11 @@ describe("SessionRunnerLLM", () => {
       const result = yield* s.resume.pipe(Effect.exit)
 
       expect(s.switchPrompts).toEqual(mode === "after-output" ? [] : [target])
+      expect(s.switchMessages).toEqual(
+        mode === "after-output"
+          ? []
+          : ["This course model is unavailable. Switch to Next Model and send this request again?"],
+      )
       expect(s.requests.map((request) => `${request.model.provider}/${request.model.id}`)).toEqual(
         mode === "approved" || mode === "cycle" ? [first, target] : [first],
       )

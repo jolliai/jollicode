@@ -98,6 +98,12 @@ export const SessionTable = sqliteTable(
     index("session_v2_time_suspended_idx")
       .on(table.time_suspended)
       .where(sql`${table.time_suspended} is not null`),
+    // JOLLI: one course's root sessions, newest first (`experimental.jolli.session.list`). Only course sessions are
+    // indexed, so an ordinary session's updates write nothing here. The query repeats this expression and condition, or
+    // SQLite does not use the index.
+    index("session_v2_jolli_course_idx")
+      .on(sql`json_extract(${table.metadata}, '$.jolli.courseId')`, table.time_updated, table.id)
+      .where(sql`${table.parent_id} is null and json_extract(${table.metadata}, '$.jolli.courseId') is not null`),
   ],
 )
 

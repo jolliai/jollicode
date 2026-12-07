@@ -28,21 +28,21 @@ export default {
   copyConfigPath: "Copy configuration file path",
   configFileMissing: "No configuration file found",
   timedOut: "The server took too long to respond",
-  "setup.mcp": "Add a server with OpenCode",
+  "setup.mcp": "Add a server with Jolli Code",
   "setup.mcp.prompt":
-    "Help me add an MCP server to my global OpenCode config. Ask me which service I want to connect, then set it up and check that it connects.",
+    "Help me add an MCP server to my global Jolli Code config. Ask me which service I want to connect, then set it up and check that it connects.",
   "setup.mcp.projectPrompt":
     "Help me add an MCP server to this project's config. Ask me which service I want to connect, then set it up and check that it connects.",
-  "setup.plugins": "Add a plugin with OpenCode",
+  "setup.plugins": "Add a plugin with Jolli Code",
   "setup.plugins.prompt":
-    "Help me add a plugin to my global OpenCode config. Ask me what I want it to do, suggest a plugin, then add it.",
+    "Help me add a plugin to my global Jolli Code config. Ask me what I want it to do, suggest a plugin, then add it.",
   "setup.plugins.projectPrompt":
     "Help me add a plugin to this project's config. Ask me what I want it to do, suggest a plugin, then add it.",
-  "setup.skills": "New skill with OpenCode",
+  "setup.skills": "New skill with Jolli Code",
   "setup.skills.prompt":
-    "Help me write a new OpenCode skill in my global config. Ask me what it should teach you, then write its SKILL.md.",
+    "Help me write a new Jolli Code skill in my global config. Ask me what it should teach you, then write its SKILL.md.",
   "setup.skills.projectPrompt":
-    "Help me write a new OpenCode skill for this project. Ask me what it should teach you, then write its SKILL.md.",
+    "Help me write a new Jolli Code skill for this project. Ask me what it should teach you, then write its SKILL.md.",
   loadingChanges: "Loading changes…",
   noChanges: "No changes",
   changesFailed: "Couldn't load changes",
@@ -61,7 +61,7 @@ export default {
   "mcp.error.actionLabel": "Details for {{name}}",
   "mcp.signIn.open": "Sign in to {{name}}",
   "mcp.signIn.description":
-    "Your browser opens so you can sign in to {{name}}. If it can't reach the machine running OpenCode, paste the URL it was redirected to below.",
+    "Your browser opens so you can sign in to {{name}}. If it can't reach the machine running Jolli Code, paste the URL it was redirected to below.",
   "mcp.signIn.waiting": "Waiting for authorization…",
   "mcp.signIn.failed": "Authorization failed: {{error}}",
   "mcp.signIn.expired": "Authorization expired",

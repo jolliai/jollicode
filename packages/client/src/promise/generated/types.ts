@@ -3244,6 +3244,8 @@ export type JolliStartResult =
   | { status: "refused"; code?: string }
   | { status: "unreachable" }
 
+export type JolliSessionsResponse = { data: Array<SessionInfo>; cursor: { next?: string | null } }
+
 export type AutomationInfo = {
   id: AutomationID
   name: string
@@ -4909,6 +4911,16 @@ export type ExperimentalJolliSessionStartInput = {
 }
 
 export type ExperimentalJolliSessionStartOutput = JolliStartResult
+
+export type ExperimentalJolliSessionListInput = {
+  readonly courseId: string
+  readonly archived?: boolean | undefined
+  readonly search?: string | undefined
+  readonly limit?: number | undefined
+  readonly cursor?: string | undefined
+}
+
+export type ExperimentalJolliSessionListOutput = JolliSessionsResponse
 
 export type ExperimentalJolliSessionGetInput = { readonly sessionID: string }
 

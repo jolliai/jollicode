@@ -1,5 +1,6 @@
 export * as RemoteCli from "./remote-cli"
 
+import { Brand } from "@opencode/util/brand"
 import { Effect, Schema } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 
@@ -24,8 +25,8 @@ export function requireVersion(version: string) {
 }
 
 export function discoverScript(options: { fromPath?: boolean; cache?: { directory: string; prefix: string } } = {}) {
-  return `cli=${options.fromPath ? "$(command -v opencode || true)" : '""'}
-if [ -z "$cli" ] && [ -x "$HOME/.opencode/bin/opencode" ]; then cli="$HOME/.opencode/bin/opencode"; fi
+  return `cli=${options.fromPath ? `$(command -v ${Brand.bin} || true)` : '""'}
+if [ -z "$cli" ] && [ -x "$HOME/.${Brand.bin}/bin/${Brand.bin}" ]; then cli="$HOME/.${Brand.bin}/bin/${Brand.bin}"; fi
 ${
   options.cache
     ? `if [ -z "$cli" ]; then
@@ -84,12 +85,12 @@ type Source = { type: "download"; url: string } | { type: "archive" } | { type: 
 export function installScript(input: { version: string; directory?: string; source: Source }) {
   const version = requireVersion(input.version)
 
-  // The managed CLI installer also configures the user's shell PATH. Private
+  // The managed CLI installer also configures the user's shell PATH; JOLLI: Jolli's installer and install directory. Private
   // installations use archives so their destination and shell setup stay isolated.
   if (input.source.type === "installer")
     return `set -eu
-curl -fsSL https://raw.githubusercontent.com/anomalyco/opencode/v2/install | bash -s -- ${input.source.binary ? `--binary ${input.source.binary}` : `--version ${quote(version)}`}
-${verifyScript('"$HOME/.opencode/bin/opencode"', version)}
+curl -fsSL ${Brand.url}/install | bash -s -- ${input.source.binary ? `--binary ${input.source.binary}` : `--version ${quote(version)}`}
+${verifyScript(`"$HOME/.${Brand.bin}/bin/${Brand.bin}"`, version)}
 `
 
   return `set -eu

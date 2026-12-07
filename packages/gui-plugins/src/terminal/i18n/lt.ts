@@ -13,10 +13,10 @@ export default {
   "close.failed": "Nepavyko uždaryti terminalo",
   "request.timedOut": "Serveris per ilgai neatsakė",
   "create.failed": "Nepavyko sukurti terminalo",
-  "create.unsupported": "Šis serveris per senas terminalams. Atnaujinkite OpenCode šiame serveryje.",
+  "create.unsupported": "Šis serveris per senas terminalams. Atnaujinkite Jolli Code šiame serveryje.",
   "rename.failed": "Nepavyko pervardyti terminalo",
   "rename.unsupported":
-    "Terminalų pervardijimas bus pasiekiamas, kai OpenCode terminalo paslauga bus paleista iš naujo",
+    "Terminalų pervardijimas bus pasiekiamas, kai Jolli Code terminalo paslauga bus paleista iš naujo",
   disconnected: "Terminalas atjungtas",
   connectionFailed: "Nepavyko prisijungti prie terminalo",
   serverOutdated: "Šis serveris per senas terminalams; atnaujinkite jame OpenCode",

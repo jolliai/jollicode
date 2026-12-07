@@ -14,7 +14,7 @@ test.skipIf(process.platform === "win32" || !Bun.which("bash")).each([
     const home = await mkdtemp(path.join(tmpdir(), "jolli-wsl-sidecar-"))
     const fixture = path.join(import.meta.dir, "sidecar.fixture.ts")
     const wsl = path.join(home, "wsl")
-    const cli = path.join(home, ".opencode/bin/opencode")
+    const cli = path.join(home, ".jollicode/bin/jollicode")
 
     try {
       await Promise.all([

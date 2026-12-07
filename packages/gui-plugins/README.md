@@ -313,7 +313,7 @@ const status = {
 | [`ComposerPill`](../plugin/src/gui/registries.ts)    | window  | A pill in the row above a session's composer, optionally opening a menu of rows or a popover of your own content                                                                                                                                                                    |
 | [`CodeBlock`](../plugin/src/gui/registries.ts)       | window  | Your UI in place of the highlighted code of complete fenced code blocks of the languages you list, such as a diagram or a table                                                                                                                                                     |
 | [`CodeBlockAction`](../plugin/src/gui/registries.ts) | window  | A button beside the Copy button of complete fenced code blocks of the languages you list, such as "Run in terminal"                                                                                                                                                                 |
-| [`Slot`](../plugin/src/gui/registries.ts)            | window  | Content for `window.bottom`, `session.header`, `session.location.menu`, `session.panel.end`; built-ins also fill `session.location.workspace`, `session.location.branch.menu`, `session.location.path.menu`, `session.panel.new` and `session.panel.new.list` through `BuiltinSlot` |
+| [`Slot`](../plugin/src/gui/registries.ts)            | window  | Content for `window.bottom`, `session.header`, `session.location.menu`, `session.panel.end`; built-ins also fill `session.location.workspace`, `session.location.branch.menu`, `session.location.path.menu`, `session.panel.new`, `session.panel.new.list`, `draft.composer`, `sidebar.section` and `home.header` through `BuiltinSlot` |
 | [`Style`](../plugin/src/gui/registries.ts)           | window  | CSS imported with `?inline`                                                                                                                                                                                                                                                         |
 | [`Theme`](../plugin/src/gui/registries.ts)           | window  | A color theme in the app's theme file format, listed in Settings › Appearance › Theme                                                                                                                                                                                               |
 | [`MenubarItem`](../plugin/src/gui/main.ts)           | main    | An item of the native app menu                                                                                                                                                                                                                                                      |
@@ -397,8 +397,10 @@ when the agent uses the tab. `close` returns true only for a tab closed now; a p
 | `BuiltinCommand`                                        | `follows`: share another command's shortcut inside `scope`                                     |
 | `BuiltinAppLink`                                        | Review a person's activation of an application link in the desktop conversation                |
 | `BuiltinPromptGate`                                     | Work the host waits for, for at most one second, before it sends a prompt or a command         |
+| `BuiltinComposerPolicy`                                 | A draft session's create metadata, a reason to hold a send, and which models a composer offers  |
+| `BuiltinSessionScope`                                   | Another source for Home's session list, such as one course's sessions, exclusive with a project |
 | `BuiltinStore`, `BuiltinStoreFrom`                      | Window stores imported from parts of the app's own keys                                        |
-| `builtinContext(ctx)`                                   | `ctx.desktop.forceFocus`, `ctx.locale.setDirection`, `ctx.provideFor` for per-consumer contracts |
+| `builtinContext(ctx)`                                   | `ctx.desktop.forceFocus`, `ctx.locale.setDirection`, `ctx.provideFor` for per-consumer contracts, `ctx.interactive(server)` for RPC calls over the local interactive channel, and `ctx.layout.draft` with a named `draftID` |
 | `builtinMainContext(ctx)`, `MainStoreFrom`, `Lifecycle` | Main stores imported from settings files or other namespaces, and `lifecycle.restart(handoff)` |
 | `builtinCatalog(catalog)`, `BuiltinCatalog`             | Locales other than English as loaders, loaded when the user picks the locale                   |
 
@@ -833,6 +835,7 @@ export const builtins = compose({
   "microsoft-office": microsoftOffice,
   sources,
   goal,
+  jolli: { ...jolli, mainEntry: () => import("./jolli/main") },
 })
 ```
 
@@ -858,6 +861,7 @@ export const builtins = compose({
   "microsoft-office": { ...microsoftOffice, windowEntry: eager(microsoftOfficeRenderer) },
   sources: { ...sources, windowEntry: eager(sourcesRenderer) },
   goal: { ...goal, windowEntry: eager(goalRenderer) },
+  jolli: { ...jolli, windowEntry: eager(jolliRenderer) },
 })
 ```
 

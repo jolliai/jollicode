@@ -4,7 +4,7 @@ import { PositiveInt } from "@opencode/schema/schema"
 import { Session } from "@opencode/schema/session"
 import { Context, Schema, SchemaGetter, Struct } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, OpenApi } from "effect/http-api"
-import { ForbiddenError, InvalidRequestError, LocationNotFoundError } from "../errors.js"
+import { ForbiddenError, InvalidCursorError, InvalidRequestError, LocationNotFoundError } from "../errors.js"
 
 const root = "/api/experimental/jolli"
 const chatParams = { chatID: Jolli.GroupChatID }
@@ -39,13 +39,15 @@ export class GroupChatUpstreamError extends Schema.TaggedError<GroupChatUpstream
 const rawErrors = [ForbiddenError, InvalidRequestError, GroupChatSignedOutError, GroupChatUpstreamError]
 
 // Match the native Session HTTP contract: workspace placement stays internal to Core.
+const PublicSession = Schema.Struct({
+  ...Struct.omit(Session.Info.fields, ["location"]),
+  location: Location.PublicRef,
+}).annotate({ identifier: "Session.Info" })
+
 const StartResult = Schema.Union([
   Schema.Struct({
     ...Jolli.StartResult.members[0].fields,
-    session: Schema.Struct({
-      ...Struct.omit(Session.Info.fields, ["location"]),
-      location: Location.PublicRef,
-    }).annotate({ identifier: "Session.Info" }),
+    session: PublicSession,
   }),
   Jolli.StartResult.members[1],
   Jolli.StartResult.members[2],
@@ -68,6 +70,22 @@ export const makeJolliGroup = <I extends HttpApiMiddleware.AnyId, S>(sessionLoca
       })
         .annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" })
         .annotateMerge(documentation("session.start", "Start a Jolli course session")),
+    )
+    .add(
+      HttpApiEndpoint.get("session.list", `${root}/session`, {
+        query: Schema.Struct({
+          courseId: Schema.String.annotate({ description: "The course, as the catalogue names it." }),
+          archived: BooleanFromString.pipe(Schema.optional),
+          search: Schema.String.pipe(Schema.optional).annotate({ description: "Title contains, case-insensitive." }),
+          limit: integer.pipe(Schema.optional),
+          cursor: Schema.String.pipe(Schema.optional).annotate({ description: "`cursor.next` of the previous page." }),
+        }),
+        success: Schema.Struct({
+          data: Schema.Array(PublicSession),
+          cursor: Schema.Struct({ next: Schema.String.pipe(Schema.optional) }),
+        }).annotate({ identifier: "Jolli.SessionsResponse" }),
+        error: [ForbiddenError, InvalidCursorError],
+      }).annotateMerge(documentation("session.list", "List one Jolli course's root sessions, newest first")),
     )
     .add(
       HttpApiEndpoint.get("session.get", `${root}/session/:sessionID`, {

@@ -134,3 +134,27 @@ it.live("omits CLI defaults when disabled while the explicit Desktop ceiling sta
     ).toBe("deny")
   }),
 )
+
+// JOLLI: release builds lock the CLI's ceiling as Desktop's, but it still follows `jolli_login`.
+it.live("locks a release build's ceiling against user policies while it follows jolli_login", () =>
+  Effect.gen(function* () {
+    const release = { mode: "cli", defaults: true, release: true } as const
+    const user = { policies: [{ action: "provider.use", resource: "openai", effect: "allow" }] }
+    expect(ManagedPolicy.decision(yield* configuration(release, { user }), "provider.use", "openai")).toBe("deny")
+    expect(ManagedPolicy.decision(yield* configuration(release, { user }), "provider.use", "jolli-openai")).toBe(
+      "allow",
+    )
+    expect(
+      ManagedPolicy.decision(
+        yield* configuration(release, {
+          managed: { policies: [{ action: "provider.use", resource: "jolli-openai", effect: "deny" }] },
+        }),
+        "provider.use",
+        "jolli-openai",
+      ),
+    ).toBe("deny")
+    expect(
+      ManagedPolicy.decision(yield* configuration(release, { user, flags: "-jolli_login" }), "provider.use", "openai"),
+    ).toBe("allow")
+  }),
+)

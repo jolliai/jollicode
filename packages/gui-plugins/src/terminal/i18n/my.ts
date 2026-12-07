@@ -13,10 +13,10 @@ export default {
   "close.failed": "Terminal ကို ပိတ်၍ မရပါ",
   "request.timedOut": "ဆာဗာ တုံ့ပြန်ရန် အချိန်ကြာလွန်းသည်",
   "create.failed": "Terminal ကို ဖန်တီး၍ မရပါ",
-  "create.unsupported": "ဤဆာဗာသည် Terminal များအတွက် ဗားရှင်းဟောင်းလွန်းသည်။ ဤဆာဗာတွင် OpenCode ကို အပ်ဒိတ်လုပ်ပါ။",
+  "create.unsupported": "ဤဆာဗာသည် Terminal များအတွက် ဗားရှင်းဟောင်းလွန်းသည်။ ဤဆာဗာတွင် Jolli Code ကို အပ်ဒိတ်လုပ်ပါ။",
   "rename.failed": "Terminal ကို အမည်ပြောင်း၍ မရပါ",
   "rename.unsupported":
-    "OpenCode ၏ terminal ဝန်ဆောင်မှု ပြန်စတင်ပြီးနောက် Terminal အမည်ပြောင်းခြင်းကို အသုံးပြုနိုင်မည်",
+    "Jolli Code ၏ terminal ဝန်ဆောင်မှု ပြန်စတင်ပြီးနောက် Terminal အမည်ပြောင်းခြင်းကို အသုံးပြုနိုင်မည်",
   disconnected: "Terminal ချိတ်ဆက်မှု ပြတ်သွားသည်",
   connectionFailed: "Terminal ချိတ်ဆက်မှု မအောင်မြင်ပါ",
   serverOutdated: "ဤဆာဗာသည် Terminal များအတွက် ဗားရှင်းဟောင်းလွန်းသည်၊ ၎င်းတွင် OpenCode ကို အပ်ဒိတ်လုပ်ပါ",

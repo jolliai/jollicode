@@ -1,0 +1,123 @@
+# Jolli App 与 Desktop（阶段 8）
+
+阶段 8 把 v1 App 与 Desktop 的 Jolli 功能接到 v2 上：内置 GUI 插件 `jolli`（`packages/gui-plugins/src/jolli/`）加少量只给内置插件用的宿主契约。完整计划与决策依据见阶段 8 计划；本文记录已实现的行为与上游接缝。
+
+## 宿主契约（8a0）
+
+定义在 `packages/plugin/src/gui/builtin.ts`，宿主只读取随 App 发布的插件的贡献（`app/src/runtime/plugin/builtin-contracts.ts` 的 `builtinItem`）；无注册者时一律放行，上游行为不变。
+
+| 契约 | 读取方 | 作用 |
+| --- | --- | --- |
+| `BuiltinComposerPolicy.metadata` | `new-session/composer-adapter.ts`（create） | 草稿建会话时写入的 metadata（课程绑定） |
+| `BuiltinComposerPolicy.blocked` | `composer/model.ts`（提交前） | 拦截提交并给出原因（插件已本地化） |
+| `BuiltinComposerPolicy.allows` / `preferred` | `composer/selection.ts`、`session/composer/region.tsx` | 模型列表、收藏、最近、选择的过滤；草稿首选模型（手动选择 → 首选 → agent 默认 → 配置 → 最近 → 兜底） |
+| `BuiltinComposerPolicy.connect` | `composer/commands.tsx` | `/connect` 改为运行插件自己的动作（Jolli：未登录时为带预检的登录；已登录时不接管，仍打开宿主的 provider 对话框） |
+| `BuiltinSessionScope` | `home/sessions/{controller,queries}.tsx`、`home/model.ts` | 首页会话的另一来源（`load` 返回 `{ data, next? }`）；实时合并经 `matches` 过滤；每页都带上开始读取时 `active` 给出的 scope key，中途换课也不会把两门课混在一起；与项目选择互斥 |
+| 槽位 `draft.composer`、`sidebar.section`、`sidebar.footer`、`home.header` | `new-session/screen.tsx`、`shell/titlebar/titlebar.tsx`、`home/route.tsx` | 草稿上方、竖排侧栏会话列表上方（超过半个窗口高时滚动，已打开的标签始终有空间）、竖排侧栏底部（不随标签滚动）、首页顶部 |
+| `BuiltinSessionLabel` | `session/session-identity-header.tsx`、`home/sessions/view.tsx`、`shell/titlebar/tab-nav.tsx` | 会话标题前的前缀（课程代号），显示为 `前缀 · 标题`；重命名时仍编辑原标题 |
+| `builtinContext(ctx).projects(server)` | `runtime/plugin/host-apis.tsx` | 用户打开过的项目（与首页项目列表相同），不含服务自己的位置（如配置目录）；只给内置插件 |
+| `BuiltinLayout.home({ server, directory? })` | `runtime/plugin/host-apis.tsx` | 打开首页并按项目筛选（侧栏项目行）；只对内置插件生效 |
+
+草稿的 target 与 `draft.composer` 输入除 `directory`（选“新建工作树”时为 undefined）外，还带 `project`（项目根目录）：工作树建成之前，按项目的设置判断。
+| `builtinContext(ctx).interactive(server)` | `runtime/plugin/host-apis.tsx` | 本机签名通道上的 `rpc.call`；不提供学生消息与权限回复；签名通道的 `allows()` 只放行作业 RPC |
+| `BuiltinLayout.draft({ draftID })` | `runtime/plugin/host-apis.tsx` | 内置插件自定草稿 ID；同 ID 草稿已开时不重复开；第三方插件传入的 ID 被忽略 |
+| `BuiltinLayout.closeDraft(draftID)` | `runtime/plugin/host-apis.tsx` | 按 ID 关闭草稿标签（Start 打开会话后），插件不拼宿主的标签 key；只对内置插件生效 |
+
+与 Jolli 无关的上游修复：草稿首条消息经签名通道发送（`createdSession.interactive`）；`data.session.create` 支持 `metadata`。品牌固定竖排：`Brand.tabLayout`，设置页隐藏布局切换。
+
+## 插件行为（8a1）
+
+- **服务器**：课程功能只在 Desktop 自己的服务（`ServerRef.builtin`）上运行，且需要签名通道；Web 版与远程、SSH、WSL 服务器显示“需要本机 App”的说明。
+- **课程目录**：`experimental.jolli.course.list`，在 `integration.updated` 时重读，单次限时 30 秒（超时按“不可达”）；403 视为“未开启登录”，与“不可达”区分。已成功加载过目录后，一次刷新失败（超时、断线）保留上次的目录与账号，不清空草稿的课程，也不切到“无法连接”门禁；首次加载、登录状态变化后的加载与 403 照常显示。登录状态变化时旧的目录结果作废。服务重启或重新认证后（同一 ServerRef 的 `data` 换新），订阅与同步随之重建。可用时间窗由 `Lookup.watchBoundary` 驱动。
+- **草稿课程**：按 draft ID 存绑定；有课程目录后自动选择一次（该账号上次的课程，或唯一可开始的课程；目录刷新与开放时段到点不会再选），已关闭的助手自动替换；换号清空全部草稿绑定。记忆按账号存，最近的在后，最多 8 个，只在自动选择时读取。绑定只在内存中，最多保留最近 32 个草稿（插件看不到草稿关闭；Start 打开会话后立即清除该草稿的 Start 状态）：重载窗口后，仍开着的草稿按该账号上次的课程重新自动选择（插件 API 列不出仍开着的草稿，持久化后无法清理）。
+- **开聊**：普通课程会话由草稿原生创建并带 `metadata.jolli`（工作树刚建好、其开关与 provider 尚未读到时，按项目根目录判断），首条消息经签名通道发出，gateway 在第一个课程请求时开会话。“助手先开口”由草稿里的 Start 按钮调 `session.start`，重试 ID 以课程、助手、目录为键；等待超过 3 分钟按“未答复”处理，可用同一 ID 重试；成功后打开会话标签并关闭草稿标签。显式选了非 Jolli 模型的草稿是普通会话；自动解析出的非 Jolli 模型被拦截。
+- **门禁顺序**（`gate.ts`）：课程功能关或 shell 提交 → 放行。与 v1 一致，课程功能开启时每个会话都是课程会话：已有会话未关联课程时禁止发送（输入框上方的提示 “此会话未关联课程，无法发送消息。请新建会话并选择课程。”，点开可新建会话），已关联时检查登录与签名通道；草稿：未登录；无签名通道；Start 进行中；未选课时按目录状态（加载中、未开启、不可达、无课、无开放助手、无可开始课程、未选课）；模型不属于课程时拦截（不再把显式选定的非 Jolli 模型当普通会话放行）；助手先开口时要求用 Start（选了“新建工作树”时 Start 不可用，提示先选已有目录）。
+- **登录**（`sign-in-machine.ts`）：先查受管凭据策略并预检；有旧账号数据时，确认“已关闭旧客户端”并显示备份路径后才迁入，拒绝则不迁入、不启动 OAuth；确认后旧数据再次变化则失败。随后用 integration 原生 OAuth：打开浏览器，轮询状态；粘贴模式时请学生粘贴代码；每次状态查询限时 15 秒，浏览器一步最多等 10 分钟，超时撤回本次尝试并提示；等待浏览器期间再次点登录会撤回旧尝试重新开始。完成后经主进程 Ipc `focusWindow` 激活发起登录的窗口。等待浏览器期间可取消，取消后撤回服务端的尝试，迟到的结果不再生效。
+- **全屏登录门禁**（`cover.tsx`，参照 v1 Desktop 的 `onboarding.tsx`）：未登录、连不上 Jolli、没有使用 Jolli Code 的课程时，窗口被全屏遮住（`window.bottom` 槽位中的固定层，层级在应用之上、对话框与 toast 之下，登录过程中的确认框与报错显示在它上面）。未登录时为“Sign in with Jolli”，等待浏览器时显示提示与 Cancel；后两种为 “Check again”（绕过目录缓存）与 “Use a different account”。服务端尚未列出 Jolli integration、目录仍在加载或返回 403（登录未开启）时不遮挡，已登录的启动不会闪现门禁。文案与译文取自 v1 `desktop.jolli.*`。取代原先首次运行时的一次性登录提示。
+- **默认位置的开关与 integration 同步**：`jolli_login` 与 integration 列表属于服务的默认位置，而数据层要等 `location.syncInfo()` 之后才知道它的真实目录（此前记为 `""`）。插件在连接后先 `syncInfo`，再按 `location.default()` 同步开关与 integration 列表；默认位置变化、重连或服务重启时重做。早先插件在 `syncInfo` 之前同步，全新服务首启时结果存在 `""` 下、之后再也读不到：没有全屏登录页、命令面板没有 `/login`，刷新后才出现（复测 F01）；`integration.updated` 也只刷新真实目录下的列表，重开后课程分区不能立即恢复。
+- **登出**：确认后调用 `experimental.credential.logout`；“换个账号”在登出成功后直接开始登录。
+- **会话内**：课程 `ComposerPill`（课程代号 · 助手）；标题行的 Brief 按钮显示 Brief 与开场白（`session.get`）。
+
+## 侧栏与按课程查看会话（8a2）
+
+- **侧栏分区**（`sidebar.section`，仅在登录、本机签名通道可用时显示，参照 v1 `app-sidebar.tsx`）：
+  - **课程**：有课程时才显示。按组织分组的课程树，每门课一行：折叠箭头、课程色条（v1 的五种课程色，深浅色各一）、课程代号（悬停显示全名）；可开始的课程有 “+” 在该课开新草稿（用该课默认助手，`draft.bind`；不改变之后新草稿默认的课程，只有在草稿里选的课程才被记住），只是暂无开放助手的标 “not ready”（都不满足时列出全部课程）。展开后列出该课最近 5 个进行中的会话，没有时显示“这里还没有内容”；默认展开，折叠状态不持久化。点课程切换课程筛选，选中时展开。刷新绕过目录缓存。
+  - **作业**：有未送审的作业时才显示（签名通道上的 `jolli.course-task` `list`）；点击在该作业处打开作业对话框。只在刷新、送审或开始任务、换号时重读，且要求 `jolli_session`。
+  - **最近会话**：选了课程时读 `experimental.jolli.session.list`，否则读原生根会话列表；右侧有搜索（运行应用的 `sessions.search`）、筛选菜单（状态：进行中、已归档、全部；课程：全部或某门课，与课程树共用筛选）、新建会话（有课程筛选时在该课新建，否则新草稿自行选课）。根会话的事件后防抖 500 毫秒重读，子会话的事件不触发；结果按课程与状态标记，换课时不显示旧列表；读取失败时显示原因（按课程时提示重启）与 “Check again”。
+  - 会话行与课程树中的会话显示为 `课程代号 · 标题`（经 `BuiltinSessionLabel`，会话页标题、首页与标签同样显示）。分区折叠与状态筛选存插件 store。
+- **侧栏外壳**：`Brand.builtinSidebar` 为真时（Jolli 构建），内置分区显示期间（经 `BuiltinSidebar.active`，与分区、底栏同一条件：`jolli_login` 开、本地内置服务的可信通道可用、已登录），竖排侧栏不画上游的 Home、搜索、自动化、新会话行与已打开的标签列表，与 v1 一致，导航全部由内置分区提供；分区占满侧栏高度并可滚动。分区不显示时（`jolli_login` 关闭、网页版、远程/SSH/WSL 服务、内置服务连上之前）侧栏回到上游的行与标签列表，不会空白；布局仍固定为竖排。快捷键（如 Ctrl+B 回首页）不受影响。
+- **侧栏底部**（`sidebar.footer`，参照 v1 `app-sidebar-account.tsx`）：“项目”分区列出用户打开过的项目（`builtinContext(ctx).projects`，每行带首字母图块），点项目经 `BuiltinLayout.home` 打开按该项目筛选的首页，右侧图标添加项目；最下方是账号行（首字母、姓名或邮箱、“…”），点开菜单：姓名与邮箱、设置、帮助（文档站）、退出登录。原先的标题栏账号项删除。
+- **新草稿的目录**：当前会话的目录，否则服务器上最近用过的项目；都没有时提示先打开项目。草稿 ID 由插件生成，先绑定课程再经 `BuiltinLayout.draft` 打开。
+- **课程筛选**（`scope.ts`）：不持久化；换号或登出时清除；已有筛选时打开别课的会话，筛选跟着切换（由所选课程与当前会话的课程派生，后发生者为准，`foldScope`）。经 `BuiltinSessionScope` 让首页改读按课程查询的结果，`matches` 只认根会话且课程相同；查询未返回时首页显示加载中；选项目时清除筛选，选课程时宿主清除项目选择。首页按课程按游标读到与上游首页索引相同的上限（`HOME_SESSION_PAGE_LIMIT`，500 条，Core 每页至多 200）。首页与上游一样只显示最新 64 条，搜索覆盖已读到的全部会话，不按上游首页的“每个目录最新 64 条加近 4 小时内至多 50 条”裁剪（复测 F07：第 200、499、500 条曾搜不到）；侧栏只列最新 30 条。
+- **首页课程头**（`home.header`）：所选课程、回到全部会话、在该课开新会话。
+
+## 作业、任务头与引用来源（8a3）
+
+- **作业对话框**（`assignments.tsx`、`assignments-machine.ts`、`task.ts`、`task-copy.ts`）：由 App 的 `workspaces/course-assignments*` 迁入插件，App 的 `course.assignments` 命令与标题栏按钮删除。入口为命令 `/assignments` 与侧栏作业行（直接定位到该作业）。经签名通道调 `jolli.course-task`：`list`、`tasks`、`start`、`turnIn`。调用带上学生所在的位置（当前会话的目录，否则最近的项目，与新草稿同一规则），`/assignments` 与侧栏作业分区按该目录的 `jolli_session` 判断，任务会话建在这里，与原 App 命令和 TUI 一致；对话框每次调用都重新取签名通道。任务行写明进度（措辞同 TUI `task-copy.ts`）与 Start / Continue / Continue practicing；可重练的任务另有 “Restart”，用新会话 ID；不能在此开始的任务（`unavailable`）列在下方并写明原因。开始任务的重试沿用同一会话 ID（键为作业、任务、小组与是否重练）。送审确认只认真实点击。送审或开始任务后侧栏作业分区重读。开始任务与送审不随对话框关闭而取消（只受 30 秒超时约束）：结果在关闭后才到时，照样打开新会话并重读作业分区；读取类调用仍随关闭取消。
+- **送审确认 ID**（Core `course-assignment-turn-in.ts`）：作业可送审时，`tasks` 返回确认 ID。任务头每 30 秒读取一次 `tasks`，其他窗口也可能读取。作业状态和账号未变时，读取沿用未到期的 ID 及原有有效期，已打开的预览可以跨轮询确认。有效期从首次发放起固定为十分钟。作业状态变更、切换账号或到期后，重新读取会发放新 ID，旧 ID 的确认被拒绝且不发往网关，学生须重新核对预览。Desktop 与 TUI 共用这一 Core 方法。
+- **任务头**：会话输入区上方的 `ComposerPill`，显示 “进度 · 任务名”；任务只读或暂不开放时 pill 的提示说明原因；点击打开作业对话框。只读当前会话：先 `get` 再 `tasks`；会话从运行转为空闲时重读，空闲时每 30 秒重读；回答说不是任务的会话不再询问。
+- **引用来源**：采用计划的方案 B。课程会话的侧区固定一个 “Sources” 标签，按轮列出每个回答引用的课程资料、作业记录与网页，用每轮的末条消息调 `jolli.course-sources` `answers`（每次最多 100 条）。每轮结束时只读一次；Core 尚未选定来源的，收到本会话该轮的 `settled` 事件、重连或读取失败后的 `plugin.updated` 时再读。助手在目录中写明不显示引用时不列该标签。方案 A（时间线行内 chip）需要改 session-ui 时间线投影，并按 App 规则跑 strobe 基准，留待以后。
+- **自动批准**：带 `experimental.confirmation: "required"` 的权限请求（交任务）在开启自动批准时也不自动回复，由 `app/e2e/regression/session-request-docks.spec.ts` 守护。
+
+## 分享（8b）
+
+- **入口**：根课程会话的标题行有 “Share”／“Sharing” 按钮（读 `experimental.jolli.share.readers`，有人可读时为 Sharing）；侧区 + 菜单的 “Share” 与命令 “Share this session” 打开同一个侧区标签。子会话（subagent）在 Jolli 上没有自己的对话，不显示。只在登录后显示。
+- **面板**（`share-panel.tsx`，与作业对话框、Sources 一样在空闲时预加载，不占启动）：每次打开都用 `share.get` 重读（含课程名单）；列出拥有者与可读的人（个人或全班），可移除；从课程名单中搜索添加，教职员在前，“All staff” 逐个添加并在第一次未成功处停下（搜索时隐藏，否则只会加上搜索结果里的人），“All N students” 写全班授权（已有全班授权时不显示）；每组最多画 40 行，其余要搜索。未同步（首条消息尚未到达 Jolli）、不属于课程、名单读不到、课程里没有别人、人人已可读，各有说明。一次只进行一个写操作。
+- **写操作**：写入记在发起时的会话下（面板随路由切换会话而不重新挂载，“All staff” 逐个添加途中切走也仍写原会话）；`share.add`、`share.remove` 的回答整体替换可读者列表（`share-rules.ts` 的 `applyWrite`，名单与班级人数沿用读到的）；`share.remove` 以 200 返回，拒绝写在 body 的 `status`，由 `writeRefusal` 转成说明。
+- **超时**：分享面板与标题按钮的读取、侧栏会话列表、Sources 的回答读取各限 30 秒，超时显示错误并可重试。
+- **缓存**：按账号与会话保存上次的回答，换号后不会显示上一个账号的结果；写操作同时更新面板与标题按钮。
+- **Coaching**：不迁移。v1 从未注册 `CoachWriter`，学生只看到规则生成的句子，且需要“教职员可读”的隐私门禁；交产品确认后另行处理。
+
+## 品牌与语言文件（8a4）
+
+- **语言文件中的产品名**：`script/rebrand.ts` 改写 App `runtime/i18n/*.ts`（含 `desktop-native.ts`）与内置插件 `browser`、`details`、`pairing`、`ssh`、`terminal`、`updater`、`wsl` 的语言文件，只改字符串值：`OpenCode` 改为 `Brand.name`，`opencode.json` 改为 `jollicode.json`，单独的 `opencode` 命令名改为 `Brand.bin`，`www.opencode.ai` 改为 `jolli.ai`。保留：上游 provider 产品名（OpenCode Go、Console、Zen、Free）、`provider.connect.opencode.name`、`provider.connect.console.*`（Jolli 策略锁定 provider，这些入口不可达）与 `settings.about.trademark`。同步上游后运行 `bun script/rebrand.ts --write`，`--check` 守护。
+- **链接**：Help 菜单为 Documentation（`Brand.docsUrl`）、Contact Support（`mailto:` `Brand.supportEmail`）与 Export Logs，删去 Support Forum、Share Feedback、Report a Bug 及其文案；错误页、首页与侧栏帮助、设置页“帮助与反馈”都发往支持邮箱；About 的网站链接为 `Brand.url`；技能文档链接为 `Brand.docsUrl`；主题设置去掉“了解更多”（Jolli 文档没有主题页）；Web 通知图标用应用自带的 favicon。Go、Console、Zen 相关链接不改（不可达）；About 的上游贡献者链接保留。`rebrand.ts` 对这些文件禁止 opencode.ai、Discord 与上游 GitHub 链接回流。第三方许可沿用 About → Notices，不加菜单项。
+- **新文案的译文**：`desktop.menu.contactSupport`、`error.page.report.email` 的各语言译文取自 v1；v1 没有希伯来语，`he` 用英文。
+- **Logo**：v1 的 Jolli 品牌图形移入 `ui/src/components/jolli-brand.tsx`，是唯一绘制 logo 的地方。`ui/logo.tsx` 的 `Mark`、`Splash`、`Logo` 改画 Jolli 图形（启动画面、错误页、侧区空状态随之更换）；新会话页的大字改为 v1 的 “jolli Code” 主视觉（`JolliCodeWordmark`），上游基于 “opencode” 字形的小人、钉板与打砖块彩蛋一并去掉；Desktop 首启画面画同一个主视觉；About 页用 Jolli logo；Core 的 OAuth 回调页（`core/src/oauth/page.ts`）用 Jolli logo 与 `Brand.name`。`rebrand.ts` 禁止这些文件引回上游字形。
+- **推广**：首页与新会话页不再显示 “Connect to 75+ providers” 提示（Jolli 策略只开放 Jolli 的 provider），`e2e/regression/new-session.spec.ts` 守护。
+- **资源**：`ui/src/assets/favicon` 换为 v1 的 Jolli 图标（App `public` 链接到它们），`site.webmanifest` 名称为 Jolli Code，默认主题 `oc-2` 显示为 `Brand.name`。
+- **插件译文**：Jolli 插件文案与 v1 意思相同处改用 v1 的英文原文；英文原文与 v1 完全相同的 key（现 157 个中的 100 个；复数 key 同时带上该语言的 few、many 等类别）取 v1 的 65 种语言译文，经 `builtinCatalog` 懒加载，占位符不一致的不取；其余 key 回退英文。译文由一次性脚本按“英文原文相同”匹配生成，不入库；新增文案的翻译另行安排。
+
+## Desktop（8c）
+
+- **宿主模式**：CLI 与 Desktop 共用一个后台服务。CLI 按构建通道向服务传 `experimental.jolli.release`（latest、prod、beta 为真）：正式版的 Jolli provider 上限随 `jolli_login` 生效、不可被用户策略覆盖，并在启动时从环境中去掉 `JOLLICODE_JOLLI_TOKEN`、`JOLLICODE_JOLLI_BASE_URL`、`JOLLI_URL`（记一条警告）；local、dev 与分支预览构建保留可覆盖的默认层。组织受管策略仍优先。上限由运行中服务的构建通道决定，与谁启动服务无关；开发者混用 dev CLI 与正式版 Desktop 时以运行中的服务为准。见 `jolli-login.md` 与 CHANGELOG。
+- **最低兼容服务版本**：打包应用的启动探测使用首次连接规则。prod 在启动探测和首次连接时要求服务与内置 CLI 版本完全相同。常规托管连接下，beta 的探测和首次连接，以及各通道的重连，使用 `cli-version.ts` 的 `atLeast` 判断版本下限。相同主、次、修订版本的预发布版排在正式版前，无法解析成版本号的源码构建由该函数放行。预览版 `0.0.0-<通道>-<构建号>`（beta 即是）只接受同一通道、构建号不低于内置版本的服务：用户自己启动的更新 beta 服务保留，正式版或其他通道的服务被替换。服务版本不满足当前连接规则时，`Service.ensure` 用内置 CLI 替换服务，其上进行中的会话由 v2 恢复机制接续。按课程读会话失败时，侧栏提示重启 Jolli Code。
+- **v1 状态迁入**：取得单实例锁之后、任何代码读取设置之前，把 userData 中的 `jollicode.*` 文件复制为 `opencode.*`（设置文件及其中的 WSL 服务器列表、全局与窗口存储、草稿、更新器状态），v1 文件保留以便回退 v1；同名 `opencode.*` 已存在时不覆盖并记日志，该 v1 文件此后也不再补入，其中 v1 独有的键随之不迁入（v2 的文件已在冲突中胜出；复测 D04 的第二次启动即按此预期）；全部复制成功后写入标记文件 `jolli-v1-state.copied`，之后不再复制，有文件复制失败时不写标记，下次启动重试，启动不受影响。读取设置的平滑滚动开关因此移到取锁之后。v1 renderer 的主题 id 存在 localStorage，无法迁入；未知主题 id 回落到默认主题，与 v1 的 `jollicode` 主题同一套配色。
+- **自动更新**：`electron-builder` 的 `publish` 改为 GitHub：prod 用 `jolliai/jollicode-releases`，其余通道用 `jollicode-releases-beta`；`script/pack.ts` 写入完整的 `publish`（含 owner、repo）到 `app-update.yml`。更新只在打包的 prod、beta 构建启用（`gui-plugins/src/updater/load-platform.ts`），`Brand.updatesEnabled` 仍只管 CLI。更新请求的 User-Agent 用 `Brand.userAgent`。What's New 不再读取 OpenCode 的 changelog，更新后只记下已见版本。
+- **WSL 与 SSH 安装**：安装源为 `${Brand.url}/install`，安装与查找路径为 `~/.jollicode/bin/jollicode`，SSH 的安装分支与查找同步修改；版本仍为 v2 的精确匹配（`jolli.ai/install --version` 的实际行为待确认后，再考虑 v1 的 `cliSatisfiesPin`）。
+- **品牌**：Desktop `package.json` 的 homepage 与 author 为 Jolli，导出的调试日志为 `jollicode-debug-*.zip`，系统通知图标取自 `Brand.url`。
+- **留给阶段 9**：安装包文件名（`opencode-desktop-*`）与内置 CLI 资源名（`opencode-cli*`）和 `.github/release` 中的签名、发布、winget 脚本绑在一起，随发布流水线一并改名；macOS、Windows 产物中 `app-update.yml` 的 CI 检查也随流水线加入。`package.json` 的 license 与 metainfo 的截图、许可待产品与法务确认。
+- **未复现**：WSL 机器首启默认项目（第 39 项）需要 Windows 环境复现，暂未处理。
+
+## 开关作用域
+
+- 账号、登录、目录：Desktop 服务默认位置的 `jolli_login`。
+- 草稿选课、Start、提交门禁：草稿目录的 `jolli_session`，选“新建工作树”时为项目根目录的（草稿槽位在目录变化时同步该目录的开关）。
+
+## 权限文案
+
+备用模型切换与交任务的确认说明、以及无确认通道时的拒绝说明改为英文（`core/src/session/runner/llm.ts`、`core/src/tool/plugin/jolli-submit-task.ts`、`core/src/permission/constraints.ts`）。模型切换的说明写出目标模型的显示名（取自模型目录；目录里没有时写 “the course's backup model”），不含模型键；确认框的资源列表仍显示它。整份送审没有权限请求，走作业 RPC 自带的确认；其拒绝原因（`course-assignment-turn-in.ts`）、作业 RPC 的全部错误（`course-task-entry.ts`）与交任务工具的结果和失败说明（`jolli-submit-task.ts`）同样改为英文。
+
+## 与计划不同之处
+
+- 计划中“保留已打开的标签”改为按 v1：Jolli 构建的竖排侧栏不显示已打开的标签与上游导航行（产品决定，2026-12-08）。
+
+- 计划中“显式选定的非 Jolli 模型走普通会话”改为按 v1：课程功能开启时没有普通会话，未关联课程的会话不能发送（产品决定，2026-12-08）。Coaching notes 仍未迁移，将单独做（需要在时间线回答下放插件内容的宿主契约）。
+
+- 签名通道访问器为通用 `rpc.call`，不命名作业 API：宿主代码不得点名插件，通道本身只放行作业 RPC。
+- `BuiltinLayout.draft` 由插件传入 `draftID`，不靠返回值。
+- 侧栏分区的折叠状态由插件保存。
+- 登录不借宿主的连接对话框：它只在有输入框的页面注册，也不做预检。插件直接调用 integration OAuth 接口，`/connect` 也走这条登录。
+- 课程门禁的其余情况（无开放助手、未选课、无签名通道等）以草稿槽位内的提示与按钮呈现；未登录、不可达、无课程按 v1 用全屏门禁。
+- 引用来源放在侧区标签（方案 B），不在答案下方。
+- 尚未实现：见 8c 的“留给阶段 9”。课程代号徽标、模型策略的 `scope` 与 `emptyLabel` 在需要时再加。
+
+## 测试
+
+- `gui-plugins/src/jolli/machines.test.ts`：门禁顺序、登录状态机（预检确认、旧数据变化、粘贴代码、迟到结果）、Start 重试 ID。
+- `core/test/config/host.test.ts`：正式版上限不可被用户策略覆盖、受管策略仍优先、关闭 `jolli_login` 后放开，只在正式版去掉开发覆盖。
+- `desktop/src/main/service/cli-version.test.ts`、`storage/jolli-state.test.ts`、`electron-builder.config.test.ts`，`gui-plugins/src/updater/load-platform.test.ts`：最低服务版本、v1 状态复制、更新源、只在 prod 与 beta 打包构建启用更新。
+- `gui-plugins/src/jolli/share-rules.test.ts`：可分享的人、搜索、写操作的合并与拒绝、选择器的三种“无人可加”（取自 v1 `session-share.test.ts`）。
+- `gui-plugins/src/jolli/assignments-machine.test.ts`、`task.test.ts`：作业对话框状态、任务头读取（可做、只读、暂不开放、非任务、无法解读的回答）、进度措辞。
+- `app/src/composer/selection.test.ts`、`app/src/runtime/plugin/builtin-contracts.test.ts`：模型过滤、只认内置插件。
+- 界面行为（门禁、选课、开聊、Start）待 `app/e2e/regression/` keeper 补齐；`plugin-graph`、`plugin-host` component 测试在 CI 运行。

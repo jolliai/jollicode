@@ -31,7 +31,7 @@ test.skipIf(process.platform === "win32")(
 
     try {
       const source = join(home, "source with 'quotes'")
-      const upstream = join(home, ".opencode/bin/opencode")
+      const upstream = join(home, ".jollicode/bin/jollicode")
       const installed = join(home, ".local/share/jollicode/wsl/bin/jollicode")
       const executable = "#!/bin/sh\nprintf 'jollicode v2.4.3\\n'\n"
       await Bun.write(source, executable)

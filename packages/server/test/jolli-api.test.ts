@@ -115,3 +115,31 @@ it.live("serves signed-out results, session state and stream lease errors throug
     })
   }),
 )
+
+it.live("lists one course's root sessions through the generated client, behind the global sign-in flag", () =>
+  Effect.gen(function* () {
+    const off = yield* boot(false)
+    const on = yield* boot(true)
+    yield* Effect.promise(async () => {
+      await expect(off.client.experimental.jolli.session.list({ courseId: "org:a:1" })).rejects.toMatchObject({
+        _tag: "ForbiddenError",
+        message: "Enable the jolli_login flag in the global configuration to use this endpoint.",
+      })
+      const location = { directory: on.dir }
+      const bound = await on.client.session.create({
+        location,
+        metadata: { jolli: { courseId: "org:a:1", assistantId: "1" } },
+      })
+      await on.client.session.create({ location, metadata: { jolli: { courseId: "org:b:2", assistantId: "1" } } })
+      await on.client.session.create({ location })
+      await on.client.session.create({ location, parentID: bound.id })
+
+      const page = await on.client.experimental.jolli.session.list({ courseId: "org:a:1" })
+
+      expect(page.data.map((session) => session.id)).toEqual([bound.id])
+      await expect(
+        on.client.experimental.jolli.session.list({ courseId: "org:a:1", cursor: "not-a-cursor" }),
+      ).rejects.toMatchObject({ _tag: "InvalidCursorError" })
+    })
+  }),
+)

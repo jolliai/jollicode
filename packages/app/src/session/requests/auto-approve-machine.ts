@@ -116,6 +116,14 @@ export function transitionAutoApprove(state: AutoApproveState, event: AutoApprov
   return changed({ ...state, status: "replying" }, [reply(state.sessionID, state.runId, state.attempt)])
 }
 
+/**
+ * JOLLI: whether auto-approve may answer a request at all. One that requires the person's own confirmation, such as
+ * handing in a course task, never is, so it always waits in the dock.
+ */
+export function autoApprovable(permission: { readonly experimental?: { readonly confirmation?: string } }) {
+  return permission.experimental?.confirmation !== "required"
+}
+
 // Whether a pending request waits on the user, so the permission dock shows it and every badge counts it.
 // Auto-approve hides it only while a cycle can still answer it.
 export function needsUser(state: AutoApproveState, autoApprove: boolean) {

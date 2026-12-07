@@ -176,11 +176,11 @@ const layer = Layer.effect(
           input.action === modelSwitchAction && execution?.type === "model-switch"
             ? confirmationChannel && (yield* execution.valid)
               ? { effect: "interactive-required", key: execution.key, message: execution.message }
-              : { effect: "mandatory-deny", message: "课程模型切换需要当前学生确认。" }
+              : { effect: "mandatory-deny", message: "Switching the course model needs your own confirmation." }
             : input.action === SUBMIT_TASK_PERMISSION
               ? execution?.type === "course-submit" && confirmationChannel && (yield* execution.valid)
                 ? { effect: "interactive-required", key: execution.key, message: execution.message }
-                : { effect: "mandatory-deny", message: "提交作业需要当前学生核对预览并确认。" }
+                : { effect: "mandatory-deny", message: "Submitting a task needs you to check the preview and confirm it yourself." }
               : codeModeHTTP(input) && (yield* activeOutlet)
                 ? { effect: "allow" }
                 : yield* JolliSessionGate.outlet(database.db, input)

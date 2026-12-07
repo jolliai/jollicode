@@ -52,6 +52,16 @@ export const Brand = {
   /** Enable when Jolli release feeds are configured. */
   updatesEnabled: false,
   /**
+   * The app's tab layout, fixed for this brand: tabs in the vertical sidebar, whose built-in sections list courses and
+   * assignments. The app hides its layout choice while this is set.
+   */
+  tabLayout: "vertical",
+  /**
+   * The vertical sidebar shows the built-ins' sections alone, as v1 drew it: no Home, search, automations and new
+   * session rows, and no list of open tabs. The built-ins navigate instead: courses, recent sessions and projects.
+   */
+  builtinSidebar: true,
+  /**
    * Build the runtime HTTP User-Agent from the brand prefix plus caller-supplied
    * parts, e.g. `Brand.userAgent(version)` -> "jollicode/1.2.3" and
    * `Brand.userAgent(channel, version, client)` -> "jollicode/latest/1.2.3/cli".

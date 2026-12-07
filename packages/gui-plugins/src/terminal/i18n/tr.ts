@@ -13,10 +13,10 @@ export default {
   "close.failed": "Terminal kapatılamadı",
   "request.timedOut": "Sunucunun yanıt vermesi çok uzun sürdü",
   "create.failed": "Terminal oluşturulamadı",
-  "create.unsupported": "Bu sunucu terminaller için çok eski. Bu sunucudaki OpenCode'u güncelleyin.",
+  "create.unsupported": "Bu sunucu terminaller için çok eski. Bu sunucudaki Jolli Code'u güncelleyin.",
   "rename.failed": "Terminal yeniden adlandırılamadı",
   "rename.unsupported":
-    "Terminal yeniden adlandırma, OpenCode'un terminal hizmeti yeniden başlatıldıktan sonra kullanılabilir olacak",
+    "Terminal yeniden adlandırma, Jolli Code'un terminal hizmeti yeniden başlatıldıktan sonra kullanılabilir olacak",
   disconnected: "Terminal bağlantısı kesildi",
   connectionFailed: "Terminal bağlantısı başarısız",
   serverOutdated: "Bu sunucu terminaller için çok eski; üzerindeki OpenCode'u güncelleyin",
