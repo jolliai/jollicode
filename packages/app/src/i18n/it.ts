@@ -1,7 +1,9 @@
+import { GROUP_SESSION_CARD_ENGLISH } from "./group-session-card-copy"
 import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 export const dict = {
+  ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,
   "command.category.suggested": "Suggeriti",

@@ -8,6 +8,8 @@ import {
   openTaskChat,
   people,
   performAction,
+  readSharedSession,
+  sharedSessionFailure,
 } from "@opencode-ai/core/jolli/group-chat"
 import { readJolliReference } from "@opencode-ai/core/jolli/reference"
 import {
@@ -896,6 +898,22 @@ export const jolliHandlers = HttpApiBuilder.group(RootHttpApi, "jolli", (handler
             },
             { renews: true },
           ),
+        )
+        .handle("groupChatWithdrawCard", (ctx) =>
+          groupAction(ctx.params.chatID, { type: "withdraw", messageId: ctx.params.messageId }),
+        )
+        // Not through `groupCall`: a card's session the reader can't read says nothing about the chat itself.
+        .handle("groupChatSharedSession", (ctx) =>
+          Effect.tryPromise({
+            try: () =>
+              groupAuth(async (request) => ({
+                status: "ok" as const,
+                sharedSession: await Effect.runPromise(
+                  readSharedSession(request, ctx.params.chatID, ctx.params.sharedSessionID),
+                ),
+              })),
+            catch: sharedSessionFailure,
+          }).pipe(Effect.catch((answer) => Effect.succeed(answer))),
         )
         .handle("groupChatWatch", (ctx) =>
           groupCall(

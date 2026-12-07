@@ -24,6 +24,8 @@ import {
   postMessage,
   readChatOpen,
   readFrames,
+  readSharedSession,
+  sharedSessionFailure,
 } from "../src/jolli/group-chat"
 import { composerTargetFallback, isAttemptChat, memberActions, replaceAliases } from "../src/jolli/group-chat-rules"
 import { safeChatFilename, executableChatFile } from "../src/jolli/group-chat-rules"
@@ -69,6 +71,8 @@ if (false) {
   const localSessionOnly = (value: SessionID) => value
   // @ts-expect-error GroupChatID is intentionally incompatible with SessionID.
   localSessionOnly(id)
+  // @ts-expect-error A classmate's shared session is never a local session.
+  localSessionOnly(Jolli.SharedSessionID.make("ses_1"))
 }
 
 describe("server-owned group chats", () => {
@@ -269,6 +273,125 @@ describe("server-owned group chats", () => {
     const error = await Effect.runPromise(performAction(request, id, { type: "cancel" }).pipe(Effect.flip))
     expect(groupChatFailure(error)).toMatchObject({ status: "refused", httpStatus: 403, code: "not_allowed" })
     expect(calls).toBe(1)
+  })
+
+  test("withdraws the reader's own card through its scoped route, sending no body", async () => {
+    const request = start(async (request) => {
+      expect(new URL(request.url).pathname).toBe("/api/agent/convos/chat-1/cards/55/withdraw")
+      expect(request.method).toBe("POST")
+      expect(request.headers.get("x-org-slug")).toBe(org.orgSlug)
+      expect(await request.text()).toBe("")
+      return new Response(null, { status: 204 })
+    })
+    await Effect.runPromise(performAction(request, id, { type: "withdraw", messageId: 55 }))
+  })
+
+  test("posts a card as an empty message naming the shared session", async () => {
+    const seen: unknown[] = []
+    const request = start(async (request) => {
+      seen.push(await request.json())
+      return json({ messageId: 1 })
+    })
+    await postMessage(request, id, {
+      message: "",
+      clientRequestId: "card-1",
+      sharedSessionId: Jolli.SharedSessionID.make("ses_abc"),
+    }).then((response) => response.body?.cancel())
+    expect(seen).toEqual([
+      { message: "", clientRequestId: "card-1", sharedSessionId: "ses_abc", sentFrom: "jolli_code" },
+    ])
+    expect(() =>
+      postMessage(request, id, {
+        message: "",
+        clientRequestId: "card-2",
+        // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion -- a malformed id from outside the schema.
+        sharedSessionId: "../ses" as Jolli.SharedSessionID,
+      }),
+    ).toThrow()
+  })
+
+  test("reads a shared session through its card in the chat's org: the owner's words and the agent's, read only", async () => {
+    const request = start((request) => {
+      expect(new URL(request.url).pathname).toBe("/api/agent/convos/ses_abc/open")
+      expect(request.headers.get("x-org-slug")).toBe(org.orgSlug)
+      return json({
+        access: "reader",
+        transcript: {
+          publicSessionId: "ses_abc",
+          title: "Linked list",
+          owner: { userId: 7, name: "Ana" },
+          courseAssistantName: "Tutor",
+          opener: "What are you working on?",
+          frozenAt: "2026-12-07T15:00:00.000Z",
+          visibility: {},
+          timeline: [
+            { kind: "message", id: 1, seq: 1, role: "user", content: "How do I reverse it?", timestamp: "t1" },
+            { kind: "tool_call", id: 2, seq: 2, name: "bash" },
+            { kind: "message", id: 3, seq: 3, role: "assistant", content: "  ", timestamp: "t2" },
+            {
+              kind: "message",
+              id: 4,
+              seq: 4,
+              role: "assistant",
+              content: "Walk it with three pointers.",
+              timestamp: "t3",
+            },
+            { kind: "message", id: 5, seq: 5, role: "system", content: "notice", timestamp: "t4" },
+          ],
+          createdAt: "t0",
+          updatedAt: "t4",
+        },
+      })
+    })
+    expect(await Effect.runPromise(readSharedSession(request, id, Jolli.SharedSessionID.make("ses_abc")))).toEqual({
+      title: "Linked list",
+      ownerName: "Ana",
+      assistantName: "Tutor",
+      frozenAt: "2026-12-07T15:00:00.000Z",
+      messages: [
+        { id: 0, role: "assistant", content: "What are you working on?", timestamp: "t0" },
+        { id: 1, role: "user", content: "How do I reverse it?", timestamp: "t1" },
+        { id: 4, role: "assistant", content: "Walk it with three pointers.", timestamp: "t3" },
+      ],
+    })
+  })
+
+  test("the card's owner opening it reads their own session, the agent's opener from its config first", async () => {
+    const request = start(() =>
+      json({
+        access: "owner",
+        detail: {
+          title: null,
+          config: { opener: "What are you working on?" },
+          timeline: [{ kind: "message", id: 1, seq: 1, role: "user", content: "Reverse it", timestamp: "t1" }],
+          runtime: { isProcessing: false },
+          createdAt: "t0",
+        },
+      }),
+    )
+    expect(await Effect.runPromise(readSharedSession(request, id, Jolli.SharedSessionID.make("ses_abc")))).toEqual({
+      title: "",
+      messages: [
+        { id: 0, role: "assistant", content: "What are you working on?", timestamp: "t0" },
+        { id: 1, role: "user", content: "Reverse it", timestamp: "t1" },
+      ],
+    })
+  })
+
+  test("a shared session the reader can't read is refused for the card, never the chat's loss", async () => {
+    for (const [status, body] of [
+      [404, { error: "Conversation not found" }],
+      [404, { code: "conversation_access_revoked", error: "conversation_access_revoked" }],
+      [403, { error: "Forbidden" }],
+    ] as const) {
+      const request = start(() => json(body, status))
+      const error = await Effect.runPromise(
+        readSharedSession(request, id, Jolli.SharedSessionID.make("ses_abc")).pipe(Effect.flip),
+      )
+      // Even a refusal labelled revoked: the session behind one card is not the chat.
+      expect(sharedSessionFailure(error)).toMatchObject({ status: "refused", httpStatus: status })
+      void server?.stop(true)
+    }
   })
 
   test("opens participants and shared readers, accepts extra fields and keeps home course IDs bare", async () => {

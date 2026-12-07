@@ -1,4 +1,6 @@
+import { GROUP_SESSION_CARD_SPANISH } from "./group-session-card-copy"
 export const dict = {
+  ...GROUP_SESSION_CARD_SPANISH,
   "desktop.menu.app": "Jolli Code",
   "desktop.menu.file": "Archivo",
   "desktop.menu.edit": "Editar",

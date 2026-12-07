@@ -1,4 +1,6 @@
 .group-chat-page {
+  /* The header answers to the page's own width, which the sidebar beside it narrows, not the window's. */
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -10,9 +12,11 @@
 }
 .group-chat-header {
   display: flex;
+  /* Actions that can't sit beside the heading's floor, in a language with long button words, take a row of their own. */
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 10px 16px;
   min-height: 82px;
   padding: 18px 28px;
   border-bottom: 1px solid var(--v2-border-border-muted);
@@ -36,6 +40,9 @@
   height: 44px;
 }
 .group-chat-course {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--v2-text-text-muted);
   font-size: 12px;
   line-height: 18px;
@@ -49,16 +56,58 @@
   white-space: nowrap;
   margin: 0;
 }
+.group-chat-heading {
+  /* The title gives way first; the actions shrink only once the heading is down to its floor. */
+  flex: 1 1 0;
+  min-width: 160px;
+}
+/*
+ * One line while it fits: the badge gives way first, and no button's words break. Where even a row of their own is too
+ * narrow for them (a narrow page, a language with long button words), the buttons wrap onto another line.
+ */
 .group-chat-header-actions {
   display: flex;
   flex-wrap: wrap;
+  flex: 0 1 auto;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.group-chat-header-actions > * {
+  flex-shrink: 0;
+}
+.group-chat-header-actions > .group-chat-server-badge {
+  flex-shrink: 1;
+}
+/*
+ * Where the header is still one row but the badge could only show a few letters, it goes; its words are a hint and
+ * its title says the rest. Once the header stacks, the actions have a row of their own and it comes back.
+ */
+@container (min-width: 481px) and (max-width: 640px) {
+  .group-chat-header-actions > .group-chat-server-badge {
+    display: none;
+  }
+}
+@container (max-width: 480px) {
+  .group-chat-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .group-chat-header-actions {
+    justify-content: flex-start;
+  }
 }
 .group-chat-server-badge {
-  display: inline-flex;
-  align-items: center;
+  display: block;
+  min-width: 0;
+  /* Bounded, so a long server name shortens instead of pushing the actions onto a row of their own. */
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: 6px;
   padding: 3px 8px;
@@ -150,6 +199,11 @@
   margin-inline-start: auto;
   background: var(--v2-background-bg-layer-03);
   border-end-end-radius: 3px;
+}
+/* A card sent with no words is the message: no bubble drawn around it. */
+.group-chat-message-content.group-chat-message-card-only {
+  padding: 0;
+  background: transparent;
 }
 .group-chat-message-system {
   justify-content: center;
@@ -844,10 +898,6 @@
   .group-chat-header-actions {
     gap: 4px;
   }
-  .group-chat-server-badge {
-    max-width: 120px;
-    text-align: center;
-  }
   .group-chat-transcript {
     padding: 20px 16px;
   }
@@ -860,16 +910,5 @@
   .group-chat-busy {
     align-items: flex-start;
     flex-direction: column;
-  }
-}
-
-@media (max-width: 700px) {
-  .group-chat-header {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-  }
-  .group-chat-header-actions {
-    justify-content: flex-start;
   }
 }

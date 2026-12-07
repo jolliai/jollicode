@@ -1,17 +1,18 @@
 import type { GroupChatAttachmentDraft } from "@/jolli/group-chat-media"
-import { parseOrgScopedId } from "@opencode-ai/core/jolli/org-scoped-id"
+import { parseGroupChatID, parseOrgScopedId } from "@opencode-ai/core/jolli/org-scoped-id"
 import { composerTargetFallback, replaceAliases } from "@opencode-ai/core/jolli/group-chat-rules"
 import { GroupChatShareDialog } from "@/components/group-chat-share"
 import { GroupChatMaterialsDialog } from "@/components/group-chat-materials"
 import { GroupChatSources } from "@/components/group-chat-sources"
 import { ReferenceDock } from "@/components/reference-dock"
 import { GroupChatArtifactCard } from "@/components/group-chat-artifact-card"
+import { GroupChatSessionCard, GroupChatSharedSessionDialog } from "@/components/group-chat-session-card"
 import { referencePreviewOf, scopedReferencePreview, type ReferencePreview } from "@/jolli/reference-preview"
 import { useGroupChatAttachments, groupAttachmentFile, changeGroupChat } from "@/jolli/group-chat-media"
 import { ChatFileDownloadError, downloadChatFile } from "@/jolli/reference-download"
 import { useGroupChatVoice } from "@/jolli/group-chat-voice"
 import { GroupChatIcon } from "@/components/group-chat-icons"
-import { createEffect, createMemo, ErrorBoundary, For, on, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, ErrorBoundary, For, on, onCleanup, onMount, Show } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { useParams } from "@solidjs/router"
 import { Jolli } from "@opencode-ai/schema/jolli"
@@ -27,6 +28,7 @@ import { groupChatRouteId, requireServerKey } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import {
   beginGroupChatLeave,
+  cardWithdrawable,
   decodeChatAnswer,
   canStopGroupAnswer,
   groupChatActionNotice,
@@ -42,6 +44,7 @@ import {
   useGroupChatAccount,
   useGroupChatLoss,
   type GroupChatRefusal,
+  type GroupSessionCard,
 } from "@/jolli/group-chat"
 import { groupChatSourcesByMessage } from "@/jolli/group-chat-sources"
 import { createGroupChatFollow } from "@/jolli/group-chat-follow"
@@ -243,7 +246,8 @@ function GroupChatPage(props: { id: Jolli.GroupChatID; serverKey: string }) {
       kind !== "left" &&
       kind !== "renamed" &&
       kind !== "shared" &&
-      kind !== "unshared"
+      kind !== "unshared" &&
+      kind !== "card_withdrawn"
     )
       return message.content
     const actor =
@@ -486,6 +490,49 @@ function GroupChatPage(props: { id: Jolli.GroupChatID; serverKey: string }) {
     if (groupChatOutcomeUnknown(answer) || answer?.status === "signed-out") return
     const notice = groupChatActionNotice(answer)
     if (notice) showToast({ variant: "error", title: notice.message ?? language.t(notice.key) })
+  }
+  /** The writer's own card being withdrawn, by its message's id: one at a time. */
+  const [withdrawing, setWithdrawing] = createSignal<number>()
+  /**
+   * Withdrawing can't be undone, so it is confirmed first. The confirmation says that another card of the same session
+   * keeps it readable: the chat on screen may not hold every card, so it says so whether or not one is in view.
+   */
+  const withdrawCard = async (messageId: number) => {
+    if (withdrawing() !== undefined || halted()) return
+    const confirmed = await confirm({
+      title: language.t("groupChat.card.withdrawTitle"),
+      detail: language.t("groupChat.card.withdrawDetail"),
+      confirm: language.t("groupChat.card.withdraw"),
+    })
+    if (!confirmed || withdrawing() !== undefined || halted()) return
+    setWithdrawing(messageId)
+    const answer = await action({ type: "withdraw", messageId })
+      .catch(() => undefined)
+      .finally(() => setWithdrawing(undefined))
+    // With no answer the read `action` asks for shows whether it went through; a lost sign-in has dropped the chat.
+    if (groupChatOutcomeUnknown(answer) || answer?.status === "signed-out") return
+    const notice = groupChatActionNotice(answer)
+    if (notice) showToast({ variant: "error", title: notice.message ?? language.t(notice.key) })
+  }
+  /** A card's session, read only, in a dialog; its read-only page on the web as the way out of it. */
+  const openSharedSession = (card: GroupSessionCard, ownerId: number | undefined) => {
+    const sessionID = card.sessionID
+    if (!sessionID) return
+    const base = chat()?.webBaseUrl
+    const webUrl = base
+      ? `${base}/chat/${encodeURIComponent(sessionID)}?${new URLSearchParams({ from: parseGroupChatID(id()).publicId })}`
+      : undefined
+    void dialog.show(() => (
+      <GroupChatSharedSessionDialog
+        sdk={sdk()}
+        chatID={id()}
+        sessionID={sessionID}
+        ownerName={ownerId === undefined ? undefined : people().get(ownerId)}
+        webUrl={webUrl}
+        frozenAt={card.frozenAt}
+        onSignedOut={signOut}
+      />
+    ))
   }
   /** Picking or clearing an agent updates the remembered recipient before the next message is sent. */
   const chooseTarget = (assistantId: number | null) => {
@@ -929,7 +976,13 @@ function GroupChatPage(props: { id: Jolli.GroupChatID; serverKey: string }) {
                                 })}
                               </time>
                             </div>
-                            <div class="group-chat-message-content">
+                            <div
+                              class="group-chat-message-content"
+                              classList={{
+                                "group-chat-message-card-only":
+                                  message.role === "user" && !!data().sharedSession && !text().trim(),
+                              }}
+                            >
                               <Markdown text={text()} untrusted />
                               <Show when={message.role === "assistant" && data().studioArtifact}>
                                 {(artifact) => (
@@ -953,6 +1006,22 @@ function GroupChatPage(props: { id: Jolli.GroupChatID; serverKey: string }) {
                                       if (preview) return openReference(preview, trigger)
                                       void openLink(url)
                                     }}
+                                  />
+                                )}
+                              </Show>
+                              <Show when={message.role === "user" && data().sharedSession}>
+                                {(card) => (
+                                  <GroupChatSessionCard
+                                    card={card()}
+                                    withdrawable={cardWithdrawable({
+                                      own: own(),
+                                      card: card(),
+                                      chat: chat(),
+                                      halted: halted(),
+                                    })}
+                                    withdrawing={withdrawing() === message.id}
+                                    onOpen={() => openSharedSession(card(), card().ownerId ?? message.authorId)}
+                                    onWithdraw={() => void withdrawCard(message.id)}
                                   />
                                 )}
                               </Show>

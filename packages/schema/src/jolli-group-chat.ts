@@ -8,6 +8,15 @@ export const GroupChatID = Schema.String.check(
   .annotate({ identifier: "Jolli.GroupChatID" })
 export type GroupChatID = typeof GroupChatID.Type
 
+/**
+ * A classmate's Jolli Code session as a task chat's card names it: the gateway's public conversation id. Its own brand,
+ * never a `SessionID`, so a shared session can't be handed to the local session runner.
+ */
+export const SharedSessionID = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,200}$/))
+  .pipe(Schema.brand("Jolli.SharedSessionID"))
+  .annotate({ identifier: "Jolli.SharedSessionID" })
+export type SharedSessionID = typeof SharedSessionID.Type
+
 export const ChatPerson = Schema.Struct({
   userId: Schema.Int,
   name: Schema.String,
@@ -149,8 +158,33 @@ export const GroupChatPost = Schema.Struct({
   attachmentIds: Schema.Array(Schema.Int).pipe(optional),
   pinnedMaterialIds: Schema.Array(Schema.Int).pipe(optional),
   modelId: Schema.String.pipe(optional),
+  /**
+   * The sender's own Jolli Code session at the chat's task, posted as a card in the group's task chat. A card goes with
+   * an empty `message` and mentions nobody.
+   */
+  sharedSessionId: SharedSessionID.pipe(optional),
 })
 export type GroupChatPost = typeof GroupChatPost.Type
+/** One message of a shared session as a card's reader reads it: what the owner wrote, and the agent's answers. */
+export const SharedSessionMessage = Schema.Struct({
+  id: Schema.Int,
+  role: Schema.Literals(["user", "assistant"]),
+  content: Schema.String,
+  timestamp: Schema.String,
+})
+export type SharedSessionMessage = typeof SharedSessionMessage.Type
+/** A classmate's session read through a card in a task chat, read only. */
+export const SharedSessionRead = Schema.Struct({
+  title: Schema.String,
+  /** Whose session it is, when the gateway still names them. */
+  ownerName: Schema.String.pipe(optional),
+  /** The agent the session was with, by name. */
+  assistantName: Schema.String.pipe(optional),
+  /** On a frozen card: the instant the session is read as of, ISO. */
+  frozenAt: Schema.String.pipe(optional),
+  messages: Schema.Array(SharedSessionMessage),
+}).annotate({ identifier: "Jolli.SharedSessionRead" })
+export interface SharedSessionRead extends Schema.Schema.Type<typeof SharedSessionRead> {}
 export interface GroupChatFeatures extends Schema.Schema.Type<typeof GroupChatFeatures> {}
 export const GroupChatFeatures = Schema.Struct({
   input: Schema.Boolean,
@@ -180,6 +214,8 @@ export const GroupChatRefusalCode = Schema.Literals([
   "chat_moved_on",
   "group_chat_not_deletable",
   "student_shares_staff_only",
+  "session_not_shareable",
+  "card_not_withdrawable",
 ])
 export type GroupChatRefusalCode = typeof GroupChatRefusalCode.Type
 /**
@@ -208,6 +244,8 @@ export const GroupChatAnswer = Schema.Struct({
   chats: Schema.Array(GroupChatSummary).pipe(optional),
   people: Schema.Array(ChatPerson).pipe(optional),
   createdId: GroupChatID.pipe(optional),
+  /** A shared session read through one of the chat's cards. */
+  sharedSession: SharedSessionRead.pipe(optional),
   /**
    * On a chat list and on an opened chat (read live or from the offline copy), an opaque fingerprint of whose
    * chats these are (deployment, tenant and person), absent when the credential the answer was read with is no
@@ -242,6 +280,8 @@ export const GroupChatAction = Schema.Union([
   Schema.Struct({ type: Schema.Literal("rename"), title: Schema.String }),
   Schema.Struct({ type: Schema.Literal("add"), userIds: Schema.Array(Schema.Int) }),
   Schema.Struct({ type: Schema.Literal("remove"), userId: Schema.Int }),
+  /** Withdraws the reader's own shared-session card, by its message's id. */
+  Schema.Struct({ type: Schema.Literal("withdraw"), messageId: Schema.Int }),
 ])
 export type GroupChatAction = typeof GroupChatAction.Type
 export const GroupChatCreate = Schema.Struct({
