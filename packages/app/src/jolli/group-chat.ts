@@ -14,6 +14,7 @@ import { useDialog } from "@opencode-ai/ui/context/dialog"
 import { groupChatHref, groupChatRouteId } from "@/utils/session-route"
 import type { GROUP_CHAT_ENGLISH } from "@/i18n/group-chat-en"
 import type { GROUP_ASSIGNMENT_ENGLISH } from "@/i18n/group-assignment-en"
+import type { GROUP_SESSION_CARD_ENGLISH } from "@/i18n/group-session-card-copy"
 import { HomeCourseSelection } from "./home-selection"
 import { catalogGeneration } from "./catalog"
 import {
@@ -30,6 +31,7 @@ import { showToast } from "@/utils/toast"
 
 export type GroupChatMessageKey =
   | keyof typeof GROUP_CHAT_ENGLISH
+  | Extract<keyof typeof GROUP_SESSION_CARD_ENGLISH, `groupChat.${string}`>
   | Extract<keyof typeof GROUP_ASSIGNMENT_ENGLISH, `dialog.assignment.refusal.${string}`>
   | "dialog.assignment.task.groupChatInstructorsOnly"
   | "prompt.jolli.refusal.gone"
@@ -50,6 +52,107 @@ const PayloadMaterial = Schema.Struct({
   unavailable: Schema.Boolean.pipe(Schema.optional),
 })
 const PayloadArtifact = Schema.Struct({ id: Schema.String })
+/**
+ * A task chat's card for a member's shared Jolli Code session, with the state the gateway reads it in. A withdrawn
+ * card is read with no session id and no title; a state this app does not know reads as withdrawn, which opens nothing.
+ */
+const PayloadSharedSession = Schema.Struct({
+  // A withdrawn card is sent with an empty id today; one left out or null reads as withdrawn too.
+  publicSessionId: Schema.NullOr(Schema.String).pipe(Schema.optional),
+  ownerId: Schema.NullOr(Schema.Int).pipe(Schema.optional),
+  title: Schema.String.pipe(Schema.optional),
+  sharedAt: Schema.String.pipe(Schema.optional),
+  state: Schema.String.pipe(Schema.optional),
+  frozenAt: Schema.String.pipe(Schema.optional),
+  messageCount: Schema.Int.pipe(Schema.optional),
+})
+export type GroupSessionCard = {
+  /** Absent once withdrawn: there is nothing to open. */
+  sessionID?: Jolli.SharedSessionID
+  ownerId?: number
+  title: string
+  state: "live" | "frozen" | "withdrawn"
+  frozenAt?: string
+  messageCount?: number
+}
+
+/**
+ * Whether the writer's own card offers Withdraw: a card that stands, in a chat they take part in that its group's
+ * hand-in has not locked, while the page is live. Whether the chat takes messages does not matter: the gateway takes a
+ * withdrawal after the due date too. The gateway decides; this only keeps the button off where it can't succeed.
+ */
+export function cardWithdrawable(input: {
+  own: boolean
+  card: GroupSessionCard
+  chat: Pick<Jolli.GroupChat, "access" | "locked"> | undefined
+  halted: boolean
+}) {
+  return (
+    input.own &&
+    input.card.state !== "withdrawn" &&
+    input.chat !== undefined &&
+    input.chat.access !== "reader" &&
+    !input.chat.locked &&
+    !input.halted
+  )
+}
+
+/**
+ * What the shared-session viewer shows for its read: the session; a refusal in this app's words (a card withdrawn or
+ * frozen out since, or a school sign-in to give); or a failure worth trying again, which a bare refusal that passes
+ * ({@link groupChatRefusalPasses}: a timeout, a rate limit, an org not placed for now) is too.
+ */
+export function sharedSessionView(
+  answer: Jolli.GroupChatAnswer | undefined,
+):
+  | { kind: "read"; session: Jolli.SharedSessionRead }
+  | { kind: "refused"; key: GroupChatMessageKey }
+  | { kind: "failed" }
+  | { kind: "signed-out" } {
+  if (answer?.status === "signed-out") return { kind: "signed-out" }
+  if (answer?.status === "ok" && answer.sharedSession) return { kind: "read", session: answer.sharedSession }
+  if (answer?.status !== "refused" && answer?.status !== "revoked") return { kind: "failed" }
+  const key = groupChatRefusalKey({ ...answer, status: "refused" }, "open")
+  // A refusal this app has words for says what to do (a school sign-in, say); a bare one that passes is tried again.
+  if (key !== "groupChat.unavailable") return { kind: "refused", key }
+  return groupChatRefusalPasses(answer)
+    ? { kind: "failed" }
+    : { kind: "refused", key: "groupChat.sharedSession.unavailable" }
+}
+
+/**
+ * A frozen card's session as the group reads it. A classmate's read is cut at the freeze by the gateway; the card's
+ * owner reads their own session whole, so it is cut here, at the card's time, to show them what the group sees. The
+ * agent's opener (id 0) comes before anything and always stays.
+ */
+export function frozenAsTheGroupReadsIt(session: Jolli.SharedSessionRead, frozenAt: string | undefined) {
+  if (session.frozenAt !== undefined || frozenAt === undefined) return session
+  const cut = Date.parse(frozenAt)
+  if (Number.isNaN(cut)) return session
+  return {
+    ...session,
+    frozenAt,
+    messages: session.messages.filter((message) => message.id === 0 || Date.parse(message.timestamp) <= cut),
+  }
+}
+
+/** The card a message carries, or undefined; a card whose session id is not one reads as withdrawn. */
+function sessionCardOf(value: unknown): GroupSessionCard | undefined {
+  const card = Option.getOrUndefined(Schema.decodeUnknownOption(PayloadSharedSession)(value))
+  if (!card) return undefined
+  const sessionID = Option.getOrUndefined(Schema.decodeUnknownOption(Jolli.SharedSessionID)(card.publicSessionId))
+  // A server that predates the read-time state sends none: such a card is one that stands.
+  const state = card.state ?? "live"
+  const known = (state === "live" || state === "frozen") && sessionID !== undefined
+  return {
+    ...(known ? { sessionID } : {}),
+    ...(typeof card.ownerId === "number" ? { ownerId: card.ownerId } : {}),
+    title: known ? (card.title ?? "") : "",
+    state: known ? state : "withdrawn",
+    ...(known && card.frozenAt !== undefined && state === "frozen" ? { frozenAt: card.frozenAt } : {}),
+    ...(known && card.messageCount !== undefined ? { messageCount: card.messageCount } : {}),
+  }
+}
 
 function decodeEach<S extends Schema.Decoder<unknown>>(schema: S, value: unknown): S["Type"][] {
   if (!Array.isArray(value)) return []
@@ -68,6 +171,7 @@ export function groupMessagePayload(payload: unknown) {
     attachments: decodeEach(PayloadAttachment, data.attachments),
     pinnedMaterials: decodeEach(PayloadMaterial, data.pinnedMaterials),
     studioArtifact: Option.getOrUndefined(Schema.decodeUnknownOption(PayloadArtifact)(data.studioArtifact)),
+    sharedSession: sessionCardOf(data.sharedSession),
     mentions: {
       userIds: Array.isArray(mentions.userIds)
         ? mentions.userIds.filter((id): id is number => typeof id === "number" && Number.isSafeInteger(id))
@@ -130,6 +234,10 @@ export function groupChatRefusalKey(
       return "groupChat.refusal.participantsRequired"
     case "attachment_send_closed":
       return "groupChat.refusal.attachment"
+    case "session_not_shareable":
+      return "groupChat.refusal.sessionNotShareable"
+    case "card_not_withdrawable":
+      return "groupChat.refusal.cardNotWithdrawable"
   }
   if (request === "send" && carried && answer.code === undefined && answer.httpStatus === 400)
     return "groupChat.refusal.attachment"
@@ -237,6 +345,9 @@ export function groupChatRefusalNeedsRead(answer: { status: string; code?: strin
       answer.code === "conversation_submitted" ||
       answer.code === "assistant_not_mentionable" ||
       answer.code === "not_task_session" ||
+      // A card turned away has been withdrawn or frozen out since, or its writer left the group: the read shows it.
+      answer.code === "card_not_withdrawable" ||
+      answer.code === "session_not_shareable" ||
       (answer.code !== undefined && TASK_CHAT_REFUSALS.has(answer.code)))
   )
 }
@@ -326,14 +437,38 @@ export function useGroupChatLoss() {
 export function useCloseOnGroupChatReset() {
   const dialog = useDialog()
   const sdk = useServerSDK()
+  const mounted = { value: true }
+  onCleanup(() => (mounted.value = false))
   // Every drop, whether a reset event said so, or a list or answer showed a reset that was missed.
   createEffect(
     on(
       () => groupChatDrops(ServerConnection.key(sdk().server)),
-      () => dialog.close(),
+      () => closeUntilGone({ close: () => dialog.closeOwn(), open: () => mounted.value }),
       { defer: true },
     ),
   )
+}
+
+/** Longer than the dialog stack's close, which takes no other close until its 100ms animation ends. */
+const CLOSE_RETRY_MS = 150
+
+/**
+ * Closes the calling dialog, asking again until it is gone. While one dialog closes the stack turns every other close
+ * away: two group chat dialogs stacked (a confirmation over a classmate's session) both ask at a reset, and one of
+ * them is turned away. Asking again once that close is over gets it.
+ *
+ * @param input.close - closes the calling dialog, wherever it is in the stack.
+ * @param input.open - whether the calling dialog is still mounted.
+ * @param input.later - runs the next try once the close in progress is over.
+ */
+export function closeUntilGone(
+  input: { close: () => void; open: () => boolean; later?: (next: () => void) => void },
+  tries = 10,
+) {
+  if (!input.open() || tries === 0) return
+  input.close()
+  const later = input.later ?? ((next: () => void) => void setTimeout(next, CLOSE_RETRY_MS))
+  later(() => closeUntilGone(input, tries - 1))
 }
 
 /**

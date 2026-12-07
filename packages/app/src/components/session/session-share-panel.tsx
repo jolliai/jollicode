@@ -13,8 +13,9 @@
  * never holds a second opinion about who can read.
  *
  * ⚠ IT SHARES ITS CACHE ENTRY WITH THE COACHING GATE, AND THE HEADER'S BUTTON FOLLOWS IT
- * (`use-session-share.ts`), so a write here reaches both at once. It is mounted from the header —
- * the share button and "Share…" — and is the same panel from either.
+ * (`use-session-share.ts`), so a write here reaches both at once. It is mounted from the header's
+ * share button, the one place a session is shared from: at a group's Jolli Code task it also offers
+ * sharing the session into the group's task chat (`GroupShareBand`).
  *
  * ⚠ LAID OUT AS THE WEB'S PANEL IS, BAND FOR BAND — a shared document's dialog: a field to add
  * people at the top, the people with access beneath it with the owner first, and what answered the
@@ -28,6 +29,7 @@
  */
 
 import type { Jolli } from "@opencode-ai/schema/jolli"
+import { ButtonV2 } from "@opencode-ai/ui/v2/button-v2"
 import { Icon as IconV2 } from "@opencode-ai/ui/v2/icon"
 import { TextInputV2 } from "@opencode-ai/ui/v2/text-input-v2"
 import { useMutation } from "@tanstack/solid-query"
@@ -47,6 +49,7 @@ import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { useServerSDK } from "@/context/server-sdk"
 import { assistantIconName } from "@/jolli/assistant-icon"
+import { useTaskHeader } from "@/jolli/assignments"
 import { viewer } from "@/jolli/catalog"
 import { useCourseSession } from "@/jolli/session-binding"
 import {
@@ -57,6 +60,7 @@ import {
   shareCandidates,
   writeRefusal,
 } from "@/jolli/session-share"
+import { useShareToGroup } from "@/jolli/share-to-group"
 import type { Assistant } from "@/jolli/types"
 import {
   courseLabel,
@@ -174,6 +178,7 @@ export function SessionSharePanel(props: { sessionID: string; ref: (element: HTM
       class="flex w-full flex-col outline-none"
       data-component="session-share-panel"
     >
+      <GroupShareBand />
       <Switch>
         <Match when={query.isPending}>
           <Note class="pb-4">{language.t("session.share.loading")}</Note>
@@ -789,6 +794,54 @@ function AccessMenu(props: { name: string; access: Jolli.ShareAccess; busy: bool
         </div>
       </Show>
     </div>
+  )
+}
+
+/**
+ * SHARING THE SESSION INTO ITS GROUP'S TASK CHAT, at the top of the panel, for a session bound to a group's Jolli Code
+ * task the group has not handed in. A card in the chat, not a share row: the people with access below stay as they are.
+ */
+function GroupShareBand() {
+  const language = useLanguage()
+  const binding = useCourseSession()
+  const groupShare = useShareToGroup(
+    useTaskHeader({
+      courseId: () => binding.current()?.courseId,
+      task: binding.task,
+      sessionID: binding.sessionID,
+    }),
+  )
+  return (
+    <Show when={groupShare.group()}>
+      {(group) => (
+        <div class="flex flex-col border-b border-v2-border-border-base" data-component="session-share-group">
+          <span class="select-none px-4 pb-1.5 pt-4 text-[11px] font-[530] uppercase leading-normal tracking-wide text-v2-text-text-muted">
+            {language.t("session.groupShare.action")}
+          </span>
+          <div class="flex min-w-0 items-center gap-3 px-4 pb-3">
+            <span
+              class="flex size-8 shrink-0 items-center justify-center rounded-full bg-v2-background-bg-layer-03 text-v2-icon-icon-muted"
+              aria-hidden="true"
+            >
+              <IconV2 name="assistant-users" class="size-4" />
+            </span>
+            <span class="flex min-w-0 flex-1 flex-col">
+              <span class="truncate text-[13px] font-[530] text-v2-text-text-base">{group().name}</span>
+              <span class="truncate text-[11px] text-v2-text-text-muted">{group().members.join(", ")}</span>
+            </span>
+            <ButtonV2
+              variant="outline"
+              size="small"
+              data-action="session-share-group"
+              disabled={groupShare.sharing()}
+              onClick={() => void groupShare.share()}
+            >
+              {language.t("session.groupShare.confirm")}
+            </ButtonV2>
+          </div>
+        </div>
+      )}
+    </Show>
   )
 }
 

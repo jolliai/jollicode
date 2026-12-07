@@ -1,3 +1,4 @@
+import { GROUP_SESSION_CARD_CHINESE } from "./group-session-card-copy"
 import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 
 import { dict as en } from "./en"
@@ -5,6 +6,7 @@ import { dict as en } from "./en"
 type Keys = keyof typeof en
 
 export const dict = {
+  ...GROUP_SESSION_CARD_CHINESE,
   ...ASSIGNMENT_ORDER_ENGLISH,
   "desktop.menu.app": "Jolli Code",
   "desktop.menu.file": "文件",

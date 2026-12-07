@@ -28,6 +28,8 @@ type Active = {
 }
 
 const Context = createContext<ReturnType<typeof init>>()
+/** The id of the dialog a component renders in, for `useDialog().closeOwn`. */
+const ItemContext = createContext<string>()
 
 function init() {
   const [stack, setStack] = createSignal<Active[]>([])
@@ -113,7 +115,7 @@ function init() {
                   "pointer-events": "none",
                 }}
               >
-                {element()}
+                <ItemContext.Provider value={id}>{element()}</ItemContext.Provider>
               </div>
             </Kobalte.Portal>
           </Kobalte>
@@ -169,6 +171,7 @@ export function DialogProvider(props: ParentProps) {
 
 export function useDialog() {
   const ctx = useContext(Context)
+  const own = useContext(ItemContext)
   const owner = getOwner()
 
   if (!owner) {
@@ -192,6 +195,13 @@ export function useDialog() {
     },
     close() {
       ctx.close()
+    },
+    /**
+     * Closes the dialog the caller renders in, wherever it is in the stack, rather than the one on top. Like `close`,
+     * it is turned away while another dialog is closing; nothing happens outside a dialog or once it is gone.
+     */
+    closeOwn() {
+      if (own !== undefined) ctx.close(own)
     },
   }
 }

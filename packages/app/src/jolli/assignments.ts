@@ -24,7 +24,8 @@ import {
   toRead,
   type TaskBinding,
 } from "@opencode-ai/core/jolli/assignment"
-import { createEffect, createMemo, onCleanup } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { useServerSDK, type ServerSDK } from "@/context/server-sdk"
@@ -186,6 +187,29 @@ export function useTaskHeader(input: {
       listen: (listener) => serverSDK().event.listen((e) => listener(e.details)),
     })
   })
+  // The clock the due date is read against, so what closes then (sharing into the task chat) goes from a page left open
+  // across it. It moves at the due date where the assignment stops there, at every read of the assignment (a due date
+  // moved into the past), and when the window comes back (a timer is late after the machine sleeps).
+  const [now, setNow] = createSignal(Date.now())
+  createEffect(
+    on(
+      () => watched()?.(),
+      () => setNow(Date.now()),
+      { defer: true },
+    ),
+  )
+  makeEventListener(window, "focus", () => setNow(Date.now()))
+  makeEventListener(document, "visibilitychange", () => setNow(Date.now()))
+  createEffect(() => {
+    const answer = watched()?.()
+    now()
+    if (answer?.status !== "ok" || !answer.assignment.stopAtDue || answer.assignment.dueAt === null) return
+    const wait = Date.parse(answer.assignment.dueAt) - Date.now()
+    if (!(wait > 0)) return
+    // A timer waits at most about 24.8 days; a later due date is waited for again from there.
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(wait + 1000, 2 ** 31 - 1))
+    onCleanup(() => clearTimeout(timer))
+  })
   return () => {
     const answer = watched()?.()
     const task = input.task()
@@ -198,6 +222,42 @@ export function useTaskHeader(input: {
       handedIn: !!sessionID && handedInBy(answer.assignment, task, sessionID),
       submitted: participationSubmitted(answer.assignment.tasks[index]),
       workBlocked: participationWorkBlocked(answer.assignment, answer.assignment.tasks[index]),
+      share: groupShareTarget(answer.assignment, answer.assignment.tasks[index], now()),
     }
   }
+}
+
+/** Where a member's session at a group's Jolli Code task is shared to: the group's task chat at the task. */
+export type GroupShareTarget = {
+  assignmentId: string
+  partId: string
+  /** The task chat when a member has opened it; null until then, when sharing opens it first. */
+  groupChatID: string | null
+  groupName: string
+  members: readonly string[]
+  /** When the task chat stops taking messages: the assignment's due date where it stops there, else null. */
+  closesAt: string | null
+}
+
+/**
+ * The task chat a session at `task` may be shared into, or undefined where there is none to share to: not group work,
+ * not a Jolli Code task with a task chat (a gateway that predates task chats names none), a participation task, a
+ * task the group has handed in or turned in, or an assignment past a due date it stops at, whose task chat takes no
+ * more messages. The gateway decides the rest — that the session is the sender's own, at their current group — and
+ * refuses anything else.
+ *
+ * @param now - epoch milliseconds the due date is compared with.
+ */
+export function groupShareTarget(assignment: Jolli.Assignment, task: Jolli.AssignmentTask, now: number) {
+  if (!assignment.group || task.place !== "jolli_code" || task.groupChatID === undefined) return undefined
+  if (task.completionKind === "participation" || task.handedInAt !== null || assignment.turnedIn) return undefined
+  if (assignment.stopAtDue && assignment.dueAt !== null && Date.parse(assignment.dueAt) <= now) return undefined
+  return {
+    assignmentId: assignment.id,
+    partId: task.partId,
+    groupChatID: task.groupChatID,
+    groupName: assignment.group.name,
+    members: assignment.group.members,
+    closesAt: assignment.stopAtDue ? assignment.dueAt : null,
+  } satisfies GroupShareTarget
 }

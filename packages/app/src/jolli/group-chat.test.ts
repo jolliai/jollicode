@@ -20,12 +20,16 @@ import {
   groupChatReadOnlyNotice,
   groupChatRefusal,
   groupChatRefusalKey,
+  cardWithdrawable,
+  sharedSessionView,
   groupChatRefusalNeedsRead,
   groupChatRefusalPasses,
   groupMessagePayload,
   listenGroupChatResets,
   runningGroupTurn,
   canStopGroupAnswer,
+  closeUntilGone,
+  frozenAsTheGroupReadsIt,
 } from "./group-chat"
 import { createVoiceSessions } from "./group-chat-voice"
 import {
@@ -172,6 +176,7 @@ describe("group chat message payloads", () => {
         attachments: [],
         pinnedMaterials: [],
         studioArtifact: undefined,
+        sharedSession: undefined,
         mentions: { userIds: [], all: false },
       })
   })
@@ -186,6 +191,94 @@ describe("group chat message payloads", () => {
     expect(payload.pinnedMaterials).toEqual([{ materialId: 4, title: "Week 1", downloadable: false }])
     expect(payload.studioArtifact).toBeUndefined()
     expect(payload.mentions).toEqual({ userIds: [5], all: true })
+  })
+  test("a shared-session card reads with its state; a frozen one keeps when it was frozen", () => {
+    expect(
+      groupMessagePayload({
+        sharedSession: {
+          publicSessionId: "ses_abc-1",
+          ownerId: 7,
+          title: "Linked list",
+          sharedAt: "2026-12-07T10:00:00.000Z",
+          state: "frozen",
+          frozenAt: "2026-12-07T15:00:00.000Z",
+          messageCount: 42,
+        },
+      }).sharedSession,
+    ).toEqual({
+      sessionID: Jolli.SharedSessionID.make("ses_abc-1"),
+      ownerId: 7,
+      title: "Linked list",
+      state: "frozen",
+      frozenAt: "2026-12-07T15:00:00.000Z",
+      messageCount: 42,
+    })
+    expect(
+      groupMessagePayload({ sharedSession: { publicSessionId: "ses_1", ownerId: 7, title: "T", state: "live" } })
+        .sharedSession,
+    ).toEqual({ sessionID: Jolli.SharedSessionID.make("ses_1"), ownerId: 7, title: "T", state: "live" })
+  })
+  test("a withdrawn card, or one this app can't open, names no session and shows no title", () => {
+    const withdrawn = { ownerId: 7, title: "", state: "withdrawn" as const }
+    for (const sharedSession of [
+      { publicSessionId: "", ownerId: 7, title: "", state: "withdrawn" },
+      { publicSessionId: "ses_1", ownerId: 7, title: "Secret", state: "withdrawn" },
+      { publicSessionId: "ses_1", ownerId: 7, title: "Secret", state: "archived" },
+      { publicSessionId: "../ses", ownerId: 7, title: "Secret", state: "live" },
+      // A withdrawn card sent with its id left out, or null, still shows as one rather than as an empty message.
+      { ownerId: 7, title: "", state: "withdrawn" },
+      { publicSessionId: null, ownerId: 7, title: "", state: "withdrawn" },
+    ]) {
+      const card = groupMessagePayload({ sharedSession }).sharedSession
+      expect(card).toEqual(withdrawn)
+      expect(card?.sessionID).toBeUndefined()
+    }
+    expect(groupMessagePayload({ sharedSession: { title: "no id" } }).sharedSession).toEqual({
+      title: "",
+      state: "withdrawn",
+    })
+    expect(groupMessagePayload({ sharedSession: "not a card" }).sharedSession).toBeUndefined()
+  })
+})
+
+describe("shared-session cards", () => {
+  const card = { sessionID: Jolli.SharedSessionID.make("ses_1"), ownerId: 1, title: "T", state: "live" } as const
+  const chat = { access: "participant", locked: false } as const
+
+  test("only the writer's own standing card offers Withdraw, until the hand-in locks the chat", () => {
+    expect(cardWithdrawable({ own: true, card, chat, halted: false })).toBe(true)
+    expect(cardWithdrawable({ own: true, card: { ...card, state: "frozen" }, chat, halted: false })).toBe(true)
+    for (const input of [
+      { own: false, card, chat, halted: false },
+      { own: true, card: { ownerId: 1, title: "", state: "withdrawn" as const }, chat, halted: false },
+      { own: true, card, chat: { ...chat, locked: true }, halted: false },
+      { own: true, card, chat: { ...chat, access: "reader" as const }, halted: false },
+      { own: true, card, chat: undefined, halted: false },
+      { own: true, card, chat, halted: true },
+    ])
+      expect(cardWithdrawable(input)).toBe(false)
+  })
+
+  test("the viewer reads the session, tells a refusal that stands, and offers Retry for anything else", () => {
+    const session = { title: "T", messages: [] }
+    expect(sharedSessionView({ status: "ok", sharedSession: session })).toEqual({ kind: "read", session })
+    expect(sharedSessionView({ status: "refused", httpStatus: 404, message: "Conversation not found" })).toEqual({
+      kind: "refused",
+      key: "groupChat.sharedSession.unavailable",
+    })
+    expect(sharedSessionView({ status: "refused", httpStatus: 403, code: "sso_required" })).toEqual({
+      kind: "refused",
+      key: "groupChat.refusal.sso",
+    })
+    for (const answer of [
+      undefined,
+      { status: "unreachable" as const },
+      { status: "ok" as const },
+      { status: "refused" as const, httpStatus: 429 },
+      { status: "refused" as const, httpStatus: 400, code: "tenant_resolution_failed" },
+    ])
+      expect(sharedSessionView(answer)).toEqual({ kind: "failed" })
+    expect(sharedSessionView({ status: "signed-out" })).toEqual({ kind: "signed-out" })
   })
 })
 
@@ -207,6 +300,12 @@ describe("group chat refusals", () => {
       "prompt.jolli.refusal.gone",
     )
     expect(groupChatRefusalKey({ status: "refused", code: "agent_busy" }, "send")).toBe("groupChat.busy")
+    expect(groupChatRefusalKey({ status: "refused", code: "session_not_shareable" }, "send")).toBe(
+      "groupChat.refusal.sessionNotShareable",
+    )
+    expect(groupChatRefusalKey({ status: "refused", code: "card_not_withdrawable" }, "action")).toBe(
+      "groupChat.refusal.cardNotWithdrawable",
+    )
     expect(groupChatRefusalKey({ status: "refused", code: "sso_required", httpStatus: 403 }, "open")).toBe(
       "groupChat.refusal.sso",
     )
@@ -295,6 +394,9 @@ describe("group chat refusals", () => {
     expect(groupChatRefusalNeedsRead({ status: "refused", code: "not_allowed", httpStatus: 403 })).toBe(true)
     expect(groupChatRefusalNeedsRead({ status: "refused", httpStatus: 404 })).toBe(true)
     expect(groupChatRefusalNeedsRead({ status: "refused", code: "conversation_submitted", httpStatus: 409 })).toBe(true)
+    // A card turned away has changed since the chat was read: its Withdraw goes once the read shows it.
+    expect(groupChatRefusalNeedsRead({ status: "refused", code: "card_not_withdrawable", httpStatus: 409 })).toBe(true)
+    expect(groupChatRefusalNeedsRead({ status: "refused", code: "session_not_shareable", httpStatus: 409 })).toBe(true)
     expect(groupChatRefusalNeedsRead({ status: "refused", code: "agent_busy", httpStatus: 409 })).toBe(false)
     expect(groupChatRefusalNeedsRead({ status: "signed-out", httpStatus: 401 })).toBe(false)
   })
@@ -735,5 +837,81 @@ describe("what a window holds of a server's group chats", () => {
     emit(0, {})
     expect(groupChatDrops(selected.key)).toBe(drops.selected)
     expect(after).toEqual([other.key, selected.key])
+  })
+})
+
+describe("closing a group chat dialog at a reset", () => {
+  /** The dialog stack as it closes a dialog by its name: no other close while one is under way. */
+  function stack(names: string[]) {
+    const open = [...names]
+    const state = { closing: false }
+    const pending: (() => void)[] = []
+    return {
+      open,
+      close(name: string) {
+        if (state.closing || !open.includes(name)) return
+        state.closing = true
+        open.splice(open.indexOf(name), 1)
+      },
+      /** The close under way ends; then every try that waited runs. */
+      settle() {
+        state.closing = false
+        for (const next of pending.splice(0)) next()
+      },
+      later: (next: () => void) => void pending.push(next),
+    }
+  }
+
+  test("both stacked group chat dialogs go, and a dialog of another kind above them stays", () => {
+    const dialogs = stack(["session", "confirmation", "settings"])
+    // Both ask at once; the stack takes the first and turns the second away.
+    for (const name of ["session", "confirmation"])
+      closeUntilGone({
+        close: () => dialogs.close(name),
+        open: () => dialogs.open.includes(name),
+        later: dialogs.later,
+      })
+    expect(dialogs.open).toEqual(["confirmation", "settings"])
+    dialogs.settle()
+    expect(dialogs.open).toEqual(["settings"])
+    dialogs.settle()
+    expect(dialogs.open).toEqual(["settings"])
+  })
+
+  test("a dialog already gone asks nothing, and the tries end", () => {
+    const closes: number[] = []
+    closeUntilGone({ close: () => closes.push(1), open: () => false })
+    expect(closes).toEqual([])
+    const stuck: (() => void)[] = []
+    closeUntilGone({ close: () => closes.push(1), open: () => true, later: (next) => void stuck.push(next) }, 3)
+    while (stuck.length) stuck.shift()?.()
+    expect(closes).toEqual([1, 1, 1])
+  })
+})
+
+describe("a frozen card's session read by its owner", () => {
+  const session: Jolli.SharedSessionRead = {
+    title: "Linked list",
+    messages: [
+      { id: 0, role: "assistant", content: "What are you working on?", timestamp: "" },
+      { id: 1, role: "user", content: "Reverse it", timestamp: "2026-12-07T14:00:00.000Z" },
+      { id: 2, role: "assistant", content: "Three pointers.", timestamp: "2026-12-07T15:00:00.000Z" },
+      { id: 3, role: "user", content: "Later work", timestamp: "2026-12-07T16:00:00.000Z" },
+    ],
+  }
+
+  test("is cut at the card's time, as the group reads it, the agent's opener kept", () => {
+    expect(frozenAsTheGroupReadsIt(session, "2026-12-07T15:00:00.000Z")).toEqual({
+      ...session,
+      frozenAt: "2026-12-07T15:00:00.000Z",
+      messages: session.messages.slice(0, 3),
+    })
+  })
+
+  test("a read the gateway already cut, a live card, or a time that can't be read is left as it is", () => {
+    const cut = { ...session, frozenAt: "2026-12-07T14:30:00.000Z" }
+    expect(frozenAsTheGroupReadsIt(cut, "2026-12-07T15:00:00.000Z")).toBe(cut)
+    expect(frozenAsTheGroupReadsIt(session, undefined)).toBe(session)
+    expect(frozenAsTheGroupReadsIt(session, "soon")).toBe(session)
   })
 })

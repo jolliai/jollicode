@@ -647,7 +647,6 @@ export function MessageTimeline(props: {
     editing: false,
     menuOpen: false,
     pendingRename: false,
-    pendingShare: false,
   })
   let titleRef: HTMLInputElement | undefined
 
@@ -655,7 +654,6 @@ export function MessageTimeline(props: {
     open: false,
     dismiss: null as "escape" | "outside" | null,
   })
-  let more: HTMLButtonElement | undefined
   let stack: HTMLButtonElement | undefined
   let sharePanel: HTMLDivElement | undefined
   /** A press on the header's own trigger is the trigger's to answer, not an outside dismissal. */
@@ -776,7 +774,6 @@ export function MessageTimeline(props: {
           editing: false,
           menuOpen: false,
           pendingRename: false,
-          pendingShare: false,
         }),
       { defer: true },
     ),
@@ -1591,9 +1588,12 @@ export function MessageTimeline(props: {
                         open={share.open}
                         ref={(element) => {
                           stack = element
-                          // Gone with the button: a child session has none, and "Share…" must anchor to `more` there, not to a detached node.
+                          // The panel opens from this button alone, so it closes when the button goes (the session
+                          // loses its course) rather than anchoring to a detached node.
                           onCleanup(() => {
-                            if (stack === element) stack = undefined
+                            if (stack !== element) return
+                            stack = undefined
+                            setShare({ open: false, dismiss: null })
                           })
                         }}
                         onClick={() => setShare({ open: !share.open, dismiss: null })}
@@ -1621,14 +1621,8 @@ export function MessageTimeline(props: {
                               icon="dot-grid"
                               variant="ghost"
                               class="size-6 rounded-md data-[expanded]:bg-surface-base-active"
-                              classList={{
-                                "bg-surface-base-active": share.open || title.pendingShare,
-                              }}
                               aria-label={language.t("common.moreOptions")}
-                              aria-expanded={title.menuOpen || share.open || title.pendingShare}
-                              ref={(el: HTMLButtonElement) => {
-                                more = el
-                              }}
+                              aria-expanded={title.menuOpen}
                             />
                             <DropdownMenu.Portal>
                               <DropdownMenu.Content
@@ -1638,14 +1632,6 @@ export function MessageTimeline(props: {
                                     event.preventDefault()
                                     setTitle("pendingRename", false)
                                     openTitleEditor()
-                                    return
-                                  }
-                                  if (title.pendingShare) {
-                                    event.preventDefault()
-                                    requestAnimationFrame(() => {
-                                      setShare({ open: true, dismiss: null })
-                                      setTitle("pendingShare", false)
-                                    })
                                   }
                                 }}
                               >
@@ -1657,18 +1643,6 @@ export function MessageTimeline(props: {
                                 >
                                   <DropdownMenu.ItemLabel>{language.t("common.rename")}</DropdownMenu.ItemLabel>
                                 </DropdownMenu.Item>
-                                {/* Only a session bound to a course has anybody to share it with. */}
-                                <Show when={courseSession.current()}>
-                                  <DropdownMenu.Item
-                                    onSelect={() => {
-                                      setTitle({ pendingShare: true, menuOpen: false })
-                                    }}
-                                  >
-                                    <DropdownMenu.ItemLabel>
-                                      {language.t("session.share.action.share")}
-                                    </DropdownMenu.ItemLabel>
-                                  </DropdownMenu.Item>
-                                </Show>
                                 <DropdownMenu.Item onSelect={() => exportSession(id)}>
                                   <DropdownMenu.ItemLabel>{language.t("common.export")}</DropdownMenu.ItemLabel>
                                 </DropdownMenu.Item>
@@ -1700,12 +1674,8 @@ export function MessageTimeline(props: {
                             icon={<IconV2 name="outline-dots" />}
                             variant="ghost-muted"
                             size="large"
-                            state={share.open || title.pendingShare ? "pressed" : undefined}
                             aria-label={language.t("common.moreOptions")}
-                            aria-expanded={title.menuOpen || share.open || title.pendingShare}
-                            ref={(el: HTMLButtonElement) => {
-                              more = el
-                            }}
+                            aria-expanded={title.menuOpen}
                           />
                           <MenuV2.Portal>
                             <MenuV2.Content
@@ -1715,14 +1685,6 @@ export function MessageTimeline(props: {
                                   event.preventDefault()
                                   setTitle("pendingRename", false)
                                   openTitleEditor()
-                                  return
-                                }
-                                if (title.pendingShare) {
-                                  event.preventDefault()
-                                  requestAnimationFrame(() => {
-                                    setShare({ open: true, dismiss: null })
-                                    setTitle("pendingShare", false)
-                                  })
                                 }
                               }}
                             >
@@ -1734,15 +1696,6 @@ export function MessageTimeline(props: {
                               >
                                 {language.t("common.rename")}
                               </MenuV2.Item>
-                              <Show when={courseSession.current()}>
-                                <MenuV2.Item
-                                  onSelect={() => {
-                                    setTitle({ pendingShare: true, menuOpen: false })
-                                  }}
-                                >
-                                  {language.t("session.share.action.share")}...
-                                </MenuV2.Item>
-                              </Show>
                               <MenuV2.Item onSelect={() => exportSession(id)}>
                                 {language.t("common.export")}...
                               </MenuV2.Item>
@@ -1760,7 +1713,7 @@ export function MessageTimeline(props: {
 
                       <KobaltePopover
                         open={share.open}
-                        anchorRef={() => stack ?? more}
+                        anchorRef={() => stack}
                         placement="bottom-end"
                         gutter={settings.general.newLayoutDesigns() ? 6 : 4}
                         modal={false}

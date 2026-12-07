@@ -360,6 +360,142 @@
   font-size: 12px;
   color: var(--v2-text-text-accent);
 }
+.group-chat-session-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(360px, 100%);
+  margin-top: 4px;
+  padding: 14px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 12px;
+  background: var(--v2-background-bg-base);
+  box-shadow: 0 1px 2px var(--v2-overlay-simple-overlay-hover);
+  text-align: start;
+  line-height: 1.4;
+}
+.group-chat-session-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.group-chat-session-card-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--v2-background-bg-layer-03);
+  color: var(--v2-icon-icon-muted, var(--v2-text-text-muted));
+}
+.group-chat-session-card-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.group-chat-session-card-kind {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--v2-text-text-muted);
+}
+/* A state label stays whole on one line; the kind beside it gives way first. */
+.group-chat-session-card-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 1px 8px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--v2-text-text-muted);
+}
+.group-chat-session-card-state[data-state="live"] {
+  border-color: var(--v2-state-border-success);
+  background: var(--v2-state-bg-success);
+  color: var(--v2-state-fg-success);
+}
+.group-chat-session-card-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.group-chat-session-card-state-icon {
+  width: 12px;
+  height: 12px;
+}
+.group-chat-session-card-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--v2-text-text-base);
+}
+.group-chat-session-card-meta {
+  font-size: 12px;
+  color: var(--v2-text-text-muted);
+}
+.group-chat-session-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.group-chat-session-card-actions button:focus-visible {
+  outline: 2px solid var(--v2-border-border-base);
+  outline-offset: 2px;
+}
+.group-chat-session-card[data-state="withdrawn"] {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-style: dashed;
+  border-color: var(--v2-border-border-muted);
+  background: transparent;
+  box-shadow: none;
+  font-size: 13px;
+  color: var(--v2-text-text-muted);
+}
+.group-chat-session-card-withdrawn-icon {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+}
+.group-chat-shared-session-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--v2-text-text-muted);
+}
+.group-chat-shared-session-message {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid var(--v2-border-border-muted);
+  user-select: text;
+}
+.group-chat-shared-session-meta {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 12px;
+  color: var(--v2-text-text-muted);
+}
+.group-chat-shared-session-meta strong {
+  color: var(--v2-text-text-base);
+}
 @media (max-width: 800px) {
   .group-chat-reference-dock {
     position: absolute;

@@ -287,6 +287,8 @@ export async function changeGroupChat(sdk: ServerSDK, chatID: Jolli.GroupChatID,
           ? sdk.client.jolli.groupChatRename({ chatID, title: action.title })
           : action.type === "add"
             ? sdk.client.jolli.groupChatAddPeople({ chatID, userIds: [...action.userIds] })
-            : sdk.client.jolli.groupChatRemovePerson({ chatID, userId: String(action.userId) }))
+            : action.type === "withdraw"
+              ? sdk.client.jolli.groupChatWithdrawCard({ chatID, messageId: String(action.messageId) })
+              : sdk.client.jolli.groupChatRemovePerson({ chatID, userId: String(action.userId) }))
   return decodeChatAnswer(response.data)
 }

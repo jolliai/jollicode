@@ -249,6 +249,28 @@ export const JolliApi = HttpApi.make("jolli").add(
       ),
     )
     .add(
+      HttpApiEndpoint.post("groupChatWithdrawCard", "/jolli/group-chat/:chatID/cards/:messageId/withdraw", {
+        params: { chatID: Jolli.GroupChatID, messageId: Schema.Int },
+        success: Jolli.GroupChatAnswer,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "jolli.groupChatWithdrawCard",
+          summary: "Withdraw the reader's own shared-session card from a task chat",
+        }),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.get("groupChatSharedSession", "/jolli/group-chat/:chatID/shared-session/:sharedSessionID", {
+        params: { chatID: Jolli.GroupChatID, sharedSessionID: Jolli.SharedSessionID },
+        success: Jolli.GroupChatAnswer,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "jolli.groupChatSharedSession",
+          summary: "Read a classmate's session through a card in a task chat, read only",
+        }),
+      ),
+    )
+    .add(
       HttpApiEndpoint.post("groupChatWatch", JolliPaths.groupChatWatch, {
         params: { chatID: Jolli.GroupChatID },
         payload: Schema.Struct({ clientID: Schema.String, active: Schema.Boolean }),

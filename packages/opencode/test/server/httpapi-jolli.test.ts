@@ -923,6 +923,7 @@ describe("jolli HttpApi — an assignment", () => {
 /** What a fake gateway was asked to point each composer at. */
 const targets: unknown[] = []
 const taskChatRequests: unknown[] = []
+const withdrawals: string[] = []
 const groupGateway = Bun.serve({
   port: 0,
   hostname: "127.0.0.1",
@@ -932,6 +933,24 @@ const groupGateway = Bun.serve({
       taskChatRequests.push(await request.json())
       return Response.json({ publicSessionId: "task-chat-1" })
     }
+    if (path === "/api/agent/convos/chat-1/cards/55/withdraw") {
+      withdrawals.push(request.method)
+      return new Response(null, { status: 204 })
+    }
+    if (path === "/api/agent/convos/ses_abc/open")
+      return Response.json({
+        access: "reader",
+        transcript: {
+          title: "Linked list",
+          owner: { userId: 7, name: "Ana" },
+          timeline: [{ kind: "message", id: 1, seq: 1, role: "user", content: "Help", timestamp: "t1" }],
+        },
+      })
+    if (path === "/api/agent/convos/ses_gone/open")
+      return Response.json(
+        { code: "conversation_access_revoked", error: "conversation_access_revoked" },
+        { status: 404 },
+      )
     if (path !== "/api/agent/convos/chat-1/composer-target")
       return Response.json({ error: "Unexpected fake route" }, { status: 404 })
     targets.push(await request.json())
@@ -975,6 +994,34 @@ describe("jolli HttpApi — assignment task chat", () => {
         expect(yield* response.json).toEqual({ status: "refused", httpStatus: 400, code: "invalid_request" })
       }
       expect(taskChatRequests).toHaveLength(calls)
+    }),
+  )
+})
+
+describe("jolli HttpApi — shared session cards", () => {
+  const chat = `/jolli/group-chat/${encodeURIComponent("school:org:chat-1")}`
+
+  groupChats.live("withdraws the reader's own card through the chat's route", () =>
+    Effect.gen(function* () {
+      const response = yield* HttpClientRequest.post(`${chat}/cards/55/withdraw`).pipe(HttpClient.execute)
+      expect(yield* response.json).toEqual({ status: "ok" })
+      expect(withdrawals).toEqual(["POST"])
+    }),
+  )
+
+  groupChats.live("reads a card's session read only, and a refused read never says the chat is gone", () =>
+    Effect.gen(function* () {
+      const read = yield* HttpClientRequest.get(`${chat}/shared-session/ses_abc`).pipe(HttpClient.execute)
+      expect(yield* read.json).toEqual({
+        status: "ok",
+        sharedSession: {
+          title: "Linked list",
+          ownerName: "Ana",
+          messages: [{ id: 1, role: "user", content: "Help", timestamp: "t1" }],
+        },
+      })
+      const gone = yield* HttpClientRequest.get(`${chat}/shared-session/ses_gone`).pipe(HttpClient.execute)
+      expect(yield* gone.json).toMatchObject({ status: "refused", httpStatus: 404 })
     }),
   )
 })

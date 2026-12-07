@@ -672,7 +672,9 @@ export const performAction = Effect.fn("Jolli.groupChat.action")(function* (
             ? { method: "PATCH", suffix: "", body: { title: action.title } }
             : action.type === "add"
               ? { method: "POST", suffix: "/participants", body: { userIds: action.userIds } }
-              : { method: "DELETE", suffix: `/participants/${action.userId}`, body: undefined }
+              : action.type === "withdraw"
+                ? { method: "POST", suffix: `/cards/${action.messageId}/withdraw`, body: undefined }
+                : { method: "DELETE", suffix: `/participants/${action.userId}`, body: undefined }
   yield* Effect.tryPromise({
     try: (signal) =>
       fetchGroupResource(target.request, target.path + operation.suffix, operation.method, operation.body, signal).then(
@@ -739,6 +741,91 @@ export const openTaskChat = Effect.fn("Jolli.groupChat.openTaskChat")(function* 
     catch: asError,
   })
 })
+
+const SharedTranscript = Schema.Struct({
+  title: Schema.NullOr(Schema.String).pipe(Schema.optional),
+  owner: Schema.Struct({ name: Schema.String }).pipe(Schema.optional),
+  courseAssistantName: Schema.String.pipe(Schema.optional),
+  /** What the agent said first, outside the timeline: without it a reader sees a reply to nothing. */
+  opener: Schema.NullOr(Schema.String).pipe(Schema.optional),
+  createdAt: Schema.String.pipe(Schema.optional),
+  frozenAt: Schema.String.pipe(Schema.optional),
+  /** Only the owner's messages and the agent's answers are read. Tool calls and other items are skipped. */
+  timeline: Schema.Array(Schema.Unknown),
+})
+/** The owner's own read is their session's detail: the whole timeline, with the opener in its config. */
+const SharedDetail = Schema.Struct({
+  ...SharedTranscript.fields,
+  config: Schema.Struct({ opener: Schema.NullOr(Schema.String).pipe(Schema.optional) }).pipe(Schema.optional),
+})
+const SharedOpened = Schema.Union([
+  Schema.Struct({ access: Schema.Literal("reader"), transcript: SharedTranscript }),
+  // The card's own owner opening it reads their own session.
+  Schema.Struct({ access: Schema.Literals(["owner", "participant"]), detail: SharedDetail }),
+])
+const SharedItem = Schema.Struct({
+  kind: Schema.Literal("message"),
+  id: Schema.Int,
+  role: Schema.Literals(["user", "assistant"]),
+  content: Schema.String,
+  timestamp: Schema.String,
+})
+
+/**
+ * A classmate's Jolli Code session, read through a card in the task chat `chatID`: read only, and only what the gateway
+ * admits through the card, up to its cut on a frozen one. The chat only places the read in its org; the gateway decides
+ * who may read the session.
+ *
+ * ⚠ A refusal here speaks for the card, never for the chat: callers map it with {@link sharedSessionFailure}.
+ */
+export const readSharedSession = Effect.fn("Jolli.groupChat.readSharedSession")(function* (
+  request: GatewayRequest,
+  chatID: Jolli.GroupChatID,
+  sharedSessionID: Jolli.SharedSessionID,
+) {
+  const scoped = chatRequest(request, chatID).request
+  const path = `/api/agent/convos/${encodeURIComponent(sharedSessionID)}/open`
+  return yield* Effect.tryPromise({
+    try: async (signal): Promise<Jolli.SharedSessionRead> => {
+      const opened = Schema.decodeUnknownSync(SharedOpened)(
+        await groupJson(await fetchGroupResource(scoped, path, "GET", undefined, signal), path),
+      )
+      const read = "transcript" in opened ? opened.transcript : opened.detail
+      const openerText = "transcript" in opened ? opened.transcript.opener : opened.detail.config?.opener
+      const opener: Jolli.SharedSessionMessage[] = openerText?.trim()
+        ? [{ id: 0, role: "assistant", content: openerText, timestamp: read.createdAt ?? "" }]
+        : []
+      const messages = read.timeline.flatMap((item) =>
+        Option.toArray(Schema.decodeUnknownOption(SharedItem)(item))
+          // A round that only called tools leaves an answer with no words; there is nothing in it to read.
+          .filter((message) => message.content.trim() !== "")
+          .map((message) => ({
+            id: message.id,
+            role: message.role,
+            content: message.content,
+            timestamp: message.timestamp,
+          })),
+      )
+      return {
+        title: read.title ?? "",
+        ...(read.owner ? { ownerName: read.owner.name } : {}),
+        ...(read.courseAssistantName ? { assistantName: read.courseAssistantName } : {}),
+        ...(read.frozenAt ? { frozenAt: read.frozenAt } : {}),
+        messages: [...opener, ...messages],
+      }
+    },
+    catch: asError,
+  })
+})
+
+/**
+ * What a failed shared-session read means: {@link groupChatFailure}, except that nothing it answers says the chat is
+ * gone. A card's session the reader can't read (withdrawn, frozen out, or never theirs to read) leaves the chat open.
+ */
+export function sharedSessionFailure(error: unknown): Jolli.GroupChatAnswer {
+  const answer = groupChatFailure(error)
+  return answer.status === "revoked" ? { ...answer, status: "refused" } : answer
+}
 
 export const people = Effect.fn("Jolli.groupChat.people")(function* (request: GatewayRequest, courseId: string) {
   const course = parseOrgScopedId(courseId)

@@ -130,6 +130,8 @@ import type {
   JolliGroupChatsErrors,
   JolliGroupChatShareAddErrors,
   JolliGroupChatShareAddResponses,
+  JolliGroupChatSharedSessionErrors,
+  JolliGroupChatSharedSessionResponses,
   JolliGroupChatShareErrors,
   JolliGroupChatShareGroupRemoveErrors,
   JolliGroupChatShareGroupRemoveResponses,
@@ -147,6 +149,8 @@ import type {
   JolliGroupChatVoiceReleaseResponses,
   JolliGroupChatWatchErrors,
   JolliGroupChatWatchResponses,
+  JolliGroupChatWithdrawCardErrors,
+  JolliGroupChatWithdrawCardResponses,
   JolliGroupTaskChatOpenErrors,
   JolliGroupTaskChatOpenResponses,
   JolliReferenceErrors,
@@ -154,6 +158,7 @@ import type {
   JolliReferenceResponses,
   JolliShareAddErrors,
   JolliShareAddResponses,
+  JolliSharedSessionId,
   JolliShareErrors,
   JolliShareReadersErrors,
   JolliShareReadersResponses,
@@ -2106,6 +2111,7 @@ export class Jolli extends HeyApiClient {
       attachmentIds?: Array<number>
       pinnedMaterialIds?: Array<number>
       modelId?: string
+      sharedSessionId?: JolliSharedSessionId
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -2123,6 +2129,7 @@ export class Jolli extends HeyApiClient {
             { in: "body", key: "attachmentIds" },
             { in: "body", key: "pinnedMaterialIds" },
             { in: "body", key: "modelId" },
+            { in: "body", key: "sharedSessionId" },
           ],
         },
       ],
@@ -2136,6 +2143,70 @@ export class Jolli extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Withdraw the reader's own shared-session card from a task chat
+   */
+  public groupChatWithdrawCard<ThrowOnError extends boolean = false>(
+    parameters: {
+      chatID: JolliGroupChatId
+      messageId: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "chatID" },
+            { in: "path", key: "messageId" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      JolliGroupChatWithdrawCardResponses,
+      JolliGroupChatWithdrawCardErrors,
+      ThrowOnError
+    >({
+      url: "/jolli/group-chat/{chatID}/cards/{messageId}/withdraw",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Read a classmate's session through a card in a task chat, read only
+   */
+  public groupChatSharedSession<ThrowOnError extends boolean = false>(
+    parameters: {
+      chatID: JolliGroupChatId
+      sharedSessionID: JolliSharedSessionId
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "chatID" },
+            { in: "path", key: "sharedSessionID" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      JolliGroupChatSharedSessionResponses,
+      JolliGroupChatSharedSessionErrors,
+      ThrowOnError
+    >({
+      url: "/jolli/group-chat/{chatID}/shared-session/{sharedSessionID}",
+      ...options,
+      ...params,
     })
   }
 

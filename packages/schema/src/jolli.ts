@@ -835,6 +835,9 @@ export const AssignmentAnswer = Schema.Struct({
 
 export {
   GroupChatID,
+  SharedSessionID,
+  SharedSessionMessage,
+  SharedSessionRead,
   ChatPerson,
   ChatAlias,
   ChatAssistant,

@@ -3960,6 +3960,19 @@ export type JolliAssignmentChat = {
   writeRefreshAfterMs?: number | null
 }
 
+export type JolliSharedSessionRead = {
+  title: string
+  ownerName?: string
+  assistantName?: string
+  frozenAt?: string
+  messages: Array<{
+    id: number
+    role: "user" | "assistant"
+    content: string
+    timestamp: string
+  }>
+}
+
 export type JolliReferenceTarget =
   | {
       kind: "group"
@@ -4014,6 +4027,8 @@ export type JolliReferenceRequest = {
   reference: JolliReference
   operation: "read" | "content" | "page" | "map" | "plan"
 }
+
+export type JolliSharedSessionId = string
 
 export type JolliCatalogStatus = "ok" | "unreachable"
 
@@ -8070,6 +8085,7 @@ export type JolliGroupChatCancelResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -8187,6 +8203,7 @@ export type JolliGroupChatResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -8306,6 +8323,7 @@ export type JolliGroupChatRenameResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -8425,6 +8443,7 @@ export type JolliGroupChatAddPeopleResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -8543,6 +8562,7 @@ export type JolliGroupChatRemovePersonResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -8663,6 +8683,7 @@ export type JolliGroupChatReadResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -8782,6 +8803,7 @@ export type JolliGroupChatTargetResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -8899,6 +8921,7 @@ export type JolliGroupChatFeaturesResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -9014,6 +9037,7 @@ export type JolliReferenceResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -9131,6 +9155,7 @@ export type JolliGroupChatMaterialsResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -9248,6 +9273,7 @@ export type JolliGroupChatShareResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -9372,6 +9398,7 @@ export type JolliGroupChatShareAddResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -9490,6 +9517,7 @@ export type JolliGroupChatShareRemoveResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -9610,6 +9638,7 @@ export type JolliGroupChatShareGroupRemoveResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -9730,6 +9759,7 @@ export type JolliGroupChatAttachmentStatusResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -10009,6 +10039,7 @@ export type JolliGroupChatsResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -10129,6 +10160,7 @@ export type JolliGroupChatCreateResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -10282,6 +10314,7 @@ export type JolliGroupChatPeopleResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
@@ -10298,6 +10331,7 @@ export type JolliGroupChatPostData = {
     attachmentIds?: Array<number>
     pinnedMaterialIds?: Array<number>
     modelId?: string
+    sharedSessionId?: JolliSharedSessionId
   }
   path: {
     chatID: JolliGroupChatId
@@ -10408,11 +10442,253 @@ export type JolliGroupChatPostResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
 
 export type JolliGroupChatPostResponse = JolliGroupChatPostResponses[keyof JolliGroupChatPostResponses]
+
+export type JolliGroupChatWithdrawCardData = {
+  body?: never
+  path: {
+    chatID: JolliGroupChatId
+    messageId: string
+  }
+  query?: never
+  url: "/jolli/group-chat/{chatID}/cards/{messageId}/withdraw"
+}
+
+export type JolliGroupChatWithdrawCardErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type JolliGroupChatWithdrawCardError = JolliGroupChatWithdrawCardErrors[keyof JolliGroupChatWithdrawCardErrors]
+
+export type JolliGroupChatWithdrawCardResponses = {
+  /**
+   * Success
+   */
+  200: {
+    status: "ok" | "unreachable" | "refused" | "revoked" | "unsupported" | "signed-out"
+    code?: string
+    httpStatus?: number
+    message?: string
+    complete?: boolean
+    resource?: unknown
+    source?: "server" | "cache"
+    validatedAt?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+    truncated?: boolean
+    enabledCourseIds?: Array<string>
+    chat?: {
+      id: JolliGroupChatId
+      title: string
+      viewerId: number
+      webBaseUrl?: string
+      courseId: string
+      access: "owner" | "participant" | "reader"
+      processing: boolean
+      locked?: boolean
+      shareBlocked?: boolean
+      group: {
+        assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
+        ownerId?: number
+        participants: Array<{
+          userId: number
+          name: string
+          picture?: string
+          role?: string
+          creator?: boolean
+        }>
+        formerPeople: Array<{
+          userId: number
+          name: string
+          picture?: string
+          role?: string
+          creator?: boolean
+        }>
+        aliases: Array<{
+          alias: string
+          userId: number
+        }>
+        mentionable?: Array<{
+          id: number
+          name: string
+        }>
+        turns?: Array<{
+          turnId: number
+          mode: string
+          assistantId: number
+          askerId: number
+          triggerSeq: number
+        }>
+        composerTargetAssistantId?: number
+        lastReadSeq?: number
+      }
+      messages: Array<{
+        kind: "message"
+        id: number
+        seq: number
+        turnId: number
+        role: string
+        content: string
+        authorId?: number
+        payload?: unknown
+        timestamp: string
+        incomplete?: boolean
+      }>
+    }
+    chats?: Array<{
+      id: JolliGroupChatId
+      title: string
+      courseId: string
+      courseCode: string
+      updatedAt: string
+      participantCount: number
+      unreadCount: number
+      processing: boolean
+      ownership: string
+    }>
+    people?: Array<{
+      userId: number
+      name: string
+      picture?: string
+      role?: string
+      creator?: boolean
+    }>
+    createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
+    owner?: string
+  }
+}
+
+export type JolliGroupChatWithdrawCardResponse =
+  JolliGroupChatWithdrawCardResponses[keyof JolliGroupChatWithdrawCardResponses]
+
+export type JolliGroupChatSharedSessionData = {
+  body?: never
+  path: {
+    chatID: JolliGroupChatId
+    sharedSessionID: JolliSharedSessionId
+  }
+  query?: never
+  url: "/jolli/group-chat/{chatID}/shared-session/{sharedSessionID}"
+}
+
+export type JolliGroupChatSharedSessionErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type JolliGroupChatSharedSessionError =
+  JolliGroupChatSharedSessionErrors[keyof JolliGroupChatSharedSessionErrors]
+
+export type JolliGroupChatSharedSessionResponses = {
+  /**
+   * Success
+   */
+  200: {
+    status: "ok" | "unreachable" | "refused" | "revoked" | "unsupported" | "signed-out"
+    code?: string
+    httpStatus?: number
+    message?: string
+    complete?: boolean
+    resource?: unknown
+    source?: "server" | "cache"
+    validatedAt?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+    truncated?: boolean
+    enabledCourseIds?: Array<string>
+    chat?: {
+      id: JolliGroupChatId
+      title: string
+      viewerId: number
+      webBaseUrl?: string
+      courseId: string
+      access: "owner" | "participant" | "reader"
+      processing: boolean
+      locked?: boolean
+      shareBlocked?: boolean
+      group: {
+        assignmentGroupId?: number
+        assignmentChat?: JolliAssignmentChat
+        ownerId?: number
+        participants: Array<{
+          userId: number
+          name: string
+          picture?: string
+          role?: string
+          creator?: boolean
+        }>
+        formerPeople: Array<{
+          userId: number
+          name: string
+          picture?: string
+          role?: string
+          creator?: boolean
+        }>
+        aliases: Array<{
+          alias: string
+          userId: number
+        }>
+        mentionable?: Array<{
+          id: number
+          name: string
+        }>
+        turns?: Array<{
+          turnId: number
+          mode: string
+          assistantId: number
+          askerId: number
+          triggerSeq: number
+        }>
+        composerTargetAssistantId?: number
+        lastReadSeq?: number
+      }
+      messages: Array<{
+        kind: "message"
+        id: number
+        seq: number
+        turnId: number
+        role: string
+        content: string
+        authorId?: number
+        payload?: unknown
+        timestamp: string
+        incomplete?: boolean
+      }>
+    }
+    chats?: Array<{
+      id: JolliGroupChatId
+      title: string
+      courseId: string
+      courseCode: string
+      updatedAt: string
+      participantCount: number
+      unreadCount: number
+      processing: boolean
+      ownership: string
+    }>
+    people?: Array<{
+      userId: number
+      name: string
+      picture?: string
+      role?: string
+      creator?: boolean
+    }>
+    createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
+    owner?: string
+  }
+}
+
+export type JolliGroupChatSharedSessionResponse =
+  JolliGroupChatSharedSessionResponses[keyof JolliGroupChatSharedSessionResponses]
 
 export type JolliGroupChatWatchData = {
   body?: {
@@ -10528,6 +10804,7 @@ export type JolliGroupChatWatchResponses = {
       creator?: boolean
     }>
     createdId?: JolliGroupChatId
+    sharedSession?: JolliSharedSessionRead
     owner?: string
   }
 }
