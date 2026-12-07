@@ -10,6 +10,7 @@ import { DialogIntegration } from "../../component/dialog-integration"
 import { useConnected } from "../../component/use-connected"
 import { useClient, useHostExtension, type InteractiveCourseTask } from "../../context/client"
 import { useData } from "../../context/data"
+import { useLocal } from "../../context/local"
 import { useLocation } from "../../context/location"
 import { usePromptRef } from "../../context/prompt"
 import { useRoute } from "../../context/route"
@@ -42,7 +43,7 @@ export default Plugin.define({
       readonly api: () => OpenCodeClient
       readonly request: () => InteractiveCourseTask | undefined
       readonly location: () => LocationRef
-      readonly onIdle: (sessionID: string, handler: () => void) => () => void
+      readonly busy: (sessionID: string) => boolean
       readonly sources: AnswerSourcesStore
       readonly connected: () => boolean
     }>()
@@ -60,6 +61,7 @@ export default Plugin.define({
         const connected = useConnected()
         const host = useHostExtension()
         const plugins = usePlugin()
+        const local = useLocal()
         const promptRef = usePromptRef()
 
         const location = () => currentLocation.ref ?? data.location.default()
@@ -127,10 +129,7 @@ export default Plugin.define({
           api: () => client.api,
           request: () => client.interactiveCourseTask,
           location,
-          onIdle: (sessionID, handler) =>
-            client.event.on("session.status", (event) => {
-              if (event.data.sessionID === sessionID && event.data.status.type === "idle") handler()
-            }),
+          busy: (sessionID) => data.session.status(sessionID) === "running",
           sources: createAnswerSources({
             api: () => client.api,
             location,
@@ -251,6 +250,15 @@ export default Plugin.define({
               // Like a typed start: only the student's own Enter opens a course chat.
               if (!input.interactive || !startsCourse(input.model) || !courses.assistant()?.opensConversation)
                 return undefined
+              // The host checks a typed prompt's model before sending; an empty Enter only reaches this hook, so check here.
+              if (!local.model.available({ providerID: input.model.providerID, modelID: input.model.id })) {
+                toast.show({
+                  title: "Model unavailable",
+                  message: `${input.model.providerID}/${input.model.id} is not available in this session's location`,
+                  variant: "warning",
+                })
+                return Promise.resolve(false)
+              }
               return courseStart.start(input).then((sessionID) => {
                 if (sessionID) route.navigate({ type: "session", sessionID })
                 return !!sessionID
@@ -413,7 +421,7 @@ export default Plugin.define({
                       courseId={courseId()}
                       request={request()}
                       location={current().location()}
-                      onSettled={(handler) => current().onIdle(input.sessionID, handler)}
+                      busy={() => current().busy(input.sessionID)}
                     />
                   )}
                 </Show>

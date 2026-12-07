@@ -3,8 +3,9 @@ import { useLayout } from "@/shell/state/layout"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
 import { isServerFailed } from "@/runtime/server/health-machine"
 import { usePluginServers } from "@/runtime/plugin/servers"
+import { useSessionScope } from "@/runtime/plugin/builtin-contracts"
 import { createProjectSessionActions } from "@/shell/tabs/project-sessions"
-import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js"
 import { pathKey } from "@/workspaces/path-key"
 import { addProjects } from "./projects/add"
 import {
@@ -83,12 +84,16 @@ export function createHomeController() {
     if (!ctx) return dispatch({ type: "project.added", attempt: effect.attempt, project: undefined })
 
     void addProjects(ctx, [...effect.directories]).then(
-      (project) =>
+      (project) => {
         send({
           type: "project.added",
           attempt: effect.attempt,
           project: project && { id: project.id, worktree: project.worktree },
-        }),
+        })
+
+        // Only a project that was added was picked; a failed add leaves the course scope as it is.
+        if (project) projectPicked()
+      },
       () => dispatch({ type: "project.added", attempt: effect.attempt, project: undefined }),
     )
   }
@@ -103,6 +108,33 @@ export function createHomeController() {
   onCleanup(() => dispatch({ type: "disposed" }))
 
   const selection = createMemo(() => selectHomeSelection(machine()), undefined, { equals: sameHomeSelection })
+
+  // JOLLI: a built-in's session scope and the project selection replace each other. A scope that becomes active
+  // clears the project; a project the person picks clears the scope.
+  const sessionScope = useSessionScope()
+  createEffect(
+    on(
+      () => {
+        const key = selection().server
+
+        return key && sessionScope()?.active(key)
+      },
+      (active, previous) => {
+        const current = untrack(selection)
+
+        if (active && active !== previous && current.server && current.directory)
+          send({ type: "server.focused", server: current.server })
+      },
+    ),
+  )
+
+  // JOLLI: picking a project replaces a built-in's scope, such as a course. Asked by the actions that pick one, not on
+  // every selection change: focusing another server restores its project without the person picking it.
+  const projectPicked = () => {
+    const current = selection()
+
+    if (current.server && current.directory) sessionScope()?.projectSelected?.(current.server)
+  }
 
   const focusedServer = createMemo(() => {
     const key = selection().server
@@ -142,8 +174,10 @@ export function createHomeController() {
       selected: selectedProject,
       newSession: newSessionProject,
       forServer: (conn: ServerConnection.Any) => global.serverCtx(ServerConnection.key(conn))?.projects.used() ?? [],
-      select: (conn: ServerConnection.Any, directory: string) =>
-        send({ type: "project.toggled", server: ServerConnection.key(conn), directory }),
+      select: (conn: ServerConnection.Any, directory: string) => {
+        send({ type: "project.toggled", server: ServerConnection.key(conn), directory })
+        projectPicked()
+      },
       add: (conn: ServerConnection.Any, directories: string[]) =>
         send({ type: "project.add", server: ServerConnection.key(conn), directories }),
       openNewSession: () => {

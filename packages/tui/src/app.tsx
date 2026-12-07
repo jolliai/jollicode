@@ -683,7 +683,8 @@ function App() {
     if (session) active = { id: session.id, title: session.title }
     if (!terminalTitleEnabled()) return
 
-    // JOLLI: the product name and its "JC" short form come from the brand, not "OpenCode"/"OC".
+    // JOLLI: the product name comes from the brand. "JC | " is Jolli Code's fixed title prefix for "OC | ";
+    // `script/rebrand.ts` keeps "OC | " from coming back.
     if (route.data.type === "home") {
       setTerminalTitle(renderer, Brand.name)
       return

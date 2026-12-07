@@ -3,6 +3,7 @@ import path from "node:path"
 import { app } from "electron"
 import type { Endpoint } from "@opencode/client/service"
 import { CHANNEL } from "../constants"
+import { serviceVersion } from "./cli-version"
 
 // The main thread idles between showing the first window and evaluating the main bundle, waiting
 // for the renderer's asset requests. That slot is long enough to find out whether a compatible
@@ -13,10 +14,16 @@ let probe: Promise<Endpoint | undefined> | undefined
 
 export function startSidecarProbe() {
   if (!app.isPackaged) return
-  const version = CHANNEL === "beta" ? undefined : bundledVersion()
+  const version = bundledVersion()
 
   if (version === "") return
-  probe = import("@opencode/client/service").then(({ Service }) => Service.discover({ version })).catch(() => undefined)
+  probe = discover(version).catch(() => undefined)
+}
+
+async function discover(version: string) {
+  const { Service } = await import("@opencode/client/service")
+
+  return Service.discover({ version: serviceVersion({ channel: CHANNEL, mode: "initial", version }) })
 }
 
 /** The probe's result, once: a later connect must not adopt a service that may have exited since boot. */

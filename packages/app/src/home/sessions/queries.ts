@@ -1,4 +1,5 @@
 import type { SessionInfo } from "@opencode/client/promise"
+import type { BuiltinSessionScope } from "@opencode/plugin/gui/builtin"
 import { queryOptions, skipToken } from "@tanstack/solid-query"
 import type { ServerConnection } from "@/runtime/server/registry"
 import type { ServerCtx } from "@/runtime/server/runtime"
@@ -24,6 +25,42 @@ export function homeSessionsQuery(conn: ServerConnection.Any | undefined, ctx: S
     gcTime: Infinity,
     refetchOnMount: true,
     refetchOnReconnect: true,
+    select: selectSessions,
+  })
+}
+
+/**
+ * A built-in's session scope on a server, such as one course's sessions: as many of its newest sessions as Home's own
+ * index reads (`limit`), following its pages. Home searches what it loaded, so the scope reaches as far as the index.
+ */
+export function scopeSessionsQuery(
+  server: ServerConnection.Key | undefined,
+  scope: BuiltinSessionScope | undefined,
+  active: string | undefined,
+  limit: number,
+) {
+  return queryOptions({
+    queryKey: ["home-scope-sessions", server, active] as const,
+    queryFn:
+      server && scope && active
+        ? async ({ signal }) => {
+            // As long as Home's own fetch may take; a scope that never answers fails like it.
+            const bounded = AbortSignal.any([signal, AbortSignal.timeout(HOME_SESSIONS_FETCH_TIMEOUT_MS)])
+
+            const read = async (gathered: SessionInfo[], cursor?: string): Promise<SessionInfo[]> => {
+              const first = { server, scope: active, limit: limit - gathered.length }
+              const page = await scope.load(cursor ? { ...first, cursor } : first, { signal: bounded })
+
+              const sessions = [...gathered, ...page.data]
+
+              return page.next && page.data.length > 0 && sessions.length < limit ? read(sessions, page.next) : sessions
+            }
+
+            return read([])
+          }
+        : skipToken,
+    retry: false,
+    gcTime: 30_000,
     select: selectSessions,
   })
 }

@@ -181,7 +181,8 @@ const adopt = Effect.fn("BackgroundService.adopt")(function* (
   )
 
   yield* Effect.logInfo("v2 CLI background service ready", {
-    version: setup.version,
+    // The exact version this connect required, or the bundled one a newer service may exceed.
+    version: setup.version === undefined ? undefined : setup.cli.version,
     runningVersion,
     probed,
     ...endpoint(url.origin),

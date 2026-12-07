@@ -45,6 +45,7 @@ import { SessionHeaderSeparator } from "./header/separator"
 import { createSessionHeaderFit } from "./header/fit"
 import { SessionWorkingIndicator } from "./header/session-working-indicator"
 import { CollapsedSidebarToggleSpace } from "@/shell/sidebar-toggle"
+import { useSessionLabel } from "@/runtime/plugin/builtin-contracts"
 import "./session-identity-header.css"
 
 const SessionHeaderCollapse = createContext<() => number>(() => 0)
@@ -574,6 +575,8 @@ export function useOpenSessionRoute() {
 
 export function SessionIdentityHeader(props: { sessionID: string; session?: SessionInfo }) {
   const server = useServer()
+  // JOLLI: a built-in may put text before the title, such as the session's course code.
+  const label = useSessionLabel()
   const tabs = useTabs()
   const language = useLanguage()
   const pending = createMemo(() => tabs.pendingSession(server.key, props.sessionID))
@@ -681,7 +684,7 @@ export function SessionIdentityHeader(props: { sessionID: string; session?: Sess
                 class="w-fit truncate rounded-[6px] px-1 py-1.5 text-[13px] font-[530] leading-4 tracking-[-0.04px] text-v2-text-text-base"
                 classList={{ "max-w-[45%] shrink-0": !!parentID() }}
               >
-                {value()}
+                {label(server.key, props.session ?? server.ctx.data.session.get(props.sessionID), value())}
               </h1>
             )}
           </Show>

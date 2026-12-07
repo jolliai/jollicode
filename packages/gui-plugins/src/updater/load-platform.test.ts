@@ -5,17 +5,19 @@ import { join } from "node:path"
 import { Effect } from "effect"
 import { loadPlatform } from "./load-platform"
 
-test("a packaged Jolli build with an update feed leaves the desktop updater disabled", async () => {
+// JOLLI: only prod and beta builds update, from Jolli's release repositories. Loading the enabled platform needs
+// Electron, so these cover the builds that stay off.
+test.each([
+  { packaged: true, channel: "dev" },
+  { packaged: true, channel: "local" },
+  { packaged: false, channel: "prod" },
+])("a $channel build (packaged: $packaged) leaves the desktop updater disabled", async (build) => {
   const resources = await mkdtemp(join(tmpdir(), "jolli-update-"))
 
   try {
-    await Bun.write(join(resources, "app-update.yml"), "provider: generic\nurl: https://example.test/releases\n")
+    await Bun.write(join(resources, "app-update.yml"), "provider: github\nowner: jolliai\nrepo: jollicode-releases\n")
 
-    const platform = await Effect.runPromise(
-      loadPlatform({ packaged: true, channel: "prod" }, resources, {
-        installOnQuit: false,
-      }),
-    )
+    const platform = await Effect.runPromise(loadPlatform(build, resources, { installOnQuit: false }))
 
     expect(platform).toBeUndefined()
   } finally {

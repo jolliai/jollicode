@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "8118ceb2-5ecd-4c92-bbb8-7ee3f8a77113",
-  "prevIds": ["d007047d-d5c5-4407-89a1-14056371d04d"],
+  "id": "aeea4ecc-a092-48bd-ab66-a9084e6d2009",
+  "prevIds": ["8118ceb2-5ecd-4c92-bbb8-7ee3f8a77113"],
   "ddl": [
     {
       "name": "account_state",
@@ -3467,6 +3467,28 @@
       "where": "\"session_v2\".\"time_suspended\" is not null",
       "origin": "manual",
       "name": "session_v2_time_suspended_idx",
+      "entityType": "indexes",
+      "table": "session_v2"
+    },
+    {
+      "columns": [
+        {
+          "value": "json_extract(\"metadata\", '$.jolli.courseId')",
+          "isExpression": true
+        },
+        {
+          "value": "time_updated",
+          "isExpression": false
+        },
+        {
+          "value": "id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": "\"session_v2\".\"parent_id\" is null and json_extract(\"session_v2\".\"metadata\", '$.jolli.courseId') is not null",
+      "origin": "manual",
+      "name": "session_v2_jolli_course_idx",
       "entityType": "indexes",
       "table": "session_v2"
     },

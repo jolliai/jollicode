@@ -234,9 +234,11 @@ export function getConfig() {
   const channel = resolveChannel()
   const base = getBase(channel)
 
+  // JOLLI: releases come from Jolli's GitHub release repositories, prod from its own and every other channel from beta's.
   const publish = {
-    provider: "generic" as const,
-    url: `https://opencode.ai/update/api/${channel === "prod" ? "latest" : channel}/desktop/opencode/`,
+    provider: "github" as const,
+    owner: Brand.org,
+    repo: channel === "prod" ? "jollicode-releases" : "jollicode-releases-beta",
     channel: "latest",
   }
 

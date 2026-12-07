@@ -3,7 +3,9 @@ import { marks } from "./lifecycle/marks"
 import { app } from "electron"
 import { acquireApplicationLock, configureApplication } from "./lifecycle/configure"
 import { captureLaunchLinks } from "./lifecycle/launch-links"
+import { applySmoothScrolling } from "./native/smooth-scrolling"
 import { startSidecarProbe } from "./service/sidecar-probe"
+import { migrateJolliState } from "./storage/jolli-state"
 import { registerStorageSnapshotHandler } from "./storage/snapshot"
 import { createEarlyWindow, earlyWindowClosed } from "./windows/early"
 import { rendererAssetsServed } from "./windows/protocol"
@@ -16,6 +18,10 @@ import { registerRendererScheme } from "./windows/scheme"
 configureApplication()
 
 if (acquireApplicationLock()) {
+  // JOLLI: v1 state moves to v2's names under the lock, so a v1 instance still running cannot write it meanwhile, and
+  // before anything reads the settings store, which caches what it read first.
+  migrateJolliState(app.getPath("userData"))
+  applySmoothScrolling()
   captureLaunchLinks()
   registerRendererScheme()
   // Window first, then the bundle: starting the import before ready delays ready itself, because the

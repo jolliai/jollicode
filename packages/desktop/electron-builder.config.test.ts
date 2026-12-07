@@ -68,10 +68,11 @@ test.each(channels)("channel identity for $channel", ({ channel, appId, feed, na
   expect(config.extraMetadata?.name).toBe(packageName)
   expect(config.deb?.packageName).toBe(packageName)
   expect(config.rpm?.packageName).toBe(packageName)
-  // Every published channel updates from its own feed on the update service.
+  // JOLLI: prod updates from Jolli's release repository, every other channel from the beta one.
   expect(config.publish).toEqual({
-    provider: "generic",
-    url: `https://opencode.ai/update/api/${feed}/desktop/opencode/`,
+    provider: "github",
+    owner: "jolliai",
+    repo: feed === "latest" ? "jollicode-releases" : "jollicode-releases-beta",
     channel: "latest",
   })
   expect(config.extraMetadata?.desktopName).toBe(`${appId}.desktop`)

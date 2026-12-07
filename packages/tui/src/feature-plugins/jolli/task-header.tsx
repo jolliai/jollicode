@@ -3,7 +3,7 @@
 import type { LocationRef } from "@opencode/client"
 import { Jolli } from "@opencode/schema/jolli"
 import { Schema } from "effect"
-import { createResource, createSignal, onCleanup, Show, type ResourceFetcherInfo } from "solid-js"
+import { createEffect, createResource, createSignal, on, onCleanup, Show, type ResourceFetcherInfo } from "solid-js"
 import type { InteractiveCourseTask } from "../../context/client"
 import { useTheme } from "../../context/theme"
 import { standingLabel } from "./task-copy"
@@ -69,8 +69,12 @@ export function TaskHeader(props: {
   readonly courseId: string
   readonly request: InteractiveCourseTask
   readonly location: LocationRef
-  /** Subscribes to moments the task may have moved: a hand-in settling or the session going idle. */
-  readonly onSettled: (handler: () => void) => () => void
+  /**
+   * Whether the session is working, as the data layer tracks it from execution events (and again after a reconnect).
+   * The task is read again when it goes idle, since a hand-in made during the run may have moved it, and the poll
+   * waits while it works.
+   */
+  readonly busy: () => boolean
   readonly schedule?: (callback: () => void, delay: number) => () => void
 }) {
   const theme = useTheme()
@@ -95,14 +99,14 @@ export function TaskHeader(props: {
         () => info.value,
       ),
   )
-  onCleanup(props.onSettled(refresh))
+  createEffect(on(props.busy, (busy, was) => was === true && !busy && refresh(), { defer: true }))
   const schedule =
     props.schedule ??
     ((callback: () => void, delay: number) => {
       const timer = setInterval(callback, delay)
       return () => clearInterval(timer)
     })
-  onCleanup(schedule(refresh, TASK_POLL_MS))
+  onCleanup(schedule(() => !props.busy() && refresh(), TASK_POLL_MS))
 
   return (
     <Show when={heading.latest}>

@@ -72,6 +72,7 @@ import m69 from "./migration/20261203084825_session_source_lineage.js"
 import m70 from "./migration/20261203085737_session_admission_delegation.js"
 import m71 from "./migration/20261203090812_session_subagent_report.js"
 import m72 from "./migration/20261203113052_session_feedback_command_completion.js"
+import m73 from "./migration/20261207084059_jolli_session_course_idx.js"
 
 export const migrations = [
   m00,
@@ -147,4 +148,5 @@ export const migrations = [
   m70,
   m71,
   m72,
+  m73,
 ] satisfies DatabaseMigration.Migration[]

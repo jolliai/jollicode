@@ -12,6 +12,7 @@ import { useCommand } from "@/shell/commands/command"
 import { useLanguage } from "@/runtime/i18n/language"
 import { orderedSpeeds } from "@/providers/models/speed"
 import { usePluginHost } from "@/runtime/plugin/host"
+import { useComposerPolicy } from "@/runtime/plugin/builtin-contracts"
 import { usePluginAttachment } from "@/runtime/plugin/host-apis"
 import { usePlatform } from "@/runtime/platform/platform"
 import { useWorkspaceLocation } from "@/workspaces/location"
@@ -113,6 +114,50 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
   })
 
   const stopping = createMemo(() => adapter.working() && blank())
+
+  const policy = useComposerPolicy()
+
+  const blockedReason = () => {
+    const blocked = policy()?.blocked
+
+    if (!blocked) return
+    const current = adapter.controls().model.selection.current()
+
+    return blocked({
+      target:
+        adapter.kind === "new-session"
+          ? {
+              type: "draft",
+              server: server.key,
+              draftID: adapter.draftID,
+              directory: adapter.directory(),
+              project: adapter.project(),
+            }
+          : {
+              type: "session",
+              server: server.key,
+              sessionID: adapter.session().id,
+              directory: adapter.session().directory,
+            },
+      model: current && { providerID: current.provider.id, modelID: current.id },
+      explicit: adapter.kind === "new-session" ? adapter.explicit() : true,
+      mode: mode(),
+      text: prompt
+        .current()
+        .map((part) => ("content" in part ? part.content : ""))
+        .join(""),
+    })
+  }
+
+  // JOLLI: a built-in may hold a send back with a reason, such as a draft that still needs a course. Every new message
+  // asks, the composer's own and a quote or comment sent from the timeline.
+  const held = () => {
+    const reason = blockedReason()
+
+    if (reason) showToast({ title: reason })
+
+    return !!reason
+  }
 
   const placeholder = () => {
     if (mode() === "shell") return language.t("prompt.placeholder.shell", { example: "git status" })
@@ -560,7 +605,8 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
             ? {
                 available: commentSendable,
                 delivery: () => (adapter.working() ? (options?.queue?.alternate() ?? "steer") : undefined),
-                onSubmit: submission.submitComment,
+                onSubmit: (key: string, comment: string) =>
+                  held() ? Promise.resolve(false) : submission.submitComment(key, comment),
               }
             : undefined,
         comment:
@@ -569,7 +615,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
                 available: commentSendable,
                 delivery: () => (adapter.working() ? (options?.queue?.delivery() ?? "steer") : undefined),
                 onSubmit: (key: string, comment: string) =>
-                  submission.submitComment(key, comment, { alternate: false }),
+                  held() ? Promise.resolve(false) : submission.submitComment(key, comment, { alternate: false }),
               }
             : undefined,
         onSubmit: (submitOptions) => {
@@ -595,6 +641,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
             return
           }
 
+          if (held()) return
           void submission.submit(new Event("submit"), submitOptions)
         },
         onStop: () => void submission.stop(),

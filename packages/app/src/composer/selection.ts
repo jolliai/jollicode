@@ -22,12 +22,86 @@ import { useConfiguredModel } from "@/providers/models/configured"
 import { useGlobal } from "@/runtime/server/runtime"
 import { composerModelLabelKey, composerModelLabels, composerProviderName } from "./model-label"
 
-export function createComposerControls(input: { model?: ModelSelection } = {}) {
+// Narrows what a composer offers to the models `allows` accepts: the picker, favorites and recent lists, a pick, a
+// speed (which is another model), and cycling. `speedModel` names the model a speed of the current one runs as.
+export function allowedModelSelection<T extends ModelSelection>(
+  selection: T,
+  allows: (model: ModelKey) => boolean,
+  speedModel: (model: ModelKey, speed: string | undefined) => ModelKey | undefined,
+): T {
+  const listed = <M extends { id: string; provider: { id: string } } | undefined>(item: M) =>
+    !!item && allows({ providerID: item.provider.id, modelID: item.id })
+
+  const set = (picked: ModelKey | undefined, options?: { recent?: boolean }) => {
+    if (picked && !allows(picked)) return
+    selection.set(picked, options)
+  }
+
+  const speedAllowed = (speed: string | undefined) => {
+    const item = selection.key()
+    const target = item && speedModel(item, speed)
+
+    return !target || allows(target)
+  }
+
+  const recent = () => selection.recent().filter(listed)
+
+  return {
+    ...selection,
+    list: () => selection.list().filter(listed),
+    recent,
+    favorite: { ...selection.favorite, list: () => selection.favorite.list().filter(listed) },
+    set,
+    ...(selection.speed && { speed: narrowSpeed(selection.speed, speedAllowed) }),
+    // Steps through the recent models this composer allows.
+    cycle: (direction: 1 | -1) => {
+      const items = recent()
+      const item = (selection.standard ?? selection.current)()
+
+      if (!item || items.length === 0) return
+
+      const index = items.findIndex((entry) => entry?.provider.id === item.provider.id && entry?.id === item.id)
+
+      const next =
+        items[
+          index === -1 ? (direction === 1 ? 0 : items.length - 1) : (index + direction + items.length) % items.length
+        ]
+
+      if (next) set({ providerID: next.provider.id, modelID: next.id })
+    },
+  }
+}
+
+// A selection's speeds, keeping only those that run as an allowed model.
+function narrowSpeed(
+  speed: NonNullable<ModelSelection["speed"]>,
+  allowed: (speed: string | undefined) => boolean,
+): NonNullable<ModelSelection["speed"]> {
+  const list = () => speed.list().filter((item) => allowed(item.id))
+
+  const set = (value: string | undefined) => {
+    if (allowed(value)) speed.set(value)
+  }
+
+  return {
+    ...speed,
+    list,
+    set,
+    cycle: () => {
+      const items = list()
+
+      if (items.length > 0) set(cycleModelSpeed(speed.current(), items))
+    },
+  }
+}
+
+export function createComposerControls(input: { model?: ModelSelection; allows?: (model: ModelKey) => boolean } = {}) {
   const local = useLocal()
   const sdk = useWorkspaceLocation()
   const data = useData()
   const providers = useProviders(() => sdk().directory)
   const models = useGlobal().models
+  const speeds = useModels()
 
   const modelLabels = createMemo(() =>
     composerModelLabels(
@@ -100,7 +174,13 @@ export function createComposerControls(input: { model?: ModelSelection } = {}) {
   })
 
   return createMemo<ComposerControls>(() => {
-    const selection = input.model ?? local.model
+    const source = input.model ?? local.model
+    const allows = input.allows
+
+    const selection = allows
+      ? allowedModelSelection(source, allows, (item, speed) => speeds.speed.model(item, speed))
+      : source
+
     const key = selection.key()
 
     return {
@@ -132,6 +212,8 @@ export function createComposerControls(input: { model?: ModelSelection } = {}) {
 
 export function createComposerModelSelection(input: {
   agent: () => { name: string; model?: ModelKey; variant?: string } | undefined
+  // A built-in's rules for the draft: which models it may start with, and the one it prefers when none was picked.
+  policy?: () => { allows?: (model: ModelKey) => boolean; preferred?: () => ModelKey | undefined } | undefined
 }) {
   const sdk = useWorkspaceLocation()
   const models = useModels()
@@ -155,27 +237,56 @@ export function createComposerModelSelection(input: {
   const providers = useProviders(() => sdk().directory)
   const connected = createMemo(() => new Set(providers.connected().map((item) => item.id)))
 
+  const allowed = (model: ModelKey) => input.policy?.()?.allows?.(model) ?? true
+
   const valid = (model: Pick<ModelKey, "providerID" | "modelID">) => {
     const provider = providers.all().get(model.providerID)
 
-    return !!provider?.models[model.modelID] && connected().has(model.providerID)
+    return !!provider?.models[model.modelID] && connected().has(model.providerID) && allowed(model)
   }
 
   const recent = () => models.recent.list().find(valid)
 
+  // The first model of a connected provider, skipping those the draft's rules leave out. Stops at the first model
+  // allowed, so a provider with thousands of models is neither copied nor walked past it.
   const fallback = () =>
-    providers.connected().flatMap((provider) => {
-      const modelID = Object.values(provider.models)[0]?.id
+    providers.connected().reduce<ModelKey | undefined>((found, provider) => {
+      if (found) return found
 
-      return modelID ? [{ providerID: provider.id, modelID }] : []
-    })[0]
+      const model = Object.values(provider.models).find((item) =>
+        allowed({ providerID: provider.id, modelID: item.id }),
+      )
+
+      return model && { providerID: provider.id, modelID: model.id }
+    }, undefined)
+
+  // A model the person picked comes first; a built-in's preferred model then comes before the agent's default. Each
+  // is read only while none before it resolved.
+  const candidates = [
+    () => prompt.model.current(),
+    () => input.policy?.()?.preferred?.(),
+    () => input.agent()?.model,
+    () => configuredModel(),
+    recent,
+    fallback,
+  ]
 
   const key = () => {
     if (!configuredModel.ready()) return
 
-    return [prompt.model.current(), input.agent()?.model, configuredModel(), recent(), fallback()].find(
-      (item): item is ModelKey => !!item && valid(item),
-    )
+    return candidates.reduce<ModelKey | undefined>((found, read) => {
+      if (found) return found
+      const item = read()
+
+      return item && valid(item) ? item : undefined
+    }, undefined)
+  }
+
+  // Whether the model the draft resolves to is one the person picked, rather than a default.
+  const explicit = () => {
+    const picked = prompt.model.current()
+
+    return !!picked && valid(picked)
   }
 
   const current = () => {
@@ -215,6 +326,7 @@ export function createComposerModelSelection(input: {
     ready: Object.assign(() => models.ready() && configuredModel.ready(), { promise: models.ready.promise }),
     key,
     current,
+    explicit,
     standard() {
       const item = currentKey()
 

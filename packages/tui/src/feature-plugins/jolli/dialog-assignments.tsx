@@ -3,7 +3,8 @@ import { Jolli } from "@opencode/schema/jolli"
 import { Session } from "@opencode/schema/session"
 import { retry } from "@opencode/util/retry"
 import { Schema } from "effect"
-import { createResource, createSignal, Match, onCleanup, Show, Switch } from "solid-js"
+import { useTerminalDimensions } from "@opentui/solid"
+import { createResource, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
 import type { InteractiveCourseTask } from "../../context/client"
 import { useTheme } from "../../context/theme"
 import { useDialog } from "../../ui/dialog"
@@ -43,6 +44,7 @@ export function DialogCourseAssignments(props: {
 }) {
   const dialog = useDialog()
   const theme = useTheme().surface("dialog")
+  const dimensions = useTerminalDimensions()
   const toast = useToast()
   const [assignment, selectAssignment] = createSignal<Assignment>()
   const [starting, setStarting] = createSignal(false)
@@ -186,6 +188,10 @@ export function DialogCourseAssignments(props: {
             if (!value || !("tasks" in value) || status()?.status === "submitted") return []
             return (value.unavailable ?? []).map((listing) => `${listing.title} · ${standingLabel(listing.standing)}`)
           }
+          const shownListings = () => {
+            const rows = Math.max(2, Math.floor(dimensions().height / 4) - 2)
+            return listings().length > rows ? listings().slice(0, rows - 1) : listings()
+          }
           const footer = () => {
             if (starting()) return { text: "Opening task…", fg: theme.text.muted }
             if (sending()) return { text: "Checking turn-in…", fg: theme.text.muted }
@@ -270,10 +276,22 @@ export function DialogCourseAssignments(props: {
               })()}
               footer={
                 <box flexDirection="column">
-                  <Show when={listings().length > 0}>
-                    <text fg={theme.text.muted} wrapMode="word">
-                      {listings().join("\n")}
-                    </text>
+                  {/* One line a task, at most a quarter of the terminal (the list above takes at most half, and the
+                      dialog starts a quarter down), so a long list never pushes the choices off screen. What does
+                      not fit is counted rather than scrolled: the choices keep the keyboard. */}
+                  <For each={shownListings()}>
+                    {(line) => (
+                      <text fg={theme.text.muted} wrapMode="none" truncate>
+                        {line}
+                      </text>
+                    )}
+                  </For>
+                  <Show when={listings().length - shownListings().length}>
+                    {(more) => (
+                      <text fg={theme.text.muted} wrapMode="none" truncate>
+                        … {more()} more — open the assignment on the web to see every task
+                      </text>
+                    )}
                   </Show>
                   <Show when={status()?.status !== "submitted" && group()}>
                     {(details) => (

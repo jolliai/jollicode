@@ -117,7 +117,9 @@ export function WindowsAppMenu(props: {
           variant="ghost-muted"
           size="large"
           icon={<Icon name="menu" />}
-          aria-label={language.t("desktop.menu.ariaLabel").replace("OpenCode", Brand.windowTitle)}
+          // JOLLI: the copy names the product as Brand.name (script/rebrand.ts); the button names the window's title,
+          // as the menu's heading does.
+          aria-label={language.t("desktop.menu.ariaLabel").replace(Brand.name, Brand.windowTitle)}
           onPointerDown={rememberFocus}
           onKeyDown={rememberFocus}
         />

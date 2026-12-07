@@ -48,10 +48,12 @@ function receipt(part: StudentAssignmentAgentPart | undefined, sessionID: Sessio
 }
 
 function showReceipt(output: typeof outputSchema.Type, alreadySubmitted: boolean) {
-  const status = alreadySubmitted ? "该任务已提交，已核对课程回执。" : "作业任务已提交，已收到课程回执。"
+  const status = alreadySubmitted
+    ? "This task was already handed in; the course's receipt is confirmed."
+    : "The task is handed in; the course sent a receipt."
   return {
     output,
-    content: `${status} 提交时间 ${output.submittedAt}。剩余必交任务 ${output.owedCount} 项。`,
+    content: `${status} Handed in at ${output.submittedAt}. Required tasks left: ${output.owedCount}.`,
   }
 }
 
@@ -109,7 +111,9 @@ export const Plugin = define<
                 !accepted ||
                 !task
               )
-                return yield* new ToolFailure({ message: "只能在已核验的课程作业会话中提交。" })
+                return yield* new ToolFailure({
+                  message: "A task can only be handed in from its verified course task session.",
+                })
 
               const valid = Effect.gen(function* () {
                 yield* auth.assertCurrent(accepted)
@@ -125,11 +129,15 @@ export const Plugin = define<
                   latest.proof.groupID === task.proof.groupID
                 )
               }).pipe(Effect.orElseSucceed(() => false))
-              if (!(yield* valid)) return yield* new ToolFailure({ message: "课程账号或会话已改变，请重新打开作业。" })
+              if (!(yield* valid))
+                return yield* new ToolFailure({
+                  message: "Your course account or session changed. Open the assignment again.",
+                })
               const account = yield* auth
                 .request(task.account.request.scope)
                 .pipe(Effect.orElseSucceed(() => undefined))
-              if (!account || !(yield* valid)) return yield* new ToolFailure({ message: "当前课程账号不可用。" })
+              if (!account || !(yield* valid))
+                return yield* new ToolFailure({ message: "Your course account isn't available right now." })
               const read = (request: GatewayRequest) =>
                 gateway(fetchStudentAssignment(request, task.target.courseId, task.target.assignmentId)).pipe(
                   Effect.map((details) => {
@@ -160,7 +168,8 @@ export const Plugin = define<
                   Effect.orElseSucceed(() => undefined),
                 )
               const before = yield* read(account.request)
-              if (!before || !(yield* valid)) return yield* new ToolFailure({ message: "无法核验当前任务及会话归属。" })
+              if (!before || !(yield* valid))
+                return yield* new ToolFailure({ message: "Couldn't verify this task and the session it belongs to." })
               if (before.existing) return showReceipt(before.existing, true)
               if (
                 before.details.status !== "published" ||
@@ -170,7 +179,9 @@ export const Plugin = define<
                 before.part.orderWait ||
                 !requiresExplicitSubmit(before.part)
               )
-                return yield* new ToolFailure({ message: "该任务当前无法在此会话提交。请查看课程作业状态。" })
+                return yield* new ToolFailure({
+                  message: "This task can't be handed in from this session right now. Check the assignment's status.",
+                })
               const project = yield* readProjectReport({
                 git: {
                   run: (args, options) =>
@@ -192,16 +203,26 @@ export const Plugin = define<
                 ...(values.reflection === undefined ? {} : { reflection: values.reflection }),
                 ...(project === undefined ? {} : { project }),
               }
-              if (!(yield* valid)) return yield* new ToolFailure({ message: "课程账号或会话已改变，请重新预览。" })
+              if (!(yield* valid))
+                return yield* new ToolFailure({
+                  message: "Your course account or session changed. Preview the hand-in again.",
+                })
               const preview = yield* gateway(previewHandIn(account.request, payload)).pipe(
                 Effect.mapError(
-                  (error) => new ToolFailure({ message: error.explanation ?? "课程服务无法生成提交预览。" }),
+                  (error) =>
+                    new ToolFailure({
+                      message: error.explanation ?? "The course service couldn't prepare the hand-in preview.",
+                    }),
                 ),
               )
               if (!preview.previewToken)
-                return yield* new ToolFailure({ message: "当前课程服务不支持锁定预览范围，请在网页提交。" })
+                return yield* new ToolFailure({
+                  message: "This course can't lock what the preview covers here. Hand the task in on the web.",
+                })
               if (preview.group?.id !== task.proof.groupID)
-                return yield* new ToolFailure({ message: "无法核验预览的小组归属，请重新打开作业。" })
+                return yield* new ToolFailure({
+                  message: "Couldn't verify the preview's group. Open the assignment again.",
+                })
 
               yield* permission
                 .assert({
@@ -214,8 +235,8 @@ export const Plugin = define<
                     type: "course-submit",
                     key: Hash.sha256(JSON.stringify([call.sessionID, task.proof, payload, preview])),
                     message: preview.group
-                      ? "请本人核对预览。提交后，此任务计入该小组，教师可按预览范围查阅。"
-                      : "请本人核对预览。提交后，教师可按预览范围查阅。",
+                      ? "Check the preview yourself. Once submitted, this task counts for your group, and your teacher can see what the preview shows."
+                      : "Check the preview yourself. Once submitted, your teacher can see what the preview shows.",
                     valid,
                   }),
                   Effect.mapError(
@@ -224,17 +245,21 @@ export const Plugin = define<
                         message:
                           error instanceof Permission.CorrectedError || error instanceof Permission.BlockedError
                             ? error.message
-                            : "作业提交未获确认。",
+                            : "The hand-in wasn't confirmed.",
                         error,
                       }),
                   ),
                 )
               const commit = yield* auth.request(task.account.request.scope).pipe(Effect.orElseSucceed(() => undefined))
               if (!commit || !(yield* valid))
-                return yield* new ToolFailure({ message: "课程账号或会话已改变，请重新预览。" })
+                return yield* new ToolFailure({
+                  message: "Your course account or session changed. Preview the hand-in again.",
+                })
               const result = yield* gateway(handIn(commit.request, payload, preview)).pipe(Effect.result)
               if (!(yield* valid))
-                return yield* new ToolFailure({ message: "账号或会话已改变，请在课程页面核对提交状态。" })
+                return yield* new ToolFailure({
+                  message: "Your account or session changed. Check the hand-in on the course page.",
+                })
               const confirmed =
                 result._tag === "Success" && result.success.part.id === task.target.partId
                   ? receipt(result.success.part, call.sessionID, result.success.owedCount)
@@ -244,10 +269,10 @@ export const Plugin = define<
               return yield* new ToolFailure({
                 message:
                   result._tag === "Failure" && result.failure.code === "field_invalid"
-                    ? "预览已失效。请重新预览并确认后再提交。"
+                    ? "The preview expired. Preview again and confirm before handing in."
                     : result._tag === "Failure" && result.failure.code === "moved_group"
-                      ? "你的小组已改变，请重新打开作业。"
-                      : "当前无法确认提交结果。请在课程页面核对回执。",
+                      ? "Your group changed. Open the assignment again."
+                      : "Couldn't confirm the hand-in. Check for a receipt on the course page.",
               })
             }),
           ),

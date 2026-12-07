@@ -1,0 +1,53 @@
+// How tasks and assignments are worded, as the TUI words them (`tui/src/feature-plugins/jolli/task-copy.ts`). Core
+// decides where a task stands; this only says it.
+import type { Jolli } from "@opencode/schema/jolli"
+import type en from "./i18n/en"
+
+type Standing = typeof Jolli.CourseTaskStanding.Type
+
+type Translate = (key: keyof typeof en, params?: Record<string, string | number>) => string
+
+/** "Oct 24, 11:59 PM", in the app's locale. */
+export function shortTime(instant: string) {
+  return new Date(instant).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  })
+}
+
+/** Where a task stands, as its row says it: "Optional · Not started" for an optional task not begun. */
+export function standingLabel(t: Translate, standing: Standing) {
+  const kind = t(`task.standing.${standing.kind}`)
+  const at = standing.handedInAt ? `${kind} ${shortTime(standing.handedInAt)}` : kind
+
+  const words =
+    standing.kind === "waiting" && standing.orderWait
+      ? t("task.submitFirst", { task: standing.orderWait.taskName })
+      : at
+
+  return standing.optional ? t("task.optional", { status: words }) : words
+}
+
+/** The line under an assignment's title: course, due date and how much is handed in. */
+export function assignmentDescription(t: Translate, assignment: Jolli.AssignmentSummary) {
+  return [
+    assignment.courseCode,
+    assignment.dueAt ? t("assignments.due", { date: shortTime(assignment.dueAt) }) : undefined,
+    handedIn(t, assignment),
+  ]
+    .filter(Boolean)
+    .join(" · ")
+}
+
+// "1/2 tasks handed in · 0/1 optional", or "1/2 optional tasks handed in" for an assignment of optional tasks only.
+function handedIn(t: Translate, assignment: Jolli.AssignmentSummary) {
+  const optional = { done: assignment.optionalHandedIn ?? 0, total: assignment.optionalTotal ?? 0 }
+
+  if (assignment.tasksTotal === 0 && optional.total) return t("assignments.optionalOnly", optional)
+
+  const required = t("assignments.taskCount", { done: assignment.tasksHandedIn, total: assignment.tasksTotal })
+
+  return optional.total ? `${required} · ${t("assignments.optionalCount", optional)}` : required
+}

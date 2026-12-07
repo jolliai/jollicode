@@ -1,3 +1,4 @@
+import { Brand } from "@opencode/util/brand"
 import type { McpServer, PluginInfo } from "@opencode/client/promise"
 import {
   Component,
@@ -384,7 +385,7 @@ export const SettingsExtensions: Component<{
                 <span class="settings-extension-heading text-13-medium">
                   {language.t("settings.extensions.availableAll")}
                 </span>
-                <ExternalLink class="settings-extension-link text-13-regular" href="https://opencode.ai/docs/skills">
+                <ExternalLink class="settings-extension-link text-13-regular" href={Brand.docsUrl}>
                   {language.t("settings.extensions.addSkills")}
                 </ExternalLink>
               </div>

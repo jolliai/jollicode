@@ -23,7 +23,7 @@
 
 新产品接线使用 `jolli_login` flag，公开模型目录字段为 `Integration.Ref/Info.experimental.modelCatalog`。凭据保护不受该开关或插件加载状态影响。目录就绪复用此字段，不新增独立目录状态端点。全量模型列表和真正未指定模型的运行允许跳过失败的可选目录；显式或配置选择 Jolli 时仍要求其目录可用。
 
-宿主模式在服务启动时通过 `ServerOptions.experimental.jolli.mode` 明确选择。CLI 的服务、独立和前台启动均传 `cli`；其 Jolli 默认 provider 范围可由明确的用户策略覆盖。`desktop` 模式安装不随 flag 降级的策略上限，组织受管策略仍优先。Core 作为库使用时默认不安装产品默认层。新版 Desktop 尚未接线；阶段 8 须确认服务宿主模式及复用规则，不能将 CLI 模式的已有服务直接视为 Desktop 上限已生效。
+宿主模式在服务启动时通过 `ServerOptions.experimental.jolli.mode` 明确选择。CLI 的服务、独立和前台启动均传 `cli`，并按构建通道传 `release`：正式版（latest、prod、beta）安装随 `jolli_login` 生效、不可被用户策略覆盖的上限，并在启动时忽略 `JOLLICODE_JOLLI_TOKEN`、`JOLLICODE_JOLLI_BASE_URL` 与 `JOLLI_URL`（记一条警告）；local、dev 与分支预览构建的 Jolli 默认 provider 范围仍可由明确的用户策略覆盖。`desktop` 模式安装不随 flag 降级的策略上限。组织受管策略始终优先。Core 作为库使用时默认不安装产品默认层。阶段 8 起 Desktop 与 CLI 共用同一个服务，上限由运行中服务的构建通道决定，与谁启动服务无关（见 [jolli-app.md](./jolli-app.md)）。
 
 原生模型解析只把占位认证交给使用私有 HTTP transport 的模型包，真实秘密在发送前注入。此类模型固定走 HTTP；配置 WebSocket 或非 chat 媒体模型不能绕过身份、端点和 tenant 检查。图片作为 chat 输入仍按目录 modalities 处理。
 

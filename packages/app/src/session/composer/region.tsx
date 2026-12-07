@@ -16,6 +16,7 @@ import { promptLength } from "@/composer/prompt-parts"
 import { useCommand } from "@/shell/commands/command"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useData, useServer } from "@/runtime/server/current"
+import { useComposerPolicy } from "@/runtime/plugin/builtin-contracts"
 import { useServerSDK } from "@/runtime/server/client"
 import { showToast } from "@/shell/notifications/toast"
 import { errorMessage } from "@/shell/layout/helpers"
@@ -74,7 +75,24 @@ export function createActiveSessionRegion(input: {
   const platform = usePlatform()
   const prompt = useComposerState()
   const state = createSessionRequestModel()
-  const controls = createComposerControls()
+  const policy = useComposerPolicy()
+  const serverKey = useServer().key
+
+  // JOLLI: a built-in may narrow the models this session's composer offers, such as to a course's grant.
+  const controls = createComposerControls({
+    allows: (model) => {
+      const rules = policy()
+      const sessionID = input.session.identity.params.id
+
+      if (!rules?.allows || !sessionID) return true
+
+      return rules.allows({
+        target: { type: "session", server: serverKey, sessionID, directory: location().directory },
+        model,
+      })
+    },
+  })
+
   let promptRef: HTMLDivElement | undefined
 
   createEffect(

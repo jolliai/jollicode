@@ -13,10 +13,10 @@ export default {
   "close.failed": "Terminaly ýapyp bolmady",
   "request.timedOut": "Serwer jogap bermek üçin gaty köp wagt aldy",
   "create.failed": "Terminal döredip bolmady",
-  "create.unsupported": "Bu serwer terminallar üçin gaty köne. Bu serwerde OpenCode-y täzeläň.",
+  "create.unsupported": "Bu serwer terminallar üçin gaty köne. Bu serwerde Jolli Code-y täzeläň.",
   "rename.failed": "Terminalyň adyny üýtgedip bolmady",
   "rename.unsupported":
-    "Terminalyň adyny üýtgetmek OpenCode-yň terminal hyzmaty gaýtadan başlanandan soň elýeterli bolar",
+    "Terminalyň adyny üýtgetmek Jolli Code-yň terminal hyzmaty gaýtadan başlanandan soň elýeterli bolar",
   disconnected: "Terminal kesildi",
   connectionFailed: "Terminal birikmesi şowsuz",
   serverOutdated: "Bu serwer terminallar üçin gaty köne; onda OpenCode-y täzeläň",

@@ -1,5 +1,6 @@
 import { Component, Show, createMemo } from "solid-js"
 import { createMediaQuery } from "@solid-primitives/media"
+import { Brand } from "@opencode/util/brand"
 import { Select } from "@opencode/ui/select"
 import { Switch } from "@opencode/ui/switch"
 import { Icon } from "@opencode/ui/icon"
@@ -301,7 +302,10 @@ export const SettingsGeneral: Component = () => {
     <div class="settings-section">
       <h3 class="settings-section-title">{language.t("settings.general.section.general")}</h3>
       <SettingsList>
-        <InterfaceModeSetting />
+        {/* JOLLI: a brand that fixes the tab layout offers no choice of it. */}
+        <Show when={!Brand.tabLayout}>
+          <InterfaceModeSetting />
+        </Show>
         <SettingsRow
           title={language.t("settings.general.row.sharedSidePanel.title")}
           description={language.t("settings.general.row.sharedSidePanel.description")}
@@ -404,7 +408,8 @@ export const SettingsGeneral: Component = () => {
           <div class="settings-tab-header-actions">
             <ExternalLink
               data-action="settings-help-feedback"
-              href="https://opencode.ai/desktop-feedback"
+              // JOLLI: help goes to Jolli's support inbox.
+              href={`mailto:${Brand.supportEmail}`}
               class="inline-flex items-center gap-1.5 text-13-regular text-v2-text-text-muted no-underline hover:text-v2-text-text-base hover:underline"
             >
               {language.t("settings.helpFeedback")}

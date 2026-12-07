@@ -12,11 +12,14 @@ const root = path.resolve(import.meta.dirname, "..")
 const command = { from: /(?<=`|Usage: )opencode (?=pair\b|service\b)/g, to: Brand.bin + " " }
 const pairingCommand = { from: /\bopencode (?=pair\b|service get password\b)/g, to: Brand.bin + " " }
 const pairingName = { from: /OpenCode/g, to: Brand.name }
-const pairingTranslations = [{ from: /\bopencode\b/g, to: Brand.bin }, pairingName]
 const localeFiles = (directory: string) =>
   Array.from(new Bun.Glob("*.ts").scanSync({ cwd: path.join(root, directory) }))
     .sort()
     .map((file) => `${directory}/${file}`)
+// A locale dictionary's string values, but for the keys that keep upstream names on purpose: the OpenCode provider's
+// own name, its Console sign-in (unreachable while the Jolli policy locks providers) and the trademark notice.
+const localeValues =
+  /(?<=["'](?!(?:provider\.connect\.opencode\.name|provider\.connect\.console\.[\w.]+|settings\.about\.trademark)["'])[\w.-]+["']\s*:\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/g
 const rules = [
   {
     file: "packages/app/index.html",
@@ -100,15 +103,73 @@ const rules = [
     replacements: [],
     exceptions: [{ pattern: /theme\/assets\/opencode\.json/g, count: 1, reason: "Theme asset path in a comment" }],
   },
-  ...localeFiles("packages/app/src/runtime/i18n").map((file) => ({
+  // JOLLI: links a student can reach go to Jolli's site, documentation and support inbox, never upstream's. The
+  // Go, Console and Zen links stay: the Jolli policy locks providers, so they cannot be reached.
+  ...[
+    "packages/app/src/shell/commands/desktop-menu.ts",
+    "packages/app/src/shell/errors/error.tsx",
+    "packages/app/src/shell/titlebar/titlebar.tsx",
+    "packages/app/src/settings/general/general.tsx",
+    "packages/app/src/settings/appearance/appearance.tsx",
+    "packages/app/src/settings/providers/extensions.tsx",
+    "packages/app/src/settings/workspaces/project-extensions.tsx",
+    "packages/app/src/home/projects/controller.tsx",
+    "packages/app/src/runtime/platform/web.ts",
+  ].map((file) => ({
     file,
-    scope: /["']server\.connect\.[^"']+["']\s*:\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/g,
-    replacements: pairingTranslations,
+    scope: /^.*(?:https?:\/\/|discord).*$/gim,
+    replacements: [],
     exceptions: [],
+    forbidden: [/discord\.com|github\.com\/anomalyco/],
   })),
-  ...localeFiles("packages/gui-plugins/src/pairing/i18n").map((file) => ({
+  {
+    file: "packages/app/src/settings/about/about.tsx",
+    scope: /^.*https?:\/\/.*$/gm,
+    replacements: [],
+    exceptions: [
+      { pattern: /github\.com\/anomalyco\/opencode\/graphs\/contributors/g, count: 1, reason: "Upstream credits" },
+    ],
+  },
+  // JOLLI: the logo a student sees is Jolli's (`ui/src/components/jolli-brand.tsx`). These files draw it or name the
+  // product; a sync must not bring upstream's wordmark back, whose letters use the `0 0 234 42` viewBox.
+  ...[
+    "packages/core/src/oauth/page.ts",
+    "packages/ui/src/components/logo.tsx",
+    "packages/app/src/new-session/view.tsx",
+    "packages/desktop/src/renderer/startup/splash.tsx",
+  ].map((file) => ({
     file,
-    replacements: pairingTranslations,
+    replacements: [],
+    exceptions: [],
+    forbidden: [/0 0 234 42|NewSessionWordmark|<Wordmark\b/],
+  })),
+  {
+    file: "packages/app/src/settings/about/about.tsx",
+    scope: /^.*Wordmark.*$/gm,
+    replacements: [],
+    exceptions: [],
+    forbidden: [/AnimatedWordmark/],
+  },
+  // JOLLI: every user-visible string of the app and its built-ins names the product as Brand.name. A value keeps an
+  // upstream provider's product names (unreachable while the Jolli policy locks providers) and the trademark notice.
+  ...[
+    ...localeFiles("packages/app/src/runtime/i18n").filter(
+      (file) => !/\.test\.ts$|\/(?:machine|language)\.ts$/.test(file),
+    ),
+    ...["browser", "details", "pairing", "ssh", "terminal", "updater", "wsl"].flatMap((plugin) =>
+      localeFiles(`packages/gui-plugins/src/${plugin}/i18n`),
+    ),
+  ].map((file) => ({
+    file,
+    scope: localeValues,
+    replacements: [
+      // `\u2068` isolates a name in right-to-left text (ar, fa, he); as source text its `8` hides the word boundary.
+      { from: /(?:(?<=\\u2068)|\b)OpenCode(?! (?:Go|Console|Zen|Free)\b)/g, to: Brand.name },
+      { from: /\bopencode\.json\b/g, to: `${Brand.bin}.json` },
+      { from: /www\.opencode\.ai\b/g, to: new URL(Brand.url).host },
+      { from: /\bopencode\b(?![.:])/g, to: Brand.bin },
+    ],
+    allowed: [/(?:(?<=\\u2068)|\b)OpenCode (?:Go|Console|Zen|Free)\b/g],
     exceptions: [],
   })),
 ]
@@ -148,12 +209,15 @@ for (const rule of rules) {
     }
     remaining = remaining.replace(exception.pattern, "")
   }
+  for (const pattern of "allowed" in rule ? (rule.allowed ?? []) : []) remaining = remaining.replace(pattern, "")
   const regions = rule.scope ? remaining.matchAll(rule.scope) : [{ 0: remaining, index: 0 }]
   for (const region of regions) {
     const firstLine = remaining.slice(0, region.index).split("\n").length
     for (const [index, line] of region[0].split("\n").entries()) {
       const forbidden = "forbidden" in rule ? (rule.forbidden ?? []) : []
-      if (!/\b(?:OpenCode|opencode)\b/.test(line) && !forbidden.some((pattern) => pattern.test(line))) continue
+      // A name right after a `\u2068` escape, as right-to-left locales isolate it, counts too.
+      if (!/(?:(?<=\\u2068)|\b)(?:OpenCode|opencode)\b/.test(line) && !forbidden.some((pattern) => pattern.test(line)))
+        continue
       console.error(`${rule.file}:${firstLine + index} unexpected OpenCode reference`)
       failed = true
     }

@@ -36,15 +36,15 @@ export default {
   "move.recovery.remove": "Eliminar árbol de trabajo",
   "mcp.manage": "Administrar servidores MCP",
   timedOut: "El servidor tardó demasiado en responder",
-  "setup.mcp": "Añadir un servidor con OpenCode",
+  "setup.mcp": "Añadir un servidor con Jolli Code",
   "setup.mcp.prompt":
-    "Ayúdame a añadir un servidor MCP a mi configuración global de OpenCode. Pregúntame qué servicio quiero conectar, luego configúralo y comprueba que se conecta.",
-  "setup.plugins": "Añadir un plugin con OpenCode",
+    "Ayúdame a añadir un servidor MCP a mi configuración global de Jolli Code. Pregúntame qué servicio quiero conectar, luego configúralo y comprueba que se conecta.",
+  "setup.plugins": "Añadir un plugin con Jolli Code",
   "setup.plugins.prompt":
-    "Ayúdame a añadir un plugin a mi configuración global de OpenCode. Pregúntame qué quiero que haga, sugiere un plugin y luego añádelo.",
-  "setup.skills": "Nueva habilidad con OpenCode",
+    "Ayúdame a añadir un plugin a mi configuración global de Jolli Code. Pregúntame qué quiero que haga, sugiere un plugin y luego añádelo.",
+  "setup.skills": "Nueva habilidad con Jolli Code",
   "setup.skills.prompt":
-    "Ayúdame a escribir una nueva habilidad de OpenCode en mi configuración global. Pregúntame qué debería enseñarte y luego escribe su SKILL.md.",
+    "Ayúdame a escribir una nueva habilidad de Jolli Code en mi configuración global. Pregúntame qué debería enseñarte y luego escribe su SKILL.md.",
   changesFailed: "No se pudieron cargar los cambios",
   changesOffline: "No se puede acceder a este servidor",
   "mcp.signIn": "Iniciar sesión",
@@ -56,7 +56,7 @@ export default {
   "mcp.error.actionLabel": "Detalles de {{name}}",
   "mcp.signIn.open": "Iniciar sesión en {{name}}",
   "mcp.signIn.description":
-    "Se abrirá tu navegador para que inicies sesión en {{name}}. Si no puede acceder al equipo que ejecuta OpenCode, pega abajo la URL a la que fue redirigido.",
+    "Se abrirá tu navegador para que inicies sesión en {{name}}. Si no puede acceder al equipo que ejecuta Jolli Code, pega abajo la URL a la que fue redirigido.",
   "mcp.signIn.waiting": "Esperando autorización…",
   "mcp.signIn.failed": "Autorización fallida: {{error}}",
   "mcp.signIn.expired": "La autorización caducó",

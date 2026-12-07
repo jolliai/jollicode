@@ -136,7 +136,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             version: OPENCODE_VERSION,
             channel: OPENCODE_CHANNEL,
           },
-          experimental: { jolli: { mode: "cli" } },
+          // JOLLI: release builds lock the Jolli provider ceiling; local, dev and preview builds keep it overridable.
+          experimental: { jolli: { mode: "cli", release: ["latest", "prod", "beta"].includes(OPENCODE_CHANNEL) } },
           hostname,
           port,
           cors: options.cors ?? config.cors,

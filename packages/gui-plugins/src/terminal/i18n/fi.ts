@@ -13,10 +13,10 @@ export default {
   "close.failed": "Terminaalia ei voitu sulkea",
   "request.timedOut": "Palvelin ei vastannut ajoissa",
   "create.failed": "Terminaalia ei voitu luoda",
-  "create.unsupported": "Tämä palvelin on liian vanha terminaaleille. Päivitä OpenCode tällä palvelimella.",
+  "create.unsupported": "Tämä palvelin on liian vanha terminaaleille. Päivitä Jolli Code tällä palvelimella.",
   "rename.failed": "Terminaalia ei voitu nimetä uudelleen",
   "rename.unsupported":
-    "Terminaalien uudelleennimeäminen on käytettävissä, kun OpenCoden terminaalipalvelu käynnistyy uudelleen",
+    "Terminaalien uudelleennimeäminen on käytettävissä, kun Jolli Coden terminaalipalvelu käynnistyy uudelleen",
   disconnected: "Terminaalin yhteys katkesi",
   connectionFailed: "Terminaalin yhteys epäonnistui",
   serverOutdated: "Tämä palvelin on liian vanha terminaaleille; päivitä OpenCode sillä",

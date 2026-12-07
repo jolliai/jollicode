@@ -453,6 +453,9 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
       yield* tx.run(
         `CREATE INDEX \`session_v2_time_suspended_idx\` ON \`session_v2\` (\`time_suspended\`) WHERE "session_v2"."time_suspended" is not null;`,
       )
+      yield* tx.run(
+        `CREATE INDEX \`session_v2_jolli_course_idx\` ON \`session_v2\` (json_extract("metadata", '$.jolli.courseId'),\`time_updated\`,\`id\`) WHERE "session_v2"."parent_id" is null and json_extract("session_v2"."metadata", '$.jolli.courseId') is not null;`,
+      )
       yield* tx.run(`CREATE INDEX \`space_revision_idx\` ON \`space\` (\`space\`,\`revision\`);`)
       yield* tx.run(
         `CREATE INDEX \`space_live_idx\` ON \`space\` (\`space\`,\`revision\`) WHERE "space"."value" is not null;`,

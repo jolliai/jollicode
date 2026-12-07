@@ -2969,7 +2969,7 @@ const verifySubmitPermission = Effect.fn(function* (
   expect(outcomes).toEqual(
     ["ordinary", "forked", "child", "reused"].map((kind) => ({
       kind,
-      failure: "只能在已核验的课程作业会话中提交。",
+      failure: "A task can only be handed in from its verified course task session.",
       calls: [],
     })),
   )

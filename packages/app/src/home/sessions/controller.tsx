@@ -16,7 +16,12 @@ import {
 } from "solid-js"
 import { notifySessionTabsRemoved } from "@/shell/titlebar/session-events"
 import { useCommand } from "@/shell/commands/command"
-import { HOME_SESSION_LIMIT, mergeHomeSessionIndex, retainHomeSessions } from "@/home/sessions/index"
+import {
+  HOME_SESSION_LIMIT,
+  HOME_SESSION_PAGE_LIMIT,
+  mergeHomeSessionIndex,
+  retainHomeSessions,
+} from "@/home/sessions/index"
 import { useLanguage } from "@/runtime/i18n/language"
 import { ServerConnection } from "@/runtime/server/registry"
 import { useGlobal } from "@/runtime/server/runtime"
@@ -38,13 +43,21 @@ import { usePlatform } from "@/runtime/platform/platform"
 import { sessionLabel, sessionTitle } from "@/session/title"
 import { showToast } from "@/shell/notifications/toast"
 import { archiveHomeSession } from "./archive"
-import { homeSessionsQuery, lookupHomeSession, projectSessionDirectories, projectSessionsQuery } from "./queries"
+import {
+  homeSessionsQuery,
+  lookupHomeSession,
+  projectSessionDirectories,
+  projectSessionsQuery,
+  scopeSessionsQuery,
+} from "./queries"
+import { useSessionScope } from "@/runtime/plugin/builtin-contracts"
 import {
   HOME_SESSIONS_STALE_MS,
   INITIAL_HOME_SESSIONS_LOAD_STATE,
   selectHomeSessionsListView,
   selectHomeSessionsSearchLoading,
   transitionHomeSessionsLoad,
+  type HomeSessionsListView,
   type HomeSessionsLoadEffect,
   type HomeSessionsLoadEvent,
   type HomeSessionsTarget,
@@ -232,22 +245,45 @@ export function createHomeSessionsController(home: HomeController) {
     projectSessionsQuery(home.server.focused(), home.server.focusedContext(), projectDirectories()),
   )
 
+  // JOLLI: a built-in may narrow Home to its own scope, such as one course; its query replaces the server-wide index.
+  const sessionScope = useSessionScope()
+
+  const focusedKey = () => {
+    const conn = home.server.focused()
+
+    return conn && ServerConnection.key(conn)
+  }
+
+  const activeScope = () => {
+    const key = focusedKey()
+
+    return key ? sessionScope()?.active(key) : undefined
+  }
+
+  const scopeSessions = useQuery(() =>
+    scopeSessionsQuery(focusedKey(), sessionScope(), activeScope(), HOME_SESSION_PAGE_LIMIT),
+  )
+
   const indexedSessions = createMemo(() => {
     const ctx = home.server.focusedContext()
     const conn = home.server.focused()
 
     if (!ctx || !conn) return []
+    const scope = activeScope() ? sessionScope() : undefined
+    const key = ServerConnection.key(conn)
+    // Live sessions merge into the scope's list only when they belong to it, or another scope's would come back.
+    const inScope = (session: SessionInfo) => !scope || scope.matches(key, session)
 
-    return retainHomeSessions(
-      ctx.data.session.apply(
-        mergeHomeSessionIndex(
-          [...fetchedSessions(), ...(scoped.isPending ? [] : (scoped.data?.().sessions ?? []))],
-          ctx.data.session.known(),
-        ),
-      ),
-      HOME_SESSION_LIMIT,
-      Date.now(),
-    )
+    const fetched = scope
+      ? [...fetchedSessions().filter(inScope), ...(scopeSessions.isPending ? [] : (scopeSessions.data?.() ?? []))]
+      : [...fetchedSessions(), ...(scoped.isPending ? [] : (scoped.data?.().sessions ?? []))]
+
+    const merged = ctx.data.session
+      .apply(mergeHomeSessionIndex(fetched, ctx.data.session.known().filter(inScope)))
+      .filter(inScope)
+
+    // A scope keeps every session its query read, so search reaches all of them; the list still shows the newest.
+    return scope ? merged : retainHomeSessions(merged, HOME_SESSION_LIMIT, Date.now())
   })
 
   const allRecords = createMemo(() =>
@@ -491,9 +527,25 @@ export function createHomeSessionsController(home: HomeController) {
     data: {
       records,
       groups,
-      listView: createMemo(() => selectHomeSessionsListView(load(), groups().length > 0)),
+      listView: createMemo((): HomeSessionsListView => {
+        // JOLLI: a scope's own query loads and fails apart from the server-wide index; until it answers, the list is
+        // loading, not empty.
+        if (activeScope() && scopeSessions.isPending) return { status: "loading", skeleton: groups().length === 0 }
+
+        if (activeScope() && scopeSessions.isError)
+          return {
+            status: "error",
+            failure: {
+              type: "rejected",
+              message: errorMessage(scopeSessions.error, language.t("common.requestFailed")),
+            },
+          }
+
+        return selectHomeSessionsListView(load(), groups().length > 0)
+      }),
       loading: () => selectHomeSessionsSearchLoading(load()),
-      retry: () => dispatchLoad({ type: "retry" }),
+      retry: () =>
+        activeScope() && scopeSessions.isError ? void scopeSessions.refetch() : dispatchLoad({ type: "retry" }),
       searchRecords: allRecords,
     },
     platform: {

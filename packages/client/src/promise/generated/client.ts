@@ -182,6 +182,8 @@ import type {
   ExperimentalJolliCourseListOutput,
   ExperimentalJolliSessionStartInput,
   ExperimentalJolliSessionStartOutput,
+  ExperimentalJolliSessionListInput,
+  ExperimentalJolliSessionListOutput,
   ExperimentalJolliSessionGetInput,
   ExperimentalJolliSessionGetOutput,
   ExperimentalJolliShareGetInput,
@@ -1549,6 +1551,24 @@ export function make(options: ClientOptions) {
                 },
                 successStatus: 200,
                 declaredStatuses: [400, 401, 403, 404],
+                empty: false,
+              },
+              requestOptions,
+            ),
+          list: (input: ExperimentalJolliSessionListInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliSessionListOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/jolli/session`,
+                query: {
+                  courseId: input["courseId"],
+                  archived: input["archived"],
+                  search: input["search"],
+                  limit: input["limit"],
+                  cursor: input["cursor"],
+                },
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
                 empty: false,
               },
               requestOptions,

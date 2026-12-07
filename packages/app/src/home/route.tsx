@@ -1,12 +1,13 @@
 import { ScrollView } from "@opencode/ui/scroll-view"
 import { createMediaQuery } from "@solid-primitives/media"
 import { useNavigate } from "@solidjs/router"
-import { createMemo, onMount, Show } from "solid-js"
+import { createMemo, onMount, Show, type JSX } from "solid-js"
 import { useLayout } from "@/shell/state/layout"
 import { useSettings } from "@/settings/model"
 import { useProjectNavigation } from "@/shell/project-navigation"
 import { createProviderTip, ProviderTip } from "@/providers/connect/tip"
 import { ServerProvider } from "@/runtime/server/current"
+import { PluginSlot } from "@/runtime/plugin/render"
 import { useServers } from "@/runtime/server/registry"
 import { ProjectLanding } from "./projects/landing"
 import { createHomeController } from "./model"
@@ -59,7 +60,18 @@ function HomeOverview() {
       // The sidebar already lists sessions in side tabs and List, so Home drops its project column there and picks
       // the project from the search field instead. Top tabs have no sidebar and keep Home's column.
       projectScope={settings.appearance.navigationPrototype() && settings.appearance.tabLayout() === "vertical"}
-      providerTip
+      // JOLLI: no "Connect to 75+ providers" tip; the Jolli policy limits providers to Jolli's.
+      // JOLLI: built-ins head Home with what narrows its list, such as the selected course.
+      header={
+        <PluginSlot
+          at="home.header"
+          input={{
+            get server() {
+              return home.selection.value().server
+            },
+          }}
+        />
+      }
     />
   )
 }
@@ -73,6 +85,8 @@ export function HomeView(props: {
   /** Search filters the list in place rather than opening a results panel. */
   searchInline?: boolean
   providerTip?: boolean
+  /** Rendered across the top of the panel, above the sessions. */
+  header?: JSX.Element
 }) {
   const mobile = createMediaQuery("(max-width: 767px)")
   // Between md and lg the projects column has no room beside the sessions, so the picker moves into the search field.
@@ -94,6 +108,7 @@ export function HomeView(props: {
           <HomeProjects projects={props.projects} scroll={scroll} dropdown />
         </div>
       </Show>
+      {props.header}
       <div class="relative flex min-h-0 flex-1 flex-col">
         <ScrollView
           class="isolate min-h-0 flex-1 [container-type:size]"

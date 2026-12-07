@@ -1,3 +1,4 @@
+import { Brand } from "@opencode/util/brand"
 import { useDirectoryPicker } from "@/workspaces/selection/picker"
 import { useServerActionsController } from "@/servers/registry/controller"
 import { useSettingsCommand } from "@/settings/command"
@@ -53,7 +54,8 @@ export function createHomeProjectsController(home: HomeController, options?: { a
 
   const utility: HomeProjectsUtility = {
     settings: openSettings,
-    help: () => platform.openExternal("https://opencode.ai/desktop-feedback"),
+    // JOLLI: help goes to Jolli's support inbox.
+    help: () => platform.openExternal(`mailto:${Brand.supportEmail}`),
   }
 
   if (options?.automations) utility.automations = options.automations

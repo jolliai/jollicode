@@ -188,6 +188,8 @@ import type {
   ExperimentalJolliCourseListOutput,
   ExperimentalJolliSessionStartInput,
   ExperimentalJolliSessionStartOutput,
+  ExperimentalJolliSessionListInput,
+  ExperimentalJolliSessionListOutput,
   ExperimentalJolliSessionGetInput,
   ExperimentalJolliSessionGetOutput,
   ExperimentalJolliShareGetInput,
@@ -1436,6 +1438,20 @@ const EndpointExperimentalJolliSessionStart =
       }).pipe(Effect.mapError(mapClientError)),
     )
 
+const EndpointExperimentalJolliSessionList =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliSessionListInput) =>
+    preserveEffect<ExperimentalJolliSessionListOutput>()(
+      raw["session.list"]({
+        query: {
+          courseId: input["courseId"],
+          archived: input["archived"],
+          search: input["search"],
+          limit: input["limit"],
+          cursor: input["cursor"],
+        },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
 const EndpointExperimentalJolliSessionGet =
   (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliSessionGetInput) =>
     preserveEffect<ExperimentalJolliSessionGetOutput>()(
@@ -1641,7 +1657,11 @@ const EndpointExperimentalJolliGroupChatAttachmentStatus =
 
 const adaptGroupExperimentalJolli = (raw: RawClient["server.jolli"]) => ({
   course: { list: EndpointExperimentalJolliCourseList(raw) },
-  session: { start: EndpointExperimentalJolliSessionStart(raw), get: EndpointExperimentalJolliSessionGet(raw) },
+  session: {
+    start: EndpointExperimentalJolliSessionStart(raw),
+    list: EndpointExperimentalJolliSessionList(raw),
+    get: EndpointExperimentalJolliSessionGet(raw),
+  },
   share: {
     get: EndpointExperimentalJolliShareGet(raw),
     readers: EndpointExperimentalJolliShareReaders(raw),

@@ -1989,6 +1989,7 @@ export type ConfigInfoEncoded = {
         portable_shell_scanner: boolean?,
         codemode_vm: boolean?,
         all_flags: boolean?,
+        same_user_isolation: boolean?,
         jolli_session: boolean?,
         jolli_course_egress: boolean?,
         jolli_login: boolean?,
@@ -3228,6 +3229,13 @@ export type JolliSessionShare = {
 export type JolliSessionState = {
     opened: boolean,
     opener: string?,
+}
+
+export type JolliSessionsResponse = {
+    data: { SessionInfo },
+    cursor: {
+        next: string?,
+    },
 }
 
 export type JolliShareAccess = ("view" | "comment")
@@ -5847,6 +5855,13 @@ export type Client = {
                 get: (input: {
                     sessionID: string,
                 }) -> (JolliSessionState?, string?),
+                list: (input: {
+                    courseId: string,
+                    archived: boolean?,
+                    search: string?,
+                    limit: number?,
+                    cursor: string?,
+                }) -> (JolliSessionsResponse?, string?),
                 start: (input: {
                     id: SessionID?,
                     title: string?,

@@ -1,6 +1,8 @@
 // The part of the SSH plugin's remote CLI scripts that WSL uses. Plugins share only contracts, so
 // keep the two copies in step.
 
+import { Brand } from "@opencode/util/brand"
+
 export function quote(value: string) {
   return `'${value.replaceAll("'", "'\\''")}'`
 }
@@ -13,7 +15,7 @@ function requireVersion(version: string) {
 
 export function discoverScript() {
   return `cli=""
-if [ -z "$cli" ] && [ -x "$HOME/.opencode/bin/opencode" ]; then cli="$HOME/.opencode/bin/opencode"; fi
+if [ -z "$cli" ] && [ -x "$HOME/.${Brand.bin}/bin/${Brand.bin}" ]; then cli="$HOME/.${Brand.bin}/bin/${Brand.bin}"; fi
 if [ -n "$cli" ]; then printf '%s\\n' "$cli"; fi
 `
 }
@@ -38,12 +40,12 @@ export function parseVersion(output: string) {
   return version
 }
 
-/** The managed CLI installer also configures the user's shell PATH. */
+/** The managed CLI installer also configures the user's shell PATH. JOLLI: Jolli's installer and install directory. */
 export function installScript(input: { version: string; binary?: string }) {
   const version = requireVersion(input.version)
 
   return `set -eu
-curl -fsSL https://raw.githubusercontent.com/anomalyco/opencode/v2/install | bash -s -- ${input.binary ? `--binary ${input.binary}` : `--version ${quote(version)}`}
-test "$("$HOME/.opencode/bin/opencode" --version | awk '{print $NF}' | sed 's/^v//')" = ${quote(version)}
+curl -fsSL ${Brand.url}/install | bash -s -- ${input.binary ? `--binary ${input.binary}` : `--version ${quote(version)}`}
+test "$("$HOME/.${Brand.bin}/bin/${Brand.bin}" --version | awk '{print $NF}' | sed 's/^v//')" = ${quote(version)}
 `
 }

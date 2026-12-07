@@ -14,9 +14,9 @@ export default {
   "request.timedOut": "サーバーの応答に時間がかかりすぎました",
   "create.failed": "ターミナルを作成できませんでした",
   "create.unsupported":
-    "このサーバーはターミナルに対応していない古いバージョンです。このサーバーのOpenCodeを更新してください。",
+    "このサーバーはターミナルに対応していない古いバージョンです。このサーバーのJolli Codeを更新してください。",
   "rename.failed": "ターミナル名を変更できませんでした",
-  "rename.unsupported": "ターミナル名の変更は、OpenCodeのターミナルサービスの再起動後に利用できるようになります",
+  "rename.unsupported": "ターミナル名の変更は、Jolli Codeのターミナルサービスの再起動後に利用できるようになります",
   disconnected: "ターミナルが切断されました",
   connectionFailed: "ターミナルの接続に失敗しました",
   serverOutdated: "このサーバーはターミナルに対応していない古いバージョンです。OpenCodeを更新してください",

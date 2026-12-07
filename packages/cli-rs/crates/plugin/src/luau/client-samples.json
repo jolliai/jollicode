@@ -94,6 +94,7 @@
 "credential.remove":{"credentialID":"s0"},
 "experimental.jolli.course.list":{"fresh":true},
 "experimental.jolli.session.start":{"id":"s0","title":"s0","agent":"s0","model":{"id":"s1","providerID":"s1","variant":"s1"},"location":{"directory":"s1"},"courseId":"s0","assistantId":"s0"},
+"experimental.jolli.session.list":{"courseId":"s0","archived":true,"search":"s1","limit":2,"cursor":"s1"},
 "experimental.jolli.session.get":{"sessionID":"s0"},
 "experimental.jolli.share.get":{"sessionID":"s0"},
 "experimental.jolli.share.readers":{"sessionID":"s0"},

@@ -142,6 +142,13 @@ export type ComposerSubmissionHandle = {
 
 export type NewSessionComposerAdapter = ComposerAdapterBase & {
   kind: "new-session"
+  draftID: string
+  // The directory the session starts in, or undefined while a new worktree is still to be made.
+  directory: () => string | undefined
+  // The project's root, which a new worktree is made from.
+  project: () => string
+  // Whether the person picked the draft's model, rather than it resolving to a default.
+  explicit: () => boolean
   start: (
     selection: ComposerSelection,
     submission: ComposerSubmissionHandle,

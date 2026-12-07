@@ -18,6 +18,9 @@ import { Location } from "../../location.js"
 import { LocationServiceMap } from "../../location-service-map.js"
 import { Session } from "../../session.js"
 import { SessionStore } from "../../session/store.js"
+import { InvalidListCursorError } from "../../session/error.js"
+import { Database } from "../../database/database.js"
+import { JolliCourseSessions } from "./course-sessions.js"
 import { JolliAccountMemory } from "./account-memory.js"
 import {
   fetchConversationShares,
@@ -58,6 +61,10 @@ export class Service extends Context.Service<
     readonly start: (input: StartInput) => Effect.Effect<Jolli.StartResult, InvalidRequest>
     readonly state: (sessionID: Session.ID) => Effect.Effect<Jolli.SessionState>
     readonly share: (input: ShareInput) => Effect.Effect<Jolli.SessionShare>
+    /** One course's root sessions, newest first; see `JolliCourseSessions.list`. */
+    readonly sessions: (
+      input: JolliCourseSessions.Input,
+    ) => Effect.Effect<{ readonly data: Session.Info[]; readonly next?: string }, InvalidListCursorError>
   }
 >()("@opencode/JolliApi") {}
 
@@ -71,6 +78,7 @@ export const layer = Layer.effect(
     const isolation = yield* Isolation.Service
     const sessions = yield* Session.Service
     const store = yield* SessionStore.Service
+    const database = yield* Database.Service
     const owners = yield* JolliCourseOwner.Service
     const kv = yield* KV.Service
     const http = yield* HttpClient.HttpClient
@@ -304,6 +312,7 @@ export const layer = Layer.effect(
           return answered(visibility, projectMembers(roster, current?.viewer?.email), classSizeOf(roster))
         }).pipe(Effect.orElseSucceed(() => shareAnswer("unreachable")))
       }),
+      sessions: (input) => JolliCourseSessions.list(database.db, input),
     })
   }),
 )
@@ -321,6 +330,7 @@ export const node = makeGlobalNode({
     KV.node,
     Session.node,
     SessionStore.node,
+    Database.node,
     httpClient,
   ],
 })

@@ -7,6 +7,7 @@ import { Bus } from "@opencode/core/bus"
 import { PermissionConstraints } from "@opencode/core/permission/constraints"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { Automation } from "@opencode/core/automation"
+import { JolliEnvironment } from "@opencode/core/plugin/jolli/environment"
 import { SessionSearchBuild } from "@opencode/core/session/search-build"
 import { InstallationEvent } from "@opencode/schema/installation-event"
 import { hasPtyConnectTicketURL } from "@opencode/protocol/groups/pty"
@@ -69,6 +70,13 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
 ) {
   const password = options.password
   if (!password) return yield* Effect.fail(new Error("Missing server password"))
+  // JOLLI: a release build ignores the Jolli developer overrides from a shell profile or a saved service environment.
+  // Dropped before any layer is built, so no Jolli read of the environment ever sees them.
+  if (options.experimental?.jolli?.release) {
+    const ignored = JolliEnvironment.dropDeveloperOverrides(process.env)
+    if (ignored.length > 0)
+      yield* Effect.logWarning("Ignoring Jolli developer overrides in a release build", { keys: ignored })
+  }
   const hostname = options.hostname ?? "127.0.0.1"
   const port = Option.fromNullishOr(options.port)
   const shutdown = yield* Latch.make()

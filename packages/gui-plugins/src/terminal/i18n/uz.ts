@@ -13,10 +13,10 @@ export default {
   "close.failed": "Terminalni yopib bo‘lmadi",
   "request.timedOut": "Server juda uzoq javob bermadi",
   "create.failed": "Terminal yaratib bo‘lmadi",
-  "create.unsupported": "Bu server terminallar uchun juda eski. Ushbu serverda OpenCode’ni yangilang.",
+  "create.unsupported": "Bu server terminallar uchun juda eski. Ushbu serverda Jolli Code’ni yangilang.",
   "rename.failed": "Terminal nomini o‘zgartirib bo‘lmadi",
   "rename.unsupported":
-    "Terminal nomini o‘zgartirish OpenCode terminal xizmati qayta ishga tushgandan keyin mavjud bo‘ladi",
+    "Terminal nomini o‘zgartirish Jolli Code terminal xizmati qayta ishga tushgandan keyin mavjud bo‘ladi",
   disconnected: "Terminal uzildi",
   connectionFailed: "Terminalga ulanib bo‘lmadi",
   serverOutdated: "Bu server terminallar uchun juda eski; unda OpenCode’ni yangilang",

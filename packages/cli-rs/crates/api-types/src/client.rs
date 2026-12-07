@@ -1175,6 +1175,27 @@ pub fn experimental_jolli_session_start(
     call
 }
 
+/// `GET /api/experimental/jolli/session` (`session.list`)
+pub fn experimental_jolli_session_list(
+    input: &ExperimentalJolliSessionListInput,
+) -> Call<ExperimentalJolliSessionListOutput> {
+    let mut call = Call::new("GET", "/api/experimental/jolli/session".to_owned(), Reply::Json, 200, &[400, 401, 403]);
+    call.query("courseId", &input.course_id);
+    if let Some(value) = &input.archived {
+        call.query("archived", value);
+    }
+    if let Some(value) = &input.search {
+        call.query("search", value);
+    }
+    if let Some(value) = &input.limit {
+        call.query("limit", value);
+    }
+    if let Some(value) = &input.cursor {
+        call.query("cursor", value);
+    }
+    call
+}
+
 /// `GET /api/experimental/jolli/session/:sessionID` (`session.get`)
 pub fn experimental_jolli_session_get(
     input: &ExperimentalJolliSessionGetInput,
@@ -3322,6 +3343,16 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 location: field(input, "location")?,
                 course_id: field(input, "courseId")?,
                 assistant_id: field(input, "assistantId")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.session.list" => Some((|| {
+            Ok(experimental_jolli_session_list(&ExperimentalJolliSessionListInput {
+                course_id: field(input, "courseId")?,
+                archived: field(input, "archived")?,
+                search: field(input, "search")?,
+                limit: field(input, "limit")?,
+                cursor: field(input, "cursor")?,
             })
             .cast())
         })()),

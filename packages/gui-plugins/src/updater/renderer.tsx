@@ -171,17 +171,11 @@ function whatsNew(ctx: SetupContext<typeof definition>) {
     )
   }
 
-  const load = async (effect: Extract<WhatsNewEffect, { type: "load" }>): Promise<WhatsNewContent | undefined> => {
-    const { loadWhatsNewHighlights } = await import("./whats-new")
-
-    const highlights = await loadWhatsNewHighlights({
-      previous: effect.previousVersion,
-      current: effect.version,
-      signal: controller.signal,
-    })
-
-    return { highlights }
-  }
+  // JOLLI: Jolli publishes no release highlights yet, and the upstream changelog is OpenCode's; an update only marks
+  // its version seen.
+  const load = async (_: Extract<WhatsNewEffect, { type: "load" }>): Promise<WhatsNewContent | undefined> => ({
+    highlights: [],
+  })
 
   // The chunk loaded with the notes, so this resolves at once.
   const open = async (content: WhatsNewContent) => {

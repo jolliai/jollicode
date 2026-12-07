@@ -22,6 +22,7 @@ import { SessionStore } from "../../session/store.js"
 import { fetchStudentAssignment, fetchStudentAssignments, startTaskSession, turnInAssignment } from "./api.js"
 import { assignmentGroupLines, assignmentSummary, todoAssignments } from "@opencode/jolli/assignment"
 import { projectCatalog, today } from "@opencode/jolli/catalog"
+import { Brand } from "@opencode/util/brand"
 import { JolliCourseTaskBinding } from "./course-task-binding.js"
 import { JolliAuth } from "./auth.js"
 import { JolliCourseOwner } from "./course-owner.js"
@@ -188,10 +189,10 @@ export const layer = Layer.effect(
 
     return Service.of({
       list: Effect.fn("JolliCourseTaskEntry.list")(function* () {
-        if (!(yield* enabled)) return { error: "请在本机可信交互会话中打开课程作业。" }
+        if (!(yield* enabled)) return { error: `Open course assignments in ${Brand.name} on this computer.` }
         return yield* Effect.gen(function* () {
           const data = yield* picker
-          if (!data) return { error: "无法读取课程目录，请检查 Jolli 登录状态。" }
+          if (!data) return { error: "Couldn't read your courses. Check that you're signed in to Jolli." }
           const courses = data.catalog.courses.filter(
             (course) => !course.isStaff && (course.entryState === "open" || course.entryState === "ended"),
           )
@@ -211,7 +212,7 @@ export const layer = Layer.effect(
           )
           yield* auth.assertCurrent(data.identity)
           const ready = lists.filter((item) => item !== undefined)
-          if (courses.length && !ready.length) return { error: "无法读取课程作业，请重试。" }
+          if (courses.length && !ready.length) return { error: "Couldn't read your course assignments. Try again." }
           const completed = ready.flatMap((entry) =>
             entry.list.completed.flatMap((item) =>
               item.progress.turnedInAt && item.tasks?.some((task) => task.workedIn === "jolli_code")
@@ -231,13 +232,13 @@ export const layer = Layer.effect(
               id: orgScopedId(parseOrgScopedId(assignment.courseId)?.org, assignment.id),
             })),
           }
-        }).pipe(Effect.orElseSucceed(() => ({ error: "无法读取课程作业，请重试。" })))
+        }).pipe(Effect.orElseSucceed(() => ({ error: "Couldn't read your course assignments. Try again." })))
       }),
       tasks: Effect.fn("JolliCourseTaskEntry.tasks")(function* (input) {
-        if (!(yield* enabled)) return { error: "请在本机可信交互会话中打开课程作业。" }
+        if (!(yield* enabled)) return { error: `Open course assignments in ${Brand.name} on this computer.` }
         return yield* Effect.gen(function* () {
           const data = yield* details(input)
-          if (!data) return { error: "无法确认当前课程作业。" }
+          if (!data) return { error: "Couldn't confirm this course assignment." }
           const group = data.assignment.group
           const tasks = data.open
             ? courseTaskChoices(data.projected, data.catalog, data.raw.models, data.org, data.now)
@@ -260,11 +261,11 @@ export const layer = Layer.effect(
                 }
               : {}),
           }
-        }).pipe(Effect.orElseSucceed(() => ({ error: "无法读取作业任务，请重试。" })))
+        }).pipe(Effect.orElseSucceed(() => ({ error: "Couldn't read the assignment's tasks. Try again." })))
       }),
       turnIn: turnIn.reply,
       start: Effect.fn("JolliCourseTaskEntry.start")(function* (input) {
-        if (!(yield* enabled)) return { error: "请在本机可信交互会话中开启课程作业。" }
+        if (!(yield* enabled)) return { error: `Start course assignments in ${Brand.name} on this computer.` }
         if (!(yield* flags.enabled("same_user_isolation"))) {
           yield* isolation.requireOnRestart
           return { error: Isolation.restartMessage }
@@ -274,10 +275,10 @@ export const layer = Layer.effect(
         const assignment = parseOrgScopedId(input.assignmentId)
         const part = parseOrgScopedId(input.partId)
         if (!target || !assignment || !part || !sameOrg(assignment.org, target.org) || !sameOrg(part.org, target.org))
-          return { error: "作业、任务和课程必须属于同一组织。" }
+          return { error: "The assignment, task and course must belong to the same organization." }
         return yield* Effect.gen(function* () {
           const account = yield* auth.request(target.org)
-          if (!account) return { error: "请先登录课程账号。" }
+          if (!account) return { error: "Sign in to Jolli first." }
           yield* JolliCourseRequest.grant({ type: "course", selection: binding, target }, input.model, {
             host,
             identity: account.identity,
@@ -312,7 +313,7 @@ export const layer = Layer.effect(
               existing.model?.providerID !== input.model.providerID ||
               existing.model?.variant !== variant
             )
-              return { error: "该会话标识已被占用。" }
+              return { error: "That session id is already in use." }
           }
           const startHead =
             existing && !adopted
@@ -337,9 +338,9 @@ export const layer = Layer.effect(
             started.binding.assistantId !== String(target.assistantId) ||
             started.groupId !== input.groupID
           )
-            return { error: "作业的课程或小组已改变，请重新打开作业。" }
+            return { error: "The assignment's course or group changed. Open the assignment again." }
           yield* auth.assertCurrent(account.identity)
-          if (!(yield* enabled)) return { error: "当前课程入口已关闭。" }
+          if (!(yield* enabled)) return { error: "Course chats are turned off here." }
           const session =
             existing ??
             (yield* sessions.create({ id: sessionID, location, model: input.model, metadata: { jolli: binding } }))
@@ -348,14 +349,14 @@ export const layer = Layer.effect(
             session.model?.providerID !== input.model.providerID ||
             session.model?.variant !== variant
           )
-            return { error: "作业会话的课程绑定、模型或工作目录已改变。" }
+            return { error: "The task session's course, model or folder changed." }
           const claimed = yield* JolliCourseSessionClaim.claim({ store, owners, auth }, session, {
             binding,
             location,
             identity: account.identity,
           })
-          if (claimed === "mismatch") return { error: "作业会话的课程绑定、模型或工作目录已改变。" }
-          if (claimed === "owned") return { error: "无法保留作业会话的账号归属。" }
+          if (claimed === "mismatch") return { error: "The task session's course, model or folder changed." }
+          if (claimed === "owned") return { error: "Couldn't keep the task session with your account." }
           yield* kv.set(JolliCourseTaskBinding.key(session.id), {
             ...binding,
             owner: JolliCourseOwner.fingerprint(account.identity),
@@ -366,7 +367,9 @@ export const layer = Layer.effect(
           })
           const record = yield* JolliSessionOpen.write(kv, session.id, started.opener)
           return { sessionID: session.id, ...(record.text === undefined ? {} : { opener: record.text }) }
-        }).pipe(Effect.orElseSucceed(() => ({ error: "作业无法在当前课程账号或模型下开启。" })))
+        }).pipe(
+          Effect.orElseSucceed(() => ({ error: "This task can't start with your current course account or model." })),
+        )
       }),
       get: Effect.fn("JolliCourseTaskEntry.get")(function* (input) {
         if (!(yield* enabled)) return null

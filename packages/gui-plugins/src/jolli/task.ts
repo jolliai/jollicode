@@ -1,0 +1,74 @@
+// The task a course session belongs to, and where it stands, as the TUI reads it
+// (`tui/src/feature-plugins/jolli/task-header.tsx`, ported from v1 `useTaskHeader`).
+import type { BuiltinInteractive } from "@opencode/plugin/gui/builtin"
+import { Jolli } from "@opencode/schema/jolli"
+import { Option, Schema } from "effect"
+
+/** How often an idle task session asks again, so a teacher's change shows without a new message. */
+export const TASK_POLL_MS = 30_000
+
+/** A course-task method's input, as the RPC carries it. */
+export type CourseTaskInput = Parameters<BuiltinInteractive["rpc"]["call"]>[0]["input"]
+
+/** A course-task method's output, unread until its schema decodes it. */
+export type CourseTaskOutput = Awaited<ReturnType<BuiltinInteractive["rpc"]["call"]>>["output"]
+
+/** One course-task RPC call; resolves to the method's output. */
+export type CourseTaskCall = (method: Jolli.CourseTaskMethod, input: CourseTaskInput) => Promise<CourseTaskOutput>
+
+export type TaskHeading = {
+  readonly title: string
+  readonly standing?: typeof Jolli.CourseTaskStanding.Type
+  /**
+   * `unavailable` is a task Core lists but does not offer for now (a closed assistant, an order wait), `read-only`
+   * one that can no longer be worked on.
+   */
+  readonly access: "workable" | "unavailable" | "read-only"
+}
+
+const binding = Schema.decodeUnknownOption(
+  Schema.NullOr(Schema.Struct({ assignmentId: Schema.String, partId: Schema.String })),
+)
+
+const tasks = Schema.decodeUnknownOption(
+  Schema.Struct({
+    tasks: Schema.Array(Jolli.CourseTaskChoice),
+    unavailable: Schema.optionalKey(Schema.Array(Jolli.CourseTaskListing)),
+  }),
+)
+
+/**
+ * Reads the task a session belongs to and where it stands: null for a session that is not a task, undefined for a
+ * task Core no longer lists. A reply it cannot read, such as Core's `{ error }` for a gateway that failed, rejects.
+ */
+export async function readTaskHeading(input: {
+  readonly call: CourseTaskCall
+  readonly sessionID: string
+  readonly courseId: string
+}): Promise<TaskHeading | null | undefined> {
+  const task = Option.getOrThrowWith(
+    binding(await input.call("get", { sessionID: input.sessionID })),
+    () => new Error("Unreadable course task binding"),
+  )
+
+  if (!task) return null
+
+  const found = Option.getOrThrowWith(
+    tasks(await input.call("tasks", { courseId: input.courseId, assignmentId: task.assignmentId })),
+    () => new Error("Unreadable course task list"),
+  )
+
+  const choice = found.tasks.find((item) => item.partId === task.partId)
+
+  if (choice) return { title: choice.title, standing: choice.standing, access: "workable" }
+
+  const listing = found.unavailable?.find((item) => item.partId === task.partId)
+
+  return (
+    listing && {
+      title: listing.title,
+      standing: listing.standing,
+      access: listing.readOnly ? "read-only" : "unavailable",
+    }
+  )
+}

@@ -8,6 +8,7 @@ import { IconButton } from "@opencode/ui/icon-button"
 import { Icon } from "@opencode/ui/icon"
 import { Menu } from "@opencode/ui/menu"
 import { useServerCtx } from "@/runtime/server/runtime"
+import { useSessionLabel } from "@/runtime/plugin/builtin-contracts"
 import { useLanguage } from "@/runtime/i18n/language"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
 import { displayName, ProjectAvatar } from "@opencode/ui/project-avatar"
@@ -175,10 +176,18 @@ export function TabNavItem(
     return serverCtx()?.projects.forDirectory(props.fallbackDirectory) ?? { worktree: props.fallbackDirectory }
   })
 
+  // JOLLI: a built-in may put text before the shown title, such as the session's course code. Renaming arms the field
+  // with the bare title.
+  const label = useSessionLabel()
+
   const title = createMemo(() => {
     const session = props.session
 
-    return sessionTabTitle(session ? session.title : props.fallbackTitle, language.t("session.tab.session"))
+    return label(
+      props.server,
+      session,
+      sessionTabTitle(session ? session.title : props.fallbackTitle, language.t("session.tab.session")),
+    )
   })
 
   const projectName = createMemo(() => {

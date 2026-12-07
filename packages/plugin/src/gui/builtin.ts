@@ -1,9 +1,19 @@
 // The parts of the SDK only the app's built-in plugins use, for workspace imports only: `tsconfig.build.json` leaves it
 // out of `dist`, and `script/pack.ts` exports it as `null`. Public SDK modules never import it.
 
+import type { OpenCodeClient, SessionInfo } from "@opencode/client/promise"
 import type { Schema } from "effect"
 import type { Context } from "./context.js"
-import { Registry, type Catalog, type Cleanup, type Contract, type Messages, type Persisted, type StoreDeclaration, type StoreFrom } from "./core.js"
+import {
+  Registry,
+  type Catalog,
+  type Cleanup,
+  type Contract,
+  type Messages,
+  type Persisted,
+  type StoreDeclaration,
+  type StoreFrom,
+} from "./core.js"
 import type { Desktop, Layout, Locale, OpenOptions, SessionRef, StorageScope, StoreOptions } from "./host-apis.js"
 import type { MainContext } from "./main.js"
 import type { Command, IconName, Panel, PanelTab, SlotMap } from "./registries.js"
@@ -79,6 +89,247 @@ export interface BuiltinPromptGate {
  * ```
  */
 export const BuiltinPromptGate = Registry.define<BuiltinPromptGate>("prompt-gate")
+
+/** A new-session draft, as a `BuiltinComposerPolicy` sees it. */
+export type BuiltinDraftTarget = {
+  /** Marks a draft. */
+  readonly type: "draft"
+  /** The server key. */
+  readonly server: string
+  /** The draft's id. */
+  readonly draftID: string
+  /** The directory the session starts in, or undefined while a new worktree is still to be made. */
+  readonly directory: string | undefined
+  /** The project's root. A new worktree is made from it, so its settings stand for the worktree's until it exists. */
+  readonly project: string
+}
+
+/** An existing session's composer, as a `BuiltinComposerPolicy` sees it. */
+export type BuiltinSessionTarget = {
+  /** Marks a session. */
+  readonly type: "session"
+  /** The server key. */
+  readonly server: string
+  /** The session's id. */
+  readonly sessionID: string
+  /** The session's directory. */
+  readonly directory: string
+}
+
+/** The composer a `BuiltinComposerPolicy` answers for: a new-session draft, or an existing session. */
+export type BuiltinComposerTarget = BuiltinDraftTarget | BuiltinSessionTarget
+
+/** A model, by provider and model id. */
+export type BuiltinModelKey = {
+  /** The provider's id. */
+  readonly providerID: string
+  /** The model's id within the provider. */
+  readonly modelID: string
+}
+
+/** What `BuiltinComposerPolicy.metadata` is asked about. */
+export type BuiltinDraftCreate = {
+  /** The draft, with the directory its session is created in. */
+  readonly target: BuiltinDraftTarget
+  /** The model the session starts with. */
+  readonly model: BuiltinModelKey
+  /** Whether the person picked that model, rather than it resolving to a default. */
+  readonly explicit: boolean
+}
+
+/** What `BuiltinComposerPolicy.blocked` is asked about. */
+export type BuiltinComposerSend = {
+  /** The composer the send comes from. */
+  readonly target: BuiltinComposerTarget
+  /** The composer's model, or undefined while none resolves. */
+  readonly model: BuiltinModelKey | undefined
+  /** Whether the person picked that model, rather than it resolving to a default. Always true for a session. */
+  readonly explicit: boolean
+  /** A prompt, or a shell command. */
+  readonly mode: "normal" | "shell"
+  /** The text about to be sent. */
+  readonly text: string
+}
+
+/** What `BuiltinComposerPolicy.allows` is asked about. */
+export type BuiltinComposerModel = {
+  /** The composer offering the model. */
+  readonly target: BuiltinComposerTarget
+  /** The model. */
+  readonly model: BuiltinModelKey
+}
+
+/**
+ * Rules a built-in sets for the composer: what a draft's session is created with, when a send must wait, and which
+ * models it may pick. One contribution owns them; the host asks only a plugin that ships with the app, and without one
+ * every rule lets the composer behave as it does on its own. Every member is optional and read reactively.
+ */
+export interface BuiltinComposerPolicy {
+  /**
+   * Metadata the draft's session is created with, as `session.create` takes it.
+   *
+   * @param input - The draft, the model it starts with, and whether the person picked that model.
+   * @returns The metadata, or undefined for none.
+   */
+  metadata?(input: BuiltinDraftCreate): SessionInfo["metadata"]
+  /**
+   * Why a send must not go out yet. The host shows the reason and keeps the draft; it asks before its own checks.
+   *
+   * @param input - The composer, its model, and what is about to be sent.
+   * @returns The reason, or undefined to let the send go on.
+   */
+  blocked?(input: BuiltinComposerSend): string | undefined
+  /**
+   * Whether the composer may offer and pick a model. The model picker, favorites and recent lists leave the others
+   * out, and a model resolved for a draft must pass it.
+   *
+   * @param input - The composer and the model.
+   */
+  allows?(input: BuiltinComposerModel): boolean
+  /**
+   * The model a draft starts with when the person has not picked one, ahead of the agent's own default.
+   *
+   * @param target - The draft.
+   * @returns The model, or undefined to keep the host's order.
+   */
+  preferred?(target: BuiltinDraftTarget): BuiltinModelKey | undefined
+  /**
+   * What `/connect` runs instead of the host's provider dialog, such as a sign-in with checks of its own; undefined to
+   * show every provider.
+   */
+  connect?(): (() => void) | undefined
+}
+
+/**
+ * The composer rules a built-in sets; see `BuiltinComposerPolicy`.
+ *
+ * @example
+ * ```ts
+ * ctx.add(BuiltinComposerPolicy, { allows: ({ model }) => model.providerID.startsWith("school-") })
+ * ```
+ */
+export const BuiltinComposerPolicy = Registry.define<BuiltinComposerPolicy>("composer-policy")
+
+/**
+ * Another source for Home's session list, active while a built-in narrows it, such as to one course. While active,
+ * Home reads `load` page by page, up to as many sessions as its own query reads, instead of that query, and shows and
+ * searches what it read together with the live sessions `matches` accepts. It clears its project selection when the
+ * scope becomes active, and calls `projectSelected` when the person picks a project. One contribution owns it; the
+ * host asks only a plugin that ships with the app.
+ */
+export interface BuiltinSessionScope {
+  /**
+   * A key naming the scope active on a server, such as a course id, or undefined while Home lists sessions as usual.
+   * Home loads the list again when it changes. Reactive.
+   *
+   * @param server - The server key.
+   */
+  active(server: string): string | undefined
+  /**
+   * One page of the scope's root sessions, newest first.
+   *
+   * @param input - The server, the scope the pages are read for, the page's cursor (undefined for the first page), and
+   *   its size.
+   * @param options - Aborts with the query.
+   */
+  load(input: BuiltinScopePage, options: BuiltinScopeLoadOptions): Promise<BuiltinScopeSessions>
+  /**
+   * Whether a session the app knows belongs in the scope; the live sessions Home merges into the list must pass it.
+   *
+   * @param server - The server key.
+   * @param session - The session.
+   */
+  matches(server: string, session: SessionInfo): boolean
+  /**
+   * The person picked a project on Home, which replaces the scope: clear it.
+   *
+   * @param server - The server key.
+   */
+  projectSelected?(server: string): void
+}
+
+/** The page `BuiltinSessionScope.load` reads. */
+export type BuiltinScopePage = {
+  /** The server key. */
+  readonly server: string
+  /**
+   * The scope's key, as `active` returned it when Home began reading: every page is read for it, even if the scope
+   * changed meanwhile, so a page never mixes two scopes.
+   */
+  readonly scope: string
+  /** The page's cursor, from the previous page; undefined for the first page. */
+  readonly cursor?: string
+  /** The most sessions the page holds. The scope may hold fewer and still give a next page. */
+  readonly limit: number
+}
+
+/** A page `BuiltinSessionScope.load` answers. */
+export type BuiltinScopeSessions = {
+  /** The page's root sessions, newest first. */
+  readonly data: readonly SessionInfo[]
+  /** Reads the next page, or undefined on the last. */
+  readonly next?: string
+}
+
+/** How `BuiltinSessionScope.load` runs. */
+export type BuiltinScopeLoadOptions = {
+  /** Aborts with the query that asked. */
+  readonly signal?: AbortSignal
+}
+
+/**
+ * Another source for Home's session list; see `BuiltinSessionScope`.
+ *
+ * @example
+ * ```ts
+ * ctx.add(BuiltinSessionScope, { active: () => course()?.code, load, matches: (_, session) => inCourse(session) })
+ * ```
+ */
+export const BuiltinSessionScope = Registry.define<BuiltinSessionScope>("session-scope")
+
+/**
+ * Text a built-in puts before a session's title where the app shows it: the session header, Home's rows and the tab
+ * labels. Edit fields keep the bare title. One contribution owns it; the host asks only a plugin that ships with the app.
+ */
+export interface BuiltinSessionLabel {
+  /**
+   * The text before the session's title, such as a course code, or undefined for none. The host joins them as
+   * `prefix · title`. Reactive.
+   *
+   * @param server - The server key.
+   * @param session - The session.
+   */
+  prefix(server: string, session: SessionInfo): string | undefined
+}
+
+/**
+ * The prefix a built-in gives session titles; see `BuiltinSessionLabel`.
+ *
+ * @example
+ * ```ts
+ * ctx.add(BuiltinSessionLabel, { prefix: (_, session) => courseCodeOf(session) })
+ * ```
+ */
+export const BuiltinSessionLabel = Registry.define<BuiltinSessionLabel>("session-label")
+
+/** Whether a built-in draws the vertical sidebar in place of the app's own rows; see `BuiltinSidebar`. */
+export interface BuiltinSidebar {
+  /**
+   * True while the built-in's sidebar content shows. The host leaves out its Home, search and new-session rows and the
+   * open tabs only then, so the sidebar is never left empty. Reactive.
+   */
+  active(): boolean
+}
+
+/**
+ * The built-in that takes over the vertical sidebar when its brand asks for it (`Brand.builtinSidebar`).
+ *
+ * @example
+ * ```ts
+ * ctx.add(BuiltinSidebar, { active: () => signedIn() })
+ * ```
+ */
+export const BuiltinSidebar = Registry.define<BuiltinSidebar>("sidebar")
 
 /** A `Command` with the fields only built-ins set. */
 export interface BuiltinCommand extends Command {
@@ -165,6 +416,38 @@ export interface BuiltinSlotMap extends SlotMap {
   readonly "session.panel.new": NewTabSlotInput
   /** In the side panel's New tab view, under its launchers and above the recently closed tabs. */
   readonly "session.panel.new.list": NewTabSlotInput
+  /** Above a new-session draft's composer, full width. Each draft tab renders its own copy. */
+  readonly "draft.composer": BuiltinDraftSlotInput
+  /**
+   * Sections at the top of the vertical sidebar, above its session list, in `order`. The contribution draws its own
+   * heading and keeps its own collapsed state. Nothing renders while the tabs are horizontal.
+   */
+  readonly "sidebar.section": {}
+  /**
+   * The bottom of the vertical sidebar, below the open tabs and outside their scrolling, such as who is signed in. Nothing
+   * renders while the tabs are horizontal.
+   */
+  readonly "sidebar.footer": {}
+  /** Across the top of Home, above its session list. */
+  readonly "home.header": {
+    /** The server Home lists the sessions of. Reactive. */
+    readonly server: string | undefined
+  }
+}
+
+/** What the `draft.composer` slot passes to `render`. */
+export type BuiltinDraftSlotInput = {
+  /** The server key the draft creates its session on. */
+  readonly server: string
+  /** The draft's id, stable while its tab lives. Key per-draft state by it: several drafts can be open at once. */
+  readonly draftID: string
+  /** The directory the session starts in, or undefined while a new worktree is still to be made. Reactive. */
+  readonly directory: string | undefined
+  /**
+   * The project's root. A new worktree is made from it, so its settings stand for the worktree's until it exists.
+   * Reactive.
+   */
+  readonly project: string
 }
 
 /** What the slots of the side panel's New tab view pass to `render`. */
@@ -363,6 +646,20 @@ export interface BuiltinOpenOptions extends OpenOptions {
   readonly after?: string
 }
 
+/** `Layout.draft`'s input, with the draft's id a built-in may name. */
+export type BuiltinDraftInput = Parameters<Layout["draft"]>[0] & {
+  /** The draft's id; a new one is made when absent. A draft already open under it stays as it is. */
+  readonly draftID?: string
+}
+
+/** What `BuiltinLayout.home` shows. */
+export type BuiltinHomeInput = {
+  /** The server key whose sessions Home lists. */
+  readonly server: string
+  /** The project's directory, to list only its sessions; omit it to list the server's. */
+  readonly directory?: string
+}
+
 /** `Layout` with the abilities only built-ins use. */
 export interface BuiltinLayout extends Layout {
   /**
@@ -373,8 +670,28 @@ export interface BuiltinLayout extends Layout {
    * @param options - How the tab lands; see `BuiltinOpenOptions`.
    */
   open(key: string, session: SessionRef, options?: BuiltinOpenOptions): void
+  /**
+   * `Layout.draft`, which can also name the draft's id, so the caller can key its own state for the draft before the
+   * tab opens.
+   *
+   * @param input - Where the draft runs, what it asks, and optionally its id; a new id is made when none is given.
+   */
+  draft(input: BuiltinDraftInput): void
+  /**
+   * Closes the draft tab `draft` opened under this id, as sending a prompt does once its session opens. Does nothing
+   * when no such draft is open.
+   *
+   * @param draftID - The id the draft was opened with.
+   */
+  closeDraft(draftID: string): void
   /** Whether the current session row can fit a readable conversation beside the minimum side pane. */
   fitsSide(): boolean
+  /**
+   * Shows Home, listing one project's sessions when `directory` names it, or the server's sessions when it does not.
+   *
+   * @param input - The server, and the project's directory.
+   */
+  home(input: BuiltinHomeInput): void
   /**
    * Runs an app command as the command palette does, e.g. `mcp.toggle` (the `/mcp` dialog). Does nothing when the
    * command is unavailable or disabled. App command ids are the app's own, not a plugin contract.
@@ -411,6 +728,48 @@ export interface BuiltinContext extends Context {
   readonly layout: BuiltinLayout
   /** Stores whose older homes may be parts of shared app keys. */
   readonly storage: BuiltinStorage
+  /**
+   * RPC calls over the server's local interactive channel, which carries the person's own input: the host proves the
+   * call comes from this machine's user, and the server admits only the RPC methods that need that proof. Prompts and
+   * permission replies are not offered here; they go through the host's own composer and docks.
+   *
+   * @param server - The server's key, `ServerRef.id`.
+   * @returns The channel, or undefined when the server has none (the web app, a remote, SSH or WSL server).
+   *
+   * @example
+   * ```ts
+   * const channel = builtinContext(ctx).interactive(server.id)
+   * if (channel) await channel.rpc.call({ rpcID: "tasks", method: "list", input: {} })
+   * ```
+   */
+  interactive(server: string): BuiltinInteractive | undefined
+  /**
+   * The projects the person has opened on a server, as Home's project list shows them. The server's own locations,
+   * such as its configuration folder, are not among them. Reactive.
+   *
+   * @param server - The server's key, `ServerRef.id`.
+   * @returns The projects, or an empty list for a server the app does not list.
+   *
+   * @example
+   * ```ts
+   * const projects = builtinContext(ctx).projects(server.id)
+   * ```
+   */
+  projects(server: string): readonly BuiltinProject[]
+}
+
+/** A project the person has opened, as `BuiltinContext.projects` lists it. */
+export interface BuiltinProject {
+  /** The project's root directory. */
+  readonly worktree: string
+  /** The person's own name for the project, when they gave it one. */
+  readonly name?: string
+}
+
+/** A server's local interactive channel, as `BuiltinContext.interactive` offers it. */
+export interface BuiltinInteractive {
+  /** Calls an RPC method through the channel; the server refuses methods that do not require it. */
+  readonly rpc: Pick<OpenCodeClient["rpc"], "call">
 }
 
 /**

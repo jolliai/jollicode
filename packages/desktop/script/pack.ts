@@ -69,10 +69,9 @@ async function writeUpdateConfig(resources: string) {
   const name: string = (await Bun.file("package.json").json()).name
   await Bun.write(
     path.join(resources, "app-update.yml"),
+    // JOLLI: every field of the publish config, so a GitHub feed keeps its owner and repo.
     [
-      `provider: ${publish.provider}`,
-      `url: ${publish.url}`,
-      `channel: ${publish.channel}`,
+      ...Object.entries(publish).map(([key, value]) => `${key}: ${value}`),
       `updaterCacheDirName: '${name.replace(/[/\\:*?"<>|]/g, "").toLowerCase()}-updater'`,
     ].join("\n") + "\n",
   )

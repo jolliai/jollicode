@@ -274,3 +274,68 @@ test("shows the missing tasks and requires an explicit choice to turn in an assi
   await setup.waitForFrame((frame) => frame.includes("Turn-in receipt"))
   expect(outcomes()).toHaveLength(2)
 })
+
+test("a long list of tasks that cannot start here is cut short and counted, so the choices stay on a short terminal", async () => {
+  const courseId = "school:math:1"
+  const assignment = {
+    id: "school:math:2",
+    courseId,
+    courseCode: "Math",
+    title: "Many tasks",
+    dueAt: null,
+    stopAtDue: false,
+    tasksHandedIn: 0,
+    tasksTotal: 15,
+  }
+  await using setup = await createAppFixture({
+    width: 84,
+    height: 25,
+    interactiveCourseTask: async (call) => {
+      if (call.method === "list") return { output: { assignments: [assignment] } }
+      if (call.method === "tasks")
+        return {
+          output: {
+            tasks: [
+              {
+                title: "Practice · Warm-up",
+                assistantId: "7",
+                partId: "school:math:9",
+                model: { providerID: "jolli-anthropic", id: "opus" },
+                standing: { kind: "not-started", optional: false },
+              },
+            ],
+            unavailable: Array.from({ length: 15 }, (_, index) => ({
+              title: `Task ${index + 1} · Proof ${index + 1}`,
+              partId: `school:math:${index + 10}`,
+              standing: { kind: "web", optional: false },
+              readOnly: true,
+            })),
+            turnIn: { status: "blocked", message: "Still to hand in: every proof" },
+          },
+        }
+      throw new Error("Unexpected course task call")
+    },
+    fetch: jolliFlags,
+  })
+  const waitForPicker = (label: string) =>
+    setup.waitForFrame(
+      (frame) => frame.includes(label) && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+    )
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("ctrl+p commands"))
+  setup.mockInput.pressKey("p", { ctrl: true })
+  await waitForPicker("Commands")
+  await setup.mockInput.typeText("Course assignments")
+  await waitForPicker("Course assignments")
+  setup.mockInput.pressEnter()
+  await waitForPicker(assignment.title)
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("Task 1 · Proof 1"))
+  // At 25 rows the footer keeps four lines: three tasks and a count of the rest. The choices stay on screen.
+  const frame = setup.captureCharFrame()
+  expect(frame).toContain("Practice · Warm-up")
+  expect(frame).toContain("Still to hand in: every proof")
+  expect(frame).toContain("Task 3 · Proof 3")
+  expect(frame).not.toContain("Task 4 · Proof 4")
+  expect(frame).toContain("… 12 more")
+})

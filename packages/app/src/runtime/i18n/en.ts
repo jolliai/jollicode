@@ -63,7 +63,7 @@ export const dict = {
   "voice.captions.hide": "Hide captions",
   "voice.connecting": "Connecting…",
   "voice.you": "You:",
-  "voice.assistant": "OpenCode:",
+  "voice.assistant": "Jolli Code:",
   "voice.failure.unavailable": "Voice calls need an OpenAI API key on this server.",
   "voice.failure.microphone": "Microphone access is required to call.",
   "voice.failure.dropped": "The call disconnected.",
@@ -87,10 +87,6 @@ export const dict = {
   "command.category.provider": "Provider",
   "command.category.server": "Server",
   "command.category.session": "Session",
-  "course.assignments.title": "Course assignments",
-  "course.assignments.turnIn": "Turn in assignment",
-  "course.assignments.receipt": "Turn-in receipt",
-  "course.assignments.empty": "No open assignments",
   "command.category.file": "File",
   "command.category.context": "Context",
   "command.category.model": "Model",
@@ -195,7 +191,7 @@ export const dict = {
   "palette.session.location": "{{project}} · {{server}}",
 
   "dialog.provider.title": "Integrations",
-  "dialog.provider.description": "Connect services so OpenCode can use them.",
+  "dialog.provider.description": "Connect services so Jolli Code can use them.",
   "dialog.provider.search.placeholder": "Search providers",
   "dialog.provider.empty": "No providers found",
   "dialog.provider.group.popular": "Popular",
@@ -233,7 +229,7 @@ export const dict = {
   "dialog.model.favorite": "Favorite",
   "dialog.model.unfavorite": "Unfavorite",
 
-  "dialog.model.unpaid.freeModels.title": "Free models provided by OpenCode",
+  "dialog.model.unpaid.freeModels.title": "Free models provided by Jolli Code",
   "dialog.model.unpaid.addMore.title": "Add more models from popular providers",
   "dialog.model.unpaid.viewMoreProviders": "See 70+ more providers",
 
@@ -272,7 +268,7 @@ export const dict = {
   "provider.connect.models.description": "Choose a model to start with. You can switch models anytime.",
   "provider.connect.models.available": "Available models",
   "provider.connect.chatgptWelcome.title": "ChatGPT connected",
-  "provider.connect.chatgptWelcome.description": "Eligible requests in OpenCode can use your ChatGPT plan.",
+  "provider.connect.chatgptWelcome.description": "Eligible requests in Jolli Code can use your ChatGPT plan.",
   "provider.connect.chatgptWelcome.usage": "Manage usage in ChatGPT settings",
   "provider.connect.chatgptWelcome.confirm": "Got it",
   "provider.connect.models.list": "Models available from {{provider}}",
@@ -287,7 +283,7 @@ export const dict = {
   "provider.connect.chatgptUsageLimit.requestCopied": "Request copied. Send it to your workspace admin.",
   "provider.connect.chatgptUsageLimit.requestCopyFailed": "Couldn't copy. Send this to your workspace admin:",
   "provider.connect.chatgptUsageLimit.request":
-    "I've reached the limit for using my ChatGPT plan in OpenCode. Could you increase our workspace's usage limits so I can continue?\n\nGo to admin.openai.com → Workspace → Usage limits. Thank you!",
+    "I've reached the limit for using my ChatGPT plan in Jolli Code. Could you increase our workspace's usage limits so I can continue?\n\nGo to admin.openai.com → Workspace → Usage limits. Thank you!",
   "provider.connect.console.refreshFailed":
     "Your account is connected, but we couldn't load your models. Try again to refresh them.",
   "provider.connect.console.connected": "OpenCode connected",
@@ -298,7 +294,7 @@ export const dict = {
   "provider.connect.console.openingBrowser": "Opening browser",
   "provider.connect.remote.label": "on {{server}}",
   "provider.connect.remote.description":
-    "Your OpenCode credentials will be stored on this server. Models will be available through this server.",
+    "Your Jolli Code credentials will be stored on this server. Models will be available through this server.",
   "provider.connect.claudeAgent.description":
     "Use your Claude plan or another Claude Code login. Install Claude Code and sign in first.",
   "provider.connect.claudeAgent.install": "Install Claude Code",
@@ -327,7 +323,7 @@ export const dict = {
   "provider.connect.status.waiting": "Waiting for authorization",
   "provider.connect.status.failed": "Authorization failed: {{error}}",
   "provider.connect.apiKey.description":
-    "Enter your {{provider}} API key to connect your account and use {{provider}} models in OpenCode.",
+    "Enter your {{provider}} API key to connect your account and use {{provider}} models in Jolli Code.",
   "provider.connect.apiKey.label": "{{provider}} API key",
   "provider.connect.apiKey.placeholder": "API key",
   "provider.connect.apiKey.required": "API key is required",
@@ -344,7 +340,7 @@ export const dict = {
   "provider.connect.oauth.browserFailed": "We couldn't open your browser. Select Open browser to try again.",
   "provider.connect.oauth.paste.toggle": "Signing in from another device?",
   "provider.connect.oauth.paste.description":
-    "If your browser can't reach the machine running OpenCode, paste the URL it was redirected to.",
+    "If your browser can't reach the machine running Jolli Code, paste the URL it was redirected to.",
   "provider.connect.oauth.expired": "Authorization expired",
   "provider.connect.toast.connected.title": "{{provider}} connected",
   "provider.connect.toast.connected.description": "{{provider}} models are now available to use.",
@@ -459,7 +455,7 @@ export const dict = {
   "dialog.mcp.signIn": "Sign in",
   "dialog.mcp.signIn.open": "Sign in to {{name}}",
   "dialog.mcp.signIn.description":
-    "Your browser opens so you can sign in to {{name}}. If it can't reach the machine running OpenCode, paste the URL it was redirected to below.",
+    "Your browser opens so you can sign in to {{name}}. If it can't reach the machine running Jolli Code, paste the URL it was redirected to below.",
   "dialog.mcp.signIn.syncFailed": "Signed in, but couldn't refresh {{name}}: {{error}}",
   "dialog.mcp.error.details":
     "MCP server: {{name}}\nStatus: failed\nConfiguration: mcp.servers.{{name}}\nError: {{error}}",
@@ -549,7 +545,7 @@ export const dict = {
   "dialog.server.menu.show": "Show in project list",
 
   "server.row.incompatible":
-    "This server is running OpenCode {{version}}, which isn't compatible with this app. Upgrade it to OpenCode V2 to continue.",
+    "This server is running Jolli Code {{version}}, which isn't compatible with this app. Upgrade it to Jolli Code V2 to continue.",
 
   "dialog.project.edit.title": "Edit project",
   "dialog.project.edit.icon": "Icon",
@@ -614,8 +610,8 @@ export const dict = {
   "error.page.action.checkUpdates": "Check for updates",
   "error.page.action.updateTo": "Update to {{version}}",
   "error.page.circular": "[Circular]",
-  "error.page.report.prefix": "Please report this error to the OpenCode team",
-  "error.page.report.discord": "on Discord",
+  "error.page.report.prefix": "Please report this error to the Jolli Code team",
+  "error.page.report.email": "at {{email}}",
   "error.page.version": "Version: {{version}}",
 
   "error.dev.rootNotFound":
@@ -637,8 +633,8 @@ export const dict = {
   "error.chain.responseBody": "Response body:\n{{body}}",
   "error.chain.didYouMean": "Did you mean: {{suggestions}}",
   "error.chain.modelNotFound": "Model not found: {{provider}}/{{model}}",
-  "error.chain.checkConfig": "Check your config (opencode.json) provider/model names",
-  "error.chain.mcpFailed": 'MCP server "{{name}}" failed. Note, OpenCode does not support MCP authentication yet.',
+  "error.chain.checkConfig": "Check your config (jollicode.json) provider/model names",
+  "error.chain.mcpFailed": 'MCP server "{{name}}" failed. Note, Jolli Code does not support MCP authentication yet.',
   "error.chain.providerAuthFailed": "Provider authentication failed ({{provider}}): {{message}}",
   "error.chain.providerInitFailed":
     'Failed to initialize provider "{{provider}}". Check credentials and configuration.',
@@ -685,7 +681,7 @@ export const dict = {
   "home.sessions.group.older": "Older",
   "home.providerTip": "Connect to 75+ providers to use other models, including Claude, GPT, Gemini, etc",
   "tips.browse.title": "Control your browser",
-  "tips.browse.description": "Let OpenCode work in your browser with your tabs, logins, and extensions.",
+  "tips.browse.description": "Let Jolli Code work in your browser with your tabs, logins, and extensions.",
   "tips.browse.install": "Install",
   "tips.hex.title": "Use your voice",
   "tips.hex.description":
@@ -713,7 +709,7 @@ export const dict = {
   "session.error.notFound.closeTab": "Close Tab",
   "session.error.incompatible": "This server version isn't supported",
   "session.error.incompatible.description":
-    "{{server}} is running OpenCode {{version}}, which isn't compatible with this app. Upgrade the server to OpenCode V2 to continue.",
+    "{{server}} is running Jolli Code {{version}}, which isn't compatible with this app. Upgrade the server to Jolli Code V2 to continue.",
   "session.error.unreachable": "Can't reach this server",
   "session.error.unreachable.description":
     "{{server}} isn't responding, so this session can't load. It will open automatically once the server is reachable again.",
@@ -1085,7 +1081,7 @@ export const dict = {
   "settings.plugins.part.server": "Server",
   "settings.plugins.part.tui": "TUI",
   "settings.plugins.parts.note":
-    'Switches turn off only a plugin\'s desktop UI. Add "-<id>" to plugins in your global opencode.json to turn off its server part, or "-" and its TUI plugin\'s ID to plugins in cli.json to turn off its TUI part.',
+    'Switches turn off only a plugin\'s desktop UI. Add "-<id>" to plugins in your global jollicode.json to turn off its server part, or "-" and its TUI plugin\'s ID to plugins in cli.json to turn off its TUI part.',
   "settings.tab.about": "About",
   "settings.about.version": "Version {{version}}",
   "settings.about.devVersion": "development",
@@ -1097,12 +1093,12 @@ export const dict = {
   "settings.about.otherContributor.other": "{{count}} others",
   "settings.about.firstPublished": "First published in Missouri, USA",
   "settings.about.firstIllustrated": "First illustrated in London, England",
-  "settings.about.website": "www.opencode.ai",
-  "settings.about.description": "OpenCode, the open source coding agent",
+  "settings.about.website": "jolli.ai",
+  "settings.about.description": "Jolli Code, the open source coding agent",
   "settings.about.trademark": "OpenCode is a registered trademark of Anomaly Innovations, Inc.",
   "settings.about.typeset": "Typeset in Inter and OpenMono",
   "settings.about.notices.title": "Third-party notices",
-  "settings.about.notices.description": "OpenCode includes the following open source software.",
+  "settings.about.notices.description": "Jolli Code includes the following open source software.",
   "settings.about.notices.license": "License text",
   "settings.about.notices.fonts.title": "Fonts in the Office previews",
   "settings.about.notices.fonts.description":
@@ -1166,7 +1162,7 @@ export const dict = {
   "settings.extensions.tab.mcps": "MCPs",
   "settings.extensions.tab.skills": "Skills",
   "settings.extensions.availableAll": "Available to all projects",
-  "settings.extensions.manageConfig": "Manage in opencode.json",
+  "settings.extensions.manageConfig": "Manage in jollicode.json",
   "settings.extensions.addSkills": "How to add skills",
   "settings.extensions.plugins.loadFailed": "Could not load plugins",
   "settings.extensions.sources.loadFailed": "Could not load extension sources",
@@ -1187,7 +1183,7 @@ export const dict = {
   "project.settings.autoAccept.on": "On",
   "project.settings.autoAccept.off": "Off",
   "project.settings.name.title": "Project name",
-  "project.settings.name.description": "The name shown for this project throughout OpenCode",
+  "project.settings.name.description": "The name shown for this project throughout Jolli Code",
   "project.settings.icon.description": "Recommended: 128×128px. Click or drag to upload an image.",
   "project.settings.color.description": "Used for the project icon when no custom image is set",
   "project.settings.worktree.startup.description": "Runs once after creating a new worktree",
@@ -1200,11 +1196,11 @@ export const dict = {
   "project.settings.extensions.added": "Added to this project",
   "project.settings.extensions.shared": "Shared with all projects",
   "project.settings.extensions.empty.mcps.title": "No MCPs yet",
-  "project.settings.extensions.empty.mcps.description": "MCPs available to OpenCode will appear here",
+  "project.settings.extensions.empty.mcps.description": "MCPs available to Jolli Code will appear here",
   "project.settings.extensions.empty.plugins.title": "No plugins yet",
-  "project.settings.extensions.empty.plugins.description": "Plugins available to OpenCode will appear here",
+  "project.settings.extensions.empty.plugins.description": "Plugins available to Jolli Code will appear here",
   "project.settings.extensions.empty.skills.title": "No skills yet",
-  "project.settings.extensions.empty.skills.description": "Skills available to OpenCode will appear here",
+  "project.settings.extensions.empty.skills.description": "Skills available to Jolli Code will appear here",
   "project.settings.extensions.lsp.description": "Auto-detected from file types",
   "project.settings.extensions.lsp.configured": "Configured language servers",
   "project.settings.extensions.lsp.status.enabled": "Enabled in config",
@@ -1274,15 +1270,15 @@ export const dict = {
   "settings.timeline.category.commentary": "Commentary",
 
   "settings.general.row.language.title": "Language",
-  "settings.general.row.language.description": "Change the display language for OpenCode",
+  "settings.general.row.language.description": "Change the display language for Jolli Code",
   "settings.general.row.shell.title": "Terminal shell",
   "settings.general.row.shell.description": "Shell used by the terminal and agent tools",
   "settings.general.row.shell.autoDefault": "Auto (Default)",
   "settings.general.row.shell.terminalOnly": "terminal only",
   "settings.general.row.colorScheme.title": "Color scheme",
-  "settings.general.row.colorScheme.description": "Choose whether OpenCode follows the system, light, or dark theme",
+  "settings.general.row.colorScheme.description": "Choose whether Jolli Code follows the system, light, or dark theme",
   "settings.general.row.theme.title": "Theme",
-  "settings.general.row.theme.description": "Customise how OpenCode is themed.",
+  "settings.general.row.theme.description": "Customise how Jolli Code is themed.",
   "settings.general.row.font.title": "Code Font",
   "settings.general.row.font.description": "Customise the font used in code blocks",
   "settings.general.row.terminalFont.title": "Terminal Font",
@@ -1310,10 +1306,10 @@ export const dict = {
   "settings.general.row.spellcheck.description": "Underline misspelled words while typing",
   "settings.general.row.smoothScrolling.title": "Smooth scrolling",
   "settings.general.row.smoothScrolling.description":
-    "Animate mouse-wheel scrolling. Applies after restarting OpenCode",
+    "Animate mouse-wheel scrolling. Applies after restarting Jolli Code",
   "settings.general.row.keepServiceRunning.title": "Keep running in the background",
   "settings.general.row.keepServiceRunning.description":
-    "Keep sessions, terminals and MCP servers going after you quit. Turn off to stop OpenCode, including for the CLI, when the app quits",
+    "Keep sessions, terminals and MCP servers going after you quit. Turn off to stop Jolli Code, including for the CLI, when the app quits",
 
   "sound.option.none": "None",
   "sound.option.alert01": "Alert 01",
@@ -1502,7 +1498,7 @@ export const dict = {
   "settings.workspaces.description": "Review worktrees and manage disk usage",
   "settings.workspaces.filter.all": "All projects",
   "settings.workspaces.empty": "No worktrees yet",
-  "settings.workspaces.empty.description": "Worktrees created in OpenCode will appear here",
+  "settings.workspaces.empty.description": "Worktrees created in Jolli Code will appear here",
   "settings.workspaces.count.one": "{{count}} worktree",
   "settings.workspaces.count.other": "{{count}} worktrees",
   "settings.workspaces.sessions.one": "{{count}} session in {{project}}",
@@ -1551,7 +1547,7 @@ export const dict = {
   "workspace.delete.button": "Delete worktree",
 
   "deepLink.open.title": "Open “{{name}}” as a project?",
-  "deepLink.open.description": "A link asked OpenCode to open this folder.",
+  "deepLink.open.description": "A link asked Jolli Code to open this folder.",
   "deepLink.open.folder": "Folder",
   "deepLink.open.prompt": "Prompt",
   "deepLink.open.warning": "Opening a folder runs the plugins and settings inside it. Only open folders you trust.",

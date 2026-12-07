@@ -4,7 +4,7 @@
 
 ## HTTP 契约
 
-Protocol 的 `server.jolli` 声明全部 35 条端点，Server 只转换 HTTP 契约。目录、开聊和分享由 Core `JolliApi` 承担，群聊资源和离线视图由 Core `JolliGroupChatApi` 承担。Schema 是公开 DTO 的唯一来源；客户端运行时不依赖 Core 或 Server。
+Protocol 的 `server.jolli` 声明全部 36 条端点，Server 只转换 HTTP 契约。目录、开聊和分享由 Core `JolliApi` 承担，群聊资源和离线视图由 Core `JolliGroupChatApi` 承担。Schema 是公开 DTO 的唯一来源；客户端运行时不依赖 Core 或 Server。
 
 以下路径均相对于 `/api/experimental/jolli`，标识符省略 `experimental.jolli.`：
 
@@ -12,6 +12,7 @@ Protocol 的 `server.jolli` 声明全部 35 条端点，Server 只转换 HTTP �
 | ------ | ------------------------------------------------------ | ------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------- |
 | GET    | `/course`                                              | `course.list`                   | 全局                | query `fresh?`（用 protocol 现有的 `BooleanFromString` 写法，`groups/session.ts:104`）                         | `Jolli.Catalog`                                                   | #27                                       |
 | POST   | `/session`                                             | `session.start`                 | payload `location?` | 原生 `session.create` 的字段去掉 `parentID/metadata/permissions`，加 `courseId`、`assistantId`；`id?` 用于重试 | `JolliStartResult`（新增于 Schema；refused 只带 `code?`）         | jolliStart（去掉 task 字段）              |
+| GET    | `/session`                                             | `session.list`                  | 全局                | query `courseId`、`archived?`、`search?`、`limit?`、`cursor?`                                                  | `{ data: Session.Info[], cursor: { next? } }`                      | 新增（阶段 8，v1 在客户端全量筛选）        |
 | GET    | `/session/:sessionID`                                  | `session.get`                   | session             | —                                                                                                              | `{ opened: boolean, opener?: string }`                            | 新增，取代客户端读 `metadata.jolliOpener` |
 | GET    | `/session/:sessionID/share`                            | `share.get`                     | session             | —                                                                                                              | `Jolli.SessionShare`                                              | #28                                       |
 | GET    | `/session/:sessionID/share/readers`                    | `share.readers`                 | session             | —                                                                                                              | `Jolli.SessionShare`                                              | #29                                       |
@@ -192,3 +193,13 @@ metadata 绑定保护有意不加 feature flag：它是始终生效的数据完�
 | 14 | 已集中 course-owner 键到无服务依赖的 course-owner-key 模块，并由 JolliCourseOwner 导出 key；Binding 只依赖纯模块，持久键格式不变。 |
 | 15 | 已加入合并的后台目录加载，不阻塞列表或离线回退；沿用 TTL，等待共享重试完成，列表相关元数据变化才发 listChanged。冷启动可自行恢复完整目录，客户端按通知重读。 |
 | 16 | 已统一列表与 feed 的完整身份判断为 lifecycle.matches，保留目录回调前后的 adapter 核验；共享判断及同账号重新授权、换号和旧身份通知拒绝均有回归覆盖。 |
+
+## 按课程查询会话（阶段 8）
+
+`session.list` 按 `metadata.jolli.courseId` 列出一门课的根会话，最新在前，读全局 `jolli_login`（与目录相同，不随会话所在目录）。实现在 Core `plugin/jolli/course-sessions.ts`，经 `JolliApi.sessions` 暴露：
+
+- 条件为 `parent_id IS NULL AND json_extract(metadata, '$.jolli.courseId') = ?`，可选归档状态与标题搜索（与原生列表相同的大小写不敏感 GLOB，`SessionStore.titlePattern`）。子会话继承绑定，所以只列根会话。
+- 索引 `session_v2_jolli_course_idx`：`(json_extract(metadata,'$.jolli.courseId'), time_updated, id) WHERE parent_id IS NULL AND json_extract(metadata,'$.jolli.courseId') IS NOT NULL`（只收课程会话，普通会话更新不写它），在 `session/sql.ts` 声明（`JOLLI:`），迁移 `20261207084059_jolli_session_course_idx` 由 `bun run migration` 生成。查询必须重复同一表达式与条件，SQLite 才会用它；测试以 `EXPLAIN QUERY PLAN` 断言无筛选、进行中、已归档、搜索、翻页五种组合都走该索引且没有临时排序。
+- 游标是 `(time_updated, id)` 键集锚点的 base64url JSON；`courseId` 与筛选每次请求都要带，游标不携带它们。整页时给出 `next`，短页为最后一页。无法解析的游标返回 `InvalidCursorError`（400）。`limit` 默认 50，限定在 1–200（SQLite 把负数 LIMIT 当作不限）。
+- 不按账号过滤，与原生会话列表一致。
+

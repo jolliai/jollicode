@@ -15,7 +15,10 @@ export const AppOptions = Schema.Struct({
   ),
   experimental: Schema.optionalKey(
     Schema.Struct({
-      jolli: Schema.optionalKey(Schema.Struct({ mode: Schema.Literals(["cli", "desktop"]) })),
+      // JOLLI: `release` locks a release build's Jolli provider ceiling (see JolliProviderConfig.Options).
+      jolli: Schema.optionalKey(
+        Schema.Struct({ mode: Schema.Literals(["cli", "desktop"]), release: Schema.optionalKey(Schema.Boolean) }),
+      ),
     }),
   ),
   database: Schema.optional(Database.Options),

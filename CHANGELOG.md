@@ -2,6 +2,14 @@
 
 Release notes for OpenCode V2, newest first.
 
+## Unreleased (Jolli Code)
+
+### Core
+
+#### Breaking changes
+
+- Release builds (latest, prod and beta) of the CLI and its service now lock the Jolli provider ceiling while `jolli_login` is on: a user policy can no longer allow another provider, and `JOLLICODE_JOLLI_TOKEN`, `JOLLICODE_JOLLI_BASE_URL` and `JOLLI_URL` are ignored. Organization-managed policy still applies, and local and dev builds keep the overridable defaults.
+
 ## v2.4.3 — 2026-11-29
 
 ### Highlights

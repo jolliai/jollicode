@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  autoApprovable,
   AUTO_APPROVE_REPLY_TIMEOUT_MS,
   AUTO_APPROVE_SWEEP_TIMEOUT_MS,
   INITIAL_AUTO_APPROVE_STATE,
@@ -342,4 +343,14 @@ describe("transitionAutoApproveSweep", () => {
     expect(result.state).toBe(INITIAL_AUTO_APPROVE_SWEEP_STATE)
     expect(result.effects).toEqual([])
   })
+})
+
+// JOLLI: a request that needs the person's own confirmation is never auto-approved, so it always waits for them.
+test("a request that requires confirmation is never auto-approvable and still needs the user", () => {
+  const required = { experimental: { confirmation: "required" } }
+
+  expect(autoApprovable(required)).toBe(false)
+  expect(autoApprovable({})).toBe(true)
+  expect(needsUser(INITIAL_AUTO_APPROVE_STATE, autoApprovable(required))).toBe(true)
+  expect(needsUser(INITIAL_AUTO_APPROVE_STATE, autoApprovable({}))).toBe(false)
 })

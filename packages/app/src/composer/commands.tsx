@@ -11,6 +11,7 @@ import { formatServerError } from "@/runtime/server/errors"
 import { showToast } from "@/shell/notifications/toast"
 import { toaster } from "@opencode/ui/toast"
 import { createConfigReloadState, transitionConfigReload, type ConfigReloadEvent } from "@/composer/reload-machine"
+import { useComposerPolicy } from "@/runtime/plugin/builtin-contracts"
 
 const withCategory = (category: string) => {
   return (option: Omit<CommandOption, "category">): CommandOption => ({
@@ -36,7 +37,13 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
   const serverCommand = withCategory(language.t("command.category.server"))
 
   // Mirrors the TUI's `/connect`, which the Console's setup steps tell people to run.
+  const policy = useComposerPolicy()
+
   const connectProvider = async () => {
+    // JOLLI: a built-in may take `/connect` itself, such as the school sign-in with its legacy-account preflight.
+    const own = policy()?.connect?.()
+
+    if (own) return own()
     const { DialogConnectProvider } = await import("@/providers/connect/dialog")
     // Like the TUI, the model chosen after connecting applies to this composer.
     void dialog.show(() => <DialogConnectProvider directory={workspace().directory} selection={model} />)

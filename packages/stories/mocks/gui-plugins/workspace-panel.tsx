@@ -104,6 +104,8 @@ export default function WorkspacePanel(props: {
     settings() {},
     project() {},
     draft() {},
+    closeDraft() {},
+    home() {},
     command() {},
   }
 
