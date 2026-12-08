@@ -3,6 +3,11 @@ import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 export const dict = {
+  "jolli.toolActivity.title": "የኮርስ እንቅስቃሴ ሪፖርት",
+  "jolli.toolActivity.notice":
+    "Jolli Code ስለ ኮርስ ክፍለ ጊዜዎችዎ የእንቅስቃሴ ሪፖርት ለትምህርት ቤትዎ ይልካል። ሪፖርቱ የመሳሪያ ስሞችን፣ ሰዓቶችን እና ውጤቶችን ያካትታል። ኮድን፣ የትዕዛዝ ጽሑፍን፣ የፋይል ይዘቶችን ወይም መልእክቶችን አያካትትም።",
+  "jolli.toolActivity.accountNote":
+    "ትምህርት ቤትዎ የእንቅስቃሴ ሪፖርትን ካነቃ፣ Jolli Code ስለ ኮርስ ክፍለ ጊዜዎችዎ የእንቅስቃሴ ሪፖርት ለትምህርት ቤትዎ ይልካል። ሪፖርቱ የመሳሪያ ስሞችን፣ ሰዓቶችን እና ውጤቶችን ያካትታል። ኮድን፣ የትዕዛዝ ጽሑፍን፣ የፋይል ይዘቶችን ወይም መልእክቶችን አያካትትም።",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

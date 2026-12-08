@@ -45,6 +45,7 @@ import { orgScopeHeaders, type OrgScope } from "./org-scoped-id"
 import { isJolliOriginAllowed, parseJolliUrl } from "./origin"
 import { Jolli } from "@opencode-ai/schema/jolli"
 import { JOLLI_CODE_PARTICIPATION_HEADER, JOLLI_CODE_PARTICIPATION_VERSION } from "./coding-headers"
+import type { ToolEvent } from "./tool-activity-event"
 
 export class JolliApiError extends Schema.TaggedErrorClass<JolliApiError>()("Jolli.ApiError", {
   path: Schema.String,
@@ -62,6 +63,8 @@ export class JolliApiError extends Schema.TaggedErrorClass<JolliApiError>()("Jol
    */
   explanation: Schema.optional(Schema.String),
   orderWait: Schema.optional(Jolli.TaskOrderWait),
+  /** Seconds the gateway asked the client to wait, from `Retry-After` on a 429. */
+  retryAfter: Schema.optional(Schema.Number),
   /**
    * Set when the answer came from the gateway itself: a refusal whose body is its own JSON error
    * (`{ error, code? }`). A page that a proxy, CDN or ingress answered in its place leaves it unset, and
@@ -747,10 +750,11 @@ const send = Effect.fn("Jolli.send")(function* <A, I>(
   const failed = (
     cause: unknown,
     status?: number,
-    refusal?: { code?: string; explanation?: string; orderWait?: Jolli.TaskOrderWait },
+    refusal?: { code?: string; explanation?: string; orderWait?: Jolli.TaskOrderWait; retryAfter?: number },
   ) =>
     new JolliApiError({
       path,
+      ...(refusal?.retryAfter === undefined ? {} : { retryAfter: refusal.retryAfter }),
       ...(status === undefined ? {} : { status }),
       ...(refusal?.code === undefined ? {} : { code: refusal.code }),
       ...(refusal?.explanation === undefined ? {} : { explanation: refusal.explanation }),
@@ -781,7 +785,14 @@ const send = Effect.fn("Jolli.send")(function* <A, I>(
     Effect.map(refusalOf),
     Effect.orElseSucceed(() => undefined),
   )
-  return yield* Effect.fail(failed(undefined, response.status, refusal))
+  const header = response.status === 429 ? response.headers["retry-after"]?.trim() : undefined
+  const retryAfter = header !== undefined && /^\d+$/.test(header) ? Number(header) : undefined
+  return yield* Effect.fail(
+    failed(undefined, response.status, {
+      ...refusal,
+      ...(retryAfter === undefined || !Number.isSafeInteger(retryAfter) ? {} : { retryAfter }),
+    }),
+  )
 })
 
 /** The `code` and the student's sentence (`error`) a refusal's body carries, each when it is a string. */
@@ -1244,3 +1255,25 @@ export const handIn = (request: GatewayRequest, input: HandInInput & { readonly 
 /** Turn the whole assignment in. The answer is the assignment as it now stands. */
 export const turnInAssignment = (request: GatewayRequest, input: { courseId: number; assignmentId: number }) =>
   send(request, "POST", `${assignmentsOf(input.courseId)}/${input.assignmentId}/turn-in`, StudentAssignment)
+
+/** Whether the school collects tool activity, and the `since` that dates it; `since` is null while off. */
+export const ToolEventSettings = Schema.Struct({ enabled: Schema.Boolean, since: Schema.NullOr(Schema.String) })
+
+export const fetchToolEventSettings = (request: GatewayRequest) =>
+  get(request, "/api/jollicode/tool-events/settings", ToolEventSettings)
+
+/** What the gateway made of one batch: counts, per-reason rejections, and the current `since`. */
+export const ToolEventsAnswer = Schema.Struct({
+  accepted: Schema.Number,
+  duplicates: Schema.Number,
+  rejected: Schema.Record(Schema.String, Schema.Number),
+  since: Schema.NullOr(Schema.String),
+})
+
+/** Where tool events are sent. */
+export const TOOL_EVENTS_PATH = "/api/jollicode/tool-events"
+
+export const sendToolEvents = (
+  request: GatewayRequest,
+  body: { readonly events: ReadonlyArray<ToolEvent>; readonly dropped: number },
+) => send(request, "POST", TOOL_EVENTS_PATH, ToolEventsAnswer, body)

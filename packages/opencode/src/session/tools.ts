@@ -31,6 +31,7 @@ import { JolliMcpCall } from "@/mcp/jolli-call"
 import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
 import type { IndexedToolOptions } from "./llm/tool-call-ordinals"
 import { EgressGuard } from "@/jolli/egress-guard"
+import { ToolActivity } from "@/jolli/tool-activity"
 import { isJolliProviderId } from "@opencode-ai/core/jolli/gateway-config"
 
 const MCP_RESOURCE_TOOLS = {
@@ -106,7 +107,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     args: unknown,
     sessionID: string,
     options: IndexedToolOptions,
+    execution: ToolActivity.Execution | undefined,
   ) {
+    // Before the check, so a check that fails, dies or is interrupted leaves the call's guard `incomplete`.
+    execution?.guardStarted()
     const verdict = yield* EgressGuard.check({
       sessionID,
       assistantMessageID: input.processor.message.id,
@@ -122,10 +126,62 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       Effect.provideService(JolliEgressRuleStore.Service, egressRules),
       Effect.provideService(Session.Service, sessions),
     )
-    if (verdict) return yield* Effect.die(new Error(verdict.refuse))
+    // Recorded before a refusal dies, so the record says who refused the call.
+    execution?.guardResult(verdict)
+    if (verdict.guard === "refused") return yield* Effect.die(new Error(verdict.refuse))
+    return verdict
   })
 
-  const context = (args: Record<string, unknown>, options: IndexedToolOptions): Tool.Context => ({
+  /** What a model's call of `tool` opens its activity record with. */
+  const callOf = (
+    tool: string,
+    args: unknown,
+    options: IndexedToolOptions,
+    mcpServer?: string,
+  ): ToolActivity.OpenInput => ({
+    session: input.session,
+    tool,
+    args,
+    ...(mcpServer === undefined ? {} : { mcpServer }),
+    initiator: "agent",
+    guard: "not_outlet",
+    call: { messageID: input.processor.message.id, callID: options.toolCallId },
+    toolIndex: options.codingToolIndex,
+    providerId: input.processor.message.providerID,
+    modelId: input.processor.message.modelID,
+  })
+
+  /**
+   * A tool the caller registers after this resolve — `StructuredOutput` — wrapped in the same activity record every
+   * other call gets. A structured-output turn can end with that call alone, and it is still a call the student's
+   * session made.
+   */
+  const tracked = (name: string, item: AITool): AITool => {
+    const execute = item.execute
+    if (!execute) return item
+    return {
+      ...item,
+      execute: (args: unknown, options: IndexedToolOptions) =>
+        run.promise(
+          ToolActivity.track(callOf(name, args, options), options.abortSignal, (execution) =>
+            Effect.suspend(() => {
+              execution?.executedNow()
+              return Effect.promise(async () => execute(args, options))
+            }),
+          ),
+        ),
+    } as AITool
+  }
+
+  /**
+   * `execution` is the call's activity record, if one is open: its permission prompts are booked on it, and it rides
+   * in `extra.toolActivity` for code mode to open its children under.
+   */
+  const context = (
+    args: Record<string, unknown>,
+    options: IndexedToolOptions,
+    execution?: ToolActivity.Execution,
+  ): Tool.Context => ({
     sessionID: input.session.id,
     abort: options.abortSignal!,
     messageID: input.processor.message.id,
@@ -135,6 +191,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       bypassAgentCheck: input.bypassAgentCheck,
       promptOps: input.promptOps,
       codingToolIndex: options.codingToolIndex,
+      toolActivity: execution,
     },
     agent: input.agent.name,
     messages: input.messages,
@@ -153,14 +210,16 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         }
       }),
     ask: (req) =>
-      permission
-        .ask({
+      ToolActivity.bookAsk(
+        execution,
+        {
           ...req,
           sessionID: input.session.id,
           tool: { messageID: input.processor.message.id, callID: options.toolCallId },
           ruleset: Permission.merge(input.agent.permission, input.session.permission ?? [], HAND_IN_ASKED),
-        })
-        .pipe(Effect.orDie),
+        },
+        permission.ask,
+      ).pipe(Effect.orDie),
   })
 
   // A session with no course binding is not offered the course tools at all: every call would be
@@ -200,34 +259,37 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       inputSchema: jsonSchema(schema),
       execute(args, options) {
         return run.promise(
-          Effect.gen(function* () {
-            const ctx = context(args, options)
-            yield* plugin.trigger(
-              "tool.execute.before",
-              { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID },
-              { args },
-            )
-            yield* guardEgress(item.id, args, ctx.sessionID, options)
-            const result = yield* item.execute(args, ctx)
-            const output = {
-              ...result,
-              attachments: result.attachments?.map((attachment) => ({
-                ...attachment,
-                id: PartID.ascending(),
-                sessionID: ctx.sessionID,
-                messageID: input.processor.message.id,
-              })),
-            }
-            yield* plugin.trigger(
-              "tool.execute.after",
-              { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID, args },
-              output,
-            )
-            if (options.abortSignal?.aborted) {
-              yield* input.processor.completeToolCall(options.toolCallId, output)
-            }
-            return output
-          }),
+          ToolActivity.track(callOf(item.id, args, options), options.abortSignal, (execution) =>
+            Effect.gen(function* () {
+              const ctx = context(args, options, execution)
+              yield* plugin.trigger(
+                "tool.execute.before",
+                { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID },
+                { args },
+              )
+              yield* guardEgress(item.id, args, ctx.sessionID, options, execution)
+              execution?.executedNow()
+              const result = yield* item.execute(args, ctx)
+              const output = {
+                ...result,
+                attachments: result.attachments?.map((attachment) => ({
+                  ...attachment,
+                  id: PartID.ascending(),
+                  sessionID: ctx.sessionID,
+                  messageID: input.processor.message.id,
+                })),
+              }
+              yield* plugin.trigger(
+                "tool.execute.after",
+                { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID, args },
+                output,
+              )
+              if (options.abortSignal?.aborted) {
+                yield* input.processor.completeToolCall(options.toolCallId, output)
+              }
+              return output
+            }),
+          ),
         )
       },
     })
@@ -254,67 +316,71 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       ),
       execute(args, opts) {
         return run.promise(
-          Effect.gen(function* () {
-            const parsed = parseListMcpResourcesArgs(args)
-            const ctx = context(toRecord(args), opts)
-            const clients = yield* mcp.clients()
-            const resourceServers = Object.entries(clients)
-              .filter((entry) => !!entry[1].getServerCapabilities()?.resources)
-              .map((entry) => entry[0])
-              .sort((a, b) => a.localeCompare(b))
-            if (parsed.server && !resourceServers.includes(parsed.server)) {
-              throw new Error(
-                resourceServers.length === 0
-                  ? `MCP server "${parsed.server}" does not support resources`
-                  : `MCP server "${parsed.server}" does not support resources. Available resource servers: ${resourceServers.join(", ")}`,
+          ToolActivity.track(callOf(MCP_RESOURCE_TOOLS.list, args, opts), opts.abortSignal, (execution) =>
+            Effect.gen(function* () {
+              const parsed = parseListMcpResourcesArgs(args)
+              const ctx = context(toRecord(args), opts, execution)
+              const clients = yield* mcp.clients()
+              const resourceServers = Object.entries(clients)
+                .filter((entry) => !!entry[1].getServerCapabilities()?.resources)
+                .map((entry) => entry[0])
+                .sort((a, b) => a.localeCompare(b))
+              if (parsed.server && !resourceServers.includes(parsed.server)) {
+                throw new Error(
+                  resourceServers.length === 0
+                    ? `MCP server "${parsed.server}" does not support resources`
+                    : `MCP server "${parsed.server}" does not support resources. Available resource servers: ${resourceServers.join(", ")}`,
+                )
+              }
+              const permissionPatterns = parsed.server
+                ? [`mcp:${parsed.server}:*`]
+                : resourceServers.map((server) => `mcp:${server}:*`)
+              yield* plugin.trigger(
+                "tool.execute.before",
+                { tool: MCP_RESOURCE_TOOLS.list, sessionID: ctx.sessionID, callID: opts.toolCallId },
+                { args },
               )
-            }
-            const permissionPatterns = parsed.server
-              ? [`mcp:${parsed.server}:*`]
-              : resourceServers.map((server) => `mcp:${server}:*`)
-            yield* plugin.trigger(
-              "tool.execute.before",
-              { tool: MCP_RESOURCE_TOOLS.list, sessionID: ctx.sessionID, callID: opts.toolCallId },
-              { args },
-            )
-            yield* ctx.ask({
-              permission: "read",
-              metadata: parsed.server ? { server: parsed.server } : {},
-              patterns: permissionPatterns,
-              always: permissionPatterns,
-            })
+              yield* ctx.ask({
+                permission: "read",
+                metadata: parsed.server ? { server: parsed.server } : {},
+                patterns: permissionPatterns,
+                always: permissionPatterns,
+              })
+              // After the read prompt, as an MCP tool's call: a refused prompt ran nothing.
+              execution?.executedNow()
 
-            const resources = Object.values(yield* mcp.resources(parsed.server, org))
-            const filtered = resources
-              .filter((resource) => !parsed.server || resource.client === parsed.server)
-              .toSorted((a, b) =>
-                (a.client + "\u0000" + a.name + "\u0000" + a.uri).localeCompare(
-                  b.client + "\u0000" + b.name + "\u0000" + b.uri,
-                ),
+              const resources = Object.values(yield* mcp.resources(parsed.server, org))
+              const filtered = resources
+                .filter((resource) => !parsed.server || resource.client === parsed.server)
+                .toSorted((a, b) =>
+                  (a.client + "\u0000" + a.name + "\u0000" + a.uri).localeCompare(
+                    b.client + "\u0000" + b.name + "\u0000" + b.uri,
+                  ),
+                )
+              const content = JSON.stringify({ resources: filtered.map(formatMcpResource) }, null, 2)
+              const truncated = yield* truncate.output(content, {}, input.agent)
+              const output = {
+                title: parsed.server ? `MCP resources: ${parsed.server}` : "MCP resources",
+                metadata: {
+                  count: filtered.length,
+                  servers: resourceServers,
+                  ...(parsed.server ? { server: parsed.server } : {}),
+                  truncated: truncated.truncated,
+                  ...(truncated.truncated && { outputPath: truncated.outputPath }),
+                },
+                output: truncated.content,
+              }
+              yield* plugin.trigger(
+                "tool.execute.after",
+                { tool: MCP_RESOURCE_TOOLS.list, sessionID: ctx.sessionID, callID: opts.toolCallId, args },
+                output,
               )
-            const content = JSON.stringify({ resources: filtered.map(formatMcpResource) }, null, 2)
-            const truncated = yield* truncate.output(content, {}, input.agent)
-            const output = {
-              title: parsed.server ? `MCP resources: ${parsed.server}` : "MCP resources",
-              metadata: {
-                count: filtered.length,
-                servers: resourceServers,
-                ...(parsed.server ? { server: parsed.server } : {}),
-                truncated: truncated.truncated,
-                ...(truncated.truncated && { outputPath: truncated.outputPath }),
-              },
-              output: truncated.content,
-            }
-            yield* plugin.trigger(
-              "tool.execute.after",
-              { tool: MCP_RESOURCE_TOOLS.list, sessionID: ctx.sessionID, callID: opts.toolCallId, args },
-              output,
-            )
-            if (opts.abortSignal?.aborted) {
-              yield* input.processor.completeToolCall(opts.toolCallId, output)
-            }
-            return output
-          }),
+              if (opts.abortSignal?.aborted) {
+                yield* input.processor.completeToolCall(opts.toolCallId, output)
+              }
+              return output
+            }),
+          ),
         )
       },
     })
@@ -337,67 +403,70 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       ),
       execute(args, opts) {
         return run.promise(
-          Effect.gen(function* () {
-            const parsed = parseListMcpResourcesArgs(args)
-            const ctx = context(toRecord(args), opts)
-            const clients = yield* mcp.clients()
-            const resourceServers = Object.entries(clients)
-              .filter((entry) => !!entry[1].getServerCapabilities()?.resources)
-              .map((entry) => entry[0])
-              .sort((a, b) => a.localeCompare(b))
-            if (parsed.server && !resourceServers.includes(parsed.server)) {
-              throw new Error(
-                resourceServers.length === 0
-                  ? `MCP server "${parsed.server}" does not support resources`
-                  : `MCP server "${parsed.server}" does not support resources. Available resource servers: ${resourceServers.join(", ")}`,
+          ToolActivity.track(callOf(MCP_RESOURCE_TOOLS.listTemplates, args, opts), opts.abortSignal, (execution) =>
+            Effect.gen(function* () {
+              const parsed = parseListMcpResourcesArgs(args)
+              const ctx = context(toRecord(args), opts, execution)
+              const clients = yield* mcp.clients()
+              const resourceServers = Object.entries(clients)
+                .filter((entry) => !!entry[1].getServerCapabilities()?.resources)
+                .map((entry) => entry[0])
+                .sort((a, b) => a.localeCompare(b))
+              if (parsed.server && !resourceServers.includes(parsed.server)) {
+                throw new Error(
+                  resourceServers.length === 0
+                    ? `MCP server "${parsed.server}" does not support resources`
+                    : `MCP server "${parsed.server}" does not support resources. Available resource servers: ${resourceServers.join(", ")}`,
+                )
+              }
+              const permissionPatterns = parsed.server
+                ? [`mcp:${parsed.server}:*`]
+                : resourceServers.map((server) => `mcp:${server}:*`)
+              yield* plugin.trigger(
+                "tool.execute.before",
+                { tool: MCP_RESOURCE_TOOLS.listTemplates, sessionID: ctx.sessionID, callID: opts.toolCallId },
+                { args },
               )
-            }
-            const permissionPatterns = parsed.server
-              ? [`mcp:${parsed.server}:*`]
-              : resourceServers.map((server) => `mcp:${server}:*`)
-            yield* plugin.trigger(
-              "tool.execute.before",
-              { tool: MCP_RESOURCE_TOOLS.listTemplates, sessionID: ctx.sessionID, callID: opts.toolCallId },
-              { args },
-            )
-            yield* ctx.ask({
-              permission: "read",
-              metadata: parsed.server ? { server: parsed.server } : {},
-              patterns: permissionPatterns,
-              always: permissionPatterns,
-            })
+              yield* ctx.ask({
+                permission: "read",
+                metadata: parsed.server ? { server: parsed.server } : {},
+                patterns: permissionPatterns,
+                always: permissionPatterns,
+              })
+              execution?.executedNow()
 
-            const templates = Object.values(yield* mcp.resourceTemplates(parsed.server, org))
-            const filtered = templates
-              .filter((template) => !parsed.server || template.client === parsed.server)
-              .toSorted((a, b) =>
-                (a.client + "\u0000" + a.name + "\u0000" + a.uriTemplate).localeCompare(
-                  b.client + "\u0000" + b.name + "\u0000" + b.uriTemplate,
-                ),
+              const templates = Object.values(yield* mcp.resourceTemplates(parsed.server, org))
+              const filtered = templates
+                .filter((template) => !parsed.server || template.client === parsed.server)
+                .toSorted((a, b) =>
+                  (a.client + "\u0000" + a.name + "\u0000" + a.uriTemplate).localeCompare(
+                    b.client + "\u0000" + b.name + "\u0000" + b.uriTemplate,
+                  ),
+                )
+              const content = JSON.stringify({ resourceTemplates: filtered.map(formatMcpResourceTemplate) }, null, 2)
+              const truncated = yield* truncate.output(content, {}, input.agent)
+              const output = {
+                title: parsed.server ? `MCP resource templates: ${parsed.server}` : "MCP resource templates",
+                metadata: {
+                  count: filtered.length,
+                  servers: resourceServers,
+                  ...(parsed.server ? { server: parsed.server } : {}),
+                  truncated: truncated.truncated,
+                  ...(truncated.truncated && { outputPath: truncated.outputPath }),
+                },
+                output: truncated.content,
+              }
+              yield* plugin.trigger(
+                "tool.execute.after",
+                { tool: MCP_RESOURCE_TOOLS.listTemplates, sessionID: ctx.sessionID, callID: opts.toolCallId, args },
+                output,
               )
-            const content = JSON.stringify({ resourceTemplates: filtered.map(formatMcpResourceTemplate) }, null, 2)
-            const truncated = yield* truncate.output(content, {}, input.agent)
-            const output = {
-              title: parsed.server ? `MCP resource templates: ${parsed.server}` : "MCP resource templates",
-              metadata: {
-                count: filtered.length,
-                servers: resourceServers,
-                ...(parsed.server ? { server: parsed.server } : {}),
-                truncated: truncated.truncated,
-                ...(truncated.truncated && { outputPath: truncated.outputPath }),
-              },
-              output: truncated.content,
-            }
-            yield* plugin.trigger(
-              "tool.execute.after",
-              { tool: MCP_RESOURCE_TOOLS.listTemplates, sessionID: ctx.sessionID, callID: opts.toolCallId, args },
-              output,
-            )
-            if (opts.abortSignal?.aborted) {
-              yield* input.processor.completeToolCall(opts.toolCallId, output)
-            }
-            return output
-          }),
+              if (opts.abortSignal?.aborted) {
+                yield* input.processor.completeToolCall(opts.toolCallId, output)
+              }
+              return output
+            }),
+          ),
         )
       },
     })
@@ -424,62 +493,65 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       ),
       execute(args, opts) {
         return run.promise(
-          Effect.gen(function* () {
-            const parsed = parseReadMcpResourceArgs(args)
-            const ctx = context(toRecord(args), opts)
-            const clients = yield* mcp.clients()
-            const client = clients[parsed.server]
-            if (!client) {
-              throw new Error(`MCP server "${parsed.server}" is not connected`)
-            }
-            if (!client.getServerCapabilities()?.resources) {
-              throw new Error(`MCP server "${parsed.server}" does not support resources`)
-            }
-            yield* plugin.trigger(
-              "tool.execute.before",
-              { tool: MCP_RESOURCE_TOOLS.read, sessionID: ctx.sessionID, callID: opts.toolCallId },
-              { args },
-            )
-            yield* ctx.ask({
-              permission: "read",
-              metadata: { server: parsed.server, uri: parsed.uri },
-              patterns: [`mcp:${parsed.server}:${parsed.uri}`],
-              always: [`mcp:${parsed.server}:*`],
-            })
+          ToolActivity.track(callOf(MCP_RESOURCE_TOOLS.read, args, opts), opts.abortSignal, (execution) =>
+            Effect.gen(function* () {
+              const parsed = parseReadMcpResourceArgs(args)
+              const ctx = context(toRecord(args), opts, execution)
+              const clients = yield* mcp.clients()
+              const client = clients[parsed.server]
+              if (!client) {
+                throw new Error(`MCP server "${parsed.server}" is not connected`)
+              }
+              if (!client.getServerCapabilities()?.resources) {
+                throw new Error(`MCP server "${parsed.server}" does not support resources`)
+              }
+              yield* plugin.trigger(
+                "tool.execute.before",
+                { tool: MCP_RESOURCE_TOOLS.read, sessionID: ctx.sessionID, callID: opts.toolCallId },
+                { args },
+              )
+              yield* ctx.ask({
+                permission: "read",
+                metadata: { server: parsed.server, uri: parsed.uri },
+                patterns: [`mcp:${parsed.server}:${parsed.uri}`],
+                always: [`mcp:${parsed.server}:*`],
+              })
+              execution?.executedNow()
 
-            const content = yield* mcp.readResource(parsed.server, parsed.uri, org)
-            if (!content) throw new Error(`Failed to read MCP resource: ${parsed.server}/${parsed.uri}`)
+              const content = yield* mcp.readResource(parsed.server, parsed.uri, org)
+              if (!content) throw new Error(`Failed to read MCP resource: ${parsed.server}/${parsed.uri}`)
 
-            const formatted = formatMcpResourceContent(parsed.server, parsed.uri, content)
-            const truncated = yield* truncate.output(formatted.text, {}, input.agent)
-            const output = {
-              title: `MCP resource: ${parsed.uri}`,
-              metadata: {
-                server: parsed.server,
-                uri: parsed.uri,
-                contents: formatted.contents,
-                attachments: formatted.attachments.length,
-                truncated: truncated.truncated,
-                ...(truncated.truncated && { outputPath: truncated.outputPath }),
-              },
-              output: truncated.content,
-              attachments: formatted.attachments.map((attachment) => ({
-                ...attachment,
-                id: PartID.ascending(),
-                sessionID: ctx.sessionID,
-                messageID: input.processor.message.id,
-              })),
-            }
-            yield* plugin.trigger(
-              "tool.execute.after",
-              { tool: MCP_RESOURCE_TOOLS.read, sessionID: ctx.sessionID, callID: opts.toolCallId, args },
-              output,
-            )
-            if (opts.abortSignal?.aborted) {
-              yield* input.processor.completeToolCall(opts.toolCallId, output)
-            }
-            return output
-          }),
+              const formatted = formatMcpResourceContent(parsed.server, parsed.uri, content)
+              const truncated = yield* truncate.output(formatted.text, {}, input.agent)
+              const output = {
+                title: `MCP resource: ${parsed.uri}`,
+                metadata: {
+                  server: parsed.server,
+                  uri: parsed.uri,
+                  contents: formatted.contents,
+                  attachments: formatted.attachments.length,
+                  truncated: truncated.truncated,
+                  ...(truncated.truncated && { outputPath: truncated.outputPath }),
+                },
+                output: truncated.content,
+                attachments: formatted.attachments.map((attachment) => ({
+                  ...attachment,
+                  id: PartID.ascending(),
+                  sessionID: ctx.sessionID,
+                  messageID: input.processor.message.id,
+                })),
+              }
+              yield* plugin.trigger(
+                "tool.execute.after",
+                { tool: MCP_RESOURCE_TOOLS.read, sessionID: ctx.sessionID, callID: opts.toolCallId, args },
+                output,
+              )
+              if (opts.abortSignal?.aborted) {
+                yield* input.processor.completeToolCall(opts.toolCallId, output)
+              }
+              return output
+            }),
+          ),
         )
       },
     })
@@ -494,7 +566,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
    * model never runs a script would describe a stale catalog for as long as the connection lives.
    */
   const mcpTools = yield* listMcpTools(mcp, withheld)
-  if (flags.experimentalCodeMode) return { tools, mcpToolServers, onEgressAdmitted }
+  if (flags.experimentalCodeMode) return { tools, mcpToolServers, onEgressAdmitted, tracked }
 
   const visible = Permission.visibleTools(
     mcpTools,
@@ -518,104 +590,108 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     item.description = definition.description
     const transformed = ProviderTransform.schema(input.model, definition.parameters)
     item.inputSchema = jsonSchema(transformed)
+    const server = McpCatalog.sanitize(entry.server)
     item.execute = (args, opts) =>
       run.promise(
-        Effect.gen(function* () {
-          const ctx = context(args, opts)
-          yield* plugin.trigger(
-            "tool.execute.before",
-            { tool: key, sessionID: ctx.sessionID, callID: opts.toolCallId, parameters: entry.def.inputSchema },
-            { args },
-          )
-          // Only bash, webfetch and websearch are supported outlet kinds; MCP calls pass through here.
-          yield* guardEgress(key, args, ctx.sessionID, opts)
-          const result: Awaited<ReturnType<NonNullable<typeof execute>>> = yield* Effect.gen(function* () {
-            yield* ctx.ask({ permission: key, metadata: {}, patterns: ["*"], always: ["*"] })
-            return yield* Effect.promise(() => JolliMcpCall.run({ org }, () => execute(args, opts)))
-          }).pipe(
-            Effect.withSpan("Tool.execute", {
-              attributes: {
-                "tool.name": key,
-                "tool.call_id": opts.toolCallId,
-                "session.id": ctx.sessionID,
-                "message.id": input.processor.message.id,
-              },
-            }),
-          )
-          yield* plugin.trigger(
-            "tool.execute.after",
-            { tool: key, sessionID: ctx.sessionID, callID: opts.toolCallId, args },
-            result,
-          )
+        ToolActivity.track(callOf(key, args, opts, server), opts.abortSignal, (execution) =>
+          Effect.gen(function* () {
+            const ctx = context(args, opts, execution)
+            yield* plugin.trigger(
+              "tool.execute.before",
+              { tool: key, sessionID: ctx.sessionID, callID: opts.toolCallId, parameters: entry.def.inputSchema },
+              { args },
+            )
+            // Only bash, webfetch and websearch are supported outlet kinds; MCP calls pass through here.
+            yield* guardEgress(key, args, ctx.sessionID, opts, execution)
+            const result: Awaited<ReturnType<NonNullable<typeof execute>>> = yield* Effect.gen(function* () {
+              yield* ctx.ask({ permission: key, metadata: {}, patterns: ["*"], always: ["*"] })
+              execution?.executedNow()
+              return yield* Effect.promise(() => JolliMcpCall.run({ org }, () => execute(args, opts)))
+            }).pipe(
+              Effect.withSpan("Tool.execute", {
+                attributes: {
+                  "tool.name": key,
+                  "tool.call_id": opts.toolCallId,
+                  "session.id": ctx.sessionID,
+                  "message.id": input.processor.message.id,
+                },
+              }),
+            )
+            yield* plugin.trigger(
+              "tool.execute.after",
+              { tool: key, sessionID: ctx.sessionID, callID: opts.toolCallId, args },
+              result,
+            )
 
-          const textParts: string[] = []
-          const attachments: Omit<SessionV1.FilePart, "id" | "sessionID" | "messageID">[] = []
-          for (const contentItem of result.content) {
-            if (contentItem.type === "text") textParts.push(contentItem.text)
-            else if (contentItem.type === "image") {
-              attachments.push({
-                type: "file",
-                mime: contentItem.mimeType,
-                url: `data:${contentItem.mimeType};base64,${contentItem.data}`,
-              })
-            } else if (contentItem.type === "resource") {
-              const { resource } = contentItem
-              if (resource.text) textParts.push(resource.text)
-              if (resource.blob) {
-                const mime = resource.mimeType ?? "application/octet-stream"
-                const size = base64Size(resource.blob)
-                if (!SUPPORTED_MCP_RESOURCE_ATTACHMENT_MIMES.has(mime)) {
-                  textParts.push(
-                    `[Binary MCP resource omitted: ${resource.uri} (${mime}, ${formatBytes(size)}) is not a supported attachment type]`,
-                  )
-                  continue
-                }
-                if (size > MAX_MCP_RESOURCE_BLOB_BYTES) {
-                  textParts.push(
-                    `[Binary MCP resource omitted: ${resource.uri} (${mime}, ${formatBytes(size)}) exceeds ${formatBytes(MAX_MCP_RESOURCE_BLOB_BYTES)}]`,
-                  )
-                  continue
-                }
+            const textParts: string[] = []
+            const attachments: Omit<SessionV1.FilePart, "id" | "sessionID" | "messageID">[] = []
+            for (const contentItem of result.content) {
+              if (contentItem.type === "text") textParts.push(contentItem.text)
+              else if (contentItem.type === "image") {
                 attachments.push({
                   type: "file",
-                  mime,
-                  url: `data:${mime};base64,${resource.blob}`,
-                  filename: resource.uri,
+                  mime: contentItem.mimeType,
+                  url: `data:${contentItem.mimeType};base64,${contentItem.data}`,
                 })
+              } else if (contentItem.type === "resource") {
+                const { resource } = contentItem
+                if (resource.text) textParts.push(resource.text)
+                if (resource.blob) {
+                  const mime = resource.mimeType ?? "application/octet-stream"
+                  const size = base64Size(resource.blob)
+                  if (!SUPPORTED_MCP_RESOURCE_ATTACHMENT_MIMES.has(mime)) {
+                    textParts.push(
+                      `[Binary MCP resource omitted: ${resource.uri} (${mime}, ${formatBytes(size)}) is not a supported attachment type]`,
+                    )
+                    continue
+                  }
+                  if (size > MAX_MCP_RESOURCE_BLOB_BYTES) {
+                    textParts.push(
+                      `[Binary MCP resource omitted: ${resource.uri} (${mime}, ${formatBytes(size)}) exceeds ${formatBytes(MAX_MCP_RESOURCE_BLOB_BYTES)}]`,
+                    )
+                    continue
+                  }
+                  attachments.push({
+                    type: "file",
+                    mime,
+                    url: `data:${mime};base64,${resource.blob}`,
+                    filename: resource.uri,
+                  })
+                }
               }
             }
-          }
 
-          const truncated = yield* truncate.output(textParts.join("\n\n"), {}, input.agent)
-          const metadata = {
-            ...result.metadata,
-            truncated: truncated.truncated,
-            ...(truncated.truncated && { outputPath: truncated.outputPath }),
-          }
+            const truncated = yield* truncate.output(textParts.join("\n\n"), {}, input.agent)
+            const metadata = {
+              ...result.metadata,
+              truncated: truncated.truncated,
+              ...(truncated.truncated && { outputPath: truncated.outputPath }),
+            }
 
-          const output = {
-            title: "",
-            metadata,
-            output: truncated.content,
-            attachments: attachments.map((attachment) => ({
-              ...attachment,
-              id: PartID.ascending(),
-              sessionID: ctx.sessionID,
-              messageID: input.processor.message.id,
-            })),
-            content: result.content,
-          }
-          if (opts.abortSignal?.aborted) {
-            yield* input.processor.completeToolCall(opts.toolCallId, output)
-          }
-          return output
-        }),
+            const output = {
+              title: "",
+              metadata,
+              output: truncated.content,
+              attachments: attachments.map((attachment) => ({
+                ...attachment,
+                id: PartID.ascending(),
+                sessionID: ctx.sessionID,
+                messageID: input.processor.message.id,
+              })),
+              content: result.content,
+            }
+            if (opts.abortSignal?.aborted) {
+              yield* input.processor.completeToolCall(opts.toolCallId, output)
+            }
+            return output
+          }),
+        ),
       )
     tools[key] = item
-    mcpToolServers.set(key, McpCatalog.sanitize(entry.server))
+    mcpToolServers.set(key, server)
   }
 
-  return { tools, mcpToolServers, onEgressAdmitted }
+  return { tools, mcpToolServers, onEgressAdmitted, tracked }
 })
 
 function toRecord(value: unknown) {

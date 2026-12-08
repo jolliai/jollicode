@@ -100,6 +100,11 @@ const desktop = [
 ]
 
 export const dict = {
+  "jolli.toolActivity.title": "Jelentés a kurzus tevékenységéről",
+  "jolli.toolActivity.notice":
+    "A Jolli Code tevékenységi jelentést küld az iskolájának a kurzusaihoz tartozó munkamenetekről. A jelentés tartalmazza az eszközök nevét, az időpontokat és az eredményeket. Nem tartalmaz kódot, parancsszöveget, fájltartalmat és üzeneteket.",
+  "jolli.toolActivity.accountNote":
+    "Ha az iskolája bekapcsolja a jelentést, a Jolli Code tevékenységi jelentést küld az iskolájának a kurzusaihoz tartozó munkamenetekről. A jelentés tartalmazza az eszközök nevét, az időpontokat és az eredményeket. Nem tartalmaz kódot, parancsszöveget, fájltartalmat és üzeneteket.",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

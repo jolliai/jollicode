@@ -84,6 +84,8 @@ import { usePathFormatter } from "../../context/path-format"
 import { LocationProvider } from "../../context/location"
 import { useJolli } from "../../context/jolli"
 import { openerTextOf } from "@opencode-ai/core/jolli/opener"
+import { courseBindingOf } from "@opencode-ai/core/jolli/binding"
+import { useToolActivityNotice } from "./tool-activity-notice"
 
 addDefaultParsers(parsers.parsers)
 
@@ -227,6 +229,10 @@ export function Session() {
   const brief = createMemo(() => (historyComplete() ? jolli.assistant()?.brief?.trim() || undefined : undefined))
   /** ⚠ DISPLAY ONLY. It is not a message, and nothing here sends it to the model. */
   const opener = createMemo(() => (historyComplete() ? openerTextOf(session()) : undefined))
+  /** The activity-report notice: checked when a bound session opens and on every submit. */
+  const toolActivityNotice = useToolActivityNotice()
+  const boundCourse = createMemo(() => courseBindingOf(session())?.courseId)
+  createEffect(on(boundCourse, (courseId) => toolActivityNotice.check(courseId)))
   const messagesBeforeRevert = () => {
     const messageID = session()?.revert?.messageID
     if (!messageID) return messages()
@@ -1367,6 +1373,7 @@ export function Session() {
                       disabled={disabled()}
                       onSubmit={() => {
                         toBottom()
+                        toolActivityNotice.check(boundCourse())
                       }}
                       sessionID={route.sessionID}
                       right={<pluginRuntime.Slot name="session_prompt_right" session_id={route.sessionID} />}

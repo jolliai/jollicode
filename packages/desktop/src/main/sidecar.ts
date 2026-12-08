@@ -2,6 +2,7 @@ import * as http from "node:http"
 import * as tls from "node:tls"
 import { Brand } from "@opencode-ai/app/brand"
 import { takeGatewayPin } from "./jolli-gateway"
+import { onExitSignals, sidecarExit } from "./sidecar-exit"
 
 type NodeHttpWithEnvProxy = typeof http & {
   setGlobalProxyFromEnv: () => void
@@ -39,12 +40,28 @@ type Listener = {
 
 const parentPort = getParentPort()
 let listener: Listener | undefined
+/** The server bundle's tool activity flush, once the server is imported: the bundle carries its own copy of core. */
+let flushToolActivity: (() => Promise<void>) | undefined
+
+const exit = sidecarExit({
+  async closeListener() {
+    try {
+      await listener?.stop()
+    } finally {
+      listener = undefined
+    }
+  },
+  flush: () => flushToolActivity?.(),
+  stopped: () => parentPort.postMessage({ type: "stopped" }),
+  exit: (code) => setImmediate(() => process.exit(code)),
+})
+onExitSignals(process, exit.signal)
 
 parentPort.on("message", (event) => {
   const command = parseCommand(event.data)
   if (!command) return
   if (command.type === "stop") {
-    void stop()
+    void exit.stop()
     return
   }
   void start(command)
@@ -59,8 +76,9 @@ async function start(command: StartCommand) {
     const pin = takeGatewayPin(process.env)
     // The server bundle carries its own copy of core, so the pin is set through its export, after the import
     // and before the server serves anything; nothing reads it at import time.
-    const { Server, pinGateway } = await import("virtual:opencode-server")
+    const { Server, pinGateway, JolliToolActivityExit } = await import("virtual:opencode-server")
     pinGateway(pin)
+    flushToolActivity = JolliToolActivityExit.flush
 
     listener = await Server.listen({
       port: command.port,
@@ -73,16 +91,6 @@ async function start(command: StartCommand) {
   } catch (error) {
     parentPort.postMessage({ type: "error", error: serializeError(error) })
     setImmediate(() => process.exit(1))
-  }
-}
-
-async function stop() {
-  try {
-    await listener?.stop()
-  } finally {
-    listener = undefined
-    parentPort.postMessage({ type: "stopped" })
-    setImmediate(() => process.exit(0))
   }
 }
 

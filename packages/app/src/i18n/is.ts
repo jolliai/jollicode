@@ -100,6 +100,11 @@ const desktop = [
 ]
 
 export const dict = {
+  "jolli.toolActivity.title": "Virkniskýrsla námskeiðs",
+  "jolli.toolActivity.notice":
+    "Jolli Code sendir skólanum þínum virkniskýrslu um námskeiðssetur þínar. Skýrslan inniheldur heiti verkfæra, tímasetningar og niðurstöður. Hún inniheldur hvorki kóða, texta skipana, efni skráa né skilaboð.",
+  "jolli.toolActivity.accountNote":
+    "Ef skólinn þinn kveikir á virkniskýrslunni sendir Jolli Code skólanum virkniskýrslu um námskeiðssetur þínar. Skýrslan inniheldur heiti verkfæra, tímasetningar og niðurstöður. Hún inniheldur hvorki kóða, texta skipana, efni skráa né skilaboð.",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

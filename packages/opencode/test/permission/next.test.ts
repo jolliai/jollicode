@@ -861,6 +861,8 @@ it.instance(
       const exit = yield* Fiber.await(fiber)
       expect(Exit.isFailure(exit)).toBe(true)
       if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(PermissionV1.RejectedError)
+      // A refusal is not a shutdown.
+      if (Exit.isFailure(exit)) expect(Permission.rejectedAtShutdown(Cause.squash(exit.cause))).toBe(false)
     }),
   { git: true },
 )
@@ -1162,6 +1164,7 @@ it.instance(
       const exit = yield* Fiber.await(fiber)
       expect(Exit.isFailure(exit)).toBe(true)
       if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(PermissionV1.RejectedError)
+      if (Exit.isFailure(exit)) expect(Permission.rejectedAtShutdown(Cause.squash(exit.cause))).toBe(true)
     }),
   { git: true },
 )

@@ -27,6 +27,7 @@ import { EventV2Bridge } from "@/event-v2-bridge"
 import { Database } from "@opencode-ai/core/database/database"
 import { Usage, type LLMEvent } from "@opencode-ai/llm"
 import { RuntimeFlags } from "@/effect/runtime-flags"
+import { ToolActivity } from "@/jolli/tool-activity"
 
 const DOOM_LOOP_THRESHOLD = 3
 export type Result = "compact" | "stop" | "continue"
@@ -609,6 +610,8 @@ const layer = Layer.effect(
         )
 
         for (const toolCallID of Object.keys(ctx.toolcalls)) {
+          // The call's wrapper never returned, so nothing else settles its activity record.
+          yield* ToolActivity.interruptOpen(ctx.sessionID, ctx.assistantMessage.id, toolCallID)
           const match = yield* readToolCall(toolCallID)
           if (!match) continue
           const part = match.part

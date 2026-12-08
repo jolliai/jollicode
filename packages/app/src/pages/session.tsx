@@ -113,6 +113,7 @@ import { extractPromptFromParts } from "@/utils/prompt"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { useUsageExceededDialogs } from "./session/usage-exceeded-dialogs"
+import { useToolActivityNotice } from "./session/tool-activity-notice-dialog"
 import { createSessionOwnership } from "./session/session-ownership"
 import { createSessionLineage } from "./session/session-lineage"
 
@@ -2351,6 +2352,7 @@ export default function Page() {
   })
 
   useUsageExceededDialogs()
+  const toolActivityNotice = useToolActivityNotice()
 
   const mobileTabs = (compact = false, bottom = false) => (
     <Tabs value={store.mobileTab} class="h-auto">
@@ -2531,6 +2533,7 @@ export default function Page() {
                       onSubmit={() => {
                         comments.clear()
                         resumeScroll()
+                        toolActivityNotice.check()
                       }}
                       edit={editingFollowup()}
                       onEditLoaded={clearFollowupEdit}
@@ -2559,6 +2562,7 @@ export default function Page() {
                       onSubmit: () => {
                         comments.clear()
                         resumeScroll()
+                        toolActivityNotice.check()
                       },
                       get edit() {
                         return editingFollowup()

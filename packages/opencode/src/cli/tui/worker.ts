@@ -10,6 +10,7 @@ import { Heap } from "@/cli/heap"
 import { AppRuntime } from "@/effect/app-runtime"
 import { Effect } from "effect"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
+import { JolliToolActivityExit } from "@opencode-ai/core/jolli/tool-activity-exit"
 
 Heap.start()
 
@@ -71,6 +72,8 @@ export const rpc = {
   },
   async shutdown() {
     await InstanceRuntime.disposeAllInstances()
+    // After the instances, so the calls they cut short are queued first; the thread is terminated, never closed.
+    await JolliToolActivityExit.flush()
     if (server) await server.stop(true)
     process.off("unhandledRejection", onUnhandledRejection)
     process.off("uncaughtException", onUncaughtException)

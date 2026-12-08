@@ -4,6 +4,7 @@ import { Context, Effect, Layer, Option } from "effect"
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
+import { JolliToolActivity } from "@opencode-ai/core/jolli/tool-activity"
 import { Auth } from "../../src/auth"
 import { Config } from "../../src/config/config"
 import { Installation } from "../../src/installation"
@@ -34,6 +35,8 @@ const apiLayer = HttpRouter.serve(
   Layer.provide(Layer.mock(Auth.Service)({})),
   // `jolliHandlers` rides along in this router; signed out is the answer every case here wants.
   Layer.provide(Layer.mock(JolliSession.Service)({ request: () => Effect.succeed(undefined) })),
+  // The notice routes are never asked here; the service only has to exist.
+  Layer.provide(Layer.mock(JolliToolActivity.Service)({})),
   Layer.provide(Layer.mock(Config.Service)({})),
   Layer.provide(Layer.mock(MoveSession.Service)({})),
   Layer.provide(Layer.mock(Session.Service)({})),

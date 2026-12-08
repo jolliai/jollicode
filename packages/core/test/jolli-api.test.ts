@@ -14,6 +14,8 @@ import {
   openConversation,
   renameConversation,
   scopedRequest,
+  fetchToolEventSettings,
+  sendToolEvents,
   shareConversation,
   unshareConversation,
 } from "../src/jolli/api"
@@ -542,5 +544,91 @@ describe("a request's org scope", () => {
 
   test("the catalogue cache path ignores the scope", () => {
     expect(catalogCachePath(scopedRequest(home, acme))).toBe(catalogCachePath(home))
+  })
+})
+
+describe("the tool-event calls", () => {
+  const home = { origin: "https://jolli-local.me", tenantSlug: "home", token: "jwt", identity: "student-a" }
+  const acme = { tenantSlug: "acme", orgSlug: "main" }
+  const answer = { accepted: 1, duplicates: 0, rejected: {}, since: "2026-12-01T09:00:00Z" }
+  const event = {
+    sessionId: "ses_1",
+    executionId: "6f1c2a9e-0000-4000-8000-000000000000",
+    parentExecutionId: null,
+    requestId: null,
+    toolIndex: null,
+    tool: "read",
+    kind: "builtin",
+    ref: "read",
+    mcpServer: null,
+    initiator: "agent",
+    status: "completed",
+    executed: true,
+    permission: "none",
+    deniedBy: null,
+    guard: "not_outlet",
+    guardRefusal: null,
+    startedAt: "2026-12-07T08:01:02.120Z",
+    endedAt: "2026-12-07T08:01:02.410Z",
+    providerId: null,
+    modelId: null,
+    surface: "cli",
+    clientVersion: "local",
+    since: "2026-12-01T09:00:00Z",
+  } as const
+
+  test("sendToolEvents carries the org scope headers and the body unchanged", async () => {
+    const http = stub(() => json(answer))
+    const body = { events: [event], dropped: 2 }
+    const got = await Effect.runPromise(
+      sendToolEvents(scopedRequest(home, acme), body).pipe(Effect.provide(http.layer)),
+    )
+    const sent = http.seen[0]
+    expect(got).toEqual(answer)
+    expect(sent?.method).toBe("POST")
+    expect(sent?.url).toBe("https://jolli-local.me/api/jollicode/tool-events")
+    expect(sent?.headers["x-jolli-org-scope"]).toBe("1")
+    expect(sent?.headers["x-tenant-slug"]).toBe("acme")
+    expect(sent?.headers["x-org-slug"]).toBe("main")
+    const raw = sent?.body
+    expect(JSON.parse(new TextDecoder().decode(raw?._tag === "Uint8Array" ? raw.body : undefined))).toEqual(body)
+  })
+
+  test("a 429 records Retry-After seconds on the error", async () => {
+    const http = stub(() => new Response("{}", { status: 429, headers: { "retry-after": "7" } }))
+    const error = await Effect.runPromise(
+      sendToolEvents(home, { events: [event], dropped: 0 }).pipe(Effect.flip, Effect.provide(http.layer)),
+    )
+    expect(error.status).toBe(429)
+    expect(error.retryAfter).toBe(7)
+  })
+
+  test("a Retry-After that is not a whole number of seconds is ignored, and so is one off a 429", async () => {
+    const date = stub(
+      () => new Response("{}", { status: 429, headers: { "retry-after": "Wed, 21 Oct 2026 07:28:00 GMT" } }),
+    )
+    const a = await Effect.runPromise(
+      sendToolEvents(home, { events: [event], dropped: 0 }).pipe(Effect.flip, Effect.provide(date.layer)),
+    )
+    expect(a.retryAfter).toBeUndefined()
+    const busy = stub(() => new Response("{}", { status: 503, headers: { "retry-after": "7" } }))
+    const b = await Effect.runPromise(
+      sendToolEvents(home, { events: [event], dropped: 0 }).pipe(Effect.flip, Effect.provide(busy.layer)),
+    )
+    expect(b.retryAfter).toBeUndefined()
+  })
+
+  test("fetchToolEventSettings decodes {enabled, since}", async () => {
+    const on = stub(() => json({ enabled: true, since: "2026-12-01T09:00:00Z" }))
+    expect(await Effect.runPromise(fetchToolEventSettings(home).pipe(Effect.provide(on.layer)))).toEqual({
+      enabled: true,
+      since: "2026-12-01T09:00:00Z",
+    })
+    expect(on.seen[0]?.url).toBe("https://jolli-local.me/api/jollicode/tool-events/settings")
+    const off = stub(() => json({ enabled: false, since: null }))
+    expect(await Effect.runPromise(fetchToolEventSettings(home).pipe(Effect.provide(off.layer)))).toEqual({
+      enabled: false,
+      since: null,
+    })
   })
 })

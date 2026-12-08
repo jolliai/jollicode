@@ -112,14 +112,28 @@ export interface CheckInput {
   }
 }
 
-/** Undefined to let the call run, or the text it is refused with. */
+/**
+ * What the guard decided of a call, and on which branch: `allowed` when it checked the call and found nothing,
+ * `shadow` or `off` when the step's mode let it through unchecked, `not_outlet` when the call sends nothing off
+ * the machine, or `refused` with the kind and the text the call is refused with.
+ */
+export type Verdict =
+  | { readonly guard: "allowed" | "shadow" | "not_outlet" | "off" }
+  | { readonly guard: "refused"; readonly refusal: RefusalKind; readonly refuse: string }
+
+/** A verdict that lets the call run. */
+function passes(guard: Exclude<Verdict["guard"], "refused">): Verdict {
+  return { guard }
+}
+
+/** Whether the call may run, and on which branch the guard decided it. */
 export const check = Effect.fn("EgressGuard.check")(function* (input: CheckInput) {
-  if (!isJolliProviderId(input.providerID)) return undefined
+  if (!isJolliProviderId(input.providerID)) return passes("not_outlet")
   // Rule revisions can change which bash programs reach the network, but never add another tool kind.
-  if (input.tool !== "bash" && !ALWAYS_OUTLETS.has(input.tool)) return undefined
+  if (input.tool !== "bash" && !ALWAYS_OUTLETS.has(input.tool)) return passes("not_outlet")
   const binding = EgressSteps.of(input.sessionID, input.assistantMessageID)
   const mode = binding?.mode ?? "unknown"
-  if (mode === "off" || mode === "shadow") return undefined
+  if (mode === "off" || mode === "shadow") return passes(mode)
   const store = yield* JolliEgressRuleStore.Service
   // Without a named revision the held and bundled tables can identify an outlet, but cannot authorize it.
   const ensured =
@@ -138,10 +152,10 @@ export const check = Effect.fn("EgressGuard.check")(function* (input: CheckInput
     ensured === undefined || ensured === "unavailable"
       ? outletWithoutRules(input.tool, input.args, rules)
       : Option.flatMap(rules, (rules) => safeOutlet(input.tool, input.args, rules))
-  if (Option.isSome(outlet) && outlet.value === undefined) return undefined
+  if (Option.isSome(outlet) && outlet.value === undefined) return passes("not_outlet")
   if (binding?.readMode) {
     const confirmed = yield* EgressSteps.mode(binding)
-    if (confirmed === "off" || confirmed === "shadow") return undefined
+    if (confirmed === "off" || confirmed === "shadow") return passes(confirmed)
   }
   const call: Call = {
     input,
@@ -181,7 +195,8 @@ export const check = Effect.fn("EgressGuard.check")(function* (input: CheckInput
   if (Exit.isFailure(match)) return yield* refuse("unchecked", call)
   // Only the engine's own unchecked answer means it could not read the command; a timeout or limit is not that.
   if (match.value.unchecked) return yield* refuse("unchecked", { ...call, unreadableShell: true })
-  if (!match.value.matched) return input.studentAdmission.ancestors ? undefined : yield* refuse("unchecked", call)
+  if (!match.value.matched)
+    return input.studentAdmission.ancestors ? passes("allowed") : yield* refuse("unchecked", call)
   const found = { ...call, match: match.value, sources }
   if (mode !== "enforce") return yield* refuse("unchecked", found)
   const sessions = yield* Session.Service
@@ -244,7 +259,7 @@ interface Call {
   readonly unreadableShell?: boolean
 }
 
-/** The refusal's text, with its report sent in the background. */
+/** The refusal, with its report sent in the background. */
 const refuse = Effect.fnUntraced(function* (kind: RefusalKind, call: Call) {
   const binding = call.binding
   const tag =
@@ -259,7 +274,12 @@ const refuse = Effect.fnUntraced(function* (kind: RefusalKind, call: Call) {
   const jolli = yield* Effect.serviceOption(JolliSession.Service)
   if (body && Option.isSome(jolli)) yield* Effect.forkDetach(report(jolli.value, call.input.org, body))
   const text = (call.rules?.refusalBodies ?? JolliEgressRuleStore.bundledRefusalBodies)[kind]
-  return { refuse: refusalText(kind, tag, call.unreadableShell ? text + UNREADABLE_SHELL_HINT : text) }
+  const verdict: Verdict = {
+    guard: "refused",
+    refusal: kind,
+    refuse: refusalText(kind, tag, call.unreadableShell ? text + UNREADABLE_SHELL_HINT : text),
+  }
+  return verdict
 })
 
 /**

@@ -3,6 +3,11 @@ import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 export const dict = {
+  "jolli.toolActivity.title": "Frágreiðing um virksemi á skeiði",
+  "jolli.toolActivity.notice":
+    "Jolli Code sendir skúlanum hjá tær eina virksemisfrágreiðing um seturnar á skeiðunum hjá tær. Frágreiðingin fevnir um nøvn á tólum, tíðspunkt og úrslit. Hon fevnir ikki um kodu, skipanartekst, fíluinnihald ella boð.",
+  "jolli.toolActivity.accountNote":
+    "Um skúlin hjá tær setur virksemisfrágreiðingar í gildi, sendir Jolli Code skúlanum hjá tær eina virksemisfrágreiðing um seturnar á skeiðunum hjá tær. Frágreiðingin fevnir um nøvn á tólum, tíðspunkt og úrslit. Hon fevnir ikki um kodu, skipanartekst, fíluinnihald ella boð.",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

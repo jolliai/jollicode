@@ -167,6 +167,36 @@ describe("CodeMode tool-call observation", () => {
     expect(calls).toStrictEqual([{ index: 0, name: "context.lookup", input: { query: "deployment failure" } }])
   })
 
+  test("passes each host tool the interpreter's 0-based call index", async () => {
+    const received: Array<number> = []
+    const started: Array<number> = []
+    const lookup = Tool.make({
+      description: "Look up a value",
+      input: Schema.Struct({ query: Schema.String }),
+      output: Schema.String,
+      run: ({ query }, call) =>
+        Effect.sync(() => {
+          received.push(call.index)
+          return query
+        }),
+    })
+
+    const result = await Effect.runPromise(
+      CodeMode.make({
+        tools: { context: { lookup } },
+        onToolCallStart: (call) => Effect.sync(() => started.push(call.index)),
+      }).execute(`
+        await tools.$codemode.search({ query: "lookup" })
+        await tools.context.lookup({ query: "a" })
+        return await tools.context.lookup({ query: "b" })
+      `),
+    )
+
+    expect(result.ok).toBe(true)
+    expect(received).toStrictEqual([1, 2])
+    expect(started).toStrictEqual([0, 1, 2])
+  })
+
   test("observes settled calls with outcome and duration", async () => {
     const events: Array<{ phase: string; index: number; name: string; outcome?: string; message?: string }> = []
     const lookup = Tool.make({

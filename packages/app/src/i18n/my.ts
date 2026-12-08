@@ -3,6 +3,11 @@ import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 export const dict = {
+  "jolli.toolActivity.title": "သင်တန်းလုပ်ဆောင်ချက် အစီရင်ခံစာ",
+  "jolli.toolActivity.notice":
+    "Jolli Code သည် သင့်သင်တန်းစက်ရှင်များအတွက် လုပ်ဆောင်ချက်အစီရင်ခံစာကို သင့်ကျောင်းထံ ပို့ပါသည်။ အစီရင်ခံစာတွင် တူးလ်အမည်များ၊ အချိန်များနှင့် ရလဒ်များ ပါဝင်သည်။ ၎င်းတွင် ကုဒ်၊ အမိန့်စာသား၊ ဖိုင်အကြောင်းအရာများနှင့် မက်ဆေ့ဂျ်များ မပါဝင်ပါ။",
+  "jolli.toolActivity.accountNote":
+    "သင့်ကျောင်းက လုပ်ဆောင်ချက်အစီရင်ခံခြင်းကို ဖွင့်ထားပါက Jolli Code သည် သင့်သင်တန်းစက်ရှင်များအတွက် လုပ်ဆောင်ချက်အစီရင်ခံစာကို သင့်ကျောင်းထံ ပို့ပါသည်။ အစီရင်ခံစာတွင် တူးလ်အမည်များ၊ အချိန်များနှင့် ရလဒ်များ ပါဝင်သည်။ ၎င်းတွင် ကုဒ်၊ အမိန့်စာသား၊ ဖိုင်အကြောင်းအရာများနှင့် မက်ဆေ့ဂျ်များ မပါဝင်ပါ။",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

@@ -31,6 +31,7 @@ export const JolliPaths = {
   assignments: "/jolli/assignment",
   assignment: "/jolli/assignment/:courseId/:assignmentId",
   turnIn: "/jolli/assignment/:courseId/:assignmentId/turn-in",
+  toolActivity: "/jolli/tool-activity/notice",
 } as const
 
 /** An assignment by its course and its own id, as the gateway numbers both. */
@@ -52,6 +53,9 @@ const SharePayload = Schema.Struct({ subject: Jolli.ShareSubject })
  * TTL, so the re-ask those screens make came back with the assistant that had just closed.
  */
 const CourseQuery = Schema.Struct({ fresh: Schema.optional(QueryBoolean) })
+
+/** The org of this course is the one asked about; absent, the home org. */
+const ToolActivityQuery = Schema.Struct({ courseId: Schema.optional(Schema.String) })
 
 export const JolliApi = HttpApi.make("jolli").add(
   HttpApiGroup.make("jolli")
@@ -405,6 +409,44 @@ export const JolliApi = HttpApi.make("jolli").add(
           description:
             "Turns the whole assignment in for the teacher to review. The caller has already had the " +
             "student confirm it. A refusal answers `refused` with Jolli's own sentence in `message`.",
+        }),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.get("toolActivityNotice", JolliPaths.toolActivity, {
+        query: ToolActivityQuery,
+        success: Schema.Struct({
+          pending: Schema.Boolean,
+          version: Schema.Number,
+          text: Schema.String,
+          signIn: Schema.NullOr(Schema.String),
+        }),
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "jolli.toolActivityNotice",
+          summary: "Read the tool activity notice",
+          description:
+            "Whether the student still has to be shown the notice that Jolli Code reports tool activity for " +
+            "the org of `courseId`, with its version and text. A missing or bare course id is the home org. " +
+            "`signIn` names, opaquely, the sign-in the notice was read for; acknowledging hands it back.",
+        }),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.post("toolActivityNoticeAcknowledge", JolliPaths.toolActivity, {
+        payload: Schema.Struct({
+          courseId: Schema.optional(Schema.String),
+          version: Schema.Number,
+          signIn: Schema.String,
+        }),
+        success: Schema.Void,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "jolli.toolActivityNoticeAcknowledge",
+          summary: "Acknowledge the tool activity notice",
+          description:
+            "The student of `signIn` saw `version` of the notice for the org of `courseId`. Any version but the " +
+            "current one, or a `signIn` that is no longer the current sign-in, is ignored.",
         }),
       ),
     )

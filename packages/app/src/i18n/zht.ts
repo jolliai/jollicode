@@ -7,6 +7,11 @@ import { dict as en } from "./en"
 type Keys = keyof typeof en
 
 export const dict = {
+  "jolli.toolActivity.title": "課程活動報告",
+  "jolli.toolActivity.notice":
+    "Jolli Code 會向你的學校傳送課程工作階段的活動報告。報告包含工具名稱、時間和結果。報告不包含程式碼、指令文字、檔案內容和訊息。",
+  "jolli.toolActivity.accountNote":
+    "如果你的學校開啟了活動報告，Jolli Code 會向學校傳送課程工作階段的活動報告。報告包含工具名稱、時間和結果。報告不包含程式碼、指令文字、檔案內容和訊息。",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

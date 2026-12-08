@@ -7,6 +7,11 @@ import { dict as en } from "./en"
 type Keys = keyof typeof en
 
 export const dict = {
+  "jolli.toolActivity.title": "Ders etkinlik raporu",
+  "jolli.toolActivity.notice":
+    "Jolli Code, okulunuza derslerinizdeki oturumlar için bir etkinlik raporu gönderir. Rapor; araç adlarını, zamanları ve sonuçları içerir. Kod, komut metni, dosya içerikleri ve mesajlar rapora dahil değildir.",
+  "jolli.toolActivity.accountNote":
+    "Okulunuz bu raporu etkinleştirirse, Jolli Code okulunuza derslerinizdeki oturumlar için bir etkinlik raporu gönderir. Rapor; araç adlarını, zamanları ve sonuçları içerir. Kod, komut metni, dosya içerikleri ve mesajlar rapora dahil değildir.",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

@@ -3,6 +3,11 @@ import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 export const dict = {
+  "jolli.toolActivity.title": "Звіт про активність на курсі",
+  "jolli.toolActivity.notice":
+    "Jolli Code надсилає вашому навчальному закладу звіт про активність у сесіях ваших курсів. Звіт містить назви інструментів, час і результати. Він не містить коду, тексту команд, вмісту файлів і повідомлень.",
+  "jolli.toolActivity.accountNote":
+    "Якщо ваш навчальний заклад увімкне надсилання звіту, Jolli Code надсилатиме йому звіт про активність у сесіях ваших курсів. Звіт містить назви інструментів, час і результати. Він не містить коду, тексту команд, вмісту файлів і повідомлень.",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

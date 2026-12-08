@@ -81,6 +81,7 @@ import { JolliClosedAssistants } from "@opencode-ai/core/jolli/closed-assistants
 import { projectCatalog, today } from "@opencode-ai/core/jolli/catalog"
 import { viewerFromToken } from "@opencode-ai/core/jolli/identity"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
+import { JolliToolActivity } from "@opencode-ai/core/jolli/tool-activity"
 import { classSizeOf, projectMembers, projectReaders, refusalOf, WRITABLE_ACCESS } from "@opencode-ai/core/jolli/share"
 import { Jolli } from "@opencode-ai/schema/jolli"
 import { Effect, Layer, Schema } from "effect"
@@ -119,9 +120,22 @@ const UNREACHABLE_ASSIGNMENT = { status: "unreachable" as const }
 export const jolliHandlers = HttpApiBuilder.group(RootHttpApi, "jolli", (handlers) =>
   Effect.gen(function* () {
     const session = yield* JolliSession.Service
+    const toolActivity = yield* JolliToolActivity.Service
     const groupCache = session.chatCache
     configureGroupChats(session, groupCache)
     const sessions = yield* Session.Service
+
+    /** A root route: the org is the course id's own, and no course id is the home org. */
+    const toolActivityNotice = Effect.fn("JolliHttpApi.toolActivityNotice")(function* (ctx: {
+      query: { courseId?: string }
+    }) {
+      return yield* toolActivity.notice(orgOfCourse(ctx.query.courseId))
+    })
+    const toolActivityNoticeAcknowledge = Effect.fn("JolliHttpApi.toolActivityNoticeAcknowledge")(function* (ctx: {
+      payload: { courseId?: string; version: number; signIn: string }
+    }) {
+      yield* toolActivity.acknowledge(orgOfCourse(ctx.payload.courseId), ctx.payload.version, ctx.payload.signIn)
+    })
 
     const course = Effect.fn("JolliHttpApi.course")(function* (ctx: { query: { fresh?: boolean } }) {
       /**
@@ -934,6 +948,8 @@ export const jolliHandlers = HttpApiBuilder.group(RootHttpApi, "jolli", (handler
         .handle("assignments", assignments)
         .handle("assignment", assignment)
         .handle("turnIn", turnIn)
+        .handle("toolActivityNotice", toolActivityNotice)
+        .handle("toolActivityNoticeAcknowledge", toolActivityNoticeAcknowledge)
     )
   }),
 ).pipe(
@@ -943,6 +959,11 @@ export const jolliHandlers = HttpApiBuilder.group(RootHttpApi, "jolli", (handler
    */
   Layer.provide(FetchHttpClient.layer),
 )
+
+/** The org a course id names. A bare id, or none, is the home org. */
+function orgOfCourse(courseId: string | undefined) {
+  return courseId === undefined ? undefined : parseOrgScopedId(courseId)?.org
+}
 
 /**
  * A SUBJECT OFF THE PATH: the class literal, or a positive user id. jolliedu's `toSubject`, with the

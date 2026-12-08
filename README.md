@@ -54,6 +54,12 @@ Agent shell commands require one-time approval in managed mode. External-directo
 
 Managed file tools treat Git metadata as read-only. Internal Git status and diff use the raw file view with filters, including Git LFS, and text conversion disabled. Worktree inspection refuses repository-local Git config includes.
 
+### Course sessions
+
+If your school turns it on, Jolli Code sends your school an activity report for your course sessions. The report includes tool names, times and outcomes. It excludes code, command text, file contents and messages.
+
+Once your school has turned it on, Jolli Code shows this notice once for each account and organization you take courses in, before it records anything; signing out and back in as the same account does not show it again: in `jollicode run`, the terminal UI and the desktop app. Nothing is recorded until you have seen it. `jollicode run` counts it as seen only when it prints to a terminal, so with its error output redirected it shows the notice again next time and records nothing. The terminal UI's sign-out dialog and the desktop app's account menu keep it in reach, with the same conditional wording.
+
 ### Desktop App (BETA)
 
 Jolli Code is also available as a desktop application. Download directly from the [releases page](https://github.com/jolliai/jollicode-releases/releases).

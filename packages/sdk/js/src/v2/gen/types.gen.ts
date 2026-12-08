@@ -11041,6 +11041,66 @@ export type JolliTurnInResponses = {
 
 export type JolliTurnInResponse = JolliTurnInResponses[keyof JolliTurnInResponses]
 
+export type JolliToolActivityNoticeData = {
+  body?: never
+  path?: never
+  query?: {
+    courseId?: string
+  }
+  url: "/jolli/tool-activity/notice"
+}
+
+export type JolliToolActivityNoticeErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type JolliToolActivityNoticeError = JolliToolActivityNoticeErrors[keyof JolliToolActivityNoticeErrors]
+
+export type JolliToolActivityNoticeResponses = {
+  /**
+   * Success
+   */
+  200: {
+    pending: boolean
+    version: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+    text: string
+    signIn: string
+  }
+}
+
+export type JolliToolActivityNoticeResponse = JolliToolActivityNoticeResponses[keyof JolliToolActivityNoticeResponses]
+
+export type JolliToolActivityNoticeAcknowledgeData = {
+  body?: {
+    courseId?: string
+    version: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+    signIn: string
+  }
+  path?: never
+  query?: never
+  url: "/jolli/tool-activity/notice"
+}
+
+export type JolliToolActivityNoticeAcknowledgeErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type JolliToolActivityNoticeAcknowledgeError =
+  JolliToolActivityNoticeAcknowledgeErrors[keyof JolliToolActivityNoticeAcknowledgeErrors]
+
+export type JolliToolActivityNoticeAcknowledgeResponses = {
+  /**
+   * <No Content>
+   */
+  200: unknown
+}
+
 export type EventSubscribeData = {
   body?: never
   path?: never

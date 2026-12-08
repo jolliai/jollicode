@@ -112,6 +112,21 @@ export function AppSidebarAccount() {
               </MenuV2.Group>
               <MenuV2.Separator />
             </Show>
+            {/*
+             * WHAT JOLLI CODE MAY REPORT TO THE SCHOOL, ALWAYS FINDABLE BESIDE THE ACCOUNT IT IS REPORTED
+             * FOR. Conditional, because this menu cannot tell whether the school has it on; the session page
+             * shows the notice itself, from the server, once it is on and before anything is captured.
+             */}
+            <Show when={viewer()}>
+              <MenuV2.Group>
+                <MenuV2.GroupLabel>
+                  <span data-slot="tool-activity-notice" class="block max-w-[260px] whitespace-normal">
+                    {language.t("jolli.toolActivity.accountNote")}
+                  </span>
+                </MenuV2.GroupLabel>
+              </MenuV2.Group>
+              <MenuV2.Separator />
+            </Show>
             <MenuV2.Item onSelect={projects.utility.settings}>{language.t("sidebar.settings")}</MenuV2.Item>
             <MenuV2.Item onSelect={projects.utility.help}>{language.t("sidebar.help")}</MenuV2.Item>
             {/*

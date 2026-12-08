@@ -1,5 +1,10 @@
 import { GROUP_SESSION_CARD_SPANISH } from "./group-session-card-copy"
 export const dict = {
+  "jolli.toolActivity.title": "Informe de actividad del curso",
+  "jolli.toolActivity.notice":
+    "Jolli Code envía a tu centro educativo un informe de actividad de tus sesiones del curso. El informe incluye los nombres de las herramientas, las horas y los resultados. Excluye el código, el texto de los comandos, el contenido de los archivos y los mensajes.",
+  "jolli.toolActivity.accountNote":
+    "Si tu centro educativo activa el informe de actividad, Jolli Code le envía un informe de actividad de tus sesiones del curso. El informe incluye los nombres de las herramientas, las horas y los resultados. Excluye el código, el texto de los comandos, el contenido de los archivos y los mensajes.",
   ...GROUP_SESSION_CARD_SPANISH,
   "desktop.menu.app": "Jolli Code",
   "desktop.menu.file": "Archivo",

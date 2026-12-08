@@ -1,5 +1,6 @@
 import { Brand } from "@opencode-ai/core/brand"
 import { isJolliConnected } from "@opencode-ai/core/jolli/gateway-config"
+import { TOOL_ACTIVITY_ACCOUNT_NOTE } from "@opencode-ai/core/jolli/tool-activity-event"
 import { createEffect, createMemo, Show } from "solid-js"
 import { useSDK } from "../context/sdk"
 import { useSync } from "../context/sync"
@@ -68,11 +69,16 @@ export function DialogLogout() {
     toast.show({ message: `Signed out of ${Brand.platform}`, variant: "info" })
   }
 
+  /**
+   * ⚠ THE ACTIVITY-REPORT NOTICE RIDES HERE BECAUSE THIS IS THE TUI'S ACCOUNT SURFACE: the one place
+   * that names the signed-in Jolli account, so what that account's courses report stays findable
+   * after the session-route notice was dismissed.
+   */
   return (
     <Show when={signedIn()}>
       <DialogAlert
         title={`Sign out of ${Brand.platform}`}
-        message="This removes your credential and your cached course list from this machine. Press enter to sign out, or esc to stay signed in."
+        message={`This removes your credential and your cached course list from this machine. Press enter to sign out, or esc to stay signed in.\n\n${TOOL_ACTIVITY_ACCOUNT_NOTE}`}
         onConfirm={() => void signOut()}
       />
     </Show>

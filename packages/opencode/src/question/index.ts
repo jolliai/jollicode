@@ -34,6 +34,17 @@ export class NotFoundError extends Schema.TaggedErrorClass<NotFoundError>()("Que
   requestID: QuestionID,
 }) {}
 
+/** The rejections the shutdown finalizer raised: nobody dismissed these questions, the instance closed with them open. */
+const closedAtShutdown = new WeakSet<RejectedError>()
+
+/**
+ * Whether `error` is the rejection of a question the instance closed with still open, rather than anyone's dismissal.
+ * Callers that must not tell the two apart see the same `RejectedError` either way.
+ */
+export function rejectedAtShutdown(error: unknown): boolean {
+  return error instanceof RejectedError && closedAtShutdown.has(error)
+}
+
 interface PendingEntry {
   info: Request
   deferred: Deferred.Deferred<ReadonlyArray<Answer>, RejectedError>
@@ -74,7 +85,9 @@ const layer = Layer.effect(
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
             for (const item of state.pending.values()) {
-              yield* Deferred.fail(item.deferred, new RejectedError())
+              const error = new RejectedError()
+              closedAtShutdown.add(error)
+              yield* Deferred.fail(item.deferred, error)
             }
             state.pending.clear()
           }),

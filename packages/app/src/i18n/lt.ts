@@ -100,6 +100,11 @@ const desktop = [
 ]
 
 export const dict = {
+  "jolli.toolActivity.title": "Kurso veiklos ataskaita",
+  "jolli.toolActivity.notice":
+    "Jolli Code siunčia jūsų mokymo įstaigai veiklos ataskaitą apie jūsų kurso seansus. Ataskaitoje yra įrankių pavadinimai, laikai ir rezultatai. Joje nėra kodo, komandų teksto, failų turinio ir pranešimų.",
+  "jolli.toolActivity.accountNote":
+    "Jei jūsų mokymo įstaiga įjungia veiklos ataskaitas, Jolli Code siunčia jai veiklos ataskaitą apie jūsų kurso seansus. Ataskaitoje yra įrankių pavadinimai, laikai ir rezultatai. Joje nėra kodo, komandų teksto, failų turinio ir pranešimų.",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

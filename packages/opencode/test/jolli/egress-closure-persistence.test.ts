@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm"
 import { Effect, Layer } from "effect"
 import { Database } from "@opencode-ai/core/database/database"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import type { RefusalKind } from "@opencode-ai/core/jolli/egress-marker"
 import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
 import { EgressSteps } from "@opencode-ai/core/jolli/egress-step"
 import { JOLLI_PROVIDER_IDS } from "@opencode-ai/core/jolli/gateway-config"
@@ -24,6 +25,15 @@ import { provideInstance, tmpdir } from "../fixture/fixture"
 
 const model = { providerID: ProviderV2.ID.make(JOLLI_PROVIDER_IDS[0]), modelID: ModelV2.ID.make("test") }
 const marker = "LinenPaperTile963"
+
+/** A refusal of `kind`, whatever its tag and body. */
+function refusedAs(kind: RefusalKind) {
+  return {
+    guard: "refused" as const,
+    refusal: kind,
+    refuse: expect.stringMatching(new RegExp(`^\\[jolli-egress-guard:${kind}:`)),
+  }
+}
 
 const admit = (sessionID: SessionID, typed: "student" | "agent", text: string) =>
   SessionPrompt.Service.use((prompt) =>
@@ -100,7 +110,7 @@ test("a refusal survives reopening SQLite until a new student message is visible
       yield* admit(root, "agent", `API_KEY=${marker}`)
       const parent = yield* step(root)
       yield* parent.seen
-      expect((yield* parent.check(marker))?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      expect(yield* parent.check(marker)).toEqual(refusedAs("refused"))
       return { root, child }
     }),
   )
@@ -117,19 +127,19 @@ test("a refusal survives reopening SQLite until a new student message is visible
       expect(stored?.closed).toBeGreaterThan(0)
       const previous = yield* step(root)
       const oldChild = yield* step(child)
-      expect((yield* previous.check("geometry"))?.refuse).toStartWith("[jolli-egress-guard:closed:")
-      expect((yield* oldChild.check("geometry"))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(yield* previous.check("geometry")).toEqual(refusedAs("closed"))
+      expect(yield* oldChild.check("geometry")).toEqual(refusedAs("closed"))
       yield* admit(root, "student", "Continue the review")
       const beforeResponse = yield* step(child)
-      expect((yield* beforeResponse.check("geometry"))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(yield* beforeResponse.check("geometry")).toEqual(refusedAs("closed"))
 
       const next = yield* step(root)
       yield* next.seen
-      expect(yield* next.check("geometry")).toBeUndefined()
+      expect(yield* next.check("geometry")).toEqual({ guard: "allowed" })
       const newChild = yield* step(child)
-      expect(yield* newChild.check("geometry")).toBeUndefined()
-      expect((yield* previous.check("geometry"))?.refuse).toStartWith("[jolli-egress-guard:closed:")
-      expect((yield* oldChild.check("geometry"))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(yield* newChild.check("geometry")).toEqual({ guard: "allowed" })
+      expect(yield* previous.check("geometry")).toEqual(refusedAs("closed"))
+      expect(yield* oldChild.check("geometry")).toEqual(refusedAs("closed"))
     }),
   )
 }, 30_000)
