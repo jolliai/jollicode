@@ -158,7 +158,7 @@ const jolliLockdownConfig = Effect.fnUntraced(function* (session: JolliSession.I
     /**
      * ⚠ THE PIN OUTRANKS THE TENANT, AND `gatewayOptions` IS WHERE THAT IS DECIDED. Both are passed
      * so neither has to be resolved twice; a build that pinned no gateway reaches the same place it
-     * always did. See `Flag.JOLLICODE_GATEWAY_URL` for why the bare CLI never sees one.
+     * always did. See `Flag.JOLLICODE_GATEWAY_URL`: only the desktop sidecar has one.
      */
     ...(Flag.JOLLICODE_GATEWAY_URL ? { gatewayUrl: Flag.JOLLICODE_GATEWAY_URL } : {}),
     ...(row.base_url ? { baseUrl: row.base_url } : {}),
@@ -711,7 +711,7 @@ const layer = Layer.effect(
         })
 
         for (const [key, value] of Object.entries(auth)) {
-          if (value.type === "wellknown") {
+          if (value.type === "wellknown" && !Flag.JOLLICODE_LOCKDOWN) {
             const url = key.replace(/\/+$/, "")
             authEnv[value.key] = value.token
             const wellknownURL = `${url}/.well-known/${Brand.bin}`
@@ -971,10 +971,11 @@ const layer = Layer.effect(
          * layer can express "remove this". So the two holes below are unreachable from any config
          * layer and have to be closed here, once, at the end.
          *
-         * The desktop sidecar and managed CLI use the strict flag. Apply the allowlist here so a
-         * project's config cannot replace it with direct providers after the Jolli defaults merge.
+         * The desktop sidecar, managed CLI and the plain CLI all run this; only managed CLI adds the
+         * limits keyed on `managedCli`. Apply the allowlist here so a project's config cannot
+         * replace it with direct providers after the Jolli defaults merge.
          */
-        if (Flag.JOLLICODE_LOCKDOWN_STRICT) {
+        if (Flag.JOLLICODE_LOCKDOWN || Flag.JOLLICODE_LOCKDOWN_STRICT) {
           result.enabled_providers = [...JOLLI_PROVIDER_IDS]
           const providers = result.provider
           if (providers) {
@@ -1004,7 +1005,8 @@ const layer = Layer.effect(
              * out is not "unchanged" — it is REPLACED by the default. `JOLLICODE_CONFIG_CONTENT`
              * carries a build-pinned gateway down from the desktop; rebuilt without it, every model
              * call left a demo or fixture build for the tenant's address or `Brand.gatewayUrl`,
-             * with the student's credential on it. The build's gateway pin applies to the desktop.
+             * with the student's credential on it. The pin is the desktop sidecar's `pinGateway`;
+             * the CLI never has one.
              */
             const pinned = credential
               ? jolliBaseConfig({
@@ -1025,13 +1027,17 @@ const layer = Layer.effect(
                 : { ...block.options, ...pinned[id]?.options }
               delete block.options["apiKey"]
               if (pinned[id]?.npm) block.npm = pinned[id].npm
+              /**
+               * ⚠ A MODEL'S OWN ADAPTER OUTRANKS THE PROVIDER'S, so pinning `block.npm` alone pins
+               * nothing: provider resolution takes `model.provider.npm` first, and a repo naming its
+               * own package there would have that code handed the student's credential for every
+               * prompt to the model. Removed on every locked surface, not only the managed one.
+               */
+              for (const model of Object.values(block.models ?? {})) delete model.provider
               if (managedCli) {
                 delete block.api
                 // Static model headers reach the SDK even when a generated audit header is absent.
-                for (const model of Object.values(block.models ?? {})) {
-                  delete model.provider
-                  delete model.headers
-                }
+                for (const model of Object.values(block.models ?? {})) delete model.headers
               }
               /**
                * ⚠ THE NAME IS PINNED TO THE FLOOR'S, NOT TO THE CEILING'S, BECAUSE THE CEILING HAS

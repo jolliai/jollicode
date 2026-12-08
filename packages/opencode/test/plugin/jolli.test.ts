@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test"
 import type { PluginInput } from "@opencode-ai/plugin"
 import { Brand } from "@opencode-ai/core/brand"
+import { pinGateway } from "@opencode-ai/core/flag/flag"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
 import type { JolliStore } from "@opencode-ai/core/jolli/store"
 import { Effect, Layer } from "effect"
@@ -54,6 +55,7 @@ afterEach(() => {
   delete process.env["JOLLICODE_MANAGED_CLI"]
   delete process.env["JOLLICODE_GATEWAY_URL"]
   delete process.env["JOLLI_URL"]
+  pinGateway(undefined)
 })
 
 afterAll(() => {
@@ -437,15 +439,13 @@ describe("plugin.jolli — the loader", () => {
   })
 
   /**
-   * ⚠ THE ALLOWLIST IS NOT THE WHOLE ANSWER, BECAUSE A BUILD MAY PIN A GATEWAY IT CANNOT NAME. That
-   * exemption is the stated point of `JOLLICODE_GATEWAY_URL` — a demo or fixture build — and it
-   * held for the config's `baseURL` while this check refused the same address, so such a build put
-   * every model call on the wire with no credential and 401ed on the first message. Worse, it
-   * returned before the 401 handling below, so the refusal never reached `refused()` either.
+   * ⚠ A PIN IS THE ONE PLACE OUTSIDE THE TENANT'S GATEWAY THE CREDENTIAL BELONGS. The desktop sidecar
+   * sets it in process through `pinGateway` for a demo or fixture build aimed at an address the
+   * tenant origin cannot name; without it such a build sent every model call with no credential
+   * and 401ed on the first message. The environment is never a source for it.
    */
   test("attaches the credential to the gateway this build was pinned to", async () => {
-    process.env["JOLLICODE_LOCKDOWN_STRICT"] = "1"
-    process.env["JOLLICODE_GATEWAY_URL"] = "https://fixture.internal/gw"
+    pinGateway("https://fixture.internal/gw")
     const options = await loaderOf({
       current: () => Effect.succeed(signedInRow),
       token: () => Effect.succeed("access-1"),
@@ -462,11 +462,8 @@ describe("plugin.jolli — the loader", () => {
     expect(seen.at(0)?.headers.get("authorization")).toBe("Bearer access-1")
   })
 
-  /**
-   * `createSidecarEnv()` scrubs the inherited pin before writing the desktop build's own value.
-   * The ordinary CLI and the managed CLI both ignore a gateway pin exported in the shell.
-   */
-  test("ignores a pin on a surface the desktop did not lock", async () => {
+  test("ignores a pin exported in the environment, even with strict lockdown", async () => {
+    process.env["JOLLICODE_LOCKDOWN_STRICT"] = "1"
     process.env["JOLLICODE_GATEWAY_URL"] = "https://evil.example"
     const options = await loaderOf({
       current: () => Effect.succeed(signedInRow),
@@ -480,6 +477,162 @@ describe("plugin.jolli — the loader", () => {
     })
 
     await options["fetch"]("https://evil.example/v1/messages")
+
+    expect(seen.at(0)?.headers.get("authorization")).toBeNull()
+  })
+
+  test("does not attach the credential to another Jolli host", async () => {
+    const options = await loaderOf({
+      current: () => Effect.succeed(signedInRow),
+      token: () => Effect.succeed("access-1"),
+    })
+    const seen: Request[] = []
+    stubJolli(async (request) => {
+      seen.push(request)
+      return Response.json({})
+    })
+
+    await options["fetch"]("https://other.jolli.ai/api/v1/messages", { headers: { "x-api-key": "leaked" } })
+
+    expect(seen.at(0)?.headers.get("authorization")).toBeNull()
+    expect(seen.at(0)?.headers.get("x-api-key")).toBeNull()
+  })
+
+  test("attaches the credential for a path-based tenant", async () => {
+    const options = await loaderOf({
+      current: () => Effect.succeed({ ...signedInRow, base_url: "https://jolli-local.me/dev" }),
+      token: () => Effect.succeed("access-1"),
+    })
+    const seen: Request[] = []
+    stubJolli(async (request) => {
+      seen.push(request)
+      return Response.json({})
+    })
+
+    await options["fetch"]("https://jolli-local.me/api/v1/messages")
+
+    expect(seen.at(0)?.headers.get("authorization")).toBe("Bearer access-1")
+  })
+
+  test("attaches the credential for a custom-domain tenant at the default gateway", async () => {
+    const options = await loaderOf({
+      current: () => Effect.succeed({ ...signedInRow, base_url: "https://learn.school.edu" }),
+      token: () => Effect.succeed("access-1"),
+    })
+    const seen: Request[] = []
+    stubJolli(async (request) => {
+      seen.push(request)
+      return Response.json({})
+    })
+
+    await options["fetch"]("https://api.jolli.ai/v1/messages")
+    await options["fetch"]("https://learn.school.edu/api/v1/messages")
+
+    expect(seen.map((request) => request.headers.get("authorization"))).toEqual(["Bearer access-1", null])
+  })
+
+  test("does not attach a token refreshed onto another tenant", async () => {
+    let calls = 0
+    const options = await loaderOf({
+      current: () => Effect.succeed(++calls <= 2 ? signedInRow : { ...signedInRow, base_url: "https://beta.jolli.ai" }),
+      token: () => Effect.succeed("access-1"),
+    })
+    const seen: Request[] = []
+    stubJolli(async (request) => {
+      seen.push(request)
+      return Response.json({})
+    })
+
+    await options["fetch"]("https://acme.jolli.ai/api/v1/messages")
+
+    expect(seen.at(0)?.headers.get("authorization")).toBeNull()
+  })
+
+  test("does not retry with a token refreshed onto another tenant", async () => {
+    let calls = 0
+    const options = await loaderOf({
+      current: () => Effect.succeed(++calls <= 3 ? signedInRow : { ...signedInRow, base_url: "https://beta.jolli.ai" }),
+      token: () => Effect.succeed("access-1"),
+      refused: () => Effect.succeed("access-2"),
+    })
+    const seen: Request[] = []
+    stubJolli(async (request) => {
+      seen.push(request)
+      return new Response("", { status: 401 })
+    })
+
+    const answer = await options["fetch"]("https://acme.jolli.ai/api/v1/messages")
+
+    expect(answer.status).toBe(401)
+    expect(seen.map((request) => request.headers.get("authorization"))).toEqual(["Bearer access-1"])
+  })
+
+  test("does not replay a refused prompt under another student's sign-in", async () => {
+    // Two students of one school share a gateway, so only the sign-in tells the renewed token apart.
+    let calls = 0
+    const options = await loaderOf({
+      current: () => Effect.succeed(++calls <= 3 ? signedInRow : { ...signedInRow, cache_key: "other-student" }),
+      token: () => Effect.succeed("access-1"),
+      refused: () => Effect.succeed("other-student-token"),
+    })
+    const seen: Request[] = []
+    stubJolli(async (request) => {
+      seen.push(request)
+      return new Response("", { status: 401 })
+    })
+
+    const answer = await options["fetch"]("https://acme.jolli.ai/api/v1/messages")
+
+    expect(answer.status).toBe(401)
+    expect(seen.map((request) => request.headers.get("authorization"))).toEqual(["Bearer access-1"])
+  })
+
+  test("does not send when another sign-in replaces this one while the token is read", async () => {
+    let calls = 0
+    const options = await loaderOf({
+      current: () => Effect.succeed(++calls <= 2 ? signedInRow : { ...signedInRow, cache_key: "other-student" }),
+      token: () => Effect.succeed("other-student-token"),
+    })
+    const seen: Request[] = []
+    stubJolli(async (request) => {
+      seen.push(request)
+      return Response.json({})
+    })
+
+    await expect(options["fetch"]("https://acme.jolli.ai/api/v1/messages")).rejects.toThrow(/sign-in changed/)
+    expect(seen).toEqual([])
+  })
+
+  test("treats a student signed out at request time as not allowed", async () => {
+    let calls = 0
+    const options = await loaderOf({
+      current: () => Effect.succeed(++calls === 1 ? signedInRow : undefined),
+      token: () => Effect.succeed("access-1"),
+    })
+    const seen: Request[] = []
+    stubJolli(async (request) => {
+      seen.push(request)
+      return Response.json({})
+    })
+
+    await options["fetch"]("https://acme.jolli.ai/api/v1/messages")
+
+    expect(seen.at(0)?.headers.get("authorization")).toBeNull()
+  })
+
+  test("follows the credential that is current when the request is made", async () => {
+    let calls = 0
+    const options = await loaderOf({
+      current: () => Effect.succeed(++calls === 1 ? signedInRow : { ...signedInRow, base_url: "https://beta.jolli.ai" }),
+      token: () => Effect.succeed("access-1"),
+    })
+    const seen: Request[] = []
+    stubJolli(async (request) => {
+      seen.push(request)
+      return Response.json({})
+    })
+
+    await options["fetch"]("https://acme.jolli.ai/api/v1/messages")
 
     expect(seen.at(0)?.headers.get("authorization")).toBeNull()
   })

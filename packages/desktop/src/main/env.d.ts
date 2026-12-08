@@ -21,5 +21,6 @@ declare module "virtual:opencode-server" {
     export const get: typeof import("../../../opencode/dist/types/src/node").Config.get
     export type Info = import("../../../opencode/dist/types/src/node").Config.Info
   }
+  export const pinGateway: typeof import("../../../opencode/dist/types/src/node").pinGateway
   export const bootstrap: typeof import("../../../opencode/dist/types/src/node").bootstrap
 }

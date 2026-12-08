@@ -8,6 +8,7 @@ import {
   jolliBaseConfig,
   providerIdFor,
   SUPPORTED_PROTOCOLS,
+  tenantGatewayOrigin,
 } from "../src/jolli/gateway-config"
 import { startJolliLogin } from "../src/jolli/loopback"
 import { exchangeCliCode, JolliRefreshError, refreshCliToken } from "../src/jolli/exchange"
@@ -348,6 +349,26 @@ describe("jolliBaseConfig", () => {
       paths: ["/tmp/skills"],
     })
   })
+})
+
+describe("tenantGatewayOrigin", () => {
+  const cases: ReadonlyArray<readonly [string, string | null | undefined, string]> = [
+    ["a subdomain tenant", "https://acme.jolli.ai", "https://acme.jolli.ai"],
+    ["a path-based tenant", "https://jolli-local.me/dev", "https://jolli-local.me"],
+    ["a custom domain", "https://learn.school.edu", "https://api.jolli.ai"],
+    ["null", null, "https://api.jolli.ai"],
+    ["undefined", undefined, "https://api.jolli.ai"],
+    ["a non-https tenant", "http://acme.jolli.ai", "https://api.jolli.ai"],
+  ]
+
+  for (const [label, baseUrl, expected] of cases) {
+    test(`names the origin the provider dials for ${label}`, () => {
+      expect(tenantGatewayOrigin(baseUrl)).toBe(expected)
+      const config = jolliBaseConfig({ signedIn: true, ...(baseUrl ? { baseUrl } : {}) })
+      const dialed = config.provider?.[JOLLI_ANTHROPIC]?.options?.baseURL as string
+      expect(tenantGatewayOrigin(baseUrl)).toBe(new URL(dialed).origin)
+    })
+  }
 })
 
 /**

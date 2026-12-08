@@ -1,4 +1,6 @@
 import { HAND_IN_ELSEWHERE, isNeverAutoApproved } from "@opencode-ai/core/jolli/assignment"
+import { courseBindingOf } from "@opencode-ai/core/jolli/binding"
+import { Flag } from "@opencode-ai/core/flag/flag"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Brand } from "@opencode-ai/core/brand"
@@ -27,6 +29,7 @@ import { Filesystem } from "@/util/filesystem"
 import { createOpencodeClient, type OpencodeClient, type ToolPart } from "@opencode-ai/sdk/v2"
 import { FormatError, FormatUnknownError } from "../error"
 import { INTERACTIVE_INPUT_ERROR, resolveInteractiveStdin } from "./run/runtime.stdin"
+import { RunCourseSession } from "./run/course-session"
 
 type ModelInput = Parameters<OpencodeClient["session"]["prompt"]>[0]["model"]
 
@@ -70,6 +73,10 @@ type SessionInfo = {
   id: string
   title?: string
   directory?: string
+  opener?: string
+  // Under lockdown: the model the course opened the session on, and its assistant's grant.
+  model?: ModelInput
+  grant?: readonly string[] | null
 }
 
 function inline(info: Inline) {
@@ -155,6 +162,14 @@ export const RunCommand = effectCmd({
         alias: ["s"],
         describe: "session id to continue",
         type: "string",
+      })
+      .option("course", {
+        type: "string",
+        describe: "Jolli course (id or code) for a new session",
+      })
+      .option("assistant", {
+        type: "string",
+        describe: "assistant (id or name) in that course; defaults to the course's default",
       })
       .option("fork", {
         describe: "fork the session before continuing (requires --continue or --session)",
@@ -270,6 +285,7 @@ export const RunCommand = effectCmd({
     const agentSvc = yield* Agent.Service
     const flags = yield* RuntimeFlags.Service
     const localInstance = yield* InstanceRef
+    const context = yield* Effect.context()
     yield* Effect.promise(async () => {
       const rawMessage = [...args.message, ...(args["--"] || [])].join(" ")
       const interactive = args.mini
@@ -278,6 +294,11 @@ export const RunCommand = effectCmd({
       const die = (message: string): never => {
         UI.error(message)
         process.exit(1)
+      }
+      const dieOnCourseError = (error: unknown): never => {
+        if (!(error instanceof RunCourseSession.CourseSessionError)) throw error
+        if (error.code) Effect.runForkWith(context)(Effect.logWarning("jolli start refused", { code: error.code }))
+        return die(error.message)
       }
       const dieInteractive = (error: unknown): never => {
         if (error instanceof Error && error.message === INTERACTIVE_INPUT_ERROR) {
@@ -429,6 +450,20 @@ export const RunCommand = effectCmd({
         process.exit(1)
       }
 
+      if (args.assistant && !args.course) {
+        die("--assistant requires --course")
+      }
+
+      if ((args.course || args.assistant) && (args.session || args.continue)) {
+        die(
+          "--course and --assistant start a new session; --continue and --session keep the course of the session they resume.",
+        )
+      }
+
+      if (Flag.JOLLICODE_LOCKDOWN && !args.session && !args.continue && !args.course) {
+        die(RunCourseSession.NO_COURSE_MESSAGE)
+      }
+
       const rules: PermissionV1.Ruleset = interactive
         ? []
         : [
@@ -468,6 +503,8 @@ export const RunCommand = effectCmd({
             process.exit(1)
           }
 
+          const grant = await requireCourse(sdk, current.data)
+
           if (args.fork) {
             const forked = await sdk.session.fork({
               sessionID: args.session,
@@ -481,6 +518,7 @@ export const RunCommand = effectCmd({
               id,
               title: forked.data?.title ?? current.data.title,
               directory: forked.data?.directory ?? current.data.directory,
+              grant,
             }
           }
 
@@ -488,10 +526,18 @@ export const RunCommand = effectCmd({
             id: current.data.id,
             title: current.data.title,
             directory: current.data.directory,
+            grant,
           }
         }
 
-        const base = args.continue ? (await sdk.session.list()).data?.find((item) => !item.parentID) : undefined
+        const sessions = args.continue ? ((await sdk.session.list()).data ?? []) : []
+        const base = Flag.JOLLICODE_LOCKDOWN
+          ? RunCourseSession.latestCourseSession(sessions)
+          : sessions.find((item) => !item.parentID)
+        if (args.continue && !base && Flag.JOLLICODE_LOCKDOWN)
+          throw new RunCourseSession.CourseSessionError(RunCourseSession.NO_COURSE_SESSION_MESSAGE)
+
+        const grant = base ? await requireCourse(sdk, base) : undefined
 
         if (base && args.fork) {
           const forked = await sdk.session.fork({
@@ -506,6 +552,7 @@ export const RunCommand = effectCmd({
             id,
             title: forked.data?.title ?? base.title,
             directory: forked.data?.directory ?? base.directory,
+            grant,
           }
         }
 
@@ -514,10 +561,24 @@ export const RunCommand = effectCmd({
             id: base.id,
             title: base.title,
             directory: base.directory,
+            grant,
           }
         }
 
         const name = title()
+        if (Flag.JOLLICODE_LOCKDOWN) {
+          if (!course) throw new RunCourseSession.CourseSessionError(RunCourseSession.NO_COURSE_MESSAGE)
+          const opened = await RunCourseSession.open(sdk, course, { title: name, permission: [...rules] })
+          return {
+            id: opened.id,
+            title: opened.title ?? name,
+            directory: opened.directory,
+            opener: opened.opener,
+            model: opened.model,
+            grant: opened.grant,
+          }
+        }
+
         const result = await sdk.session.create({
           title: name,
           permission: [...rules],
@@ -532,6 +593,16 @@ export const RunCommand = effectCmd({
           title: result.data?.title ?? name,
           directory: result.data?.directory,
         }
+      }
+
+      // A resumed session keeps its course: refuse one with none, and a --model its assistant does not grant.
+      // Answers with that assistant's grant, which the model picker lists from.
+      async function requireCourse(sdk: OpencodeClient, info: Parameters<typeof courseBindingOf>[0]) {
+        if (!Flag.JOLLICODE_LOCKDOWN) return undefined
+        const binding = courseBindingOf(info)
+        if (!binding) throw new RunCourseSession.CourseSessionError(RunCourseSession.UNBOUND_RESUME_MESSAGE)
+        // Only `--mini` has a model picker for the grant to fill.
+        return RunCourseSession.checkResume(sdk, binding, { model: args.model, grant: interactive })
       }
 
       async function share(sdk: OpencodeClient, sessionID: string) {
@@ -551,8 +622,53 @@ export const RunCommand = effectCmd({
 
       async function createFreshSession(
         sdk: OpencodeClient,
-        input: { agent: string | undefined; model: ModelInput | undefined; variant: string | undefined },
+        input: {
+          agent: string | undefined
+          model: ModelInput | undefined
+          variant: string | undefined
+          from: string | undefined
+        },
       ): Promise<SessionInfo> {
+        if (Flag.JOLLICODE_LOCKDOWN) {
+          /**
+           * ⚠ DECIDED AGAIN FOR EVERY `/new`, NOT REUSED FROM STARTUP. An assistant's window can close,
+           * and its opener or grant change, while the terminal stays open; ordinary session creation
+           * does not ask about the window, so a stale decision opens a session whose first turn the
+           * gateway refuses. After --continue or --session no course was named, so /new stays in the
+           * one being left.
+           *
+           * ⚠ THE MODEL THE STUDENT IS ON NOW, NOT THE STARTUP `--model`. That flag chose the first
+           * session's model and nothing after it: the student may have picked another since, and the
+           * flag's model may have left the grant. The current one is kept when the grant still allows
+           * it, and otherwise gives way to the default rather than refusing the session.
+           */
+          const request = {
+            prefer: input.model && `${input.model.providerID}/${input.model.modelID}`,
+            now: new Date(),
+          }
+          const resolved = course
+            ? await RunCourseSession.resolve(sdk, {
+                course: course.binding.courseId,
+                assistant: course.binding.assistantId,
+                ...request,
+              })
+            : await RunCourseSession.resolveFrom(sdk, input.from, request)
+          const opened = await RunCourseSession.open(sdk, resolved, {
+            title: args.title !== undefined && args.title !== "" ? args.title : undefined,
+            agent: input.agent,
+            variant: input.variant,
+            permission: [...rules],
+          })
+          void share(sdk, opened.id).catch(() => {})
+          return {
+            id: opened.id,
+            title: opened.title,
+            opener: opened.opener,
+            model: opened.model,
+            grant: opened.grant,
+          }
+        }
+
         const result = await sdk.session.create({
           title: args.title !== undefined && args.title !== "" ? args.title : undefined,
           agent: input.agent,
@@ -670,7 +786,7 @@ export const RunCommand = effectCmd({
       }
 
       async function execute(sdk: OpencodeClient) {
-        const sess = await session(sdk)
+        const sess = await session(sdk).catch(dieOnCourseError)
         if (!sess?.id) {
           UI.error("Session not found")
           process.exit(1)
@@ -848,6 +964,13 @@ export const RunCommand = effectCmd({
         await share(client, sessionID)
 
         if (!interactive) {
+          RunCourseSession.showOpener(sess.opener, emit, (text) => {
+            if (!process.stdout.isTTY) return void process.stdout.write(text + EOL)
+            UI.empty()
+            UI.println(text)
+            UI.empty()
+          })
+
           const events = await client.event.subscribe()
           const completed = loop(client, events).catch((e) => {
             console.error(e)
@@ -877,11 +1000,10 @@ export const RunCommand = effectCmd({
             return
           }
 
-          const model = pick(args.model)
           const result = await client.session.prompt({
             sessionID,
             agent,
-            model,
+            model: sess.model ?? model,
             variant: args.variant,
             parts: [...files, { type: "text", text: message }],
           })
@@ -894,7 +1016,6 @@ export const RunCommand = effectCmd({
           return
         }
 
-        const model = pick(args.model)
         const { runInteractiveMode } = await import("./run/runtime")
         try {
           await runInteractiveMode({
@@ -902,11 +1023,13 @@ export const RunCommand = effectCmd({
             directory: cwd,
             sessionID,
             sessionTitle: sess.title,
+            opener: sess.opener,
             resume: Boolean(args.session || args.continue) && !args.fork,
             replay,
             replayLimit: args["replay-limit"],
             agent,
-            model,
+            model: sess.model ?? model,
+            grant: sess.grant,
             variant: args.variant,
             files,
             initialInput,
@@ -921,28 +1044,41 @@ export const RunCommand = effectCmd({
         return
       }
 
+      const localFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const { Server } = await import("@/server/server")
+        const request = new Request(input, init)
+        const headers = new Headers(request.headers)
+        const auth = ServerAuth.header()
+        if (auth) headers.set("Authorization", auth)
+        return Server.Default().app.fetch(new Request(request, { headers }))
+      }) as typeof globalThis.fetch
+
+      const course =
+        Flag.JOLLICODE_LOCKDOWN && !args.session && !args.continue
+          ? await RunCourseSession.resolve(
+              args.attach
+                ? attachSDK(directory)
+                : createOpencodeClient({ baseUrl: "http://opencode.internal", fetch: localFetch, directory }),
+              { course: args.course, assistant: args.assistant, model: args.model, now: new Date() },
+            ).catch(dieOnCourseError)
+          : undefined
+      const model = pick(args.model) ?? course?.model
+
       if (interactive && !args.attach && !args.session && !args.continue) {
-        const model = pick(args.model)
         const { runInteractiveLocalMode } = await import("./run/runtime")
-        const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
-          const { Server } = await import("@/server/server")
-          const request = new Request(input, init)
-          const headers = new Headers(request.headers)
-          const auth = ServerAuth.header()
-          if (auth) headers.set("Authorization", auth)
-          return Server.Default().app.fetch(new Request(request, { headers }))
-        }) as typeof globalThis.fetch
 
         try {
           return await runInteractiveLocalMode({
             directory: directory ?? root,
-            fetch: fetchFn,
+            fetch: localFetch,
             resolveAgent: localAgent,
             session,
             share,
+            openFirst: course !== undefined,
             createSession: createFreshSession,
             agent: args.agent,
             model,
+            grant: course?.assistant.allowedModelIds,
             variant: args.variant,
             replay,
             replayLimit: args["replay-limit"],
@@ -953,6 +1089,7 @@ export const RunCommand = effectCmd({
             demo: args.demo,
           })
         } catch (error) {
+          if (error instanceof RunCourseSession.CourseSessionError) dieOnCourseError(error)
           dieInteractive(error)
         }
       }
@@ -962,17 +1099,9 @@ export const RunCommand = effectCmd({
         return await execute(sdk)
       }
 
-      const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
-        const { Server } = await import("@/server/server")
-        const request = new Request(input, init)
-        const headers = new Headers(request.headers)
-        const auth = ServerAuth.header()
-        if (auth) headers.set("Authorization", auth)
-        return Server.Default().app.fetch(new Request(request, { headers }))
-      }) as typeof globalThis.fetch
       const sdk = createOpencodeClient({
         baseUrl: "http://opencode.internal",
-        fetch: fetchFn,
+        fetch: localFetch,
         directory,
       })
       await execute(sdk)
@@ -987,6 +1116,8 @@ type MiniCommandInput = {
   username?: string
   continue?: boolean
   session?: string
+  course?: string
+  assistant?: string
   fork?: boolean
   model?: string
   agent?: string
@@ -1005,6 +1136,8 @@ export async function runMini(input: MiniCommandInput) {
     command: undefined,
     continue: input.continue,
     session: input.session,
+    course: input.course,
+    assistant: input.assistant,
     fork: input.fork,
     share: undefined,
     model: input.model,

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { clearCourseSkills, jolliGatewayConfig } from "./jolli-gateway"
+import { clearCourseSkills, jolliGatewayConfig, takeGatewayPin } from "./jolli-gateway"
 
 const roots: string[] = []
 const ENABLED_PROVIDERS = ["jolli-anthropic", "jolli-openai", "jolli-google", "jolli-openai-compatible"]
@@ -95,5 +95,28 @@ describe("clearCourseSkills", () => {
 
     clearCourseSkills(root)
     await expect(readdir(join(root, "jolli-skills"))).rejects.toThrow()
+  })
+})
+
+describe("takeGatewayPin", () => {
+  test("takes the build's pin and removes it from the environment", () => {
+    const env: Record<string, string | undefined> = {
+      JOLLICODE_GATEWAY_URL: "https://fixture.internal/gw",
+      OPENCODE_GATEWAY_URL: "https://old.example",
+    }
+    expect(takeGatewayPin(env)).toBe("https://fixture.internal/gw")
+    expect("JOLLICODE_GATEWAY_URL" in env).toBe(false)
+    expect("OPENCODE_GATEWAY_URL" in env).toBe(false)
+  })
+
+  test("an unpinned build has no pin", () => {
+    expect(takeGatewayPin({ JOLLICODE_GATEWAY_URL: "" })).toBeUndefined()
+    expect(takeGatewayPin({})).toBeUndefined()
+  })
+
+  test("never reads the legacy prefix as a pin", () => {
+    const env: Record<string, string | undefined> = { OPENCODE_GATEWAY_URL: "https://old.example" }
+    expect(takeGatewayPin(env)).toBeUndefined()
+    expect("OPENCODE_GATEWAY_URL" in env).toBe(false)
   })
 })

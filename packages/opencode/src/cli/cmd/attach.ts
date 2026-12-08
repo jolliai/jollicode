@@ -33,6 +33,14 @@ export const AttachCommand = cmd({
         type: "boolean",
         describe: "fork the session when continuing (use with --continue or --session)",
       })
+      .option("course", {
+        type: "string",
+        describe: "Jolli course (id or code) for a new session",
+      })
+      .option("assistant", {
+        type: "string",
+        describe: "assistant (id or name) in that course; defaults to the course's default",
+      })
       .option("password", {
         alias: ["p"],
         type: "string",
@@ -88,6 +96,8 @@ export const AttachCommand = cmd({
         username: args.username,
         continue: args.continue,
         session: args.session,
+        course: args.course,
+        assistant: args.assistant,
         fork: args.fork,
         replay: noReplay ? false : undefined,
         replayLimit: args.replayLimit,
@@ -98,6 +108,8 @@ export const AttachCommand = cmd({
     const unsupported = [
       ["--no-replay", noReplay],
       ["--replay-limit", args.replayLimit !== undefined],
+      ["--course", args.course !== undefined],
+      ["--assistant", args.assistant !== undefined],
     ].find((entry) => entry[1])?.[0]
     if (unsupported) {
       UI.error(`${unsupported} requires --mini`)

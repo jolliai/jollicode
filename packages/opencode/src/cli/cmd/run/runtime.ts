@@ -14,7 +14,8 @@
 //   4. runs the prompt queue until the footer closes.
 import { createOpencodeClient } from "@opencode-ai/sdk/v2"
 import { Flag } from "@opencode-ai/core/flag/flag"
-import { MessageID } from "@/session/schema"
+import { Lookup } from "@opencode-ai/core/jolli/lookup"
+import { MessageID, PartID } from "@/session/schema"
 import { createRunDemo } from "./demo"
 import { resolveModelInfo, resolveRunTuiConfig, resolveSessionInfo } from "./runtime.boot"
 import { createRuntimeLifecycle } from "./runtime.lifecycle"
@@ -30,24 +31,31 @@ export { runPromptQueue } from "./runtime.queue"
 
 type BootContext = Pick<
   RunInput,
-  "sdk" | "directory" | "sessionID" | "sessionTitle" | "resume" | "agent" | "model" | "variant"
+  "sdk" | "directory" | "sessionID" | "sessionTitle" | "resume" | "agent" | "model" | "grant" | "variant"
 >
 
 type CreateSessionInput = {
   agent: string | undefined
   model: RunInput["model"]
   variant: string | undefined
+  // The session /new is leaving, if one was opened yet.
+  from: string | undefined
 }
 
-type CreateSession = (sdk: RunInput["sdk"], input: CreateSessionInput) => Promise<{ id: string; title?: string }>
+// What a course decided when it opened a session: the model to run on and the assistant's grant.
+type CourseChoice = { model?: RunInput["model"]; grant?: RunInput["grant"] }
+
+type CreateSession = (
+  sdk: RunInput["sdk"],
+  input: CreateSessionInput,
+) => Promise<{ id: string; title?: string; opener?: string } & CourseChoice>
 
 type RunRuntimeInput = {
   boot: () => Promise<BootContext>
   afterPaint?: (ctx: BootContext) => Promise<void> | void
-  resolveSession?: (
-    ctx: BootContext,
-  ) => Promise<{ sessionID: string; sessionTitle?: string; agent?: string | undefined }>
+  resolveSession?: (ctx: BootContext) => Promise<ResolvedSession>
   createSession?: (ctx: BootContext, input: CreateSessionInput) => Promise<ResolvedSession>
+  opener?: string
   files: RunInput["files"]
   initialInput?: string
   thinking: boolean
@@ -61,11 +69,17 @@ type RunLocalInput = {
   directory: string
   fetch: typeof globalThis.fetch
   resolveAgent: () => Promise<string | undefined>
-  session: (sdk: RunInput["sdk"]) => Promise<{ id: string; title?: string } | undefined>
+  session: (
+    sdk: RunInput["sdk"],
+  ) => Promise<({ id: string; title?: string; opener?: string } & CourseChoice) | undefined>
   share: (sdk: RunInput["sdk"], sessionID: string) => Promise<void>
+  // Open the session before the footer exists: a refusal rejects this call instead of reaching the
+  // footer, and a speaking-first assistant's opener is ready before the student types.
+  openFirst?: boolean
   createSession?: CreateSession
   agent: RunInput["agent"]
   model: RunInput["model"]
+  grant?: RunInput["grant"]
   variant: RunInput["variant"]
   files: RunInput["files"]
   initialInput?: string
@@ -95,7 +109,8 @@ type ResolvedSession = {
   sessionID: string
   sessionTitle?: string
   agent?: string | undefined
-}
+  opener?: string
+} & CourseChoice
 
 function createSessionResolver(fn?: CreateSession) {
   if (!fn) {
@@ -112,6 +127,9 @@ function createSessionResolver(fn?: CreateSession) {
       sessionID: created.id,
       sessionTitle: created.title,
       agent: input.agent,
+      opener: created.opener,
+      model: created.model,
+      grant: created.grant,
     }
   }
 }
@@ -120,6 +138,9 @@ type RuntimeState = {
   shown: boolean
   aborting: boolean
   model: RunInput["model"]
+  // Every model the gateway lists, once read; `providers` is this narrowed to the assistant's grant.
+  allProviders?: RunProvider[]
+  grant?: RunInput["grant"]
   providers: RunProvider[]
   variants: string[]
   limits: Record<string, number>
@@ -129,6 +150,9 @@ type RuntimeState = {
   localRows: LocalReplayRow[]
   sessionTitle?: string
   agent: string | undefined
+  // A speaking-first assistant's opener, not yet shown. Replay never draws it: Start keeps it on the
+  // session, not as a message.
+  opener?: string
   switching?: Promise<void>
   demo?: ReturnType<typeof createRunDemo>
   selectSubagent?: (sessionID: string | undefined) => void
@@ -142,6 +166,26 @@ function hasSession(input: RunRuntimeInput, state: RuntimeState) {
 
 function eagerStream(input: RunRuntimeInput, ctx: BootContext) {
   return ctx.resume === true || !input.resolveSession || !!input.demo
+}
+
+/**
+ * ⚠ A DISPLAY FILTER, NOT ENFORCEMENT — the gateway refuses a model the assistant does not grant. It
+ * keeps a student from picking one of another assistant's models and finding out only when the turn is
+ * refused. An empty grant restricts nothing (`Lookup.isModelAllowed`).
+ *
+ * ⚠ A GRANT NOBODY COULD READ (`null`) IS NOT AN EMPTY ONE. The session keeps the model it is on, and
+ * the picker offers nothing else: switching waits until the grant is known.
+ */
+function grantedProviders(providers: RunProvider[], grant: RunInput["grant"], model: RunInput["model"]): RunProvider[] {
+  if (grant === undefined || (grant !== null && grant.length === 0)) return providers
+  const allowed = (providerID: string, modelID: string) =>
+    grant === null
+      ? model?.providerID === providerID && model.modelID === modelID
+      : Lookup.isModelAllowed(grant, providerID, modelID)
+  return providers.flatMap((provider) => {
+    const models = Object.fromEntries(Object.entries(provider.models).filter(([id]) => allowed(provider.id, id)))
+    return Object.keys(models).length === 0 ? [] : [{ ...provider, models }]
+  })
 }
 
 function variantsFor(providers: RunProvider[], model: RunInput["model"]) {
@@ -207,6 +251,37 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
     localRows: [],
     sessionTitle: ctx.sessionTitle,
     agent: ctx.agent,
+    opener: input.opener,
+    grant: ctx.grant,
+  }
+  /**
+   * A session the course opened brings its own model and grant: a fresh catalogue can have moved the
+   * default since startup, and `/new` decides both again. The picker is narrowed to the new grant.
+   */
+  const applyCourse = (next: CourseChoice) => {
+    if (!next.model && next.grant === undefined) return
+    if (next.grant !== undefined) state.grant = next.grant
+    if (next.model) state.model = next.model
+    const loaded = state.allProviders
+    if (loaded) {
+      state.providers = grantedProviders(loaded, state.grant, state.model)
+      state.variants = variantsFor(state.providers, state.model)
+      if (state.activeVariant && !state.variants.includes(state.activeVariant)) state.activeVariant = undefined
+    }
+    if (footer.isClosed) return
+    if (loaded) {
+      footer.event({ type: "models", providers: state.providers })
+      footer.event({ type: "variants", variants: state.variants, current: state.activeVariant })
+    }
+    // `selection` moves the footer's current model (the picker's mark, turn summaries); the label alone
+    // would leave them on the model the session was moved off.
+    if (state.model) {
+      footer.event({
+        type: "model",
+        model: formatModelLabel(state.model, state.activeVariant, state.providers),
+        selection: state.model,
+      })
+    }
   }
   const ensureSession = () => {
     if (!input.resolveSession || state.sessionID) {
@@ -221,6 +296,8 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
       state.sessionID = next.sessionID
       state.sessionTitle = next.sessionTitle ?? state.sessionTitle
       state.agent = next.agent
+      state.opener = next.opener
+      applyCourse(next)
     })
     return state.session
   }
@@ -367,6 +444,21 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
   const rememberLocal = (commit: StreamCommit, after?: LocalReplayAnchor) => {
     state.localRows = [...state.localRows, { commit, after }].slice(-LOCAL_REPLAY_ROW_LIMIT)
   }
+  const showOpener = (text: string) => {
+    // A message id keeps it ahead of later turns when a resize replays the session.
+    // ⚠ THE TEXT AS A PROGRESS COMMIT, THEN A FINAL ONE FOR THE SAME PART. Scrollback draws assistant
+    // text only from progress commits, and holds the entry's last block until a final one closes it; a
+    // final commit alone draws nothing, and a progress one alone stays hidden until the next entry.
+    const ids = { messageID: MessageID.ascending(), partID: PartID.ascending() }
+    const commits = [
+      { kind: "assistant", text, phase: "progress", source: "assistant", ...ids },
+      { kind: "assistant", text: "", phase: "final", source: "assistant", ...ids },
+    ] as const
+    for (const commit of commits) {
+      rememberLocal(commit)
+      footer.append(commit)
+    }
+  }
 
   const loadCatalog = async (): Promise<void> => {
     if (footer.isClosed) {
@@ -428,7 +520,8 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
   }
 
   void modelTask.then((info) => {
-    state.providers = info.providers
+    state.allProviders = info.providers
+    state.providers = grantedProviders(info.providers, state.grant, state.model)
     state.variants = variantsFor(state.providers, state.model)
     state.limits = info.limits
 
@@ -441,7 +534,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
       return
     }
 
-    footer.event({ type: "models", providers: info.providers })
+    footer.event({ type: "models", providers: state.providers })
     footer.event({ type: "variants", variants: state.variants, current: state.activeVariant })
     if (!state.model) {
       return
@@ -467,6 +560,9 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
         throw new Error("runtime closed")
       }
 
+      if (state.opener) showOpener(state.opener)
+      state.opener = undefined
+
       const mod = await streamTask
       if (footer.isClosed) {
         throw new Error("runtime closed")
@@ -490,6 +586,12 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
 
           state.model = model
           state.activeVariant = variant
+          // A grant nobody could read lists only the session's model, so the picker follows the model the
+          // session turns out to be on; it would stay empty when none was known at startup.
+          if (state.grant === null && state.allProviders) {
+            state.providers = grantedProviders(state.allProviders, state.grant, model)
+            footer.event({ type: "models", providers: state.providers })
+          }
           state.variants = variantsFor(state.providers, model)
           footer.event({ type: "variants", variants: state.variants, current: variant })
           footer.event({
@@ -583,6 +685,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
                 agent: state.agent,
                 model: state.model,
                 variant: state.activeVariant,
+                from: state.sessionID || undefined,
               })
               await footer.idle().catch(() => {})
               await state.stream?.then((item) => item.handle.close()).catch(() => {})
@@ -595,6 +698,8 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
               state.agent = created.agent ?? state.agent
               state.history = []
               state.localRows = []
+              state.opener = undefined
+              applyCourse(created)
               includeFiles = true
               state.demo = input.demo
                 ? createRunDemo({
@@ -632,6 +737,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
                 phase: "final",
                 source: "system",
               })
+              if (created.opener) showOpener(created.opener)
               await state.demo?.start()
             } catch (error) {
               footer.event({
@@ -748,64 +854,75 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
 
 // Local in-process mode. Creates an SDK client backed by a direct fetch to
 // the in-process server, so no external HTTP server is needed.
-export async function runInteractiveLocalMode(input: RunLocalInput): Promise<void> {
+export async function runInteractiveLocalMode(input: RunLocalInput, deps?: RunRuntimeDeps): Promise<void> {
   const sdk = createOpencodeClient({
     baseUrl: "http://opencode.internal",
     fetch: input.fetch,
     directory: input.directory,
   })
+  const opened = input.openFirst ? await input.session(sdk) : undefined
   let session: Promise<ResolvedSession> | undefined
 
-  return runInteractiveRuntime({
-    files: input.files,
-    initialInput: input.initialInput,
-    thinking: input.thinking,
-    backgroundSubagents: input.backgroundSubagents,
-    replay: input.replay,
-    replayLimit: input.replayLimit,
-    demo: input.demo,
-    resolveSession: () => {
-      if (session) {
+  return runInteractiveRuntime(
+    {
+      files: input.files,
+      initialInput: input.initialInput,
+      thinking: input.thinking,
+      backgroundSubagents: input.backgroundSubagents,
+      replay: input.replay,
+      replayLimit: input.replayLimit,
+      demo: input.demo,
+      resolveSession: () => {
+        if (session) {
+          return session
+        }
+
+        session = Promise.all([input.resolveAgent(), input.openFirst ? opened : input.session(sdk)]).then(
+          ([agent, next]) => {
+            if (!next?.id) {
+              throw new Error("Session not found")
+            }
+
+            void input.share(sdk, next.id).catch(() => {})
+            return {
+              sessionID: next.id,
+              sessionTitle: next.title,
+              agent,
+              opener: next.opener,
+              model: next.model,
+              grant: next.grant,
+            }
+          },
+        )
         return session
-      }
-
-      session = Promise.all([input.resolveAgent(), input.session(sdk)]).then(([agent, next]) => {
-        if (!next?.id) {
-          throw new Error("Session not found")
-        }
-
-        void input.share(sdk, next.id).catch(() => {})
+      },
+      createSession: createSessionResolver(input.createSession),
+      boot: async () => {
         return {
-          sessionID: next.id,
-          sessionTitle: next.title,
-          agent,
+          sdk,
+          directory: input.directory,
+          sessionID: "",
+          sessionTitle: undefined,
+          resume: false,
+          agent: input.agent,
+          model: opened?.model ?? input.model,
+          grant: opened?.grant ?? input.grant,
+          variant: input.variant,
         }
-      })
-      return session
+      },
     },
-    createSession: createSessionResolver(input.createSession),
-    boot: async () => {
-      return {
-        sdk,
-        directory: input.directory,
-        sessionID: "",
-        sessionTitle: undefined,
-        resume: false,
-        agent: input.agent,
-        model: input.model,
-        variant: input.variant,
-      }
-    },
-  })
+    deps,
+  )
 }
 
 // Attach mode. Uses the caller-provided SDK client directly.
 export async function runInteractiveMode(
-  input: RunInput & { createSession?: CreateSession },
+  input: RunInput & { createSession?: CreateSession; opener?: string },
   deps?: RunRuntimeDeps,
 ): Promise<void> {
   return runInteractiveRuntime(
     {
+      opener: input.opener,
       files: input.files,
       initialInput: input.initialInput,
       thinking: input.thinking,
@@ -821,6 +938,7 @@ export async function runInteractiveMode(
         resume: input.resume,
         agent: input.agent,
         model: input.model,
+        grant: input.grant,
         variant: input.variant,
       }),
       createSession: createSessionResolver(input.createSession),

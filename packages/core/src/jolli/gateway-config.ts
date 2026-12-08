@@ -116,8 +116,7 @@ export interface JolliConfigInput {
    * ⚠ NOT THE SAME THING AS `baseUrl`, WHICH IS WHY IT IS A SEPARATE FIELD. A tenant is the app and
    * the gateway hangs off its origin under `/api`; a gateway root already IS that endpoint, so
    * appending another `/api` produces a 404. Protocol version suffixes are still required by the
-   * vendor SDKs. The desktop build pins one through
-   * `JOLLICODE_GATEWAY_URL`; nothing else sets it.
+   * vendor SDKs. The desktop sidecar pins one through `pinGateway` (`flag.ts`); nothing else sets it.
    */
   readonly gatewayUrl?: string
   /** Whether a Jolli credential exists. Separate from `baseUrl`, which an older backend may omit. */
@@ -386,6 +385,16 @@ function gatewayOptions(input: JolliConfigInput, protocol: SupportedProtocol) {
     baseURL: appendPathSuffix(`${tenant.origin}/api`, suffix),
     ...(tenant.tenantSlug ? { headers: { "x-tenant-slug": tenant.tenantSlug } } : {}),
   }
+}
+
+/**
+ * The origin `gatewayOptions` dials for this credential when nothing is pinned: the tenant's own
+ * origin when it passes the allowlist, else the default gateway's. Deliberately blind to a pinned
+ * gateway, so a caller deciding whether the credential may be attached compares like with like.
+ */
+export function tenantGatewayOrigin(baseUrl: string | null | undefined): string {
+  if (!baseUrl || !isJolliOriginAllowed(baseUrl)) return new URL(Brand.gatewayUrl).origin
+  return parseJolliUrl(baseUrl).origin
 }
 
 function appendPathSuffix(baseUrl: string, suffix: string): string {

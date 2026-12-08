@@ -16,6 +16,8 @@ import type { Hooks } from "@opencode-ai/plugin"
 import { Process } from "@/util/process"
 import { errorMessage } from "@/util/error"
 import { Brand } from "@opencode-ai/core/brand"
+import { Flag } from "@opencode-ai/core/flag/flag"
+import { JOLLI_PROVIDER_IDS } from "@opencode-ai/core/jolli/gateway-config"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
 import { JOLLI_AUTH_KEY } from "@/jolli/credential"
 import { text } from "node:stream/consumers"
@@ -299,6 +301,21 @@ export const ProvidersListCommand = effectCmd({
   }),
 })
 
+export const JOLLI_ONLY_LOGIN_MESSAGE =
+  "Jolli Code uses your school's Jolli account and does not store other provider keys. Run `jollicode auth login` to sign in to Jolli."
+
+/** Under lockdown `auth login` only signs in to Jolli: no well-known URL, no other provider. */
+export function lockedLoginTarget(input: {
+  readonly url?: string
+  readonly provider?: string
+}): "jolli" | "refused" {
+  if (input.url) return "refused"
+  if (input.provider === undefined) return "jolli"
+  const provider = input.provider.toLowerCase()
+  if (provider === Brand.short || JOLLI_PROVIDER_IDS.includes(provider)) return "jolli"
+  return "refused"
+}
+
 export const ProvidersLoginCommand = effectCmd({
   command: "login [url]",
   describe: "log in to a provider",
@@ -321,6 +338,8 @@ export const ProvidersLoginCommand = effectCmd({
         type: "string",
       }),
   handler: Effect.fn("Cli.providers.login")(function* (args) {
+    if (Flag.JOLLICODE_LOCKDOWN && lockedLoginTarget({ url: args.url, provider: args.provider }) === "refused")
+      return yield* fail(JOLLI_ONLY_LOGIN_MESSAGE)
     const authSvc = yield* Auth.Service
 
     UI.empty()
@@ -356,6 +375,17 @@ export const ProvidersLoginCommand = effectCmd({
 
     const cfgSvc = yield* Config.Service
     const pluginSvc = yield* Plugin.Service
+    const hooks = yield* pluginSvc.list()
+
+    // Locked down, Jolli is the only login: the models.dev list below picks among other providers, so it is
+    // neither refreshed nor read, and a slow network does not hold up the sign-in.
+    if (Flag.JOLLICODE_LOCKDOWN) {
+      const jolli = hooks.findLast((x) => x.auth?.provider === Brand.short)
+      if (!jolli?.auth) return yield* fail(JOLLI_ONLY_LOGIN_MESSAGE)
+      yield* handlePluginAuth({ auth: jolli.auth }, Brand.short, args.method)
+      return
+    }
+
     const modelsDev = yield* ModelsDev.Service
     yield* Effect.ignore(modelsDev.refresh(true))
 
@@ -369,7 +399,6 @@ export const ProvidersLoginCommand = effectCmd({
     for (const [key, value] of Object.entries(allProviders)) {
       if ((enabled ? enabled.has(key) : true) && !disabled.has(key)) providers[key] = value
     }
-    const hooks = yield* pluginSvc.list()
 
     const priority: Record<string, number> = {
       opencode: 0,

@@ -2,6 +2,12 @@
 
 <!-- Each release adds a `## MAJOR.MINOR.PATCH` section at the top. The release workflow publishes the top section's version, with that section as the release notes. -->
 
+## 0.0.6
+
+- **Jolli models only.** The CLI now reaches models only through your school's Jolli account, as the desktop app does. API keys in environment variables, `jollicode.json` and `jollicode auth login` are no longer used. `auth login` signs you in to Jolli only. Logins you added with `jollicode auth login <url>` no longer apply. If you used the CLI with your own key for projects outside your courses, that no longer works.
+- **Choose a course for `jollicode run` and `--mini`.** Pass `--course` (the course's id or code) and, if you like, `--assistant`; otherwise the course's default assistant is used. Without a course a new session is not started. `--continue` and `--session` keep the course of the session they resume, and `/new` starts the next session in that course too. Sessions started with your own key have no course, so they can no longer be continued; start a new one with `--course`. When the assistant speaks first, its opening message is shown before your prompt is sent.
+- **Not yet with a course: `acp`, `github` and `pr`.** These commands, and clients of `jollicode serve` that do not choose a course, cannot start a session until they can choose one. If you use Jolli Code in an editor through ACP, it stops working with this release.
+
 ## 0.0.5
 
 - **Signed Windows binaries.** The Windows builds of the CLI are signed by Jolli, Inc., so Windows can verify where they came from.

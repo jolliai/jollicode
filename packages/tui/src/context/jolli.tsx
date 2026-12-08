@@ -23,7 +23,7 @@ import { courseBindingOf, sameBinding, type CourseBinding } from "@opencode-ai/c
 import { isJolliConnected } from "@opencode-ai/core/jolli/gateway-config"
 import { Lookup } from "@opencode-ai/core/jolli/lookup"
 import type { TaskDraft } from "@opencode-ai/core/jolli/assignment"
-import { refusalCodeOf, startRefusalMessage } from "@opencode-ai/core/jolli/refusal"
+import { BLOCKED_REASON, refusalCodeOf, startRefusalMessage } from "@opencode-ai/core/jolli/refusal"
 import { Jolli } from "@opencode-ai/schema/jolli"
 import type { JolliStartResult } from "@opencode-ai/sdk/v2"
 import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
@@ -41,24 +41,6 @@ export type { CourseBinding }
 
 /** Re-exported so `context/local.tsx` takes one fork import rather than two. */
 export const parseModelKey = Lookup.parseModelKey
-
-/**
- * THE SIX REFUSALS, IN WORDS. `Lookup.blockedReason` answers with a code precisely so that each
- * renderer can word them itself; this one has no i18n dictionary anywhere in it, so English is the
- * whole vocabulary and it lives here rather than in a module the desktop shares.
- *
- * ⚠ EACH REASON GETS ITS OWN SENTENCE. They lead to different next actions — wait for the teacher,
- * wait for term, ask the teacher, nothing — so collapsing them into one "unavailable" would throw
- * away the only useful part.
- */
-const BLOCKED_REASON: Record<Lookup.CourseBlockedReason, string> = {
-  draft: "not published yet",
-  "not-yet": "not started yet",
-  ended: "ended",
-  archived: "archived",
-  "no-assistants": "no assistants yet",
-  "no-open-assistants": "no assistants open right now",
-}
 
 const [allowed, setAllowed] = createSignal<readonly string[]>([])
 const [preferred, setPreferred] = createSignal<string | undefined>(undefined)

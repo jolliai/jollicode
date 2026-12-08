@@ -16,6 +16,7 @@
  */
 
 import { Option, Schema } from "effect"
+import type { Lookup } from "./lookup"
 
 /** A turn refused in a chat that already exists — what the provider error says. */
 export const TURN_REFUSAL = {
@@ -37,6 +38,24 @@ export const START_REFUSAL = {
   session_not_found: "Couldn't start the chat. Try again.",
   session_binding_conflict: "Couldn't start the chat. Try again.",
 } as const satisfies Record<RefusalCode, string>
+
+/**
+ * THE SIX REASONS A COURSE CANNOT START A SESSION, IN WORDS. `Lookup.blockedReason` answers with a
+ * code so that each renderer can word them itself; the TUI and the CLI have no i18n dictionary, so
+ * they share this English, while the desktop words the same codes through its own dictionary.
+ *
+ * ⚠ EACH REASON GETS ITS OWN SENTENCE. They lead to different next actions — wait for the teacher,
+ * wait for term, ask the teacher, nothing — so collapsing them into one "unavailable" would throw
+ * away the only useful part.
+ */
+export const BLOCKED_REASON: Record<Lookup.CourseBlockedReason, string> = {
+  draft: "not published yet",
+  "not-yet": "not started yet",
+  ended: "ended",
+  archived: "archived",
+  "no-assistants": "no assistants yet",
+  "no-open-assistants": "no assistants open right now",
+}
 
 /** The sentence for a code this table knows, or undefined for anything else — including no code. */
 export function turnRefusalMessage(code: unknown) {
