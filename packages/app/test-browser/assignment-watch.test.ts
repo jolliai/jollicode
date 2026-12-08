@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import { createEffect, createRoot } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { AssignmentRead } from "@opencode-ai/core/jolli/assignment"
-import { createAssignmentWatches } from "@/jolli/assignment-watch"
+import { createAssignmentWatches, freshReadsStarted } from "@/jolli/assignment-watch"
 
 const assignment = (submitted = false, blocked = false): AssignmentRead => ({
   status: "ok",
@@ -225,6 +225,24 @@ describe("assignment watches", () => {
     f.invalidate()
     await observed(() => view.read()?.status === "refused")
     expect(view.read()).toEqual({ status: "refused", message: "closed" })
+    view.dispose()
+  })
+
+  test("numbers each fresh read, and none the sidecar may answer from its cache", async () => {
+    const f = fixture()
+    const before = freshReadsStarted()
+    const view = f.acquire()
+    await observed(() => view.read()?.status === "ok")
+    expect(view.read.read()).toBe(before + 1)
+    f.state.answer = assignment(true)
+    window.dispatchEvent(new Event("focus"))
+    await observed(() => {
+      const read = view.read()
+      return read?.status === "ok" && read.assignment.tasksHandedIn === 1
+    })
+    expect(f.state.fresh).toEqual([true, false])
+    expect(view.read.read()).toBeUndefined()
+    expect(freshReadsStarted()).toBe(before + 1)
     view.dispose()
   })
 

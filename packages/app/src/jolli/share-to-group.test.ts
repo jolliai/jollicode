@@ -1,7 +1,18 @@
 import { describe, expect, test } from "bun:test"
 import { Jolli } from "@opencode-ai/schema/jolli"
+import { freshReadsStarted } from "./assignment-watch"
 import { groupShareTarget } from "./assignments"
-import { groupShareFailure, SHARE_REQUEST_KEPT_MS, shareRequests, shareSessionToGroup } from "./share-to-group"
+import {
+  forgetShared,
+  groupShareFailure,
+  markShared,
+  postedChatID,
+  settleShared,
+  SHARE_REQUEST_KEPT_MS,
+  sharedStanding,
+  shareRequests,
+  shareSessionToGroup,
+} from "./share-to-group"
 
 const NOW = Date.parse("2026-12-07T12:00:00.000Z")
 
@@ -74,6 +85,38 @@ describe("sharing a session with its group", () => {
     expect(open?.closesAt).toBe("2026-12-07T12:01:00.000Z")
     expect(groupShareTarget({ ...assignment, dueAt: past, stopAtDue: false }, task, NOW)?.closesAt).toBeNull()
   })
+
+  test("says where the session on screen stands in the chat: live over frozen, else its latest freeze", () => {
+    const shared = (sharedCards: Jolli.AssignmentTask["sharedCards"]) => ({ ...task, sharedCards })
+    expect(groupShareTarget(assignment, task, NOW, "ses_a")).not.toHaveProperty("card")
+    expect(
+      groupShareTarget(
+        assignment,
+        shared([
+          { sessionID: "ses_a", state: "frozen", frozenAt: "2026-12-01T10:00:00.000Z" },
+          { sessionID: "ses_a", state: "live" },
+        ]),
+        NOW,
+        "ses_a",
+      )?.card,
+    ).toEqual({ state: "live" })
+    expect(
+      groupShareTarget(
+        assignment,
+        shared([
+          { sessionID: "ses_a", state: "frozen", frozenAt: "2026-12-01T10:00:00.000Z" },
+          { sessionID: "ses_a", state: "frozen", frozenAt: "2026-12-03T10:00:00.000Z" },
+          { sessionID: "ses_b", state: "live" },
+        ]),
+        NOW,
+        "ses_a",
+      )?.card,
+    ).toEqual({ state: "frozen", frozenAt: "2026-12-03T10:00:00.000Z" })
+    // Another session's card says nothing of this one.
+    expect(
+      groupShareTarget(assignment, shared([{ sessionID: "ses_b", state: "live" }]), NOW, "ses_a"),
+    ).not.toHaveProperty("card")
+  })
 })
 
 /** A `localStorage` stand-in, shared by every "window" a test opens on it. */
@@ -92,6 +135,53 @@ const CHAT = Jolli.GroupChatID.make("school:course:chat-1")
 function at(server: string, chatID: string, sessionID: string) {
   return { server, chatID, sessionID }
 }
+
+describe("a session this app just shared", () => {
+  test("reads as shared before its task is read again, so Share stays off and no second card goes out", () => {
+    const now = () => NOW
+    markShared("ses-posted", CHAT, now)
+    expect(sharedStanding({ sessionID: "ses-posted" }, now)).toEqual({ state: "live" })
+    // A read from before the post, naming only an earlier freeze, does not turn Share back on.
+    expect(sharedStanding({ sessionID: "ses-posted", card: { state: "frozen", frozenAt: "2026-12-01" } }, now)).toEqual(
+      { state: "live" },
+    )
+    expect(sharedStanding({ sessionID: "ses-other" }, now)).toBeUndefined()
+    forgetShared("ses-posted")
+  })
+
+  test("keeps the chat it was posted into, which a share that opened the chat knows before any read names it", () => {
+    markShared("ses-posted", CHAT)
+    expect(postedChatID("ses-posted")).toBe(CHAT)
+    expect(postedChatID("ses-other")).toBeUndefined()
+    forgetShared("ses-posted")
+    expect(postedChatID("ses-posted")).toBeUndefined()
+  })
+
+  test("is settled by a read naming it live, or by any fresh read started after the post, frozen or gone", () => {
+    const frozen = { state: "frozen", frozenAt: "2026-12-07T12:30:00.000Z" } as const
+    const before = freshReadsStarted()
+    markShared("ses-posted", CHAT, () => NOW)
+    // No fresh read since the post: what it says predates the card, frozen or not.
+    settleShared({ sessionID: "ses-posted", card: frozen, read: before })
+    settleShared({ sessionID: "ses-posted", card: frozen })
+    expect(sharedStanding({ sessionID: "ses-posted", card: frozen }, () => NOW)).toEqual({ state: "live" })
+    // A classmate's hand-in froze it before this window saw it live: the read after the post says so.
+    settleShared({ sessionID: "ses-posted", card: frozen, read: before + 1 })
+    expect(sharedStanding({ sessionID: "ses-posted", card: frozen }, () => NOW)).toEqual(frozen)
+    markShared("ses-posted", CHAT, () => NOW)
+    settleShared({ sessionID: "ses-posted", card: { state: "live" }, read: before })
+    expect(postedChatID("ses-posted")).toBeUndefined()
+  })
+
+  test("is let go once this app withdraws it, and after a while at most", () => {
+    markShared("ses-posted", CHAT, () => NOW)
+    forgetShared("ses-posted")
+    expect(sharedStanding({ sessionID: "ses-posted" }, () => NOW)).toBeUndefined()
+    markShared("ses-posted", CHAT, () => NOW)
+    expect(sharedStanding({ sessionID: "ses-posted" }, () => NOW + SHARE_REQUEST_KEPT_MS)).toBeUndefined()
+    forgetShared("ses-posted")
+  })
+})
 
 describe("a share's request id", () => {
   test("is a chat's own: the same session shared into another chat goes with another id", () => {

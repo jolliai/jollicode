@@ -536,6 +536,35 @@ describe("plugin.jolli-assignment: handing a task in", () => {
       expect(await submit(h)).toBe("Jolli couldn't be reached, so nothing was handed in. Try again in a minute.")
     })
 
+    // At group work, a hand-in with no answer may have lost to a classmate's: no failure to reach Jolli, and no retry.
+    test("is reported handed in by a classmate when the assignment read again names their session", async () => {
+      const byBen = {
+        ...part,
+        attempts: [],
+        submission: { attemptId: 9, submittedAt: "2026-10-22T10:00:00Z", othersSession: true, submittedByName: "Ben" },
+      }
+      const h = unsure(() => json({ ...assignment, parts: [byBen] }))
+      const said = await submit(h)
+      expect(said).toStartWith(
+        "The task was already handed in for the group by Ben, from their own session, so this session was not handed in",
+      )
+      // Shared into the task chat, this session went in with that hand-in: nothing says it did not.
+      expect(said).not.toContain("nothing from this session")
+      expect(said).toContain("Don't call this tool again.")
+    })
+
+    test("names a classmate it cannot name as another member of the group", async () => {
+      const byNobody = {
+        ...part,
+        attempts: [],
+        submission: { attemptId: 9, submittedAt: "2026-10-22T10:00:00Z", othersSession: true, submittedByName: null },
+      }
+      const h = unsure(() => json({ ...assignment, parts: [byNobody] }))
+      expect(await submit(h)).toStartWith(
+        "The task was already handed in for the group by another member of the group,",
+      )
+    })
+
     test("tells the student to look first when the assignment cannot be read either", async () => {
       JolliAssignmentCache.keep(REQUEST.identity, "7", assignment as never, Date.now())
       const h = unsure(() => json({}, 503))

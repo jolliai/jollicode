@@ -49,7 +49,7 @@ import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { useServerSDK } from "@/context/server-sdk"
 import { assistantIconName } from "@/jolli/assistant-icon"
-import { useTaskHeader } from "@/jolli/assignments"
+import { type GroupShareTarget, useTaskHeader } from "@/jolli/assignments"
 import { viewer } from "@/jolli/catalog"
 import { useCourseSession } from "@/jolli/session-binding"
 import {
@@ -803,6 +803,22 @@ function AccessMenu(props: { name: string; access: Jolli.ShareAccess; busy: bool
  */
 function GroupShareBand() {
   const language = useLanguage()
+  // Where the session stands in the chat already, said in place of the members: they are the ones reading it.
+  const sharedState = (card: GroupShareTarget["card"]) => {
+    if (!card) return undefined
+    if (card.state === "live") return language.t("session.groupShare.shared")
+    const at = card.frozenAt ? new Date(card.frozenAt) : undefined
+    return at && !Number.isNaN(at.getTime())
+      ? language.t("session.groupShare.sharedAsOf", {
+          time: at.toLocaleString(language.intl(), {
+            month: "short",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+        })
+      : language.t("session.groupShare.sharedFrozen")
+  }
   const binding = useCourseSession()
   const groupShare = useShareToGroup(
     useTaskHeader({
@@ -827,17 +843,37 @@ function GroupShareBand() {
             </span>
             <span class="flex min-w-0 flex-1 flex-col">
               <span class="truncate text-[13px] font-[530] text-v2-text-text-base">{group().name}</span>
-              <span class="truncate text-[11px] text-v2-text-text-muted">{group().members.join(", ")}</span>
+              {/* Where the session stands is a sentence, so it wraps; the members' names are one line. */}
+              <span
+                class={`text-[11px] text-v2-text-text-muted ${group().card ? "" : "truncate"}`}
+                data-component="session-share-group-state"
+              >
+                {sharedState(group().card) ?? group().members.join(", ")}
+              </span>
             </span>
-            <ButtonV2
-              variant="outline"
-              size="small"
-              data-action="session-share-group"
-              disabled={groupShare.sharing()}
-              onClick={() => void groupShare.share()}
+            <Show
+              when={group().card?.state !== "live"}
+              fallback={
+                <ButtonV2
+                  variant="ghost"
+                  size="small"
+                  data-action="session-share-group-open"
+                  onClick={groupShare.openChat}
+                >
+                  {language.t("session.groupShare.openChat")}
+                </ButtonV2>
+              }
             >
-              {language.t("session.groupShare.confirm")}
-            </ButtonV2>
+              <ButtonV2
+                variant="outline"
+                size="small"
+                data-action="session-share-group"
+                disabled={groupShare.sharing()}
+                onClick={() => void groupShare.share()}
+              >
+                {language.t(group().card ? "session.groupShare.again" : "session.groupShare.confirm")}
+              </ButtonV2>
+            </Show>
           </div>
         </div>
       )}

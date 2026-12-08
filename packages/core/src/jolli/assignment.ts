@@ -315,6 +315,20 @@ export function projectAssignment(
       // opened yet: opening it asks the gateway, which answers the chat that is there.
       ...(part.groupChatId === undefined ? {} : { groupChatID: chatID }),
       ...(chatID && webOrigin ? { groupChatUrl: groupChatWebUrl(webOrigin, chatID) } : {}),
+      // A card's session is its own conversation on the gateway, whose public id is the id this client gave it.
+      ...(part.myCards === undefined
+        ? {}
+        : {
+            sharedCards: part.myCards.map((card) =>
+              card.state === "live"
+                ? { sessionID: card.publicSessionId, state: "live" as const }
+                : {
+                    sessionID: card.publicSessionId,
+                    state: "frozen" as const,
+                    ...(card.frozenAt === undefined ? {} : { frozenAt: card.frozenAt }),
+                  },
+            ),
+          }),
       owed: part.owed,
       ...(part.optional && { optional: true }),
       ...orderWaitOf(part.orderWait),
@@ -507,8 +521,72 @@ export function handInLines(preview: HandInPreview): string[] {
         ]
       : []),
     ...(preview.project ? [`Project: ${projectLine(preview.project)}`] : []),
+    ...groupLines(preview),
     ...(preview.reflection !== null ? [`Reflection: “${preview.reflection}”`] : []),
   ].map((line, index, lines) => (index === lines.length - 1 && preview.reflection !== null ? line : clip(line)))
+}
+
+/**
+ * AT A GROUP'S TASK, WHAT THE HAND-IN TAKES BEYOND THIS SESSION: whom it is handed in for, what was written in the group
+ * chat and the sessions shared into it, each session that goes in as it stood rather than as it stands, and who shared
+ * none.
+ * Nothing for an individual's task, or from a gateway that names no group; only whom it is for from one that names the
+ * group but not what it shares, which hands in nothing beside the session.
+ *
+ * ⚠ NEVER A REFUSAL. A member who shared nothing, or wrote on after their session was frozen, is told, not waited for:
+ * the group decides who hands in and when.
+ */
+function groupLines(preview: HandInPreview): string[] {
+  const group = preview.group
+  if (!group) return []
+  const members = group.members.map((member) => member.name || "a group member").join(", ")
+  const forGroup = `For your group: ${group.name}${members ? ` (${members})` : ""}`
+  const shared = preview.sharedSessions
+  if (shared === undefined) return [forGroup]
+  // One name per person: two members of the same name, or two without one, are still two.
+  const owners = [
+    ...new Map(
+      shared.map((session) => [session.ownerId, session.yours ? "you" : session.ownerName || "a group member"]),
+    ).values(),
+  ]
+  const nameOf = (id: number) => group.members.find((member) => member.id === id)?.name || "a group member"
+  return [
+    forGroup,
+    owners.length > 0
+      ? `With it, as they stand when it is handed in: what was written in the group chat, and ${shared.length === 1 ? "the session" : "the sessions"} ${listed(owners)} shared`
+      : "With it, as it stands when it is handed in: what was written in the group chat",
+    // Every frozen one, with nothing written since too: its owner may write while this request is open, and that goes
+    // no further than the freeze either.
+    ...shared
+      .filter((session) => session.state !== "live")
+      .map((session) => {
+        const count = session.newerMessages ?? 0
+        const whose = session.yours ? "Your" : `${session.ownerName || "A group member"}'s`
+        const title = session.title ? ` “${session.title}”` : ""
+        const at = session.frozenAt ? ` on ${shownInstant(session.frozenAt)}` : ""
+        const sharer = session.yours ? "you share" : `${session.ownerName || "its owner"} shares`
+        const left =
+          count > 0
+            ? `${count} newer ${count === 1 ? "message is" : "messages are"} left out`
+            : "anything written in it after that is left out"
+        return `${whose} session${title} goes in as it stood${at}: ${left} unless ${sharer} it again`
+      }),
+    ...(preview.notShared && preview.notShared.length > 0
+      ? [`Not shared: ${listed(preview.notShared.map(nameOf))} (only their messages in the group chat go with it)`]
+      : []),
+  ]
+}
+
+/** "Ana", "Ana and Ben", "Ana, Ben and Chen". */
+function listed(names: readonly string[]) {
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
+}
+
+/** "Dec 8, 2:00 PM", on this machine's clock. */
+function shownInstant(iso: string) {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return date.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
 }
 
 /** "github.com/cs310/lab4 · main · 3 commits (1 not pushed) · PR #3". */

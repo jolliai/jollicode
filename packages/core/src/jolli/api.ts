@@ -481,6 +481,18 @@ const StudentAssignmentSubmission = Schema.Struct({
   othersSession: Schema.optional(Schema.Literal(true)),
 })
 
+/**
+ * One of the student's own sessions shared into their group's task chat. jolliedu `StudentSharedSessionCard`.
+ *
+ * ⚠ `state` IS OPEN: a state this client has not heard of reads as frozen, so a new one never makes the assignment
+ * unreadable.
+ */
+const StudentSharedSessionCard = Schema.Struct({
+  publicSessionId: Schema.String,
+  state: Schema.String,
+  frozenAt: Schema.optional(Schema.String),
+})
+
 /** One agent part, from the student's side. jolliedu `StudentAgentTask`, trimmed. */
 export const StudentAssignmentAgentPart = Schema.Struct({
   id: Schema.Number,
@@ -507,6 +519,11 @@ export const StudentAssignmentAgentPart = Schema.Struct({
    * task, and from a gateway that predates task chats.
    */
   groupChatId: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * At group work, the student's own cards standing in the task's group chat, oldest first. Absent on any other task,
+   * and from a gateway that predates hand-in snapshots.
+   */
+  myCards: Schema.optional(Schema.Array(StudentSharedSessionCard)),
 }).annotate({ identifier: "JolliApi.StudentAssignmentAgentPart" })
 export interface StudentAssignmentAgentPart extends Schema.Schema.Type<typeof StudentAssignmentAgentPart> {}
 
@@ -543,6 +560,13 @@ export const StudentAssignmentPart = Schema.Union([StudentAssignmentAgentPart, S
 })
 export type StudentAssignmentPart = typeof StudentAssignmentPart.Type
 
+/** A course group as a student's assignment names it: its seated members, in the order they joined. */
+const StudentAssignmentGroup = Schema.Struct({
+  id: Schema.Number,
+  name: Schema.String,
+  members: Schema.Array(Schema.Struct({ id: Schema.Number, name: Schema.NullOr(Schema.String) })),
+})
+
 /**
  * One assignment as its student sees it. jolliedu `StudentAssignment`, trimmed.
  *
@@ -561,13 +585,7 @@ export const StudentAssignment = Schema.Struct({
   progress: AssignmentProgress,
   authorName: Schema.NullOr(Schema.String),
   /** The student's group, at group work: whose the work is. Absent at an individual's assignment. */
-  group: Schema.optional(
-    Schema.Struct({
-      id: Schema.Number,
-      name: Schema.String,
-      members: Schema.Array(Schema.Struct({ id: Schema.Number, name: Schema.NullOr(Schema.String) })),
-    }),
-  ),
+  group: Schema.optional(StudentAssignmentGroup),
   parts: Schema.Array(StudentAssignmentPart),
 }).annotate({ identifier: "JolliApi.StudentAssignment" })
 export interface StudentAssignment extends Schema.Schema.Type<typeof StudentAssignment> {}
@@ -608,6 +626,24 @@ const SummaryDraft = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("failed"), throughSeq: Schema.Number, reason: Schema.String }),
 ])
 
+/**
+ * jolliedu `JolliCodeHandInSharedSession`: a session shared into a group's task chat, as a hand-in preview names it.
+ *
+ * ⚠ `state` IS OPEN, read as frozen unless it is `live`.
+ */
+const HandInSharedSession = Schema.Struct({
+  ownerId: Schema.Number,
+  ownerName: Schema.String,
+  title: Schema.String,
+  messageCount: Schema.Number,
+  state: Schema.String,
+  frozenAt: Schema.optional(Schema.String),
+  /** On a frozen one: the messages written since it was frozen, which the hand-in will not hold. */
+  newerMessages: Schema.optional(Schema.Number),
+  /** The student handing in shared it: another of their own sessions. Absent for a classmate's. */
+  yours: Schema.optional(Schema.Literal(true)),
+})
+
 /** jolliedu `JolliCodeHandInPreview`: what handing a session in would hand in, for the student to approve. */
 export const HandInPreview = Schema.Struct({
   assignmentTitle: Schema.String,
@@ -620,6 +656,15 @@ export const HandInPreview = Schema.Struct({
   reflectionPrompt: Schema.NullOr(Schema.String),
   reflection: Schema.NullOr(Schema.String),
   project: Schema.NullOr(HandedInProject),
+  /** At a group's task, the group handed in for, as it stands now. Absent at an individual's, and from an older gateway. */
+  group: Schema.optional(StudentAssignmentGroup),
+  /**
+   * At a group's task, the sessions shared into the group's task chat that the hand-in would freeze with it, the one
+   * handed in aside. Absent at an individual's, and from a gateway that predates hand-in snapshots.
+   */
+  sharedSessions: Schema.optional(Schema.Array(HandInSharedSession)),
+  /** At a group's task, the members, the one handing in aside, who shared no session. Absent where `sharedSessions` is. */
+  notShared: Schema.optional(Schema.Array(Schema.Number)),
 }).annotate({ identifier: "JolliApi.HandInPreview" })
 export interface HandInPreview extends Schema.Schema.Type<typeof HandInPreview> {}
 

@@ -13,18 +13,37 @@ type WatchInput = {
   listen: (listener: (event: { type: string; properties: unknown }) => void) => () => void
 }
 
+/** Fresh reads of any assignment this window has started, counted: each read past the cache takes the next number. */
+let freshReads = 0
+
+/**
+ * How many fresh assignment reads this window has started so far. A read whose number ({@link createAssignmentWatches}'
+ * `read`) is past it was started after now, past the sidecar's cache: what it answers was written by then.
+ */
+export function freshReadsStarted() {
+  return freshReads
+}
+
 /** One read, event subscription and lifecycle clock per client/assignment, shared by both headers. */
 export function createAssignmentWatches() {
   const clients = new WeakMap<object, Map<string, ReturnType<typeof watch>>>()
   function watch(input: WatchInput, remove: () => void) {
     return createRoot((dispose) => {
-      const [state, setState] = createStore<{ answer?: AssignmentRead }>({})
+      // With the answer, the number of the fresh read that brought it; none for one the sidecar may answer from its cache.
+      const [state, setState] = createStore<{ answer?: AssignmentRead; read?: number }>({})
       const sessions = new Map<string, number>()
       const refresh = createAssignmentRefresh(
-        (fresh) => input.load(fresh).catch(() => ({ status: "unreachable" as const })),
-        (answer) => {
+        (fresh) => {
+          const read = fresh ? ++freshReads : undefined
+          return input
+            .load(fresh)
+            .catch(() => ({ status: "unreachable" as const }))
+            .then((answer) => ({ answer, read }))
+        },
+        (taken) => {
           // Replaced whole: a path set would merge one answer's fields into the previous answer's.
-          if (answer.status !== "unreachable" || state.answer?.status !== "ok") setState({ answer })
+          if (taken.answer.status !== "unreachable" || state.answer?.status !== "ok")
+            setState({ answer: taken.answer, read: taken.read })
         },
       )
       createEffect(() => {
@@ -54,7 +73,10 @@ export function createAssignmentWatches() {
         stop()
       })
       return {
-        answer: () => state.answer,
+        answer: Object.assign(() => state.answer, {
+          /** The number of the fresh read the answer came from ({@link freshReadsStarted}), if it came from one. */
+          read: () => state.read,
+        }),
         retain(sessionID: string) {
           sessions.set(sessionID, (sessions.get(sessionID) ?? 0) + 1)
           return () => {

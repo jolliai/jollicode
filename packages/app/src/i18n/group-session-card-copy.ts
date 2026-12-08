@@ -38,6 +38,10 @@ export const GROUP_SESSION_CARD_ENGLISH = {
   "session.groupShare.openChat": "Open group chat",
   "session.groupShare.failed": "This session could not be shared. Try again.",
   "session.groupShare.unsupported": "Your school's Jolli can't take shared sessions yet.",
+  "session.groupShare.shared": "Shared with your group",
+  "session.groupShare.sharedAsOf": "Shared as of {{time}}. Share again to add what you wrote since.",
+  "session.groupShare.sharedFrozen": "Shared as it stood at the hand-in. Share again to add what you wrote since.",
+  "session.groupShare.again": "Share again",
 } as const
 
 /** Chinese for {@link GROUP_SESSION_CARD_ENGLISH}. */
@@ -75,6 +79,10 @@ export const GROUP_SESSION_CARD_CHINESE = {
   "session.groupShare.openChat": "打开小组聊天",
   "session.groupShare.failed": "无法分享这个会话，请重试。",
   "session.groupShare.unsupported": "你学校的 Jolli 还不支持分享会话。",
+  "session.groupShare.shared": "已分享给小组",
+  "session.groupShare.sharedAsOf": "已分享，截至 {{time}}。再分享一次，才能包含之后写的内容。",
+  "session.groupShare.sharedFrozen": "已按提交时的样子分享。再分享一次，才能包含之后写的内容。",
+  "session.groupShare.again": "再分享一次",
 } as const satisfies Record<keyof typeof GROUP_SESSION_CARD_ENGLISH, string>
 
 /** Spanish for {@link GROUP_SESSION_CARD_ENGLISH}. */
@@ -114,4 +122,10 @@ export const GROUP_SESSION_CARD_SPANISH = {
   "session.groupShare.openChat": "Abrir el chat del grupo",
   "session.groupShare.failed": "No se pudo compartir esta sesión. Inténtalo de nuevo.",
   "session.groupShare.unsupported": "El Jolli de tu centro todavía no admite sesiones compartidas.",
+  "session.groupShare.shared": "Compartida con tu grupo",
+  "session.groupShare.sharedAsOf":
+    "Compartida hasta el {{time}}. Compártela de nuevo para añadir lo que escribiste después.",
+  "session.groupShare.sharedFrozen":
+    "Compartida tal como estaba en la entrega. Compártela de nuevo para añadir lo que escribiste después.",
+  "session.groupShare.again": "Compartir de nuevo",
 } as const satisfies Record<keyof typeof GROUP_SESSION_CARD_ENGLISH, string>
