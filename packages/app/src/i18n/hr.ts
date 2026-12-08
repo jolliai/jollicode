@@ -100,6 +100,11 @@ const desktop = [
 ]
 
 export const dict = {
+  "jolli.toolActivity.title": "Izvješće o aktivnosti na kolegiju",
+  "jolli.toolActivity.notice":
+    "Jolli Code šalje tvojoj obrazovnoj ustanovi izvješće o aktivnosti u sesijama tvojih kolegija. Izvješće uključuje nazive alata, vrijeme i ishode. Ne uključuje kod, tekst naredbi, sadržaj datoteka i poruke.",
+  "jolli.toolActivity.accountNote":
+    "Ako tvoja obrazovna ustanova uključi slanje izvješća, Jolli Code će joj slati izvješće o aktivnosti u sesijama tvojih kolegija. Izvješće uključuje nazive alata, vrijeme i ishode. Ne uključuje kod, tekst naredbi, sadržaj datoteka i poruke.",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

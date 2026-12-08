@@ -31,6 +31,7 @@ import { errorMessage } from "../util/error"
 import { PluginCommand } from "./cmd/plug"
 import { LicensesCommand } from "./cmd/licenses"
 import { Heap } from "./heap"
+import { JolliToolActivityExit } from "@opencode-ai/core/jolli/tool-activity-exit"
 
 export async function main(input: { readonly lockdown: boolean }): Promise<void> {
   const args = hideBin(process.argv)
@@ -147,6 +148,8 @@ export async function main(input: { readonly lockdown: boolean }): Promise<void>
     }
     process.exitCode = 1
   } finally {
+    // Nothing closes the tool activity reporter before the exit below, so what it queued goes now, within its cap.
+    await JolliToolActivityExit.flush()
     // Some subprocesses don't react properly to SIGTERM and similar signals.
     // Most notably, some docker-container-based MCP servers don't handle such signals unless
     // run using `docker run --init`.

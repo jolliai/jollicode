@@ -3,6 +3,11 @@ import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 export const dict = {
+  "jolli.toolActivity.title": "Kurs işjeňligi barada hasabat",
+  "jolli.toolActivity.notice":
+    "Jolli Code mekdebiňe kurs sessiýalaryň boýunça işjeňlik hasabatyny iberýär. Hasabat gural atlaryny, wagtlary we netijeleri öz içine alýar. Ol kody, buýruk tekstini, faýl mazmunyny we habarlary öz içine almaýar.",
+  "jolli.toolActivity.accountNote":
+    "Eger mekdebiň işjeňlik hasabatlaryny açsa, Jolli Code mekdebiňe kurs sessiýalaryň boýunça işjeňlik hasabatyny iberýär. Hasabat gural atlaryny, wagtlary we netijeleri öz içine alýar. Ol kody, buýruk tekstini, faýl mazmunyny we habarlary öz içine almaýar.",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

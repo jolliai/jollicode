@@ -10,6 +10,8 @@ import { JolliClosedAssistants } from "@opencode-ai/core/jolli/closed-assistants
 import { JolliSession } from "@opencode-ai/core/jolli/session"
 import { JolliStore } from "@opencode-ai/core/jolli/store"
 import { groupChatID } from "@opencode-ai/core/jolli/org-scoped-id"
+import { groupChatOwner } from "@opencode-ai/core/jolli/group-chat-cache"
+import type { ToolEvent } from "@opencode-ai/core/jolli/tool-activity-event"
 import { Jolli } from "@opencode-ai/schema/jolli"
 
 /**
@@ -18,6 +20,7 @@ import { Jolli } from "@opencode-ai/schema/jolli"
  * cannot be redirected from a test. What it removes is a re-fetchable snapshot, never a credential.
  */
 const TENANT = "https://acme.jolli.ai"
+const TOOL_SINCE = "2026-12-01T00:00:00Z"
 const MINUTE = 60_000
 
 const originalFetch = globalThis.fetch
@@ -769,4 +772,96 @@ describe("JolliSession", () => {
 
     expect(JolliClosedAssistants.apply(catalog)).toBe(catalog)
   })
+
+  test("an explicit sign-out clears that account's queued tool events and settings, not the notices it saw", async () => {
+    const [mine, others] = await run(
+      Effect.gen(function* () {
+        const store = yield* JolliStore.Service
+        const session = yield* JolliSession.Service
+        const row = yield* signedIn(store, Date.now() + 30 * MINUTE)
+        const queue = store.toolActivity!
+        // Reporting is on for both accounts, so the queue files their events.
+        for (const account of [groupChatOwner(row), "someone-else"])
+          yield* queue.saveScope({ account, scope: "", enabled: true, since: TOOL_SINCE })
+        yield* queue.enqueue({
+          account: groupChatOwner(row),
+          org: undefined,
+          sessionId: "ses_1",
+          event: toolEvent("a"),
+        })
+        yield* queue.addDropped(groupChatOwner(row), "", 1)
+        yield* queue.enqueue({ account: "someone-else", org: undefined, sessionId: "ses_1", event: toolEvent("b") })
+        // A notice seen in another org stays seen.
+        yield* queue.saveNotice(groupChatOwner(row), "school:course", 1)
+        yield* session.signOut()
+        return [
+          [yield* queue.partitions(groupChatOwner(row)), yield* queue.scopes(groupChatOwner(row))],
+          yield* queue.partitions("someone-else"),
+        ] as const
+      }),
+    )
+
+    expect(mine).toEqual([
+      [],
+      [expect.objectContaining({ scope: "school:course", enabled: false, since: null, notice_version: 1, dropped: 0 })],
+    ])
+    expect(others).toHaveLength(1)
+  })
+
+  test("an expired credential keeps them", async () => {
+    stubRefresh(async () => Response.json({}))
+
+    const [error, partitions] = await run(
+      Effect.gen(function* () {
+        const store = yield* JolliStore.Service
+        const session = yield* JolliSession.Service
+        const row = yield* store.persist({ subject: "usr_1", accessToken: "access-1", expiry: Date.now() - MINUTE })
+        yield* store.toolActivity!.saveScope({
+          account: groupChatOwner(row),
+          scope: "",
+          enabled: true,
+          since: TOOL_SINCE,
+        })
+        yield* store.toolActivity!.enqueue({
+          account: groupChatOwner(row),
+          org: undefined,
+          sessionId: "ses_1",
+          event: toolEvent("a"),
+        })
+        const failure = yield* Effect.flip(session.token())
+        return [failure, yield* store.toolActivity!.partitions(groupChatOwner(row))] as const
+      }),
+    )
+
+    expect(error._tag).toBe("Jolli.SignedOut")
+    expect(partitions).toHaveLength(1)
+  })
 })
+
+function toolEvent(executionId: string): ToolEvent {
+  return {
+    sessionId: "ses_1",
+    executionId,
+    parentExecutionId: null,
+    requestId: null,
+    toolIndex: null,
+    tool: "read",
+    kind: "builtin",
+    ref: null,
+    mcpServer: null,
+    initiator: "agent",
+    status: "completed",
+    executed: true,
+    permission: "none",
+    deniedBy: null,
+    guard: "not_applicable",
+    guardRefusal: null,
+    startedAt: new Date().toISOString(),
+    endedAt: new Date().toISOString(),
+    providerId: null,
+    modelId: null,
+    surface: "cli",
+    clientVersion: "local",
+    since: TOOL_SINCE,
+  }
+}

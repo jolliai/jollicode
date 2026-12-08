@@ -1,4 +1,4 @@
-import type { GroupChatCache } from "./group-chat-cache"
+import { groupChatOwner, type GroupChatCache } from "./group-chat-cache"
 export * as JolliSession from "./session"
 
 import { Cache, Clock, Context, Duration, Effect, Layer, Schema } from "effect"
@@ -402,7 +402,17 @@ const layer = Layer.effect(
       signOut: Effect.fn("JolliSession.signOut")(function* () {
         // The injected credential is not ours to remove, and the stored one may still be there.
         const row = yield* store.active()
-        if (row) return yield* forget(row, "signed-out")
+        if (row) {
+          /**
+           * ⚠ ONLY AN EXPLICIT SIGN-OUT CLEARS THE QUEUED TOOL EVENTS; AN EXPIRED CREDENTIAL KEEPS THEM, so the same
+           * person signing in again still sends them. That is why this is not in `forget`, which expiry also runs,
+           * and it is here in `signOut` so that `auth logout` run from another process clears them too.
+           */
+          yield* Effect.suspend(() => store.toolActivity?.clearAccount(groupChatOwner(row)) ?? Effect.void).pipe(
+            Effect.catchCause((cause) => Effect.logWarning("Jolli: could not clear the queued tool events", { cause })),
+          )
+          return yield* forget(row, "signed-out")
+        }
         return yield* Effect.sync(JolliClosedAssistants.reset).pipe(
           Effect.andThen(Effect.promise(() => store.chatCache?.clear() ?? Promise.resolve())),
           Effect.ensuring(Effect.sync(() => notifySessionChanged("signed-out"))),

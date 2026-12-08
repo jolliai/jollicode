@@ -3,6 +3,11 @@ import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 export const dict = {
+  "jolli.toolActivity.title": "Гузориши фаъолият дар курс",
+  "jolli.toolActivity.notice":
+    "Jolli Code ба мактаби шумо гузориши фаъолиятро дар бораи сеансҳои курси шумо мефиристад. Гузориш номҳои асбобҳо, вақтҳо ва натиҷаҳоро дар бар мегирад. Он код, матни фармонҳо, мундариҷаи файлҳо ва паёмҳоро дар бар намегирад.",
+  "jolli.toolActivity.accountNote":
+    "Агар мактаби шумо гузоришдиҳии фаъолиятро фаъол кунад, Jolli Code ба мактаби шумо гузориши фаъолиятро дар бораи сеансҳои курси шумо мефиристад. Гузориш номҳои асбобҳо, вақтҳо ва натиҷаҳоро дар бар мегирад. Он код, матни фармонҳо, мундариҷаи файлҳо ва паёмҳоро дар бар намегирад.",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

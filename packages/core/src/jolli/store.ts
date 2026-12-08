@@ -1,4 +1,5 @@
 import { groupChatOwner, makeGroupChatCache, type GroupChatCache } from "./group-chat-cache"
+import { makeToolActivityQueue, type ToolActivityQueue } from "./tool-activity-queue"
 export * as JolliStore from "./store"
 
 import { randomUUID } from "node:crypto"
@@ -40,6 +41,8 @@ export interface Rotation {
 
 export interface Interface {
   readonly chatCache?: GroupChatCache
+  /** Tool events waiting to be reported, by account and org scope. */
+  readonly toolActivity?: ToolActivityQueue
   /** The active credential, or undefined when signed out. Never touches the network. */
   readonly active: () => Effect.Effect<Row | undefined>
   /** Replaces the credential for this identity and makes it active. Returns the stored row. */
@@ -69,6 +72,7 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const { db } = yield* Database.Service
     const chatCache = makeGroupChatCache({ db })
+    const toolActivity = makeToolActivityQueue({ db })
     // An offline copy that could not be expired now is expired on its next read; it never stops sign-in.
     yield* Effect.promise(() => chatCache.expire()).pipe(
       Effect.catchCause((cause) => Effect.logWarning("Jolli: could not expire the group chat cache", { cause })),
@@ -79,6 +83,7 @@ const layer = Layer.effect(
 
     return Service.of({
       chatCache,
+      toolActivity,
       active: Effect.fn("JolliStore.active")(function* () {
         const state = yield* db
           .select()

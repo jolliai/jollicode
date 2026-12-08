@@ -3,6 +3,11 @@ import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 export const dict = {
+  "jolli.toolActivity.title": "گزارش فعالیت درس",
+  "jolli.toolActivity.notice":
+    "Jolli Code یک گزارش فعالیت از جلسه‌های درس‌های شما برای مؤسسه آموزشی‌تان ارسال می‌کند. این گزارش شامل نام ابزارها، زمان‌ها و نتایج است. این گزارش شامل کد، متن دستورها، محتوای فایل‌ها و پیام‌ها نمی‌شود.",
+  "jolli.toolActivity.accountNote":
+    "اگر مؤسسه آموزشی شما ارسال این گزارش را فعال کند، Jolli Code یک گزارش فعالیت از جلسه‌های درس‌های شما برای آن ارسال می‌کند. این گزارش شامل نام ابزارها، زمان‌ها و نتایج است. این گزارش شامل کد، متن دستورها، محتوای فایل‌ها و پیام‌ها نمی‌شود.",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

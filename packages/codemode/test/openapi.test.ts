@@ -435,7 +435,9 @@ describe("OpenAPI.fromSpec", () => {
     if (!Tool.isDefinition(location)) throw new Error("v2.location.get was not generated")
 
     await Effect.runPromise(
-      location.run({ location: { directory: "/tmp", workspace: "workspace-1" } }).pipe(Effect.provide(client.layer)),
+      location
+        .run({ location: { directory: "/tmp", workspace: "workspace-1" } }, { index: 0 })
+        .pipe(Effect.provide(client.layer)),
     )
 
     const url = new URL(client.requests[0]!.url)
@@ -472,14 +474,17 @@ describe("OpenAPI.fromSpec", () => {
 
     await Effect.runPromise(
       tool
-        .run({
-          keys: ["a!", "b*"],
-          tags: ["x", "y"],
-          filter: { state: "open", page: 2 },
-          nullable: null,
-          constructor_2: "safe",
-          meta: { a: "b", c: "d" },
-        })
+        .run(
+          {
+            keys: ["a!", "b*"],
+            tags: ["x", "y"],
+            filter: { state: "open", page: 2 },
+            nullable: null,
+            constructor_2: "safe",
+            meta: { a: "b", c: "d" },
+          },
+          { index: 0 },
+        )
         .pipe(Effect.provide(client.layer)),
     )
 
@@ -491,9 +496,9 @@ describe("OpenAPI.fromSpec", () => {
     expect(url.searchParams.get("nullable")).toBe("null")
     expect(url.searchParams.get("constructor")).toBe("safe")
     expect(client.requests[0]!.headers.meta).toBe("a=b,c=d")
-    await expect(Effect.runPromise(tool.run({ keys: [undefined] }).pipe(Effect.provide(client.layer)))).rejects.toThrow(
-      "unsupported nested value",
-    )
+    await expect(
+      Effect.runPromise(tool.run({ keys: [undefined] }, { index: 0 }).pipe(Effect.provide(client.layer))),
+    ).rejects.toThrow("unsupported nested value")
   })
 
   test("skips unsupported parameter encodings and malformed security", () => {
@@ -573,7 +578,7 @@ describe("OpenAPI.fromSpec", () => {
     )
     if (!Tool.isDefinition(tool)) throw new Error("test was not generated")
 
-    await Effect.runPromise(tool.run({}).pipe(Effect.provide(client.layer)))
+    await Effect.runPromise(tool.run({}, { index: 0 }).pipe(Effect.provide(client.layer)))
 
     expect(inputTypeScript(tool)).toBe("{}")
     expect(client.requests[0]!.headers.authorization).toBe("Bearer secret")
@@ -610,7 +615,7 @@ describe("OpenAPI.fromSpec", () => {
     )
     if (!Tool.isDefinition(prototype)) throw new Error("prototype auth tool was not generated")
 
-    await Effect.runPromise(prototype.run({}).pipe(Effect.provide(client.layer)))
+    await Effect.runPromise(prototype.run({}, { index: 0 }).pipe(Effect.provide(client.layer)))
     expect(new URL(client.requests[0]!.url).searchParams.get("__proto__")).toBe("secret")
 
     const duplicate = toolAt(
@@ -621,7 +626,7 @@ describe("OpenAPI.fromSpec", () => {
       "test",
     )
     if (!Tool.isDefinition(duplicate)) throw new Error("duplicate auth tool was not generated")
-    await expect(Effect.runPromise(duplicate.run({}).pipe(Effect.provide(client.layer)))).rejects.toThrow(
+    await expect(Effect.runPromise(duplicate.run({}, { index: 0 }).pipe(Effect.provide(client.layer)))).rejects.toThrow(
       "multiple credentials",
     )
 
@@ -647,7 +652,7 @@ describe("OpenAPI.fromSpec", () => {
     })
     const alternativeTool = toolAt(alternative.tools, "test")
     if (!Tool.isDefinition(alternativeTool)) throw new Error("supported auth alternative was not generated")
-    await Effect.runPromise(alternativeTool.run({}).pipe(Effect.provide(client.layer)))
+    await Effect.runPromise(alternativeTool.run({}, { index: 0 }).pipe(Effect.provide(client.layer)))
     expect(client.requests.at(-1)?.headers.authorization).toBe("Bearer secret")
   })
 
@@ -660,7 +665,7 @@ describe("OpenAPI.fromSpec", () => {
     const tool = toolAt(OpenAPI.fromSpec({ spec }).tools, "test")
     if (!Tool.isDefinition(tool)) throw new Error("test was not generated")
 
-    await Effect.runPromise(tool.run({}).pipe(Effect.provide(client.layer)))
+    await Effect.runPromise(tool.run({}, { index: 0 }).pipe(Effect.provide(client.layer)))
     expect(client.requests[0]?.url).toBe("https://operation.example/v1/test")
 
     const invalid = OpenAPI.fromSpec({ spec, baseUrl: "https://example.com/api?tenant=one" })
@@ -734,7 +739,7 @@ describe("OpenAPI.fromSpec", () => {
     if (!Tool.isDefinition(tool)) throw new Error("test was not generated")
 
     await expect(
-      Effect.runPromise(tool.run({ filter: { value: undefined } }).pipe(Effect.provide(client.layer))),
+      Effect.runPromise(tool.run({ filter: { value: undefined } }, { index: 0 }).pipe(Effect.provide(client.layer))),
     ).rejects.toThrow("unsupported nested value")
     expect(resolutions).toEqual([])
     expect(client.requests).toEqual([])
@@ -759,13 +764,13 @@ describe("OpenAPI.fromSpec", () => {
     )
     if (!Tool.isDefinition(tool)) throw new Error("test was not generated")
 
-    await Effect.runPromise(tool.run({ body: { name: "updated" } }).pipe(Effect.provide(client.layer)))
+    await Effect.runPromise(tool.run({ body: { name: "updated" } }, { index: 0 }).pipe(Effect.provide(client.layer)))
     expect(client.requests[0]!.headers["content-type"]).toBe("application/merge-patch+json")
     const cyclic: Record<string, unknown> = {}
     cyclic.self = cyclic
-    await expect(Effect.runPromise(tool.run({ body: cyclic }).pipe(Effect.provide(client.layer)))).rejects.toThrow(
-      "Invalid JSON body",
-    )
+    await expect(
+      Effect.runPromise(tool.run({ body: cyclic }, { index: 0 }).pipe(Effect.provide(client.layer))),
+    ).rejects.toThrow("Invalid JSON body")
   })
 
   test("rejects oversized and malformed JSON responses", async () => {
@@ -777,13 +782,13 @@ describe("OpenAPI.fromSpec", () => {
     const malformed = recordingClient(() => new Response("{", { headers: { "content-type": "application/json" } }))
     const chunked = recordingClient(() => new Response(new Uint8Array(50 * 1024 * 1024 + 1)))
 
-    await expect(Effect.runPromise(tool.run({}).pipe(Effect.provide(oversized.layer)))).rejects.toThrow(
+    await expect(Effect.runPromise(tool.run({}, { index: 0 }).pipe(Effect.provide(oversized.layer)))).rejects.toThrow(
       "response exceeds 50 MiB",
     )
-    await expect(Effect.runPromise(tool.run({}).pipe(Effect.provide(malformed.layer)))).rejects.toThrow(
+    await expect(Effect.runPromise(tool.run({}, { index: 0 }).pipe(Effect.provide(malformed.layer)))).rejects.toThrow(
       "returned malformed JSON",
     )
-    await expect(Effect.runPromise(tool.run({}).pipe(Effect.provide(chunked.layer)))).rejects.toThrow(
+    await expect(Effect.runPromise(tool.run({}, { index: 0 }).pipe(Effect.provide(chunked.layer)))).rejects.toThrow(
       "response exceeds 50 MiB",
     )
   })
@@ -800,7 +805,7 @@ describe("OpenAPI.fromSpec", () => {
     const client = recordingClient(() => new Response("123", { headers: { "content-type": "text/plain" } }))
 
     expect(outputTypeScript(tool)).toBe("string | null")
-    await expect(Effect.runPromise(tool.run({}).pipe(Effect.provide(client.layer)))).resolves.toBe("123")
+    await expect(Effect.runPromise(tool.run({}, { index: 0 }).pipe(Effect.provide(client.layer)))).resolves.toBe("123")
   })
 
   test("fails missing required parameters before auth and network", async () => {

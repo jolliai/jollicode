@@ -15,6 +15,9 @@ import { groupChatID } from "@opencode-ai/core/jolli/org-scoped-id"
 import { Database } from "@opencode-ai/core/database/database"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
 import { JolliStore } from "@opencode-ai/core/jolli/store"
+import { JolliToolActivity } from "@opencode-ai/core/jolli/tool-activity"
+import { TOOL_ACTIVITY_NOTICE, TOOL_ACTIVITY_NOTICE_VERSION } from "@opencode-ai/core/jolli/tool-activity-event"
+import type { OrgScope } from "@opencode-ai/core/jolli/org-scoped-id"
 import { Auth } from "../../src/auth"
 import { Config } from "../../src/config/config"
 import { Installation } from "../../src/installation"
@@ -56,6 +59,8 @@ function apiLayer(
   chatCache?: GroupChatCache,
   /** The credential `current()` answers, for the cases where it changes while a request is out. */
   active?: () => JolliStore.Row | undefined,
+  /** The tool activity service, for the cases that ask about its notice. Absent, reporting is off. */
+  activity: JolliToolActivity.Interface = noActivity,
 ) {
   const request =
     direct ??
@@ -110,6 +115,7 @@ function apiLayer(
         refused: (token: string) => Effect.sync(() => refused?.(token)).pipe(Effect.as(token)),
       }),
     ),
+    Layer.provide(Layer.succeed(JolliToolActivity.Service, activity)),
     // `controlHandlers` shares this router and still owns every other provider's credentials.
     Layer.provide(Layer.mock(Auth.Service)({})),
     Layer.provide(Layer.mock(Config.Service)({})),
@@ -135,6 +141,18 @@ function apiLayer(
      */
     Layer.provide(Layer.succeed(FetchHttpClient.Fetch, gateway)),
   )
+}
+
+/** Reporting off: nothing is pending and an acknowledgement is ignored. */
+const noActivity: JolliToolActivity.Interface = {
+  capture: () => Effect.succeed(undefined),
+  enqueue: () => Effect.void,
+  sessionStarted: () => Effect.void,
+  gatewayKnown: () => Effect.void,
+  notice: () =>
+    Effect.succeed({ pending: false, version: TOOL_ACTIVITY_NOTICE_VERSION, text: TOOL_ACTIVITY_NOTICE, signIn: null }),
+  acknowledge: () => Effect.void,
+  flush: () => Effect.void,
 }
 
 const signedOut = testEffect(apiLayer())
@@ -1274,5 +1292,90 @@ describe("jolli HttpApi — whose group chat an open answer holds", () => {
         expect(answer).toMatchObject({ status: "ok", source: "server", chat: { id: openedChat } })
         expect(answer).not.toHaveProperty("owner")
       }),
+  )
+})
+
+/**
+ * A STAND-IN FOR THE SERVICE'S NOTICE, KEYED BY ORG SO THAT WHICH ORG THE ROUTE ASKED ABOUT SHOWS.
+ * The real rules (flag, acknowledgement, version) have their own cases; these pin the route: the org it
+ * takes off the course id, and that the answer and the acknowledgement travel as the client sees them.
+ */
+const SIGN_IN = "sign-in-1"
+
+function noticeActivity(on: boolean) {
+  const seen = new Map<string, number>()
+  const key = (org: OrgScope | undefined) => (org ? `${org.tenantSlug}:${org.orgSlug}` : "home")
+  const activity: JolliToolActivity.Interface = {
+    ...noActivity,
+    notice: (org) =>
+      Effect.succeed({
+        pending: on && seen.get(key(org)) !== TOOL_ACTIVITY_NOTICE_VERSION,
+        version: TOOL_ACTIVITY_NOTICE_VERSION,
+        text: TOOL_ACTIVITY_NOTICE,
+        signIn: SIGN_IN,
+      }),
+    acknowledge: (org, version, signIn) => Effect.sync(() => void (signIn === SIGN_IN && seen.set(key(org), version))),
+  }
+  return activity
+}
+
+const noticeOn = testEffect(
+  apiLayer(undefined, undefined, undefined, [], undefined, undefined, undefined, noticeActivity(true)),
+)
+const noticeOff = testEffect(
+  apiLayer(undefined, undefined, undefined, [], undefined, undefined, undefined, noticeActivity(false)),
+)
+
+const readNotice = (courseId?: string) =>
+  HttpClientRequest.get(JolliPaths.toolActivity).pipe(
+    HttpClientRequest.setUrlParams(courseId === undefined ? {} : { courseId }),
+    HttpClient.execute,
+    Effect.flatMap((response) => response.json),
+  )
+const acknowledgeNotice = (version: number, courseId?: string, signIn = SIGN_IN) =>
+  HttpClientRequest.post(JolliPaths.toolActivity).pipe(
+    HttpClientRequest.bodyJsonUnsafe(courseId === undefined ? { version, signIn } : { courseId, version, signIn }),
+    HttpClient.execute,
+  )
+
+describe("jolli HttpApi — the tool activity notice", () => {
+  noticeOn.live("toolActivityNotice is pending with the notice text when the flag is on and not acknowledged", () =>
+    Effect.gen(function* () {
+      expect(yield* readNotice()).toEqual({
+        pending: true,
+        version: TOOL_ACTIVITY_NOTICE_VERSION,
+        text: TOOL_ACTIVITY_NOTICE,
+        signIn: SIGN_IN,
+      })
+    }),
+  )
+
+  noticeOn.live("acknowledging the current version clears it; an old version does not", () =>
+    Effect.gen(function* () {
+      const course = "acme:cs:7"
+      expect(((yield* readNotice(course)) as { pending: boolean }).pending).toBe(true)
+      expect((yield* acknowledgeNotice(TOOL_ACTIVITY_NOTICE_VERSION - 1, course)).status).toBe(200)
+      expect(((yield* readNotice(course)) as { pending: boolean }).pending).toBe(true)
+      // The sign-in the notice named travels to the service: another one does not count.
+      expect((yield* acknowledgeNotice(TOOL_ACTIVITY_NOTICE_VERSION, course, "sign-in-2")).status).toBe(200)
+      expect(((yield* readNotice(course)) as { pending: boolean }).pending).toBe(true)
+      expect((yield* acknowledgeNotice(TOOL_ACTIVITY_NOTICE_VERSION, course)).status).toBe(200)
+      expect(((yield* readNotice(course)) as { pending: boolean }).pending).toBe(false)
+      // Another org, and the home org, are still owed it.
+      expect(((yield* readNotice("acme:math:7")) as { pending: boolean }).pending).toBe(true)
+      expect(((yield* readNotice("7")) as { pending: boolean }).pending).toBe(true)
+      expect(((yield* readNotice()) as { pending: boolean }).pending).toBe(true)
+    }),
+  )
+
+  noticeOff.live("the notice is not pending when the flag is off", () =>
+    Effect.gen(function* () {
+      expect(yield* readNotice()).toEqual({
+        pending: false,
+        version: TOOL_ACTIVITY_NOTICE_VERSION,
+        text: TOOL_ACTIVITY_NOTICE,
+        signIn: SIGN_IN,
+      })
+    }),
   )
 })

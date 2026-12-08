@@ -6,7 +6,8 @@ import { JolliMcpCall } from "@/mcp/jolli-call"
 import { courseToolRules, inStoredTaskSession, listMcpTools } from "@/plugin/jolli-mcp-tools"
 import * as Tool from "./tool"
 import { CallToolResultSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js"
-import { Cause, Effect, Option, Schema } from "effect"
+import { Cause, Clock, Effect, Option, Schema } from "effect"
+import { ToolActivity } from "@/jolli/tool-activity"
 import { CodeMode, Tool as SandboxTool, toolError } from "@opencode-ai/codemode"
 import { MCP } from "@/mcp"
 import { McpCatalog } from "@/mcp/catalog"
@@ -40,6 +41,12 @@ type CatalogEntry = {
   server: string
   local: string
   tool: MCP.McpTool
+}
+
+/** The activity report's names for a catalog entry's call: its own server's, and the tool's name under it. */
+export function activityRef(entry: Pick<CatalogEntry, "key" | "tool">) {
+  const server = McpCatalog.sanitize(entry.tool.server)
+  return { key: entry.key, server, local: McpCatalog.sanitize(entry.tool.def.name) }
 }
 
 function groupByServer(mcpTools: Record<string, MCP.McpTool>, servers: readonly string[]): Map<string, CatalogEntry[]> {
@@ -158,7 +165,7 @@ function projectMcpResult(result: CallToolResult, collect: (attachment: Attachme
   return null
 }
 
-type Run = (input: unknown) => Effect.Effect<unknown, unknown>
+type Run = (input: unknown, call: { readonly index: number }) => Effect.Effect<unknown, unknown>
 
 function toolTree(
   catalog: readonly CatalogEntry[],
@@ -187,6 +194,8 @@ const invokeChildTool = Effect.fn("CodeMode.invokeChildTool")(function* (input: 
   ctx: Tool.Context
   /** The org the session's course lives in, which the call is made in. */
   org: OrgScope | undefined
+  /** The child's activity record, if its parent's is open. */
+  execution: ToolActivity.Execution | undefined
 }) {
   yield* input.plugin.trigger(
     "tool.execute.before",
@@ -199,7 +208,15 @@ const invokeChildTool = Effect.fn("CodeMode.invokeChildTool")(function* (input: 
     { args: input.args },
   )
   const result: CallToolResult = yield* Effect.gen(function* () {
-    yield* input.ctx.ask({ permission: input.entry.key, metadata: {}, patterns: ["*"], always: ["*"] })
+    yield* input.ctx.ask({
+      permission: input.entry.key,
+      metadata: {},
+      patterns: ["*"],
+      always: ["*"],
+      // Books the prompt on the child, not on the `execute` call that carries it.
+      ...(input.execution ? { [Permission.CodeModeChild]: input.execution.executionId } : {}),
+    })
+    input.execution?.executedNow()
     // Deliberately mirrors McpCatalog.convertTool's transport call so the MCP service stays free of tool-loop concerns.
     return yield* Effect.promise(async () => {
       const raw = await JolliMcpCall.run({ org: input.org }, () =>
@@ -286,26 +303,54 @@ export const CodeModeTool = Tool.define(
         const publish = () =>
           ctx.metadata({ title: CODE_MODE_TOOL, metadata: { toolCalls: calls.map((c) => ({ ...c })) } })
 
+        const parent = ToolActivity.fromExtra(ctx.extra)
         let childCalls = 0
-        const callTool = (entry: CatalogEntry) => (input: unknown) =>
-          Effect.gen(function* () {
-            childCalls += 1
-            const result = yield* invokeChildTool({
-              plugin,
-              entry,
-              args: (input ?? {}) as Record<string, unknown>,
-              callID: `${ctx.callID ?? entry.key}/${childCalls}`,
-              ctx,
-              org: bindingOrg(session),
-            })
-            return projectMcpResult(result, (attachment: Attachment) => void attachments.push(attachment))
-          }).pipe(
-            Effect.catchCause((cause) => {
-              if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
-              const error = Cause.squash(cause)
-              return Effect.fail(toolError(error instanceof Error ? error.message : String(error), error))
-            }),
-          )
+        /**
+         * One MCP call of the program, reported as a child of the `execute` call at the interpreter's index.
+         *
+         * ⚠ NO GAP BETWEEN OPENING THE CHILD AND ITS SETTLE, as in `ToolActivity.track`: a child opened after its
+         * parent settled reports only when it is settled. The settle reads the exit before `catchCause` turns it into
+         * the program's error, so a refused prompt still ends the child denied.
+         */
+        const callTool =
+          (entry: CatalogEntry): Run =>
+          (input, call) =>
+            Effect.uninterruptibleMask((restore) =>
+              Clock.currentTimeMillis.pipe(
+                Effect.flatMap((startedAt) => {
+                  // ⚠ THE SERVER THE TOOL CAME FROM, NOT THE ONE ITS NAME'S LONGEST PREFIX SUGGESTS: with `git` and
+                  // `git_lab` both connected, `git_lab_search` is git's `lab_search` or git_lab's `search`, and only
+                  // the tool itself knows which client this call runs on.
+                  const ref = activityRef(entry)
+                  const execution = parent?.child(call.index, ref, startedAt)
+                  return restore(
+                    Effect.gen(function* () {
+                      childCalls += 1
+                      const result = yield* invokeChildTool({
+                        plugin,
+                        entry,
+                        args: (input ?? {}) as Record<string, unknown>,
+                        callID: `${ctx.callID ?? entry.key}/${childCalls}`,
+                        ctx,
+                        org: bindingOrg(session),
+                        execution,
+                      })
+                      return projectMcpResult(result, (attachment: Attachment) => void attachments.push(attachment))
+                    }),
+                  ).pipe(
+                    Effect.onExit((exit) =>
+                      execution ? execution.settle(ToolActivity.endOf(exit, ctx.abort)) : Effect.void,
+                    ),
+                  )
+                }),
+              ),
+            ).pipe(
+              Effect.catchCause((cause) => {
+                if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
+                const error = Cause.squash(cause)
+                return Effect.fail(toolError(error instanceof Error ? error.message : String(error), error))
+              }),
+            )
 
         const runtime = CodeMode.make({
           tools: toolTree(

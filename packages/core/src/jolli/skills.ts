@@ -86,6 +86,27 @@ const scopeOf = (credential: JolliStore.Row | undefined) =>
     ? { ...parseJolliUrl(credential.base_url), identity: credential.cache_key }
     : undefined
 
+/** The catalog of `session` under the signed-in scope, as {@link list} files it. */
+const catalogKey = (
+  scope: NonNullable<ReturnType<typeof scopeOf>>,
+  session: Session,
+  binding: ReturnType<typeof courseBindingOf>,
+) => JSON.stringify([scope.origin, scope.tenantSlug, scope.identity, session.id, binding])
+
+/**
+ * Whether `name` is a course skill in the catalog {@link list} last loaded for `session` under the current sign-in.
+ * Never loads it, never fails: no catalog loaded, or one that failed to load, knows no name.
+ */
+export const known = (jolli: JolliSession.Interface, session: Session | undefined, name: string) =>
+  Effect.gen(function* () {
+    const binding = courseBindingOf(session)
+    if (!session || !parseCourseBinding(binding)) return false
+    const scope = scopeOf(yield* jolli.current())
+    if (!scope) return false
+    const value = catalogs.get(jolli)?.get(catalogKey(scope, session, binding))?.value
+    return value !== undefined && Result.isSuccess(value) && value.success.some((skill) => skill.toolName === name)
+  }).pipe(Effect.catchCause(() => Effect.succeed(false)))
+
 /** Refresh per user turn; cache refusals briefly and preserve warm metadata on transient failures. */
 export const list = (
   jolli: JolliSession.Interface,
@@ -108,7 +129,7 @@ export const list = (
     }
     const cache = catalogs.get(jolli) ?? new Map<string, CatalogEntry>()
     catalogs.set(jolli, cache)
-    const key = JSON.stringify([scope.origin, scope.tenantSlug, scope.identity, session.id, binding])
+    const key = catalogKey(scope, session, binding)
     const entry: CatalogEntry = cache.get(key) ?? { sessionId: session.id, checkedAt: 0 }
     cache.set(key, entry)
     if (cache.size > 128) cache.delete(cache.keys().next().value!)

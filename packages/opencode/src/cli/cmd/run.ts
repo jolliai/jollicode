@@ -30,6 +30,7 @@ import { createOpencodeClient, type OpencodeClient, type ToolPart } from "@openc
 import { FormatError, FormatUnknownError } from "../error"
 import { INTERACTIVE_INPUT_ERROR, resolveInteractiveStdin } from "./run/runtime.stdin"
 import { RunCourseSession } from "./run/course-session"
+import { RunToolActivityNotice } from "./run/tool-activity-notice"
 
 type ModelInput = Parameters<OpencodeClient["session"]["prompt"]>[0]["model"]
 
@@ -77,6 +78,8 @@ type SessionInfo = {
   // Under lockdown: the model the course opened the session on, and its assistant's grant.
   model?: ModelInput
   grant?: readonly string[] | null
+  /** The org-scoped course the session is bound to; undefined for an unbound one. */
+  courseId?: string
 }
 
 function inline(info: Inline) {
@@ -519,6 +522,7 @@ export const RunCommand = effectCmd({
               title: forked.data?.title ?? current.data.title,
               directory: forked.data?.directory ?? current.data.directory,
               grant,
+              courseId: courseBindingOf(current.data)?.courseId,
             }
           }
 
@@ -527,6 +531,7 @@ export const RunCommand = effectCmd({
             title: current.data.title,
             directory: current.data.directory,
             grant,
+            courseId: courseBindingOf(current.data)?.courseId,
           }
         }
 
@@ -553,6 +558,7 @@ export const RunCommand = effectCmd({
             title: forked.data?.title ?? base.title,
             directory: forked.data?.directory ?? base.directory,
             grant,
+            courseId: courseBindingOf(base)?.courseId,
           }
         }
 
@@ -562,6 +568,7 @@ export const RunCommand = effectCmd({
             title: base.title,
             directory: base.directory,
             grant,
+            courseId: courseBindingOf(base)?.courseId,
           }
         }
 
@@ -576,6 +583,7 @@ export const RunCommand = effectCmd({
             opener: opened.opener,
             model: opened.model,
             grant: opened.grant,
+            courseId: course.binding.courseId,
           }
         }
 
@@ -970,6 +978,7 @@ export const RunCommand = effectCmd({
             UI.println(text)
             UI.empty()
           })
+          await RunToolActivityNotice.toolActivityNotice(client, sess.courseId)
 
           const events = await client.event.subscribe()
           const completed = loop(client, events).catch((e) => {
@@ -1016,6 +1025,7 @@ export const RunCommand = effectCmd({
           return
         }
 
+        await RunToolActivityNotice.toolActivityNotice(client, sess.courseId)
         const { runInteractiveMode } = await import("./run/runtime")
         try {
           await runInteractiveMode({
@@ -1065,6 +1075,10 @@ export const RunCommand = effectCmd({
       const model = pick(args.model) ?? course?.model
 
       if (interactive && !args.attach && !args.session && !args.continue) {
+        await RunToolActivityNotice.toolActivityNotice(
+          createOpencodeClient({ baseUrl: "http://opencode.internal", fetch: localFetch, directory }),
+          course?.binding.courseId,
+        )
         const { runInteractiveLocalMode } = await import("./run/runtime")
 
         try {

@@ -3,6 +3,11 @@ import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 export const dict = {
+  "jolli.toolActivity.title": "Kursuse tegevusaruanne",
+  "jolli.toolActivity.notice":
+    "Jolli Code saadab teie õppeasutusele tegevusaruande teie kursuse seansside kohta. Aruanne sisaldab tööriistade nimesid, kellaaegu ja tulemusi. See ei sisalda koodi, käsutekste, failide sisu ega sõnumeid.",
+  "jolli.toolActivity.accountNote":
+    "Kui teie õppeasutus tegevusaruande sisse lülitab, saadab Jolli Code sellele tegevusaruande teie kursuse seansside kohta. Aruanne sisaldab tööriistade nimesid, kellaaegu ja tulemusi. See ei sisalda koodi, käsutekste, failide sisu ega sõnumeid.",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

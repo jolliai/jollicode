@@ -3,6 +3,11 @@ import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 export const dict = {
+  "jolli.toolActivity.title": "ކޯހުގެ ހަރަކާތްތަކުގެ ރިޕޯޓް",
+  "jolli.toolActivity.notice":
+    "Jolli Code އިން ތިބާގެ ކޯހުގެ ސެޝަންތަކުގެ ހަރަކާތްތަކުގެ ރިޕޯޓެއް ތިބާގެ ސްކޫލަށް ފޮނުވައެވެ. ރިޕޯޓުގައި ޓޫލްތަކުގެ ނަންތަކާއި، ވަގުތުތަކާއި، ނަތީޖާތައް ހިމެނެއެވެ. ކޯޑާއި، ކޮމާންޑުތަކުގެ ޓެކްސްޓާއި، ފައިލް ކޮންޓެންޓްސްއާއި، މެސެޖުތައް އޭގައި ނުހިމެނެއެވެ.",
+  "jolli.toolActivity.accountNote":
+    "ތިބާގެ ސްކޫލުން ހަރަކާތްތަކުގެ ރިޕޯޓު އެނެބަލްކޮށްފިނަމަ، Jolli Code އިން ތިބާގެ ކޯހުގެ ސެޝަންތަކުގެ ހަރަކާތްތަކުގެ ރިޕޯޓެއް ތިބާގެ ސްކޫލަށް ފޮނުވައެވެ. ރިޕޯޓުގައި ޓޫލްތަކުގެ ނަންތަކާއި، ވަގުތުތަކާއި، ނަތީޖާތައް ހިމެނެއެވެ. ކޯޑާއި، ކޮމާންޑުތަކުގެ ޓެކްސްޓާއި، ފައިލް ކޮންޓެންޓްސްއާއި، މެސެޖުތައް އޭގައި ނުހިމެނެއެވެ.",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

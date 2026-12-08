@@ -9,6 +9,7 @@ import { MessageV2 } from "./message-v2"
 import { SessionRevert } from "./revert"
 import { Session } from "./session"
 import { Agent } from "../agent/agent"
+import { Skill } from "@/skill"
 import { Provider } from "@/provider/provider"
 
 import { type Tool as AITool, tool, jsonSchema } from "ai"
@@ -65,7 +66,7 @@ import { SessionReminders } from "./reminders"
 import { SessionTools } from "./tools"
 import { LLMEvent } from "@opencode-ai/llm"
 import { courseBindingOf } from "@opencode-ai/core/jolli/binding"
-import { bindingOrg } from "@opencode-ai/core/jolli/org-scoped-id"
+import { bindingOrg, parseCourseBinding } from "@opencode-ai/core/jolli/org-scoped-id"
 import {
   codingAttemptCancellation,
   codingAttemptTracker,
@@ -77,7 +78,9 @@ import { CourseSources } from "./course-sources"
 import { isJolliProviderId } from "@opencode-ai/core/jolli/gateway-config"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
 import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
+import { JolliToolActivity } from "@opencode-ai/core/jolli/tool-activity"
 import { EgressGuard } from "@/jolli/egress-guard"
+import { ToolActivity } from "@/jolli/tool-activity"
 import { syncTitle } from "@opencode-ai/core/jolli/title"
 import {
   acknowledgedRevertRevisions,
@@ -203,6 +206,7 @@ const layer = Layer.effect(
     const status = yield* SessionStatus.Service
     const sessions = yield* Session.Service
     const agents = yield* Agent.Service
+    const skillCatalog = yield* Skill.Service
     const provider = yield* Provider.Service
     const processor = yield* SessionProcessor.Service
     const compaction = yield* SessionCompaction.Service
@@ -229,6 +233,21 @@ const layer = Layer.effect(
     const database = yield* Database.Service
     const jolli = yield* JolliSession.Service
     const egressRules = yield* JolliEgressRuleStore.Service
+    const toolActivity = yield* JolliToolActivity.Service
+    /**
+     * ⚠ THE FLUSH ON SESSION IDLE NEVER HOLDS UP WHAT IT FOLLOWS. It is forked detached and interruptible from the
+     * uninterruptible release of a run and the uninterruptible tail of a `!` command, and every cause is caught:
+     * a send that hangs or fails is the reporter's to log, never the turn's or the shell's.
+     */
+    const flushOnIdle = Effect.suspend(() => toolActivity.flush()).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Jolli: tool activity flush on idle failed", {
+          error: ToolActivity.errorName(Cause.squash(cause)),
+        }),
+      ),
+      Effect.forkDetach({ uninterruptible: false }),
+      Effect.asVoid,
+    )
     const { db } = database
     const ops = Effect.fn("SessionPrompt.ops")(function* () {
       return {
@@ -450,120 +469,167 @@ const layer = Layer.effect(
         subagent_type: task.agent,
         command: task.command,
       }
-      yield* plugin.trigger(
-        "tool.execute.before",
-        { tool: TaskTool.id, sessionID, callID: part.id },
-        { args: taskArgs },
-      )
-
-      const taskAgent = yield* agents.get(task.agent)
-      if (!taskAgent) {
-        const available = (yield* agents.list()).filter((a) => !a.hidden).map((a) => a.name)
-        const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
-        const error = new NamedError.Unknown({ message: `Agent not found: "${task.agent}".${hint}` })
-        yield* events.publish(Session.Event.Error, { sessionID, error: error.toObject() })
-        throw error
-      }
-
-      // Count a subtask command once, on the side whose requests reach the Jolli gateway: the child
-      // session does the command's work, so it carries the command when it runs on Jolli (TaskTool
-      // picks the agent's model over taskModel the same way); otherwise the parent's follow-up does.
-      const childCommand = isJolliProviderId((taskAgent.model ?? taskModel).providerID) ? task.command : undefined
       // TaskTool can fail before the child admits its prompt (creating the session, a missing assistant
       // message), so the child counts as carrying the command only once its prompt went through.
       let childCarried = false
-      const policy =
-        isJolliProviderId(model.providerID) && EgressGuard.ready
-          ? yield* egressRules.prepare(bindingOrg(session))
-          : undefined
-      const childOps: TaskPromptOps = {
-        ...promptOps,
-        commandParent: {
-          providerID: model.providerID,
-          mode: policy?.readMode ?? Effect.succeed("unknown"),
-        },
-        prompt: (request) =>
-          promptOps
-            .prompt(
-              // The child's prompt is the one the student asked for, not one the agent wrote. The ranges were
-              // taken on the text the command expanded to, so a plugin that rewrote it leaves the whole
-              // prompt the student's. Anything else TaskTool sends goes to this session as it was.
-              request.sessionID === sessionID ? request : { ...request, typed },
-            )
-            .pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  if (request.command !== undefined) childCarried = true
-                }),
-              ),
-            ),
-      }
-
       let error: Error | undefined
-      const taskAbort = new AbortController()
-      const result = yield* taskTool
-        .execute(taskArgs, {
-          agent: task.agent,
-          messageID: assistantMessage.id,
-          sessionID,
-          abort: taskAbort.signal,
-          callID: part.callID,
-          extra: { bypassAgentCheck: true, promptOps: childOps, command: childCommand },
-          messages: msgs,
-          metadata: (val: { title?: string; metadata?: Record<string, any> }) =>
-            Effect.gen(function* () {
+      // ⚠ THE SUBTASK'S OWN SETTLES DECIDE ITS OUTCOME. A failed run is caught below and never fails this body, so
+      // `track` alone would report it completed: the body settles the record as the run ends — interrupted on an
+      // interrupt or a cancelled child, failed with any other caught error, completed otherwise — and on an unknown
+      // agent. `track` opens the record and installs its settle with no gap between, and that settle — the first
+      // wins — covers only an exit before the body's own.
+      const result = yield* ToolActivity.track(
+        {
+          session,
+          tool: TaskTool.id,
+          args: taskArgs,
+          initiator: "user",
+          guard: "not_applicable",
+          call: { messageID: assistantMessage.id, callID: part.callID },
+          providerId: taskModel.providerID,
+          modelId: taskModel.id,
+        },
+        undefined,
+        (execution) =>
+          Effect.gen(function* () {
+            yield* plugin.trigger(
+              "tool.execute.before",
+              { tool: TaskTool.id, sessionID, callID: part.callID },
+              { args: taskArgs },
+            )
+
+            const taskAgent = yield* agents.get(task.agent)
+            if (!taskAgent) {
+              const available = (yield* agents.list()).filter((a) => !a.hidden).map((a) => a.name)
+              const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
+              const unknown = new NamedError.Unknown({ message: `Agent not found: "${task.agent}".${hint}` })
+              yield* events.publish(Session.Event.Error, { sessionID, error: unknown.toObject() })
               // Created running, so never pending: the guard is for the type.
-              if (part.state.status === "pending") return
-              part = yield* sessions.updatePart({
-                ...part,
-                type: "tool",
-                state: {
-                  ...part.state,
-                  ...val,
-                  metadata: { ...(val.metadata ?? part.state.metadata), ...studentCall },
-                },
-              } satisfies SessionV1.ToolPart)
-            }),
-          ask: (req: any) =>
-            permission
-              .ask({
-                ...req,
-                sessionID,
-                ruleset: Permission.merge(taskAgent.permission, session.permission ?? []),
-              })
-              .pipe(Effect.orDie),
-        })
-        .pipe(
-          Effect.catchCause((cause) => {
-            const defect = Cause.squash(cause)
-            error = defect instanceof Error ? defect : new Error(String(defect))
-            return Effect.logError("subtask execution failed", {
-              error,
-              agent: task.agent,
-              description: task.description,
-            })
-          }),
-          Effect.onInterrupt(() =>
-            Effect.gen(function* () {
-              taskAbort.abort()
-              assistantMessage.finish = "tool-calls"
-              assistantMessage.time.completed = Date.now()
-              yield* sessions.updateMessage(assistantMessage)
               if (part.state.status === "running") {
-                yield* sessions.updatePart({
+                part = yield* sessions.updatePart({
                   ...part,
                   state: {
                     status: "error",
-                    error: "Cancelled",
+                    error: unknown.data.message,
                     time: { start: part.state.time.start, end: Date.now() },
                     metadata: part.state.metadata,
                     input: part.state.input,
                   },
                 } satisfies SessionV1.ToolPart)
               }
-            }),
-          ),
-        )
+              if (execution) yield* execution.settle({ aborted: false, error: unknown })
+              throw unknown
+            }
+
+            // Count a subtask command once, on the side whose requests reach the Jolli gateway: the child
+            // session does the command's work, so it carries the command when it runs on Jolli (TaskTool
+            // picks the agent's model over taskModel the same way); otherwise the parent's follow-up does.
+            const childCommand = isJolliProviderId((taskAgent.model ?? taskModel).providerID) ? task.command : undefined
+            const policy =
+              isJolliProviderId(model.providerID) && EgressGuard.ready
+                ? yield* egressRules.prepare(bindingOrg(session))
+                : undefined
+            const childOps: TaskPromptOps = {
+              ...promptOps,
+              commandParent: {
+                providerID: model.providerID,
+                mode: policy?.readMode ?? Effect.succeed("unknown"),
+              },
+              prompt: (request) =>
+                promptOps
+                  .prompt(
+                    // The child's prompt is the one the student asked for, not one the agent wrote. The ranges
+                    // were taken on the text the command expanded to, so a plugin that rewrote it leaves the
+                    // whole prompt the student's. Anything else TaskTool sends goes to this session as it was.
+                    request.sessionID === sessionID ? request : { ...request, typed },
+                  )
+                  .pipe(
+                    Effect.tap(() =>
+                      Effect.sync(() => {
+                        if (request.command !== undefined) childCarried = true
+                      }),
+                    ),
+                  ),
+            }
+
+            const taskAbort = new AbortController()
+            execution?.executedNow()
+            const ran = yield* taskTool
+              .execute(taskArgs, {
+                agent: task.agent,
+                messageID: assistantMessage.id,
+                sessionID,
+                abort: taskAbort.signal,
+                callID: part.callID,
+                extra: { bypassAgentCheck: true, promptOps: childOps, command: childCommand },
+                messages: msgs,
+                metadata: (val: { title?: string; metadata?: Record<string, any> }) =>
+                  Effect.gen(function* () {
+                    // Created running, so never pending: the guard is for the type.
+                    if (part.state.status === "pending") return
+                    part = yield* sessions.updatePart({
+                      ...part,
+                      type: "tool",
+                      state: {
+                        ...part.state,
+                        ...val,
+                        metadata: { ...(val.metadata ?? part.state.metadata), ...studentCall },
+                      },
+                    } satisfies SessionV1.ToolPart)
+                  }),
+                ask: (req) =>
+                  ToolActivity.bookAsk(
+                    execution,
+                    {
+                      ...req,
+                      sessionID,
+                      tool: { messageID: assistantMessage.id, callID: part.callID },
+                      ruleset: Permission.merge(taskAgent.permission, session.permission ?? []),
+                    },
+                    permission.ask,
+                  ).pipe(Effect.orDie),
+              })
+              .pipe(
+                Effect.catchCause((cause) => {
+                  const defect = Cause.squash(cause)
+                  error = defect instanceof Error ? defect : new Error(String(defect))
+                  return Effect.logError("subtask execution failed", {
+                    error,
+                    agent: task.agent,
+                    description: task.description,
+                  })
+                }),
+                Effect.onInterrupt(() =>
+                  Effect.gen(function* () {
+                    if (execution) yield* execution.settle({ aborted: true })
+                    taskAbort.abort()
+                    assistantMessage.finish = "tool-calls"
+                    assistantMessage.time.completed = Date.now()
+                    yield* sessions.updateMessage(assistantMessage)
+                    if (part.state.status === "running") {
+                      yield* sessions.updatePart({
+                        ...part,
+                        state: {
+                          status: "error",
+                          error: "Cancelled",
+                          time: { start: part.state.time.start, end: Date.now() },
+                          metadata: part.state.metadata,
+                          input: part.state.input,
+                        },
+                      } satisfies SessionV1.ToolPart)
+                    }
+                  }),
+                ),
+              )
+            // A cancelled child fails the run with `TaskError.Cancelled`, which settles the record as interrupted.
+            if (execution) yield* execution.settle({ aborted: false, error })
+            return ran
+          }),
+      ).pipe(
+        Effect.provideService(JolliToolActivity.Service, toolActivity),
+        // The catalog the record's `ref` is checked against.
+        Effect.provideService(Agent.Service, agents),
+      )
 
       const attachments = result?.attachments?.map((attachment) => ({
         ...attachment,
@@ -574,7 +640,7 @@ const layer = Layer.effect(
 
       yield* plugin.trigger(
         "tool.execute.after",
-        { tool: TaskTool.id, sessionID, callID: part.id, args: taskArgs },
+        { tool: TaskTool.id, sessionID, callID: part.callID, args: taskArgs },
         result,
       )
 
@@ -741,7 +807,7 @@ const layer = Layer.effect(
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const markReady = ready ? ready.open.pipe(Effect.asVoid) : Effect.void
-          const { msg, part, cwd } = yield* Effect.gen(function* () {
+          const { msg, part, cwd, session, started } = yield* Effect.gen(function* () {
             const ctx = yield* InstanceState.context
             const messageID = input.messageID ?? MessageID.ascending()
             yield* admissionMutex.withLock(messageID)(existingAdmission(input.sessionID, messageID, "shell"))
@@ -805,79 +871,108 @@ const layer = Layer.effect(
               },
             }
             yield* sessions.updatePart(part)
-            return { msg, part, cwd: ctx.directory }
+            const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
+            return { msg, part, cwd: ctx.directory, session, started }
           }).pipe(Effect.ensuring(markReady))
 
-          const cfg = yield* config.get()
-          const sh = Shell.preferred(cfg.shell)
-          const args = Shell.args(sh, input.command, cwd)
-          let output = ""
-          let aborted = false
+          // ⚠ THE COMMAND'S OWN SETTLE DECIDES ITS OUTCOME. It runs as `finish` ends and carries the exit code, which
+          // `track` cannot see. `track` opens the record and installs its settle with no gap between, and that settle
+          // — the first wins — covers only a defect before the command's own. The command text is never reported.
+          return yield* ToolActivity.track(
+            {
+              session,
+              tool: ShellID.ToolID,
+              args: {},
+              initiator: "user",
+              guard: "not_applicable",
+              call: { messageID: msg.id, callID: part.callID },
+              providerId: msg.providerID,
+              modelId: msg.modelID,
+              startedAt: started,
+            },
+            undefined,
+            (execution) =>
+              Effect.gen(function* () {
+                const cfg = yield* config.get()
+                const sh = Shell.preferred(cfg.shell)
+                const args = Shell.args(sh, input.command, cwd)
+                let output = ""
+                let aborted = false
 
-          const finish = Effect.uninterruptible(
-            Effect.gen(function* () {
-              if (aborted) {
-                output += "\n\n" + ["<metadata>", "User aborted the command", "</metadata>"].join("\n")
-              }
-              const completed = Date.now()
-              if (!msg.time.completed) {
-                msg.time.completed = completed
-                yield* sessions.updateMessage(msg)
-              }
-              if (part.state.status === "running") {
-                part.state = {
-                  status: "completed",
-                  time: { ...part.state.time, end: completed },
-                  input: part.state.input,
-                  title: "",
-                  metadata: { ...studentCommand, output },
-                  output,
+                const finish = Effect.uninterruptible(
+                  Effect.gen(function* () {
+                    if (aborted) {
+                      output += "\n\n" + ["<metadata>", "User aborted the command", "</metadata>"].join("\n")
+                    }
+                    const completed = Date.now()
+                    if (!msg.time.completed) {
+                      msg.time.completed = completed
+                      yield* sessions.updateMessage(msg)
+                    }
+                    if (part.state.status === "running") {
+                      part.state = {
+                        status: "completed",
+                        time: { ...part.state.time, end: completed },
+                        input: part.state.input,
+                        title: "",
+                        metadata: { ...studentCommand, output },
+                        output,
+                      }
+                      yield* sessions.updatePart(part)
+                    }
+                  }),
+                )
+
+                const exit = yield* restore(
+                  Effect.gen(function* () {
+                    const shellEnv = yield* plugin.trigger(
+                      "shell.env",
+                      { cwd, sessionID: input.sessionID, callID: part.callID },
+                      { env: {} },
+                    )
+                    const cmd = ChildProcess.make(sh, args, {
+                      cwd,
+                      extendEnv: true,
+                      env: { ...shellEnv.env, TERM: "dumb" },
+                      stdin: "ignore",
+                      forceKillAfter: "3 seconds",
+                    })
+                    const handle = yield* spawner.spawn(cmd)
+                    execution?.executedNow()
+                    yield* Stream.runForEach(Stream.decodeText(handle.all), (chunk) =>
+                      Effect.gen(function* () {
+                        output += chunk
+                        if (part.state.status === "running") {
+                          part.state.metadata = { ...studentCommand, output }
+                          yield* sessions.updatePart(part)
+                        }
+                      }),
+                    )
+                    return yield* handle.exitCode
+                  }).pipe(Effect.scoped, Effect.orDie),
+                ).pipe(Effect.exit)
+
+                if (Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause) && !Cause.hasDies(exit.cause)) {
+                  aborted = true
                 }
-                yield* sessions.updatePart(part)
-              }
-            }),
-          )
+                yield* finish
+                // A failed spawn and a non-zero exit both report failed; only the former leaves `executed` false.
+                if (execution)
+                  yield* execution.settle({
+                    aborted,
+                    error: ToolActivity.endOf(exit, undefined).error,
+                    shellFailed: !aborted && (Exit.isFailure(exit) || exit.value !== 0),
+                  })
 
-          const exit = yield* restore(
-            Effect.gen(function* () {
-              const shellEnv = yield* plugin.trigger(
-                "shell.env",
-                { cwd, sessionID: input.sessionID, callID: part.callID },
-                { env: {} },
-              )
-              const cmd = ChildProcess.make(sh, args, {
-                cwd,
-                extendEnv: true,
-                env: { ...shellEnv.env, TERM: "dumb" },
-                stdin: "ignore",
-                forceKillAfter: "3 seconds",
-              })
-              const handle = yield* spawner.spawn(cmd)
-              yield* Stream.runForEach(Stream.decodeText(handle.all), (chunk) =>
-                Effect.gen(function* () {
-                  output += chunk
-                  if (part.state.status === "running") {
-                    part.state.metadata = { ...studentCommand, output }
-                    yield* sessions.updatePart(part)
-                  }
-                }),
-              )
-              yield* handle.exitCode
-            }).pipe(Effect.scoped, Effect.orDie),
-          ).pipe(Effect.exit)
+                if (Exit.isFailure(exit) && !aborted && !Cause.hasInterruptsOnly(exit.cause)) {
+                  return yield* Effect.failCause(exit.cause)
+                }
 
-          if (Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause) && !Cause.hasDies(exit.cause)) {
-            aborted = true
-          }
-          yield* finish
-
-          if (Exit.isFailure(exit) && !aborted && !Cause.hasInterruptsOnly(exit.cause)) {
-            return yield* Effect.failCause(exit.cause)
-          }
-
-          return { info: msg, parts: [part] }
+                return { info: msg, parts: [part] }
+              }),
+          ).pipe(Effect.provideService(JolliToolActivity.Service, toolActivity))
         }),
-      )
+      ).pipe(Effect.ensuring(flushOnIdle))
     })
 
     const getModel = Effect.fn("SessionPrompt.getModel")(function* (
@@ -1417,11 +1512,16 @@ const layer = Layer.effect(
         let providerStepIndex = 0
         const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
         const clientAttemptID = randomUUID()
+        // As the run ends, the session goes idle: what it captured is sent now rather than on the next timer.
         const attempt = yield* Effect.acquireRelease(
           Effect.sync(() => codingAttemptTracker(sessionID)),
-          (tracker) => Effect.sync(() => tracker.clear()),
+          (tracker) => Effect.sync(() => tracker.clear()).pipe(Effect.andThen(flushOnIdle)),
         )
         const courseBinding = courseBindingOf(session)
+        // Reads the org's reporting settings beside the run, never in its way. A binding that does not parse names
+        // no org to report to, so it reports nothing, as `ToolActivity.open` records nothing for it.
+        const reportedCourse = parseCourseBinding(courseBinding)
+        if (reportedCourse) yield* toolActivity.sessionStarted(reportedCourse.org)
         // A course server that failed since the last message gets its chance to come back before the
         // tool list is read; see `CourseServer`.
         if (courseBinding) yield* CourseServer.ensure(scope).pipe(Effect.provideService(MCP.Service, mcp))
@@ -1603,6 +1703,10 @@ const layer = Layer.effect(
                   }).pipe(
                     Effect.provideService(JolliSession.Service, jolli),
                     Effect.provideService(JolliEgressRuleStore.Service, egressRules),
+                    Effect.provideService(JolliToolActivity.Service, toolActivity),
+                    // The catalogs a skill or subagent call's activity `ref` is checked against.
+                    Effect.provideService(Agent.Service, agents),
+                    Effect.provideService(Skill.Service, skillCatalog),
                     Effect.provideService(Session.Service, sessions),
                     Effect.provideService(Plugin.Service, plugin),
                     Effect.provideService(Permission.Service, permission),
@@ -1615,12 +1719,15 @@ const layer = Layer.effect(
                   MessageV2.toModelMessagesEffect(msgs, target),
                 ])
                 if (format.type === "json_schema") {
-                  resolved.tools["StructuredOutput"] = createStructuredOutputTool({
-                    schema: format.schema,
-                    onSuccess(output) {
-                      structured = output
-                    },
-                  })
+                  resolved.tools["StructuredOutput"] = resolved.tracked(
+                    "StructuredOutput",
+                    createStructuredOutputTool({
+                      schema: format.schema,
+                      onSuccess(output) {
+                        structured = output
+                      },
+                    }),
+                  )
                 }
                 const system = [
                   ...env,
@@ -1679,7 +1786,9 @@ const layer = Layer.effect(
               toolChoice: format.type === "json_schema" ? "required" : undefined,
               revert: carried,
               onModelSwitchPrepare: prepareForModel,
-              onJolliAdmitted: () => askTitle,
+              // The gateway now holds this session, so its held tool activity may be sent. A subagent's session
+              // is its own: it is known only once a step of its own run is admitted.
+              onJolliAdmitted: () => askTitle.pipe(Effect.andThen(toolActivity.gatewayKnown(sessionID))),
               onJolliRevertResponse: carried
                 ? (headers) => {
                     const revisions = acknowledgedRevertRevisions(carried, headers)
@@ -2158,12 +2267,14 @@ export const node = LayerNode.make({
     SessionRevert.node,
     SessionSummary.node,
     SystemPrompt.node,
+    Skill.node,
     LLM.node,
     EventV2Bridge.node,
     RuntimeFlags.node,
     Database.node,
     JolliSession.node,
     JolliEgressRuleStore.node,
+    JolliToolActivity.node,
   ],
 })
 

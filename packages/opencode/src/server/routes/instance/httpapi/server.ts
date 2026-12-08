@@ -89,6 +89,7 @@ import { experimentalHandlers } from "./handlers/experimental"
 import { fileHandlers } from "./handlers/file"
 import { globalHandlers } from "./handlers/global"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
+import { JolliToolActivity } from "@opencode-ai/core/jolli/tool-activity"
 import { jolliHandlers } from "./handlers/jolli"
 import { instanceHandlers } from "./handlers/instance"
 import { mcpHandlers } from "./handlers/mcp"
@@ -220,6 +221,9 @@ const app = LayerNode.group([
   // The Jolli credential store and its refresh machinery. `Config.node` and the `/jolli/course`
   // handler both resolve the signed-in student through it.
   JolliSession.node,
+  // The tool activity notice the root jolli handlers serve. Global, so this is the one instance
+  // `SessionPrompt` reports through as well.
+  JolliToolActivity.node,
   Config.node,
   Env.node,
   Git.node,

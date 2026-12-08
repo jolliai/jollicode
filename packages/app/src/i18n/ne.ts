@@ -3,6 +3,11 @@ import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 export const dict: Record<string, string> = {
+  "jolli.toolActivity.title": "पाठ्यक्रम गतिविधि रिपोर्ट",
+  "jolli.toolActivity.notice":
+    "Jolli Code ले तपाईंको विद्यालयलाई तपाईंका पाठ्यक्रम सत्रहरूको गतिविधि रिपोर्ट पठाउँछ। रिपोर्टमा उपकरणका नाम, समय र परिणामहरू समावेश हुन्छन्। यसमा कोड, आदेशको पाठ, फाइल सामग्री र सन्देशहरू समावेश हुँदैनन्।",
+  "jolli.toolActivity.accountNote":
+    "तपाईंको विद्यालयले गतिविधि रिपोर्ट सक्षम गरेमा, Jolli Code ले तपाईंको विद्यालयलाई तपाईंका पाठ्यक्रम सत्रहरूको गतिविधि रिपोर्ट पठाउँछ। रिपोर्टमा उपकरणका नाम, समय र परिणामहरू समावेश हुन्छन्। यसमा कोड, आदेशको पाठ, फाइल सामग्री र सन्देशहरू समावेश हुँदैनन्।",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

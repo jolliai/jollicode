@@ -22,5 +22,8 @@ declare module "virtual:opencode-server" {
     export type Info = import("../../../opencode/dist/types/src/node").Config.Info
   }
   export const pinGateway: typeof import("../../../opencode/dist/types/src/node").pinGateway
+  export namespace JolliToolActivityExit {
+    export const flush: typeof import("../../../opencode/dist/types/src/node").JolliToolActivityExit.flush
+  }
   export const bootstrap: typeof import("../../../opencode/dist/types/src/node").bootstrap
 }

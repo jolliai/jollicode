@@ -166,6 +166,10 @@ import type {
   JolliShareRemoveResponses,
   JolliShareResponses,
   JolliShareSubject,
+  JolliToolActivityNoticeAcknowledgeErrors,
+  JolliToolActivityNoticeAcknowledgeResponses,
+  JolliToolActivityNoticeErrors,
+  JolliToolActivityNoticeResponses,
   JolliTurnInErrors,
   JolliTurnInResponses,
   LocationRef,
@@ -2447,6 +2451,70 @@ export class Jolli extends HeyApiClient {
       url: "/jolli/assignment/{courseId}/{assignmentId}/turn-in",
       ...options,
       ...params,
+    })
+  }
+
+  /**
+   * Read the tool activity notice
+   *
+   * Whether the student still has to be shown the notice that Jolli Code reports tool activity for the org of `courseId`, with its version and text. A missing or bare course id is the home org. `signIn` names, opaquely, the sign-in the notice was read for; acknowledging hands it back.
+   */
+  public toolActivityNotice<ThrowOnError extends boolean = false>(
+    parameters?: {
+      courseId?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams([parameters], [{ args: [{ in: "query", key: "courseId" }] }])
+    return (options?.client ?? this.client).get<
+      JolliToolActivityNoticeResponses,
+      JolliToolActivityNoticeErrors,
+      ThrowOnError
+    >({
+      url: "/jolli/tool-activity/notice",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Acknowledge the tool activity notice
+   *
+   * The student of `signIn` saw `version` of the notice for the org of `courseId`. Any version but the current one, or a `signIn` that is no longer the current sign-in, is ignored.
+   */
+  public toolActivityNoticeAcknowledge<ThrowOnError extends boolean = false>(
+    parameters?: {
+      courseId?: string
+      version?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+      signIn?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "body", key: "courseId" },
+            { in: "body", key: "version" },
+            { in: "body", key: "signIn" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      JolliToolActivityNoticeAcknowledgeResponses,
+      JolliToolActivityNoticeAcknowledgeErrors,
+      ThrowOnError
+    >({
+      url: "/jolli/tool-activity/notice",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 }

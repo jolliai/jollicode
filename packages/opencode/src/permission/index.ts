@@ -14,17 +14,46 @@ export const Event = PermissionV1.Event
 /** Attached by the local tool path check after canonical containment. */
 export const BuiltInExternalDirectory = Symbol("BuiltInExternalDirectory")
 
+/**
+ * Attached by the caller that books the ask on a tool call's activity record.
+ *
+ * ⚠ CALLED SYNCHRONOUSLY, RIGHT BEFORE `Event.Asked` IS PUBLISHED, AND ONLY WHEN A PROMPT IS SHOWN. An ask an
+ * allow rule answers, or a deny rule refuses, never calls it; the ask's own exit is what ends the prompt it opened.
+ */
+export const AskShown = Symbol("AskShown")
+
+/**
+ * Attached by a code-mode program's tool call: the execution id of the child its prompt is booked on.
+ *
+ * ⚠ A SYMBOL, NOT METADATA. The ask's metadata is published with the prompt to every client and plugin; this local
+ * id is the activity report's alone.
+ */
+export const CodeModeChild = Symbol("CodeModeChild")
+
 export type AskInput = PermissionV1.AskInput & {
   [BuiltInExternalDirectory]?: {
     grant: string
     aliases: ReadonlyMap<string, string>
   }
+  [AskShown]?: () => void
+  [CodeModeChild]?: string
 }
 
 export interface Interface {
   readonly ask: (input: AskInput) => Effect.Effect<void, PermissionV1.Error>
   readonly reply: (input: PermissionV1.ReplyInput) => Effect.Effect<void, PermissionV1.NotFoundError>
   readonly list: () => Effect.Effect<ReadonlyArray<PermissionV1.Request>>
+}
+
+/** The rejections the shutdown finalizer raised: nobody refused these asks, the instance closed with them open. */
+const closedAtShutdown = new WeakSet<PermissionV1.RejectedError>()
+
+/**
+ * Whether `error` is the rejection of an ask the instance closed with still open, rather than anyone's refusal.
+ * Callers that must not tell the two apart see the same `RejectedError` either way.
+ */
+export function rejectedAtShutdown(error: unknown): boolean {
+  return error instanceof PermissionV1.RejectedError && closedAtShutdown.has(error)
 }
 
 interface PendingEntry {
@@ -78,7 +107,9 @@ const layer = Layer.effect(
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
             for (const item of state.pending.values()) {
-              yield* Deferred.fail(item.deferred, new PermissionV1.RejectedError())
+              const error = new PermissionV1.RejectedError()
+              closedAtShutdown.add(error)
+              yield* Deferred.fail(item.deferred, error)
             }
             state.pending.clear()
           }),
@@ -141,6 +172,7 @@ const layer = Layer.effect(
 
       const deferred = yield* Deferred.make<void, PermissionV1.RejectedError | PermissionV1.CorrectedError>()
       pending.set(id, { info, deferred, onceOnly })
+      input[AskShown]?.()
       yield* events.publish(Event.Asked, info)
       return yield* Effect.ensuring(
         Deferred.await(deferred),

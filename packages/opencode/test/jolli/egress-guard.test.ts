@@ -5,7 +5,7 @@ import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { JOLLI_PROVIDER_IDS } from "@opencode-ai/core/jolli/gateway-config"
-import { refusalTag, refusalText } from "@opencode-ai/core/jolli/egress-marker"
+import { refusalTag, refusalText, type RefusalKind } from "@opencode-ai/core/jolli/egress-marker"
 import { isNetworkCommand } from "@opencode-ai/core/jolli/egress-outlets"
 import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
 import { ENGINE_VERSION, SCHEMA_VERSION } from "@opencode-ai/core/jolli/egress-rules"
@@ -218,6 +218,20 @@ function check(
   })
 }
 
+/** A refusal of `kind`, whatever its tag and body. */
+function refusedAs(kind: RefusalKind) {
+  return {
+    guard: "refused" as const,
+    refusal: kind,
+    refuse: expect.stringMatching(new RegExp(`^\\[jolli-egress-guard:${kind}:`)),
+  }
+}
+
+/** The text a verdict refuses its call with, or undefined when it lets the call run. */
+function refusalOf(verdict: EgressGuard.Verdict) {
+  return verdict.guard === "refused" ? verdict.refuse : undefined
+}
+
 function reportsOf(sessionID: string) {
   return reports.filter((report) => report.conversationId === sessionID)
 }
@@ -250,17 +264,25 @@ describe("jolli.egress-guard", () => {
   it.live("passes a call that is no outlet, or not on a Jolli provider", () =>
     Effect.gen(function* () {
       const call = step("enforce")
-      expect(yield* check(call, { tool: "read", args: { filePath: SECRET } })).toBeUndefined()
-      expect(yield* check(call, { args: { command: `echo ${SECRET}` } })).toBeUndefined()
-      expect(yield* check(call, { providerID: "anthropic" })).toBeUndefined()
+      expect(yield* check(call, { tool: "read", args: { filePath: SECRET } })).toEqual({ guard: "not_outlet" })
+      expect(yield* check(call, { args: { command: `echo ${SECRET}` } })).toEqual({ guard: "not_outlet" })
+      expect(yield* check(call, { providerID: "anthropic" })).toEqual({ guard: "not_outlet" })
     }),
   )
 
   it.live("passes under shadow", () =>
     Effect.gen(function* () {
       const call = step("shadow")
-      expect(yield* check(call)).toBeUndefined()
-      expect(yield* check(call, { toolIndex: undefined })).toBeUndefined()
+      expect(yield* check(call)).toEqual({ guard: "shadow" })
+      expect(yield* check(call, { toolIndex: undefined })).toEqual({ guard: "shadow" })
+    }),
+  )
+
+  it.live("reports off for a step whose egress mode is off", () =>
+    Effect.gen(function* () {
+      const call = step("off")
+      expect(yield* check(call)).toEqual({ guard: "off" })
+      expect(yield* check(call, { toolIndex: undefined })).toEqual({ guard: "off" })
     }),
   )
 
@@ -274,7 +296,7 @@ describe("jolli.egress-guard", () => {
           Effect.timeoutOption("30 millis"),
         )
         expect(Option.isSome(answer)).toBe(true)
-        if (Option.isSome(answer)) expect(answer.value).toBeUndefined()
+        if (Option.isSome(answer)) expect(answer.value).toEqual({ guard: "not_outlet" })
       }
     }),
   )
@@ -300,7 +322,7 @@ describe("jolli.egress-guard", () => {
       const answer = yield* check(call, { args: { command: `printf %s ${SECRET}` } }).pipe(
         Effect.provideService(JolliEgressRuleStore.Service, store),
       )
-      expect(answer?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      expect(answer).toEqual(refusedAs("refused"))
     }),
   )
 
@@ -317,7 +339,7 @@ describe("jolli.egress-guard", () => {
       const answer = yield* check(call, { args: { command: `printf %s ${SECRET}` } }).pipe(
         Effect.provideService(JolliEgressRuleStore.Service, store),
       )
-      expect(answer?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      expect(answer).toEqual(refusedAs("refused"))
     }),
   )
 
@@ -325,7 +347,7 @@ describe("jolli.egress-guard", () => {
     Effect.gen(function* () {
       const call = step("enforce")
       reportStatus.set(call.sessionID, 404)
-      expect((yield* check(call))?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      expect(yield* check(call)).toEqual(refusedAs("refused"))
       yield* waitForReports(call.sessionID, 1)
       yield* Effect.sleep("800 millis")
       expect(reportsOf(call.sessionID)).toHaveLength(1)
@@ -336,7 +358,7 @@ describe("jolli.egress-guard", () => {
     Effect.gen(function* () {
       const call = step("enforce")
       reportStatus.set(call.sessionID, 503)
-      expect((yield* check(call))?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      expect(yield* check(call)).toEqual(refusedAs("refused"))
       yield* waitForReports(call.sessionID, 3)
       const times = reportTimes.get(call.sessionID)!
       expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(150)
@@ -350,7 +372,7 @@ describe("jolli.egress-guard", () => {
     Effect.gen(function* () {
       const call = step("none")
       EgressSteps.bind(call.sessionID, call.assistantMessageID, bindingOf(undefined, call.requestId))
-      expect((yield* check(call))?.refuse).toStartWith("[jolli-egress-guard:unchecked:")
+      expect(yield* check(call)).toEqual(refusedAs("unchecked"))
     }),
   )
 
@@ -364,13 +386,11 @@ describe("jolli.egress-guard", () => {
           return mode
         })
         EgressSteps.bind(call.sessionID, call.assistantMessageID, bindingOf(undefined, call.requestId, readMode))
-        expect(yield* check(call, { tool: "read", args: {} })).toBeUndefined()
-        expect(yield* check(call, { args: { command: "pwd" } })).toBeUndefined()
+        expect(yield* check(call, { tool: "read", args: {} })).toEqual({ guard: "not_outlet" })
+        expect(yield* check(call, { args: { command: "pwd" } })).toEqual({ guard: "not_outlet" })
         expect(checks).toBe(0)
         const answer = yield* check({ ...call, messages: [] }, { tool: "websearch", args: { query: "geometry" } })
-        expect(answer?.refuse).toEqual(
-          mode === "off" || mode === "shadow" ? undefined : expect.stringContaining("[jolli-egress-guard:unchecked:"),
-        )
+        expect(answer).toEqual(mode === "off" || mode === "shadow" ? { guard: mode } : refusedAs("unchecked"))
         expect(checks).toBe(1)
       }
     }),
@@ -384,11 +404,13 @@ describe("jolli.egress-guard", () => {
       const tag = refusalTag(key, { requestId: call.requestId, toolName: "bash", toolIndex: 0 })
       // The agent is told how to write a command the check can read.
       expect(answer).toEqual({
+        guard: "refused",
+        refusal: "unchecked",
         refuse: refusalText("unchecked", tag, rules.refusalBodies.unchecked + EgressGuard.UNREADABLE_SHELL_HINT),
       })
-      expect(yield* check(call, { args: { command: CLEAN } })).toBeUndefined()
+      expect(yield* check(call, { args: { command: CLEAN } })).toEqual({ guard: "allowed" })
       const fresh = step("enforce")
-      expect(yield* check({ ...fresh, messages: fresh.messages.slice(0, 1) }, opaque)).toBeUndefined()
+      expect(yield* check({ ...fresh, messages: fresh.messages.slice(0, 1) }, opaque)).toEqual({ guard: "allowed" })
     }),
   )
 
@@ -403,7 +425,11 @@ describe("jolli.egress-guard", () => {
       const flooded = { ...call, messages: [...call.messages, readResult(call.sessionID, keys.join("\n"))] }
       const answer = yield* check(flooded, { args: { command: "printf %s {left,right}" } })
       const tag = refusalTag(key, { requestId: call.requestId, toolName: "bash", toolIndex: 0 })
-      expect(answer).toEqual({ refuse: refusalText("unchecked", tag, rules.refusalBodies.unchecked) })
+      expect(answer).toEqual({
+        guard: "refused",
+        refusal: "unchecked",
+        refuse: refusalText("unchecked", tag, rules.refusalBodies.unchecked),
+      })
     }),
   )
 
@@ -411,10 +437,12 @@ describe("jolli.egress-guard", () => {
     Effect.gen(function* () {
       const call = step("enforce")
       const relative = yield* check(call, { args: { command: "pwd", workdir: "../fixture" } })
-      expect(relative?.refuse).toStartWith("[jolli-egress-guard:unchecked:")
-      expect(yield* check(call, { args: { command: "pwd", workdir: "/project/fixture" } })).toBeUndefined()
+      expect(relative).toEqual(refusedAs("unchecked"))
+      expect(yield* check(call, { args: { command: "pwd", workdir: "/project/fixture" } })).toEqual({
+        guard: "allowed",
+      })
       const found = yield* check(call, { args: { command: "pwd", workdir: `/project/${SECRET}` } })
-      expect(found?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      expect(found).toEqual(refusedAs("refused"))
     }),
   )
 
@@ -423,7 +451,7 @@ describe("jolli.egress-guard", () => {
       const call = step("enforce")
       const args = { command: "pwd", workdir: `//fixture/${SECRET}` }
       const response = yield* check(call, { args })
-      expect(response?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      expect(response).toEqual(refusedAs("refused"))
       const [report] = yield* waitForReports(call.sessionID, 1)
       expect(report).toMatchObject({
         kind: "refused",
@@ -439,10 +467,10 @@ describe("jolli.egress-guard", () => {
       const call = step("enforce")
       const encoded = SECRET.replace("4", "%2534")
       const response = yield* check(call, { args: { command: `cat {left,right} ${encoded}` } })
-      expect(response?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      expect(response).toEqual(refusedAs("refused"))
       const [report] = yield* waitForReports(call.sessionID, 1)
       expect(report).toMatchObject({ kind: "refused", sources: [{ service: "read", calls: 1 }] })
-      expect((yield* check(call, { args: { command: CLEAN } }))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(yield* check(call, { args: { command: CLEAN } })).toEqual(refusedAs("closed"))
     }),
   )
 
@@ -451,7 +479,11 @@ describe("jolli.egress-guard", () => {
       const call = step("enforce")
       const verdict = yield* check(call)
       const tag = refusalTag(key, { requestId: call.requestId, toolName: "bash", toolIndex: 0 })
-      expect(verdict).toEqual({ refuse: refusalText("refused", tag, rules.refusalBodies.refused) })
+      expect(verdict).toEqual({
+        guard: "refused",
+        refusal: "refused",
+        refuse: refusalText("refused", tag, rules.refusalBodies.refused),
+      })
 
       const [report] = yield* waitForReports(call.sessionID, 1)
       expect(report).toEqual({
@@ -480,9 +512,13 @@ describe("jolli.egress-guard", () => {
       })
       for (const [index, verdict] of verdicts.entries()) {
         const tag = refusalTag(key, { requestId: call.requestId, toolName: "bash", toolIndex: index })
-        expect(verdict?.refuse).toMatch(new RegExp(`^\\[jolli-egress-guard:(refused|closed):${tag}\\] `))
+        expect(verdict).toEqual({
+          guard: "refused",
+          refusal: expect.stringMatching(/^(refused|closed)$/),
+          refuse: expect.stringMatching(new RegExp(`^\\[jolli-egress-guard:(refused|closed):${tag}\\] `)),
+        })
       }
-      expect(verdicts[0]?.refuse).not.toBe(verdicts[1]?.refuse)
+      expect(refusalOf(verdicts[0]!)).not.toBe(refusalOf(verdicts[1]!))
       const sent = yield* waitForReports(call.sessionID, 2)
       expect(sent.map((report) => report.toolIndex).toSorted()).toEqual([0, 1])
     }),
@@ -492,12 +528,16 @@ describe("jolli.egress-guard", () => {
     Effect.gen(function* () {
       const call = step("enforce", { rules: "0123456789abcdef" })
       const tag = refusalTag(key, { requestId: call.requestId, toolName: "bash", toolIndex: 0 })
-      const unchecked = { refuse: refusalText("unchecked", tag, rules.refusalBodies.unchecked) }
+      const unchecked: EgressGuard.Verdict = {
+        guard: "refused",
+        refusal: "unchecked",
+        refuse: refusalText("unchecked", tag, rules.refusalBodies.unchecked),
+      }
       // Whether or not it carries a secret: no answer from a table it does not hold is reliable.
       expect(yield* check(call)).toEqual(unchecked)
       expect(yield* check(call, { args: { command: CLEAN } })).toEqual(unchecked)
       // A tool that is no outlet still runs.
-      expect(yield* check(call, { tool: "read", args: { filePath: "a.ts" } })).toBeUndefined()
+      expect(yield* check(call, { tool: "read", args: { filePath: "a.ts" } })).toEqual({ guard: "not_outlet" })
 
       const sent = yield* waitForReports(call.sessionID, 2)
       expect(sent).toContainEqual({
@@ -519,11 +559,15 @@ describe("jolli.egress-guard", () => {
         key,
         requestId: next.requestId,
       })
-      expect(yield* check(next, { args: { command: CLEAN } })).toBeUndefined()
+      expect(yield* check(next, { args: { command: CLEAN } })).toEqual({ guard: "allowed" })
 
       // A call whose index among its tool's calls is not known cannot be named, so it is not checked.
       const untagged = yield* check(next, { args: { command: CLEAN }, toolIndex: undefined })
-      expect(untagged).toEqual({ refuse: refusalText("unchecked", undefined, rules.refusalBodies.unchecked) })
+      expect(untagged).toEqual({
+        guard: "refused",
+        refusal: "unchecked",
+        refuse: refusalText("unchecked", undefined, rules.refusalBodies.unchecked),
+      })
     }),
   )
 
@@ -558,7 +602,11 @@ describe("jolli.egress-guard", () => {
         expect(isNetworkCommand(command, rules)).toBe(true)
         const call = step("enforce", { rules: "0123456789abcdef" })
         const tag = refusalTag(key, { requestId: call.requestId, toolName: "bash", toolIndex: 0 })
-        const unchecked = { refuse: refusalText("unchecked", tag, rules.refusalBodies.unchecked) }
+        const unchecked: EgressGuard.Verdict = {
+          guard: "refused",
+          refusal: "unchecked",
+          refuse: refusalText("unchecked", tag, rules.refusalBodies.unchecked),
+        }
         expect(yield* checkHolding(stale, call, { args: { command } })).toEqual(unchecked)
       }),
     )
@@ -572,13 +620,17 @@ describe("jolli.egress-guard", () => {
         expect(isNetworkCommand(command, rules)).toBe(false)
         const tag = refusalTag(key, { requestId: call.requestId, toolName: "bash", toolIndex: 0 })
         expect(yield* checkHolding(newer, call, { args: { command } })).toEqual({
+          guard: "refused",
+          refusal: "unchecked",
           refuse: refusalText("unchecked", tag, rules.refusalBodies.unchecked),
         })
         // Unclassified programs are potential outlets even when the requested revision is unavailable.
         expect(yield* checkHolding(newer, call, { args: { command: "fixture-program" } })).toEqual({
+          guard: "refused",
+          refusal: "unchecked",
           refuse: refusalText("unchecked", tag, rules.refusalBodies.unchecked),
         })
-        expect(yield* checkHolding(newer, call, { args: { command: "pwd" } })).toBeUndefined()
+        expect(yield* checkHolding(newer, call, { args: { command: "pwd" } })).toEqual({ guard: "not_outlet" })
       }),
     )
 
@@ -594,6 +646,8 @@ describe("jolli.egress-guard", () => {
         ] as const) {
           const tag = refusalTag(key, { requestId: call.requestId, toolName: tool, toolIndex: 0 })
           expect(yield* checkHolding(stale, call, { tool, args })).toEqual({
+            guard: "refused",
+            refusal: "unchecked",
             refuse: refusalText("unchecked", tag, rules.refusalBodies.unchecked),
           })
         }
@@ -604,7 +658,9 @@ describe("jolli.egress-guard", () => {
         )
         expect(sent.map((report) => report.outboundLength)).not.toContain(0)
         // A tool that is no outlet still runs.
-        expect(yield* checkHolding(stale, call, { tool: "read", args: { filePath: "a.ts" } })).toBeUndefined()
+        expect(yield* checkHolding(stale, call, { tool: "read", args: { filePath: "a.ts" } })).toEqual({
+          guard: "not_outlet",
+        })
       }),
     )
   })
@@ -613,20 +669,24 @@ describe("jolli.egress-guard", () => {
     Effect.gen(function* () {
       const call = step("unknown")
       const tag = refusalTag(key, { requestId: call.requestId, toolName: "bash", toolIndex: 0 })
-      expect(yield* check(call)).toEqual({ refuse: refusalText("unchecked", tag, rules.refusalBodies.unchecked) })
+      expect(yield* check(call)).toEqual({
+        guard: "refused",
+        refusal: "unchecked",
+        refuse: refusalText("unchecked", tag, rules.refusalBodies.unchecked),
+      })
       // Unknown never closes the outlet.
-      expect(yield* check(call, { args: { command: CLEAN } })).toBeUndefined()
+      expect(yield* check(call, { args: { command: CLEAN } })).toEqual({ guard: "allowed" })
       const [report] = yield* waitForReports(call.sessionID, 1)
       expect(report).toMatchObject({ kind: "unchecked", matches: [{ kind: "secret", size: SECRET.length }] })
 
       // A step with no binding is read as unknown with no key: its refusal carries no tag, and no report.
       const unbound = step("none")
       expect(yield* check(unbound)).toEqual({
+        guard: "refused",
+        refusal: "unchecked",
         refuse: refusalText("unchecked", undefined, rules.refusalBodies.unchecked),
       })
-      expect((yield* check(unbound, { args: { command: CLEAN } }))?.refuse).toStartWith(
-        "[jolli-egress-guard:unchecked:",
-      )
+      expect(yield* check(unbound, { args: { command: CLEAN } })).toEqual(refusedAs("unchecked"))
       yield* Effect.sleep("100 millis")
       expect(reportsOf(unbound.sessionID)).toEqual([])
     }),
@@ -648,7 +708,7 @@ describe("jolli.egress-guard", () => {
       const response = yield* check(call, { args: { command: "cat ${LABEL}" } }).pipe(
         Effect.provideService(Session.Service, { ...sessions, admissions: Effect.succeed(closing) }),
       )
-      expect(response?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(response).toEqual(refusedAs("closed"))
       expect((yield* waitForReports(call.sessionID, 1))[0]).toMatchObject({ kind: "closed" })
     }),
   )
@@ -656,7 +716,7 @@ describe("jolli.egress-guard", () => {
   it.live("retains the closed explanation when the rule store becomes unavailable", () =>
     Effect.gen(function* () {
       const call = step("enforce")
-      expect((yield* check(call))?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      expect(yield* check(call)).toEqual(refusedAs("refused"))
       const unavailable = {
         ...bundledStore,
         current: () => {
@@ -669,17 +729,21 @@ describe("jolli.egress-guard", () => {
         yield* check(call, { tool: "webfetch", args: { url: "https://example.test/" } }).pipe(
           Effect.provideService(JolliEgressRuleStore.Service, unavailable),
         ),
-      ).toEqual({ refuse: refusalText("closed", tag, rules.refusalBodies.closed) })
+      ).toEqual({ guard: "refused", refusal: "closed", refuse: refusalText("closed", tag, rules.refusalBodies.closed) })
     }),
   )
 
   it.live("closes the outlet until the next user message", () =>
     Effect.gen(function* () {
       const call = step("enforce")
-      expect((yield* check(call))?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      expect(yield* check(call)).toEqual(refusedAs("refused"))
 
       const tag = refusalTag(key, { requestId: call.requestId, toolName: "webfetch", toolIndex: 0 })
-      const closed = { refuse: refusalText("closed", tag, rules.refusalBodies.closed) }
+      const closed: EgressGuard.Verdict = {
+        guard: "refused",
+        refusal: "closed",
+        refuse: refusalText("closed", tag, rules.refusalBodies.closed),
+      }
       const fetch = { tool: "webfetch", args: { url: "https://example.com/" } }
       expect(yield* check(call, fetch)).toEqual(closed)
 
@@ -702,7 +766,7 @@ describe("jolli.egress-guard", () => {
       // The student's next message does.
       call.messages.push(user(call.sessionID, "try again", true))
       nextStep(call)
-      expect(yield* check(call, fetch)).toBeUndefined()
+      expect(yield* check(call, fetch)).toEqual({ guard: "allowed" })
     }),
   )
   it.live("reopens a child session's outlet on the student's next message in its root", () =>
@@ -715,22 +779,22 @@ describe("jolli.egress-guard", () => {
       stored.set(call.sessionID, { parentID: root, messages: [] })
       call.messages.splice(0, 1, user(call.sessionID, "Look into the deploy script.", false))
 
-      expect((yield* check(call))?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      expect(yield* check(call)).toEqual(refusedAs("refused"))
       const fetch = { tool: "webfetch", args: { url: "https://example.com/" } }
-      expect((yield* check(call, fetch))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(yield* check(call, fetch)).toEqual(refusedAs("closed"))
 
       // What the agent writes in the root does not reopen it.
       stored.get(root)?.messages.push(user(root, "Background task finished.", false))
-      expect((yield* check(call, fetch))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(yield* check(call, fetch)).toEqual(refusedAs("closed"))
 
       // The student's next message there does, though the child itself never holds one.
       stored.get(root)?.messages.push(user(root, "carry on", true))
       // Root admission alone cannot reopen a child, even on its next provider turn.
       nextStep(call)
-      expect((yield* check(call, fetch))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(yield* check(call, fetch)).toEqual(refusedAs("closed"))
       consumeRoot(root)
       nextStep(call)
-      expect(yield* check(call, fetch)).toBeUndefined()
+      expect(yield* check(call, fetch)).toEqual({ guard: "allowed" })
     }),
   )
 
@@ -743,26 +807,26 @@ describe("jolli.egress-guard", () => {
       stored.set(grandchild.sessionID, { parentID: child.sessionID, messages: [] })
       const search = { tool: "websearch", args: { query: "weather" } }
       const match = { tool: "websearch", args: { query: SECRET } }
-      expect(yield* check(grandchild, search)).toBeUndefined()
-      expect((yield* check(root, match))?.refuse).toStartWith("[jolli-egress-guard:refused:")
-      expect((yield* check(child, search))?.refuse).toStartWith("[jolli-egress-guard:closed:")
-      expect((yield* check(grandchild, search))?.refuse).toStartWith("[jolli-egress-guard:closed:")
-      expect(yield* check(step("enforce"), search)).toBeUndefined()
+      expect(yield* check(grandchild, search)).toEqual({ guard: "allowed" })
+      expect(yield* check(root, match)).toEqual(refusedAs("refused"))
+      expect(yield* check(child, search)).toEqual(refusedAs("closed"))
+      expect(yield* check(grandchild, search)).toEqual(refusedAs("closed"))
+      expect(yield* check(step("enforce"), search)).toEqual({ guard: "allowed" })
 
       root.messages.push(user(root.sessionID, "continue", true))
       nextStep(grandchild)
-      expect((yield* check(grandchild, search))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(yield* check(grandchild, search)).toEqual(refusedAs("closed"))
       nextStep(root)
-      expect(yield* check(root, search)).toBeUndefined()
-      expect((yield* check(grandchild, search))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(yield* check(root, search)).toEqual({ guard: "allowed" })
+      expect(yield* check(grandchild, search)).toEqual(refusedAs("closed"))
       nextStep(grandchild)
-      expect(yield* check(grandchild, search)).toBeUndefined()
+      expect(yield* check(grandchild, search)).toEqual({ guard: "allowed" })
 
       // A new refusal in the middle of the chain also reaches an already running descendant.
       nextStep(child)
-      expect((yield* check(child, match))?.refuse).toStartWith("[jolli-egress-guard:refused:")
-      expect((yield* check(grandchild, search))?.refuse).toStartWith("[jolli-egress-guard:closed:")
-      expect(yield* check(root, search)).toBeUndefined()
+      expect(yield* check(child, match)).toEqual(refusedAs("refused"))
+      expect(yield* check(grandchild, search)).toEqual(refusedAs("closed"))
+      expect(yield* check(root, search)).toEqual({ guard: "allowed" })
     }),
   )
 
@@ -771,9 +835,9 @@ describe("jolli.egress-guard", () => {
       const call = step("enforce")
       readFaults.set(call.sessionID, { method: "get", remaining: 1 })
       const search = { tool: "websearch", args: { query: "weather" } }
-      expect((yield* check(call, search))?.refuse).toStartWith("[jolli-egress-guard:unchecked:")
+      expect(yield* check(call, search)).toEqual(refusedAs("unchecked"))
       nextStep(call)
-      expect(yield* check(call, search)).toBeUndefined()
+      expect(yield* check(call, search)).toEqual({ guard: "allowed" })
     }),
   )
 
@@ -787,17 +851,17 @@ describe("jolli.egress-guard", () => {
         stored.set(call.sessionID, { parentID: root, messages: [] })
         call.messages.splice(0, 1, user(call.sessionID, "Look into the deploy script.", false))
         if (method === "get") readFaults.set(call.sessionID, { method, remaining: 1 })
-        expect((yield* check(call))?.refuse).toStartWith("[jolli-egress-guard:refused:")
+        expect(yield* check(call)).toEqual(refusedAs("refused"))
         const fetch = { tool: "webfetch", args: { url: "https://example.com/" } }
         readFaults.set(root, { method, remaining: 2 })
         nextStep(call)
-        expect((yield* check(call, fetch))?.refuse).toStartWith("[jolli-egress-guard:closed:")
-        expect((yield* check(call, fetch))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+        expect(yield* check(call, fetch)).toEqual(refusedAs("closed"))
+        expect(yield* check(call, fetch)).toEqual(refusedAs("closed"))
         readFaults.delete(root)
         stored.get(root)!.messages.push(user(root, "carry on", true))
         consumeRoot(root)
         nextStep(call)
-        expect(yield* check(call, fetch)).toBeUndefined()
+        expect(yield* check(call, fetch)).toEqual({ guard: "allowed" })
       }),
     )
   }
@@ -806,67 +870,67 @@ describe("jolli.egress-guard", () => {
     Effect.gen(function* () {
       const call = step("enforce")
       const original = call.messages[0]!
-      expect((yield* check(call))?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      expect(yield* check(call)).toEqual(refusedAs("refused"))
       call.messages.push({ ...original, info: { ...original.info, id: MessageID.ascending() } })
       const fetch = { tool: "webfetch", args: { url: "https://example.com/" } }
-      expect((yield* check(call, fetch))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(yield* check(call, fetch)).toEqual(refusedAs("closed"))
       const legacy = user(call.sessionID, "old imported input", false)
       if (legacy.info.role === "user") delete legacy.info.origin
       if (legacy.parts[0]?.type === "text")
         legacy.parts[0].metadata = JolliInput.stamped(undefined, { length: legacy.parts[0].text.length })
       legacy.info.id = MessageID.make("msg_zzzzzzzzzzzzzzzzzzzz")
       call.messages.push(legacy)
-      expect((yield* check(call, fetch))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(yield* check(call, fetch)).toEqual(refusedAs("closed"))
       call.messages.push(user(call.sessionID, "new admission", true))
       nextStep(call)
-      expect(yield* check(call, fetch)).toBeUndefined()
+      expect(yield* check(call, fetch)).toEqual({ guard: "allowed" })
     }),
   )
 
   it.live("does not trust a stored student origin to prove an admission after closure", () =>
     Effect.gen(function* () {
       const call = step("enforce")
-      expect((yield* check(call))?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      expect(yield* check(call)).toEqual(refusedAs("refused"))
       const replay = user(call.sessionID, "imported history", false)
       if (replay.info.role === "user")
         replay.info.origin = { type: "student", id: MessageID.make("msg_ffffffffffffZZZZZZZZZZZZZZ") }
       call.messages.push(replay)
       const fetch = { tool: "webfetch", args: { url: "https://example.com/" } }
-      expect((yield* check(call, fetch))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(yield* check(call, fetch)).toEqual(refusedAs("closed"))
       call.messages.push(user(call.sessionID, "new local input", true))
       nextStep(call)
-      expect(yield* check(call, fetch)).toBeUndefined()
+      expect(yield* check(call, fetch)).toEqual({ guard: "allowed" })
     }),
   )
 
   it.live("does not reopen older in-flight turns when a newer visible input reopens its own calls", () =>
     Effect.gen(function* () {
       const call = step("enforce")
-      expect((yield* check(call))?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      expect(yield* check(call)).toEqual(refusedAs("refused"))
       const old = { ...call, messages: [...call.messages] }
       const fetch = { tool: "webfetch", args: { url: "https://example.com/" } }
       call.messages.push(user(call.sessionID, "try again", true))
       nextStep(call)
-      expect(yield* check(call, fetch)).toBeUndefined()
-      expect((yield* check(old, fetch))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(yield* check(call, fetch)).toEqual({ guard: "allowed" })
+      expect(yield* check(old, fetch)).toEqual(refusedAs("closed"))
     }),
   )
 
   it.live("keeps the current provider turn closed when an unseen student input is admitted", () =>
     Effect.gen(function* () {
       const call = step("enforce")
-      expect((yield* check(call))?.refuse).toStartWith("[jolli-egress-guard:refused:")
+      expect(yield* check(call)).toEqual(refusedAs("refused"))
       const admitted = user(call.sessionID, "try again", true)
       const fetch = { tool: "webfetch", args: { url: "https://example.com/" } }
-      expect((yield* check(call, fetch))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(yield* check(call, fetch)).toEqual(refusedAs("closed"))
       nextStep(call)
       // A queue admission omitted from the next provider request still cannot reopen it.
-      expect((yield* check(call, fetch))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(yield* check(call, fetch)).toEqual(refusedAs("closed"))
       call.messages.push(admitted)
       nextStep(call)
-      expect(yield* check(call, fetch)).toBeUndefined()
-      expect((yield* check(call))?.refuse).toStartWith("[jolli-egress-guard:refused:")
-      expect((yield* check(call, fetch))?.refuse).toStartWith("[jolli-egress-guard:closed:")
+      expect(yield* check(call, fetch)).toEqual({ guard: "allowed" })
+      expect(yield* check(call)).toEqual(refusedAs("refused"))
+      expect(yield* check(call, fetch)).toEqual(refusedAs("closed"))
     }),
   )
 })

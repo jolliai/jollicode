@@ -19,6 +19,7 @@ import { SessionRunState } from "@/session/run-state"
 import { SessionStatus } from "@/session/status"
 
 import { TaskTool, type TaskPromptOps } from "../../src/tool/task"
+import { TaskError } from "../../src/tool/task-error"
 import { inStoredTaskSession } from "@/plugin/jolli-mcp-tools"
 import { Truncate } from "@/tool/truncate"
 import { ToolRegistry } from "@/tool/registry"
@@ -1237,6 +1238,52 @@ describe("tool.task", () => {
       const waited = yield* jobs.wait({ id: result.metadata.sessionId, timeout: 1_000 })
       expect(waited.timedOut).toBe(false)
       expect(waited.info?.status).toBe("cancelled")
+    }),
+  )
+
+  it.instance("a foreground task whose job is cancelled fails with TaskError.Cancelled", () =>
+    Effect.gen(function* () {
+      const runState = yield* SessionRunState.Service
+      const { chat, assistant } = yield* seed()
+      const tool = yield* TaskTool
+      const def = yield* tool.init()
+      const started = yield* Deferred.make<void>()
+
+      const run = yield* def
+        .execute(
+          {
+            description: "inspect bug",
+            prompt: "look into the cache key path",
+            subagent_type: "general",
+          },
+          {
+            sessionID: chat.id,
+            messageID: assistant.id,
+            agent: "build",
+            abort: new AbortController().signal,
+            extra: {
+              promptOps: {
+                ...stubOps(),
+                prompt: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+              } satisfies TaskPromptOps,
+            },
+            messages: [],
+            metadata: () => Effect.void,
+            ask: () => Effect.void,
+          },
+        )
+        .pipe(Effect.exit, Effect.forkChild)
+      yield* Deferred.await(started)
+      yield* runState.cancel(chat.id)
+
+      const exit = yield* Fiber.join(run)
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (!Exit.isFailure(exit)) return
+      const error = Cause.squash(exit.cause)
+      expect(error).toBeInstanceOf(TaskError.Cancelled)
+      expect(error).toBeInstanceOf(Error)
+      if (!(error instanceof TaskError.Cancelled)) return
+      expect(error.message).toBe("Task cancelled")
     }),
   )
 

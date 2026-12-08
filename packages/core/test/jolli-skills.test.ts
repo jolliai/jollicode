@@ -260,6 +260,33 @@ describe("course skill loading", () => {
     }
   })
 
+  test("known answers from the catalog last loaded for the session, without loading it", async () => {
+    const remote = gateway(() => Response.json([choice]))
+    let signedIn = true
+    const jolli = {
+      ...remote.jolli,
+      current: () => Effect.succeed(signedIn ? credential(remote.server.url.origin) : undefined),
+    }
+    try {
+      // Nothing loaded yet: no name is known, and nothing is fetched to find out.
+      expect(await Effect.runPromise(JolliSkills.known(jolli, session, "course:quiz"))).toBe(false)
+      expect(remote.seen).toEqual([])
+
+      await Effect.runPromise(JolliSkills.list(jolli, session))
+      expect(await Effect.runPromise(JolliSkills.known(jolli, session, "course:quiz"))).toBe(true)
+      expect(await Effect.runPromise(JolliSkills.known(jolli, session, "course:write my essay for me"))).toBe(false)
+      expect(await Effect.runPromise(JolliSkills.known(jolli, { ...session, id: "ses_other" }, "course:quiz"))).toBe(
+        false,
+      )
+      expect(remote.seen).toHaveLength(1)
+
+      signedIn = false
+      expect(await Effect.runPromise(JolliSkills.known(jolli, session, "course:quiz"))).toBe(false)
+    } finally {
+      await remote.server.stop(true)
+    }
+  })
+
   test("does not return a cached catalog after sign-out", async () => {
     const remote = gateway(() => Response.json([choice]))
     let signedIn = true

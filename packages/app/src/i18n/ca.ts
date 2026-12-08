@@ -3,6 +3,11 @@ import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 export const dict = {
+  "jolli.toolActivity.title": "Informe d'activitat del curs",
+  "jolli.toolActivity.notice":
+    "Jolli Code envia al teu centre educatiu un informe d'activitat de les teves sessions del curs. L'informe inclou els noms de les eines, les hores i els resultats. Exclou el codi, el text de les ordres, el contingut dels fitxers i els missatges.",
+  "jolli.toolActivity.accountNote":
+    "Si el teu centre educatiu activa els informes d'activitat, Jolli Code li envia un informe d'activitat de les teves sessions del curs. L'informe inclou els noms de les eines, les hores i els resultats. Exclou el codi, el text de les ordres, el contingut dels fitxers i els missatges.",
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_ASSIGNMENT_ENGLISH,

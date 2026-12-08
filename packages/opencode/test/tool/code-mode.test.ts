@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { CODE_MODE_TOOL, CodeModeTool, Parameters, defineTools, describeCatalog } from "@/tool/code-mode"
+import { CODE_MODE_TOOL, CodeModeTool, Parameters, activityRef, defineTools, describeCatalog } from "@/tool/code-mode"
 import type { Tool as MCPToolDef } from "@modelcontextprotocol/sdk/types.js"
-import type { PermissionV1 } from "@opencode-ai/core/v1/permission"
+import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { Project } from "@opencode-ai/core/project"
 import { Agent } from "@/agent/agent"
 import { MCP } from "@/mcp"
@@ -11,7 +11,7 @@ import { Session } from "@/session/session"
 import { Tool } from "@/tool/tool"
 import * as Truncate from "@/tool/truncate"
 import { MessageID, SessionID } from "@/session/schema"
-import { Cause, Effect, Exit, Layer, Schema } from "effect"
+import { Cause, Effect, Exit, Fiber, Layer, Schema } from "effect"
 import { JolliMcpCall } from "@/mcp/jolli-call"
 import { NotFoundError } from "@/storage/storage"
 import type { PluginInput } from "@opencode-ai/plugin"
@@ -19,6 +19,9 @@ import { JolliCourseChatPlugin } from "@/plugin/jolli-course-chat"
 import { EffectBridge } from "@/effect/bridge"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { ProviderV2 } from "@opencode-ai/core/provider"
+import { ToolActivity } from "@/jolli/tool-activity"
+import { awaitEvents, CAPTURE_COURSE, captureActivityLayer, captureLayer } from "../fixture/tool-activity-capture"
+import { testEffect } from "../lib/effect"
 
 const ctx: Tool.Context = {
   sessionID: SessionID.make("ses_code-mode"),
@@ -42,7 +45,8 @@ function mcpTool(
     client: {
       callTool: async (params: { arguments?: Record<string, unknown> }) => handler(params.arguments ?? {}),
     } as unknown as MCP.McpTool["client"],
-    // Code mode groups tools by their key's server prefix, never by this field.
+    // Filled from the tool's key by `harness`, as the MCP layer does from the client it came from. Code mode's
+    // catalog groups by the key's prefix; the activity report names this server.
     server: "",
   }
 }
@@ -82,10 +86,22 @@ function harness(input: {
           })),
     }),
     Layer.mock(MCP.Service, {
-      tools: () => Effect.succeed(input.mcpTools),
+      tools: () => Effect.succeed(withServers(input.mcpTools)),
       relist: () => Effect.void,
       clients: () => Effect.succeed(Object.fromEntries(input.servers.map((name) => [name, {} as any]))),
     }),
+  )
+}
+
+/** Each tool's `server`, when the test left it empty: the key with the tool's own name taken off its end. */
+function withServers(mcpTools: Record<string, MCP.McpTool>): Record<string, MCP.McpTool> {
+  return Object.fromEntries(
+    Object.entries(mcpTools).map(([key, tool]) => [
+      key,
+      tool.server || !key.endsWith(`_${tool.def.name}`)
+        ? tool
+        : { ...tool, server: key.slice(0, -tool.def.name.length - 1) },
+    ]),
   )
 }
 
@@ -960,4 +976,234 @@ describe("code mode permission visibility", () => {
     ])
     expect(Object.keys(visible)).toEqual(["b_tool", "c_tool"])
   })
+})
+
+describe("code mode tool activity", () => {
+  test("reports a call under the server the tool came from, not the longest name prefix", () => {
+    // `git` and `git_lab` both connected: `git_lab_search` here is git's `lab_search`.
+    const tool = { server: "git", def: { name: "lab_search" } } as unknown as MCP.McpTool
+    expect(activityRef({ key: "git_lab_search", tool })).toEqual({
+      key: "git_lab_search",
+      server: "git",
+      local: "lab_search",
+    })
+  })
+
+  const reporting = testEffect(Layer.provideMerge(captureActivityLayer, captureLayer))
+  const text = (value: string) => ({ content: [{ type: "text", text: value }] })
+
+  /**
+   * Runs `code` as the `execute` call of a course-bound session under the activity record `SessionTools` opens for it:
+   * the record rides in `extra.toolActivity`, and every ask is booked through it.
+   */
+  function reported(input: {
+    readonly sessionID: string
+    readonly tool: Awaited<ReturnType<typeof build>>
+    readonly code: string
+    readonly abort?: AbortSignal
+    /** Answers each permission ask; grants without a prompt by default. */
+    readonly ask?: (input: Permission.AskInput) => Effect.Effect<void, unknown>
+  }) {
+    const sessionID = SessionID.make(input.sessionID)
+    const abort = input.abort ?? new AbortController().signal
+    return ToolActivity.track(
+      {
+        session: { id: sessionID, metadata: CAPTURE_COURSE },
+        tool: CODE_MODE_TOOL,
+        args: { code: input.code },
+        initiator: "agent",
+        guard: "not_outlet",
+        call: { messageID: ctx.messageID, callID: `call_${input.sessionID}` },
+        providerId: "jolli",
+        modelId: "test-model",
+      },
+      abort,
+      (execution) => {
+        execution?.executedNow()
+        return input.tool.execute(
+          { code: input.code },
+          {
+            ...ctx,
+            sessionID,
+            callID: `call_${input.sessionID}`,
+            abort,
+            extra: { toolActivity: execution },
+            ask: (req) =>
+              ToolActivity.bookAsk(
+                execution,
+                { ...req, sessionID, ruleset: [] },
+                input.ask ?? (() => Effect.void),
+              ).pipe(Effect.orDie),
+          },
+        )
+      },
+    )
+  }
+
+  /** The `execute` call's event and its children's, once `count` events of the session are queued. */
+  function eventsBy(sessionID: string, count: number) {
+    return awaitEvents(sessionID, count).pipe(
+      Effect.map((events) => {
+        expect(events).toHaveLength(count)
+        const parent = events.find((event) => event.parentExecutionId === null)
+        if (!parent) throw new Error("no execute event was queued")
+        return { parent, children: new Map(events.filter((event) => event !== parent).map((e) => [e.executionId, e])) }
+      }),
+    )
+  }
+
+  reporting.live(
+    "MCP calls around a search give two children with ids ${parent}/${index} at the interpreter's indexes",
+    () =>
+      Effect.gen(function* () {
+        const tool = yield* Effect.promise(() =>
+          build({
+            github_search_issues: mcpTool("search_issues", () => text("issues")),
+            linear_list_teams: mcpTool("list_teams", () => text("teams")),
+          }),
+        )
+        const output = yield* reported({
+          sessionID: "ses_code_mode_children",
+          tool,
+          code: `
+          await tools.github.search_issues({})
+          await tools.$codemode.search({ query: "teams" })
+          await tools.linear.list_teams({})
+          return "done"
+        `,
+        })
+        expect(output.output).toBe("done")
+
+        const { parent, children } = yield* eventsBy("ses_code_mode_children", 3)
+        expect(parent).toMatchObject({ tool: CODE_MODE_TOOL, kind: "builtin", status: "completed" })
+        expect([...children.keys()].toSorted()).toEqual([`${parent.executionId}/0`, `${parent.executionId}/2`])
+        const child = {
+          parentExecutionId: parent.executionId,
+          requestId: null,
+          toolIndex: null,
+          kind: "mcp",
+          initiator: "agent",
+          guard: "not_outlet",
+          guardRefusal: null,
+          status: "completed",
+          executed: true,
+          permission: "none",
+          deniedBy: null,
+        }
+        expect(children.get(`${parent.executionId}/0`)).toMatchObject({
+          ...child,
+          tool: "github_search_issues",
+          ref: "search_issues",
+          mcpServer: "github",
+        })
+        expect(children.get(`${parent.executionId}/2`)).toMatchObject({
+          ...child,
+          tool: "linear_list_teams",
+          ref: "list_teams",
+          mcpServer: "linear",
+        })
+      }),
+  )
+
+  reporting.live(
+    "refusing a child's permission prompt reports that child denied, deniedBy permission, permission rejected, and the parent's permission none",
+    () =>
+      Effect.gen(function* () {
+        const called: string[] = []
+        const tool = yield* Effect.promise(() =>
+          build({ github_close_issue: mcpTool("close_issue", () => (called.push("close"), text("closed"))) }),
+        )
+        const asked: Permission.AskInput[] = []
+        const output = yield* reported({
+          sessionID: "ses_code_mode_refused",
+          tool,
+          code: "try { await tools.github.close_issue({}) } catch (e) { return 'refused' }",
+          // The prompt is shown, and the student refuses it.
+          ask: (input) =>
+            Effect.suspend(() => {
+              asked.push(input)
+              input[Permission.AskShown]?.()
+              return Effect.fail(new PermissionV1.RejectedError())
+            }),
+        })
+        expect(output.output).toBe("refused")
+        expect(called).toEqual([])
+
+        const { parent, children } = yield* eventsBy("ses_code_mode_refused", 2)
+        // Booked through the symbol: the metadata every client and plugin sees carries no local id.
+        expect(asked.map((input) => [input.metadata, input[Permission.CodeModeChild]])).toEqual([
+          [{}, `${parent.executionId}/0`],
+        ])
+        expect(children.get(`${parent.executionId}/0`)).toMatchObject({
+          status: "denied",
+          deniedBy: "permission",
+          permission: "rejected",
+          executed: false,
+        })
+        expect(parent).toMatchObject({ status: "completed", permission: "none", deniedBy: null })
+      }),
+  )
+
+  reporting.live(
+    "cancelling a code-mode call reports the parent interrupted and its unfinished children interrupted",
+    () =>
+      Effect.gen(function* () {
+        const controller = new AbortController()
+        const tool = yield* Effect.promise(() =>
+          build({
+            host_first: mcpTool("first", () => text("first")),
+            host_trigger: mcpTool("trigger", () => {
+              controller.abort()
+              return new Promise(() => {})
+            }),
+          }),
+        )
+        const output = yield* reported({
+          sessionID: "ses_code_mode_cancelled",
+          tool,
+          code: "await tools.host.first({}); try { await tools.host.trigger({}) } catch {} while (true) {}",
+          abort: controller.signal,
+        })
+        expect(output.output).toBe("Execution cancelled.")
+
+        const { parent, children } = yield* eventsBy("ses_code_mode_cancelled", 3)
+        expect(parent).toMatchObject({ status: "interrupted" })
+        expect(children.get(`${parent.executionId}/0`)).toMatchObject({ status: "completed", executed: true })
+        expect(children.get(`${parent.executionId}/1`)).toMatchObject({ status: "interrupted", executed: true })
+      }),
+  )
+
+  reporting.live("a child settling after its parent stays interrupted", () =>
+    Effect.gen(function* () {
+      const entered = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const tool = yield* Effect.promise(() =>
+        build({
+          host_slow: mcpTool("slow", async () => {
+            entered.resolve()
+            await release.promise
+            return text("slow")
+          }),
+          host_next: mcpTool("next", () => text("next")),
+        }),
+      )
+      const run = yield* reported({
+        sessionID: "ses_code_mode_late",
+        tool,
+        code: "await tools.host.slow({}); await tools.host.next({}); return 'done'",
+      }).pipe(Effect.forkChild)
+      yield* Effect.promise(() => entered.promise)
+      // Processor cleanup settles the `execute` call while its first child is still running.
+      yield* ToolActivity.interruptOpen("ses_code_mode_late", ctx.messageID, "call_ses_code_mode_late")
+      release.resolve()
+      expect((yield* Fiber.join(run)).output).toBe("done")
+
+      const { parent, children } = yield* eventsBy("ses_code_mode_late", 3)
+      expect(parent).toMatchObject({ status: "interrupted" })
+      // The running child settled with its parent; the next one opened after it, and neither reports its own end.
+      // Both calls ran, so both are executed.
+      expect(children.get(`${parent.executionId}/0`)).toMatchObject({ status: "interrupted", executed: true })
+      expect(children.get(`${parent.executionId}/1`)).toMatchObject({ status: "interrupted", executed: true })
+    }),
+  )
 })

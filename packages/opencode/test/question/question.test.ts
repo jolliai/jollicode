@@ -229,6 +229,8 @@ it.instance(
       const exit = yield* Fiber.await(fiber)
       expect(exit._tag).toBe("Failure")
       if (exit._tag === "Failure") expect(exit.cause.toString()).toContain("QuestionRejectedError")
+      // A dismissal is not a shutdown.
+      if (exit._tag === "Failure") expect(Question.rejectedAtShutdown(Cause.squash(exit.cause))).toBe(false)
     }),
   { git: true },
 )
@@ -432,6 +434,7 @@ lifecycle.live("pending question rejects on instance dispose", () =>
     const exit = yield* Fiber.await(fiber)
     expect(Exit.isFailure(exit)).toBe(true)
     if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(Question.RejectedError)
+    if (Exit.isFailure(exit)) expect(Question.rejectedAtShutdown(Cause.squash(exit.cause))).toBe(true)
   }),
 )
 
