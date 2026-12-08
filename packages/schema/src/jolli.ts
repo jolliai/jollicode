@@ -710,6 +710,15 @@ export const TaskOrderWait = Schema.Struct({
   taskName: Schema.String,
 }).annotate({ identifier: "Jolli.TaskOrderWait" })
 
+/** One of the viewer's own sessions shared into a group's task chat, by its local session id. */
+export const AssignmentSharedCard = Schema.Struct({
+  sessionID: Schema.String,
+  state: Schema.Literals(["live", "frozen"]),
+  /** When it was frozen: on a frozen one only. */
+  frozenAt: optional(Schema.String),
+}).annotate({ identifier: "Jolli.AssignmentSharedCard" })
+export interface AssignmentSharedCard extends Schema.Schema.Type<typeof AssignmentSharedCard> {}
+
 export interface AssignmentTask extends Schema.Schema.Type<typeof AssignmentTask> {}
 export const AssignmentTask = Schema.Struct({
   partId: Schema.String,
@@ -748,6 +757,12 @@ export const AssignmentTask = Schema.Struct({
   groupChatID: optional(Schema.NullOr(Schema.String)),
   /** Browser destination for an existing group chat, constructed from the authenticated gateway origin. */
   groupChatUrl: optional(Schema.String),
+  /**
+   * At group work, the viewer's own sessions shared into the task's group chat, oldest card first: live while the group
+   * reads one as it goes on, frozen once it reads it only as it stood (after a hand-in, until shared again). Absent on
+   * any other task, and from a gateway that predates hand-in snapshots.
+   */
+  sharedCards: optional(Schema.Array(AssignmentSharedCard)),
   /** Whether the student owes it: a task whose agent was deleted, never handed in, is owed by nobody. */
   owed: Schema.Boolean,
   /** Students may skip it: not needed to turn in. Absent for a required task. */

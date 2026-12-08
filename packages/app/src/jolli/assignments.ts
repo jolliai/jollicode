@@ -222,7 +222,9 @@ export function useTaskHeader(input: {
       handedIn: !!sessionID && handedInBy(answer.assignment, task, sessionID),
       submitted: participationSubmitted(answer.assignment.tasks[index]),
       workBlocked: participationWorkBlocked(answer.assignment, answer.assignment.tasks[index]),
-      share: groupShareTarget(answer.assignment, answer.assignment.tasks[index], now()),
+      share: groupShareTarget(answer.assignment, answer.assignment.tasks[index], now(), sessionID),
+      /** The fresh read this came from, by its number (`freshReadsStarted`); none from a cached one. */
+      read: watched()?.read(),
     }
   }
 }
@@ -237,6 +239,12 @@ export type GroupShareTarget = {
   members: readonly string[]
   /** When the task chat stops taking messages: the assignment's due date where it stops there, else null. */
   closesAt: string | null
+  /**
+   * Where the session stands in the chat already: live while a card lets the group read it as it goes on, frozen while
+   * its cards only show it as it stood (a hand-in froze them, and a reopen did not undo that). Absent when no card
+   * shares it, and from a gateway that predates hand-in snapshots.
+   */
+  card?: { state: "live" } | { state: "frozen"; frozenAt?: string }
 }
 
 /**
@@ -247,8 +255,14 @@ export type GroupShareTarget = {
  * refuses anything else.
  *
  * @param now - epoch milliseconds the due date is compared with.
+ * @param sessionID - the session on screen, whose own cards say where it stands in the chat.
  */
-export function groupShareTarget(assignment: Jolli.Assignment, task: Jolli.AssignmentTask, now: number) {
+export function groupShareTarget(
+  assignment: Jolli.Assignment,
+  task: Jolli.AssignmentTask,
+  now: number,
+  sessionID?: string,
+) {
   if (!assignment.group || task.place !== "jolli_code" || task.groupChatID === undefined) return undefined
   if (task.completionKind === "participation" || task.handedInAt !== null || assignment.turnedIn) return undefined
   if (assignment.stopAtDue && assignment.dueAt !== null && Date.parse(assignment.dueAt) <= now) return undefined
@@ -259,5 +273,15 @@ export function groupShareTarget(assignment: Jolli.Assignment, task: Jolli.Assig
     groupName: assignment.group.name,
     members: assignment.group.members,
     closesAt: assignment.stopAtDue ? assignment.dueAt : null,
+    ...cardOf(task, sessionID),
   } satisfies GroupShareTarget
+}
+
+/** The session's standing in its task chat: live once any card of it is, else the latest freeze of its cards. */
+function cardOf(task: Jolli.AssignmentTask, sessionID: string | undefined): Pick<GroupShareTarget, "card"> {
+  const cards = (task.sharedCards ?? []).filter((card) => card.sessionID === sessionID)
+  if (cards.length === 0) return {}
+  if (cards.some((card) => card.state === "live")) return { card: { state: "live" } }
+  const latest = cards.reduce((newest, card) => ((card.frozenAt ?? "") > (newest.frozenAt ?? "") ? card : newest))
+  return { card: latest.frozenAt === undefined ? { state: "frozen" } : { state: "frozen", frozenAt: latest.frozenAt } }
 }

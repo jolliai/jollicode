@@ -1,4 +1,6 @@
 import type { GroupChatAttachmentDraft } from "@/jolli/group-chat-media"
+import { refreshAssignments } from "@/jolli/assignment-refresh"
+import { forgetShared } from "@/jolli/share-to-group"
 import { parseGroupChatID, parseOrgScopedId } from "@opencode-ai/core/jolli/org-scoped-id"
 import { composerTargetFallback, replaceAliases } from "@opencode-ai/core/jolli/group-chat-rules"
 import { GroupChatShareDialog } from "@/components/group-chat-share"
@@ -497,7 +499,7 @@ function GroupChatPage(props: { id: Jolli.GroupChatID; serverKey: string }) {
    * Withdrawing can't be undone, so it is confirmed first. The confirmation says that another card of the same session
    * keeps it readable: the chat on screen may not hold every card, so it says so whether or not one is in view.
    */
-  const withdrawCard = async (messageId: number) => {
+  const withdrawCard = async (messageId: number, sessionID: string | undefined) => {
     if (withdrawing() !== undefined || halted()) return
     const confirmed = await confirm({
       title: language.t("groupChat.card.withdrawTitle"),
@@ -511,6 +513,12 @@ function GroupChatPage(props: { id: Jolli.GroupChatID; serverKey: string }) {
       .finally(() => setWithdrawing(undefined))
     // With no answer the read `action` asks for shows whether it went through; a lost sign-in has dropped the chat.
     if (groupChatOutcomeUnknown(answer) || answer?.status === "signed-out") return
+    // The session's Share band says where it stands in the chat: read the task again, as a share does, and forget a
+    // card of it this app posted that no read has named yet.
+    if (answer?.status === "ok") {
+      if (sessionID) forgetShared(sessionID)
+      refreshAssignments()
+    }
     const notice = groupChatActionNotice(answer)
     if (notice) showToast({ variant: "error", title: notice.message ?? language.t(notice.key) })
   }
@@ -1021,7 +1029,7 @@ function GroupChatPage(props: { id: Jolli.GroupChatID; serverKey: string }) {
                                     })}
                                     withdrawing={withdrawing() === message.id}
                                     onOpen={() => openSharedSession(card(), card().ownerId ?? message.authorId)}
-                                    onWithdraw={() => void withdrawCard(message.id)}
+                                    onWithdraw={() => void withdrawCard(message.id, card().sessionID)}
                                   />
                                 )}
                               </Show>

@@ -71,6 +71,13 @@ const stopped = (act: Act) => `The student stopped this turn. Nothing was ${act.
 const unconfirmed = (act: Act) =>
   `Jolli didn't confirm the ${act.noun}, and couldn't be asked whether it went through. Don't call this tool again yet: ask the student to check the assignment in TODO Assignments (or /assignment in the terminal) first.`
 
+/**
+ * A group's task handed in from a classmate's own session while this session's hand-in had no answer. Silent on what
+ * of this session went with it: shared into the group's task chat, it went in at that hand-in's cut.
+ */
+const handedInByClassmate = (name: string | null | undefined) =>
+  `The task was already handed in for the group by ${name || "another member of the group"}, from their own session, so this session was not handed in as the group's work. Tell the student, and that their teacher can reopen the task if this session should be handed in instead. Don't call this tool again.`
+
 /** What a tool needs of the session it runs in: its course, its task, and when it started. */
 type TaskSession = {
   /** The course as the session is bound to it, an org-scoped id: what approvals and kept copies are filed under. */
@@ -190,8 +197,9 @@ export async function JolliAssignmentPlugin(
 
   /**
    * A HAND-IN WHOSE ANSWER NEVER CAME, SETTLED BY READING THE ASSIGNMENT AGAIN: the hand-in's result
-   * when the task's submission is now this session, undefined when it is not, "unknown" when the
-   * read fails too — and then the sidecar's copy is dropped, so the student's own look is fresh.
+   * when the task's submission is now this session, `classmate` when another member's own session was
+   * handed in for the group, undefined when neither, "unknown" when the read fails too — and then the
+   * sidecar's copy is dropped, so the student's own look is fresh.
    */
   async function settleHandIn(request: GatewayRequest, task: TaskSession, sessionID: string) {
     const now = await reread(request, task)
@@ -204,6 +212,12 @@ export async function JolliAssignmentPlugin(
     // switched the task to participation, so the task's current mode is not consulted.
     if (!part || !isAgentPart(part) || part.submission?.completionKind === "participation") return undefined
     const handedIn = part.attempts.find((attempt) => attempt.id === part.submission?.attemptId)
+    // At group work a hand-in that timed out may have lost to a classmate's, which the gateway lists as another
+    // member's session: that is no failure to reach Jolli, and trying again would be refused as handed in.
+    if (handedIn?.conversationId !== sessionID && part.submission?.othersSession === true) {
+      JolliAssignmentCache.keep(request.identity, task.courseId, now, Date.now())
+      return { kind: "classmate" as const, name: part.submission.submittedByName ?? null }
+    }
     if (handedIn?.conversationId !== sessionID) return undefined
     return { part, owedCount: now.progress.partsTotal - now.progress.partsSubmitted, now }
   }
@@ -289,6 +303,7 @@ export async function JolliAssignmentPlugin(
             : await settleHandIn(request, task, context.sessionID)
           if (result === "unknown") return unconfirmed(HAND_IN)
           if (result === undefined) return unreachable(HAND_IN)
+          if ("kind" in result) return handedInByClassmate(result.name)
           // Publish the confirmed hand-in before an advisory read can delay or interrupt the tool.
           JolliAssignmentCache.handedIn(request.identity, task.courseId, task.assignmentId, result.part, Date.now())
           const name = `${preview.value.assignmentTitle} · ${preview.value.taskTitle}`

@@ -4211,6 +4211,12 @@ export type JolliTaskOrderWait = {
   taskName: string
 }
 
+export type JolliAssignmentSharedCard = {
+  sessionID: string
+  state: "live" | "frozen"
+  frozenAt?: string
+}
+
 export type JolliAssignmentTaskSession = {
   sessionID: string
   directory: string
@@ -4233,6 +4239,7 @@ export type JolliAssignmentTask = {
   handedInByName?: string
   groupChatID?: string | null
   groupChatUrl?: string
+  sharedCards?: Array<JolliAssignmentSharedCard>
   owed: boolean
   optional?: boolean
   local: JolliAssignmentTaskSession

@@ -344,6 +344,36 @@ describe("projectAssignment", () => {
     expect(Schema.decodeUnknownSync(Jolli.Assignment)(projected).group?.name).toBe("Team 3")
   })
 
+  test("carries the viewer's own shared cards by their session, an unknown state read as frozen", () => {
+    const projected = projectAssignment(
+      { id: "7", code: "CS 310" },
+      assignment(
+        [
+          part({
+            groupChatId: "chat-9",
+            myCards: [
+              { publicSessionId: "ses_ana", state: "live" },
+              { publicSessionId: "ses_old", state: "frozen", frozenAt: "2026-12-01T10:00:00Z" },
+              { publicSessionId: "ses_new", state: "paused" },
+            ],
+          }),
+          part({ id: 2 }),
+        ],
+        { group: TEAM_3 },
+      ),
+      new Map(),
+      NOW,
+      1,
+    )
+    expect(projected.tasks[0]?.sharedCards).toEqual([
+      { sessionID: "ses_ana", state: "live" },
+      { sessionID: "ses_old", state: "frozen", frozenAt: "2026-12-01T10:00:00Z" },
+      { sessionID: "ses_new", state: "frozen" },
+    ])
+    expect(projected.tasks[1]).not.toHaveProperty("sharedCards")
+    expect(Schema.decodeUnknownSync(Jolli.Assignment)(projected).tasks[0]?.sharedCards).toHaveLength(3)
+  })
+
   // The group's task chat: named in the course's org once a member opened it, null until then, absent elsewhere.
   test("carries a group Jolli Code task's group chat, null until a member opens it", () => {
     const course = { id: "school:cs:7", code: "CS 310" }
@@ -845,6 +875,116 @@ describe("the hand-in permission", () => {
     ])
   })
 
+  test("at a group's task, names the group, what goes with the session, what is left out, and who shared none", () => {
+    const lines = handInLines({
+      ...preview,
+      reflection: null,
+      group: {
+        id: 3,
+        name: "Team 3",
+        members: [
+          { id: 1, name: "Ana" },
+          { id: 2, name: "Ben" },
+          { id: 4, name: "Chen" },
+        ],
+      },
+      sharedSessions: [
+        {
+          ownerId: 2,
+          ownerName: "Ben",
+          title: "Parser",
+          messageCount: 20,
+          state: "frozen",
+          frozenAt: "2026-12-01T10:00:00Z",
+          newerMessages: 12,
+        },
+        { ownerId: 2, ownerName: "Ben", title: "Lexer", messageCount: 4, state: "live" },
+        // Nothing written since its freeze yet: still told as it stood, since its owner may write before this is approved.
+        {
+          ownerId: 2,
+          ownerName: "Ben",
+          title: "Tests",
+          messageCount: 6,
+          state: "frozen",
+          frozenAt: "2026-12-01T10:00:00Z",
+          newerMessages: 0,
+        },
+      ],
+      notShared: [4],
+    })
+    expect(lines.slice(3)).toEqual([
+      "For your group: Team 3 (Ana, Ben, Chen)",
+      "With it, as they stand when it is handed in: what was written in the group chat, and the sessions Ben shared",
+      expect.stringMatching(
+        /^Ben's session “Parser” goes in as it stood on .+: 12 newer messages are left out unless Ben shares it again$/,
+      ),
+      expect.stringMatching(
+        /^Ben's session “Tests” goes in as it stood on .+: anything written in it after that is left out unless Ben shares it again$/,
+      ),
+      "Not shared: Chen (only their messages in the group chat go with it)",
+    ])
+  })
+
+  const team = {
+    id: 3,
+    name: "Team 3",
+    members: [
+      { id: 1, name: "Ana" },
+      { id: 2, name: "Sam" },
+      { id: 4, name: "Sam" },
+    ],
+  }
+
+  test("names one session as one, two people of the same name as two, and the student's own as theirs", () => {
+    const lines = handInLines({
+      ...preview,
+      reflection: null,
+      group: team,
+      sharedSessions: [
+        { ownerId: 2, ownerName: "Sam", title: "", messageCount: 3, state: "live" },
+        { ownerId: 4, ownerName: "Sam", title: "", messageCount: 3, state: "live" },
+        {
+          ownerId: 1,
+          ownerName: "Ana",
+          title: "",
+          messageCount: 5,
+          state: "frozen",
+          frozenAt: "2026-12-01T10:00:00Z",
+          newerMessages: 1,
+          yours: true,
+        },
+      ],
+      notShared: [],
+    })
+    expect(lines.slice(4)).toEqual([
+      "With it, as they stand when it is handed in: what was written in the group chat, and the sessions Sam, Sam and you shared",
+      expect.stringMatching(
+        /^Your session goes in as it stood on .+: 1 newer message is left out unless you share it again$/,
+      ),
+    ])
+    expect(
+      handInLines({
+        ...preview,
+        group: team,
+        sharedSessions: [{ ownerId: 2, ownerName: "Sam", title: "", messageCount: 3, state: "live" }],
+        notShared: [],
+      }),
+    ).toContain(
+      "With it, as they stand when it is handed in: what was written in the group chat, and the session Sam shared",
+    )
+  })
+
+  // A gateway from before hand-in snapshots names the group on its preview but hands in nothing beside the session.
+  test("from a gateway that names the group but not what it shares, says only whom it is for", () => {
+    expect(handInLines({ ...preview, reflection: null, group: team }).slice(3)).toEqual([
+      "For your group: Team 3 (Ana, Sam, Sam)",
+    ])
+  })
+
+  test("adds nothing at an individual's task, or from a gateway that names no group", () => {
+    expect(handInLines({ ...preview, sharedSessions: [], notShared: [] })).toEqual(handInLines(preview))
+  })
+
   /** ⚠ "ALLOW ALWAYS" REMEMBERS THE KEY, AND NO LINE OF A LATER REQUEST MAY EQUAL IT. */
   test("remembers one task by a key no line can match", () => {
     const key = taskApprovalKey("7", "40", "42")
@@ -1023,6 +1163,21 @@ describe("the assignment calls", () => {
     // A group task's preview and hand-in are refused to a client that doesn't say it knows group tasks.
     expect(h.seen[0]?.headers["x-jolli-assignment-participation"]).toBe("2")
     expect(h.seen[1]?.headers["x-jolli-assignment-participation"]).toBe("2")
+  })
+
+  test("a group's preview reads the group, the sessions shared and who shared none; an older one reads without", async () => {
+    const sharing = {
+      group: { id: 3, name: "Team 3", members: [{ id: 1, name: "Ana" }] },
+      sharedSessions: [{ ownerId: 2, ownerName: "Ben", title: "Parser", messageCount: 4, state: "live" }],
+      notShared: [4],
+    }
+    const h = stub(() => json({ ...preview, ...sharing }))
+    const ids = { courseId: 7, assignmentId: 40, partId: 42, publicSessionId: "ses_a" }
+    const previewed = await Effect.runPromise(previewHandIn(REQUEST, ids).pipe(Effect.provide(h.layer)))
+    expect(previewed).toMatchObject(sharing)
+    const older = stub(() => json(preview))
+    const plain = await Effect.runPromise(previewHandIn(REQUEST, ids).pipe(Effect.provide(older.layer)))
+    expect(plain.sharedSessions).toBeUndefined()
   })
 
   /** ⚠ THE SENTENCE IS THE GATEWAY'S, WITH ITS NEXT STEP; THE TOOL PASSES IT ON AS IT IS. */

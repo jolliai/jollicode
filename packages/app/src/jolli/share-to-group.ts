@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js"
+import { createEffect, createSignal } from "solid-js"
 import { Option, Schema } from "effect"
 import { useNavigate } from "@solidjs/router"
 import { Jolli } from "@opencode-ai/schema/jolli"
@@ -12,6 +12,8 @@ import { showToast } from "@/utils/toast"
 import { useCourseSession } from "./session-binding"
 import { decodeChatAnswer, groupChatRefusal, useGroupChatAccount, type GroupChatMessageKey } from "./group-chat"
 import { groupChatGeneration } from "./group-chat-state"
+import { refreshAssignments } from "./assignment-refresh"
+import { freshReadsStarted } from "./assignment-watch"
 import type { GroupShareTarget } from "./assignments"
 
 /**
@@ -19,6 +21,59 @@ import type { GroupShareTarget } from "./assignments"
  * that never arrived, from posting two cards is the request id they share ({@link shareRequests}).
  */
 const [sharing, setSharing] = createSignal(false)
+
+/** A card this app posted: when, the chat it went into, and how many fresh assignment reads had started by then. */
+type PostedCard = { at: number; chatID: Jolli.GroupChatID; readsBefore: number }
+
+/**
+ * The card this app last posted of each session, by session id, until a read of its task started after the post
+ * answers where it stands. The request id is let go once the card is posted ({@link shareRequests}), so a Share left on
+ * until then — a slow or failed read — would post a second live card on another click, and withdrawing one would leave
+ * the group reading the session through the other. Held for {@link SHARE_REQUEST_KEPT_MS} at most, should no read
+ * come through: a gateway that names no cards, say, would otherwise keep Share off for the rest of the run.
+ */
+const [posted, setPosted] = createSignal<ReadonlyMap<string, PostedCard>>(new Map())
+
+/** Notes that a card of the session was just posted into the chat, so it reads as shared before its task is read again. */
+export function markShared(sessionID: string, chatID: Jolli.GroupChatID, now = Date.now) {
+  setPosted((held) => new Map(held).set(sessionID, { at: now(), chatID, readsBefore: freshReadsStarted() }))
+}
+
+/**
+ * Lets the session's posted card go once a read says where it stands: one naming it live, or any fresh read started
+ * after the post — the card frozen by a classmate's hand-in, or withdrawn on the web, before this window saw it live.
+ */
+export function settleShared(value: { sessionID: string; card?: GroupShareTarget["card"]; read?: number }) {
+  const mark = posted().get(value.sessionID)
+  if (!mark) return
+  if (value.card?.state === "live" || (value.read !== undefined && value.read > mark.readsBefore))
+    forgetShared(value.sessionID)
+}
+
+/** The chat a card of the session this app posted went into, while no read has said where it stands. */
+export function postedChatID(sessionID: string) {
+  return posted().get(sessionID)?.chatID
+}
+
+/** Lets the session's posted card go: a read said where it stands, or this app withdrew it. */
+export function forgetShared(sessionID: string) {
+  if (!posted().has(sessionID)) return
+  setPosted((held) => {
+    const next = new Map(held)
+    next.delete(sessionID)
+    return next
+  })
+}
+
+/** Where the session stands in its chat: as its task was last read, or live while a card this app posted is unread. */
+export function sharedStanding(
+  value: { sessionID: string; card?: GroupShareTarget["card"] },
+  now = Date.now,
+): GroupShareTarget["card"] {
+  if (value.card?.state === "live") return value.card
+  const mark = posted().get(value.sessionID)
+  return mark !== undefined && now() - mark.at < SHARE_REQUEST_KEPT_MS ? { state: "live" } : value.card
+}
 
 /** The storage a share's request id is kept in: the window's `localStorage`, which every window of the app reads. */
 type ShareRequestStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">
@@ -144,7 +199,7 @@ export async function shareSessionToGroup(input: {
  *
  * @param header - the session's task header (`useTaskHeader`), read for where the session would be shared to.
  */
-export function useShareToGroup(header: () => { share?: GroupShareTarget } | undefined) {
+export function useShareToGroup(header: () => { share?: GroupShareTarget; read?: number } | undefined) {
   const binding = useCourseSession()
   const serverSDK = useServerSDK()
   const language = useLanguage()
@@ -158,8 +213,13 @@ export function useShareToGroup(header: () => { share?: GroupShareTarget } | und
     if (!share || !courseId || !id || !binding.locked()) return undefined
     // The local session's id is its conversation's public id on the gateway.
     const sessionID = Option.getOrUndefined(Schema.decodeUnknownOption(Jolli.SharedSessionID)(id))
-    return sessionID ? { ...share, courseId, sessionID } : undefined
+    return sessionID ? { ...share, courseId, sessionID, read: header()?.read } : undefined
   }
+  // A read that says where the card stands takes over from the card this app posted: from then on the reads say.
+  createEffect(() => {
+    const value = target()
+    if (value) settleShared(value)
+  })
 
   /**
    * Whether the task's due date, where it stops taking work, has passed by the clock now. The band's own clock moves at
@@ -174,7 +234,7 @@ export function useShareToGroup(header: () => { share?: GroupShareTarget } | und
 
   const share = async () => {
     const value = target()
-    if (!value || sharing() || closed(value)) return
+    if (!value || sharing() || sharedStanding(value)?.state === "live" || closed(value)) return
     const confirmed = await confirm({
       title: language.t("session.groupShare.confirmTitle", { group: value.groupName }),
       detail: language.t("session.groupShare.confirmDetail", {
@@ -183,24 +243,41 @@ export function useShareToGroup(header: () => { share?: GroupShareTarget } | und
       }),
       confirm: language.t("session.groupShare.confirm"),
     })
-    // Another click may have started a share while this one was being confirmed, or the task closed to it meanwhile.
-    if (!confirmed || sharing() || !target() || closed(value)) return
+    // Read again as it stands now: another click, or another window whose card a read here has since named, may have
+    // shared it while this was being confirmed; the session or task on screen may have changed; or the task closed.
+    const current = target()
+    if (
+      !confirmed ||
+      sharing() ||
+      !current ||
+      current.sessionID !== value.sessionID ||
+      current.courseId !== value.courseId ||
+      current.assignmentId !== value.assignmentId ||
+      current.partId !== value.partId ||
+      sharedStanding(current)?.state === "live" ||
+      closed(current)
+    )
+      return
     setSharing(true)
     try {
       const sdk = serverSDK()
       const server = ServerConnection.key(sdk.server)
       const outcome = await shareSessionToGroup({
-        groupChatID: value.groupChatID,
-        requests: (chatID) => shareRequests({ server, chatID, sessionID: value.sessionID }),
+        groupChatID: current.groupChatID,
+        requests: (chatID) => shareRequests({ server, chatID, sessionID: current.sessionID }),
         generation: () => groupChatGeneration(server),
         open: () =>
           sdk.client.jolli
-            .groupTaskChatOpen({ courseId: value.courseId, assignmentId: value.assignmentId, partId: value.partId })
+            .groupTaskChatOpen({
+              courseId: current.courseId,
+              assignmentId: current.assignmentId,
+              partId: current.partId,
+            })
             .then((response) => decodeChatAnswer(response.data))
             .catch(() => undefined),
         post: (chatID, clientRequestId) =>
           sdk.client.jolli
-            .groupChatPost({ chatID, message: "", clientRequestId, sharedSessionId: value.sessionID })
+            .groupChatPost({ chatID, message: "", clientRequestId, sharedSessionId: current.sessionID })
             .then((response) => decodeChatAnswer(response.data))
             .catch(() => undefined),
       })
@@ -224,9 +301,13 @@ export function useShareToGroup(header: () => { share?: GroupShareTarget } | und
           return
         }
         case "shared":
+          // Shared from now, before Share is let go below, into the chat it was posted in — which a share that opened
+          // the chat knows before the task read again names it; that read confirms it.
+          markShared(current.sessionID, outcome.chatID)
+          refreshAssignments()
           showToast({
             variant: "success",
-            title: language.t("session.groupShare.done", { group: value.groupName }),
+            title: language.t("session.groupShare.done", { group: current.groupName }),
             actions: [
               {
                 label: language.t("session.groupShare.openChat"),
@@ -240,13 +321,26 @@ export function useShareToGroup(header: () => { share?: GroupShareTarget } | und
     }
   }
 
+  /** Opens the task chat the session is shared in, where its card can be withdrawn. */
+  const openChat = () => {
+    const value = target()
+    const chatID =
+      Option.getOrUndefined(Schema.decodeUnknownOption(Jolli.GroupChatID)(value?.groupChatID)) ??
+      (value ? postedChatID(value.sessionID) : undefined)
+    if (chatID) navigate(groupChatHref(ServerConnection.key(serverSDK().server), chatID))
+  }
+
   return {
-    /** The group the session would be shared with, and its members' names, while it may be shared. */
+    /**
+     * The group the session would be shared with, its members' names, and where the session stands in its chat
+     * already, while it may be shared.
+     */
     group: () => {
       const value = target()
-      return value ? { name: value.groupName, members: value.members } : undefined
+      return value ? { name: value.groupName, members: value.members, card: sharedStanding(value) } : undefined
     },
     sharing,
     share,
+    openChat,
   }
 }
