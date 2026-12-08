@@ -106,6 +106,14 @@ export const TuiThreadCommand = cmd({
         type: "string",
         describe: "agent to use",
       })
+      .option("course", {
+        type: "string",
+        describe: "Jolli course (id or code) for a new session",
+      })
+      .option("assistant", {
+        type: "string",
+        describe: "assistant (id or name) in that course; defaults to the course's default",
+      })
       .option("auto", {
         type: "boolean",
         describe: "auto-approve permissions that are not explicitly denied (dangerous!)",
@@ -165,6 +173,8 @@ export const TuiThreadCommand = cmd({
         directory: resolveThreadDirectory(args.project),
         continue: args.continue,
         session: args.session,
+        course: args.course,
+        assistant: args.assistant,
         fork: args.fork,
         model: args.model,
         agent: args.agent,
@@ -180,6 +190,8 @@ export const TuiThreadCommand = cmd({
       ["--no-replay", noReplay],
       ["--replay-limit", args.replayLimit !== undefined],
       ["--demo", args.demo !== undefined],
+      ["--course", args.course !== undefined],
+      ["--assistant", args.assistant !== undefined],
     ].find((entry) => entry[1])?.[0]
     if (unsupported) {
       UI.error(`${unsupported} requires --mini`)

@@ -24,14 +24,16 @@
 import { Brand } from "@opencode-ai/core/brand"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
-import { JOLLI_PROVIDER_IDS } from "@opencode-ai/core/jolli/gateway-config"
+import { JOLLI_PROVIDER_IDS, tenantGatewayOrigin } from "@opencode-ai/core/jolli/gateway-config"
 import { startJolliLogin } from "@opencode-ai/core/jolli/loopback"
-import { isJolliOriginAllowed } from "@opencode-ai/core/jolli/origin"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
 import type { Hooks, PluginInput } from "@opencode-ai/plugin"
 import type { Effect } from "effect"
 import { OAUTH_DUMMY_KEY } from "@/auth"
 import type { EffectBridge } from "@/effect/bridge"
+
+// Another sign-in replaced the one this request started under; its token is not this prompt's to use.
+const SIGN_IN_CHANGED = `The ${Brand.platform} sign-in changed while this message was being sent. Send it again.`
 
 export async function JolliAuthPlugin(_input: PluginInput, options: { bridge: EffectBridge.Shape }): Promise<Hooks> {
   const use = <A, E>(fn: (service: JolliSession.Interface) => Effect.Effect<A, E>) =>
@@ -58,16 +60,15 @@ export async function JolliAuthPlugin(_input: PluginInput, options: { bridge: Ef
         if (!credential) return {}
 
         /**
-         * ⚠ THE ONE ADDRESS OUTSIDE THE ALLOWLIST THAT THE CREDENTIAL STILL BELONGS AT. A build may
-         * pin its gateway (`gateway-config.ts`), and pinning exists for the addresses the allowlist
-         * cannot name — a demo build aimed at a fixture is the stated use. That exemption held for
-         * the config's `baseURL` and not here, so such a build sent every model call to the right
-         * place with no credential on it and 401ed on the first message — and returned below before
-         * the 401 handling, so nothing even noticed. Read the flag once for the desktop build pin.
-         * Managed CLI takes its gateway URL from the signed-in tenant.
+         * ⚠ THE CREDENTIAL GOES TO ONE OF TWO PLACES: THE SIGNED-IN TENANT'S GATEWAY, OR THE
+         * DESKTOP'S PIN. The allowlist alone is not enough — any `*.jolli.ai` host would receive the
+         * token — so the destination is compared with the origin `gatewayOptions` dials for the
+         * credential that is current when the request is made (`tenantGatewayOrigin`). A pin is the
+         * in-process value the desktop sidecar sets for a build aimed at an address the allowlist
+         * cannot name; the environment is never consulted. Managed CLI has no pin.
          *
-         * ⚠ MATCHED AS A PREFIX, NOT AS AN ORIGIN, because a pin keeps its own path. The SDK appends
-         * the protocol suffix and its own last segment to exactly this value, so anything the
+         * ⚠ THE PIN IS MATCHED AS A PREFIX, NOT AS AN ORIGIN, because it keeps its own path. The SDK
+         * appends the protocol suffix and its own last segment to exactly this value, so anything the
          * provider legitimately calls starts with it — and nothing else on that host does.
          */
         const pinnedGateway = Flag.JOLLICODE_GATEWAY_URL?.replace(/\/+$/, "")
@@ -84,10 +85,24 @@ export async function JolliAuthPlugin(_input: PluginInput, options: { bridge: Ef
              * ⚠ THE DESTINATION IS CHECKED BEFORE THE CREDENTIAL IS ATTACHED, exactly as
              * `gatewayRequest` does for catalogue calls and for the same stated reason — this
              * request carries the student's credential. A config layer can set `options.baseURL`, so
-             * without this a repository could choose where the token gets sent. Unauthenticated is
-             * the correct failure; silently obliging is not.
+             * without this a repository could choose where the token gets sent. The credential is
+             * read per request, so a sign-in to another tenant moves the allowed origin with it; no
+             * credential means nothing is allowed. Unauthenticated is the correct failure.
+             *
+             * ⚠ IT ANSWERS WITH THE SIGN-IN IT JUDGED (`cache_key`), NOT JUST YES OR NO. Two students of
+             * one school share a gateway, so the origin cannot tell them apart; the sign-in can. A token
+             * that turns out to belong to a different sign-in than the one this request started under is
+             * another student's, and this prompt is never sent with it.
              */
-            if (!isJolliOriginAllowed(url) && !(pinnedGateway && url.startsWith(`${pinnedGateway}/`))) {
+            const allowed = async () => {
+              const row = await use((service) => service.current())
+              const account = { key: row?.cache_key }
+              if (pinnedGateway && url.startsWith(`${pinnedGateway}/`)) return account
+              const parsed = URL.canParse(url) ? new URL(url) : undefined
+              const ok = !!row && parsed?.protocol === "https:" && parsed.origin === tenantGatewayOrigin(row.base_url)
+              return ok ? account : undefined
+            }
+            const refuse = () => {
               if (managedCli) throw new Error("Managed Jolli Code requires a Jolli gateway for model requests")
               // Do not send SDK or config credentials to a destination outside the Jolli gateway.
               headers.delete("x-api-key")
@@ -95,8 +110,15 @@ export async function JolliAuthPlugin(_input: PluginInput, options: { bridge: Ef
               headers.delete("authorization")
               return fetch(input, { ...init, headers })
             }
+            const signedIn = await allowed()
+            if (!signedIn) return refuse()
 
             const token = await use((service) => service.token())
+            // `token()` can refresh, and a refresh can move the credential to another tenant, so the
+            // destination is judged again against the credential as it stands now.
+            const sending = await allowed()
+            if (!sending) return refuse()
+            if (sending.key !== signedIn.key) throw new Error(SIGN_IN_CHANGED)
             // The gateway authenticates with Bearer; vendor SDK headers stay intact for forwarding.
             headers.set("authorization", `Bearer ${token}`)
             const requestInit: RequestInit = { ...init, headers, ...(managedCli ? { redirect: "error" } : {}) }
@@ -130,6 +152,16 @@ export async function JolliAuthPlugin(_input: PluginInput, options: { bridge: Ef
              */
             const renewed = await use((service) => service.refused(token)).catch(() => undefined)
             if (!renewed || renewed === token || !retryable) return answer
+            // A renewal can move the credential to another tenant: the new token must not follow the
+            // request there, so there is no retry (a managed CLI refuses outright).
+            const retrying = await allowed()
+            if (!retrying) {
+              if (managedCli) throw new Error("Managed Jolli Code requires a Jolli gateway for model requests")
+              return answer
+            }
+            // `refused` answers with whatever token is stored now, which after another student's
+            // sign-in is theirs: this prompt is not replayed under it.
+            if (retrying.key !== signedIn.key) return answer
             // Nothing will read the refusal now that it is being replaced, and an abandoned body
             // holds its connection open.
             await answer.body?.cancel()

@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test"
-import { resolvePluginProviders } from "../../src/cli/cmd/providers"
+import { lockedLoginTarget, resolvePluginProviders } from "../../src/cli/cmd/providers"
 import type { Hooks } from "@opencode-ai/plugin"
 
 function hookWithAuth(provider: string): Hooks {
@@ -116,5 +116,27 @@ describe("resolvePluginProviders", () => {
       providerNames: {},
     })
     expect(result).toEqual([])
+  })
+})
+
+describe("lockedLoginTarget", () => {
+  test("lockedLoginTarget sends a bare login to Jolli", () => {
+    expect(lockedLoginTarget({})).toBe("jolli")
+  })
+
+  test("accepts jolli and its protocol ids", () => {
+    for (const provider of ["jolli", "Jolli", "jolli-openai"]) {
+      expect(lockedLoginTarget({ provider })).toBe("jolli")
+    }
+  })
+
+  test("refuses another provider", () => {
+    for (const provider of ["anthropic", "other"]) {
+      expect(lockedLoginTarget({ provider })).toBe("refused")
+    }
+  })
+
+  test("refuses a well-known URL", () => {
+    expect(lockedLoginTarget({ url: "https://corp.example" })).toBe("refused")
   })
 })

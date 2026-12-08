@@ -64,6 +64,9 @@ export type RunInput = {
   replayLimit?: number
   agent: string | undefined
   model: PromptModel | undefined
+  // Under lockdown, the models the course's assistant grants; the picker lists only these. Empty grants
+  // all; `null` is a grant that could not be read, which leaves the picker with the current model only.
+  grant?: readonly string[] | null
   variant: string | undefined
   files: RunFilePart[]
   initialInput?: string

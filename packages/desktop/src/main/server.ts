@@ -335,7 +335,7 @@ export async function createSidecarEnv(): Promise<Record<string, string>> {
    *
    * Strict lockdown runs after every config layer has merged. It removes config-supplied API keys,
    * pins the tenant's base URL, and removes Jolli providers while signed out. The managed CLI also
-   * uses strict lockdown. The ordinary CLI still permits provider configuration above the Jolli floor.
+   * uses strict lockdown. The ordinary CLI gets the same provider ceiling through `JOLLICODE_LOCKDOWN`; the build's gateway pin exists only here, set by `sidecar.ts`.
    *
    * Both are written under the canonical `JOLLICODE_` prefix — the one the flag reader prefers — so
    * nothing inherited from the student's shell can out-rank them.

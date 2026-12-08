@@ -59,6 +59,9 @@ Options:
   -c, --continue      continue the last session                                            [boolean]
   -s, --session       session id to continue                                                [string]
       --fork          fork the session when continuing (use with --continue or --session)  [boolean]
+      --course        Jolli course (id or code) for a new session                           [string]
+      --assistant     assistant (id or name) in that course; defaults to the course's default
+                                                                                            [string]
   -p, --password      basic auth password (defaults to JOLLICODE_SERVER_PASSWORD)           [string]
   -u, --username      basic auth username (defaults to JOLLICODE_SERVER_USERNAME or 'jollicode')
                                                                                             [string]
@@ -84,6 +87,8 @@ Options:
       --command      the command to run, use message for args                               [string]
   -c, --continue     continue the last session                                             [boolean]
   -s, --session      session id to continue                                                 [string]
+      --course       Jolli course (id or code) for a new session                            [string]
+      --assistant    assistant (id or name) in that course; defaults to the course's default[string]
       --fork         fork the session before continuing (requires --continue or --session) [boolean]
       --share        share the session                                                     [boolean]
   -m, --model        model to use in the format of provider/model                           [string]

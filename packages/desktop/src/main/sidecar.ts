@@ -1,6 +1,7 @@
 import * as http from "node:http"
 import * as tls from "node:tls"
 import { Brand } from "@opencode-ai/app/brand"
+import { takeGatewayPin } from "./jolli-gateway"
 
 type NodeHttpWithEnvProxy = typeof http & {
   setGlobalProxyFromEnv: () => void
@@ -55,7 +56,11 @@ async function start(command: StartCommand) {
     ensureLoopbackNoProxy()
     useSystemCertificates()
     useEnvProxy()
-    const { Server } = await import("virtual:opencode-server")
+    const pin = takeGatewayPin(process.env)
+    // The server bundle carries its own copy of core, so the pin is set through its export, after the import
+    // and before the server serves anything; nothing reads it at import time.
+    const { Server, pinGateway } = await import("virtual:opencode-server")
+    pinGateway(pin)
 
     listener = await Server.listen({
       port: command.port,

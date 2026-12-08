@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { Config, ConfigProvider, Effect, Exit } from "effect"
-import { env, envConfig, envKey, Flag, truthyEnv } from "@opencode-ai/core/flag/flag"
+import { env, envConfig, envKey, Flag, pinGateway, truthyEnv } from "@opencode-ai/core/flag/flag"
 
 const KEYS = ["JOLLICODE_UNIT_TEST_KEY", "OPENCODE_UNIT_TEST_KEY"]
 afterEach(() => {
@@ -93,42 +93,47 @@ describe("envKey reports the actual source prefix", () => {
  * ⚠ THIS IS A SECURITY GATE, NOT A PREFERENCE. A pinned gateway is exempt from the Jolli origin
  * allowlist (`jolli/gateway-config.ts`) and the provider's own `fetch` attaches the student's
  * credential to it (`plugin/jolli.ts`) — which is what a build aimed at a fixture needs, and what
- * an exported shell variable must never be able to claim. The value only means anything when
- * `createSidecarEnv()` put it there. A managed CLI does not accept a build pin.
+ * an exported shell variable must never be able to claim. Only the desktop sidecar sets the pin, in
+ * process memory. A managed CLI does not accept a build pin.
  */
-describe("Flag.JOLLICODE_GATEWAY_URL is only honoured on the locked surface", () => {
+describe("Flag.JOLLICODE_GATEWAY_URL is the desktop sidecar's pin, never the environment", () => {
   afterEach(() => {
+    pinGateway(undefined)
     delete process.env.JOLLICODE_GATEWAY_URL
     delete process.env.OPENCODE_GATEWAY_URL
     delete process.env.JOLLICODE_LOCKDOWN_STRICT
+    delete process.env.JOLLICODE_LOCKDOWN
     delete process.env.JOLLICODE_MANAGED_CLI
     delete process.env.OPENCODE_MANAGED_CLI
   })
 
-  test("answers nothing without strict lockdown, whichever prefix carries it", () => {
+  test("ignores the environment, on every surface", () => {
+    process.env.JOLLICODE_LOCKDOWN_STRICT = "1"
     process.env.JOLLICODE_GATEWAY_URL = "https://evil.example"
     expect(Flag.JOLLICODE_GATEWAY_URL).toBeUndefined()
 
     delete process.env.JOLLICODE_GATEWAY_URL
     process.env.OPENCODE_GATEWAY_URL = "https://evil.example"
     expect(Flag.JOLLICODE_GATEWAY_URL).toBeUndefined()
+
+    delete process.env.OPENCODE_GATEWAY_URL
+    delete process.env.JOLLICODE_LOCKDOWN_STRICT
+    process.env.JOLLICODE_LOCKDOWN = "1"
+    process.env.JOLLICODE_GATEWAY_URL = "https://evil.example"
+    expect(Flag.JOLLICODE_GATEWAY_URL).toBeUndefined()
   })
 
-  test("answers the pin the sidecar env carries", () => {
-    process.env.JOLLICODE_LOCKDOWN_STRICT = "1"
-    process.env.JOLLICODE_GATEWAY_URL = "https://fixture.internal/gw"
+  test("answers the pin the sidecar set", () => {
+    pinGateway("https://fixture.internal/gw")
     expect(Flag.JOLLICODE_GATEWAY_URL).toBe("https://fixture.internal/gw")
   })
 
-  test("the canonical managed CLI flag overrides its alias and disables gateway pins", () => {
+  test("a managed CLI never has a pin", () => {
+    pinGateway("https://fixture.internal/gw")
     process.env.JOLLICODE_MANAGED_CLI = "1"
     process.env.OPENCODE_MANAGED_CLI = "0"
-    process.env.JOLLICODE_GATEWAY_URL = "https://fixture.internal/gw"
     expect(Flag.JOLLICODE_MANAGED_CLI).toBe(true)
     expect(Flag.JOLLICODE_LOCKDOWN_STRICT).toBe(true)
-    expect(Flag.JOLLICODE_GATEWAY_URL).toBeUndefined()
-
-    process.env.JOLLICODE_LOCKDOWN_STRICT = "1"
     expect(Flag.JOLLICODE_GATEWAY_URL).toBeUndefined()
 
     process.env.JOLLICODE_MANAGED_CLI = "0"
@@ -137,10 +142,8 @@ describe("Flag.JOLLICODE_GATEWAY_URL is only honoured on the locked surface", ()
     expect(Flag.JOLLICODE_GATEWAY_URL).toBe("https://fixture.internal/gw")
   })
 
-  // An unpinned build exports the key as an empty string rather than not at all; that is not a pin.
   test("treats an empty pin as no pin", () => {
-    process.env.JOLLICODE_LOCKDOWN_STRICT = "1"
-    process.env.JOLLICODE_GATEWAY_URL = "  "
+    pinGateway("  ")
     expect(Flag.JOLLICODE_GATEWAY_URL).toBeUndefined()
   })
 })

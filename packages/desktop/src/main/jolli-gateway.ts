@@ -66,6 +66,21 @@ export function jolliGatewayConfig(): string {
 }
 
 /**
+ * Take this build's gateway pin out of the sidecar's environment and hand it back.
+ *
+ * ⚠ THE PIN LIVES IN PROCESS MEMORY, NOT IN THE ENVIRONMENT. `createSidecarEnv()` uses the variable
+ * only to carry the value across the process boundary; leaving it in `process.env` would let every
+ * child process the server spawns inherit it, and the legacy prefix is removed so it can never be
+ * mistaken for a pin.
+ */
+export function takeGatewayPin(env: Record<string, string | undefined>): string | undefined {
+  const pin = env.JOLLICODE_GATEWAY_URL?.trim() || undefined
+  delete env.JOLLICODE_GATEWAY_URL
+  delete env.OPENCODE_GATEWAY_URL
+  return pin
+}
+
+/**
  * CLEAR THE GENERATED COURSE SKILLS. There are none to write yet.
  *
  * ⚠ THIS USED TO MATERIALISE `ASSISTANTS[*].skills` FROM THE FIXTURES, AND THAT SOURCE IS GONE.

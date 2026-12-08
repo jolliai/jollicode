@@ -63,6 +63,13 @@ function enabledByExperimental(suffix: string) {
   return env(suffix) === undefined ? truthyEnv("EXPERIMENTAL") : truthyEnv(suffix)
 }
 
+let gatewayPin: string | undefined
+
+/** Pin the Jolli gateway for this process. Called only by the desktop sidecar; see `Flag.JOLLICODE_GATEWAY_URL`. */
+export function pinGateway(url: string | undefined): void {
+  gatewayPin = url?.trim() || undefined
+}
+
 export const Flag = {
   OTEL_EXPORTER_OTLP_ENDPOINT: process.env["OTEL_EXPORTER_OTLP_ENDPOINT"],
   OTEL_EXPORTER_OTLP_HEADERS: process.env["OTEL_EXPORTER_OTLP_HEADERS"],
@@ -91,6 +98,9 @@ export const Flag = {
    * the upstream provider tests that legitimately exercise other providers. The `jollicode` entry
    * point sets this; nothing else does.
    *
+   * It also gates the provider ceiling (see `JOLLICODE_LOCKDOWN_STRICT`), so the plain CLI cannot
+   * use personal keys.
+   *
    * Evaluated at access time because the entry point sets it at runtime, before config loads.
    */
   get JOLLICODE_LOCKDOWN() {
@@ -99,12 +109,10 @@ export const Flag = {
   /**
    * THE CEILING, AS OPPOSED TO THE FLOOR.
    *
-   * ⚠ A SEPARATE FLAG FROM `JOLLICODE_LOCKDOWN`, DELIBERATELY. That one seeds the Jolli floor as the
-   * BOTTOM config layer, which a coursework repo is allowed to step over — behaviour
-   * `test/config/jolli-lockdown.test.ts` pins on purpose. This one runs AFTER every layer has
-   * merged and takes things back: no config-supplied `apiKey`, the tenant's own `baseURL`, and no
-   * Jolli provider at all while signed out. Folding the two together would flip those tests, and
-   * those tests failing is the alarm, not a chore.
+   * ⚠ THE CEILING RUNS AFTER EVERY LAYER HAS MERGED AND TAKES THINGS BACK: no config-supplied
+   * `apiKey`, the tenant's own `baseURL`, and no Jolli provider at all while signed out. It runs
+   * whenever `JOLLICODE_LOCKDOWN` is set; this flag remains for the desktop and managed launches
+   * that may not go through the CLI entry.
    *
    * The desktop enables this automatically. Managed CLI deployments get the same policy through
    * their own flag, without the desktop's build-pinned gateway exception.
@@ -119,22 +127,20 @@ export const Flag = {
   /**
    * THE GATEWAY THIS BUILD IS PINNED TO, WHEN THE SURFACE IS ONE THAT MAY BE PINNED AT ALL.
    *
-   * ⚠ IT IS A BUILD-TIME VALUE THAT TRAVELS AS AN ENV VAR, WHICH IS WHY IT READS AS A CONTRADICTION
-   * OF `jolli-gateway.ts`. The desktop bakes `JOLLICODE_GATEWAY_URL` into its bundle at build time
-   * precisely so a student cannot repoint the gateway from `~/.zshrc` — but the server that has to
-   * honour it is a different process, and `createSidecarEnv()` is the channel the desktop already
-   * uses to hand that process values a student must not be able to forge. It scrubs this key out of
-   * the inherited environment and writes its own, exactly as it does for `JOLLICODE_CONFIG_CONTENT`.
+   * ⚠ IT IS AN IN-PROCESS VALUE, NOT AN ENVIRONMENT VARIABLE. Only the desktop sidecar
+   * (`sidecar.ts`) sets it, through the server bundle's `pinGateway` export before `Server.listen`.
+   * Nothing reads it from the environment, so the CLI entry, `run`, the TUI worker and library users
+   * never have one. `createSidecarEnv()` still carries the build's value to the sidecar process,
+   * which takes it out of `process.env` and pins it.
    *
-   * ⚠ HENCE THE STRICT GATE, AND IT IS LOAD-BEARING RATHER THAN TIDY. On the bare CLI this is just
-   * an env var, and a pinned gateway is not merely a URL: `gateway-config.ts` exempts it from the
-   * origin allowlist and `plugin/jolli.ts` therefore attaches the student's credential to it. Read
-   * unconditionally, a single exported variable would be somewhere to send that credential. The
-   * desktop sets `LOCKDOWN_STRICT` through `createSidecarEnv()`. Managed CLI ignores the build pin.
+   * ⚠ A pinned gateway is not merely a URL: `gateway-config.ts` exempts it from the origin allowlist
+   * and `plugin/jolli.ts` therefore attaches the student's credential to it. An environment variable
+   * is somewhere a student could send that credential, which is why the pin never comes from one.
+   * Managed CLI ignores the build pin.
    */
   get JOLLICODE_GATEWAY_URL() {
-    if (truthyEnv("MANAGED_CLI") || !truthyEnv("LOCKDOWN_STRICT")) return undefined
-    return env("GATEWAY_URL")?.trim() || undefined
+    if (truthyEnv("MANAGED_CLI")) return undefined
+    return gatewayPin
   },
   OPENCODE_ALWAYS_NOTIFY_UPDATE: truthyEnv("ALWAYS_NOTIFY_UPDATE"),
   OPENCODE_DISABLE_PRUNE: truthyEnv("DISABLE_PRUNE"),

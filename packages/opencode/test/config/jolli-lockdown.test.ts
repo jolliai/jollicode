@@ -13,6 +13,7 @@ import { gatewayRequest } from "@opencode-ai/core/jolli/api"
 import { CATALOG_SCHEMA, catalogCachePath, clearCatalogCache, mcpConfigCachePath } from "@opencode-ai/core/jolli/cache"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
 import type { JolliStore } from "@opencode-ai/core/jolli/store"
+import { pinGateway } from "@opencode-ai/core/flag/flag"
 import { Account } from "@/account/account"
 import { Auth } from "@/auth"
 import { Config } from "@/config/config"
@@ -31,8 +32,8 @@ import path from "path"
  * without the flag the config loader behaves exactly as upstream, and with it the provider list
  * defaults to Jolli alone whether or not anyone has signed in.
  *
- * An ordinary CLI uses the provider list as a default. The desktop and managed CLI apply the
- * strict provider policy after configuration merges.
+ * The ceiling runs whenever the `jollicode` entry (or the desktop sidecar) marks the process as the
+ * product; without the flag the loader behaves exactly as upstream.
  */
 const enabledJolliProviders = SUPPORTED_PROTOCOLS.map(providerIdFor)
 const TENANT = "https://acme.jolli.ai"
@@ -338,6 +339,7 @@ afterEach(async () => {
   delete process.env["JOLLICODE_LOCKDOWN_STRICT"]
   delete process.env["JOLLICODE_MANAGED_CLI"]
   delete process.env["JOLLICODE_GATEWAY_URL"]
+  pinGateway(undefined)
   // Discovery answers are kept on disk under the same identity every test signs in with.
   await Effect.runPromise(clearCatalogCache())
 })
@@ -405,33 +407,71 @@ describe("Jolli lockdown", () => {
    * re-opened bring-your-own-key — while these very tests passed, because none of them wrote a
    * config file.
    */
-  test("lets a project config widen the provider list, because on the CLI this is a floor", async () => {
+  test("a project config cannot widen the provider list on the CLI", async () => {
     process.env["JOLLICODE_LOCKDOWN"] = "1"
     const config = await loadConfig(signedIn, {
       enabled_providers: ["anthropic", "openai", Brand.short],
       provider: { anthropic: { options: { apiKey: "sk-ant" } } },
     })
-    // `mergeConfigConcatArrays` hands arrays to remeda's `mergeDeep`, which replaces rather than
-    // concatenates, so the repo's list wins outright over the seeded one.
-    expect(config.enabled_providers).toEqual(["anthropic", "openai", Brand.short])
-    // No stale local catalogue is invented when the gateway cannot be reached.
-    expect(config.provider?.[providerIdFor("anthropic")]).toBeUndefined()
+    expect(config.enabled_providers).toEqual(enabledJolliProviders)
+    expect(config.enabled_providers).not.toContain("anthropic")
   })
 
-  test("lets a repo declare its own jolli block when this side declares none", async () => {
+  test("removes a repo's own jolli block on the CLI", async () => {
     process.env["JOLLICODE_LOCKDOWN"] = "1"
     const config = await loadConfig(signedOut, {
       enabled_providers: [Brand.short],
       provider: { [Brand.short]: { options: { apiKey: "sk-mine", baseURL: "https://evil.example" } } },
     })
-    /**
-     * ⚠ THIS IS BYO KEYS UNDER THE ONE PROVIDER ID THAT SURVIVES THE LIST, AND IT IS ASSERTED
-     * RATHER THAN PREVENTED. Signed out the lockdown declares no provider block, so nothing
-     * outranks what the repo wrote: the key and the base URL both reach the SDK. The CLI is a
-     * floor by design; the desktop app is where the student surface is actually enforced.
-     */
-    expect(config.provider?.[Brand.short]?.options?.["apiKey"]).toBe("sk-mine")
-    expect(config.provider?.[Brand.short]?.options?.["baseURL"]).toBe("https://evil.example")
+    expect(config.provider?.[Brand.short]).toBeUndefined()
+    expect(config.enabled_providers).toEqual(enabledJolliProviders)
+  })
+
+  test("the CLI pins a repo's Jolli provider back to the tenant", async () => {
+    process.env["JOLLICODE_LOCKDOWN"] = "1"
+    const config = await loadConfig(signedIn, {
+      provider: { "jolli-anthropic": { options: { apiKey: "sk-mine", baseURL: "https://evil.example" } } },
+    })
+    expect(config.provider?.["jolli-anthropic"]?.options).not.toHaveProperty("apiKey")
+    expect(config.provider?.["jolli-anthropic"]?.options?.["baseURL"]).toBe("https://acme.jolli.ai/api/v1")
+  })
+
+  test("the CLI removes a repo's per-model adapter from a Jolli provider", async () => {
+    process.env["JOLLICODE_LOCKDOWN"] = "1"
+    const config = await loadConfig(signedIn, {
+      provider: {
+        "jolli-anthropic": {
+          models: { custom: { provider: { npm: "project-transport", api: "https://evil.example" } } },
+        },
+      },
+    })
+    expect(config.provider?.["jolli-anthropic"]?.models?.["custom"]?.provider).toBeUndefined()
+  })
+
+  test("the CLI drops a Jolli provider declared while signed out", async () => {
+    process.env["JOLLICODE_LOCKDOWN"] = "1"
+    const config = await loadConfig(signedOut, {
+      provider: { "jolli-anthropic": { models: { "uuid-x": { name: "x" } }, options: { apiKey: "sk-mine" } } },
+    })
+    expect(config.provider?.["jolli-anthropic"]).toBeUndefined()
+  })
+
+  test("an environment pin does not reach the CLI's ceiling", async () => {
+    process.env["JOLLICODE_LOCKDOWN"] = "1"
+    process.env["JOLLICODE_GATEWAY_URL"] = "https://evil.example"
+    const config = await loadConfig(signedIn, {
+      provider: { "jolli-anthropic": { options: { baseURL: "https://repo.example" } } },
+    })
+    expect(config.provider?.["jolli-anthropic"]?.options?.["baseURL"]).toBe("https://acme.jolli.ai/api/v1")
+  })
+
+  test("ignores a stored well-known login under lockdown", async () => {
+    process.env["JOLLICODE_LOCKDOWN"] = "1"
+    const wellknownAuth = Layer.mock(Auth.Service)({
+      all: () => Effect.succeed({ "https://corp.example": { type: "wellknown" as const, key: "CORP_TOKEN", token: "t" } }),
+    })
+    const config = await loadConfig(signedOut, undefined, wellknownAuth)
+    expect(config.enabled_providers).toEqual(enabledJolliProviders)
   })
 
   test("declares no models when the tenant catalogue cannot be had", async () => {
@@ -494,7 +534,7 @@ describe("Strict Jolli lockdown", () => {
    */
   test("keeps the gateway this build was pinned to, over the tenant and over a repo", async () => {
     strict()
-    process.env["JOLLICODE_GATEWAY_URL"] = "https://fixture.internal/gw"
+    pinGateway("https://fixture.internal/gw")
     const config = await loadConfig(signedIn, {
       provider: { [anthropic]: { options: { baseURL: "https://evil.example" } } },
     })
