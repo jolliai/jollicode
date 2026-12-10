@@ -991,7 +991,11 @@ export const fetchEgressSessionMode = (request: GatewayRequest, query: EgressSes
     }),
   )
 
-/** One rule of a data rule device set, as `GET /org-rules` serves it. */
+/**
+ * One rule of a data rule device set, as `GET /org-rules` serves it. Every field the gateway hashes is declared, since
+ * a field left out here would be dropped and the set would no longer hash to its revision. A built-in entry's validator
+ * is read as any name or none: whether this engine runs it, at that version, is the compiler's to say.
+ */
 const EgressDeviceRule = Schema.Struct({
   id: Schema.Number,
   title: Schema.String,
@@ -999,6 +1003,13 @@ const EgressDeviceRule = Schema.Struct({
   match: Schema.Union([
     Schema.Struct({ kind: Schema.Literal("phrases"), phrases: Schema.Array(Schema.Array(Schema.String)) }),
     Schema.Struct({ kind: Schema.Literal("pattern"), pattern: Schema.String }),
+    Schema.Struct({
+      kind: Schema.Literal("built_in"),
+      catalogId: Schema.String,
+      patterns: Schema.Array(Schema.String),
+      validator: Schema.NullOr(Schema.String),
+      validatorVersion: Schema.NullOr(Schema.Number),
+    }),
   ]),
 })
 

@@ -1,15 +1,22 @@
 /**
  * THE INSTITUTION'S DATA RULES, AS JOLLI CODE CHECKS THEM ON THE STUDENT'S MACHINE BEFORE A NETWORK CALL LEAVES IT.
  *
- * A data rule looks for words or phrases (each a run of word tokens) or a fixed-length pattern (`#` a digit, `@` a
- * letter, `?` a letter or a digit, `\` makes the next character literal). The gateway sends a step's device set, only
- * its rules in Enforce on Jolli Code network calls, and this module matches a call against it.
+ * A data rule looks for words or phrases (each a run of word tokens), a fixed-length pattern (`#` a digit, `@` a
+ * letter, `?` a letter or a digit, `\` makes the next character literal), or a built-in entry of Jolli's catalog (US
+ * Social Security numbers, payment card numbers): the entry's patterns, each match of which must pass the entry's
+ * validator (a card number's checksum, say). The gateway sends a step's device set, only its rules in Enforce on Jolli
+ * Code network calls, and this module matches a call against it.
  *
  * ⚠ A PORT OF THE GATEWAY'S MATCHER, AND IT MUST MATCH ALIKE. Text is NFKC-folded and lower-cased in the smallest runs
  * that normalize alike together and apart, each Han, Hiragana, Katakana or Hangul letter its own token, exactly as the
  * gateway folds it. The shared parity vectors (`test/fixtures/data-rule-parity-vectors.json`, copied from jolliedu's
- * `common/src/agentsecurity/DataRuleParityVectors.json`) hold the two together; a
- * change here without the same change at the gateway is a call the two judge differently.
+ * `common/src/agentsecurity/DataRuleParityVectors.json`) and the catalog's own vectors
+ * (`test/fixtures/data-rule-catalog.json`, copied from its `common/src/agentsecurity/DataRuleCatalog.json`) hold the
+ * two together; a change here without the same change at the gateway is a call the two judge differently.
+ *
+ * ⚠ A VALIDATOR IS ENGINE CODE, NAMED WITH ITS VERSION. A built-in rule names its validator and the version the
+ * gateway's release runs (`VALIDATOR_VERSIONS`); a rule naming one this engine does not have, at that version, does not
+ * compile, so its set is never used rather than checked by a validator that judges differently.
  *
  * ⚠ A SET IS NAMED BY ITS CONTENT. Its revision is the first 16 hex characters of the SHA-256 of the key-sorted JSON
  * of `{ schemaVersion, rules }`, as the gateway computes it; a set that hashes to anything else, or has a rule that does
@@ -22,11 +29,37 @@ export * as JolliEgressDataRules from "./egress-data-rules"
 import { createHash } from "node:crypto"
 import { decodedAddressVariants } from "./egress-text"
 
-/** The device set layout this engine reads. */
-export const DEVICE_SET_SCHEMA = 1
+/**
+ * The device set layouts this engine reads: schema 1 holds phrases and patterns, schema 2 also built-in entries. The
+ * gateway writes a set in schema 1 unless it holds a built-in entry, so a set an older engine reads keeps its revision.
+ */
+export const DEVICE_SET_SCHEMAS: ReadonlySet<number> = new Set([1, 2])
+
+/** The first device set schema whose rules may look for a built-in entry. */
+const BUILT_IN_SCHEMA = 2
+
+/** The validators this engine runs, at the version each judges as. */
+export const VALIDATOR_VERSIONS: Readonly<Record<ValidatorName, number>> = {
+  payment_card: 1,
+  us_ssn: 1,
+}
 
 /** The revision a set with no rule for the machine is named by. */
 export const NO_DEVICE_RULES = "none"
+
+/** A check a built-in entry's matches must pass beyond their shape. */
+export type ValidatorName = "payment_card" | "us_ssn"
+
+/** A built-in catalog entry as a device set holds it: its patterns and validator, as the gateway's release ships them. */
+export interface BuiltInMatch {
+  readonly kind: "built_in"
+  readonly catalogId: string
+  readonly patterns: ReadonlyArray<string>
+  /** The validator's name, as served: one this engine does not run ({@link ValidatorName}) fails the set's compile. */
+  readonly validator: string | null
+  /** The validator's version; null with no validator. */
+  readonly validatorVersion: number | null
+}
 
 /** One rule of a device set, as the gateway sends it. */
 export interface DeviceRule {
@@ -36,6 +69,7 @@ export interface DeviceRule {
   readonly match:
     | { readonly kind: "phrases"; readonly phrases: ReadonlyArray<ReadonlyArray<string>> }
     | { readonly kind: "pattern"; readonly pattern: string }
+    | BuiltInMatch
 }
 
 /** A device set as the gateway serves it. */
@@ -66,6 +100,11 @@ type PatternPosition =
 type Matcher =
   | { readonly kind: "phrases"; readonly phrases: ReadonlyArray<ReadonlyArray<string>> }
   | { readonly kind: "pattern"; readonly positions: ReadonlyArray<PatternPosition> }
+  | {
+      readonly kind: "built_in"
+      readonly patterns: ReadonlyArray<ReadonlyArray<PatternPosition>>
+      readonly validator: ValidatorName | null
+    }
 
 interface FoldedPiece {
   readonly piece: string
@@ -85,8 +124,10 @@ interface PreparedText {
   pieces(): ReadonlyArray<FoldedPiece>
 }
 
-/** A match: the matched text, normalized, which typed text is compared by. */
+/** A match: where it stands in the raw text, and the matched text, normalized, which typed text is compared by. */
 interface TextMatch {
+  readonly start: number
+  readonly end: number
   readonly value: string
 }
 
@@ -258,15 +299,72 @@ function parsePattern(pattern: string): ReadonlyArray<PatternPosition> | undefin
   return positions
 }
 
-/** A rule's matcher, or undefined when it does not compile: a set holding one is never used. */
+function isStringArray(value: unknown): value is ReadonlyArray<string> {
+  return Array.isArray(value) && value.every((each) => typeof each === "string")
+}
+
+/** The validators this engine runs, by name, at their versions. */
+const VALIDATORS: ReadonlyMap<string, { readonly name: ValidatorName; readonly version: number }> = new Map(
+  (["payment_card", "us_ssn"] as const).map((name) => [name, { name, version: VALIDATOR_VERSIONS[name] }]),
+)
+
+/**
+ * The validator a match names, or null for none, when this engine runs it at that version; undefined otherwise, as
+ * any other judges differently or is unknown here.
+ */
+function validatorOf(validator: unknown, version: unknown): ValidatorName | null | undefined {
+  if (validator === null) return version === null ? null : undefined
+  const known = typeof validator === "string" ? VALIDATORS.get(validator) : undefined
+  return known !== undefined && known.version === version ? known.name : undefined
+}
+
+/** A served match's fields, each unchecked until read: the set is the gateway's JSON. */
+interface ServedMatch {
+  readonly kind?: unknown
+  readonly catalogId?: unknown
+  readonly pattern?: unknown
+  readonly phrases?: unknown
+  readonly patterns?: unknown
+  readonly validator?: unknown
+  readonly validatorVersion?: unknown
+}
+
+/**
+ * A built-in entry's matcher, or undefined when it names no entry, a pattern does not parse, or its validator is not one
+ * this engine runs.
+ */
+function builtInMatcherOf(match: ServedMatch): Matcher | undefined {
+  if (typeof match.catalogId !== "string" || match.catalogId === "") return undefined
+  if (!isStringArray(match.patterns) || match.patterns.length === 0) return undefined
+  const validator = validatorOf(match.validator, match.validatorVersion)
+  if (validator === undefined) return undefined
+  const patterns: Array<ReadonlyArray<PatternPosition>> = []
+  for (const pattern of match.patterns) {
+    const positions = parsePattern(pattern)
+    if (!positions) return undefined
+    patterns.push(positions)
+  }
+  return { kind: "built_in", patterns, validator }
+}
+
+/**
+ * A rule's matcher, or undefined when it does not compile: a set holding one is never used. The set is the gateway's
+ * JSON, so a kind or a field this engine does not know is no rule it compiles, never one it guesses at.
+ */
 function matcherOf(rule: DeviceRule): Matcher | undefined {
-  if (rule.match.kind === "pattern") {
-    const positions = parsePattern(rule.match.pattern)
+  const served: unknown = rule.match
+  if (typeof served !== "object" || served === null) return undefined
+  const match: ServedMatch = served
+  if (match.kind === "pattern") {
+    const positions = typeof match.pattern === "string" ? parsePattern(match.pattern) : undefined
     return positions && { kind: "pattern", positions }
   }
-  const phrases = rule.match.phrases
-  if (phrases.length === 0 || phrases.length > MAX_PHRASES) return undefined
-  if (phrases.some((phrase) => phrase.length === 0 || phrase.length > MAX_PHRASE_WORDS)) return undefined
+  if (match.kind === "built_in") return builtInMatcherOf(match)
+  if (match.kind !== "phrases") return undefined
+  const phrases = match.phrases
+  if (!Array.isArray(phrases) || phrases.length === 0 || phrases.length > MAX_PHRASES) return undefined
+  if (phrases.some((phrase) => !isStringArray(phrase) || phrase.length === 0 || phrase.length > MAX_PHRASE_WORDS))
+    return undefined
   return { kind: "phrases", phrases }
 }
 
@@ -288,8 +386,13 @@ function positionMatches(position: PatternPosition, character: string) {
   }
 }
 
-function patternMatches(text: PreparedText, positions: ReadonlyArray<PatternPosition>): Array<TextMatch> {
-  const characters = text.pieces().map((each) => each.piece)
+function patternMatches(
+  text: PreparedText,
+  positions: ReadonlyArray<PatternPosition>,
+  accepts?: (value: string) => boolean,
+): Array<TextMatch> {
+  const pieces = text.pieces()
+  const characters = pieces.map((each) => each.piece)
   const matches: Array<TextMatch> = []
   const length = positions.length
   let start = 0
@@ -297,11 +400,13 @@ function patternMatches(text: PreparedText, positions: ReadonlyArray<PatternPosi
     let matched = !joinsMatch(characters[start - 1]) && !joinsMatch(characters[start + length])
     for (let index = 0; matched && index < length; index++)
       matched = positionMatches(positions[index], characters[start + index])
-    if (!matched) {
+    const value = matched ? characters.slice(start, start + length).join("") : ""
+    // A shape `accepts` refuses (a validator's lookalike) is no match, so a match may still start inside it.
+    if (!matched || (accepts !== undefined && !accepts(value))) {
       start++
       continue
     }
-    matches.push({ value: characters.slice(start, start + length).join("") })
+    matches.push({ start: pieces[start].start, end: pieces[start + length - 1].end, value })
     // Matches never overlap: the next one starts after this one.
     start += length
   }
@@ -310,7 +415,7 @@ function patternMatches(text: PreparedText, positions: ReadonlyArray<PatternPosi
 
 function phraseMatches(text: PreparedText, phrases: ReadonlyArray<ReadonlyArray<string>>): Array<TextMatch> {
   const { tokens, starts, ends } = text.tokens()
-  const matches: Array<TextMatch & { start: number; end: number }> = []
+  const matches: Array<TextMatch> = []
   for (const phrase of phrases) {
     for (let start = 0; start + phrase.length <= tokens.length; start++) {
       let matched = true
@@ -321,8 +426,133 @@ function phraseMatches(text: PreparedText, phrases: ReadonlyArray<ReadonlyArray<
   return matches.sort((left, right) => left.start - right.start || right.end - left.end)
 }
 
+/** A decimal digit in any script. */
+const DECIMAL_DIGIT = /^\p{Nd}$/u
+
+/**
+ * A decimal digit's value, in any script. Unicode encodes each script's digits 0 to 9 in one ascending run (some runs
+ * sit back to back, as the mathematical digits do), so a digit's value is how far it stands from the start of its run,
+ * counted in tens.
+ */
+function digitValue(character: string) {
+  const point = character.codePointAt(0) ?? 0
+  let start = point
+  while (start > 0 && point - start < 100 && DECIMAL_DIGIT.test(String.fromCodePoint(start - 1))) start--
+  return (point - start) % 10
+}
+
+/** A matched text's decimal digits as ASCII, everything else (spaces, dashes) left out. */
+function asciiDigitsOf(text: string) {
+  let digits = ""
+  for (const character of text) if (DECIMAL_DIGIT.test(character)) digits += String(digitValue(character))
+  return digits
+}
+
+/**
+ * What a built-in match is compared by, so the same number counts as the same value however it was written: its
+ * letters, and its decimal digits as ASCII (so "٤١١١" is "4111"); spaces, dashes and other separators left out.
+ */
+function builtInValueOf(text: string) {
+  let value = ""
+  for (const character of text) {
+    if (DECIMAL_DIGIT.test(character)) {
+      value += String(digitValue(character))
+      continue
+    }
+    if (LETTER.test(character)) value += character
+  }
+  return value
+}
+
+/** The Luhn checksum every payment card number carries in its last digit. */
+function passesLuhn(digits: string) {
+  let sum = 0
+  for (let index = 0; index < digits.length; index++) {
+    let digit = Number(digits[digits.length - 1 - index])
+    if (index % 2 === 1) {
+      digit *= 2
+      if (digit > 9) digit -= 9
+    }
+    sum += digit
+  }
+  return digits.length > 0 && sum % 10 === 0
+}
+
+function between(value: number, low: number, high: number) {
+  return value >= low && value <= high
+}
+
+/**
+ * Whether a number is a length some card brand issues with that prefix: Visa, Mastercard, American Express, Discover,
+ * JCB, Diners Club and UnionPay. A number no brand issues ("0000 0000 0000 0000" passes Luhn) is not a card.
+ */
+function isCardBrandNumber(digits: string) {
+  const length = digits.length
+  const two = Number(digits.slice(0, 2))
+  const three = Number(digits.slice(0, 3))
+  const four = Number(digits.slice(0, 4))
+  if (digits.startsWith("4")) return length === 13 || length === 16 || length === 19
+  if (between(two, 51, 55) || between(four, 2221, 2720)) return length === 16
+  if (two === 34 || two === 37) return length === 15
+  if (digits.startsWith("6011") || two === 65 || between(three, 644, 649) || between(four, 3528, 3589) || two === 62)
+    return between(length, 16, 19)
+  if (between(three, 300, 305) || two === 36 || two === 38 || two === 39) return between(length, 14, 19)
+  return false
+}
+
+/**
+ * Whether a nine-digit number is one the Social Security Administration issues: never area 000, 666 or 900 to 999,
+ * group 00 or serial 0000, nor the two numbers printed on sample cards and in advertising.
+ */
+function isIssuedSsn(digits: string) {
+  if (digits.length !== 9 || digits === "078051120" || digits === "219099999") return false
+  const area = Number(digits.slice(0, 3))
+  return area !== 0 && area !== 666 && area < 900 && digits.slice(3, 5) !== "00" && digits.slice(5) !== "0000"
+}
+
+/** Whether a match of a built-in entry passes the entry's validator. */
+function passesValidator(validator: ValidatorName, matchedText: string) {
+  const digits = asciiDigitsOf(matchedText)
+  switch (validator) {
+    case "payment_card":
+      return isCardBrandNumber(digits) && passesLuhn(digits)
+    case "us_ssn":
+      return isIssuedSsn(digits)
+  }
+}
+
+/**
+ * A built-in entry's matches: each pattern's, in order. Its validator runs as each pattern scans, so a lookalike just
+ * before a real number ("exp 2024 4111 1111 1111 1111") never hides it. Where two patterns match overlapping text the
+ * earlier match is kept (the longer one where both start together), so a number is found once.
+ */
+function builtInMatches(
+  text: PreparedText,
+  patterns: ReadonlyArray<ReadonlyArray<PatternPosition>>,
+  validator: ValidatorName | null,
+): Array<TextMatch> {
+  const accepts = (value: string) => validator === null || passesValidator(validator, value)
+  const found = patterns
+    .flatMap((positions) => patternMatches(text, positions, accepts))
+    .sort((left, right) => left.start - right.start || right.end - left.end)
+  const kept: Array<TextMatch> = []
+  for (const match of found) {
+    const last = kept.at(-1)
+    if (last !== undefined && match.start < last.end) continue
+    kept.push({ ...match, value: builtInValueOf(match.value) })
+  }
+  return kept
+}
+
 function findMatches(text: PreparedText, matcher: Matcher): Array<TextMatch> {
-  return matcher.kind === "phrases" ? phraseMatches(text, matcher.phrases) : patternMatches(text, matcher.positions)
+  switch (matcher.kind) {
+    case "phrases":
+      return phraseMatches(text, matcher.phrases)
+    case "pattern":
+      return patternMatches(text, matcher.positions)
+    case "built_in":
+      return builtInMatches(text, matcher.patterns, matcher.validator)
+  }
 }
 
 /** A phrase as the gateway compiles it: the token run it matches. */
@@ -342,6 +572,12 @@ export function matchesOf(
 ): ReadonlyArray<string> | undefined {
   const matcher = matcherOf(rule)
   return matcher && valuesOf({ rule, matcher }, texts.map(prepare), askerTexts.map(prepare))
+}
+
+/** The raw text of each of a rule's matches in a text, in order, or undefined when the rule does not compile. */
+export function matchedTextsOf(rule: DeviceRule, text: string): ReadonlyArray<string> | undefined {
+  const matcher = matcherOf(rule)
+  return matcher && findMatches(prepare(text), matcher).map((match) => text.slice(match.start, match.end))
 }
 
 function valuesOf(
@@ -382,18 +618,21 @@ function sortKeys(_key: string, value: unknown) {
 
 /**
  * A served set checked and compiled. Throws when it is not the revision asked for, is a schema this engine does not
- * read, or holds a rule that does not compile: a set the gateway would not have written is never used in part.
+ * read, or holds a rule that does not compile or that its schema cannot hold: a set the gateway would not have written
+ * is never used in part. The rule store turns the throw into a `guard_error` report and refuses the step's outlet calls
+ * as unchecked.
  */
 export function compileDeviceSet(
   revision: string,
   served: DeviceSet & { readonly institution: string },
 ): CompiledDeviceSet {
-  if (served.schemaVersion !== DEVICE_SET_SCHEMA) throw new Error(`device set schema ${served.schemaVersion}`)
+  if (!DEVICE_SET_SCHEMAS.has(served.schemaVersion)) throw new Error(`device set schema ${served.schemaVersion}`)
   const set = { schemaVersion: served.schemaVersion, rules: served.rules }
   if (revisionOf(set) !== revision) throw new Error("device set does not hash to its revision")
   const rules = set.rules.map((rule) => {
     const matcher = matcherOf(rule)
-    if (!matcher) throw new Error(`device rule ${rule.id} does not compile`)
+    if (!matcher || (matcher.kind === "built_in" && set.schemaVersion < BUILT_IN_SCHEMA))
+      throw new Error(`device rule ${rule.id} does not compile`)
     return { rule, matcher }
   })
   return { revision, institution: served.institution, rules }

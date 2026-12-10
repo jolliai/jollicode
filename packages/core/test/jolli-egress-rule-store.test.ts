@@ -5,11 +5,13 @@ import { TestClock } from "effect/testing"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
 import type { GatewayRequest } from "../src/jolli/api"
 import { egressRulesCachePath, readEgressRulesCache } from "../src/jolli/cache"
+import { firstHit } from "../src/jolli/egress-data-rules"
 import { make } from "../src/jolli/egress-rule-store"
 import { ENGINE_VERSION, revisionOf, SCHEMA_VERSION, type RuleData, type Vector } from "../src/jolli/egress-rules"
 import schema1 from "../src/jolli/egress-rules/schema-1.json"
 import rollback from "../src/jolli/egress-rules/schema-1-rollback.json"
 import vectors from "../src/jolli/egress-rules/vectors.json"
+import catalog from "./fixtures/data-rule-catalog.json"
 import { it } from "./lib/effect"
 
 const bundled = revisionOf(schema1)
@@ -152,6 +154,38 @@ describe("egress rule store", () => {
     expect(await Effect.runPromise(store.deviceSet(org, altered, "1 second"))).toBe("unavailable")
     await settle(() => http.reports.length > 0)
     expect(http.reports).toEqual([{ kind: "guard_error", engine: ENGINE_VERSION, rules: "0123456789abcdef" }])
+  })
+
+  test("downloads a device set with a built-in entry in schema 2, and it hashes to the gateway's revision", async () => {
+    const ssn = catalog.entries.find((entry) => entry.id === "us_ssn")!
+    const rules = [
+      { id: 7, title: "Student ID", countsTypedText: false, match: { kind: "pattern", pattern: "N#######" } },
+      {
+        id: 12,
+        title: "US Social Security numbers",
+        countsTypedText: false,
+        match: {
+          kind: "built_in",
+          catalogId: ssn.id,
+          patterns: ssn.patterns,
+          validator: ssn.validator,
+          validatorVersion: 1,
+        },
+      },
+    ]
+    // The revision the gateway's compiler gives this set (jolliedu DataRuleSetRevision.test.ts).
+    const revision = "0161a3b541dfbc6c"
+    const http = gateway(() => json({ revision, schemaVersion: 2, rules, institution: "Northfield" }))
+    const request = req("https://egress-device-set-built-in.invalid")
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+    const input = { session: { session: "ses_a", space: 4, agent: 9 }, revision, grant: "g" }
+
+    const set = await Effect.runPromise(store.deviceSet(org, input, "1 second"))
+
+    if (typeof set === "string") throw new Error(`device set ${set}`)
+    expect(set.revision).toBe(revision)
+    expect(firstHit(set, ["My SSN is 536-90-4399, please keep it."], [])?.id).toBe(12)
+    expect(firstHit(set, ["My SSN is 000-90-4399, please keep it."], [])).toBeUndefined()
   })
 
   test("does not authorize a command subtask when the mode or credential is unavailable", async () => {
@@ -568,6 +602,24 @@ describe("egress rule store", () => {
     const tooWeak = served({ ...widened, prefixedSecrets: [] }, { vectors: [] })
     await save(tooWeak)
     expect(await Effect.runPromise(restart().ensure(org, tooWeak.revision, "1 second"))).toBe("unavailable")
+  })
+
+  test("serves a table engine 9 or 10 cached, pin and all, once it passes this engine's self-check", async () => {
+    const request = req("https://egress-earlier-engine.invalid")
+    const scoped = { ...request, scope: org }
+    const file = egressRulesCachePath(scoped)
+    const table = served(widened)
+    const restart = () =>
+      make({ localRequest: () => Effect.succeed(request), request: () => Effect.succeed(undefined) })
+    const save = (engine: number, value: object) =>
+      writeFile(file, JSON.stringify({ schema: 1, engine, pinned: true, ...value }))
+
+    for (const engine of [9, ENGINE_VERSION - 1]) {
+      await save(engine, table)
+      expect((await Effect.runPromise(restart().prepare(org))).rules.revision).toBe(table.revision)
+    }
+    await save(ENGINE_VERSION - 1, { ...table, vectors: [...vectors, failing(ENGINE_VERSION - 1)] })
+    expect(await Effect.runPromise(restart().ensure(org, table.revision, "1 second"))).toBe("unavailable")
   })
 
   test("serves a table a newer engine cached, offline and never as the pin, after its own self-check", async () => {
