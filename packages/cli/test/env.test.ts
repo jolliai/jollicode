@@ -65,6 +65,7 @@ test("session environment omits passwords and authentication and config payloads
       JOLLICODE_CLI_CONFIG_CONTENT: "placeholder",
       JOLLICODE_JOLLI_TOKEN: "placeholder",
       OPENCODE_JOLLI_TOKEN: "placeholder",
+      JOLLICODE_EDITOR_AUTH_TOKEN: "placeholder",
       OPENCODE_SESSION_ENV_TEST: "included",
     }),
   ).toEqual({ OPENCODE_SESSION_ENV_TEST: "included" })

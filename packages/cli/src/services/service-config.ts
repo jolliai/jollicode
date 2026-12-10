@@ -1,4 +1,7 @@
 import { Global } from "@opencode/util/global"
+import { ServiceVersion } from "@opencode/util/service-version"
+import { sharesDefaultDatabase } from "@opencode/util/channel"
+import { Flock } from "@opencode/util/flock"
 import { OPENCODE_CHANNEL, OPENCODE_VERSION } from "../version"
 import { Hash } from "@opencode/util/hash"
 import { Service } from "@opencode/client/effect/service"
@@ -48,7 +51,7 @@ const decodeLegacy = Schema.decodeUnknownOption(
 const decodeRegistration = Schema.decodeUnknownEffect(Schema.fromJsonString(Service.Info))
 
 export function filename(channel = OPENCODE_CHANNEL) {
-  if (channel === "latest" || channel === "dev" || channel === "beta" || channel === "next") return "service.json"
+  if (sharesDefaultDatabase(channel)) return "service.json"
   return `service-${channel.replace(/[^a-zA-Z0-9._-]/g, "-")}.json`
 }
 
@@ -64,7 +67,7 @@ export function defaultPort(channel = OPENCODE_CHANNEL, platform = process.platf
 
 function channelPort(channel: string) {
   // OpenCode's shared and local services use 0xC0DE and 0xC0DF.
-  if (channel === "latest" || channel === "dev" || channel === "beta" || channel === "next") return 0xc0e0
+  if (sharesDefaultDatabase(channel)) return 0xc0e0
   if (channel === "local") return 0xc0e1
   // Offset the upstream hash result so the same preview channel can run alongside OpenCode.
   return 10_000 + ((Number.parseInt(Hash.fast(channel).slice(0, 8), 16) + 1) % 50_000)
@@ -79,9 +82,10 @@ export function versionBelongsToChannel(
   version: string | undefined,
   channel = OPENCODE_CHANNEL,
   installedVersion = OPENCODE_VERSION,
+  channelScoped = true,
 ) {
   if (version === undefined) return false
-  if (version === installedVersion) return true
+  if (channelScoped && version === installedVersion) return true
   const prefix = `0.0.0-${channel}-`
   if (!version.startsWith(prefix)) return false
   return /^\d+(?:\.\d+)?$/.test(version.slice(prefix.length))
@@ -98,9 +102,24 @@ export const migrateRegistration = Effect.fnUntraced(function* (
   if (Option.isNone(text)) return
   const registration = yield* decodeRegistration(text.value).pipe(Effect.option)
   if (Option.isNone(registration)) return
-  if (!versionBelongsToChannel(registration.value.version, channel, installedVersion)) return
+  // JOLLI: an equal version cannot prove that a shared registration belongs to a private channel's database.
+  if (!registrationVersionBelongs(legacy, registration.value.version, channel, installedVersion)) return
   yield* fs.writeFileString(file, text.value, { flag: "wx", mode: 0o600 }).pipe(Effect.ignore)
 })
+
+function registrationVersionBelongs(
+  file: string,
+  version: string | undefined,
+  channel = OPENCODE_CHANNEL,
+  installedVersion = OPENCODE_VERSION,
+) {
+  return versionBelongsToChannel(
+    version,
+    channel,
+    installedVersion,
+    path.basename(file) !== "service.json" || sharesDefaultDatabase(channel),
+  )
+}
 
 export const migrateConfig = Effect.fnUntraced(function* (legacy: string, file: string) {
   const fs = yield* FileSystem.FileSystem
@@ -109,6 +128,75 @@ export const migrateConfig = Effect.fnUntraced(function* (legacy: string, file: 
   if (Result.isFailure(decodeInfo(text.value))) return
   yield* fs.writeFileString(file, text.value, { flag: "wx", mode: 0o600 }).pipe(Effect.ignore)
 })
+
+/** Adopt the live pre-9A prod owner without stopping its tasks or booting a second service on the shared DB. */
+export const adoptSharedRegistration = Effect.fnUntraced(function* (legacy: string, file: string) {
+  const fs = yield* FileSystem.FileSystem
+  if (!(yield* fs.exists(legacy))) return
+  const snapshot = yield* fs.readFileString(legacy).pipe(Effect.flatMap(decodeRegistration), Effect.option)
+  const installed = yield* fs.readFileString(file).pipe(Effect.flatMap(decodeRegistration), Effect.option)
+  if (
+    Option.isSome(snapshot) &&
+    Option.isSome(installed) &&
+    snapshot.value.pid === installed.value.pid &&
+    snapshot.value.url === installed.value.url &&
+    snapshot.value.id === installed.value.id
+  )
+    return
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      yield* Effect.acquireRelease(
+        Effect.tryPromise(() =>
+          Flock.acquire(`service-registration:${file}`, {
+            dir: path.join(path.dirname(file), "locks"),
+            processBound: true,
+          }),
+        ),
+        (lease) => Effect.promise(lease.release),
+      )
+      const text = yield* fs.readFileString(legacy).pipe(Effect.option)
+      if (Option.isNone(text)) return
+      const old = yield* decodeRegistration(text.value).pipe(Effect.option)
+      if (Option.isNone(old)) return
+      if (!(yield* Effect.sync(() => processAlive(old.value.pid)))) {
+        const latest = yield* fs.readFileString(legacy).pipe(Effect.option)
+        if (Option.isSome(latest) && latest.value === text.value) yield* fs.remove(legacy)
+        return
+      }
+      if ((yield* Service.incumbent({ file: legacy })) === undefined) return
+      const currentText = yield* fs.readFileString(file).pipe(Effect.option)
+      if (Option.isSome(currentText)) {
+        const current = yield* decodeRegistration(currentText.value).pipe(Effect.option)
+        if (
+          Option.isSome(current) &&
+          current.value.pid === old.value.pid &&
+          current.value.url === old.value.url &&
+          current.value.id === old.value.id
+        )
+          return
+        if (Option.isSome(current) && (yield* Effect.sync(() => processAlive(current.value.pid))))
+          return yield* Effect.fail(
+            new Error(
+              `Conflicting prod and shared service registrations. Shared PID ${current.value.pid} at ${current.value.url}; ` +
+                `prod PID ${old.value.pid} at ${old.value.url}. Run jollicode service status or service stop to inspect or stop the shared owner; ` +
+                `after stopping it, repeat service stop to stop the legacy prod owner if needed.`,
+            ),
+          )
+        yield* fs.remove(file)
+      }
+      yield* fs.writeFileString(file, text.value, { flag: "wx", mode: 0o600 })
+    }),
+  )
+})
+
+function processAlive(pid: number) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return !(error instanceof Error && "code" in error && error.code === "ESRCH")
+  }
+}
 
 function configKey(key: string): Key {
   const found = keys.find((candidate) => candidate === key)
@@ -125,7 +213,11 @@ const paths = Effect.gen(function* () {
   return {
     fs,
     file,
-    legacyConfigFile: legacy ? path.join(global.config, legacy) : undefined,
+    legacyConfigFiles: [
+      ...(name === "service.json" ? [path.join(global.config, "service-prod.json")] : []),
+      ...(legacy ? [path.join(global.config, legacy)] : []),
+    ],
+    sharedLegacyRegistrationFile: name === "service.json" ? path.join(global.state, "service-prod.json") : undefined,
     legacyRegistrationFiles: [
       ...(legacy ? [path.join(global.state, legacy)] : []),
       ...(name !== "service.json" && OPENCODE_CHANNEL !== "local" ? [path.join(global.state, "service.json")] : []),
@@ -143,24 +235,51 @@ export function processEnv(env: Info["env"]) {
   return rest
 }
 
-export const registrationFile = Effect.fnUntraced(function* () {
-  const { file, legacyRegistrationFiles } = yield* paths
+export const registrationFile = Effect.fnUntraced(function* (input: { readonly migrate?: boolean } = {}) {
+  const { file, legacyRegistrationFiles, sharedLegacyRegistrationFile } = yield* paths
+  if (input.migrate === false) {
+    const fs = yield* FileSystem.FileSystem
+    const current = yield* fs.readFileString(file).pipe(Effect.flatMap(decodeRegistration), Effect.option)
+    if (Option.isSome(current) && processAlive(current.value.pid)) return file
+    const candidates = yield* Effect.forEach(
+      [...(sharedLegacyRegistrationFile ? [sharedLegacyRegistrationFile] : []), ...legacyRegistrationFiles],
+      (candidate) =>
+        fs.readFileString(candidate).pipe(
+          Effect.flatMap(decodeRegistration),
+          Effect.map((info) => ({ file: candidate, info })),
+          Effect.option,
+        ),
+    )
+    return (
+      candidates
+        .filter(Option.isSome)
+        .find(
+          (candidate) =>
+            processAlive(candidate.value.info.pid) &&
+            (candidate.value.file === sharedLegacyRegistrationFile ||
+              registrationVersionBelongs(candidate.value.file, candidate.value.info.version)),
+        )?.value.file ?? file
+    )
+  }
+  if (sharedLegacyRegistrationFile) yield* adoptSharedRegistration(sharedLegacyRegistrationFile, file)
   yield* Effect.forEach(legacyRegistrationFiles, (legacy) => migrateRegistration(legacy, file))
   return file
 })
 
 export const options = Effect.fnUntraced(function* (input: { readonly checkVersion?: boolean } = {}) {
+  const requirements = ServiceVersion.requirements(OPENCODE_VERSION)
   return {
     file: yield* registrationFile(),
-    version: input.checkVersion ? OPENCODE_VERSION : undefined,
+    version: input.checkVersion ? requirements.version : undefined,
+    allowReplacement: requirements.allowReplacement,
     env: processEnv((yield* read()).env),
     command: [...selfCommand(), "serve", "--service"],
   }
 })
 
 export const read = Effect.fn("cli.service-config.read")(function* () {
-  const { fs, configFile, legacyConfigFile } = yield* paths
-  if (legacyConfigFile) yield* migrateConfig(legacyConfigFile, configFile)
+  const { fs, configFile, legacyConfigFiles } = yield* paths
+  yield* Effect.forEach(legacyConfigFiles, (legacy) => migrateConfig(legacy, configFile))
   const text = yield* fs.readFileString(configFile).pipe(
     Effect.catchIf(
       (error) => error.reason._tag === "NotFound",

@@ -1,6 +1,7 @@
-// The part of the SSH plugin's remote CLI scripts that WSL uses. Plugins share only contracts, so
-// keep the two copies in step.
+// Keep shell quoting and version parsing in step with SSH. WSL source builds install through
+// wslCliInstallCommand's binary path; downloads require an exact release pin.
 
+import { parseReleaseVersion } from "@opencode/util/release-version"
 import { Brand } from "@opencode/util/brand"
 
 export function quote(value: string) {
@@ -8,7 +9,7 @@ export function quote(value: string) {
 }
 
 function requireVersion(version: string) {
-  if (version !== "local" && !/^[0-9][a-zA-Z0-9.+-]*$/.test(version)) throw new Error(version)
+  if (!parseReleaseVersion(version) || version !== version.trim() || version.startsWith("v")) throw new Error(version)
 
   return version
 }

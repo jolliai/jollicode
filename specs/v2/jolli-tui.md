@@ -67,7 +67,7 @@ v1 的“有课但无 provider 时 `dispose + bootstrap` 自愈”不迁移，�
 
 `/assignments` 从 `app.tsx` 迁入插件，对话框移到 `feature-plugins/jolli/dialog-assignments.tsx`。作业行显示课程、截止时间与进度；任务行显示状态（Submitted、Handed in、No longer needed、Do this task on the web、Waiting、In progress、Started on another computer、Not started，可选任务加 `Optional ·`，等待前置任务显示 en/es 顺序文案）；参与型任务带本机会话时可 “Restart … · Start a new practice session”。不能开始的任务列在对话框底部说明区，不作为禁用行，因为 v2 的 `DialogSelect` 会隐藏禁用行。会话在其他目录时 v1 提示的 “Open jollicode there” 不迁移：v2 的会话标签可跨 Location 打开。
 
-Core 的 `jolli.course-task.tasks` 为此新增可选字段：每个可选任务带 `standing`（由 `@opencode/jolli/assignment-actions` 的 `taskStandingOf` 决定）与 `restartable`，另返回 `unavailable` 列表（标题、`partId`、`standing`、`readOnly`）。`readOnly` 表示任务已不能再做（已提交、不再需要、在网页完成、作业已上交、课程已结束）；为假时只是暂不可用（助手关闭、未授权模型、顺序等待），任务头据此区分“只读”与“暂不可用”，不再由“不在可选列表中”反推。旧客户端忽略这些字段。已有本机会话、之后被加了顺序要求的任务仍可继续，作为可选任务返回（与 `taskActionsOf.canContinue` 一致）。`standing.kind` 是封闭枚举，新增取值需同时更新解码它的客户端；课程任务 RPC 只经本机签名通道调用，而托管服务在客户端版本不同时会被替换，因此不存在新服务端配旧客户端的情形。
+Core 的 `jolli.course-task.tasks` 为此新增可选字段：每个可选任务带 `standing`（由 `@opencode/jolli/assignment-actions` 的 `taskStandingOf` 决定）与 `restartable`，另返回 `unavailable` 列表（标题、`partId`、`standing`、`readOnly`）。`readOnly` 表示任务已不能再做（已提交、不再需要、在网页完成、作业已上交、课程已结束）；为假时只是暂不可用（助手关闭、未授权模型、顺序等待），任务头据此区分“只读”与“暂不可用”，不再由“不在可选列表中”反推。旧客户端忽略这些字段。已有本机会话、之后被加了顺序要求的任务仍可继续，作为可选任务返回（与 `taskActionsOf.canContinue` 一致）。`standing.kind` 是封闭枚举，新增取值需同时更新解码它的客户端；课程任务 RPC 只经本机签名通道调用，而兼容的较新 patch 服务可以被较旧客户端复用；新增字段须保持可选并由客户端按支持范围处理，不能假定客户端与服务端版本总是相同。
 
 ## 引用来源接口（Core）
 
@@ -86,7 +86,7 @@ Core 的 `jolli.course-task.tasks` 为此新增可选字段：每个可选任务
 
 终端标题 `Jolli Code` / `JC | 标题`、退出提示 `jollicode -s`、侧栏引导（提供 Jolli integration 时为学校账号与 `/login`，否则为品牌化后的上游文案）、统计页标题、权限输入提示、更新对话框、排障提示词、设置说明与统计页域名改为引用 `Brand`。崩溃页改为复制“版本、系统、终端、错误、完整堆栈”并提示邮件发往 `Brand.supportEmail`。默认主题 `jollicode` 是 `opencode-classic` 的别名（v1 配色），旧配置 `theme: "jollicode"` 继续可用；未知或损坏的主题、mini 模式的默认值同样指向它。`script/rebrand.ts --check` 登记了这些文件，防止上游同步时改回。
 
-以下保留：上游 Go/Console 计费推广只在使用上游 `opencode` provider 时出现，CLI 默认只开放 Jolli provider，不可达；编辑器集成的 `clientInfo` 与 `OPENCODE_EDITOR_SSE_PORT` 是与 IDE 扩展之间的协议标识，随阶段九的 VS Code 扩展决定；代码注释与上游 provider 显示名不改。
+以下保留：上游 Go/Console 计费推广只在使用上游 `opencode` provider 时出现，CLI 默认只开放 Jolli provider，不可达；编辑器集成已接入 Jolli VS Code 扩展，使用 `JOLLICODE_EDITOR_PORT` 与仅发往该端口的 `JOLLICODE_EDITOR_AUTH_TOKEN`；旧 Claude/OpenCode 端口保留兼容且不附 Jolli token，clientInfo 沿用现有协议；代码注释与上游 provider 显示名不改。
 
 ## 连接模式
 

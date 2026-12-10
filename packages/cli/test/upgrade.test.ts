@@ -35,6 +35,13 @@ describe("upgrade command", () => {
     expect(result.stdout).toContain("after the Jolli release feed is configured")
   })
 
+  test("the real CLI keeps exact-version upgrades disabled before a feed is configured", async () => {
+    const result = await cli(["upgrade", "v0.1.1", "--method", "curl"], {}, "../src/index.ts")
+    expect(result.exitCode).toBe(1)
+    expect(result.events).toEqual([])
+    expect(result.stdout).toContain("after the Jolli release feed is configured")
+  })
+
   test("accepts an explicit version and method without detection or a version lookup", async () => {
     const result = await cli(["v0.0.0-beta-target", "--method", "pnpm"])
     expect(result.exitCode).toBe(0)

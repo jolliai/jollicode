@@ -17,9 +17,11 @@ import { isolatedEnv } from "./fixture/environment"
 test("resolution groups Effect-native lifecycle operations only for the managed service", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-server-resolution-"))
   const id = "server-resolution-test"
+  const calls = { health: 0 }
   const server = Bun.serve({
     port: 0,
     fetch() {
+      calls.health += 1
       return Response.json({
         version: OPENCODE_VERSION,
         pid: process.pid,
@@ -52,7 +54,9 @@ test("resolution groups Effect-native lifecycle operations only for the managed 
     expect(Effect.isEffect(resolved.service.restart())).toBe(true)
     expect(await runPromise(resolved.service.reconnect())).toEqual(resolved.endpoint)
 
+    const health = calls.health
     const existing = await runPromise(ServerConnection.resolve({ autostart: false }))
+    expect(calls.health).toBe(health + 1)
     expect(existing.endpoint.url).toBe(server.url.toString())
     expect(existing.service).toBeDefined()
 
@@ -73,7 +77,10 @@ test("service options only require a matching version when requested", async () 
 
   try {
     expect((await runPromise(ServiceConfig.options())).version).toBeUndefined()
-    expect((await runPromise(ServiceConfig.options({ checkVersion: true }))).version).toBe(OPENCODE_VERSION)
+    const options = await runPromise(ServiceConfig.options({ checkVersion: true }))
+    expect(options.version?.(OPENCODE_VERSION)).toBe(true)
+    expect(options.version?.("unrecognized-service")).toBe(false)
+    expect(options.allowReplacement(OPENCODE_VERSION)).toBe(true)
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }

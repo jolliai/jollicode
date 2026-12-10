@@ -54,6 +54,7 @@ import { createGroupChats, type GroupChats } from "./group/chats"
 import { notesByPrompt } from "./coaching"
 import { createStarts } from "./starts"
 import type { StartFailure } from "./start-machine"
+import { createAssignmentStarts } from "./assignment-starts"
 
 const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const builtin = builtinContext(ctx)
@@ -277,6 +278,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
   // Bumped when an assignment was turned in or a task started, so lists of what is left read again.
   const [assignmentsVersion, setAssignmentsVersion] = createSignal(0)
+  const assignmentStarts = createAssignmentStarts(ctx.signal)
 
   /**
    * The course-task RPC over a server's local interactive channel; undefined without one. Each call takes the channel
@@ -298,7 +300,8 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const openAssignments = (initial?: AssignmentTarget) => {
     const local = server()
     // The task a person starts here opens where they are working; the dialog keeps that place while it is open.
-    const call = local && courseTask(local.id, workLocation())
+    const location = workLocation()
+    const call = local && courseTask(local.id, location)
 
     if (!local || !call) return
 
@@ -308,6 +311,8 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
           dialog={dialog}
           call={call}
           initial={initial}
+          starts={assignmentStarts}
+          startScope={JSON.stringify([local.id, courses.catalog.account, location ?? local.data.location.default()])}
           open={(sessionID) => ctx.tabs.open({ server: local.id, id: sessionID }, { focus: true })}
           changed={() => setAssignmentsVersion((value) => value + 1)}
         />

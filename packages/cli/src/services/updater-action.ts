@@ -1,9 +1,8 @@
+import { parseReleaseVersion } from "@opencode/util/release-version"
+export { parseReleaseVersion } from "@opencode/util/release-version"
+
 export type Policy = "disable" | "notify" | "auto"
 export type Action = "none" | "notify" | "auto"
-
-const maximumComponent = "9007199254740991"
-const versionPattern =
-  /^v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
 
 export function action(current: string, latest: string, policy: Policy): Action {
   if (policy === "disable") return "none"
@@ -11,24 +10,6 @@ export function action(current: string, latest: string, policy: Policy): Action 
   const latestVersion = parseReleaseVersion(latest)
   if (!currentVersion || !latestVersion || sameRelease(currentVersion, latestVersion)) return "none"
   return policy
-}
-
-export function parseReleaseVersion(input: string) {
-  if (input.length > 256) return
-  const match = input.trim().match(versionPattern)
-  if (!match) return
-  if ([match[1], match[2], match[3]].some(invalidComponent)) return
-  if (
-    match[4]
-      ?.split(".")
-      .some((identifier) => identifier.length > 1 && identifier.startsWith("0") && /^[0-9]+$/.test(identifier))
-  )
-    return
-  return {
-    major: match[1],
-    core: `${match[1]}.${match[2]}.${match[3]}`,
-    prerelease: match[4]?.split(".") ?? [],
-  }
 }
 
 function sameRelease(current: NonNullable<ReturnType<typeof parseReleaseVersion>>, latest: typeof current) {
@@ -39,10 +20,4 @@ function sameRelease(current: NonNullable<ReturnType<typeof parseReleaseVersion>
     // semver compares oversized numeric prerelease identifiers after numeric coercion.
     return /^[0-9]+$/.test(identifier) && /^[0-9]+$/.test(other) && Number(identifier) === Number(other)
   })
-}
-
-function invalidComponent(value: string) {
-  if (value.length > 1 && value.startsWith("0")) return true
-  if (value.length !== maximumComponent.length) return value.length > maximumComponent.length
-  return value > maximumComponent
 }

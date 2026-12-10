@@ -1,4 +1,5 @@
 export * as ServerProcess from "./process"
+export { DatabaseOwnerError } from "@opencode/core/database/database"
 
 import { Brand } from "@opencode/util/brand"
 import { NodeHttpServer } from "@effect/platform-node"
@@ -8,6 +9,7 @@ import { PermissionConstraints } from "@opencode/core/permission/constraints"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { Automation } from "@opencode/core/automation"
 import { JolliEnvironment } from "@opencode/core/plugin/jolli/environment"
+import { Database } from "@opencode/core/database/database"
 import { SessionSearchBuild } from "@opencode/core/session/search-build"
 import { InstallationEvent } from "@opencode/schema/installation-event"
 import { hasPtyConnectTicketURL } from "@opencode/protocol/groups/pty"
@@ -60,6 +62,8 @@ const errorResponseLogger = HttpMiddleware.make((app) =>
 
 export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
   options: ServerOptions & {
+    /** Stdio clients retain upstream's shared SQLite access; managed/foreground servers own the service lease. */
+    readonly databaseOwner?: boolean
     readonly interactivePrompt?: Redacted.Redacted
     readonly interactionSocket?: string
     readonly interactionWindowsKey?: Redacted.Redacted
@@ -70,6 +74,11 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
 ) {
   const password = options.password
   if (!password) return yield* Effect.fail(new Error("Missing server password"))
+  // JOLLI: service election protects managed/foreground owners, not the upstream stdio client's lifetime.
+  const scope = yield* Scope.Scope
+  const ownerScope = yield* Scope.fork(scope)
+  if (options.databaseOwner !== false)
+    yield* Database.acquireOwner(options.database).pipe(Effect.provideService(Scope.Scope, ownerScope))
   // JOLLI: a release build ignores the Jolli developer overrides from a shell profile or a saved service environment.
   // Dropped before any layer is built, so no Jolli read of the environment ever sees them.
   if (options.experimental?.jolli?.release) {
@@ -81,7 +90,9 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
   const port = Option.fromNullishOr(options.port)
   const shutdown = yield* Latch.make()
   const status = yield* Status.make()
-  const bound = yield* listen({ hostname, port })
+  const bound = yield* listen({ hostname, port }).pipe(
+    Effect.onError((cause) => Scope.close(ownerScope, Exit.failCause(cause))),
+  )
   const localURLs = () => {
     const address = bound.server.address()
     if (address === null || typeof address === "string") return []

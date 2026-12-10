@@ -24,7 +24,7 @@
 
 原生 prompt 的真实语义是同 Session/type 下 **first admission wins**。重试 text、metadata 或 delivery 变化被忽略，并不是完整 payload 精确冲突检查。command 的 messageID 沿用该语义；跨 Session/type 冲突仍失败，无 ID 调用仍然独立。命令准备、副作用重试与完成通知领取是独立问题，尚未接通的部分留在 4b，不把异步 NoContent 当作模型完成。
 
-可信来源能力绑定具体 message ID 和本地新准入事件，防止后台 fiber 继承身份以及 replay/import 伪造。4b 已为完整 TUI 和 Desktop 接通受信的本机交互通道。普通 API 仍为 unknown。TUI 按任意版本查找当前服务；通道在建立连接前就不可用（socket 被清理、服务换成没有通道的版本）时，同一请求改走普通 API，课程会话照常拒绝这类未签名输入。已连上通道的请求失败时不再重发，避免重复准入。插件持有的 RPC client 和插件宿主的权限回复一律不算本机交互；工具答案证明只写入按会话和工具调用登记的私有接收器，不经过可按名称构造的 Context。
+可信来源能力绑定具体 message ID 和本地新准入事件，防止后台 fiber 继承身份以及 replay/import 伪造。4b 已为完整 TUI 和 Desktop 接通受信的本机交互通道。普通 API 仍为 unknown。TUI 的初连、重连与私有交互传输沿用同一次连接选择的兼容策略；完整 TUI 在 local 通道使用 ignore，在其他通道使用 replace 并应用 ServiceVersion 矩阵；依赖默认策略的 mini、api、run 使用 ignore，继续容忍兼容 V2 API 的版本字符串差异。Desktop 同样应用 ServiceVersion 矩阵；通道在建立连接前就不可用（socket 被清理、服务换成没有通道的版本）时，同一请求改走普通 API，课程会话照常拒绝这类未签名输入。已连上通道的请求失败时不再重发，避免重复准入。插件持有的 RPC client 和插件宿主的权限回复一律不算本机交互；工具答案证明只写入按会话和工具调用登记的私有接收器，不经过可按名称构造的 Context。
 
 信封中的 source 只取实际请求历史与原生已晋升来源的交集。presence、role、metadata 本身都不是学生身份。公开钩子可观察只读信封，结构化请求与 bodyReplaced 仅在私有传输作用域内使用；不使用“Session 最新请求”全局 Map。
 

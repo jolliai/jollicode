@@ -24,6 +24,7 @@ const it = testEffect(NodeFileSystem.layer)
 
 test("managed service ports are stable per installation channel", () => {
   expect(ServiceConfig.defaultPort("latest", "linux")).toBe(0xc0e0)
+  expect(ServiceConfig.defaultPort("prod", "linux")).toBe(0xc0e0)
   expect(ServiceConfig.defaultPort("dev", "linux")).toBe(0xc0e0)
   expect(ServiceConfig.defaultPort("beta", "linux")).toBe(0xc0e0)
   expect(ServiceConfig.defaultPort("next", "linux")).toBe(0xc0e0)
@@ -38,6 +39,7 @@ test("managed service ports are stable per installation channel", () => {
 
 test("managed service ports on Windows stay below the ranges Windows and WSL reserve", () => {
   expect(ServiceConfig.defaultPort("latest", "win32")).toBe(0x70e0)
+  expect(ServiceConfig.defaultPort("prod", "win32")).toBe(0x70e0)
   expect(ServiceConfig.defaultPort("dev", "win32")).toBe(0x70e0)
   expect(ServiceConfig.defaultPort("local", "win32")).toBe(0x70e1)
   const ports = Array.from({ length: 200 }, (_, index) => ({
@@ -298,6 +300,7 @@ test.skipIf(process.platform === "win32")("port owner is unknown for a free port
 
 test("service filenames share release channels and identify preview channels", () => {
   expect(ServiceConfig.filename("latest")).toBe("service.json")
+  expect(ServiceConfig.filename("prod")).toBe("service.json")
   expect(ServiceConfig.filename("dev")).toBe("service.json")
   expect(ServiceConfig.filename("beta")).toBe("service.json")
   expect(ServiceConfig.filename("next")).toBe("service.json")
@@ -353,6 +356,23 @@ test("preview registration migration never moves stable discovery", async () => 
     )
     expect(await Bun.file(legacy).exists()).toBe(true)
     expect(await Bun.file(target).exists()).toBe(false)
+
+    // A branch can deliberately build the same version as latest without sharing its database.
+    await Effect.runPromise(
+      ServiceConfig.migrateRegistration(legacy, target, "preview-a", "1.2.3").pipe(
+        Effect.provide(NodeFileSystem.layer),
+      ),
+    )
+    expect(await Bun.file(target).exists()).toBe(false)
+
+    const scoped = path.join(root, ServiceConfig.legacyFilename("preview-a")!)
+    await fs.copyFile(legacy, scoped)
+    await Effect.runPromise(
+      ServiceConfig.migrateRegistration(scoped, target, "preview-a", "1.2.3").pipe(
+        Effect.provide(NodeFileSystem.layer),
+      ),
+    )
+    expect(await Bun.file(target).json()).toMatchObject({ id: "stable" })
 
     await fs.writeFile(
       legacy,
@@ -435,10 +455,15 @@ test("concurrent service processes elect one server", async () => {
   const config = path.join(root, "config", "jollicode", "service-local.json")
   await fs.mkdir(path.join(root, "config", "jollicode"), { recursive: true })
   await fs.writeFile(config, JSON.stringify({ port }))
-  const processes = Array.from({ length: 10 }, () => Bun.spawn(command, { env, stderr: "pipe", stdout: "pipe" }))
+  // Still exceeds CI's four vCPUs without ten concurrent cold CLI starts exhausting the registration budget.
+  const processes = Array.from({ length: 5 }, () => Bun.spawn(command, { env, stderr: "pipe", stdout: "pipe" }))
 
   try {
-    const info = await waitForInfo(registration)
+    const info = await waitForInfo(registration).catch(async (cause) => {
+      processes.forEach((process) => process.kill("SIGTERM"))
+      const errors = await Promise.all(processes.map((process) => new Response(process.stderr).text()))
+      throw new Error(`Service election did not register:\n${errors.filter(Boolean).join("\n")}`, { cause })
+    })
     const winner = processes.find((process) => process.pid === info.pid)
     const losers = processes.filter((process) => process.pid !== info.pid)
     const exited = await Promise.all(
@@ -459,6 +484,14 @@ test("concurrent service processes elect one server", async () => {
     expect(new URL(info.url).port).toBe(String(port))
     expect((await Bun.file(config).json()).password).toBe(info.password)
     expect(await Bun.file(registration + ".lock").exists()).toBe(false)
+    // Election losers can acknowledge a starting owner before its full ready-only metadata exists.
+    await Effect.runPromise(
+      Service.discover({ file: registration }).pipe(
+        Effect.filterOrFail((value) => value !== undefined),
+        Effect.retry({ schedule: Schedule.spaced("50 millis").pipe(Schedule.upTo({ duration: "10 seconds" })) }),
+        Effect.provide(NodeFileSystem.layer),
+      ),
+    )
     expect(
       await fetch(new URL("/api/info", info.url), {
         headers: { authorization: "Basic " + btoa(`jolli:${info.password}`) },
@@ -787,7 +820,7 @@ test("service registration replaces a stale owner with the bound address", async
   }
 })
 
-test("a failed service stays registered and owns the selected port until stopped", async () => {
+test("a failed service keeps its registration and port, and contenders report the failure", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-service-failed-"))
   const port = await availablePort()
   const database = path.join(root, "database")
@@ -805,8 +838,10 @@ test("a failed service stays registered and owns the selected port until stopped
     expect(owner.exitCode).toBe(null)
 
     const contender = Bun.spawn(command, { env, stderr: "pipe", stdout: "ignore" })
+    const error = new Response(contender.stderr).text()
     expect(await Promise.race([contender.exited.then(() => true), Bun.sleep(10_000).then(() => false)])).toBe(true)
-    expect(contender.exitCode).toBe(0)
+    expect(await error).toContain("Existing background service is failed")
+    expect(contender.exitCode).toBe(1)
     expect((await waitForInfo(registration)).id).toBe(info.id)
     expect(owner.exitCode).toBe(null)
 

@@ -1,10 +1,10 @@
 import "../../app/src/index.css"
 
-import { createResource, Show, type Component, type JSX } from "solid-js"
+import { createResource, Show, type Component, type JSX, type ParentComponent } from "solid-js"
 import { Dynamic, render } from "solid-js/web"
 import type { ColorScheme } from "@opencode/ui/theme"
 import { findStory } from "virtual:story-index"
-import { PluginStory } from "./plugin"
+import { loadPluginStory } from "./plugin"
 import { StoryProviders } from "./providers"
 
 type Args = { [key: string]: unknown }
@@ -27,7 +27,8 @@ function Frame() {
   const [module] = createResource(async () => {
     if (!story) throw new Error(`No story has the id "${query.get("id")}"`)
 
-    return { file: story.file, exports: await story.load() }
+    const [exports, plugin] = await Promise.all([story.load(), loadPluginStory(story.file)])
+    return { exports, plugin }
   })
 
   return (
@@ -50,7 +51,7 @@ function Frame() {
           <Decorators
             scheme={scheme(override === "light" || override === "dark" ? override : (globals.theme ?? "light"))}
             fullscreen={fullscreen}
-            file={loaded().file}
+            plugin={loaded().plugin}
           >
             {draw ? draw(args) : component && <Dynamic component={component} {...args} />}
           </Decorators>
@@ -60,7 +61,12 @@ function Frame() {
   )
 }
 
-function Decorators(props: { scheme: ColorScheme; fullscreen: boolean; file: string; children: JSX.Element }) {
+function Decorators(props: {
+  scheme: ColorScheme
+  fullscreen: boolean
+  plugin?: ParentComponent
+  children: JSX.Element
+}) {
   return (
     <StoryProviders scheme={props.scheme} direction={globals.direction} locale={globals.locale}>
       <div
@@ -72,7 +78,9 @@ function Decorators(props: { scheme: ColorScheme; fullscreen: boolean; file: str
           color: "var(--text-base)",
         }}
       >
-        <PluginStory file={props.file}>{props.children}</PluginStory>
+        <Show when={props.plugin} fallback={props.children}>
+          {(plugin) => <Dynamic component={plugin()}>{props.children}</Dynamic>}
+        </Show>
       </div>
     </StoryProviders>
   )

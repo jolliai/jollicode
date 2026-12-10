@@ -1,4 +1,5 @@
 export * as JolliEnvironment from "./environment.js"
+export { allowsDeveloperOverrides } from "@opencode/util/channel"
 
 import { Brand } from "@opencode/util/brand"
 import { jolliAuthOrigin } from "@opencode/jolli/origin"

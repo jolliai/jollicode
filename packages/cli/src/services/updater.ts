@@ -50,6 +50,17 @@ const decodeManifestVersion = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ version: Schema.String })),
 )
 
+const decodeInstalledPackage = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ name: Schema.String, bin: Schema.optional(Schema.Record(Schema.String, Schema.String)) }),
+  ),
+)
+const decodeRelease = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ version: Schema.String, metadata: Schema.Struct({ package: Schema.Literal(Brand.npm) }) }),
+  ),
+)
+
 const installNames: Record<Method, string> = {
   curl: "The installer",
   npm: "npm",
@@ -61,16 +72,11 @@ const installNames: Record<Method, string> = {
   winget: "WinGet",
 }
 
-const wingetPackage = "Anomaly.OpenCode"
-const wingetArgs = [
-  "--id",
-  wingetPackage,
-  "--exact",
-  "--source",
-  "winget",
-  "--accept-source-agreements",
-  "--disable-interactivity",
-]
+function unsupportedMethod(method: "brew" | "winget") {
+  return new Error(
+    `${Brand.name} updates via ${installNames[method]} are not configured. Use the Jolli installer or npm package.`,
+  )
+}
 
 function conciseDetail(input: string) {
   const lines = stripVTControlCharacters(input)
@@ -147,6 +153,12 @@ export const Enabled = Context.Reference<boolean>("@opencode/cli/Updater/Enabled
   defaultValue: () => Brand.updatesEnabled,
 })
 
+/** No production feed is configured. Sources are supplied by the host, never by project configuration. */
+export const Sources = Context.Reference<{ readonly feed?: string; readonly installer: string }>(
+  "@opencode/cli/Updater/Sources",
+  { defaultValue: () => ({ installer: `${Brand.url}/install` }) },
+)
+
 export const updatesUnavailable = `Updates for ${Brand.name} will be available after the Jolli release feed is configured.`
 
 const make = Effect.gen(function* () {
@@ -155,25 +167,20 @@ const make = Effect.gen(function* () {
   const appProcess = yield* AppProcess.Service
   const flock = yield* EffectFlock.Service
   const enabled = yield* Enabled
+  const sources = yield* Sources
   const installedVersion = yield* Ref.make(OPENCODE_VERSION)
   const channel = OPENCODE_CHANNEL.replace(/[^a-zA-Z0-9._-]/g, "-")
   const executable = yield* fs.realPath(process.execPath).pipe(Effect.orElseSucceed(() => process.execPath))
   const installedPackage = yield* Effect.gen(function* () {
     const directory = path.dirname(path.dirname(executable))
-    const manifest: { name: string; bin?: Record<string, string> } = yield* fs
+    const manifest = yield* fs
       .readFileString(path.join(directory, "package.json"))
-      .pipe(Effect.flatMap((text) => Effect.try(() => JSON.parse(text))))
+      .pipe(Effect.map((text) => Option.getOrUndefined(decodeInstalledPackage(text))))
     // Source invocations run inside Bun or Node, which may themselves be npm packages.
-    if (!/^@opencode(?:-ai)?\/cli(?:-node)?$/.test(manifest.name)) return
+    if (manifest?.name !== Brand.npm) return
     if (Object.values(manifest.bin ?? {}).some((bin) => path.resolve(directory, bin) === executable))
       return manifest.name
   }).pipe(Effect.orElseSucceed(() => undefined))
-  // "opencode" is Homebrew Core's formula; the others are published to anomalyco/tap.
-  const installedFormula = ["opencode", "opencode-beta", "opencode-v2"].find((name) =>
-    executable.includes(`${path.sep}Cellar${path.sep}${name}${path.sep}`),
-  )
-  // WinGet extracts portable packages into a directory named after the package identifier.
-  const installedWinget = /[\\/]winget[\\/]packages[\\/]anomaly\.opencode_/i.test(executable)
   // Volta packages (tools/image/packages) and mise's npm backend (installs/npm-<name>) keep their own record of the
   // installed version, so updating the copy in place would leave it stale. npm globals under a Volta or mise Node
   // (tools/image/node, installs/node) are ordinary npm installs.
@@ -263,8 +270,6 @@ const make = Effect.gen(function* () {
 
   const method = Effect.fnUntraced(function* () {
     if (executable === curlBinary) return "curl"
-    if (installedFormula) return "brew"
-    if (installedWinget) return "winget"
     if (!installedPackage || installedOwner) return
 
     const parts = executable
@@ -289,6 +294,7 @@ const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     )
     return results.find((result) => {
+      if (result.result.code !== 0) return false
       if (result.check.method !== "vp") return result.result.stdout.includes(installedPackage)
       // Vite+ repeats the filter in its successful no-match message, so substring detection would be a false positive.
       return Option.exists(decodeVpPackages(result.result.stdout), (packages) =>
@@ -298,8 +304,7 @@ const make = Effect.gen(function* () {
   })
 
   const removalCommand = (method: Method) => {
-    if (method === "winget") return ["winget", "uninstall", ...wingetArgs]
-    if (method === "curl" || method === "brew" || !installedPackage) return undefined
+    if (method === "curl" || method === "brew" || method === "winget" || !installedPackage) return undefined
     const commands = {
       npm: [npm, "uninstall", "--global", ...npmPrefixArgs, installedPackage],
       pnpm: ["pnpm", "remove", "--global", installedPackage],
@@ -327,17 +332,16 @@ const make = Effect.gen(function* () {
 
   const release = Effect.fnUntraced(function* (method?: Method) {
     if (!enabled) return yield* Effect.fail(new Error(updatesUnavailable))
-    const distribution = method === "brew" ? "homebrew" : "npm"
-    // Homebrew Core builds its formula on its own schedule, so the tap release does not describe it.
-    const core = method === "brew" && installedFormula === "opencode"
+    if (method === "brew" || method === "winget") return yield* Effect.fail(unsupportedMethod(method))
+    const feed = sources.feed
+    if (!feed) return yield* Effect.fail(new Error(updatesUnavailable))
     const response = yield* Effect.tryPromise({
       try: (signal) =>
         fetch(
-          core
-            ? "https://formulae.brew.sh/api/formula/opencode.json"
-            : `https://opencode.ai/update/api/${encodeURIComponent(channel)}/${encodeURIComponent(OPENCODE_ARTIFACT)}/${distribution}?current=${encodeURIComponent(OPENCODE_VERSION)}`,
+          `${feed.replace(/\/$/, "")}/api/${encodeURIComponent(channel)}/${encodeURIComponent(OPENCODE_ARTIFACT)}/npm?current=${encodeURIComponent(OPENCODE_VERSION)}`,
           {
             signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+            headers: { "User-Agent": Brand.userAgent(channel, OPENCODE_VERSION, OPENCODE_ARTIFACT) },
           },
         ),
       catch: (cause) =>
@@ -358,64 +362,33 @@ const make = Effect.gen(function* () {
           retry: "Try again in a few minutes.",
         }),
       )
-    const data: { version?: string; metadata?: { package?: string }; versions?: { stable?: string } } =
-      yield* Effect.tryPromise({
-        try: () => response.json(),
-        catch: (cause) =>
-          new UpgradeError(
-            {
-              title: `Could not read the ${Brand.name} update information`,
-              detail: errorDetail(cause),
-              retry: "Try again in a few minutes.",
-            },
-            { cause },
-          ),
-      })
-    const version = core ? data.versions?.stable : data.version
-    const packageName = core ? "opencode" : data.metadata?.package
-    if (!version || !packageName)
+    const text = yield* Effect.tryPromise({
+      try: () => response.text(),
+      catch: (cause) =>
+        new UpgradeError(
+          {
+            title: `Could not read the ${Brand.name} update information`,
+            detail: errorDetail(cause),
+            retry: "Try again in a few minutes.",
+          },
+          { cause },
+        ),
+    })
+    const data = Option.getOrUndefined(decodeRelease(text))
+    if (!data || !parseReleaseVersion(data.version))
       return yield* Effect.fail(
         new UpgradeError({
           title: `Could not read the ${Brand.name} update information`,
-          detail: "The update service returned incomplete release information.",
+          detail: "The update service returned an invalid Jolli release version or package.",
           retry: "Try again in a few minutes.",
         }),
       )
-    return { package: packageName, version }
-  })
-
-  // WinGet moderates every submission, so only its own index knows which release it can install.
-  const wingetVersion = Effect.fnUntraced(function* () {
-    const failure = (detail: string, cause?: unknown) =>
-      new UpgradeError(
-        {
-          title: `Could not check for ${Brand.name} updates`,
-          detail,
-          command: ["winget", "search", ...wingetArgs].join(" "),
-          retry: `Fix the issue above, then run ${Brand.bin} upgrade again.`,
-        },
-        cause === undefined ? undefined : { cause },
-      )
-    const result = yield* exec(["winget", "search", ...wingetArgs], "1 minute").pipe(
-      Effect.mapError((cause) => failure(errorDetail(cause), cause)),
-    )
-    // Column headers are localized, but the result row always lists the identifier followed by the version.
-    const version = result.stdout
-      .split(/\r?\n|\r/)
-      .map((line) => line.trim().split(/\s+/))
-      .flatMap((tokens) => {
-        const index = tokens.findIndex((token) => token.toLowerCase() === wingetPackage.toLowerCase())
-        return index === -1 ? [] : tokens.slice(index + 1, index + 2)
-      })
-      .find((token) => parseReleaseVersion(token))
-    if (result.code !== 0 || !version) return yield* Effect.fail(failure(resultDetail(result)))
-    return version
+    return { package: Brand.npm, version: data.version.trim().replace(/^v/, "") }
   })
 
   const latest = Effect.fnUntraced(function* (selected?: Method) {
     if (!enabled) return yield* Effect.fail(new Error(updatesUnavailable))
     const detected = selected ?? (yield* method())
-    if (detected === "winget") return yield* wingetVersion()
     return (yield* release(detected)).version
   })
 
@@ -431,10 +404,11 @@ const make = Effect.gen(function* () {
 
   const managed = Effect.fnUntraced(function* (input?: string) {
     if (!installedOwner) return
+    if (!enabled) return yield* Effect.fail(new Error(updatesUnavailable))
     if (input !== undefined && !parseReleaseVersion(input))
       return yield* Effect.fail(new Error(`Invalid version: ${input}`))
-    const data = yield* release("npm")
-    return managedError(installedOwner, `${data.package}@${input?.trim().replace(/^v/, "") ?? data.version}`)
+    const version = input?.trim().replace(/^v/, "") ?? (yield* release("npm")).version
+    return managedError(installedOwner, `${Brand.npm}@${version}`)
   })
 
   const temporaryDirectory = (prefix: string) =>
@@ -448,12 +422,7 @@ const make = Effect.gen(function* () {
   const retaining = <A, E, R>(method: Method, effect: Effect.Effect<A, E, R>, directory = global.cache) => {
     if (process.platform !== "win32" || method === "brew") return effect
     // Only the installed binary is at stake; source checkouts run inside bun or node.
-    const owned =
-      method === "curl"
-        ? executable === curlBinary
-        : method === "winget"
-          ? installedWinget
-          : installedPackage !== undefined
+    const owned = method === "curl" ? executable === curlBinary : installedPackage !== undefined
     if (!owned) return effect
     return Effect.scoped(RetainedImage.retain(directory, "upgrade").pipe(Effect.andThen(effect))).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
@@ -498,16 +467,9 @@ const make = Effect.gen(function* () {
     if (!enabled) return yield* Effect.fail(new Error(updatesUnavailable))
     if (!parseReleaseVersion(input)) return yield* Effect.fail(new Error(`Invalid version: ${input}`))
     const version = input.trim().replace(/^v/, "")
-    const packageName =
-      method === "winget"
-        ? wingetPackage
-        : method === "brew" && installedFormula === "opencode"
-          ? "opencode"
-          : (yield* release(method)).package
+    if (method === "brew" || method === "winget") return yield* Effect.fail(unsupportedMethod(method))
+    const packageName = Brand.npm
     const target = `${packageName}@${version}`
-    if (installedPackage && packageName !== installedPackage && (method === "pnpm" || method === "yarn")) {
-      return yield* Effect.fail(new Error(`Reinstall ${target} with ${method} to migrate from ${installedPackage}.`))
-    }
     const commands: Record<Exclude<Method, "bun" | "curl" | "brew" | "winget">, string[]> = {
       // Keep the old package: uninstalling it can unlink the replacement command.
       npm: [
@@ -516,18 +478,12 @@ const make = Effect.gen(function* () {
         "--global",
         ...npmPrefixArgs,
         `--allow-scripts=${packageName}`,
-        ...((OPENCODE_ARTIFACT === "cli" && !installedPackage?.endsWith("/cli-node")) ||
-        (installedPackage && packageName !== installedPackage)
-          ? ["--force"]
-          : []),
+        ...(OPENCODE_ARTIFACT === "cli" ? ["--force"] : []),
         target,
       ],
       pnpm: ["pnpm", "add", "--global", `--allow-build=${packageName}`, target],
       yarn: ["yarn", "global", "add", target],
-      vp:
-        installedPackage && packageName !== installedPackage
-          ? ["vp", "install", "-g", "--force", target]
-          : ["vp", "update", "-g", target],
+      vp: ["vp", "update", "-g", target],
     }
     yield* Effect.scoped(
       Effect.gen(function* () {
@@ -554,8 +510,8 @@ const make = Effect.gen(function* () {
           const installer = path.join(directory, "install")
           yield* runUpgrade({
             method,
-            command: ["curl", "-fsSL", "-o", installer, "https://opencode.ai/v2/install"],
-            displayCommand: ["curl", "-fsSL", "https://opencode.ai/v2/install"],
+            command: ["curl", "-fsSL", "-o", installer, sources.installer],
+            displayCommand: ["curl", "-fsSL", sources.installer],
             title: "Could not download the installer",
             retry: `Check your network, then run ${Brand.bin} upgrade again.`,
           })
@@ -569,23 +525,6 @@ const make = Effect.gen(function* () {
             }),
           )
         }
-        if (method === "brew") return yield* runUpgrade({ method, command: ["brew", "upgrade", packageName] })
-        if (method === "winget")
-          return yield* retaining(
-            method,
-            runUpgrade({
-              method,
-              command: [
-                "winget",
-                "upgrade",
-                ...wingetArgs,
-                "--version",
-                version,
-                "--silent",
-                "--accept-package-agreements",
-              ],
-            }),
-          )
         return yield* retaining(method, runUpgrade({ method, command: commands[method] }))
       }),
     ).pipe(

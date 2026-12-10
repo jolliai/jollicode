@@ -22,7 +22,7 @@ export const make = Effect.fnUntraced(function* <A, E>(load: Effect.Effect<A, E>
 
   // The claim and the fork are one uninterruptible step, so a caller interrupted between them cannot leave a
   // `resolving` state that nothing settles.
-  return Effect.uninterruptibleMask((restore) =>
+  const resolve = Effect.uninterruptibleMask((restore) =>
     Effect.suspend(() => {
       const state = current.state
 
@@ -44,4 +44,9 @@ export const make = Effect.fnUntraced(function* <A, E>(load: Effect.Effect<A, E>
       )
     }),
   )
+
+  return {
+    resolve,
+    peek: () => (current.state.status === "resolved" ? current.state.value : undefined),
+  }
 })

@@ -489,7 +489,7 @@ smoke(
 )
 
 smoke(
-  "isolates servers sharing a database and preserves terminals only through explicit restart handoff",
+  "rejects a second database owner, isolates other databases and preserves terminals through restart handoff",
   () =>
     Effect.gen(function* () {
       const fixture = yield* testDirectory()
@@ -527,7 +527,12 @@ smoke(
         ptyID: first.id,
       })
 
-      const independent = yield* ServerProcess.start<never, never>(options)
+      const rejected = yield* ServerProcess.start<never, never>(options).pipe(Effect.flip)
+      expect(rejected).toBeInstanceOf(ServerProcess.DatabaseOwnerError)
+      const independent = yield* ServerProcess.start<never, never>({
+        ...options,
+        database: { path: path.join(fixture.root, "independent.db") },
+      })
       const otherBase = HttpServer.formatAddress(independent.address)
       expect((yield* request(otherBase, "GET", `/api/experimental/session/${sessionID}/terminal`)).data).toEqual([])
       expect((yield* request(otherBase, "GET", `/api/experimental/session/${sessionID}/terminal/read`)).data).toBeNull()

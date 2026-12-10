@@ -37,6 +37,8 @@ export type EnsureReason = "missing" | "version-mismatch"
 export type EnsureOptions = DiscoverOptions & {
   /** Respect a deliberate stop when reconnecting an existing client. */
   readonly reconnect?: boolean
+  /** Whether this client may stop the registered version, including during timeout recovery. */
+  readonly allowReplacement?: (version: string | undefined) => boolean
   /** Service command and arguments. Defaults to `jollicode serve --service`. */
   readonly command?: ReadonlyArray<string>
   /** Environment variables added to the inherited service process environment. */
@@ -45,14 +47,31 @@ export type EnsureOptions = DiscoverOptions & {
   readonly onStart?: (reason: EnsureReason, previousVersion?: string) => void
 }
 
+/** Options for an explicit restart. Automatic version replacement retains its separate handoff policy. */
+export type RestartOptions = EnsureOptions & {
+  /** Persistent terminal behavior. Explicit restarts clear terminals unless handoff is requested. */
+  readonly pty?: "clear" | "handoff"
+  /** Called when replacement policy preserves an existing compatible owner without restarting it. */
+  readonly onReuse?: (version: string | undefined) => void
+}
+
 /** Options used to stop the local OpenCode service. */
 export type StopOptions = {
+  /** Optional version guard, rechecked immediately before stopping the registered owner. */
+  readonly allowReplacement?: (version: string | undefined) => boolean
   /** Absolute registration file path. Defaults to the XDG state directory. */
   readonly file?: string
   /** How to handle persistent terminals before stopping the service. */
   readonly pty?: "clear" | "handoff"
   /** Leave the service stopped until a new client explicitly starts it. */
   readonly preventAutomaticRestart?: boolean
+}
+
+/** Replacing this owner would violate the caller's service compatibility policy. */
+export class ServiceVersionError extends Error {
+  constructor() {
+    super("Background service cannot be replaced by this client. Update this client or stop the service explicitly.")
+  }
 }
 
 /** Contents of the local service registration file. */

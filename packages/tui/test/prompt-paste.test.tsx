@@ -1,3 +1,4 @@
+import type { ServerWebSocket } from "bun"
 import { expect, test } from "bun:test"
 import { saveDraft, takeDraft } from "../src/component/prompt/draft-stash"
 import { emptyPrompt, type PromptFile, type PromptInfo } from "../src/prompt/history"
@@ -125,3 +126,96 @@ test.each([
   setup.mockInput.pressEnter()
   expect((await prompted)[kind]).toEqual([part])
 })
+
+test.each(["JOLLICODE_EDITOR_PORT", "CLAUDE_CODE_SSE_PORT", "OPENCODE_EDITOR_SSE_PORT"])(
+  "%s scopes authentication and preserves file references without submitting",
+  async (port) => {
+    // Keep the fallback cwd and the server's resolved directory consistent during startup.
+    const cwd = process.cwd()
+    const location = { directory: cwd, project: { id: "proj_test", directory: cwd, canonical: cwd } }
+    const keys = [
+      "JOLLICODE_EDITOR_PORT",
+      "CLAUDE_CODE_SSE_PORT",
+      "OPENCODE_EDITOR_SSE_PORT",
+      "JOLLICODE_EDITOR_AUTH_TOKEN",
+    ]
+    const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
+    const received: (string | null)[] = []
+    const submitted: string[] = []
+    const connection = Promise.withResolvers<ServerWebSocket<undefined>>()
+    const server = Bun.serve<undefined>({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request, server) {
+        const token = request.headers.get("x-claude-code-ide-authorization")
+        received.push(token)
+        if (token !== (port === "JOLLICODE_EDITOR_PORT" ? "fixture-editor-token" : null))
+          return new Response(null, { status: 403 })
+        if (server.upgrade(request)) return
+        return new Response(null, { status: 400 })
+      },
+      websocket: {
+        message(socket, value) {
+          const request = JSON.parse(value.toString())
+          if (request.method === "initialize")
+            socket.send(JSON.stringify({ id: request.id, result: { serverInfo: { name: "fixture" } } }))
+          if (request.method !== "notifications/initialized") return
+          socket.send(
+            JSON.stringify({ method: "at_mentioned", params: { filePath: `${cwd}/file with spaces.ts` } }),
+          )
+          connection.resolve(socket)
+        },
+      },
+    })
+    keys.forEach((key) => delete process.env[key])
+    process.env[port] = String(server.port)
+    process.env.JOLLICODE_EDITOR_AUTH_TOKEN = "fixture-editor-token"
+    try {
+      takeDraft(undefined)
+      await using setup = await createAppFixture({
+        fetch: async (url) => {
+          if (url.pathname === "/api/fs/list") return json({ location, data: [] })
+          if (url.pathname === "/api/location") return json(location)
+          if (url.pathname === "/api/vcs")
+            return json({ location, data: { branch: { current: "main", default: "main" } } })
+          if (url.pathname.endsWith("/prompt")) submitted.push(url.pathname)
+        },
+      })
+      await setup.ready
+      await waitForEditor(setup, () => received.length > 0)
+      expect(received[0]).toBe(port === "JOLLICODE_EDITOR_PORT" ? "fixture-editor-token" : null)
+      const socket = await connection.promise
+      await waitForEditor(
+        setup,
+        () => setup.renderer.currentFocusedEditor?.plainText.includes("@file with spaces.ts") ?? false,
+      )
+      expect(setup.renderer.currentFocusedEditor?.plainText).not.toContain("#undefined")
+      await setup.mockInput.typeText("existing ")
+      socket.send(
+        JSON.stringify({
+          method: "at_mentioned",
+          params: { filePath: `${cwd}/second.ts`, lineStart: 3, lineEnd: 5 },
+        }),
+      )
+      await waitForEditor(setup, () => setup.renderer.currentFocusedEditor?.plainText.includes("@second.ts#3-5") ?? false)
+      expect(setup.renderer.currentFocusedEditor?.plainText).toContain("existing ")
+      expect(submitted).toEqual([])
+    } finally {
+      server.stop(true)
+      Object.entries(saved).forEach(([key, value]) => {
+        if (value === undefined) delete process.env[key]
+        if (value !== undefined) process.env[key] = value
+      })
+    }
+  },
+)
+
+// WebSocket delivery and prompt initialization do not advance with the renderer's frame clock.
+async function waitForEditor(setup: Awaited<ReturnType<typeof createAppFixture>>, ready: () => boolean) {
+  const deadline = Date.now() + 2_000
+  while (!ready()) {
+    if (Date.now() >= deadline)
+      throw new Error(`Timed out waiting for editor integration\n${setup.captureCharFrame()}`)
+    await Bun.sleep(10)
+  }
+}

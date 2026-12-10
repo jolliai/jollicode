@@ -19,7 +19,7 @@ export interface Options {
   /** Product launchers opt in; embedders retain the unmodified library defaults. */
   readonly defaults?: boolean
   /**
-   * A release build (latest, prod or beta) of a `cli` host: the Jolli ceiling still follows `jolli_login`, but no
+   * A strict build (any original channel other than local/dev) of a `cli` host: the ceiling follows `jolli_login`, but no
    * user configuration overrides it, and developer overrides in the environment are ignored.
    */
   readonly release?: boolean
