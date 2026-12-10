@@ -97,6 +97,63 @@ describe("egress rule store", () => {
     expect(http.fetched).toEqual(Array(4).fill("/api/jollicode/egress/mode cs"))
   })
 
+  test("reads the session's mode and data rule device set, and none from a gateway that names no set", async () => {
+    const answers: unknown[] = [
+      { mode: "off", childReceipts: 1, org: "803f3cffbbab0fad", org_grant: "v1.1.grant", engine: 10 },
+      { mode: "enforce", childReceipts: 1 },
+      { mode: "shadow", org: "803f3cffbbab0fad" },
+    ]
+    const http = gateway(() => json(answers.shift()))
+    const request = req("https://egress-session-mode.invalid")
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+    const session = { session: "ses_parent", space: 4, agent: 9 }
+    const read = () =>
+      Effect.runPromise(
+        Effect.flatMap(store.prepare(org, session), (step) => Effect.all([step.readMode, step.readOrg!])),
+      )
+
+    expect(await read()).toEqual(["off", { revision: "803f3cffbbab0fad", grant: "v1.1.grant" }])
+    expect(await read()).toEqual(["enforce", "none"])
+    // A set named without the grant to download it cannot be checked against.
+    expect(await read()).toEqual(["shadow", "unknown"])
+    expect(http.fetched[0]).toBe("/api/jollicode/egress/mode?session=ses_parent&space=4&agent=9 cs")
+  })
+
+  test("downloads a device set once for parallel calls, holds it, and reports one that is not what it says once", async () => {
+    const rules = [
+      { id: 7, title: "Student ID", countsTypedText: false, match: { kind: "pattern", pattern: "N#######" } },
+      {
+        id: 9,
+        title: "Project Falcon",
+        countsTypedText: true,
+        match: { kind: "phrases", phrases: [["project", "falcon"]] },
+      },
+    ]
+    let served: unknown = { revision: "803f3cffbbab0fad", schemaVersion: 1, rules, institution: "Northfield" }
+    const http = gateway(async () => {
+      await Bun.sleep(10)
+      return json(served)
+    })
+    const request = req("https://egress-device-set.invalid")
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+    const input = { session: { session: "ses_a", space: 4, agent: 9 }, revision: "803f3cffbbab0fad", grant: "g" }
+    const get = () => Effect.runPromise(store.deviceSet(org, input, "1 second"))
+
+    const [first, second] = await Promise.all([get(), get()])
+    expect(first).toMatchObject({ revision: "803f3cffbbab0fad", institution: "Northfield" })
+    expect(second).toBe(first)
+    expect(await get()).toBe(first)
+    expect(http.fetched).toEqual([
+      "/api/jollicode/egress/org-rules?session=ses_a&space=4&agent=9&revision=803f3cffbbab0fad cs",
+    ])
+
+    served = { revision: "0123456789abcdef", schemaVersion: 1, rules, institution: "Northfield" }
+    const altered = { ...input, revision: "0123456789abcdef" }
+    expect(await Effect.runPromise(store.deviceSet(org, altered, "1 second"))).toBe("unavailable")
+    await settle(() => http.reports.length > 0)
+    expect(http.reports).toEqual([{ kind: "guard_error", engine: ENGINE_VERSION, rules: "0123456789abcdef" }])
+  })
+
   test("does not authorize a command subtask when the mode or credential is unavailable", async () => {
     const http = gateway(() => json({}, 404))
     const request = req("https://egress-delegation-unavailable.invalid")
@@ -487,11 +544,11 @@ describe("egress rule store", () => {
         !test.expectMatched &&
         !test.expectUnchecked &&
         test.minEngine <= 8 &&
-        (test.maxEngine === undefined || test.maxEngine >= 9),
+        (test.maxEngine === undefined || test.maxEngine >= ENGINE_VERSION),
     )!
     await save({
       ...table,
-      vectors: [{ ...negative, name: "R3 negative with missing unchecked", minEngine: 8, maxEngine: 9 }],
+      vectors: [{ ...negative, name: "R3 negative with missing unchecked", minEngine: 8, maxEngine: ENGINE_VERSION }],
     })
     expect(await restore()).toBe("unavailable")
     // Engine 8 preserved an explicit maxEngine=7. Its absence cannot identify an obsolete case.

@@ -91,6 +91,14 @@ type Lookups = {
   messages: (id: SessionID) => ReturnType<Session.Interface["messages"]>
 }
 
+/**
+ * What the student wrote in a session's model-visible history, the gateway's asker texts: a data rule excuses a value
+ * the student typed themselves unless it counts typed text.
+ */
+export function askerTextsOf(messages: ReadonlyArray<SessionV1.WithParts>): ReadonlyArray<string> {
+  return historyOf(messages, undefined, Infinity).askerTexts
+}
+
 /** All known or incomplete sources in the model-visible history, including values returned by its tasks. */
 export const sourcesOf = Effect.fn("JolliEgressSources.sourcesOf")(function* (input: ReadInput) {
   const sessions = yield* Session.Service

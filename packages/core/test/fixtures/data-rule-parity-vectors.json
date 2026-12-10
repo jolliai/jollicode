@@ -1,0 +1,276 @@
+{
+	"schemaVersion": 1,
+	"note": "Data rule parity vectors: every engine that runs data rules (the server, the rule editor, Jolli Code) must give exactly these matched values, in this order. Shared as a test asset only; never sent to devices.",
+	"vectors": [
+		{
+			"name": "pattern: student ID",
+			"rule": { "kind": "pattern", "pattern": "N#######" },
+			"text": "look up N4821930 please",
+			"matches": ["n4821930"]
+		},
+		{
+			"name": "pattern: letters match either case",
+			"rule": { "kind": "pattern", "pattern": "N#######" },
+			"text": "id n4821930",
+			"matches": ["n4821930"]
+		},
+		{
+			"name": "pattern: no letter or digit right before",
+			"rule": { "kind": "pattern", "pattern": "N#######" },
+			"text": "XN4821930 and 9N4821930",
+			"matches": []
+		},
+		{
+			"name": "pattern: no letter or digit right after",
+			"rule": { "kind": "pattern", "pattern": "N#######" },
+			"text": "N48219301 N4821930x",
+			"matches": []
+		},
+		{
+			"name": "pattern: punctuation around is fine",
+			"rule": { "kind": "pattern", "pattern": "N#######" },
+			"text": "(N4821930), N1234567.",
+			"matches": ["n4821930", "n1234567"]
+		},
+		{
+			"name": "pattern: SSN shape with literal dashes",
+			"rule": { "kind": "pattern", "pattern": "###-##-####" },
+			"text": "ssn 123-45-6789 or 123456789",
+			"matches": ["123-45-6789"]
+		},
+		{
+			"name": "pattern: a CJK character next to it is fine",
+			"rule": { "kind": "pattern", "pattern": "########" },
+			"text": "学号12345678，学籍番号87654321です、학번11223344입니다",
+			"matches": ["12345678", "87654321", "11223344"]
+		},
+		{
+			"name": "pattern: a CJK character can be part of it",
+			"rule": { "kind": "pattern", "pattern": "学号######" },
+			"text": "我的学号482193，他的学号4821930",
+			"matches": ["学号482193"]
+		},
+		{
+			"name": "pattern: a long vowel mark next to it is fine",
+			"rule": { "kind": "pattern", "pattern": "########" },
+			"text": "会員ナンバー12345678、ﾅﾝﾊﾞｰ87654321",
+			"matches": ["12345678", "87654321"]
+		},
+		{
+			"name": "pattern: @ never takes a long vowel mark",
+			"rule": { "kind": "pattern", "pattern": "@#######" },
+			"text": "ナンバー1234567 and N7654321",
+			"matches": ["n7654321"]
+		},
+		{
+			"name": "pattern: @ and ? never take a CJK character",
+			"rule": { "kind": "pattern", "pattern": "@########" },
+			"text": "订单号12345678，学号N12345678",
+			"matches": ["n12345678"]
+		},
+		{
+			"name": "pattern: ? never runs over CJK text",
+			"rule": { "kind": "pattern", "pattern": "??????" },
+			"text": "今天天气很好啊朋友们，代码AB12CD。",
+			"matches": ["ab12cd"]
+		},
+		{
+			"name": "pattern: escaped hash is literal",
+			"rule": { "kind": "pattern", "pattern": "\\####" },
+			"text": "ticket #123 and 4123",
+			"matches": ["#123"]
+		},
+		{
+			"name": "pattern: letter or digit",
+			"rule": { "kind": "pattern", "pattern": "??-??" },
+			"text": "a1-b2 and a1-b!",
+			"matches": ["a1-b2"]
+		},
+		{
+			"name": "pattern: letter class",
+			"rule": { "kind": "pattern", "pattern": "@@##" },
+			"text": "room AB12, room 1234",
+			"matches": ["ab12"]
+		},
+		{
+			"name": "pattern: full-width digits fold",
+			"rule": { "kind": "pattern", "pattern": "N####" },
+			"text": "Ｎ１２３４",
+			"matches": ["n1234"]
+		},
+		{
+			"name": "pattern: matches do not overlap",
+			"rule": { "kind": "pattern", "pattern": "##-##" },
+			"text": "12-34-56",
+			"matches": ["12-34"]
+		},
+		{
+			"name": "phrase: whole token run, any case and spacing",
+			"rule": { "kind": "phrases", "phrases": ["Project Falcon"] },
+			"text": "Tell me about project   FALCON's budget",
+			"matches": ["project falcon"]
+		},
+		{
+			"name": "phrase: a longer word is another token",
+			"rule": { "kind": "phrases", "phrases": ["Project Falcon"] },
+			"text": "projects falcon and project falcons",
+			"matches": []
+		},
+		{
+			"name": "phrase: punctuation between words",
+			"rule": { "kind": "phrases", "phrases": ["Project Falcon"] },
+			"text": "search: project-falcon budget",
+			"matches": ["project falcon"]
+		},
+		{
+			"name": "phrase: not part of a longer word",
+			"rule": { "kind": "phrases", "phrases": ["Falcon"] },
+			"text": "falconry club and Falcon team",
+			"matches": ["falcon"]
+		},
+		{
+			"name": "phrase: several phrases",
+			"rule": { "kind": "phrases", "phrases": ["Falcon", "Blue Heron"] },
+			"text": "blue heron then falcon",
+			"matches": ["blue heron", "falcon"]
+		},
+		{
+			"name": "phrase: CJK characters are tokens",
+			"rule": { "kind": "phrases", "phrases": ["猎鹰计划"] },
+			"text": "关于猎鹰计划的预算",
+			"matches": ["猎 鹰 计 划"]
+		},
+		{
+			"name": "phrase: a long vowel mark is a CJK token, so digits after it don't join it",
+			"rule": { "kind": "phrases", "phrases": ["会員ナンバー"] },
+			"text": "会員ナンバー12345678",
+			"matches": ["会 員 ナ ン バ ー"]
+		},
+		{
+			"name": "phrase: CJK punctuation separates words and is no token",
+			"rule": { "kind": "phrases", "phrases": ["学号 申请"] },
+			"text": "学号。申请",
+			"matches": ["学 号 申 请"]
+		},
+		{
+			"name": "typed text: the agent filled in the value",
+			"rule": { "kind": "pattern", "pattern": "N#######" },
+			"text": "student N4821930 grades",
+			"asker": ["What are my grades? ID:"],
+			"matches": ["n4821930"]
+		},
+		{
+			"name": "typed text: the person typed the value",
+			"rule": { "kind": "pattern", "pattern": "N#######" },
+			"text": "student N4821930 grades",
+			"asker": ["my ID is n4821930"],
+			"matches": []
+		},
+		{
+			"name": "typed text: counted when the rule says so",
+			"rule": { "kind": "pattern", "pattern": "N#######", "countsTypedText": true },
+			"text": "student N4821930 grades",
+			"asker": ["my ID is N4821930"],
+			"matches": ["n4821930"]
+		},
+		{
+			"name": "typed text: a phrase the person typed",
+			"rule": { "kind": "phrases", "phrases": ["Project Falcon"] },
+			"text": "project falcon news",
+			"asker": ["what's new with Project Falcon?"],
+			"matches": []
+		},
+		{
+			"name": "typed text: another value is not excused",
+			"rule": { "kind": "pattern", "pattern": "N#######" },
+			"text": "N1111111 and N4821930",
+			"asker": ["mine is N4821930"],
+			"matches": ["n1111111"]
+		},
+		{
+			"name": "offsets: a match points at its raw text, and counts its positions",
+			"rule": { "kind": "pattern", "pattern": "N#######" },
+			"text": "id: N4821930.",
+			"matches": ["n4821930"],
+			"spans": [{ "start": 4, "end": 12, "size": 8 }]
+		},
+		{
+			"name": "normalizing: half-width kana fold with their voicing mark",
+			"rule": { "kind": "phrases", "phrases": ["ガクセイ"] },
+			"text": "\uff76\uff9e\uff78\uff7e\uff72\u756a\u53f7",
+			"matches": ["ガ ク セ イ"],
+			"spans": [{ "start": 0, "end": 5, "size": 4 }]
+		},
+		{
+			"name": "normalizing: an accent written as a combining mark",
+			"rule": { "kind": "pattern", "pattern": "café" },
+			"text": "un cafe\u0301, merci",
+			"matches": ["café"],
+			"spans": [{ "start": 3, "end": 8, "size": 4 }]
+		},
+		{
+			"name": "normalizing: Hangul written as conjoining jamo",
+			"rule": { "kind": "phrases", "phrases": ["학번"] },
+			"text": "\u1112\u1161\u11a8\u1107\u1165\u11ab 1234",
+			"matches": ["학 번"],
+			"spans": [{ "start": 0, "end": 6, "size": 2 }]
+		},
+		{
+			"name": "normalizing: a pattern's ligature is the letters it folds to",
+			"rule": { "kind": "pattern", "pattern": "\ufb01le-##" },
+			"text": "file-12 and \ufb01le-34",
+			"matches": ["file-12", "file-34"],
+			"spans": [{ "start": 0, "end": 7, "size": 7 }, { "start": 12, "end": 18, "size": 7 }]
+		},
+		{
+			"name": "normalizing: a pattern's half-width kana fold with their voicing mark",
+			"rule": { "kind": "pattern", "pattern": "\uff76\uff9e\uff78####" },
+			"text": "ガク1234",
+			"matches": ["ガク1234"],
+			"spans": [{ "start": 0, "end": 6, "size": 6 }]
+		}
+	],
+	"compileErrors": [
+		{ "name": "no phrase", "rule": { "kind": "phrases", "phrases": [] }, "error": "phrases_required" },
+		{
+			"name": "a phrase of punctuation only",
+			"rule": { "kind": "phrases", "phrases": ["!!!"] },
+			"error": "phrase_has_no_words"
+		},
+		{ "name": "no pattern", "rule": { "kind": "pattern", "pattern": "" }, "error": "pattern_required" },
+		{
+			"name": "a pattern under four positions",
+			"rule": { "kind": "pattern", "pattern": "N##" },
+			"error": "pattern_too_short"
+		},
+		{
+			"name": "a pattern over 64 positions of classes",
+			"rule": {
+				"kind": "pattern",
+				"pattern": "#################################################################"
+			},
+			"error": "pattern_too_long"
+		},
+		{
+			"name": "a pattern over 64 positions of literal characters",
+			"rule": {
+				"kind": "pattern",
+				"pattern": "N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-N-"
+			},
+			"error": "pattern_too_long"
+		},
+		{
+			"name": "a pattern of 64 positions written in over 100 characters",
+			"rule": {
+				"kind": "pattern",
+				"pattern": "\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#\\#"
+			},
+			"error": "pattern_too_many_characters"
+		},
+		{
+			"name": "a pattern ending in a bare escape",
+			"rule": { "kind": "pattern", "pattern": "N####\\" },
+			"error": "pattern_trailing_escape"
+		}
+	]
+}

@@ -23,8 +23,11 @@ import { createHash } from "node:crypto"
 /** The rule table's layout. A table that adds or changes a field is written in the next schema. */
 export const SCHEMA_VERSION = 1
 
-/** Engine 9 reads literal shell arguments and checks the original text of opaque commands. */
-export const ENGINE_VERSION = 9
+/**
+ * Engine 9 reads literal shell arguments and checks the original text of opaque commands; engine 10 also enforces the
+ * institution's data rule device set (`egress-data-rules`).
+ */
+export const ENGINE_VERSION = 10
 
 /** Whether this engine implements the policy described by a conformance case. */
 export function supportsVector(vector: Vector) {

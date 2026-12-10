@@ -1753,9 +1753,15 @@ const layer = Layer.effect(
                 }
               })
             const prepared = yield* prepareForModel(model)
+            // The gateway binds a step's data rule grant to its session, or a subagent's to its parent's.
+            const orgSession = reportedCourse && {
+              session: session.parentID ?? sessionID,
+              space: reportedCourse.courseId,
+              agent: reportedCourse.assistantId,
+            }
             const egress =
               isJolliProviderId(model.providerID) && EgressGuard.ready
-                ? yield* egressRules.prepare(bindingOrg(session))
+                ? yield* egressRules.prepare(bindingOrg(session), orgSession)
                 : undefined
             const carried = isJolliProviderId(model.providerID)
               ? revertRequestOf(yield* sessions.get(sessionID).pipe(Effect.orDie))
@@ -1777,8 +1783,9 @@ const layer = Layer.effect(
               courseID: courseBinding?.courseId,
               courseAssistantID: courseBinding?.assistantId,
               // The org whose table the guard judges this session's calls by, as its tools are judged.
-              egressGuard: egress && EgressGuard.declaration(egress.rules),
+              egressGuard: egress && EgressGuard.declaration(egress.rules, egress.heldOrg),
               readEgressMode: egress?.readMode,
+              egressOrg: { session: orgSession, readOrg: egress?.readOrg },
               continuesTurn: continuesTurn(msgs, lastUser.id),
               toolResults: LLMRequestPrep.latestToolCalls(msgs),
               skillMessageIds: SessionCompaction.courseSkillReferences(msgs).map((reference) => reference.messageId),

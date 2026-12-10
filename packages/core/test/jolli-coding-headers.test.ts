@@ -177,6 +177,13 @@ test("adds x-jolli-egress-guard to a step when the guard is ready", () => {
   expect(value).toMatch(/^engine=\d{1,9}; schema=\d{1,9}; rules=[A-Za-z0-9._-]{1,64}$/)
 })
 
+test("names the data rule device set the guard holds, from engine 10", () => {
+  const held = jolliCodingAgentHeaders({ ...turn, egressGuard: { ...egressGuard, org: "fedcba9876543210" } })
+  expect(held[JOLLI_EGRESS_GUARD_HEADER]).toBe("engine=1; schema=1; rules=0123456789abcdef; org=fedcba9876543210")
+  const none = jolliCodingAgentHeaders({ ...turn, egressGuard: { ...egressGuard, org: "none" } })
+  expect(none[JOLLI_EGRESS_GUARD_HEADER]).toBe("engine=1; schema=1; rules=0123456789abcdef; org=none")
+})
+
 test("never adds x-jolli-egress-guard to a helper request", () => {
   for (const requestKind of ["compaction", "title", "course_sources"] as const)
     expect(

@@ -34,7 +34,13 @@ import { LLMRequestPrep } from "./llm/request"
 import { JolliInput } from "./jolli-input"
 import type { JolliEgressGuard, JolliRequestKind } from "@opencode-ai/core/jolli/coding-headers"
 import { JOLLI_REVERT_RESULTS_HEADER, type RevertRequest } from "@opencode-ai/core/jolli/reverted-from"
-import { bindingOf, EGRESS_HEADER, EgressSteps, type EgressMode } from "@opencode-ai/core/jolli/egress-step"
+import {
+  bindingOf,
+  EGRESS_HEADER,
+  EgressSteps,
+  type EgressMode,
+  type EgressOrgContext,
+} from "@opencode-ai/core/jolli/egress-step"
 import {
   isJolliProviderId,
   isSupportedProtocol,
@@ -111,6 +117,8 @@ export type StreamInput = PreparedModelInput & {
   egressGuard?: JolliEgressGuard
   /** Deferred, login-scoped mode check shared by protected operations if the response loses its policy header. */
   readEgressMode?: Effect.Effect<EgressMode>
+  /** The session a step's data rule grant is bound to, and the lookup of its set if the response loses its header. */
+  egressOrg?: EgressOrgContext
   toolResults?: ReadonlyArray<SessionV1.ToolPart>
   skillMessageIds?: ReadonlyArray<number>
   /** The committed undo positions this step carries for the gateway. */
@@ -565,7 +573,7 @@ const live: Layer.Layer<
                           EgressSteps.bind(
                             input.sessionID,
                             egressStep.assistantMessageID,
-                            bindingOf(header, egressStep.requestId, input.readEgressMode),
+                            bindingOf(header, egressStep.requestId, input.readEgressMode, input.egressOrg),
                           )
                         }
                         if (input.onEgressAdmitted) yield* input.onEgressAdmitted()

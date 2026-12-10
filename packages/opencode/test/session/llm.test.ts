@@ -2728,6 +2728,7 @@ describe("session.llm.stream", () => {
             mode: "enforce",
             rules: "rev-7",
             key: egressKey,
+            org: "none",
             requestId: "attempt-egress:3",
           })
         }),
@@ -2791,6 +2792,7 @@ describe("session.llm.stream", () => {
             mode: "unknown",
             rules: "",
             key: undefined,
+            org: "unknown",
             requestId: "attempt-b:1",
           })
         }),
