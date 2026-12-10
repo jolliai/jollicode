@@ -16,13 +16,16 @@ test.each([
         const calls = { count: 0 }
         const gate = yield* Deferred.make<void>()
 
-        const resolve = yield* DesktopCliState.make(
+        const lookup = yield* DesktopCliState.make(
           Effect.suspend(() => {
             calls.count++
 
             return calls.count === 1 ? Deferred.await(gate).pipe(Effect.andThen(row.failure)) : Effect.succeed(cli)
           }),
         )
+
+        const resolve = lookup.resolve
+        expect(lookup.peek()).toBeUndefined()
 
         // The background service and the plugin host both ask at boot; on dev the shared failure stuck for both.
         const first = yield* Effect.forkChild(Effect.exit(resolve), { startImmediately: true })
@@ -33,6 +36,8 @@ test.each([
 
         expect(yield* resolve).toEqual(cli)
         expect(yield* resolve).toEqual(cli)
+        expect(lookup.peek()).toEqual(cli)
+        expect(calls.count).toBe(2)
 
         return calls.count
       }),
@@ -47,7 +52,8 @@ test("a caller that gives up does not interrupt the lookup another caller waits 
     Effect.scoped(
       Effect.gen(function* () {
         const gate = yield* Deferred.make<void>()
-        const resolve = yield* DesktopCliState.make(Deferred.await(gate).pipe(Effect.as(cli)))
+        const lookup = yield* DesktopCliState.make(Deferred.await(gate).pipe(Effect.as(cli)))
+        const resolve = lookup.resolve
         const leaving = yield* Effect.forkChild(resolve, { startImmediately: true })
         const staying = yield* Effect.forkChild(resolve, { startImmediately: true })
 
@@ -66,7 +72,7 @@ test("closing the scope interrupts the lookup in flight and starts none after", 
   const calls = { count: 0 }
   const scope = Scope.makeUnsafe()
 
-  const resolve = await Effect.runPromise(
+  const lookup = await Effect.runPromise(
     DesktopCliState.make(
       Effect.suspend(() => {
         calls.count++
@@ -76,6 +82,8 @@ test("closing the scope interrupts the lookup in flight and starts none after", 
     ).pipe(Scope.provide(scope)),
   )
 
+  const resolve = lookup.resolve
+
   const waiting = Effect.runFork(resolve)
   await Effect.runPromise(Effect.yieldNow)
   await Effect.runPromise(Scope.close(scope, Exit.void))
@@ -83,4 +91,5 @@ test("closing the scope interrupts the lookup in flight and starts none after", 
   expect(Exit.hasInterrupts(await Effect.runPromise(Fiber.await(waiting)))).toBe(true)
   expect(Exit.hasInterrupts(await Effect.runPromise(Effect.exit(resolve)))).toBe(true)
   expect(calls.count).toBe(1)
+  expect(lookup.peek()).toBeUndefined()
 })

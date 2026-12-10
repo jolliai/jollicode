@@ -16,7 +16,7 @@ import type { IpcClient, Layout } from "../../../plugin/src/gui/index"
 import type { Ssh, SshConfig, SshHttp, SshItem, SshStart } from "../../../gui-plugins/src/ssh/contract"
 import { DialogSsh } from "../../../gui-plugins/src/ssh/dialog"
 import { createSshController } from "../../../gui-plugins/src/ssh/state"
-import { createStoryHostApis } from "../../src/plugin"
+import { createStoryHostApis } from "../../src/plugin-context"
 // Settings rows render inside the app's settings page, which brings these styles.
 import "@/settings/settings.css"
 

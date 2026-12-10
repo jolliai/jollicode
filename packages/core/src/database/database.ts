@@ -2,11 +2,12 @@ export * as Database from "./database.js"
 
 import { EffectDrizzleSqlite } from "./drizzle.js"
 import { sqliteLayer, sqliteLayerOpen, supportsForeignKeyToggle, supportsTuningPragmas } from "#sqlite"
-import { Context, Effect, Exit, Layer, Schema, Scope } from "effect"
+import { Context, Effect, Exit, Layer, Option, Schema, Scope } from "effect"
 import type { SqlClient } from "effect/sql"
 import { Global } from "@opencode/util/global"
+import { Flock } from "@opencode/util/flock"
 import { closeSync, existsSync, openSync } from "node:fs"
-import { chmod, readlink, realpath } from "node:fs/promises"
+import { chmod, mkdir, readlink, realpath } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, sep } from "path"
 import { DatabaseMigration } from "./migration.js"
 import { StorageFailure } from "./storage-failure.js"
@@ -27,6 +28,38 @@ export const Options = Schema.Struct({
 export type Options = typeof Options.Type
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/storage/Database") {}
+
+export class DatabaseOwnerError extends Error {
+  constructor(file: string, cause: unknown) {
+    super(`Database already belongs to another service: ${file}. Use that service or stop it first.`, { cause })
+  }
+}
+
+/** A server owns the canonical database for its lifetime, independently of its channel, XDG state or port. */
+export const acquireOwner = Effect.fn("Database.acquireOwner")(function* (options: Options = {}) {
+  if (!options.path || options.path === ":memory:") return
+  const global = yield* Effect.serviceOption(Global.Service)
+  const requested = isAbsolute(options.path)
+    ? options.path
+    : join(Option.isSome(global) ? global.value.data : Global.Path.data, options.path)
+  yield* Effect.tryPromise(() => mkdir(dirname(requested), { recursive: true }))
+  const file = yield* Effect.tryPromise(() => canonicalPath(requested))
+  yield* Effect.acquireRelease(
+    Effect.tryPromise({
+      try: () =>
+        Flock.acquire(`database-server:${file}`, {
+          dir: join(dirname(file), ".jollicode-server-locks"),
+          processBound: true,
+          timeoutMs: 0,
+        }),
+      catch: (cause) =>
+        cause instanceof Flock.TimeoutError
+          ? new DatabaseOwnerError(file, cause)
+          : new Error(`Could not acquire database service ownership: ${file}`, { cause }),
+    }),
+    (lease) => Effect.promise(lease.release),
+  )
+})
 
 // Only a database file the user opens imports their legacy auth.json; in-memory and injected databases belong to
 // embedders and tests, which must not pick up the user's credentials.

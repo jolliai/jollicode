@@ -12,6 +12,7 @@ if (mode === "record-start") {
   process.exit(1)
 }
 if (mode === "environment") {
+  await writeFile(registration + ".contender", process.env.OPENCODE_SERVICE_CONTENDER ?? "")
   await writeFile(registration + ".environment", process.env.OPENCODE_SERVICE_ENV_TEST ?? "")
   await writeFile(registration + ".handoff", process.env.OPENCODE_PTY_HANDOFF ?? "null")
 }

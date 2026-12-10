@@ -6,6 +6,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { App } from "@opencode/core/app"
 import { Config } from "@opencode/core/config"
 import { JolliHost } from "@opencode/core/plugin/jolli/host"
+import { JolliEnvironment } from "@opencode/core/plugin/jolli/environment"
 import type { JolliProviderConfig } from "@opencode/core/plugin/jolli/provider-config"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Watcher } from "@opencode/core/filesystem/watcher"
@@ -156,5 +157,18 @@ it.live("locks a release build's ceiling against user policies while it follows 
     expect(
       ManagedPolicy.decision(yield* configuration(release, { user, flags: "-jolli_login" }), "provider.use", "openai"),
     ).toBe("allow")
+  }),
+)
+
+it.live("branch and unknown channels enforce the ceiling while explicit development channels remain overridable", () =>
+  Effect.gen(function* () {
+    for (const channel of ["local", "dev", "pr", "jolli-release", "detached", "unknown"]) {
+      const allowed = JolliEnvironment.allowsDeveloperOverrides(channel)
+      const policies = yield* configuration(
+        { mode: "cli", defaults: true, release: !allowed },
+        { user: { policies: [{ action: "provider.use", resource: "openai", effect: "allow" }] } },
+      )
+      expect(ManagedPolicy.decision(policies, "provider.use", "openai")).toBe(allowed ? "allow" : "deny")
+    }
   }),
 )

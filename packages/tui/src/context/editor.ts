@@ -7,6 +7,7 @@ import { createSimpleContext } from "./helper"
 import { editorIntegration } from "../editor"
 
 const MCP_PROTOCOL_VERSION = "2025-11-25"
+const maxPendingMentions = 32
 
 const JsonRpcMessageSchema = Schema.Struct({
   id: Schema.optional(Schema.Union([Schema.Number, Schema.String, Schema.Null])),
@@ -73,8 +74,8 @@ const EditorSelectionSchema = Schema.Union([
 
 const EditorMentionSchema = Schema.Struct({
   filePath: Schema.String,
-  lineStart: Schema.Number,
-  lineEnd: Schema.Number,
+  lineStart: Schema.optional(Schema.Number),
+  lineEnd: Schema.optional(Schema.Number),
 })
 
 const EditorServerInfoSchema = Schema.Struct({
@@ -114,12 +115,15 @@ export const { use: useEditorContext, provider: EditorContextProvider } = create
   init: (props: { integration?: EditorIntegration; WebSocketImpl?: typeof WebSocket }) => {
     const paths = useTuiPaths()
     const editor = props.integration ?? editorIntegration
-    const value = process.env.CLAUDE_CODE_SSE_PORT || process.env.OPENCODE_EDITOR_SSE_PORT
+    const value =
+      process.env.JOLLICODE_EDITOR_PORT || process.env.CLAUDE_CODE_SSE_PORT || process.env.OPENCODE_EDITOR_SSE_PORT
+    const authToken = process.env.JOLLICODE_EDITOR_PORT ? process.env.JOLLICODE_EDITOR_AUTH_TOKEN : undefined
     const parsedPort = value ? Number.parseInt(value, 10) : undefined
     const port =
       parsedPort && Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : undefined
     const zedTerminal = process.env.ZED_TERM === "true" || process.env.TERM_PROGRAM?.toLowerCase() === "zed"
     const mentionListeners = new Set<(mention: EditorMention) => void>()
+    const pendingMentions: EditorMention[] = []
     const WebSocketImpl = props.WebSocketImpl ?? WebSocket
     const [store, setStore] = createStore<{
       status: "disabled" | "connecting" | "connected"
@@ -173,7 +177,7 @@ export const { use: useEditorContext, provider: EditorContextProvider } = create
     const connect = () => {
       if (closed) return
 
-      const connection = resolveEditorConnection(directory, port, editor.connection)
+      const connection = resolveEditorConnection(directory, port, editor.connection, authToken)
       if (!connection) {
         if (!zedTerminal) {
           setStore("status", "disabled")
@@ -241,6 +245,10 @@ export const { use: useEditorContext, provider: EditorContextProvider } = create
 
         const mention = message.method === "at_mentioned" ? decodeEditorMention(message.params) : Option.none()
         if (Option.isSome(mention)) {
+          if (mentionListeners.size === 0) {
+            if (pendingMentions.length === maxPendingMentions) pendingMentions.shift()
+            pendingMentions.push(mention.value)
+          }
           mentionListeners.forEach((listener) => listener(mention.value))
           return
         }
@@ -320,7 +328,9 @@ export const { use: useEditorContext, provider: EditorContextProvider } = create
 
     return {
       enabled() {
-        return Boolean(resolveEditorConnection(directory, port, editor.connection) || (zedTerminal && editor.selection))
+        return Boolean(
+          resolveEditorConnection(directory, port, editor.connection, authToken) || (zedTerminal && editor.selection),
+        )
       },
       connected() {
         return store.status === "connected"
@@ -346,6 +356,7 @@ export const { use: useEditorContext, provider: EditorContextProvider } = create
       },
       onMention(listener: (mention: EditorMention) => void) {
         mentionListeners.add(listener)
+        pendingMentions.splice(0).forEach(listener)
         return () => mentionListeners.delete(listener)
       },
       server() {
@@ -362,11 +373,13 @@ function resolveEditorConnection(
   directory: string,
   port: number | undefined,
   discover: ((directory: string) => EditorConnection | undefined) | undefined,
+  authToken?: string,
 ): EditorConnection | undefined {
   if (port) {
     return {
       url: `ws://127.0.0.1:${port}`,
       source: `env:${port}`,
+      authToken,
     }
   }
 

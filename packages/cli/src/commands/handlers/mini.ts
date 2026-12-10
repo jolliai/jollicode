@@ -5,13 +5,14 @@ import { ServerConnection } from "../../services/server-connection"
 import { Config } from "../../config"
 import { resolve } from "@opencode/tui/config"
 import { Global } from "@opencode/util/global"
+import { OPENCODE_LOCAL } from "../../version"
 
 export default Runtime.handler(Commands.commands.mini, (input) =>
   Effect.gen(function* () {
     const { runMini, validateMiniTerminal } = yield* Effect.promise(() => import("../../mini"))
     yield* Effect.promise(async () => validateMiniTerminal())
     const server = yield* ServerConnection.resolve({
-      mismatch: "replace",
+      mismatch: OPENCODE_LOCAL ? "ignore" : "replace",
     })
     const config = yield* Config.Service
     const global = yield* Global.Service

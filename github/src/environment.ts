@@ -1,0 +1,50 @@
+// Repository credentials belong only to the API client and the isolated publisher.
+const names = new Set([
+  "PATH",
+  "HOME",
+  "USERPROFILE",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "SYSTEMROOT",
+  "WINDIR",
+  "COMSPEC",
+  "PATHEXT",
+  "TEMP",
+  "TMP",
+  "TMPDIR",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TZ",
+  "TERM",
+  "COLORTERM",
+  "SHELL",
+  "USER",
+  "LOGNAME",
+  "USERNAME",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "NO_PROXY",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "NODE_EXTRA_CA_CERTS",
+  "CURL_CA_BUNDLE",
+  "GIT_SSL_CAINFO",
+  "REQUESTS_CA_BUNDLE",
+  "NODE_USE_ENV_PROXY",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_STATE_HOME",
+  "OPENCODE_DISABLE_MODELS_FETCH",
+  "JOLLICODE_DISABLE_MODELS_FETCH",
+])
+
+export function environment(source = process.env) {
+  return Object.fromEntries(
+    Object.entries(source).filter(
+      (entry): entry is [string, string] => names.has(entry[0].toUpperCase()) && entry[1] !== undefined,
+    ),
+  )
+}

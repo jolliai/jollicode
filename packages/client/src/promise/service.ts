@@ -1,6 +1,6 @@
 import { readFile, rm } from "node:fs/promises"
-import type { DiscoverOptions, Endpoint, Info, EnsureOptions, StopOptions } from "../service.js"
-import { ServiceReconnectEnv, ServiceReplacementEnv } from "../service.js"
+import type { DiscoverOptions, Endpoint, Info, EnsureOptions, RestartOptions, StopOptions } from "../service.js"
+import { ServiceReconnectEnv, ServiceReplacementEnv, ServiceVersionError } from "../service.js"
 import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
 import { ServiceStopIntent } from "../service-stop-intent.js"
@@ -83,6 +83,7 @@ export async function ensure(
           count: timeouts !== undefined && same(timeouts.info, registration.info) ? timeouts.count + 1 : 1,
         }
         if (timeouts.count >= 3) {
+          if (options.allowReplacement?.(registration.info.version) === false) throw new ServiceVersionError()
           announce("missing")
           console.warn("Background service is unresponsive; recovery cannot preserve persistent terminals")
           await PtyHandoff.clear(options.file ?? fallback())
@@ -124,7 +125,11 @@ export async function ensure(
             }
           }
           if (!options.coordinatedReplacement) {
-            await stop({ file: options.file, pty: decision.pty }).catch(() => undefined)
+            await stop({ file: options.file, pty: decision.pty, allowReplacement: options.allowReplacement }).catch(
+              (error: unknown) => {
+                if (error instanceof ServiceVersionError) throw error
+              },
+            )
             pool.evict(service.info.pid)
           }
         }
@@ -139,9 +144,10 @@ export async function ensure(
 /** Stop the registered local service. */
 export async function stop(options: StopOptions = {}) {
   const file = options.file ?? fallback()
+  const info = await read(options.file)
+  if (info && options.allowReplacement?.(info.version) === false) throw new ServiceVersionError()
   // Publish before disconnecting any clients so their first reconnect sees the intent.
   if (options.preventAutomaticRestart) await ServiceStopIntent.mark(file)
-  const info = await read(options.file)
   await prepareTerminals(file, info, options.pty)
   if (info !== undefined) await terminate(info, options, ensureTiming(options))
 }
@@ -153,6 +159,21 @@ async function prepareTerminals(file: string, info?: Info, pty?: StopOptions["pt
       ? PtyHandoff.prepare(file, info, defaultEnsureTiming.requestTimeout)
       : PtyHandoff.clear(file)
   ).catch((cause: unknown) => console.warn("Failed to prepare persistent terminals for replacement", cause))
+}
+
+/** Restart only an owner this client can replace; otherwise reuse or reject it through ensure. */
+export async function restart(options: RestartOptions = {}) {
+  const info = await read(options.file)
+  if (info && options.allowReplacement?.(info.version) === false) {
+    const endpoint = await ensure(options)
+    const owner = await read(options.file)
+    if (owner && same(info, owner) && endpoint.url === info.url) options.onReuse?.(info.version)
+    return endpoint
+  }
+  await stop({ ...options, pty: options.pty ?? "clear" }).catch((error: unknown) => {
+    if (!(error instanceof ServiceVersionError)) throw error
+  })
+  return ensure(options)
 }
 
 async function read(file?: string) {
@@ -214,4 +235,4 @@ function delay(milliseconds: number) {
 }
 
 /** Promise-based local service lifecycle operations. */
-export const Service = { discover, ensure, stop, headers }
+export const Service = { discover, ensure, restart, stop, headers }

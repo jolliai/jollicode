@@ -1,10 +1,10 @@
+import { parseCliVersion, parseReleaseVersion } from "@opencode/util/release-version"
 import { Brand } from "@opencode/util/brand"
+import { allowsDeveloperOverrides } from "@opencode/util/channel"
 import { chmod, copyFile, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { Option, Schema } from "effect"
-
-const CLI_VERSION = "dev"
 
 const Manifest = Schema.fromJsonString(Schema.Struct({ version: Schema.NonEmptyString }))
 
@@ -13,47 +13,68 @@ export type Channel = "dev" | "beta" | "prod"
 export function resolveChannel(): Channel {
   const raw = process.env.OPENCODE_CHANNEL
 
-  if (raw === "dev" || raw === "beta" || raw === "prod") return raw
+  if (raw === undefined || allowsDeveloperOverrides(raw)) return "dev"
 
-  if (raw === "latest") return "prod"
+  if (raw === "beta") return "beta"
 
-  return "dev"
+  // JOLLI: custom/branch channels must not become development builds through the GUI identity mapping.
+  return "prod"
 }
 
-export const CLI_BINARIES: Array<{ target: string; package: string; os: string; cpu: string }> = [
+/** Desktop's OPENCODE_VERSION never selects the bundled CLI version. */
+export function cliVersion() {
+  const version = process.env.JOLLICODE_CLI_VERSION
+
+  if (version !== undefined) {
+    if (!parseReleaseVersion(version) || version !== version.trim() || version.startsWith("v"))
+      throw new Error("JOLLICODE_CLI_VERSION must be an exact CLI version")
+
+    return version
+  }
+
+  if (resolveChannel() !== "dev") throw new Error("JOLLICODE_CLI_VERSION is required for strict desktop builds")
+}
+
+export const CLI_BINARIES: Array<{ target: string; package: string; directory: string; os: string; cpu: string }> = [
   {
     target: "darwin-arm64",
-    package: "@opencode/cli-darwin-arm64",
+    package: `${Brand.npm}-darwin-arm64`,
+    directory: "cli-darwin-arm64",
     os: "darwin",
     cpu: "arm64",
   },
   {
     target: "darwin-x64",
-    package: "@opencode/cli-darwin-x64-baseline",
+    package: `${Brand.npm}-darwin-x64-baseline`,
+    directory: "cli-darwin-x64-baseline",
     os: "darwin",
     cpu: "x64",
   },
   {
     target: "windows-arm64",
-    package: "@opencode/cli-windows-arm64",
+    package: `${Brand.npm}-windows-arm64`,
+    directory: "cli-windows-arm64",
     os: "win32",
     cpu: "arm64",
   },
   {
     target: "windows-x64",
-    package: "@opencode/cli-windows-x64-baseline",
+    package: `${Brand.npm}-windows-x64-baseline`,
+    directory: "cli-windows-x64-baseline",
     os: "win32",
     cpu: "x64",
   },
   {
     target: "linux-x64",
-    package: "@opencode/cli-linux-x64-baseline",
+    package: `${Brand.npm}-linux-x64-baseline`,
+    directory: "cli-linux-x64-baseline",
     os: "linux",
     cpu: "x64",
   },
   {
     target: "linux-arm64",
-    package: "@opencode/cli-linux-arm64",
+    package: `${Brand.npm}-linux-arm64`,
+    directory: "cli-linux-arm64",
     os: "linux",
     cpu: "arm64",
   },
@@ -84,14 +105,20 @@ export function nodePtyPackage(target?: string) {
   return `@lydell/node-pty-${cli.os}-${cli.cpu}`
 }
 
-export async function downloadCliToResources(version = CLI_VERSION, dest = windowsify("resources/opencode-cli")) {
+export async function downloadCliToResources(version: string, dest = windowsify("resources/opencode-cli")) {
   const { $ } = await import("bun")
   const cli = getCurrentCli()
-  const directory = await mkdtemp(join(tmpdir(), "opencode-cli-"))
+  const expected = cliVersion()
+
+  if (expected !== undefined && version !== expected) throw new Error("Downloaded CLI must match JOLLICODE_CLI_VERSION")
+
+  if (!parseReleaseVersion(version) || version !== version.trim() || version.startsWith("v"))
+    throw new Error("Downloaded CLI requires an exact version")
+  const directory = await mkdtemp(join(tmpdir(), "jollicode-cli-"))
 
   try {
-    await $`bun install --no-save --cwd ${directory} ${`${cli.package}@${version}`} ${`--os=${cli.os}`} ${`--cpu=${cli.cpu}`}`
-    await copyCliToResources(join(directory, "node_modules", cli.package), dest, "opencode")
+    await $`bun install --no-save --ignore-scripts --no-cache --cwd ${directory} ${`${cli.package}@${version}`} ${`--os=${cli.os}`} ${`--cpu=${cli.cpu}`}`
+    await copyCliToResources(join(directory, "node_modules", cli.package), dest, version)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
@@ -101,28 +128,47 @@ export async function downloadCliToResources(version = CLI_VERSION, dest = windo
 
 export async function copyBuiltCliToResources(root: string, dest = windowsify("resources/opencode-cli")) {
   const cli = getCurrentCli()
-  const directory = cli.package.replace("@opencode/", "")
-  await copyCliToResources(join(root, directory), dest)
+  await copyCliToResources(join(root, cli.directory), dest)
 }
 
 // The package directory is an npm package: its package.json version is the string the executable
 // prints for --version. Writing it next to the executable spares the desktop a ~400 ms spawn of the
 // 200 MB binary on first launch.
-async function copyCliToResources(pkg: string, dest: string, command: string = Brand.bin) {
-  const cli = getCurrentCli()
-  await copyFile(join(pkg, "bin", cli.os === "win32" ? `${command}.exe` : command), dest)
-  await prepareCli(dest)
-
+async function copyCliToResources(pkg: string, dest: string, expected = cliVersion()) {
   const manifest = Option.getOrUndefined(
     Schema.decodeUnknownOption(Manifest)(await Bun.file(join(pkg, "package.json")).text()),
   )
 
   if (!manifest) throw new Error(`Bundled CLI package has no version: ${pkg}`)
+
+  if (expected !== undefined && manifest.version !== expected)
+    throw new Error(`Bundled CLI version ${manifest.version} does not match JOLLICODE_CLI_VERSION=${expected}`)
+
+  const cli = getCurrentCli()
+  await copyFile(join(pkg, "bin", cli.os === "win32" ? `${Brand.bin}.exe` : Brand.bin), dest)
+  await prepareCli(dest)
+
+  // Cross-target packages are checked by the packaging architecture check; only native binaries can run here.
+  if (cli.os === process.platform && cli.cpu === process.arch) {
+    const binary = Bun.spawn([dest, "--version"], { stdout: "pipe", stderr: "pipe" })
+
+    const [output, error, code] = await Promise.all([
+      new Response(binary.stdout).text(),
+      new Response(binary.stderr).text(),
+      binary.exited,
+    ])
+
+    if (code !== 0) throw new Error(`Bundled CLI --version failed: ${error.trim()}`)
+
+    if (parseCliVersion(output.trim()) !== manifest.version)
+      throw new Error(`Bundled CLI binary version does not match package version ${manifest.version}`)
+  }
+
   await Bun.write(versionFile(dest), manifest.version)
 }
 
 export function versionFile(cli: string) {
-  return join(dirname(cli), "opencode-cli.version")
+  return join(dirname(cli), "jollicode-cli.version")
 }
 
 async function prepareCli(dest: string) {

@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process"
 import type { EnsureTiming } from "./service-timing.js"
+import { ServiceContenderEnv } from "./service.js"
 
 export type ServiceContender = {
   readonly child: ChildProcess
@@ -20,7 +21,7 @@ export function spawnServiceContender(
     detached: true,
     windowsHide: true,
     stdio: ["ignore", "ignore", "pipe"],
-    env: { ...process.env, ...env },
+    env: { ...process.env, ...env, [ServiceContenderEnv]: "1" },
   })
   let error: Error | undefined
   let closed = false

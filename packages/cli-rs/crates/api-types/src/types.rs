@@ -14902,6 +14902,8 @@ pub struct ConfigEntryDocumentInfoExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jolli_login: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jolli_coaching: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jolli_group_chat: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todo: Option<bool>,

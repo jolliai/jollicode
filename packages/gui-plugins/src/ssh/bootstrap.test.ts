@@ -58,6 +58,10 @@ test("ignores stopped services and registrations that do not match the healthy e
 test("rejects unsafe versions in remote installation paths", () => {
   expect(() => binaryPath('2.0.0"; whoami')).toThrow()
   expect(() => RemoteCli.installScript('2.0.0"; whoami')).toThrow()
+  expect(binaryPath("local")).toContain("/local/")
+
+  for (const version of ["local", "latest", "v2.4.3", "2.x", "2.4.3 "])
+    expect(() => RemoteCli.installScript(version)).toThrow()
 })
 
 test.skipIf(process.platform === "win32")(

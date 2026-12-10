@@ -2,7 +2,7 @@ export * as ServiceRegistration from "./service-registration"
 
 import { Service, type Info } from "@opencode/client/effect/service"
 import { Brand } from "@opencode/util/brand"
-import { Flock } from "@opencode/util/flock"
+import { processIdentity } from "@opencode/util/flock"
 import { randomBytes } from "node:crypto"
 import path from "node:path"
 import { Effect, FileSystem, Option, Schedule, Schema } from "effect"
@@ -10,6 +10,7 @@ import { HttpServer } from "effect/http"
 import { NetAddress } from "effect/net"
 import { OPENCODE_VERSION } from "../version"
 import { replacementHealth } from "../service-replacement-health"
+import { ServiceConfig } from "./service-config"
 
 const infoJson = Schema.fromJsonString(Service.Info)
 const encodeInfo = Schema.encodeEffect(infoJson)
@@ -30,31 +31,31 @@ export const reserve = Effect.fnUntraced(function* (file: string, id: string, so
     url: listener.url,
     password,
     pending: true,
+    processIdentity: yield* Effect.promise(() => processIdentity(process.pid)),
   } satisfies Info
   yield* Effect.addFinalizer(() =>
-    current.pipe(
-      Effect.flatMap((info) =>
-        Option.isSome(info) && info.value.id === id && info.value.pending ? fs.remove(file) : Effect.void,
-      ),
-      Effect.ignore,
-    ),
-  )
-  const claimed = yield* Effect.scoped(
-    Effect.gen(function* () {
-      yield* Effect.acquireRelease(
-        Effect.tryPromise((signal) =>
-          Flock.acquire(path.basename(file) + ".replacement", { dir: path.dirname(file), signal }),
+    ServiceConfig.withRegistrationLock(
+      file,
+      current.pipe(
+        Effect.flatMap((info) =>
+          Option.isSome(info) && info.value.id === id && info.value.pending ? fs.remove(file) : Effect.void,
         ),
-        (lease) => Effect.promise(() => lease.release()),
-      )
+      ),
+    ).pipe(Effect.ignore),
+  )
+  const claimed = yield* ServiceConfig.withRegistrationLock(
+    file,
+    Effect.gen(function* () {
       const old = yield* current
-      if (Option.isNone(old) || old.value.pending || !sameOwner(old.value, expected)) return false
+      if (Option.isNone(old) || old.value.pending || !sameOwner(old.value, expected)) return
+      const verify = ServiceConfig.verifyServiceOwner(file, old.value)
+      const live = yield* verify
       yield* write(file, pending)
-      return true
+      return { live, verify }
     }),
   )
   if (!claimed) return undefined
-  yield* Service.retire(expected.pid)
+  if (claimed.live) yield* Service.retire(expected.pid, undefined, claimed.verify)
   return listener
 })
 
@@ -73,6 +74,7 @@ export const register = Effect.fnUntraced(function* (options: {
     version: OPENCODE_VERSION,
     url: HttpServer.formatAddress(options.address),
     pid: process.pid,
+    processIdentity: yield* Effect.promise(() => processIdentity(process.pid)),
     password: options.password,
     ...(options.interactionSocket === undefined ? {} : { interactionSocket: options.interactionSocket }),
     ...(options.interactionWindows === undefined ? {} : { interactionWindows: options.interactionWindows }),
@@ -84,7 +86,7 @@ export const register = Effect.fnUntraced(function* (options: {
     found.interactionSocket === info.interactionSocket &&
     found.interactionWindows?.port === info.interactionWindows?.port &&
     found.interactionWindows?.sealedKey === info.interactionWindows?.sealedKey
-  yield* write(options.file, info)
+  yield* ServiceConfig.withRegistrationLock(options.file, write(options.file, info))
   yield* current.pipe(
     Effect.catchCause((cause) =>
       Effect.logWarning("managed service registration check failed; shutting down", {
@@ -113,10 +115,10 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.andThen(options.shutdown),
     Effect.forkScoped,
   )
-  return current.pipe(
-    Effect.flatMap((found) => (owns(found) ? fs.remove(options.file) : Effect.void)),
-    Effect.ignore,
-  )
+  return ServiceConfig.withRegistrationLock(
+    options.file,
+    current.pipe(Effect.flatMap((found) => (owns(found) ? fs.remove(options.file) : Effect.void))),
+  ).pipe(Effect.ignore)
 })
 
 function sameOwner(left: Info, right: Info) {
@@ -125,12 +127,7 @@ function sameOwner(left: Info, right: Info) {
 
 const write = Effect.fnUntraced(function* (file: string, info: Info) {
   const fs = yield* FileSystem.FileSystem
-  const temp = file + "." + info.id + ".tmp"
   const encoded = yield* encodeInfo(info)
   yield* fs.makeDirectory(path.dirname(file), { recursive: true })
-  yield* fs.writeFileString(temp, encoded, { mode: 0o600 }).pipe(
-    // Windows rename can fail with EPERM while a contender or test polls the registration file.
-    Effect.andThen(fs.rename(temp, file).pipe(Effect.retry({ times: 20, schedule: Schedule.spaced("10 millis") }))),
-    Effect.ensuring(fs.remove(temp).pipe(Effect.ignore)),
-  )
+  yield* ServiceConfig.writeRegistration(file, encoded)
 })

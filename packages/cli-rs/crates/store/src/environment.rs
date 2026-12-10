@@ -5,7 +5,8 @@ use opencode_api::client::Client;
 use opencode_api::generated::{SessionEnvironmentInput, SessionID};
 
 /// Mirrors `BrandEnv.childEnv`, as checked against the TypeScript oracle below.
-const PRIVATE: [&str; 12] = [
+const PRIVATE: [&str; 13] = [
+    "JOLLICODE_EDITOR_AUTH_TOKEN",
     "JOLLICODE_PASSWORD",
     "JOLLICODE_SERVER_PASSWORD",
     "JOLLICODE_AUTH_CONTENT",

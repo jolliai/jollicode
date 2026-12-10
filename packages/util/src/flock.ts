@@ -1,15 +1,115 @@
 import path from "path"
 import os from "os"
 import { randomBytes, randomUUID } from "crypto"
-import { mkdir, readFile, rm, stat, utimes, writeFile } from "fs/promises"
-import { Effect } from "effect"
+import { mkdir, open, readFile, rm, stat, utimes, writeFile } from "fs/promises"
+import { Effect, Option, Schema } from "effect"
 import { Hash } from "./hash.js"
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
+
+const exec = promisify(execFile)
+const processState: { identity?: Promise<string | undefined> } = {}
+const windowsFileTimeOffset = 504911232000000000n
+const unixTicksOffset = 621355968000000000n
+
+async function psIdentity(pid: number) {
+  const result = await exec("/bin/ps", ["-p", String(pid), "-o", "lstart="], {
+    timeout: 3_000,
+    env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+  }).catch(() => undefined)
+  return result?.stdout.trim() || undefined
+}
+
+async function windowsIdentity(pid: number) {
+  const ffi = await import("#ffi-rs")
+  const library = "opencode-flock-" + randomUUID()
+  const t = ffi.DataType
+  ffi.open({ library, path: "kernel32.dll" })
+  try {
+    const handle = ffi.load({
+      library,
+      funcName: "OpenProcess",
+      retType: t.I64,
+      paramsType: [t.U32, t.I32, t.U32],
+      paramsValue: [0x1000, 0, pid], // PROCESS_QUERY_LIMITED_INFORMATION
+    })
+    if (!handle) return
+    try {
+      const created = Buffer.alloc(8)
+      const ok = ffi.load({
+        library,
+        funcName: "GetProcessTimes",
+        retType: t.I32,
+        paramsType: [t.I64, t.U8Array, t.U8Array, t.U8Array, t.U8Array],
+        paramsValue: [handle, created, Buffer.alloc(8), Buffer.alloc(8), Buffer.alloc(8)],
+      })
+      // Retain the DateTime tick format written by earlier PowerShell-based owners.
+      if (ok) return String(created.readBigUInt64LE() + windowsFileTimeOffset)
+    } finally {
+      ffi.load({ library, funcName: "CloseHandle", retType: t.I32, paramsType: [t.I64], paramsValue: [handle] })
+    }
+  } finally {
+    ffi.close(library)
+  }
+}
+
+/** Read the operating system's start identity for this PID. */
+export async function processIdentity(pid: number): Promise<string | undefined> {
+  if (process.platform === "linux") {
+    const data = await Promise.all([
+      readFile("/proc/sys/kernel/random/boot_id", "utf8"),
+      readFile(`/proc/${pid}/stat`, "utf8"),
+    ]).catch(() => undefined)
+    if (!data) return
+    const start = data[1]
+      .slice(data[1].lastIndexOf(")") + 2)
+      .trim()
+      .split(/\s+/)[19]
+    return start ? `${data[0].trim()}:${start}` : undefined
+  }
+  if (process.platform !== "win32") return psIdentity(pid)
+  const native = await windowsIdentity(pid).catch(() => undefined)
+  if (native !== undefined) return native
+  const result = await exec(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`,
+    ],
+    { timeout: 3_000, windowsHide: true },
+  ).catch(() => undefined)
+  return result?.stdout.trim() || undefined
+}
+
+/** Start time in Unix milliseconds. An unavailable process identity leaves the result unknown. */
+async function processStartedAt(pid: number) {
+  if (process.platform !== "win32") {
+    const start = await psIdentity(pid)
+    if (start === undefined) return
+    const time = Date.parse(start + " UTC")
+    return Number.isFinite(time) ? time : undefined
+  }
+  const ticks = await processIdentity(pid)
+  if (ticks && /^\d+$/.test(ticks)) return Number((BigInt(ticks) - unixTicksOffset) / 10_000n)
+}
+
+function ownIdentity() {
+  return (processState.identity ??= processIdentity(process.pid))
+}
 
 export type FlockGlobal = {
   state: string
 }
 
 export namespace Flock {
+  export class TimeoutError extends Error {
+    constructor(key: string) {
+      super(`Timed out waiting for lock: ${key}`)
+    }
+  }
+
   let global: FlockGlobal | undefined
 
   export function setGlobal(g: FlockGlobal) {
@@ -39,6 +139,8 @@ export namespace Flock {
   export type Wait = (input: WaitEvent) => void | Promise<void>
 
   export interface Options {
+    /** Local process lifetime owns the lease; recover a dead PID without waiting for heartbeat expiry. */
+    processBound?: boolean
     dir?: string
     signal?: AbortSignal
     staleMs?: number
@@ -49,6 +151,7 @@ export namespace Flock {
   }
 
   type Opts = {
+    processBound: boolean
     staleMs: number
     timeoutMs: number
     baseDelayMs: number
@@ -124,17 +227,63 @@ export namespace Flock {
     }
   }
 
-  async function stale(lockDir: string, heartbeatPath: string, metaPath: string, staleMs: number) {
+  const ownerJson = Schema.fromJsonString(
+    Schema.Struct({
+      pid: Schema.Int.check(Schema.isGreaterThan(0)),
+      hostname: Schema.String,
+      identity: Schema.optional(Schema.String),
+      createdAt: Schema.optional(Schema.String),
+    }),
+  )
+
+  async function stale(lockDir: string, heartbeatPath: string, metaPath: string, opts: Opts) {
+    if (opts.processBound) {
+      const text = await readFile(metaPath, "utf8").catch(() => undefined)
+      const owner = text === undefined ? undefined : Option.getOrUndefined(Schema.decodeUnknownOption(ownerJson)(text))
+      if (owner) {
+        if (owner.hostname === os.hostname()) {
+          try {
+            process.kill(owner.pid, 0)
+          } catch (error) {
+            if (code(error) === "ESRCH") return true
+            // EPERM still proves the PID exists, but it may now belong to another user's process.
+            if (code(error) !== "EPERM") return false
+          }
+          const identity = owner.identity === undefined ? undefined : await processIdentity(owner.pid)
+          if (identity !== undefined && identity !== owner.identity) {
+            // Older macOS metadata used the owner's local timezone. A process born before the lock
+            // was created is still its owner even when that legacy timestamp differs from UTC.
+            if (
+              process.platform === "darwin" &&
+              owner.createdAt !== undefined &&
+              Date.parse(identity + " UTC") <= Date.parse(owner.createdAt)
+            )
+              return false
+            return true
+          }
+          // Old metadata still distinguishes our own reused PID (notably PID 1 after a container restart).
+          if (owner.identity === undefined && owner.pid === process.pid && owner.createdAt !== undefined)
+            return Date.parse(owner.createdAt) < Math.floor(performance.timeOrigin)
+          // A paused or synchronously busy local owner must never lose its database lease to heartbeat expiry.
+          if (owner.identity !== undefined) return false
+          // A stale heartbeat can also mean a live owner is paused in SQLite. With old metadata, only
+          // trust it for recovery once the current process is proven to have started after the lock.
+          if (owner.createdAt === undefined) return false
+          const start = await processStartedAt(owner.pid)
+          if (start === undefined || !(start > Date.parse(owner.createdAt))) return false
+        }
+      }
+    }
     // Stale detection allows automatic recovery after crashed owners.
     const now = wall()
     const heartbeat = await stats(heartbeatPath)
     if (heartbeat) {
-      return now - heartbeat.mtimeMs > staleMs
+      return now - heartbeat.mtimeMs > opts.staleMs
     }
 
     const meta = await stats(metaPath)
     if (meta) {
-      return now - meta.mtimeMs > staleMs
+      return now - meta.mtimeMs > opts.staleMs
     }
 
     const dir = await stats(lockDir)
@@ -142,7 +291,7 @@ export namespace Flock {
       return false
     }
 
-    return now - dir.mtimeMs > staleMs
+    return now - dir.mtimeMs > opts.staleMs
   }
 
   async function tryAcquireLockDir(lockDir: string, opts: Opts): Promise<Owned | { acquired: false }> {
@@ -157,7 +306,7 @@ export namespace Flock {
         throw err
       }
 
-      if (!(await stale(lockDir, heartbeatPath, metaPath, opts.staleMs))) {
+      if (!(await stale(lockDir, heartbeatPath, metaPath, opts))) {
         return { acquired: false }
       }
 
@@ -183,7 +332,7 @@ export namespace Flock {
 
       try {
         // Breaker ownership ensures only one contender performs stale cleanup.
-        if (!(await stale(lockDir, heartbeatPath, metaPath, opts.staleMs))) {
+        if (!(await stale(lockDir, heartbeatPath, metaPath, opts))) {
           return { acquired: false }
         }
 
@@ -203,10 +352,12 @@ export namespace Flock {
       }
     }
 
+    const identity = opts.processBound ? ownIdentity() : undefined
     const meta = {
       token,
       pid: process.pid,
       hostname: os.hostname(),
+      identity: process.platform === "win32" ? undefined : await identity,
       createdAt: new Date().toISOString(),
     }
 
@@ -219,6 +370,25 @@ export namespace Flock {
       await rm(lockDir, { recursive: true, force: true })
       throw new Error("Lock acquired but meta.json already existed (possible compromise).")
     })
+
+    // PowerShell may take seconds on a cold Windows host. PID ownership and a fresh heartbeat already
+    // protect the lease, so enrich its identity off the startup path. Release joins this write before unlinking.
+    const identifying =
+      process.platform === "win32" && identity
+        ? identity
+            .then(async (value) => {
+              if (value === undefined) return
+              const file = await open(metaPath, "r+")
+              try {
+                const bytes = Buffer.from(JSON.stringify({ ...meta, identity: value }, null, 2))
+                await file.write(bytes, 0, bytes.length, 0)
+                await file.truncate(bytes.length)
+              } finally {
+                await file.close()
+              }
+            })
+            .catch(() => undefined)
+        : undefined
 
     let timer: NodeJS.Timeout | undefined
 
@@ -233,6 +403,7 @@ export namespace Flock {
     }
 
     const release = async () => {
+      await identifying
       if (timer) {
         clearInterval(timer)
         timer = undefined
@@ -290,7 +461,7 @@ export namespace Flock {
       }
 
       if (mono() > stop) {
-        throw new Error(`Timed out waiting for lock: ${input.key}`)
+        throw new TimeoutError(input.key)
       }
 
       attempt += 1
@@ -310,6 +481,7 @@ export namespace Flock {
   export async function acquire(key: string, input: Options = {}): Promise<Lease> {
     input.signal?.throwIfAborted()
     const cfg: Opts = {
+      processBound: input.processBound ?? false,
       staleMs: input.staleMs ?? defaultOpts.staleMs,
       timeoutMs: input.timeoutMs ?? defaultOpts.timeoutMs,
       baseDelayMs: input.baseDelayMs ?? defaultOpts.baseDelayMs,
@@ -328,6 +500,7 @@ export namespace Flock {
       },
       cfg,
     )
+    // Heartbeats recover foreign-host or unidentified owners; identified live local process leases do not expire.
     lock.startHeartbeat()
 
     const release = () => lock.release()

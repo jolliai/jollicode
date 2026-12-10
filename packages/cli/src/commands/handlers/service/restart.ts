@@ -8,10 +8,11 @@ import { ServiceConfig } from "../../../services/service-config"
 export default Runtime.handler(
   Commands.commands.service.commands.restart,
   Effect.fn("cli.service.restart")(function* () {
-    const options = yield* ServiceConfig.options()
-    // No explicit daemon shutdown: stopping without a handoff drops the daemon's owner, which stops it with its processes.
-    yield* Service.stop(options)
-    const transport = yield* Service.ensure(options)
+    const transport = yield* Service.restart({
+      ...(yield* ServiceConfig.options({ checkVersion: true })),
+      onReuse: (version) =>
+        process.stderr.write(`Background service ${version ?? "unknown"} was reused; it was not restarted.\n`),
+    })
     process.stdout.write(transport.url + EOL)
   }),
 )

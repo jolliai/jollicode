@@ -17,6 +17,7 @@ export async function createAppFixture(
     interactivePrompt?: TuiInput["server"]["interactivePrompt"]
     interactiveCommand?: TuiInput["server"]["interactiveCommand"]
     interactiveCourseTask?: TuiInput["server"]["interactiveCourseTask"]
+    service?: TuiInput["server"]["service"]
     fetch?: FetchHandler
     // A renderer whose owner already set up its terminal, such as the simulation renderer.
     setup?: TestRendererSetup
@@ -54,6 +55,7 @@ export async function createAppFixture(
         interactivePrompt: input.interactivePrompt,
         interactiveCommand: input.interactiveCommand,
         interactiveCourseTask: input.interactiveCourseTask,
+        service: input.service,
       },
       config: {
         get: async () => config,

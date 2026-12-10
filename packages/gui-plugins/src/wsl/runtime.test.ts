@@ -51,6 +51,10 @@ test.skipIf(process.platform === "win32")(
       expect(await Bun.file(installed).text()).toBe(executable)
       expect(await readdir(dirname(installed))).toEqual(["jollicode"])
       expect(await Bun.file(upstream).text()).toBe("upstream fixture")
+      await Bun.write(source, "#!/bin/sh\nprintf 'local\\n'\n")
+      expect(install("local").exitCode).toBe(0)
+      expect(await Bun.file(installed).text()).toContain("local")
+      expect(() => wslCliInstallCommand({ version: "local" })).toThrow()
     } finally {
       await rm(home, { recursive: true, force: true })
     }

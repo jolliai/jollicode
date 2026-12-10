@@ -3,6 +3,7 @@ import { Flock } from "@opencode/util/flock"
 
 type Msg = {
   key: string
+  processBound?: boolean
   dir: string
   staleMs?: number
   timeoutMs?: number
@@ -58,6 +59,7 @@ async function main() {
 
   await Flock.withLock(msg.key, () => job(msg), {
     dir: msg.dir,
+    processBound: msg.processBound,
     staleMs: msg.staleMs,
     timeoutMs: msg.timeoutMs,
     baseDelayMs: msg.baseDelayMs,

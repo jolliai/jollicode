@@ -1,0 +1,15 @@
+{
+  "name": "jollicode-github-action",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build src/index.ts --target=node --format=esm --outfile=dist/runner.mjs",
+    "test": "bun test --timeout 30000",
+    "typecheck:tsc": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.3",
+    "@types/node": "24.12.2",
+    "@typescript/native": "npm:typescript@7.1.0-beta"
+  }
+}

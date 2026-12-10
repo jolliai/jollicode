@@ -2,7 +2,7 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { expect } from "bun:test"
 import { OpenCode } from "@opencode/client"
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
@@ -243,7 +243,7 @@ it.live("runs due automations in standalone ServerProcess.start without lifecycl
   }).pipe(Effect.scoped),
 )
 
-it.live("starts one child for a due automation when two servers share a database", () =>
+it.live("elects one database owner and starts one child when two servers race a due automation", () =>
   Effect.gen(function* () {
     const dir = (yield* tmpdirScoped("opencode-automation-leader-")).path
     const dbPath = path.join(dir, "shared.db")
@@ -293,7 +293,13 @@ it.live("starts one child for a due automation when two servers share a database
         fs: { filewatcher: false },
         models: { fetch: false },
       })
-    const [first] = yield* Effect.all([boot(), boot()], { concurrency: 2 })
+    const attempts = yield* Effect.all([boot().pipe(Effect.result), boot().pipe(Effect.result)], { concurrency: 2 })
+    const started = attempts.filter(Result.isSuccess)
+    const rejected = attempts.filter(Result.isFailure)
+    expect(started).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+    expect(rejected[0].failure).toBeInstanceOf(ServerProcess.DatabaseOwnerError)
+    const first = started[0].success
     const base = `http://127.0.0.1:${"port" in first.address ? first.address.port : 0}`
     const api = OpenCode.make({
       baseUrl: base,

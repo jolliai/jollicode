@@ -1,10 +1,10 @@
 import { BrandEnv } from "@opencode/util/brand-env"
 import { Brand } from "@opencode/util/brand"
+import { ServiceVersion } from "@opencode/util/service-version"
 import { app } from "electron"
 import type { Endpoint } from "@opencode/client/service"
 import { Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
 import { SidecarChanged } from "../../shared/ipc-rpc/events"
-import { CHANNEL } from "../constants"
 import { emitIpcEvent } from "../ipc-events"
 import { ApplicationLifecycle } from "../lifecycle"
 import { endsApp } from "../lifecycle/machine"
@@ -12,7 +12,7 @@ import { Shutdown } from "../lifecycle/shutdown"
 import { getMainWindows } from "../windows"
 import { BackgroundServiceMachine } from "./background-service-machine"
 import { cleanStages } from "./cli-stages"
-import { keptStages, serviceVersion, shouldRetryEnsure } from "./cli-version"
+import { keptStages } from "./cli-version"
 import { DesktopCli } from "./desktop-cli"
 import { getKeepServiceRunning } from "./keep-running"
 import { SidecarCredentials } from "./sidecar-credentials"
@@ -70,19 +70,20 @@ const probe = Effect.fn("BackgroundService.probe")(function* () {
   const service = yield* Effect.promise(takeSidecarProbe)
 
   if (!service) return undefined
-  const setup = yield* prepare("initial")
+  const setup = yield* prepare()
 
   return (yield* adopt(setup, service, true)).credentials
 })
 
 const ensure = Effect.fn("BackgroundService.ensure")(function* (mode: BackgroundServiceMachine.ConnectMode) {
   const runFork = Effect.runForkWith(yield* Effect.context<FileSystem.FileSystem | Path.Path>())
-  const setup = yield* prepare(mode)
+  const setup = yield* prepare()
 
-  const run = (version = setup.version) =>
+  const service = yield* Effect.tryPromise(() =>
     setup.client.Service.ensure({
       file: setup.file,
-      version,
+      version: setup.version,
+      allowReplacement: setup.allowReplacement,
       reconnect: mode === "reconnect",
       coordinatedReplacement: true,
       // A fixed port makes a second contender fail to bind and back off; port 0 never collides, so two
@@ -95,13 +96,6 @@ const ensure = Effect.fn("BackgroundService.ensure")(function* (mode: Background
       ],
       onStart: (reason, previousVersion) =>
         runFork(Effect.logInfo("v2 CLI background service starting", { reason, previousVersion })),
-    })
-
-  const service = yield* Effect.tryPromise(() =>
-    run().catch((error) => {
-      if (!shouldRetryEnsure(setup.version, error instanceof Error ? error.message : String(error))) throw error
-
-      return run(setup.cli.version)
     }),
   )
 
@@ -127,29 +121,41 @@ const stop = Effect.fn("BackgroundService.stop")(function* () {
   // A reused development server belongs to whoever started it.
   if (reuse) return
   const client = yield* Effect.promise(() => import("@opencode/client/service"))
+  const desktopCli = yield* DesktopCli.Service
+  const cli = desktopCli.peek()
   yield* Effect.logInfo("stopping v2 background service on quit")
   yield* Effect.tryPromise(() =>
-    client.Service.stop({ file: serviceFile(path, false), pty: "clear", preventAutomaticRestart: true }),
-  ).pipe(
-    Effect.catch((error) => Effect.logError("failed to stop v2 background service on quit", { error })),
-  )
+    client.Service.stop({
+      file: serviceFile(path, false),
+      pty: "clear",
+      preventAutomaticRestart: true,
+      allowReplacement: cli ? ServiceVersion.requirements(cli.version).allowReplacement : () => false,
+    }),
+  ).pipe(Effect.catch((error) => Effect.logError("failed to stop v2 background service on quit", { error })))
 })
 
-const prepare = Effect.fn("BackgroundService.prepare")(function* (mode: BackgroundServiceMachine.ConnectMode) {
+const prepare = Effect.fn("BackgroundService.prepare")(function* () {
   yield* Effect.logInfo("starting v2 background service")
   const path = yield* Path.Path
   const desktopCli = yield* DesktopCli.Service
   const reuse = !app.isPackaged && BrandEnv.get("DESKTOP_REUSE_SERVER") === "1"
   const isolated = !app.isPackaged && !reuse && BrandEnv.get("DESKTOP_ISOLATED_SERVER") === "1"
   const cli = yield* desktopCli.resolve
-  const version = reuse ? undefined : serviceVersion({ channel: CHANNEL, isolated, mode, version: cli.version })
+  const requirements = ServiceVersion.requirements(cli.version)
 
   if (isolated) process.env.XDG_STATE_HOME = app.getPath("userData")
   const client = yield* Effect.promise(() => import("@opencode/client/service"))
 
   const file = serviceFile(path, reuse)
 
-  return { cli, client, file, isolated, version }
+  return {
+    cli,
+    client,
+    file,
+    isolated,
+    version: reuse ? undefined : requirements.version,
+    allowReplacement: reuse ? undefined : requirements.allowReplacement,
+  }
 })
 
 function serviceFile(path: Path.Path, reuse: boolean) {

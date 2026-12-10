@@ -2,7 +2,7 @@
 import { $ } from "bun"
 import { exists } from "node:fs/promises"
 import path from "node:path"
-import { copyBuiltCliToResources, getCurrentCli, resolveChannel } from "./utils"
+import { cliVersion, copyBuiltCliToResources, downloadCliToResources, getCurrentCli, resolveChannel } from "./utils"
 import { verifyBundles } from "./verify-bundles"
 
 // Prepares resources/ (icons, metainfo, the bundled CLI) for OPENCODE_CHANNEL and builds the app into out/.
@@ -13,23 +13,39 @@ const cli = path.resolve(dir, "../cli/dist")
 
 const channel = resolveChannel()
 
+const version = cliVersion()
+
 process.chdir(dir)
 
 await $`bun ./script/copy-icons.ts ${channel}`
 
 await $`bun ./script/copy-metainfo.ts ${channel}`
 
-const platformPackage = getCurrentCli().package.replace("@opencode/", "")
+const platformPackage = getCurrentCli().directory
 
-const built = await exists(path.join(cli, platformPackage))
+const download = process.argv.includes("--download-cli")
 
-if (channel === "prod" && !built)
-  throw new Error(`Production desktop builds bundle the CLI from ${cli}; build it first`)
+if (download) {
+  if (!version) throw new Error("--download-cli requires JOLLICODE_CLI_VERSION")
+  await downloadCliToResources(version)
+}
 
-if (!built)
-  await $`bun run --cwd ../cli build`.env({ ...process.env, OPENCODE_TARGET: platformPackage.slice("cli-".length) })
+if (!download) {
+  const built = await exists(path.join(cli, platformPackage))
 
-await copyBuiltCliToResources(cli)
+  if (channel !== "dev" && !built)
+    throw new Error(`Strict desktop builds bundle the pinned CLI from ${cli}; build it first`)
+
+  if (!built)
+    await $`bun run --cwd ../cli build --single --skip-install`.env({
+      ...process.env,
+      OPENCODE_VERSION: version ?? `0.0.0-dev-${Date.now()}`,
+      OPENCODE_CHANNEL: process.env.OPENCODE_CHANNEL ?? "dev",
+      OPENCODE_TARGET: platformPackage.slice("cli-".length),
+    })
+
+  await copyBuiltCliToResources(cli)
+}
 
 await $`bunx electron-vite build`
 
