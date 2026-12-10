@@ -26,6 +26,9 @@ import {
 import { showToast } from "@/utils/toast"
 import { groupChatHref } from "@/utils/session-route"
 import { ConversationDialog } from "@/components/conversation-dialog"
+// These dialogs open outside the group chat page too (the sidebar, sharing a session), where that page's styles are not
+// loaded: without them the dialog body has no padding and no width.
+import "@/pages/group-chat.css"
 
 export function GroupChatConfirmation(props: {
   title: string
@@ -42,7 +45,7 @@ export function GroupChatConfirmation(props: {
         <DialogTitle>{props.title}</DialogTitle>
       </DialogHeader>
       <DialogBody class="group-chat-dialog">
-        <p class="break-all whitespace-pre-wrap select-text">{props.detail}</p>
+        <p class="break-words whitespace-pre-wrap select-text">{props.detail}</p>
       </DialogBody>
       <DialogFooter>
         <ButtonV2 variant="outline" onClick={dialog.close}>
