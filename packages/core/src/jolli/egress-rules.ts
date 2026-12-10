@@ -25,9 +25,10 @@ export const SCHEMA_VERSION = 1
 
 /**
  * Engine 9 reads literal shell arguments and checks the original text of opaque commands; engine 10 also enforces the
- * institution's data rule device set (`egress-data-rules`).
+ * institution's data rule device set (`egress-data-rules`); engine 11 also reads device set schema 2, whose rules may
+ * look for a built-in catalog entry (US Social Security numbers, payment card numbers).
  */
-export const ENGINE_VERSION = 10
+export const ENGINE_VERSION = 11
 
 /** Whether this engine implements the policy described by a conformance case. */
 export function supportsVector(vector: Vector) {

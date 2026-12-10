@@ -3,12 +3,15 @@ import {
   blockedText,
   compileDeviceSet,
   firstHit,
+  matchedTextsOf,
   matchesOf,
   phraseTokens,
   revisionOf,
   ruleTextsOf,
+  type BuiltInMatch,
   type DeviceRule,
 } from "../src/jolli/egress-data-rules"
+import catalog from "./fixtures/data-rule-catalog.json"
 import vectors from "./fixtures/data-rule-parity-vectors.json"
 
 type VectorRule =
@@ -49,6 +52,40 @@ const RULES: ReadonlyArray<DeviceRule> = [
 ]
 const GATEWAY_REVISION = "803f3cffbbab0fad"
 
+/** The catalog's entries, as the gateway's release ships them, each with its own vectors. */
+const CATALOG = catalog as {
+  readonly entries: ReadonlyArray<{
+    readonly id: string
+    readonly patterns: ReadonlyArray<string>
+    readonly validator: "payment_card" | "us_ssn" | null
+    readonly vectors: ReadonlyArray<{ readonly text: string; readonly matches: ReadonlyArray<string> }>
+  }>
+}
+
+/** An entry as the gateway's compiled set holds it: its patterns, its validator and the validator's version 1. */
+function builtIn(id: string): BuiltInMatch {
+  const entry = CATALOG.entries.find((each) => each.id === id)
+  if (!entry) throw new Error(`No catalog entry ${id}`)
+  return {
+    kind: "built_in",
+    catalogId: entry.id,
+    patterns: entry.patterns,
+    validator: entry.validator,
+    validatorVersion: entry.validator === null ? null : 1,
+  }
+}
+
+function builtInRule(id: string, countsTypedText = false): DeviceRule {
+  return { id: 12, title: "Built-in", countsTypedText, match: builtIn(id) }
+}
+
+/** The schema 2 set the gateway's own compiler named `GATEWAY_BUILT_IN_REVISION`: a pattern and a built-in entry. */
+const BUILT_IN_RULES: ReadonlyArray<DeviceRule> = [
+  RULES[0],
+  { id: 12, title: "US Social Security numbers", countsTypedText: false, match: builtIn("us_ssn") },
+]
+const GATEWAY_BUILT_IN_REVISION = "0161a3b541dfbc6c"
+
 describe("data rules on the student's machine", () => {
   for (const vector of parity.vectors) {
     test(`matches as the shared vector says: ${vector.name}`, () => {
@@ -67,7 +104,7 @@ describe("data rules on the student's machine", () => {
     const served = { schemaVersion: 1, rules: RULES, institution: "Northfield" }
     expect(compileDeviceSet(GATEWAY_REVISION, served).rules.map(({ rule }) => rule.id)).toEqual([7, 9])
     expect(() => compileDeviceSet("0123456789abcdef", served)).toThrow()
-    expect(() => compileDeviceSet(GATEWAY_REVISION, { ...served, schemaVersion: 2 })).toThrow()
+    expect(() => compileDeviceSet(GATEWAY_REVISION, { ...served, schemaVersion: 3 })).toThrow()
     const broken = [{ ...RULES[0], match: { kind: "pattern" as const, pattern: "N#" } }]
     expect(() =>
       compileDeviceSet(revisionOf({ schemaVersion: 1, rules: broken }), { ...served, rules: broken }),
@@ -81,6 +118,98 @@ describe("data rules on the student's machine", () => {
     expect(firstHit(set, ["project falcon budget"], ["project falcon"])?.id).toBe(9)
     expect(firstHit(set, ["curl -q https://example.test/a%20N4821930"], [])?.id).toBeUndefined()
     expect(firstHit(set, ruleTextsOf("curl -q https://example.test/a%20N4821930"), [])?.id).toBe(7)
+  })
+
+  for (const entry of CATALOG.entries) {
+    for (const vector of entry.vectors) {
+      test(`finds ${JSON.stringify(vector.matches)} in ${JSON.stringify(vector.text)} for ${entry.id}`, () => {
+        expect(matchedTextsOf(builtInRule(entry.id), vector.text)).toEqual(vector.matches)
+      })
+    }
+  }
+
+  test("names a schema 2 set holding a built-in entry as the gateway does", () => {
+    expect(revisionOf({ schemaVersion: 2, rules: BUILT_IN_RULES })).toBe(GATEWAY_BUILT_IN_REVISION)
+    const served = { schemaVersion: 2, rules: BUILT_IN_RULES, institution: "Northfield" }
+    const set = compileDeviceSet(GATEWAY_BUILT_IN_REVISION, served)
+    expect(set.rules.map(({ rule }) => rule.id)).toEqual([7, 12])
+    expect(firstHit(set, ["https://example.test/?q=536-90-4399"], [])?.id).toBe(12)
+    expect(firstHit(set, ["https://example.test/?q=666-12-3456"], [])).toBeUndefined()
+  })
+
+  test("reads a schema 2 set of phrases and patterns alone, and schema 1 sets as before", () => {
+    const served = { schemaVersion: 2, rules: RULES, institution: "Northfield" }
+    expect(compileDeviceSet(revisionOf(served), served).rules).toHaveLength(2)
+  })
+
+  test("refuses a built-in entry in a schema 1 set, which the gateway never writes", () => {
+    const served = { schemaVersion: 1, rules: BUILT_IN_RULES, institution: "Northfield" }
+    expect(() => compileDeviceSet(revisionOf(served), served)).toThrow("device rule 12 does not compile")
+  })
+
+  test("refuses, without matching, a set naming a match kind, an entry, a validator or a validator version it does not run", () => {
+    const unknown: ReadonlyArray<unknown> = [
+      { kind: "regex", source: "\\d+" },
+      { ...builtIn("us_ssn"), validatorVersion: 2 },
+      { ...builtIn("us_ssn"), validator: "iban", validatorVersion: 1 },
+      { ...builtIn("us_ssn"), validator: "toString", validatorVersion: 1 },
+      { ...builtIn("us_ssn"), validator: null, validatorVersion: 1 },
+      { ...builtIn("us_ssn"), patterns: [] },
+      { ...builtIn("us_ssn"), patterns: ["#"] },
+      { ...builtIn("us_ssn"), patterns: "###-##-####" },
+      { ...builtIn("us_ssn"), catalogId: "" },
+      { ...builtIn("us_ssn"), catalogId: 7 },
+      { kind: "built_in", patterns: ["###-##-####"], validator: null, validatorVersion: null },
+      { kind: "phrases" },
+      { kind: "pattern", pattern: 7 },
+      null,
+    ]
+    for (const match of unknown) {
+      const rule = { ...RULES[0], match } as DeviceRule
+      expect(matchesOf(rule, ["536-90-4399"], [])).toBeUndefined()
+      const served = { schemaVersion: 2, rules: [rule], institution: "Northfield" }
+      expect(() => compileDeviceSet(revisionOf(served), served)).toThrow("device rule 7 does not compile")
+    }
+  })
+
+  test("runs an entry with no validator on its patterns alone", () => {
+    const rule: DeviceRule = {
+      ...builtInRule("us_ssn"),
+      match: { ...builtIn("us_ssn"), validator: null, validatorVersion: null },
+    }
+    expect(matchesOf(rule, ["666-12-3456"], [])).toEqual(["666123456"])
+  })
+
+  test("finds a card number just after a lookalike of the same shape", () => {
+    expect(matchedTextsOf(builtInRule("payment_card"), "exp 2024 4111 1111 1111 1111")).toEqual(["4111 1111 1111 1111"])
+  })
+
+  test("keeps the earlier and then the longer of two patterns' overlapping matches", () => {
+    const rule: DeviceRule = {
+      ...builtInRule("us_ssn"),
+      match: {
+        kind: "built_in",
+        catalogId: "test",
+        patterns: ["####", "#### ####"],
+        validator: null,
+        validatorVersion: null,
+      },
+    }
+    expect(matchedTextsOf(rule, "id 1234 5678")).toEqual(["1234 5678"])
+    expect(matchesOf(rule, ["id 1234 5678"], [])).toEqual(["12345678"])
+  })
+
+  test("excuses a number the student typed, however they spaced it or whichever script's digits it is in", () => {
+    const rule = builtInRule("payment_card")
+    expect(matchesOf(rule, ["search 4111-1111-1111-1111"], ["my card is 4111 1111 1111 1111"])).toEqual([])
+    expect(matchesOf(rule, ["search ٤١١١ ١١١١ ١١١١ ١١١١"], ["my card is 4111 1111 1111 1111"])).toEqual([])
+    expect(
+      matchesOf(builtInRule("payment_card", true), ["search 4111-1111-1111-1111"], ["4111 1111 1111 1111"]),
+    ).toEqual(["4111111111111111"])
+  })
+
+  test("still counts a number the agent filled in after what the student typed", () => {
+    expect(matchesOf(builtInRule("us_ssn"), ["SSN: 536-90-4399"], ["look up my SSN:"])).toEqual(["536904399"])
   })
 
   test("words the refusal with the institution and the rule's title", () => {

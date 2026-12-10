@@ -379,7 +379,11 @@ export function make(options: Options): EgressRuleStore {
     // A newer engine wrote this before a downgrade: its cases carry engine bounds, so this engine checks the ones it
     // supports, and the table serves offline, though never as the pin, until the gateway names one again.
     const newer = table.engine !== undefined && table.engine > ENGINE_VERSION
-    if (!migrate && !newer && table.engine !== ENGINE_VERSION) return
+    // Engines 9 and later read the same tables and keep their vectors with them, so a file an earlier one wrote is this
+    // engine's once its own self-check passes, pin and all: an engine upgrade alone does not leave a student offline
+    // with the bundled table.
+    const earlier = table.engine !== undefined && table.engine >= 9 && table.engine < ENGINE_VERSION
+    if (!migrate && !newer && !earlier && table.engine !== ENGINE_VERSION) return
     const cases = migrate
       ? yield* upgradeVectors(table.revision, table.vectors ?? [])
       : (table.vectors ?? (yield* bundledVectors))
