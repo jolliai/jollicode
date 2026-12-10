@@ -1,5 +1,21 @@
 import { expect, test } from "bun:test"
-import { authOrigin, developerCredential, dropDeveloperOverrides } from "../../../src/plugin/jolli/environment.js"
+import {
+  allowsDeveloperOverrides,
+  authOrigin,
+  developerCredential,
+  dropDeveloperOverrides,
+} from "../../../src/plugin/jolli/environment.js"
+
+test.each([
+  { channel: "local", allowed: true },
+  { channel: "dev", allowed: true },
+  ...["latest", "prod", "beta", "next", "pr", "jolli-release", "detached", "unknown", "", "DEV"].map((channel) => ({
+    channel,
+    allowed: false,
+  })),
+])("developer overrides for original channel '$channel': $allowed", ({ channel, allowed }) => {
+  expect(allowsDeveloperOverrides(channel)).toBe(allowed)
+})
 
 test("the developer credential is accepted only from the canonical namespace", () => {
   expect(developerCredential({ OPENCODE_JOLLI_TOKEN: "legacy" })).toBeUndefined()

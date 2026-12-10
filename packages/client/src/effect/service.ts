@@ -1,6 +1,6 @@
 import { Effect, FileSystem, Option, Schedule, Schema } from "effect"
-import type { DiscoverOptions, EnsureOptions, StopOptions } from "../service.js"
-import { ServiceReconnectEnv } from "../service.js"
+import type { DiscoverOptions, EnsureOptions, RestartOptions, StopOptions } from "../service.js"
+import { ServiceReconnectEnv, ServiceVersionError } from "../service.js"
 import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
 import { ServiceStopIntent } from "../service-stop-intent.js"
@@ -13,6 +13,10 @@ export { headers }
 export { ServiceStopIntent }
 /** Contents of the local service registration file. */
 export type Info = typeof Info.Type
+type OwnerCheck = {
+  readonly verifyOwner?: (file: string, info: Info) => Effect.Effect<boolean, Error, FileSystem.FileSystem>
+  readonly cleanupOwner?: (file: string, info: Info) => Effect.Effect<void, Error, FileSystem.FileSystem>
+}
 
 // Find, start, and stop the local opencode background service.
 //
@@ -33,23 +37,25 @@ export const discover = Effect.fn("service.discover")(function* (options: Discov
   return found.endpoint
 })
 
-/** Recognize an authenticated compatible service bound to an expected URL, including while it starts or fails. */
+/** Recognize a registered owner, optionally at an expected URL, including while it starts or fails. */
 export const incumbent = Effect.fn("service.incumbent")(function* (
-  options: DiscoverOptions & { readonly url: string },
+  options: DiscoverOptions & { readonly url?: string; readonly expected?: Info },
 ) {
   const info = yield* read(options.file)
   if (info === undefined) return undefined
-  const found = (yield* Effect.promise(() => probeResult({ ...info, url: options.url }))).service
+  if (options.expected && (!same(options.expected, info) || options.expected.password !== info.password))
+    return undefined
+  const found = (yield* Effect.promise(() => probeResult({ ...info, url: options.url ?? info.url }))).service
   if (!found?.compatible) return undefined
   if (!matchesVersion(found.version, options)) return undefined
-  return { endpoint: found.endpoint, state: found.state }
+  return { endpoint: found.endpoint, state: found.state, version: found.version }
 })
 
 // Idempotent ensure-running: reuses a healthy compatible server, replaces a
 // version-mismatched one, and otherwise spawns small contenders until a server
 // becomes discoverable. A contender is never killed merely for slow startup.
 /** Ensure a healthy, compatible local service is running. */
-export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOptions = {}) {
+export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOptions & OwnerCheck = {}) {
   const file = options.file ?? fallback()
   if (!options.reconnect) yield* Effect.tryPromise(() => ServiceStopIntent.clear(file))
   const checkStopIntent = Effect.tryPromise({
@@ -73,7 +79,10 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
     if (options.reconnect) yield* checkStopIntent
     return yield* Effect.try({
       try: () => {
-        return spawnServiceContender(command, args, { ...env, [ServiceReconnectEnv]: options.reconnect ? "1" : undefined })
+        return spawnServiceContender(command, args, {
+          ...env,
+          [ServiceReconnectEnv]: options.reconnect ? "1" : undefined,
+        })
       },
       catch: (cause) => new Error("Failed to start server", { cause }),
     })
@@ -89,6 +98,7 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
         count: timeouts !== undefined && same(timeouts.info, info) ? timeouts.count + 1 : 1,
       }
       if (timeouts.count >= 3) {
+        if (options.allowReplacement?.(info.version) === false) return yield* Effect.fail(new ServiceVersionError())
         yield* announce("missing")
         yield* Effect.logWarning("Background service is unresponsive; recovery cannot preserve persistent terminals")
         yield* Effect.tryPromise(() => PtyHandoff.clear(options.file ?? fallback()))
@@ -110,7 +120,13 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
         yield* announce("version-mismatch", service.version)
         if (service.state !== "ready")
           yield* Effect.logWarning("Background service is not ready; replacement cannot preserve persistent terminals")
-        yield* stop({ file: options.file, pty: decision.pty }).pipe(Effect.ignore)
+        yield* stop({
+          file: options.file,
+          pty: decision.pty,
+          allowReplacement: options.allowReplacement,
+          verifyOwner: options.verifyOwner,
+          cleanupOwner: options.cleanupOwner,
+        }).pipe(Effect.catch((error) => (error instanceof ServiceVersionError ? Effect.fail(error) : Effect.void)))
         pool.evict(service.info.pid)
       }
       return Option.none()
@@ -138,11 +154,12 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
 })
 
 /** Stop the registered local service. */
-export const stop = Effect.fn("service.stop")(function* (options: StopOptions = {}) {
+export const stop = Effect.fn("service.stop")(function* (options: StopOptions & OwnerCheck = {}) {
   const file = options.file ?? fallback()
+  const info = yield* read(options.file)
+  if (info && options.allowReplacement?.(info.version) === false) return yield* Effect.fail(new ServiceVersionError())
   // Publish before disconnecting any clients so their first reconnect sees the intent.
   if (options.preventAutomaticRestart) yield* Effect.tryPromise(() => ServiceStopIntent.mark(file))
-  const info = yield* read(options.file)
   // Terminal handoff is best-effort; it must never keep the old service running.
   yield* Effect.tryPromise(() =>
     options.pty === "handoff" && info !== undefined
@@ -152,12 +169,32 @@ export const stop = Effect.fn("service.stop")(function* (options: StopOptions = 
   if (info !== undefined) yield* terminate(info, options, ensureTiming(options))
 })
 
+/** Restart only an owner this client can replace; otherwise reuse or reject it through ensure. */
+export const restart = Effect.fn("service.restart")(function* (options: RestartOptions & OwnerCheck = {}) {
+  const info = yield* read(options.file)
+  if (info && options.allowReplacement?.(info.version) === false) {
+    const endpoint = yield* ensure(options)
+    const owner = yield* read(options.file)
+    if (owner && same(info, owner) && endpoint.url === info.url) options.onReuse?.(info.version)
+    return endpoint
+  }
+  yield* stop({ ...options, pty: options.pty ?? "clear" }).pipe(
+    Effect.catchIf(
+      (error) => error instanceof ServiceVersionError,
+      () => Effect.void,
+    ),
+  )
+  return yield* ensure(options)
+})
+
 /** Schema for the local service registration file. */
 export const Info = Schema.Struct({
   id: Schema.optional(Schema.String),
   version: Schema.optional(Schema.String),
   url: Schema.String,
   pid: Schema.Int.check(Schema.isGreaterThan(0)),
+  processIdentity: Schema.optional(Schema.String),
+  legacyOwner: Schema.optional(Schema.Literal(true)),
   pending: Schema.optional(Schema.Boolean),
   interactionSocket: Schema.optional(Schema.String),
   interactionWindows: Schema.optional(
@@ -201,27 +238,40 @@ const stopped = Effect.fnUntraced(function* (pid: number) {
   return yield* Effect.fail(new Error(`Server process ${pid} is still running`))
 })
 
-const terminate = Effect.fnUntraced(function* (info: Info, options: { readonly file?: string }, timing: EnsureTiming) {
+const terminate = Effect.fnUntraced(function* (
+  info: Info,
+  options: { readonly file?: string } & OwnerCheck,
+  timing: EnsureTiming,
+) {
   const current = yield* read(options.file)
   if (current === undefined || !same(current, info)) return
-  yield* retire(info.pid, timing)
+  const file = options.file ?? fallback()
+  const verify = options.verifyOwner?.(file, info)
+  yield* retire(info.pid, timing, verify)
+  if (options.cleanupOwner) return yield* options.cleanupOwner(file, info)
   const latest = yield* read(options.file)
   if (latest === undefined || !same(latest, info)) return
   const fs = yield* FileSystem.FileSystem
-  yield* fs.remove(options.file ?? fallback()).pipe(Effect.ignore)
+  yield* fs.remove(file).pipe(Effect.ignore)
 })
 
 /** Retire a previously verified owner after its replacement has claimed the registration. */
-const retire = Effect.fnUntraced(function* (pid: number, timing = defaultEnsureTiming) {
+const retire = Effect.fnUntraced(function* (
+  pid: number,
+  timing = defaultEnsureTiming,
+  verify?: Effect.Effect<boolean, Error, FileSystem.FileSystem>,
+) {
+  if (verify && !(yield* verify)) return
   yield* signal(pid, "SIGTERM")
   const done = yield* stopped(pid).pipe(Effect.retry(poll(timing)), Effect.option)
   // The registration can disappear or change hands before this process exits. Only the PID we
   // signalled can tell us whether it has stopped, so escalate based on that process.
   if (Option.isNone(done)) {
+    if (verify && !(yield* verify)) return
     yield* signal(pid, "SIGKILL")
     yield* stopped(pid).pipe(Effect.retry(poll(timing)))
   }
 })
 
 /** Effect-based local service lifecycle operations. */
-export const Service = { discover, incumbent, ensure, stop, retire, headers, Info }
+export const Service = { discover, incumbent, ensure, restart, stop, retire, headers, Info }

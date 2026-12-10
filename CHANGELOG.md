@@ -10,6 +10,10 @@ Release notes for OpenCode V2, newest first.
 
 - Release builds (latest, prod and beta) of the CLI and its service now lock the Jolli provider ceiling while `jolli_login` is on: a user policy can no longer allow another provider, and `JOLLICODE_JOLLI_TOKEN`, `JOLLICODE_JOLLI_BASE_URL` and `JOLLI_URL` are ignored. Organization-managed policy still applies, and local and dev builds keep the overridable defaults.
 
+### CLI and Desktop
+
+- Stop the background service before switching between this build and an earlier CLI or Desktop build that uses the same profile. Older builds use a different registration lock. If the service cannot verify an older registration, the CLI reports the PID and registration path so you can inspect the process before retrying.
+
 ## v2.4.3 — 2026-11-29
 
 ### Highlights

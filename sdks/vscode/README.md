@@ -1,34 +1,17 @@
-# opencode VS Code Extension
+# Jolli Code for VS Code
 
-A Visual Studio Code extension that integrates [opencode](https://opencode.ai) directly into your development workflow.
+Install the Jolli CLI on the extension host first: [Jolli installation](https://jolli.ai/install).
 
-## Prerequisites
+- `Cmd+Esc` / `Ctrl+Esc` opens Jolli Code or focuses its existing terminal.
+- `Cmd+Shift+Esc` / `Ctrl+Shift+Esc` opens a new terminal and attaches the current workspace file.
+- `Cmd+Option+K` / `Ctrl+Alt+K` adds the current file or selected lines to the active Jolli terminal.
 
-This extension requires the [opencode CLI](https://opencode.ai) to be installed on your system. Visit [opencode.ai](https://opencode.ai) for installation instructions.
+References appear as `@relative/path#3-5` in the prompt, preserving existing input. Empty selections attach the whole file; a selection ending at column zero excludes that final line. Paths with spaces stay one attachment. Untitled documents, files outside a workspace and absent editors do not attach anything. Each terminal runs from its initial file's workspace; later references from other roots use absolute paths.
 
-## Features
+The extension reuses the CLI's existing authenticated editor WebSocket protocol. Each terminal gets a loopback port and a random token. References wait for the CLI/editor and prompt to become ready; they never enter the shell and never submit a prompt. No `--prompt`, CALLER variable, shared global port or Desktop private service is used.
 
-- **Quick Launch**: Use `Cmd+Esc` (Mac) or `Ctrl+Esc` (Windows/Linux) to open opencode in a split terminal view, or focus an existing terminal session if one is already running.
-- **New Session**: Use `Cmd+Shift+Esc` (Mac) or `Ctrl+Shift+Esc` (Windows/Linux) to start a new opencode terminal session, even if one is already open. You can also click the opencode button in the UI.
-- **Context Awareness**: Automatically share your current selection or tab with opencode.
-- **File Reference Shortcuts**: Use `Cmd+Option+K` (Mac) or `Alt+Ctrl+K` (Linux/Windows) to insert file references. For example, `@File#37-42`.
+In Remote SSH or WSL, this workspace extension and the CLI run on that remote extension host. Install and authenticate there. Login, courses and permissions remain CLI responsibilities; an open terminal alone does not verify remote course access.
 
-## Support
+For local development run `bun install`, `bun run package:vsix`, and `bun run test:unit` in this directory. `dist/jollicode.vsix` is a local package, not a Marketplace publication. Extension Host tests use `bun run test:host` with an isolated profile; no publisher write access is needed. Current package versions are test metadata, not a stage 9B release decision.
 
-This is an early release. If you encounter issues or have feedback, please create an issue at https://github.com/anomalyco/opencode/issues.
-
-## Development
-
-1. `code sdks/vscode` - Open the `sdks/vscode` directory in VS Code. **Do not open from repo root.**
-2. `bun install` - Run inside the `sdks/vscode` directory.
-3. Press `F5` to start debugging - This launches a new VS Code window with the extension loaded.
-
-#### Making Changes
-
-`tsc` and `esbuild` watchers run automatically during debugging (visible in the Terminal tab). Changes to the extension are automatically rebuilt in the background.
-
-To test your changes:
-
-1. In the debug VS Code window, press `Cmd+Shift+P`
-2. Search for `Developer: Reload Window`
-3. Reload to see your changes without restarting the debug session
+[Report an issue](https://github.com/jolliai/jollicode/issues).

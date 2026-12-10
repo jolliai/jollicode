@@ -11,7 +11,7 @@ import { fileTabId } from "../../../gui-plugins/src/file/path"
 import { BuiltinPanel, type BuiltinLayout } from "../../../plugin/src/gui/builtin"
 import { PanelContext } from "../../../plugin/src/gui/host"
 import type { ComposerDelivery, Layout, PanelFrame, Storage } from "../../../plugin/src/gui"
-import { createStoryHostApis } from "../../src/plugin"
+import { createStoryHostApis } from "../../src/plugin-context"
 import { createWorkspace, type ChangesScenario } from "./workspace"
 
 export type { ChangesScenario } from "./workspace"

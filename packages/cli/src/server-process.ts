@@ -2,8 +2,16 @@ export * as ServerProcess from "./server-process"
 
 import { Brand } from "@opencode/util/brand"
 import { BrandEnv } from "@opencode/util/brand-env"
+import { allowsDeveloperOverrides } from "@opencode/util/channel"
+import { ServiceVersion } from "@opencode/util/service-version"
 import { NodeServices } from "@effect/platform-node"
-import { Service, ServiceReconnectEnv, ServiceReplacementEnv, ServiceStopIntent } from "@opencode/client/effect/service"
+import {
+  Service,
+  ServiceContenderEnv,
+  ServiceReconnectEnv,
+  ServiceReplacementEnv,
+  ServiceStopIntent,
+} from "@opencode/client/effect/service"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
 import { WindowsInteraction } from "@opencode/util/windows-interaction"
@@ -65,6 +73,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
   delete process.env[ServiceReplacementEnv]
   const reconnect = process.env[ServiceReconnectEnv] === "1"
   delete process.env[ServiceReconnectEnv]
+  const contender = process.env[ServiceContenderEnv] === "1"
+  delete process.env[ServiceContenderEnv]
   const handoff =
     inherited === undefined
       ? undefined
@@ -95,6 +105,12 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           ? yield* ServiceRegistration.reserve(registrationFile, instanceID, replacement)
           : undefined
       if (registrationFile && replacement && !pending) return
+      // JOLLI: a migrated prod owner may use its old hashed port; do not open its DB merely because the port differs.
+      const registered =
+        registrationFile === undefined || replacement !== undefined
+          ? undefined
+          : yield* Service.incumbent({ file: registrationFile })
+      if (registered !== undefined) return yield* acknowledgeIncumbent(registered, contender)
       const socketDirectory =
         registrationFile !== undefined && process.platform !== "win32"
           ? yield* Effect.flatMap(FileSystem.FileSystem, (fs) =>
@@ -112,7 +128,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         registrationFile !== undefined && port !== undefined
           ? Service.incumbent({ file: registrationFile, url: serviceURL(hostname, port) })
           : undefined
-      if (findIncumbent !== undefined && (yield* findIncumbent) !== undefined) return
+      const listening = findIncumbent === undefined ? undefined : yield* findIncumbent
+      if (listening !== undefined) return yield* acknowledgeIncumbent(listening, contender)
       const interactionWindows =
         registrationFile !== undefined && process.platform === "win32"
           ? yield* Effect.tryPromise(() => WindowsInteraction.create()).pipe(
@@ -128,7 +145,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       // Keep a package-manager or curl install replaceable while the service runs; Desktop updates its own copy.
       if (options.mode === "service" && process.platform === "win32" && RetainedImage.installed(global.home))
         yield* RetainedImage.retain(global.cache, "service")
-      const { start } = yield* Effect.promise(() => import("@opencode/server/process"))
+      const { start, DatabaseOwnerError } = yield* Effect.promise(() => import("@opencode/server/process"))
       const environmentPassword = options.mode === "service" ? undefined : yield* Env.password()
       // Keep the lease credential out of the environment inherited by tools.
       if (options.mode === "stdio") {
@@ -142,15 +159,17 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       const transform = yield* WebUi.handler()
       const remote = { urls: [] as ReadonlyArray<string> }
       const configContent = BrandEnv.getEntry("CONFIG_CONTENT")
-      const launch = start(
+      const open = start(
         {
           app: {
             name: BrandEnv.get("CLIENT") ?? OPENCODE_ARTIFACT,
             version: OPENCODE_VERSION,
             channel: OPENCODE_CHANNEL,
           },
-          // JOLLI: release builds lock the Jolli provider ceiling; local, dev and preview builds keep it overridable.
-          experimental: { jolli: { mode: "cli", release: ["latest", "prod", "beta"].includes(OPENCODE_CHANNEL) } },
+          // JOLLI: only the original local/dev channels permit overrides, including when building on a branch.
+          experimental: {
+            jolli: { mode: "cli", release: !allowsDeveloperOverrides(OPENCODE_CHANNEL) },
+          },
           hostname,
           port,
           cors: options.cors ?? config.cors,
@@ -163,6 +182,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           database: {
             path: databasePath(global.data),
           },
+          databaseOwner: options.mode !== "stdio",
           models: {
             url: BrandEnv.get("MODELS_URL"),
             file: BrandEnv.get("MODELS_PATH"),
@@ -222,20 +242,37 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         transform,
         () => remote.urls,
       )
+      const launch =
+        registrationFile === undefined ? open : ServiceConfig.assertLegacyStopped().pipe(Effect.andThen(open))
       const server = yield* launch.pipe(
         Effect.catch((error) => {
-          if (findIncumbent === undefined || !addressInUse(error)) return Effect.fail(error)
+          if (findIncumbent === undefined || (!addressInUse(error) && !(error instanceof DatabaseOwnerError)))
+            return Effect.fail(error)
           return Effect.gen(function* () {
+            // JOLLI: a concurrent starter can lose the DB lease just before its winner registers at another port.
+            const incumbent =
+              error instanceof DatabaseOwnerError && registrationFile !== undefined
+                ? Service.incumbent({ file: registrationFile })
+                : findIncumbent
             const deadline = Date.now() + 15_000
             while (Date.now() < deadline) {
-              const found = yield* findIncumbent.pipe(Effect.timeoutOption(deadline - Date.now()))
-              if (Option.isSome(found) && found.value !== undefined) return
+              const found = yield* incumbent.pipe(Effect.timeoutOption(deadline - Date.now()))
+              if (Option.isSome(found) && found.value !== undefined) {
+                yield* acknowledgeIncumbent(found.value, contender)
+                return
+              }
               yield* Effect.sleep("100 millis")
               if (Date.now() >= deadline) break
               // Failed binds close their scope; a successful bind may take longer than this window to boot.
-              const server = yield* launch.pipe(Effect.catchIf(addressInUse, () => Effect.void))
+              const server = yield* launch.pipe(
+                Effect.catchIf(
+                  (cause) => addressInUse(cause) || cause instanceof DatabaseOwnerError,
+                  () => Effect.void,
+                ),
+              )
               if (server !== undefined) return server
             }
+            if (error instanceof DatabaseOwnerError) return yield* Effect.fail(error)
             const owner = port === undefined ? undefined : yield* PortOwner.describe(port, hostname)
             return yield* Effect.fail(
               new Error(
@@ -276,6 +313,28 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
     }).pipe(Effect.annotateLogs({ role: "server" })),
   )
 })
+
+function acknowledgeIncumbent(found: { state: string; version?: string }, contender: boolean) {
+  // Probe maps an authenticated 503 (startup, shutdown or replacement) to waiting. Let ensure
+  // keep polling instead of reporting a losing contender as a failed service launch.
+  if (contender || found.state === "waiting" || found.state === "stopping")
+    return Effect.logInfo("Yielding to the existing background service owner", {
+      state: found.state,
+      version: found.version,
+    })
+  if (found.state === "failed")
+    return Effect.fail(new Error(`Existing background service is ${found.state}; run jollicode service restart.`))
+  if (
+    OPENCODE_CHANNEL !== "local" &&
+    (found.version === undefined || !ServiceVersion.compatible(found.version, OPENCODE_VERSION))
+  )
+    return Effect.fail(
+      new Error(
+        `Existing background service version ${found.version ?? "unknown"} cannot serve this client ${OPENCODE_VERSION}. Update the client or stop the service explicitly.`,
+      ),
+    )
+  return Effect.logInfo(`Background service already ${found.state}`, { version: found.version })
+}
 
 function serviceURL(hostname: string, port: number) {
   return `http://${hostname.includes(":") ? `[${hostname}]` : hostname}:${port}`

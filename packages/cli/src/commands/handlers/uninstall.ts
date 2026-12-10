@@ -8,6 +8,7 @@ import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
 import { ServerConnection } from "../../services/server-connection"
 import { RetainedImage } from "../../services/retained-image"
+import { ServiceConfig } from "../../services/service-config"
 import { Updater } from "../../services/updater"
 import { handlePromptErrors, prompt, requireInteractive } from "../../ui/prompt"
 import { errorMessage } from "../../util/error"
@@ -57,39 +58,48 @@ export default Runtime.handler(
     }
 
     const progress = spinner()
-    if (services.length) {
+    const blocked = yield* Effect.gen(function* () {
+      if (!services.length) return []
       progress.start("Stopping background services...")
-      yield* Effect.forEach(services, (name) =>
+      const results = yield* Effect.forEach(services, (name) =>
         Effect.gen(function* () {
           const options = { file: path.join(global.state, name) }
           yield* ServerConnection.shutdownPersistentPty(options).pipe(Effect.ignore)
-          yield* Service.stop(options)
+          yield* Service.stop({ ...options, ...ServiceConfig.ownerChecks })
+        }).pipe(
+          Effect.catchIf(
+            (error) => error instanceof ServiceConfig.UnverifiedOwnerError,
+            (error) => Effect.succeed(error),
+          ),
+        ),
+      ).pipe(Effect.tapCause(() => Effect.sync(() => progress.stop("Failed to stop background services", 1))))
+      const failures = results.filter((error) => error !== undefined)
+      progress.stop(failures.length ? "Some background services could not be verified" : "Background services stopped")
+      failures.forEach((error) => log.warn(error.message))
+      return failures
+    })
+
+    const errors: string[] = []
+    if (blocked.length) log.warn(`Kept cache at ${global.cache} while a background service may still be using it.`)
+    if (!blocked.length) {
+      // Links that keep an older OpenCode replaceable may still run; move them so the cache can go.
+      if (process.platform === "win32") yield* RetainedImage.relocate(global.cache, global.tmp)
+      progress.start("Removing Cache...")
+      yield* fs.remove(global.cache, { recursive: true, force: true }).pipe(
+        // Windows reports a terminated service as gone before it releases its file handles.
+        Effect.retry({
+          while: (error) => process.platform === "win32" && error.reason._tag === "Busy",
+          schedule: Schedule.max([Schedule.spaced("250 millis"), Schedule.recurs(40)]),
         }),
-      ).pipe(
-        Effect.tap(() => Effect.sync(() => progress.stop("Background services stopped"))),
-        Effect.tapCause(() => Effect.sync(() => progress.stop("Failed to stop background services", 1))),
+        Effect.tap(() => Effect.sync(() => progress.stop("Removed Cache"))),
+        Effect.catch((error) =>
+          Effect.sync(() => {
+            progress.stop("Failed to remove Cache", 1)
+            errors.push(`Cache: ${errorMessage(error)}`)
+          }),
+        ),
       )
     }
-
-    // Links that keep an older OpenCode replaceable may still run; move them so the cache can go.
-    if (process.platform === "win32") yield* RetainedImage.relocate(global.cache, global.tmp)
-    const errors: string[] = []
-    progress.start("Removing Cache...")
-    yield* fs.remove(global.cache, { recursive: true, force: true }).pipe(
-      // Windows reports a terminated service as gone before it releases its file handles,
-      // so the first removal can race that teardown.
-      Effect.retry({
-        while: (error) => process.platform === "win32" && error.reason._tag === "Busy",
-        schedule: Schedule.max([Schedule.spaced("250 millis"), Schedule.recurs(40)]),
-      }),
-      Effect.tap(() => Effect.sync(() => progress.stop("Removed Cache"))),
-      Effect.catch((error) =>
-        Effect.sync(() => {
-          progress.stop("Failed to remove Cache", 1)
-          errors.push(`Cache: ${errorMessage(error)}`)
-        }),
-      ),
-    )
     yield* Effect.forEach(shell, (file) =>
       fs.readFileString(file).pipe(
         Effect.flatMap((content) => fs.writeFileString(file, cleanShellConfig(content))),

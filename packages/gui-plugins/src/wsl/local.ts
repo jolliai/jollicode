@@ -18,7 +18,7 @@ export async function buildLocalWslCli(input: { version: string; script: string;
       JSON.parse(await readFile(join(root, "package.json"), "utf8")) as { packageManager: string }
     ).packageManager
 
-    const target = `linux-${process.arch}`
+    const target = process.arch === "arm64" ? "linux-arm64" : "linux-x64-baseline"
     await execFileAsync("bunx", [packageManager, "install", "--os=*", "--cpu=*", "--frozen-lockfile"], {
       cwd: root,
       env: process.env,
@@ -29,7 +29,12 @@ export async function buildLocalWslCli(input: { version: string; script: string;
       [packageManager, input.script, "--skip-install", "--skip-web-ui", `--outdir=${directory}`],
       {
         cwd: root,
-        env: { ...process.env, OPENCODE_VERSION: input.version, OPENCODE_TARGET: target },
+        env: {
+          ...process.env,
+          OPENCODE_VERSION: input.version,
+          OPENCODE_TARGET: target,
+          OPENCODE_CHANNEL: process.env.OPENCODE_CHANNEL ?? "dev",
+        },
         windowsHide: true,
       },
     )

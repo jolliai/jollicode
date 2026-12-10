@@ -30,6 +30,8 @@ async function main() {
   process.env.OPENCODE_VERSION ??= `2.0.0-local-${Date.now()}`
   process.env.OPENCODE_DISABLE_CHANNEL_DB = "0"
   const options = selectOptions()
+  process.env.JOLLICODE_CLI_VERSION ??=
+    options.server.type === "download" ? options.server.version : `0.0.0-local-${Date.now()}`
 
   if (options.server.type === "build") process.env.OPENCODE_DESKTOP_SERVER_CHANNEL = "local"
   process.env.OPENCODE_DESKTOP_ISOLATED_SERVER ??= "1"

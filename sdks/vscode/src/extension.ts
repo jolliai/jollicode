@@ -1,98 +1,84 @@
-// This method is called when your extension is deactivated
-export function deactivate() {}
+import { commands, window, workspace, Uri, ViewColumn, env, type ExtensionContext, type Terminal } from "vscode"
+import { createBridge, type FileMention } from "./bridge"
+import { findCli } from "./cli"
 
-import * as vscode from "vscode"
+const terminalName = "Jolli Code"
 
-const TERMINAL_NAME = "opencode"
-
-export function activate(context: vscode.ExtensionContext) {
-  const openNewTerminalDisposable = vscode.commands.registerCommand("opencode.openNewTerminal", async () => {
-    await openTerminal()
-  })
-
-  const openTerminalDisposable = vscode.commands.registerCommand("opencode.openTerminal", async () => {
-    // An opencode terminal already exists => focus it
-    const existingTerminal = vscode.window.terminals.find((t) => t.name === TERMINAL_NAME)
-    if (existingTerminal) {
-      existingTerminal.show()
+export function activate(context: ExtensionContext) {
+  const terminals = new Map<Terminal, Awaited<ReturnType<typeof createBridge>>>()
+  const currentFile = (): { folder: string; mention: FileMention } | undefined => {
+    const editor = window.activeTextEditor
+    if (!editor) return
+    const folder = workspace.getWorkspaceFolder(editor.document.uri)
+    if (!folder || editor.document.isUntitled) return
+    const selection = editor.selection
+    const last =
+      selection.end.line - (selection.end.character === 0 && selection.end.line > selection.start.line ? 1 : 0)
+    return {
+      folder: folder.uri.fsPath,
+      mention: {
+        filePath: editor.document.uri.fsPath,
+        ...(selection.isEmpty ? {} : { lineStart: selection.start.line + 1, lineEnd: last + 1 }),
+      },
+    }
+  }
+  const open = async () => {
+    const command = await findCli()
+    if (!command) {
+      const selected = await window.showErrorMessage(
+        "Install the Jolli Code CLI on this extension host, then reopen the terminal.",
+        "Installation instructions",
+      )
+      if (selected) await env.openExternal(Uri.parse("https://jolli.ai/install"))
       return
     }
-
-    await openTerminal()
-  })
-
-  let addFilepathDisposable = vscode.commands.registerCommand("opencode.addFilepathToTerminal", async () => {
-    const fileRef = getActiveFile()
-    if (!fileRef) {
-      return
-    }
-
-    const terminal = vscode.window.activeTerminal
-    if (!terminal) {
-      return
-    }
-
-    if (terminal.name === TERMINAL_NAME) {
-      terminal.sendText(fileRef, false)
-      terminal.show()
-    }
-  })
-
-  context.subscriptions.push(openNewTerminalDisposable, openTerminalDisposable, addFilepathDisposable)
-
-  async function openTerminal() {
-    // Create a new terminal in split screen
-    const terminal = vscode.window.createTerminal({
-      name: TERMINAL_NAME,
+    const file = currentFile()
+    const bridge = await createBridge()
+    if (file) bridge.append(file.mention)
+    const terminal = window.createTerminal({
+      name: terminalName,
+      ...command,
+      cwd: file?.folder,
       iconPath: {
-        light: vscode.Uri.file(context.asAbsolutePath("images/button-dark.svg")),
-        dark: vscode.Uri.file(context.asAbsolutePath("images/button-light.svg")),
+        light: Uri.file(context.asAbsolutePath("images/button-dark.svg")),
+        dark: Uri.file(context.asAbsolutePath("images/button-light.svg")),
       },
-      location: {
-        viewColumn: vscode.ViewColumn.Beside,
-        preserveFocus: false,
-      },
-      env: {
-        OPENCODE_CALLER: "vscode",
-      },
+      location: { viewColumn: ViewColumn.Beside, preserveFocus: false },
+      env: { JOLLICODE_EDITOR_PORT: String(bridge.port), JOLLICODE_EDITOR_AUTH_TOKEN: bridge.token },
     })
-
+    terminals.set(terminal, bridge)
     terminal.show()
-    terminal.sendText("opencode")
   }
-
-  function getActiveFile() {
-    const activeEditor = vscode.window.activeTextEditor
-    if (!activeEditor) {
-      return
-    }
-
-    const document = activeEditor.document
-    const workspaceFolder = vscode.workspace.getWorkspaceFolder(document.uri)
-    if (!workspaceFolder) {
-      return
-    }
-
-    // Get the relative path from workspace root
-    const relativePath = vscode.workspace.asRelativePath(document.uri)
-    let filepathWithAt = `@${relativePath}`
-
-    // Check if there's a selection and add line numbers
-    const selection = activeEditor.selection
-    if (!selection.isEmpty) {
-      // Convert to 1-based line numbers
-      const startLine = selection.start.line + 1
-      const endLine = selection.end.line + 1
-
-      if (startLine === endLine) {
-        // Single line selection
-        filepathWithAt += `#${startLine}`
-      } else {
-        // Multi-line selection
-        filepathWithAt += `#${startLine}-${endLine}`
+  context.subscriptions.push(
+    commands.registerCommand("jollicode.openNewTerminal", open),
+    commands.registerCommand("jollicode.openTerminal", async () => {
+      const existing = [...terminals.keys()].find((terminal) => window.terminals.includes(terminal))
+      if (existing) {
+        existing.show()
+        return
       }
-    }
-
-    return filepathWithAt
-  }
+      await open()
+    }),
+    commands.registerCommand("jollicode.addFilepathToTerminal", () => {
+      const file = currentFile()
+      const terminal = window.activeTerminal
+      if (!file || !terminal) return
+      const bridge = terminals.get(terminal)
+      if (!bridge) return
+      bridge.append(file.mention)
+      terminal.show()
+    }),
+    window.onDidCloseTerminal((terminal) => {
+      terminals.get(terminal)?.dispose()
+      terminals.delete(terminal)
+    }),
+    {
+      dispose: () => {
+        terminals.forEach((bridge) => bridge.dispose())
+        terminals.clear()
+      },
+    },
+  )
 }
+
+export function deactivate() {}

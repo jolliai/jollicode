@@ -1993,6 +1993,7 @@ export type ConfigInfoEncoded = {
         jolli_session: boolean?,
         jolli_course_egress: boolean?,
         jolli_login: boolean?,
+        jolli_coaching: boolean?,
         jolli_group_chat: boolean?,
         todo: boolean?,
         media_blob: boolean?,

@@ -5,10 +5,66 @@ import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import type { Configuration } from "electron-builder"
+import { Arch, type Configuration } from "electron-builder"
 import { getConfig } from "./electron-builder.config"
 import { CLI_BINARIES, nodePtyPackage } from "./script/utils"
 import { verifyPreviewBinding } from "./script/preview-binding"
+
+test("afterPack requires the exact independent CLI pin, including dev packages", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "jolli-pack-pin-"))
+
+  const saved = {
+    channel: process.env.OPENCODE_CHANNEL,
+    pin: process.env.JOLLICODE_CLI_VERSION,
+    target: process.env.OPENCODE_TARGET,
+  }
+
+  try {
+    process.env.OPENCODE_TARGET = "linux-x64"
+    const bytes = Buffer.alloc(64)
+    bytes.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1])
+    bytes.writeUInt16LE(62, 18)
+    bytes.writeUInt32LE(1, 20)
+    await Bun.write(path.join(directory, "opencode-cli"), bytes)
+
+    for (const channel of ["dev", "prod"]) {
+      process.env.OPENCODE_CHANNEL = channel
+      const config = getConfig()
+      const afterPack = config.afterPack
+
+      const context = {
+        arch: Arch.x64,
+        appOutDir: directory,
+        electronPlatformName: "linux",
+        packager: { getResourcesDir: () => directory },
+      }
+
+      // SAFETY: the Linux resource hook only reads these four fields; no Electron packager is run by this fixture.
+      const check = () => afterPack(context as Parameters<typeof afterPack>[0])
+      process.env.JOLLICODE_CLI_VERSION = "0.1.0"
+
+      for (const value of ["", "9.9.9"]) {
+        await Bun.write(path.join(directory, "jollicode-cli.version"), value)
+        await expect(check()).rejects.toThrow("must match JOLLICODE_CLI_VERSION")
+      }
+
+      await Bun.write(path.join(directory, "jollicode-cli.version"), "0.1.0\n")
+      await check()
+    }
+  } finally {
+    for (const [key, value] of [
+      ["OPENCODE_CHANNEL", saved.channel],
+      ["JOLLICODE_CLI_VERSION", saved.pin],
+      ["OPENCODE_TARGET", saved.target],
+    ]) {
+      if (value === undefined) delete process.env[key!]
+
+      if (value !== undefined) process.env[key!] = value
+    }
+
+    await rm(directory, { recursive: true, force: true })
+  }
+})
 
 // Use electron-builder's matcher so the tests also cover its glob and directory traversal semantics.
 const { FileMatcher } = createRequire(import.meta.resolve("electron-builder"))("app-builder-lib/out/fileMatcher")
@@ -158,7 +214,7 @@ test("shared packaging defaults", async () => {
       filter: [
         "opencode-cli",
         "opencode-cli.exe",
-        "opencode-cli.version",
+        "jollicode-cli.version",
         ...(process.platform === "win32" ? ["icons/icon.ico"] : []),
       ],
     },
@@ -245,39 +301,48 @@ test("trims external dependencies without excluding runtime files", () => {
 
 // The loader finds its binding beside it or, as an isolated install may lay it out, nested under it.
 test.each([
-  ["darwin", "arm64", "darwin-arm64", "beside"], ["darwin", "x64", "darwin-x64", "beside"],
-  ["win32", "arm64", "win32-arm64-msvc", "beside"], ["win32", "x64", "win32-x64-msvc", "beside"],
-  ["win32", "x64", "win32-x64-msvc", "nested"], ["darwin", "arm64", "darwin-arm64", "nested"],
-] as const)("packaging %s/%s requires its unpacked preview addon, %s the loader", async (platform, arch, binding, layout) => {
-  const resources = await realpath(await mkdtemp(path.join(os.tmpdir(), "preview-pack-")))
-  const modules = path.join(resources, "app.asar.unpacked/node_modules")
-  const name = `@yuuang/ffi-rs-${binding}`
-  const pkg = path.join(layout === "nested" ? path.join(modules, "ffi-rs/node_modules") : modules, name)
-  const addon = `ffi-rs.${binding}.node`
+  ["darwin", "arm64", "darwin-arm64", "beside"],
+  ["darwin", "x64", "darwin-x64", "beside"],
+  ["win32", "arm64", "win32-arm64-msvc", "beside"],
+  ["win32", "x64", "win32-x64-msvc", "beside"],
+  ["win32", "x64", "win32-x64-msvc", "nested"],
+  ["darwin", "arm64", "darwin-arm64", "nested"],
+] as const)(
+  "packaging %s/%s requires its unpacked preview addon, %s the loader",
+  async (platform, arch, binding, layout) => {
+    const resources = await realpath(await mkdtemp(path.join(os.tmpdir(), "preview-pack-")))
+    const modules = path.join(resources, "app.asar.unpacked/node_modules")
+    const name = `@yuuang/ffi-rs-${binding}`
+    const pkg = path.join(layout === "nested" ? path.join(modules, "ffi-rs/node_modules") : modules, name)
+    const addon = `ffi-rs.${binding}.node`
 
-  try {
-    await Bun.write(path.join(modules, "ffi-rs/package.json"), JSON.stringify({ main: "index.js", optionalDependencies: { [name]: "1.3.7" } }))
-    await Bun.write(path.join(modules, "ffi-rs/index.js"), "module.exports = {}")
-    await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ main: addon, version: "1.3.7" }))
-
-    if (platform === process.platform && arch === process.arch) {
-      const source = createRequire(import.meta.resolve("ffi-rs")).resolve(name)
-      await cp(source, path.join(pkg, addon))
-      await verifyPreviewBinding(resources, platform, arch)
-      // A binding of another version than the loader declares is not the one it was built against.
-      await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ main: addon, version: "1.3.2" }))
-      await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
+    try {
+      await Bun.write(
+        path.join(modules, "ffi-rs/package.json"),
+        JSON.stringify({ main: "index.js", optionalDependencies: { [name]: "1.3.7" } }),
+      )
+      await Bun.write(path.join(modules, "ffi-rs/index.js"), "module.exports = {}")
       await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ main: addon, version: "1.3.7" }))
-      await rm(path.join(pkg, addon))
-    }
 
-    await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
-    await Bun.write(path.join(pkg, addon), "not a native library")
-    await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
-  } finally {
-    await rm(resources, { recursive: true, force: true })
-  }
-})
+      if (platform === process.platform && arch === process.arch) {
+        const source = createRequire(import.meta.resolve("ffi-rs")).resolve(name)
+        await cp(source, path.join(pkg, addon))
+        await verifyPreviewBinding(resources, platform, arch)
+        // A binding of another version than the loader declares is not the one it was built against.
+        await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ main: addon, version: "1.3.2" }))
+        await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
+        await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ main: addon, version: "1.3.7" }))
+        await rm(path.join(pkg, addon))
+      }
+
+      await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
+      await Bun.write(path.join(pkg, addon), "not a native library")
+      await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
+    } finally {
+      await rm(resources, { recursive: true, force: true })
+    }
+  },
+)
 
 // Linux names an open file through /proc, so a Linux package loads no binding and needs none.
 test.each(["arm64", "x64"] as const)("packaging linux/%s needs no preview addon", async (arch) => {

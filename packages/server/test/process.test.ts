@@ -1,9 +1,24 @@
 import { expect } from "bun:test"
 import { Brand } from "@opencode/util/brand"
+import { Database } from "@opencode/core/database/database"
 import { Effect } from "effect"
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { it } from "../../core/test/lib/effect"
+import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { ServerProcess } from "../src/process"
+
+it.live("a second server is rejected before listening when its database already has an owner", () =>
+  Effect.gen(function* () {
+    const root = yield* tmpdirScoped()
+    const database = { path: `${root.path}/shared.db` }
+    yield* Database.acquireOwner(database)
+    const error = yield* ServerProcess.start(
+      { hostname: "127.0.0.1", port: 0, password: "fixture", database },
+      { onListen: () => Effect.fail(new Error("Unexpected second listener")) },
+    ).pipe(Effect.flip)
+    expect(error.message).toContain("Database already belongs to another service")
+  }),
+)
 
 it.live("authenticates API requests behind the frontend transform while allowing browser preflight", () =>
   Effect.gen(function* () {
@@ -222,8 +237,7 @@ it.live("pairing links sign in browsers with a cookie and API clients with a tok
     expect(redeemed.status).toBe(200)
     const session = (yield* Effect.promise(() => redeemed.json())) as { token: string }
     expect(
-      (yield* request("/api/info", { headers: { authorization: `Basic ${btoa(`jolli:${session.token}`)}` } }))
-        .status,
+      (yield* request("/api/info", { headers: { authorization: `Basic ${btoa(`jolli:${session.token}`)}` } })).status,
     ).toBe(200)
     expect((yield* request(`/auth/connect/${client.code}`)).status).toBe(401)
     expect((yield* request("/auth/connect/unknown")).status).toBe(401)
