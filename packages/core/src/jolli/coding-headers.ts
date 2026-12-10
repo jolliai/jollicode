@@ -76,7 +76,13 @@ export function overrideHeaders(
 export type JolliRequestKind = "compaction" | "title" | "course_sources"
 
 /** What a step declares of the device's ready egress guard; see {@link JOLLI_EGRESS_GUARD_HEADER}. */
-export type JolliEgressGuard = { readonly engine: number; readonly schema: number; readonly rules: string }
+export type JolliEgressGuard = {
+  readonly engine: number
+  readonly schema: number
+  readonly rules: string
+  /** The data rule device set the guard holds for the session's org, or `none`; sent from engine 10. */
+  readonly org?: string
+}
 
 type JolliTurnFields = {
   readonly parentSessionID?: string
@@ -165,7 +171,9 @@ export function jolliCodingAgentHeaders(input: JolliHelperRequest | JolliTurnReq
       : {}),
     ...(input.egressGuard
       ? {
-          [JOLLI_EGRESS_GUARD_HEADER]: `engine=${input.egressGuard.engine}; schema=${input.egressGuard.schema}; rules=${input.egressGuard.rules}`,
+          [JOLLI_EGRESS_GUARD_HEADER]:
+            `engine=${input.egressGuard.engine}; schema=${input.egressGuard.schema}; rules=${input.egressGuard.rules}` +
+            (input.egressGuard.org === undefined ? "" : `; org=${input.egressGuard.org}`),
         }
       : {}),
     ...(scope

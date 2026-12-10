@@ -13,6 +13,10 @@
  *
  * ⚠ A FETCH CAN BE RETRIED AFTER A SHORT COOLDOWN when the gateway could not supply the requested revision.
  *
+ * ⚠ AN INSTITUTION'S DATA RULE DEVICE SET IS HELD FOR 5 MINUTES. A step names the revision it was admitted with and
+ * carries a grant to download it; `deviceSet` returns that set once it hashes to its revision and every rule compiles,
+ * and otherwise reports a `guard_error` and answers `unavailable`, which refuses the step's outlet calls as unchecked.
+ *
  * ⚠ NO RULE CONTENT IS EVER LOGGED, only revisions and the name and message of what failed.
  */
 export * as JolliEgressRuleStore from "./egress-rule-store"
@@ -25,8 +29,11 @@ import { KeyedMutex } from "../effect/keyed-mutex"
 import {
   type EgressRules,
   EgressVector,
+  fetchEgressDeviceSet,
   fetchEgressMode,
   fetchEgressRules,
+  fetchEgressSessionMode,
+  type EgressSessionQuery,
   gatewayRequest,
   scopedRequest,
   sendEgressReport,
@@ -52,7 +59,8 @@ import schema1 from "./egress-rules/schema-1.json"
 import rollback from "./egress-rules/schema-1-rollback.json"
 import vectors from "./egress-rules/vectors.json"
 import { vectorPasses } from "./egress-secrets"
-import type { EgressMode } from "./egress-step"
+import { compileDeviceSet, type CompiledDeviceSet } from "./egress-data-rules"
+import type { EgressMode, EgressOrgRules } from "./egress-step"
 import type { OrgScope } from "./org-scoped-id"
 import { JolliSession } from "./session"
 
@@ -65,11 +73,30 @@ export const bundledRefusalBodies = schema1.refusalBodies
 export interface EgressRuleStore {
   /** The last confirmed gateway pin for `org`, or the bundled table. */
   readonly current: (org: OrgScope | undefined) => Effect.Effect<CurrentRules>
-  /** Bind this step to its login and organization. Its authority check runs only for a protected operation. */
-  readonly prepare: (org: OrgScope | undefined) => Effect.Effect<{
+  /**
+   * Bind this step to its login and organization. Its authority check runs only for a protected operation. Given the
+   * session a step's grant is bound to, the lookup also says which data rule device set the step would be admitted with.
+   */
+  readonly prepare: (
+    org: OrgScope | undefined,
+    session?: EgressSessionQuery,
+  ) => Effect.Effect<{
     readonly rules: CurrentRules
     readonly readMode: Effect.Effect<EgressMode>
+    readonly readOrg?: Effect.Effect<EgressOrgRules | "none" | "unknown">
+    /** The revision of the device set last held for this login and org, or `none`, as the guard header names it. */
+    readonly heldOrg: string
   }>
+  /**
+   * The data rule device set of `revision` for a session, downloaded with the step's grant and held for 5 minutes, or
+   * `unavailable` when it cannot be had in time or is not the set it says it is (then reported once as a guard error).
+   * It never fails.
+   */
+  readonly deviceSet: (
+    org: OrgScope | undefined,
+    input: { readonly session: EgressSessionQuery; readonly revision: string; readonly grant: string },
+    timeout: Duration.Input,
+  ) => Effect.Effect<CompiledDeviceSet | "unavailable">
   /**
    * Return `revision`'s checked table for `org`, or `unavailable` when it is not ready in time. A lookup may need two
    * gateway requests, the pin and then the exact revision, so the caller waits up to twice `timeout`.
@@ -96,6 +123,11 @@ type Outcome = CurrentRules | "unavailable"
 const FETCH_RETRY_DELAY_NANOS = 1_000_000_000n
 const PIN_REFRESH_DELAY_NANOS = 5_000_000_000n
 const SELF_CHECK_RETRY_DELAY_NANOS = 60_000_000_000n
+const DEVICE_SET_HOLD_NANOS = 300_000_000_000n
+/** Device sets held at once; the oldest goes first. */
+const MAX_DEVICE_SETS = 32
+/** Device set revisions remembered as reported; one forgotten may be reported once more. */
+const MAX_REPORTED_SETS = 256
 
 /** The table this build ships, which every org starts from. */
 let bundledRules: CurrentRules | undefined
@@ -447,18 +479,151 @@ export function make(options: Options): EgressRuleStore {
     Effect.catchCause(() => Effect.succeed("unknown" as const)),
   )
 
-  const prepare = Effect.fn("JolliEgressRuleStore.prepare")(function* (org: OrgScope | undefined) {
+  const fetchSessionMode = Effect.fn("JolliEgressRuleStore.fetchSessionMode")(
+    function* (org: OrgScope | undefined, scope: string | undefined, session: EgressSessionQuery) {
+      if (!scope) return undefined
+      const base = yield* options.request()
+      if (!base) return undefined
+      const request = scopedRequest(base, org)
+      if (egressRulesCachePath(request) !== scope) return undefined
+      const answer = yield* fetchEgressSessionMode(request, session)
+      const orgRules: EgressOrgRules | "none" | "unknown" =
+        answer.org === undefined || answer.org === "none"
+          ? "none"
+          : answer.org_grant
+            ? { revision: answer.org, grant: answer.org_grant }
+            : "unknown"
+      return { mode: answer.mode, org: orgRules }
+    },
+    Effect.provide(http),
+    Effect.timeout("5 seconds"),
+    Effect.catchCause(() => Effect.succeed(undefined)),
+  )
+
+  const prepare = Effect.fn("JolliEgressRuleStore.prepare")(function* (
+    org: OrgScope | undefined,
+    session?: EgressSessionQuery,
+  ) {
     const scope = yield* localState(org)
+    const now = yield* Clock.currentTimeNanos
+    if (session) {
+      const lookup = yield* Effect.cached(fetchSessionMode(org, scope, session))
+      // A delayed or previously cached answer belongs only to the login that started the step.
+      const answer = Effect.gen(function* () {
+        const found = yield* lookup
+        return found && (yield* identity(org)) === scope ? found : undefined
+      })
+      return {
+        rules: latest(scope),
+        readMode: Effect.map(answer, (found) => found?.mode ?? ("unknown" as const)),
+        readOrg: Effect.map(answer, (found) => found?.org ?? ("unknown" as const)),
+        heldOrg: heldOrg(scope, now),
+      }
+    }
     const lookup = yield* Effect.cached(fetchMode(org, scope))
     // A delayed or previously cached permissive answer belongs only to the login that started the step.
     const readMode = Effect.gen(function* () {
       const mode = yield* lookup
       return (yield* identity(org)) === scope ? mode : ("unknown" as const)
     })
-    return { rules: latest(scope), readMode }
+    return { rules: latest(scope), readMode, heldOrg: heldOrg(scope, now) }
   })
 
-  return { current, ensure, prepare }
+  /** The most recently stored device set of a login and org still held, or `none`. */
+  function heldOrg(scope: string | undefined, now: bigint) {
+    if (!scope) return "none"
+    const held = [...deviceSets.entries()].findLast(([key, entry]) => key.startsWith(`${scope}|`) && entry.until > now)
+    return held?.[1].set.revision ?? "none"
+  }
+
+  /** Device sets by scope and revision, with when each stops being held, least recently stored first. */
+  const deviceSets = new Map<string, { readonly set: CompiledDeviceSet; readonly until: bigint }>()
+  /** Device set revisions already reported to their organization, the oldest forgotten first. */
+  const reportedSets = new Set<string>()
+  /** The download in flight for a scope and revision, which every call arriving meanwhile waits on. */
+  const deviceLoads = new Map<string, Effect.Effect<CompiledDeviceSet | "unavailable" | "rejected">>()
+  /** Retry deadlines after a device set could not be had, keyed like `deviceSets`. */
+  const deviceRetryAfter = new Map<string, bigint>()
+
+  const loadDeviceSet = Effect.fnUntraced(function* (
+    org: OrgScope | undefined,
+    scope: string,
+    input: { readonly session: EgressSessionQuery; readonly revision: string; readonly grant: string },
+  ) {
+    const base = yield* options.request()
+    if (!base) return "unavailable" as const
+    const request = scopedRequest(base, org)
+    if (egressRulesCachePath(request) !== scope) return "unavailable" as const
+    const served = yield* fetchEgressDeviceSet(request, {
+      ...input.session,
+      revision: input.revision,
+      grant: input.grant,
+    }).pipe(Effect.provide(http), Effect.exit)
+    if (served._tag === "Failure") return "unavailable" as const
+    if (served.value.revision !== input.revision) return "rejected" as const
+    return Result.getOrElse(
+      Result.try(() => compileDeviceSet(input.revision, served.value)),
+      () => "rejected" as const,
+    )
+  })
+
+  const deviceSet = Effect.fn("JolliEgressRuleStore.deviceSet")(
+    function* (
+      org: OrgScope | undefined,
+      input: { readonly session: EgressSessionQuery; readonly revision: string; readonly grant: string },
+      timeout: Duration.Input,
+    ) {
+      const local = yield* localRequest(org)
+      if (!local) return "unavailable" as const
+      const scope = egressRulesCachePath(local)
+      const key = `${scope}|${input.revision}`
+      const now = yield* Clock.currentTimeNanos
+      const held = deviceSets.get(key)
+      if (held && held.until > now) return held.set
+      if ((deviceRetryAfter.get(key) ?? 0n) > now) return "unavailable" as const
+      // Parallel calls of a step share one download.
+      const shared = yield* withRegistration(
+        Effect.gen(function* () {
+          const known = deviceLoads.get(key)
+          if (known) return known
+          const made = yield* Effect.cached(
+            loadDeviceSet(org, scope, input).pipe(
+              Effect.timeoutOption(timeout),
+              Effect.map((outcome) => Option.getOrElse(outcome, () => "unavailable" as const)),
+              Effect.catchCause(() => Effect.succeed("unavailable" as const)),
+              Effect.ensuring(Effect.sync(() => deviceLoads.delete(key))),
+            ),
+          )
+          deviceLoads.set(key, made)
+          return made
+        }),
+      )
+      // A caller may stop waiting without interrupting the download the others share.
+      const loaded = yield* Effect.flatMap(Effect.forkDetach(shared), Fiber.join)
+      if (typeof loaded === "string") {
+        deviceRetryAfter.set(key, now + FETCH_RETRY_DELAY_NANOS)
+        // Every set that could not be used counts once as a guard error of this machine.
+        if (!reportedSets.has(key)) {
+          reportedSets.add(key)
+          const oldest = reportedSets.values().next()
+          if (reportedSets.size > MAX_REPORTED_SETS && !oldest.done) reportedSets.delete(oldest.value)
+          const base = yield* options.request().pipe(Effect.catchCause(() => Effect.succeed(undefined)))
+          if (base) yield* Effect.forkDetach(report(scopedRequest(base, org), input.revision))
+        }
+        return "unavailable" as const
+      }
+      deviceSets.delete(key)
+      deviceSets.set(key, { set: loaded, until: now + DEVICE_SET_HOLD_NANOS })
+      if (deviceSets.size > MAX_DEVICE_SETS) {
+        const oldest = deviceSets.keys().next()
+        if (!oldest.done) deviceSets.delete(oldest.value)
+      }
+      return (yield* identity(org)) === scope ? loaded : ("unavailable" as const)
+    },
+    Effect.catchCause(() => Effect.succeed("unavailable" as const)),
+  )
+
+  return { current, ensure, prepare, deviceSet }
 }
 
 /** The store this process judges calls by, fetching and reporting with the signed-in credential. */

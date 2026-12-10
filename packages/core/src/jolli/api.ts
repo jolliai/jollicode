@@ -685,7 +685,12 @@ export interface HandInResult extends Schema.Schema.Type<typeof HandInResult> {}
 
 const retry = Schedule.exponential(200).pipe(Schedule.jittered)
 
-const get = Effect.fn("Jolli.get")(function* <A, I>(request: GatewayRequest, path: string, schema: Schema.Codec<A, I>) {
+const get = Effect.fn("Jolli.get")(function* <A, I>(
+  request: GatewayRequest,
+  path: string,
+  schema: Schema.Codec<A, I>,
+  headers: Readonly<Record<string, string>> = {},
+) {
   const http = HttpClient.filterStatusOk(
     (yield* HttpClient.HttpClient).pipe(
       HttpClient.retryTransient({ retryOn: "errors-and-responses", times: 2, schedule: retry }),
@@ -698,6 +703,7 @@ const get = Effect.fn("Jolli.get")(function* <A, I>(request: GatewayRequest, pat
     request.tenantSlug ? HttpClientRequest.setHeader("x-tenant-slug", request.tenantSlug) : (r) => r,
     // After the home tenant's header, so the scope's tenant wins rather than being appended to it.
     HttpClientRequest.setHeaders(orgScopeHeaders(request.scope)),
+    HttpClientRequest.setHeaders(headers),
     http.execute,
     Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
     Effect.timeout("15 seconds"),
@@ -956,12 +962,68 @@ export const fetchEgressRules = (request: GatewayRequest, schema: number, revisi
   return get(request, `/api/jollicode/egress/rules?${query}`, EgressRules)
 }
 
+/** The session a data rule lookup is for, as its course binding names it. */
+export interface EgressSessionQuery {
+  readonly session: string
+  readonly space: number
+  readonly agent: number
+}
+
+const EGRESS_MODE = Schema.Literals(["off", "shadow", "enforce", "unknown"])
+
 /** Read the organization's egress mode for a student subtask or a step missing its policy header. */
 export const fetchEgressMode = (request: GatewayRequest) =>
+  get(request, "/api/jollicode/egress/mode", Schema.Struct({ mode: EGRESS_MODE }))
+
+/**
+ * Read the mode and the data rule device set a session's step would be admitted with, for a step missing its policy
+ * header: `org` is the set's revision or `none`, with `org_grant` to download it. A gateway from before data rules on
+ * the machine answers the session form as the bare one, with no `org`: it has no set to name.
+ */
+export const fetchEgressSessionMode = (request: GatewayRequest, query: EgressSessionQuery) =>
   get(
     request,
-    "/api/jollicode/egress/mode",
-    Schema.Struct({ mode: Schema.Literals(["off", "shadow", "enforce", "unknown"]) }),
+    `/api/jollicode/egress/mode?${new URLSearchParams({ session: query.session, space: String(query.space), agent: String(query.agent) })}`,
+    Schema.Struct({
+      mode: EGRESS_MODE,
+      org: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:none|[0-9a-f]{16})$/))),
+      org_grant: Schema.optional(Schema.String),
+    }),
+  )
+
+/** One rule of a data rule device set, as `GET /org-rules` serves it. */
+const EgressDeviceRule = Schema.Struct({
+  id: Schema.Number,
+  title: Schema.String,
+  countsTypedText: Schema.Boolean,
+  match: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("phrases"), phrases: Schema.Array(Schema.Array(Schema.String)) }),
+    Schema.Struct({ kind: Schema.Literal("pattern"), pattern: Schema.String }),
+  ]),
+})
+
+/** A data rule device set, as the gateway serves the revision a step named. */
+export const EgressDeviceSet = Schema.Struct({
+  revision: Schema.String,
+  schemaVersion: Schema.Number,
+  rules: Schema.Array(EgressDeviceRule),
+  institution: Schema.String,
+}).annotate({ identifier: "JolliApi.EgressDeviceSet" })
+export interface EgressDeviceSet extends Schema.Schema.Type<typeof EgressDeviceSet> {}
+
+/**
+ * Download the data rule device set of `revision` for a session, with the grant its step's response carried. The grant
+ * goes in a header, never in the address, so it is not logged with it.
+ */
+export const fetchEgressDeviceSet = (
+  request: GatewayRequest,
+  query: EgressSessionQuery & { readonly revision: string; readonly grant: string },
+) =>
+  get(
+    request,
+    `/api/jollicode/egress/org-rules?${new URLSearchParams({ session: query.session, space: String(query.space), agent: String(query.agent), revision: query.revision })}`,
+    EgressDeviceSet,
+    { "x-jolli-egress-grant": query.grant },
   )
 
 /**

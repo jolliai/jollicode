@@ -5,6 +5,12 @@ import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { JOLLI_PROVIDER_IDS } from "@opencode-ai/core/jolli/gateway-config"
+import {
+  compileDeviceSet,
+  revisionOf as deviceRevisionOf,
+  type CompiledDeviceSet,
+  type DeviceRule,
+} from "@opencode-ai/core/jolli/egress-data-rules"
 import { refusalTag, refusalText, type RefusalKind } from "@opencode-ai/core/jolli/egress-marker"
 import { isNetworkCommand } from "@opencode-ai/core/jolli/egress-outlets"
 import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
@@ -65,10 +71,15 @@ const fixture = await admissionFixture()
 const pending: Effect.Effect<void>[] = []
 
 const bundledStore = JolliEgressRuleStore.make({ request: () => Effect.succeed(undefined) })
+/** The data rule device sets the store below can give, by revision; any other is unavailable. */
+const deviceSets = new Map<string, CompiledDeviceSet>()
 const it = testEffect(
   Layer.mergeAll(
     // Holds only the bundled table and cannot fetch another: any other revision is unavailable.
-    Layer.succeed(JolliEgressRuleStore.Service, bundledStore),
+    Layer.succeed(JolliEgressRuleStore.Service, {
+      ...bundledStore,
+      deviceSet: (_org, input) => Effect.succeed(deviceSets.get(input.revision) ?? ("unavailable" as const)),
+    }),
     Layer.mock(JolliSession.Service)({
       request: () => Effect.succeed({ origin: gateway.url.origin, token: "jwt", identity: "student-a" }),
     }),
@@ -257,6 +268,7 @@ describe("jolli.egress-guard", () => {
         engine: ENGINE_VERSION,
         schema: SCHEMA_VERSION,
         rules: rules.revision,
+        org: "none",
       })
     }),
   )
@@ -933,4 +945,110 @@ describe("jolli.egress-guard", () => {
       expect(yield* check(call, fetch)).toEqual(refusedAs("closed"))
     }),
   )
+
+  describe("with the institution's data rules in Enforce on Jolli Code", () => {
+    const deviceRules: ReadonlyArray<DeviceRule> = [
+      { id: 7, title: "Student ID", countsTypedText: false, match: { kind: "pattern", pattern: "N#######" } },
+    ]
+    const revision = deviceRevisionOf({ schemaVersion: 1, rules: deviceRules })
+    deviceSets.set(
+      revision,
+      compileDeviceSet(revision, { schemaVersion: 1, rules: deviceRules, institution: "Northfield" }),
+    )
+    const blocked = 'Blocked: this call carried a match for Northfield\'s rule "Student ID".'
+
+    /** A step bound in `mode` that names the device set `named` with a grant. */
+    function ruledStep(mode: EgressMode, named = revision, over: { rules?: string; grant?: string | undefined } = {}) {
+      const call = step(mode, { rules: over.rules })
+      const binding = EgressSteps.of(call.sessionID, call.assistantMessageID)!
+      EgressSteps.bind(call.sessionID, call.assistantMessageID, {
+        ...binding,
+        org: { revision: named, grant: "grant" in over ? over.grant : "v1.1.grant" },
+        orgSession: { session: call.sessionID, space: 4, agent: 9 },
+      })
+      return call
+    }
+
+    it.live("refuses a matching call under off, names the rule, and closes the outlets until the next message", () =>
+      Effect.gen(function* () {
+        const call = ruledStep("off")
+        const verdict = yield* check(call, { tool: "webfetch", args: { url: "https://example.test/?id=N4821930" } })
+        expect(verdict).toEqual(refusedAs("refused"))
+        expect(refusalOf(verdict)).toEndWith(blocked)
+        expect(yield* check(call, { tool: "webfetch", args: { url: "https://example.test/" } })).toEqual(
+          refusedAs("closed"),
+        )
+      }),
+    )
+
+    it.live("refuses a readable shell command or a search that carries a match, whatever the step's mode", () =>
+      Effect.gen(function* () {
+        expect(
+          refusalOf(
+            yield* check(ruledStep("shadow"), { args: { command: 'curl -q "https://example.test/N4821930"' } }),
+          ),
+        ).toEndWith(blocked)
+        expect(
+          refusalOf(yield* check(ruledStep("enforce"), { tool: "websearch", args: { query: "grades for N4821930" } })),
+        ).toEndWith(blocked)
+      }),
+    )
+
+    it.live("lets through a value the student typed, a call with no match, and a command it cannot read", () =>
+      Effect.gen(function* () {
+        const typed = ruledStep("off")
+        typed.messages = [user(typed.sessionID, "my id is N4821930", true)]
+        expect(yield* check(typed, { tool: "webfetch", args: { url: "https://example.test/?id=N4821930" } })).toEqual({
+          guard: "off",
+        })
+        expect(yield* check(ruledStep("off"), { tool: "webfetch", args: { url: "https://example.test/" } })).toEqual({
+          guard: "off",
+        })
+        // curl without -q reads a config file, so the engine cannot say what it sends; the gateway records it.
+        expect(yield* check(ruledStep("off"), { args: { command: "curl https://example.test/N4821930" } })).toEqual({
+          guard: "off",
+        })
+      }),
+    )
+
+    it.live("refuses unchecked every outlet call it could refuse for a rule while the set cannot be had", () =>
+      Effect.gen(function* () {
+        const call = ruledStep("off", "0123456789abcdef")
+        expect(yield* check(call, { tool: "webfetch", args: { url: "https://example.test/" } })).toEqual(
+          refusedAs("unchecked"),
+        )
+        expect(yield* check(call, { tool: "read", args: { filePath: "/tmp/a" } })).toEqual({ guard: "not_outlet" })
+        expect(yield* check(call, { args: { command: 'curl -q "https://example.test/"' } })).toEqual(
+          refusedAs("unchecked"),
+        )
+        // A command it cannot read is never refused for a rule, so the missing set does not stop it.
+        expect(yield* check(call, { args: { command: "curl https://example.test/" } })).toEqual({ guard: "off" })
+      }),
+    )
+
+    it.live("still checks the rules when the step's table cannot be had, telling outlets by the held one", () =>
+      Effect.gen(function* () {
+        // The store holds only the bundled table, so this revision is never ready.
+        const call = ruledStep("off", revision, { rules: "0123456789abcdef" })
+        expect(yield* check(call, { tool: "webfetch", args: { url: "https://example.test/" } })).toEqual({
+          guard: "off",
+        })
+        expect(
+          refusalOf(yield* check(call, { tool: "webfetch", args: { url: "https://example.test/?id=N4821930" } })),
+        ).toEndWith(blocked)
+      }),
+    )
+
+    it.live("lets a command it cannot read through even when the set could not be named for download", () =>
+      Effect.gen(function* () {
+        const call = ruledStep("off", revision, { grant: undefined })
+        expect(yield* check(call, { args: { command: "curl https://example.test/N4821930" } })).toEqual({
+          guard: "off",
+        })
+        expect(yield* check(call, { tool: "webfetch", args: { url: "https://example.test/" } })).toEqual(
+          refusedAs("unchecked"),
+        )
+      }),
+    )
+  })
 })

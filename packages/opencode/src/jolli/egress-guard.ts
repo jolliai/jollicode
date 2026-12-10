@@ -32,15 +32,22 @@
  * ⚠ A REFUSAL IS A PLAIN ERROR WHOSE MESSAGE THE MODEL READS WORD FOR WORD. It opens with the marker the gateway
  * verifies on the next step (`egress-marker.ts`), tagged with the step's key; with no key the tag is `-`.
  *
+ * ⚠ AN INSTITUTION'S DATA RULES ARE CHECKED UNDER EVERY MODE, `off` INCLUDED (engine 10). A step whose response names
+ * a data rule device set refuses an outlet call that carries a match, `refused`, with the rule's title, and closes the
+ * outlets as `enforce` does; a set that cannot be had in time refuses the call as unchecked. A shell command the engine
+ * cannot read is never refused for a data rule: the gateway records it. Code Mode's own fetches and shell calls are not
+ * checked here.
+ *
  * ⚠ A REPORT CARRIES NO TEXT. Each refusal is reported for reference, in the background and at most three times:
  * counts, sizes, tool names and revisions only. No outlet text, source text, secret or key is logged or sent.
  */
 export * as EgressGuard from "./egress-guard"
 
-import { Cause, Effect, Exit, Option, Schedule, Schema } from "effect"
+import { Cause, Effect, Exit, Option, Result, Schedule, Schema } from "effect"
 import { FetchHttpClient } from "effect/unstable/http"
 import type { SessionV1 } from "@opencode-ai/core/v1/session"
 import { scopedRequest, sendEgressReport } from "@opencode-ai/core/jolli/api"
+import { blockedText, firstHit, ruleTextsOf } from "@opencode-ai/core/jolli/egress-data-rules"
 import { refusalTag, refusalText, type RefusalKind } from "@opencode-ai/core/jolli/egress-marker"
 import { outletOf, type OutletCall } from "@opencode-ai/core/jolli/egress-outlets"
 import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
@@ -53,7 +60,7 @@ import { JolliSession } from "@opencode-ai/core/jolli/session"
 import { Session } from "@/session/session"
 import { SessionID } from "@/session/schema"
 import { MessageV2 } from "@/session/message-v2"
-import { sourcesOf, type Source } from "./egress-sources"
+import { askerTextsOf, sourcesOf, type Source } from "./egress-sources"
 
 /** The deadline for each gateway request of a rule lookup, for the source read, and for the outlet-text scan. */
 const CHECK_TIMEOUT = "5 seconds"
@@ -84,9 +91,9 @@ export const ready = Option.isSome(Option.liftThrowable(JolliEgressRuleStore.bun
  * What a step tells the gateway of this guard: its engine, the schema it reads and the revision of `org`'s
  * current table, or undefined while it is not ready, which an enforcing org refuses.
  */
-export function declaration(rules: JolliEgressRuleStore.CurrentRules) {
+export function declaration(rules: JolliEgressRuleStore.CurrentRules, org = "none") {
   if (!ready) return undefined
-  return { engine: ENGINE_VERSION, schema: SCHEMA_VERSION, rules: rules.revision }
+  return { engine: ENGINE_VERSION, schema: SCHEMA_VERSION, rules: rules.revision, org }
 }
 
 export interface CheckInput {
@@ -133,8 +140,10 @@ export const check = Effect.fn("EgressGuard.check")(function* (input: CheckInput
   if (input.tool !== "bash" && !ALWAYS_OUTLETS.has(input.tool)) return passes("not_outlet")
   const binding = EgressSteps.of(input.sessionID, input.assistantMessageID)
   const mode = binding?.mode ?? "unknown"
-  if (mode === "off" || mode === "shadow") return passes(mode)
   const store = yield* JolliEgressRuleStore.Service
+  const ruled = yield* checkDataRules(input, binding, store)
+  if (ruled) return ruled
+  if (mode === "off" || mode === "shadow") return passes(mode)
   // Without a named revision the held and bundled tables can identify an outlet, but cannot authorize it.
   const ensured =
     binding !== undefined && binding.rules !== ""
@@ -206,6 +215,68 @@ export const check = Effect.fn("EgressGuard.check")(function* (input: CheckInput
   return yield* refuse("refused", found)
 })
 
+/**
+ * The verdict the step's data rule device set gives a call, or undefined when it lets the call go on to the built-in
+ * check: no set to enforce, or one the call does not match. Under every mode.
+ */
+const checkDataRules = Effect.fnUntraced(function* (
+  input: CheckInput,
+  binding: EgressStepBinding | undefined,
+  store: JolliEgressRuleStore.EgressRuleStore,
+) {
+  const org = yield* EgressSteps.org(binding)
+  if (org === "none") return undefined
+  // Without a binding the built-in check already refuses every outlet; nothing here could say otherwise.
+  if (binding === undefined) return undefined
+  const ensured = binding.rules !== "" ? yield* store.ensure(input.org, binding.rules, CHECK_TIMEOUT) : "unavailable"
+  // The step's table, or else the one held for the org; `outletWithoutRules` also asks the bundled one.
+  const held =
+    ensured === "unavailable"
+      ? yield* Effect.suspend(() => store.current(input.org)).pipe(
+          Effect.asSome,
+          Effect.catchCause(() => Effect.succeed(Option.none<JolliEgressRuleStore.CurrentRules>())),
+        )
+      : Option.some(ensured)
+  const outlet =
+    ensured === "unavailable"
+      ? outletWithoutRules(input.tool, input.args, held)
+      : safeOutlet(input.tool, input.args, ensured)
+  if (Option.isSome(outlet) && outlet.value === undefined) return passes("not_outlet")
+  const call: Call = {
+    input,
+    binding,
+    rules: Option.getOrUndefined(held),
+    outboundLength: Option.isSome(outlet) ? outboundLength(outlet.value) : undefined,
+  }
+  if (input.studentAdmission.unavailable) return yield* refuse("unchecked", call)
+  const closure = yield* isClosed(input)
+  if (closure) return yield* refuse(closure, call)
+  // Without the step's own table the held or bundled one says what the call is, as it does for an outlet under enforce:
+  // the table is no part of a data rule's match, so its absence alone refuses nothing. Neither giving an answer, or a
+  // page fetch or search neither could read (the stand-in with no text), leaves nothing to match.
+  if (Option.isNone(outlet) || outlet.value === undefined) return yield* refuse("unchecked", call)
+  const selected = outlet.value
+  // A command the engine cannot read is never refused for a data rule, so it needs no set; the gateway records it.
+  if (selected.shell?.opaque) return undefined
+  if (org === "unknown" || org.grant === undefined || binding.orgSession === undefined || selected.text === "")
+    return yield* refuse("unchecked", call)
+  const set = yield* store.deviceSet(
+    input.org,
+    { session: binding.orgSession, revision: org.revision, grant: org.grant },
+    CHECK_TIMEOUT,
+  )
+  if (set === "unavailable") return yield* refuse("unchecked", call)
+  const text = selected.shell ? selected.shell.words.join(" ") : selected.text
+  const hit = Result.try(() => firstHit(set, ruleTextsOf(text), askerTextsOf(input.messages)))
+  if (Result.isFailure(hit)) return yield* refuse("unchecked", call)
+  if (hit.success === undefined) return undefined
+  const sessions = yield* Session.Service
+  const admissions = yield* sessions.admissions
+  const closed = yield* admissions.closeOutlets(input.sessionID, input.studentAdmission.closureFloor).pipe(Effect.exit)
+  if (Exit.isFailure(closed)) return yield* refuse("unchecked", call)
+  return yield* refuse("refused", { ...call, blocked: blockedText(set.institution, hit.success.title) })
+})
+
 const safeOutlet = Option.liftThrowable(outletOf)
 
 /**
@@ -257,6 +328,8 @@ interface Call {
   readonly sources?: ReadonlyArray<Source>
   /** The call is a shell command refused because the engine could not read it. */
   readonly unreadableShell?: boolean
+  /** The text a call refused for a data rule carries, in place of the table's. */
+  readonly blocked?: string
 }
 
 /** The refusal, with its report sent in the background. */
@@ -273,7 +346,7 @@ const refuse = Effect.fnUntraced(function* (kind: RefusalKind, call: Call) {
   const body = reportOf(kind, call)
   const jolli = yield* Effect.serviceOption(JolliSession.Service)
   if (body && Option.isSome(jolli)) yield* Effect.forkDetach(report(jolli.value, call.input.org, body))
-  const text = (call.rules?.refusalBodies ?? JolliEgressRuleStore.bundledRefusalBodies)[kind]
+  const text = call.blocked ?? (call.rules?.refusalBodies ?? JolliEgressRuleStore.bundledRefusalBodies)[kind]
   const verdict: Verdict = {
     guard: "refused",
     refusal: kind,
