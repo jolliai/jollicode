@@ -111,7 +111,9 @@ export function mountJolliActions(
             })
 
           if (path === "/api/project") return Response.json([])
+
           if (path === "/api/session") return Response.json({ data: [] })
+
           if (path === "/api/rpc/jolli.course-task/list")
             return Response.json({
               output: {
@@ -142,6 +144,7 @@ export function mountJolliActions(
         directory: "/workspace",
         event: { on: () => () => {}, listen: () => () => {} },
       })
+
     const live = makeData()
     const cold = makeData()
     const [activeData, setActiveData] = createSignal(live)
@@ -150,12 +153,14 @@ export function mountJolliActions(
     data = live
     reconnect = async (connected) => {
       setOnline(connected)
+
       if (!connected) {
         data = cold
         setActiveData(cold)
 
         return
       }
+
       await cold.location.integration.sync()
     }
 
@@ -231,7 +236,7 @@ export function mountJolliActions(
             }
         }
 
-        if (registry.id === BuiltinSlot.id && typeof item !== "function") {
+        if (registry.id === BuiltinSlot.id && !(item instanceof Function)) {
           // SAFETY: the registry identifies this contribution as a built-in slot.
           const slot = item as BuiltinSlot
 

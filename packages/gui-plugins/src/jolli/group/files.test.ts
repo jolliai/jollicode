@@ -8,16 +8,19 @@ test("a temporary status failure retries, then a definitive refusal ends process
   const controller = new AbortController()
   let calls = 0
   let finished = false
+
   const upload = uploadAttachment({
     file: new File(["course notes"], "notes.txt"),
     signal: controller.signal,
     upload: async () => Response.json({ id: 4, state: "pending" }),
     status: async () => {
       calls += 1
+
       return calls === 1 ? undefined : null
     },
   }).then((value) => {
     finished = true
+
     return value
   })
 

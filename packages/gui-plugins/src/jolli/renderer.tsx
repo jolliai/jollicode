@@ -627,6 +627,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
         const assistant = courses.assistant(binding?.assistantId)
 
         if (!assistant) return
+
         if (data.session.status(sessionID) !== "idle") return previous?.account === account ? previous : undefined
 
         return { account, notes: notesByPrompt(data.session.message.list(sessionID), assistant, courses.catalog.modelTiers) }

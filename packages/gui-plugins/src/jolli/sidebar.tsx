@@ -190,6 +190,7 @@ export function JolliSidebar(props: {
   )
 
   const status = () => props.navigation.status()
+
   const refreshCourses = () => {
     props.navigation.refresh()
     void courses.refresh()

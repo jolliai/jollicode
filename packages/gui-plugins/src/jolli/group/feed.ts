@@ -77,6 +77,7 @@ export function createGroupFeedQueue() {
 
               const previous = watching
               watching = undefined
+
               if (previous)
                 await api
                   .watch({ chatID: previous, stream, active: false }, { signal: input.signal })

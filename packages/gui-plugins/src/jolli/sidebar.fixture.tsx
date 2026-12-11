@@ -92,6 +92,7 @@ export function mountJolliSidebar(
     })
 
     const scope = createCourseScope({ ctx, server: () => server, courses })
+
     const navigation = createSidebarNavigation({
       ctx,
       server: () => server,

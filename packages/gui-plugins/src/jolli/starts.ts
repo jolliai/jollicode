@@ -35,6 +35,7 @@ export function createStarts(input: {
 
     if (connection === null) return undefined
     // Integration data is briefly missing on reconnect. Keep the pending Start for the last confirmed connection.
+
     if (connection === undefined || !server) return !server || previous?.server === server ? previous : undefined
 
     return previous?.server === server && previous.connection === connection ? previous : { server, connection }

@@ -11,12 +11,14 @@ describe("group chat subscription", () => {
     const initial = Promise.withResolvers<void>()
     const changed = Promise.withResolvers<void>()
     const watched: { chatID: string; active: boolean }[] = []
+
     const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init)
       const path = new URL(request.url).pathname
 
       if (path.endsWith("/event")) {
         const event = JSON.stringify({ type: "server.connected", data: { stream: "one" } })
+
         return new Response(
           new ReadableStream<Uint8Array>({
             start(controller) {
@@ -42,6 +44,7 @@ describe("group chat subscription", () => {
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(2500)])
     let select: (() => void) | undefined
+
     const running = createGroupFeedQueue()({
       client,
       signal,
