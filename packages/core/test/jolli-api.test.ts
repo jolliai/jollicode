@@ -577,11 +577,13 @@ describe("the tool-event calls", () => {
     since: "2026-12-01T09:00:00Z",
   } as const
 
-  test("sendToolEvents carries the org scope headers and the body unchanged", async () => {
+  test("sendToolEvents carries the org scope headers, the device's time and the body unchanged", async () => {
     const http = stub(() => json(answer))
     const body = { events: [event], dropped: 2 }
     const got = await Effect.runPromise(
-      sendToolEvents(scopedRequest(home, acme), body).pipe(Effect.provide(http.layer)),
+      sendToolEvents(scopedRequest(home, acme), body, Date.parse("2026-12-07T10:00:00.250Z")).pipe(
+        Effect.provide(http.layer),
+      ),
     )
     const sent = http.seen[0]
     expect(got).toEqual(answer)
@@ -590,14 +592,26 @@ describe("the tool-event calls", () => {
     expect(sent?.headers["x-jolli-org-scope"]).toBe("1")
     expect(sent?.headers["x-tenant-slug"]).toBe("acme")
     expect(sent?.headers["x-org-slug"]).toBe("main")
+    expect(sent?.headers["x-jolli-sent-at"]).toBe("2026-12-07T10:00:00.250Z")
     const raw = sent?.body
     expect(JSON.parse(new TextDecoder().decode(raw?._tag === "Uint8Array" ? raw.body : undefined))).toEqual(body)
   })
 
+  test.each([Number.NaN, 1e20])(
+    "sendToolEvents sends no device time for one that is no date (not finite, or past a Date's range): %s",
+    async (sentAt) => {
+      const http = stub(() => json(answer))
+      await Effect.runPromise(
+        sendToolEvents(home, { events: [event], dropped: 0 }, sentAt).pipe(Effect.provide(http.layer)),
+      )
+      expect(http.seen.map((sent) => "x-jolli-sent-at" in sent.headers)).toEqual([false])
+    },
+  )
+
   test("a 429 records Retry-After seconds on the error", async () => {
     const http = stub(() => new Response("{}", { status: 429, headers: { "retry-after": "7" } }))
     const error = await Effect.runPromise(
-      sendToolEvents(home, { events: [event], dropped: 0 }).pipe(Effect.flip, Effect.provide(http.layer)),
+      sendToolEvents(home, { events: [event], dropped: 0 }, 0).pipe(Effect.flip, Effect.provide(http.layer)),
     )
     expect(error.status).toBe(429)
     expect(error.retryAfter).toBe(7)
@@ -608,12 +622,12 @@ describe("the tool-event calls", () => {
       () => new Response("{}", { status: 429, headers: { "retry-after": "Wed, 21 Oct 2026 07:28:00 GMT" } }),
     )
     const a = await Effect.runPromise(
-      sendToolEvents(home, { events: [event], dropped: 0 }).pipe(Effect.flip, Effect.provide(date.layer)),
+      sendToolEvents(home, { events: [event], dropped: 0 }, 0).pipe(Effect.flip, Effect.provide(date.layer)),
     )
     expect(a.retryAfter).toBeUndefined()
     const busy = stub(() => new Response("{}", { status: 503, headers: { "retry-after": "7" } }))
     const b = await Effect.runPromise(
-      sendToolEvents(home, { events: [event], dropped: 0 }).pipe(Effect.flip, Effect.provide(busy.layer)),
+      sendToolEvents(home, { events: [event], dropped: 0 }, 0).pipe(Effect.flip, Effect.provide(busy.layer)),
     )
     expect(b.retryAfter).toBeUndefined()
   })

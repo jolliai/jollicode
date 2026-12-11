@@ -78,6 +78,8 @@ interface Post {
   readonly status: number | "offline" | "garbled" | "stall"
   readonly events: ReadonlyArray<ToolEvent>
   readonly dropped: number
+  /** The device's clock as it sent the batch, from its `x-jolli-sent-at` header. */
+  readonly sentAt: string | undefined
 }
 
 /** A gateway whose answers the test changes as it goes, recording every request it gets. */
@@ -113,6 +115,7 @@ function gateway(initial: Answer) {
         status,
         events: body.events,
         dropped: body.dropped,
+        sentAt: request.headers["x-jolli-sent-at"],
       })
     if (next === "die") throw new Error("the gateway crashed")
     if (next === "offline") {
@@ -924,6 +927,26 @@ describe("JolliToolActivity delivery", () => {
           expect(delivered(h.gateway)).toEqual(["e1"])
           // A 429 is an answer, not a gap: no settings read between the two sends.
           expect(h.gateway.state.requests).toEqual([`${SETTINGS} cs`, `${POST} cs`, `${POST} cs`])
+        }),
+      { testClock: true },
+    ))
+
+  test("every send carries the device's clock as it sends, a retry its own", () =>
+    run(
+      on(S1),
+      (h) =>
+        Effect.gen(function* () {
+          h.gateway.state.postAnswers.push({ status: 429, headers: { "retry-after": "120" } })
+          yield* ready(h, ORG)
+          yield* call(h, ORG, "e1")
+          const first = yield* Clock.currentTimeMillis
+          yield* h.activity.flush()
+          yield* TestClock.adjust("120 seconds")
+          yield* h.activity.flush()
+          expect(h.gateway.state.posts.map((post) => [post.status, post.sentAt])).toEqual([
+            [429, new Date(first).toISOString()],
+            [200, new Date(first + 120_000).toISOString()],
+          ])
         }),
       { testClock: true },
     ))
