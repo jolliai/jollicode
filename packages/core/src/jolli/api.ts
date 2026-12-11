@@ -1346,7 +1346,33 @@ export const ToolEventsAnswer = Schema.Struct({
 /** Where tool events are sent. */
 export const TOOL_EVENTS_PATH = "/api/jollicode/tool-events"
 
+/**
+ * This device's clock as it sends a batch, so the gateway can measure how far it is off and move the batch's times
+ * onto its own clock: a report from a clock hours fast or slow then still pairs with the gateway's record of the call.
+ * A header rather than a body key, as the gateway reads the body strictly: one that does not know it ignores it.
+ */
+export const TOOL_EVENTS_SENT_AT_HEADER = "x-jolli-sent-at"
+
+/**
+ * Sends one batch; `sentAt` is this device's clock, in epoch milliseconds, as it sends it. A time that is no date (not
+ * finite, or past what a `Date` holds) sends no header, as an older client does: the gateway then stores the batch's
+ * times as they are.
+ */
 export const sendToolEvents = (
   request: GatewayRequest,
   body: { readonly events: ReadonlyArray<ToolEvent>; readonly dropped: number },
-) => send(request, "POST", TOOL_EVENTS_PATH, ToolEventsAnswer, body)
+  sentAt: number,
+) =>
+  // Built inside the effect, so nothing about the time can throw before the caller's handlers are in place.
+  Effect.suspend(() => {
+    const date = new Date(sentAt)
+    return send(
+      request,
+      "POST",
+      TOOL_EVENTS_PATH,
+      ToolEventsAnswer,
+      body,
+      undefined,
+      Number.isFinite(date.getTime()) ? { [TOOL_EVENTS_SENT_AT_HEADER]: date.toISOString() } : {},
+    )
+  })

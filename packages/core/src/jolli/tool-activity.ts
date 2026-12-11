@@ -288,10 +288,11 @@ function build(options: Options) {
           yield* giveBack
           return "stop"
         }
-        const sent = sendToolEvents(scopedRequest(request, target.org), {
-          events: batch.rows.map((row) => row.event),
-          dropped: batch.dropped.count,
-        }).pipe(Effect.provide(http))
+        const sent = sendToolEvents(
+          scopedRequest(request, target.org),
+          { events: batch.rows.map((row) => row.event), dropped: batch.dropped.count },
+          sentAt,
+        ).pipe(Effect.provide(http))
         return yield* Effect.timeoutOrElse(sent, {
           duration: Duration.millis(SEND_TIMEOUT_MS),
           // No answer: whether it landed is unknown, so the batch is held as for a network failure.
