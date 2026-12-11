@@ -392,7 +392,7 @@ function matchesTarget(selection: Selection, target: CommitTarget) {
     selection.agent === target.agent &&
     selection.choice?.providerID === target.model.providerID &&
     selection.choice.modelID === target.model.modelID &&
-    variantName(selection.choice.variant) === target.variant
+    (variantName(selection.choice.variant) ?? "default") === (target.variant ?? "default")
   )
 }
 
@@ -403,6 +403,7 @@ function matchesDurable(target: CommitTarget | undefined, durable: DurableSelect
     durable.agent === target.agent &&
     durable.model.providerID === target.model.providerID &&
     durable.model.id === target.model.modelID &&
-    durable.model.variant === target.variant
+    // Session reads represent the default explicitly; a composer submission can omit it.
+    (durable.model.variant ?? "default") === (target.variant ?? "default")
   )
 }

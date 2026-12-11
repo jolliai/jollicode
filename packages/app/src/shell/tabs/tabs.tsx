@@ -550,6 +550,74 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
 
         return tab
       },
+      /** Replaces a draft whose session already exists, keeping the draft's place and focus. */
+      completeDraft(draftID: string, sessionID: string) {
+        let replaced: DraftTab | undefined
+
+        void startTransition(() => {
+          const index = store.findIndex((tab) => tab.type === "draft" && tab.draftID === draftID)
+          const draft = store[index]
+
+          if (draft?.type !== "draft") return
+          const active = tabMatchesRoute(draft, currentRoute())
+          const existing = findSessionTab(store, draft.server, sessionID)
+          const session = existing ?? { type: "session" as const, server: draft.server, sessionId: sessionID }
+
+          setStore(
+            produce((tabs) => {
+              if (existing) {
+                tabs.splice(index, 1)
+
+                return
+              }
+
+              tabs[index] = session
+            }),
+          )
+          replaced = draft
+
+          if (active) return navigateTab(session)
+
+          if (recentKey() === tabKey(draft)) setRecentKey(tabKey(session))
+        }).then(() => {
+          if (replaced) disposeTab(replaced)
+        })
+      },
+      /** Clears retired composers, including drafts whose persisted bodies have not loaded. */
+      resetDrafts(server: string, matches: (directory: string) => boolean) {
+        const retired: DraftTab[] = []
+
+        void startTransition(() => {
+          const route = currentRoute()
+          const remembered = recentKey()
+
+          const replacements = new Map(
+            store.flatMap((tab) => {
+              if (tab.type !== "draft" || tab.server !== server || !matches(tab.directory)) return []
+              retired.push(tab)
+
+              return [[tabKey(tab), { ...tab, draftID: uuid() }] as const]
+            }),
+          )
+
+          if (replacements.size === 0) return
+          setStore((tabs) => tabs.map((tab) => replacements.get(tabKey(tab)) ?? tab))
+
+          const recent = remembered && replacements.get(remembered)
+          const active = route.type === "draft" && replacements.get(`draft:${route.draftID}`)
+
+          if (recent) setRecentKey(tabKey(recent))
+
+          if (active) navigate(draftHref(active.draftID), { replace: true })
+        }).then(() => {
+          if (retired.length === 0) return
+
+          // A draft route can suspend longer than the save timer. Flush the committed tab IDs before cleanup.
+          ready.flush()
+          recentReady.flush()
+          retired.forEach(disposeTab)
+        })
+      },
       /** Opens a draft tab; pass `draftID` to know it before the draft opens. */
       async newDraft(
         draft: Omit<DraftTab, "type" | "draftID"> & { draftID?: string },

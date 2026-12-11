@@ -319,6 +319,15 @@ export interface BuiltinSidebar {
    * open tabs only then, so the sidebar is never left empty. Reactive.
    */
   active(): boolean
+  /**
+   * Opens the neighboring record in this sidebar's displayed order, including every record kind and current filter.
+   * The host's previous/next session commands and shortcuts call it while this sidebar is active. Wrap at either
+   * end, choose the first or last record when none is selected, and do nothing for an empty list. Leave unset to
+   * retain the host's open-tab navigation. Use the sidebar's list order when its view is unmounted.
+   *
+   * @param offset - `-1` opens the previous record; `1` opens the next record.
+   */
+  navigate?(offset: -1 | 1): void
 }
 
 /**
@@ -395,6 +404,8 @@ export const BuiltinPanel = Registry.define<BuiltinPanel>("panel")
 
 /** The slots of `SlotMap`, and those only built-ins fill. */
 export interface BuiltinSlotMap extends SlotMap {
+  /** Actions at the end of the session's location bar when the timeline header is hidden in the narrow layout. */
+  readonly "session.narrow.header": Pick<SlotMap["session.header"], "session">
   /** Items after Copy branch name in the branch submenu. Only rendered for a named branch with an owning screen. */
   readonly "session.location.branch.menu": SlotMap["session.location.menu"]
   /** Items after the host's copy and reveal actions in the session directory's path submenu. Requires an owning screen. */
@@ -423,6 +434,11 @@ export interface BuiltinSlotMap extends SlotMap {
    * heading and keeps its own collapsed state. Nothing renders while the tabs are horizontal.
    */
   readonly "sidebar.section": {}
+  /** Below the last rendered answer row of a completed prompt, in either timeline presentation. */
+  readonly "session.answer.end": Pick<SlotMap["session.header"], "session" | "screen"> & {
+    /** The user message whose completed response this row ends. */
+    readonly userMessageID: string
+  }
   /**
    * The bottom of the vertical sidebar, below the open tabs and outside their scrolling, such as who is signed in. Nothing
    * renders while the tabs are horizontal.
@@ -678,12 +694,19 @@ export interface BuiltinLayout extends Layout {
    */
   draft(input: BuiltinDraftInput): void
   /**
-   * Closes the draft tab `draft` opened under this id, as sending a prompt does once its session opens. Does nothing
-   * when no such draft is open.
+   * Replaces the draft with a session on its server. Focuses the session if the draft is active. Does nothing if
+   * the draft has already closed.
    *
    * @param draftID - The id the draft was opened with.
+   * @param sessionID - The id of the session created from the draft.
    */
-  closeDraft(draftID: string): void
+  completeDraft(draftID: string, sessionID: string): void
+  /**
+   * Replaces matching new-session drafts with empty drafts at the same locations and tab positions.
+   * @param server - The server key whose drafts to reset.
+   * @param matches - Selects which project directories to reset on that server.
+   */
+  resetDrafts(server: string, matches: (directory: string) => boolean): void
   /** Whether the current session row can fit a readable conversation beside the minimum side pane. */
   fitsSide(): boolean
   /**
@@ -692,6 +715,12 @@ export interface BuiltinLayout extends Layout {
    * @param input - The server, and the project's directory.
    */
   home(input: BuiltinHomeInput): void
+  /**
+   * Opens one of this built-in's pages. The shell adds a history entry so Back returns to the previous screen.
+   * @param id - The id declared in `BuiltinPage`, as a single URL segment.
+   * @param item - An optional item shown by that page.
+   */
+  page(id: string, item?: string): void
   /**
    * Runs an app command as the command palette does, e.g. `mcp.toggle` (the `/mcp` dialog). Does nothing when the
    * command is unavailable or disabled. App command ids are the app's own, not a plugin contract.
@@ -710,6 +739,26 @@ export interface BuiltinLocale extends Locale {
    */
   setDirection(direction: "ltr" | "rtl"): void
 }
+
+/**
+ * A full-window page registered by a built-in. The shell retains its own navigation and frames the page.
+ * @example
+ * ```ts
+ * ctx.add(BuiltinPage, { id: "library", render: (input) => <Library item={input.item} /> })
+ * ```
+ */
+export const BuiltinPage = Registry.define<{
+  /** One URL segment, scoped to the owning plugin. */
+  readonly id: string
+  /**
+   * Draws the page while its route is active. It is disposed when the route leaves the page.
+   * @param input - The route parameters, updated as navigation within the page changes.
+   */
+  render(input: {
+    /** The optional item segment, decoded by the host. */
+    readonly item: string | undefined
+  }): JSX.Element
+}>("builtin-page")
 
 /** The window context as the app's host builds it for every plugin, with the members only built-ins use. */
 export interface BuiltinContext extends Context {
@@ -743,6 +792,15 @@ export interface BuiltinContext extends Context {
    * ```
    */
   interactive(server: string): BuiltinInteractive | undefined
+  /**
+   * Makes a server API request whose caller needs the raw response, for example a download or a polling header.
+   * It uses the selected server's transport and authentication. It rejects unavailable servers and redirects.
+   * @param server - The server's key, `ServerRef.id`.
+   * @param path - An API path on this server, optionally with a query.
+   * @param init - The method, headers, body and signal for this request.
+   * @returns The response, including statuses other than 2xx.
+   */
+  serverFetch(server: string, path: `/api/${string}`, init?: RequestInit): Promise<Response>
   /**
    * The projects the person has opened on a server, as Home's project list shows them. The server's own locations,
    * such as its configuration folder, are not among them. Reactive.

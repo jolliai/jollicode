@@ -39,6 +39,7 @@ type Catalog = {
   status: CatalogFacts["status"]
   account: string | undefined
   viewer: Jolli.Catalog["viewer"]
+  modelTiers: Jolli.Catalog["modelTiers"]
 }
 
 const EMPTY: Catalog = {
@@ -48,6 +49,7 @@ const EMPTY: Catalog = {
   status: "unreachable",
   account: undefined,
   viewer: undefined,
+  modelTiers: {},
 }
 
 /** How long one catalog read may take. */
@@ -77,11 +79,18 @@ export function createCourseStore(input: {
   const [now, setNow] = createSignal(new Date())
   const loads: Loads = { asked: 0, fresh: false, settled: [] }
 
-  const signedIn = () =>
-    !!input
-      .server()
-      ?.data.location.integration.list()
-      ?.some((item) => item.id === JOLLI_INTEGRATION && item.connections.length > 0)
+  const connection = createMemo(() => {
+    const integrations = input.server()?.data.location.integration.list()
+
+    if (!integrations) return undefined
+
+    const current = integrations.find((item) => item.id === JOLLI_INTEGRATION)?.connections[0]
+
+    return current?.type === "credential" ? current.id : (current?.name ?? null)
+  })
+
+  const connectionKey = () => connection() ?? undefined
+  const signedIn = () => connectionKey() !== undefined
 
   /** Loads the catalogue again; `fresh` bypasses the server's cache. Resolves once that load settles. */
   const refresh = (fresh = true) => {
@@ -142,6 +151,7 @@ export function createCourseStore(input: {
               status: answer.status,
               account: answer.account,
               viewer: answer.viewer,
+              modelTiers: answer.modelTiers,
               loaded: true,
             })
             setNow(new Date())
@@ -251,6 +261,8 @@ export function createCourseStore(input: {
 
   return {
     catalog,
+    connection,
+    connectionKey,
     signedIn,
     refresh,
     facts,

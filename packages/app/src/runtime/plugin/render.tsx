@@ -34,7 +34,7 @@ import {
   type CodeBlockProps,
   type MountedSession,
 } from "@opencode/plugin/gui"
-import { BuiltinAppLink, BuiltinSlot, type BuiltinSlotMap } from "@opencode/plugin/gui/builtin"
+import { BuiltinAppLink, BuiltinPage, BuiltinSlot, type BuiltinSlotMap } from "@opencode/plugin/gui/builtin"
 import { usePlatform } from "@/runtime/platform/platform"
 import { useLanguage } from "@/runtime/i18n/language"
 import { showToast } from "@/shell/notifications/toast"
@@ -99,6 +99,31 @@ export function PluginSlot<At extends keyof BuiltinSlotMap>(props: {
         </Contribution>
       )}
     </For>
+  )
+}
+
+export function PluginPage(props: { plugin: string | undefined; page: string | undefined; item?: string }) {
+  const host = usePluginHost()
+
+  const item = () =>
+    host
+      .items(BuiltinPage)
+      .find((item) => host.builtin(item.plugin) && item.plugin === props.plugin && item.value.id === props.page)
+
+  return (
+    <Show when={item()} keyed>
+      {(contribution) => (
+        <Contribution plugin={contribution.plugin}>
+          {() =>
+            contribution.value.render({
+              get item() {
+                return props.item
+              },
+            })
+          }
+        </Contribution>
+      )}
+    </Show>
   )
 }
 

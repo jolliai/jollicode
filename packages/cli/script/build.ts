@@ -196,7 +196,12 @@ for (const item of targets) {
   const executablePath = await compileExecutable(item)
   console.log(`building ${name}`)
   const result = await Bun.build({
-    entrypoints: ["./src/index.ts", "./src/photon-worker.ts", "./src/claude-folder-worker.ts"],
+    entrypoints: [
+      "./src/index.ts",
+      "./src/photon-worker.ts",
+      "./src/claude-folder-worker.ts",
+      "./src/service-replacement-worker.ts",
+    ],
     tsconfig: "./tsconfig.json",
     plugins: [
       appAssetsPlugin,

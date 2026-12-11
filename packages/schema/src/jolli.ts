@@ -829,6 +829,8 @@ export const CourseTaskListing = Schema.Struct({
   standing: CourseTaskStanding,
   /** It can no longer be worked on; otherwise it is only unavailable for now (a closed assistant, an order wait). */
   readOnly: Schema.Boolean,
+  /** A known closure that explains why the task cannot be worked on here. */
+  reason: optional(Schema.Literals(["assignment-closed", "assistant-closed"])),
 })
 export const CourseAssignmentChoice = Schema.Struct({
   ...AssignmentSummary.fields,

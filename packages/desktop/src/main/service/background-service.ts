@@ -83,6 +83,8 @@ const ensure = Effect.fn("BackgroundService.ensure")(function* (mode: Background
     setup.client.Service.ensure({
       file: setup.file,
       version,
+      reconnect: mode === "reconnect",
+      coordinatedReplacement: true,
       // A fixed port makes a second contender fail to bind and back off; port 0 never collides, so two
       // services could boot against the same database.
       command: [
@@ -126,7 +128,9 @@ const stop = Effect.fn("BackgroundService.stop")(function* () {
   if (reuse) return
   const client = yield* Effect.promise(() => import("@opencode/client/service"))
   yield* Effect.logInfo("stopping v2 background service on quit")
-  yield* Effect.tryPromise(() => client.Service.stop({ file: serviceFile(path, false), pty: "clear" })).pipe(
+  yield* Effect.tryPromise(() =>
+    client.Service.stop({ file: serviceFile(path, false), pty: "clear", preventAutomaticRestart: true }),
+  ).pipe(
     Effect.catch((error) => Effect.logError("failed to stop v2 background service on quit", { error })),
   )
 })

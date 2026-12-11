@@ -11,14 +11,17 @@ import {
   createLatest,
   Panel,
   Slot,
+  usePanel,
   type Plugin,
+  type ServerRef,
   type SessionRef,
 } from "@opencode/plugin/gui"
 import {
   BuiltinComposerPolicy,
   BuiltinSessionLabel,
-  BuiltinSidebar,
   BuiltinSessionScope,
+  BuiltinPage,
+  BuiltinSidebar,
   BuiltinSlot,
   builtinContext,
   onIdle,
@@ -29,9 +32,10 @@ import { Brand } from "@opencode/util/brand"
 import { displayLabel } from "@opencode/util/session-title-fallback"
 import { uuid } from "@opencode/util/uuid"
 import { Option, Schema } from "effect"
-import { createSignal, lazy, onCleanup, Show, Suspense } from "solid-js"
+import { createMemo, createRoot, createSignal, For, lazy, onCleanup, Show, Suspense } from "solid-js"
 import { createAccount } from "./account"
-import { standingLabel } from "./task-copy"
+import type { AssignmentTarget } from "./assignments"
+import { standingLabel, taskAccessLabel } from "./task-copy"
 import { readTaskHeading, TASK_POLL_MS, type CourseTaskInput } from "./task"
 import { JolliMain } from "./contract"
 import { createCourseStore, JOLLI_INTEGRATION } from "./course-store"
@@ -44,7 +48,10 @@ import type definition from "./index"
 import { HomeCourseHeader } from "./home-header"
 import { createCourseScope } from "./scope"
 import { createShares, ShareButton } from "./share"
-import { JolliSidebar } from "./sidebar"
+import { createSidebarNavigation, JolliSidebar } from "./sidebar"
+import { createGroupFeedQueue } from "./group/feed"
+import { createGroupChats, type GroupChats } from "./group/chats"
+import { notesByPrompt } from "./coaching"
 import { createStarts } from "./starts"
 import type { StartFailure } from "./start-machine"
 
@@ -56,12 +63,16 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const AssignmentsDialog = lazy(() => import("./assignments"))
   const SharePanel = lazy(() => import("./share-panel"))
   const AnswerSources = lazy(() => import("./sources"))
+  const GroupWorkspace = lazy(() => import("./group/workspace"))
+  const BriefDialog = lazy(() => import("./brief"))
+  const groupFeed = createGroupFeedQueue()
 
   onCleanup(
     onIdle(() => {
       void AssignmentsDialog.preload()
       void SharePanel.preload()
       void AnswerSources.preload()
+      void BriefDialog.preload()
     }),
   )
 
@@ -83,6 +94,15 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     return !!local && !!builtin.interactive(local.id)
   }
 
+  const remoteCourse = (connection: ServerRef | undefined, sessionID: string) =>
+    !!connection && !connection.builtin && !!courseBindingOf(connection.data.session.get(sessionID))
+
+  const remoteCourseActive = () => {
+    const current = ctx.sessions.current()
+
+    return !!current && remoteCourse(current.server, current.id)
+  }
+
   // Where the person is working: the routed session's directory, or the most recent project. New drafts open there, and
   // a task starts there, as the app's assignments command did with the open session's location.
   const workDirectory = () => {
@@ -92,8 +112,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     const current = ctx.sessions.current()
 
     return (
-      (current?.server.id === local.id ? current.location?.directory : undefined) ??
-      local.data.project.list()[0]?.canonical
+      (current?.server.id === local.id ? current.location?.directory : undefined) ?? builtin.projects(local.id)[0]?.worktree
     )
   }
 
@@ -172,10 +191,8 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const starts = createStarts({
     server,
     courses,
-    opened: (serverID, sessionID, draftID) => {
-      ctx.tabs.open({ server: serverID, id: sessionID }, { focus: true })
-      // The session replaces the draft it started from, as sending a prompt does.
-      builtin.layout.closeDraft(draftID)
+    opened: (draftID, sessionID) => {
+      builtin.layout.completeDraft(draftID, sessionID)
       courses.draft.forget(draftID)
     },
     notify: (failure) => ctx.toast.show({ variant: "error", title: failureTitle(failure) }),
@@ -183,6 +200,32 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   })
 
   const scope = createCourseScope({ ctx, server, courses })
+
+  // Keep the last confirmed account through reconnects. A known logout or replacement retires its draft composers.
+  let previousConnection: string | undefined
+  createKeyed(
+    () => {
+      const connection = courses.connection()
+
+      return connection === undefined ? undefined : { connection }
+    },
+    ({ connection }) => {
+      const retired = previousConnection && previousConnection !== connection
+      previousConnection = connection ?? undefined
+
+      if (!retired) return
+      scope.clear()
+      const local = server()
+
+      if (!local || !enabled()) return
+      builtin.layout.resetDrafts(local.id, (directory) => {
+        const flags = local.data.location.flags.list({ directory }) ?? local.data.location.flags.list()
+
+        return flags?.jolli_session === true
+      })
+    },
+    { equals: (previous, next) => previous.connection === next.connection },
+  )
 
   // The projects a course session can start in, most recent first.
   createKeyed(
@@ -251,8 +294,8 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
         .then((answer) => answer.output)
     })
 
-  /** Opens the course assignments, at one assignment when a sidebar row names it. */
-  const openAssignments = (initial?: { readonly courseId: string; readonly id: string }) => {
+  /** Opens the course assignments, at one assignment when a sidebar row or task header names it. */
+  const openAssignments = (initial?: AssignmentTarget) => {
     const local = server()
     // The task a person starts here opens where they are working; the dialog keeps that place while it is open.
     const call = local && courseTask(local.id, workLocation())
@@ -276,8 +319,12 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     id: "assignments",
     title: ctx.t("command.assignments"),
     slash: { name: "assignments" },
-    enabled: assignmentsOn() && trusted() && courses.signedIn(),
-    run: () => openAssignments(),
+    enabled: remoteCourseActive() || (assignmentsOn() && trusted() && courses.signedIn()),
+    run: () => {
+      if (remoteCourseActive()) return void ctx.toast.show({ title: ctx.t("block.untrusted") })
+
+      openAssignments()
+    },
   }))
 
   ctx.add(BuiltinSessionScope, {
@@ -305,20 +352,94 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   // and open tabs whenever they do not, so the sidebar is never empty (the web app, a remote server, sign-in off).
   const drawsSidebar = () => enabled() && trusted() && courses.signedIn()
 
-  ctx.add(BuiltinSidebar, { active: drawsSidebar })
+  const groupAvailable = () => drawsSidebar() && !!server()?.data.location.flag("jolli_group_chat")
+  const openGroups = (id?: string) => builtin.layout.page("groups", id)
+
+  const groupIdentity = createMemo(
+    () => {
+      const local = server()
+      const account = courses.catalog.account
+
+      return local && groupAvailable() ? { local, account, data: local.data } : undefined
+    },
+    undefined,
+    { equals: (left, right) => left?.account === right?.account && left?.data === right?.data },
+  )
+
+  const [groups, setGroups] = createSignal<GroupChats>()
+  const [groupCourse, setGroupCourse] = createSignal<string>()
+  const [sidebar, setSidebar] = createSignal<ReturnType<typeof createSidebarNavigation>>()
+
+  createKeyed(
+    () => {
+      const local = server()
+
+      return drawsSidebar() && local ? local : undefined
+    },
+    (local) => {
+      setSidebar(createSidebarNavigation({ ctx, server: () => server() ?? local, scope, groups, openGroup: openGroups }))
+      onCleanup(() => setSidebar(undefined))
+    },
+    { equals: (left, right) => left.id === right.id },
+  )
+  ctx.add(BuiltinSidebar, {
+    active: drawsSidebar,
+    navigate: (offset) => sidebar()?.navigate(offset),
+  })
+
+  createKeyed(groupIdentity, (identity) => {
+    const chats = createGroupChats({ server: identity.local, courses, feed: groupFeed })
+
+    setGroups(chats)
+    onCleanup(() => setGroups(undefined))
+  })
+
+  const startGroup = (courseID?: string) => {
+    setGroupCourse(courseID)
+    openGroups()
+  }
+
+  ctx.add(BuiltinPage, {
+    id: "groups",
+    render: (input) => (
+      <Suspense fallback={<p class="p-4">{ctx.t("groupChat.loading")}</p>}>
+        <Show when={groups()} keyed fallback={<p class="p-4">{ctx.t("groupChat.unavailable")}</p>}>
+          {(chats) => (
+            <GroupWorkspace
+              ctx={ctx}
+              server={chats.server}
+              groups={chats}
+              item={input.item}
+              course={groupCourse()}
+              open={openGroups}
+              close={() => {
+                const local = server()
+
+                if (local) builtin.layout.home({ server: local.id })
+              }}
+            />
+          )}
+        </Show>
+      </Suspense>
+    ),
+  })
 
   ctx.add(BuiltinSlot, {
     at: "sidebar.section",
     render: () => (
-      <Show when={drawsSidebar() && server()}>
-        {(local) => (
+      <Show when={sidebar()}>
+        {(navigation) => (
           <JolliSidebar
             ctx={ctx}
-            server={local()}
+            navigation={navigation()}
+            server={navigation().server()}
             courses={courses}
             scope={scope}
+            groups={groups()}
+            openGroup={openGroups}
+            startGroup={startGroup}
             assignmentList={(() => {
-              const call = assignmentsOn() ? courseTask(local().id, workLocation()) : undefined
+              const call = assignmentsOn() ? courseTask(navigation().server().id, workLocation()) : undefined
 
               return (
                 call &&
@@ -386,7 +507,13 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
       return { jolli: { courseId: binding.courseId, assistantId: binding.assistantId } }
     },
     blocked: (input) => {
-      if (!local(input.target)) return undefined
+      if (!local(input.target)) {
+        if (input.target.type === "session" && remoteCourse(ctx.servers.get(input.target.server), input.target.sessionID))
+          return ctx.t("block.untrusted")
+
+        return undefined
+      }
+
       const binding = bindingOf(input.target)
 
       const reason = sendBlock({
@@ -428,24 +555,49 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
   ctx.add(BuiltinSlot, {
     at: "draft.composer",
-    render: (input) => (
-      <Show when={input.server === server()?.id && server()}>
-        {(local) => (
-          <DraftCourse
-            ctx={ctx}
-            input={input}
-            server={local()}
-            courses={courses}
-            sessions={sessions}
-            trusted={trusted()}
-            signIn={account.signIn}
-            switchAccount={() => void account.signOut({ switching: true })}
-            starting={() => starts.starting(input.draftID)}
-            start={(directory) => starts.start(input.draftID, directory)}
-          />
-        )}
-      </Show>
-    ),
+    render: (input) => {
+      const remote = () => {
+        const connection = ctx.servers.get(input.server)
+
+        return connection && !connection.builtin ? connection : undefined
+      }
+
+      const directory = () => input.directory ?? input.project
+
+      createKeyed(
+        () => {
+          const data = remote()?.data
+
+          return data && { data, directory: directory() }
+        },
+        (key) => void key.data.location.flags.sync({ directory: key.directory }).catch(() => undefined),
+        { equals: (previous, next) => previous.directory === next.directory && previous.data === next.data },
+      )
+
+      return (
+        <>
+          <Show when={remote()?.data.location.flag("jolli_session", { directory: directory() })}>
+            <p class="px-1 text-13 text-v2-text-text-secondary">{ctx.t("block.untrusted")}</p>
+          </Show>
+          <Show when={input.server === server()?.id && server()}>
+            {(local) => (
+              <DraftCourse
+                ctx={ctx}
+                input={input}
+                server={local()}
+                courses={courses}
+                sessions={sessions}
+                trusted={trusted()}
+                signIn={account.signIn}
+                switchAccount={() => void account.signOut({ switching: true })}
+                starting={() => starts.starting(input.draftID)}
+                start={(directory) => starts.start(input.draftID, directory)}
+              />
+            )}
+          </Show>
+        </>
+      )
+    },
   })
 
   // Who can read a course session on Jolli, per account: answers read as another account never show.
@@ -457,6 +609,75 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
     return !!info && !info.parentID && courses.signedIn() && !!courseBindingOf(info)
   }
+
+  const coachingOn = () => drawsSidebar() && !!server()?.data.location.flag("jolli_coaching")
+
+  const coaching = new WeakMap<ServerRef["data"], Map<string, ReturnType<typeof createCoachingNotes>>>()
+
+  function createCoachingNotes(data: ServerRef["data"], sessionID: string) {
+    return createRoot((dispose) => ({
+      dispose,
+      readers: 0,
+      notes: createMemo((previous: { account: string; notes: ReturnType<typeof notesByPrompt> } | undefined) => {
+        const account = courses.catalog.account
+
+        if (!account || !courses.signedIn() || !courses.catalog.loaded) return
+        const info = data.session.get(sessionID)
+        const binding = info && !info.parentID ? courseBindingOf(info) : undefined
+        const assistant = courses.assistant(binding?.assistantId)
+
+        if (!assistant) return
+        if (data.session.status(sessionID) !== "idle") return previous?.account === account ? previous : undefined
+
+        return { account, notes: notesByPrompt(data.session.message.list(sessionID), assistant, courses.catalog.modelTiers) }
+      }),
+    }))
+  }
+
+  const watchCoaching = (session: SessionRef) => {
+    if (session.server.id !== server()?.id) return
+    const data = session.server.data
+    const sessionID = session.id
+    const sessions = coaching.get(data) ?? new Map<string, ReturnType<typeof createCoachingNotes>>()
+    const entry = sessions.get(sessionID) ?? createCoachingNotes(data, sessionID)
+
+    coaching.set(data, sessions)
+    sessions.set(sessionID, entry)
+    entry.readers += 1
+    onCleanup(() => {
+      entry.readers -= 1
+
+      if (entry.readers > 0) return
+      sessions.delete(sessionID)
+      entry.dispose()
+    })
+
+    return entry.notes
+  }
+
+  ctx.add(BuiltinSlot, (): BuiltinSlot | undefined =>
+    coachingOn()
+      ? {
+          at: "session.answer.end",
+          render: (input) => {
+            const notes = createMemo(() => watchCoaching(input.session))
+
+            return (
+              <Show when={notes()?.()?.notes.get(input.userMessageID)}>
+                {(items) => (
+                  <details class="mx-4 mb-2 rounded border border-v2-border-border-muted px-3 py-2 text-13-regular md:mx-6">
+                    <summary class="cursor-pointer">{ctx.t("coaching.notes")}</summary>
+                    <ul class="flex flex-col gap-2 pt-2">
+                      <For each={items()}>{(item) => <li>{item.text}</li>}</For>
+                    </ul>
+                  </details>
+                )}
+              </Show>
+            )
+          },
+        }
+      : undefined,
+  )
 
   const openShare = (session: SessionRef) => ctx.layout.open(`${ctx.id}:share`, session, { tab: "select" })
 
@@ -522,40 +743,49 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     }
   })
 
-  // A course session's brief and opening message, behind one button in its title row.
+  const briefBinding = (session: SessionRef) =>
+    session.server.id === server()?.id ? courseBindingOf(session.server.data.session.get(session.id)) : undefined
+
+  function BriefButton(props: { session: SessionRef }) {
+    const open = () => {
+      const session = props.session
+      const binding = briefBinding(session)
+
+      if (!binding) return
+      const assistant = courses.assistant(binding.assistantId)
+
+      ctx.dialogs.open(() => (
+        <Suspense>
+          <BriefDialog
+            ctx={ctx}
+            session={session}
+            title={assistant?.name ?? ctx.t("header.brief")}
+            brief={assistant?.brief}
+          />
+        </Suspense>
+      ))
+    }
+
+    return (
+      <Show when={briefBinding(props.session)}>
+        <ctx.ui.Button class="shrink-0" size="small" variant="ghost-muted" onClick={open}>
+          {ctx.t("header.brief")}
+        </ctx.ui.Button>
+      </Show>
+    )
+  }
+
+  ctx.add(BuiltinSlot, {
+    at: "session.narrow.header",
+    render: (input) => <BriefButton session={input.session} />,
+  })
+
   ctx.add(Slot, {
     at: "session.header",
-    render: (input) => {
-      const binding = () =>
-        input.session.server.id === server()?.id
-          ? courseBindingOf(input.session.server.data.session.get(input.session.id))
-          : undefined
-
-      const show = async () => {
-        const assistant = courses.assistant(binding()?.assistantId)
-
-        const opened = await input.session.server.client.experimental.jolli.session
-          .get({ sessionID: input.session.id })
-          .catch(() => undefined)
-
-        if (ctx.signal.aborted) return
-
-        await ctx.dialogs.alert({
-          title: assistant?.name ?? ctx.t("header.brief"),
-          description: [
-            assistant?.brief && `${ctx.t("header.brief")}: ${assistant.brief}`,
-            opened?.opener && `${ctx.t("header.opener")}: ${opened.opener}`,
-          ]
-            .filter(Boolean)
-            .join("\n\n"),
-        })
-      }
-
-      return (
-        <Show when={binding()}>
-          <ctx.ui.Button size="small" variant="ghost-muted" onClick={() => void show()}>
-            {ctx.t("header.brief")}
-          </ctx.ui.Button>
+    render: (input) => (
+      <>
+        <BriefButton session={input.session} />
+        <Show when={briefBinding(input.session)}>
           <Show when={courseSession(input.session)}>
             <ShareButton
               ctx={ctx}
@@ -566,8 +796,8 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
             />
           </Show>
         </Show>
-      )
-    },
+      </>
+    ),
   })
 
   // As in v1, a session with no course says so above its composer, with the way to a new one: it cannot send.
@@ -600,6 +830,18 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   ctx.add(ComposerPill, {
     id: "course",
     show: (input) => {
+      if (remoteCourse(input.session.server, input.session.id)) {
+        const message = ctx.t("block.untrusted")
+
+        return {
+          label: ctx.t("block.untrusted.short"),
+          title: message,
+          icon: "warning",
+          tone: "warning",
+          run: () => ctx.toast.show({ title: message }),
+        }
+      }
+
       if (input.session.server.id !== server()?.id) return undefined
       const binding = courseBindingOf(input.session.server.data.session.get(input.session.id))
       const course = courses.course(binding?.courseId)
@@ -689,10 +931,13 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
       if (heading.access === "workable") return { label, run: () => openAssignments() }
 
+      const readOnly = heading.access === "read-only"
+      const access = taskAccessLabel(ctx.t, readOnly, heading.reason)
+
       return {
-        label,
-        title: heading.access === "read-only" ? ctx.t("task.readOnly") : ctx.t("task.unavailable"),
-        run: () => openAssignments(),
+        label: `${access} · ${heading.title}`,
+        title: `${access} · ${heading.title} · ${ctx.t(readOnly ? "task.readOnly" : "task.unavailable")}`,
+        run: () => openAssignments(heading.assignment),
       }
     },
   })
@@ -711,11 +956,17 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
       return sourceTabs
     },
-    render: (props) => (
-      <Suspense>
-        <AnswerSources ctx={ctx} session={props.session} />
-      </Suspense>
-    ),
+    render: (props) => {
+      const frame = usePanel()
+
+      return (
+        <Suspense>
+          <Show when={frame.visible() && props.session.key} keyed>
+            <AnswerSources ctx={ctx} session={props.session} />
+          </Show>
+        </Suspense>
+      )
+    },
   })
 
   // The bottom of the sidebar: the projects, and who is signed in with the account's menu, as in v1.

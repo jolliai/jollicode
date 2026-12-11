@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import type { SessionInfo } from "@opencode/client/promise"
+import { QueryClient } from "@tanstack/solid-query"
 import { SESSION_RECENT_LIMIT, SESSION_RECENT_WINDOW } from "@/runtime/server/global-sync/types"
 import { mergeRootSessionIndex } from "@/runtime/server/session-index"
+import { ServerKey } from "@/runtime/server/persistence"
 import {
   HOME_SESSION_INDEX_LIMIT,
   HOME_SESSION_LIMIT,
@@ -11,6 +13,7 @@ import {
   parseHomeSessionIndex,
   retainHomeSessions,
 } from "./index"
+import { scopeSessionsQuery } from "./queries"
 
 const session = (id: string, input: Partial<SessionInfo> = {}) =>
   // SAFETY: fixtures spell every other field of the info they model, and each test only reads those fields.
@@ -27,6 +30,60 @@ const session = (id: string, input: Partial<SessionInfo> = {}) =>
 const now = Date.now()
 
 const minute = 60_000
+
+test("scoped Home shows the first page while reading the rest of its 500-session search index", async () => {
+  const client = new QueryClient()
+  const nextRequested = Promise.withResolvers<void>()
+  const remaining = Promise.withResolvers<void>()
+  const first = Array.from({ length: 200 }, (_, index) => session(`first-${index}`))
+  const second = Array.from({ length: 200 }, (_, index) => session(`second-${index}`))
+  const third = Array.from({ length: 100 }, (_, index) => session(`third-${index}`))
+
+  const options = scopeSessionsQuery(
+    ServerKey.make("sidecar"),
+    {
+      active: () => "course",
+      matches: () => true,
+      async load(input) {
+        expect(input.scope).toBe("course")
+
+        if (!input.cursor) {
+          expect(input.limit).toBe(500)
+
+          return { data: first, next: "second" }
+        }
+
+        if (input.cursor === "second") {
+          expect(input.limit).toBe(300)
+          nextRequested.resolve()
+          await remaining.promise
+
+          return { data: second, next: "third" }
+        }
+
+        expect(input.cursor).toBe("third")
+        expect(input.limit).toBe(100)
+
+        return { data: third }
+      },
+    },
+    "course",
+    HOME_SESSION_PAGE_LIMIT,
+  )
+
+  const pending = client.fetchQuery(options)
+
+  try {
+    await nextRequested.promise
+    expect(client.getQueryData(options.queryKey)).toEqual({ sessions: first, complete: false })
+    remaining.resolve()
+    expect(await pending).toEqual({ sessions: [...first, ...second, ...third], complete: true })
+  } finally {
+    remaining.resolve()
+    await pending.catch(() => undefined)
+    client.clear()
+  }
+})
 
 // One session per minute going back from `now`; index 0 is the newest, which
 // is the server's list order.

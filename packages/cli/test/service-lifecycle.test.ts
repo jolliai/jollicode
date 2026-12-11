@@ -1,5 +1,7 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { Service } from "@opencode/client/effect/service"
+import { ensure } from "@opencode/client/service"
+import { Brand } from "@opencode/util/brand"
 import { expect, test } from "bun:test"
 import { Effect, Schema } from "effect"
 import fs from "node:fs/promises"
@@ -24,7 +26,7 @@ serviceTest(
     await Promise.all([
       cli(home, "service", "start"),
       cli(home, "service", "start"),
-      ...Array.from({ length: 3 }, () => ensure(home, OPENCODE_VERSION)),
+      ...Array.from({ length: 3 }, () => ensureWithEffect(home, OPENCODE_VERSION)),
     ])
 
     await settled(home)
@@ -37,15 +39,15 @@ serviceTest(
   "racing restarts during concurrent starts leave one new server",
   async () => {
     await using home = await serviceHome()
-    await ensure(home)
+    await ensureWithEffect(home)
     const before = await settled(home)
 
     await Promise.all([
       cli(home, "service", "restart"),
       cli(home, "service", "restart"),
       cli(home, "service", "start"),
-      ensure(home),
-      ensure(home),
+      ensureWithEffect(home),
+      ensureWithEffect(home),
     ])
 
     const after = await steady(home)
@@ -66,13 +68,60 @@ serviceTest(
     )
     const before = await settled(home, "2.0.0-old")
 
-    await Promise.all([ensure(home), cli(home, "service", "start")])
+    await Promise.all([ensureWithEffect(home), cli(home, "service", "start")])
     expect((await settled(home, "2.0.0-old")).pid).toBe(before.pid)
 
-    await Promise.all([ensure(home, OPENCODE_VERSION), ensure(home), cli(home, "service", "start")])
+    await Promise.all([ensureWithEffect(home, OPENCODE_VERSION), ensureWithEffect(home), cli(home, "service", "start")])
 
     const after = await settled(home)
     expect(after.pid).not.toBe(before.pid)
+    await old.exited
+    await stopped(home)
+  },
+  120_000,
+)
+
+serviceTest(
+  "a coordinated replacement keeps a reconnecting client waiting for the new owner",
+  async () => {
+    await using home = await serviceHome()
+    await using old = Bun.spawn(
+      [process.execPath, "--define", 'OPENCODE_VERSION:"2.0.0-old"', home.entry, "serve", "--service"],
+      { env: home.env, stdout: "ignore", stderr: "inherit" },
+    )
+    const before = await settled(home, "2.0.0-old")
+    const desktop = ensure({
+      file: home.registration,
+      version: OPENCODE_VERSION,
+      command: [process.execPath, home.entry, "serve", "--service"],
+      env: home.env,
+      coordinatedReplacement: true,
+    })
+    const pending = await Promise.race([
+      until(async () => {
+        const info = (await snapshot(home)).info
+        return info?.pending ? info : undefined
+      }),
+      desktop.then(() => {
+        throw new Error("The replacement skipped the waiting registration")
+      }),
+    ])
+    const reconnectStarts: string[] = []
+    const reconnect = Effect.runPromise(
+      Service.ensure({
+        file: home.registration,
+        command: [process.execPath, "--define", 'OPENCODE_VERSION:"2.0.0-old"', home.entry, "serve", "--service"],
+        env: home.env,
+        onStart: (reason) => reconnectStarts.push(reason),
+      }).pipe(Effect.provide(NodeFileSystem.layer)),
+    )
+
+    expect(await desktop).toEqual(await reconnect)
+    expect(reconnectStarts).toEqual([])
+    const after = await settled(home)
+    expect(after.pid).toBe(pending.pid)
+    expect(after.pid).not.toBe(before.pid)
+    expect(after.pending).toBeUndefined()
     await old.exited
     await stopped(home)
   },
@@ -95,10 +144,10 @@ serviceTest(
     await until(() => snapshot(home).then((state) => state.info))
 
     await expect(cli(home, "service", "start")).rejects.toThrow("incompatible health protocol")
-    await expect(ensure(home)).rejects.toThrow("incompatible health protocol")
+    await expect(ensureWithEffect(home)).rejects.toThrow("incompatible health protocol")
     expect(old.exitCode).toBe(null)
 
-    await ensure(home, OPENCODE_VERSION)
+    await ensureWithEffect(home, OPENCODE_VERSION)
     await old.exited
     await settled(home)
     await stopped(home)
@@ -137,7 +186,7 @@ serviceTest(
   "a damaged registration and then a crash each end with one replacement server",
   async () => {
     await using home = await serviceHome()
-    await ensure(home)
+    await ensureWithEffect(home)
     const original = await settled(home)
 
     // The original server keeps the port until its registration self-check notices the damage.
@@ -217,7 +266,7 @@ async function cli(home: Home, ...args: string[]) {
   return stdout.trim()
 }
 
-function ensure(home: Home, version?: string) {
+function ensureWithEffect(home: Home, version?: string) {
   return Effect.runPromise(
     Service.ensure({
       file: home.registration,
@@ -263,7 +312,10 @@ async function observe(home: Home, accept: (state: Snapshot) => boolean) {
   while (true) {
     const state = await snapshot(home)
     if (accept(state)) return state
-    if (Date.now() >= deadline) throw new Error(`Service did not settle: ${JSON.stringify(state)}`)
+    if (Date.now() >= deadline)
+      throw new Error(
+        `Service did not settle: ${JSON.stringify({ pid: state.info?.pid, version: state.info?.version, servers: state.servers })}`,
+      )
     await Bun.sleep(100)
   }
 }
@@ -301,7 +353,9 @@ async function snapshot(home: Home) {
           headers: Service.headers({
             url: info.url,
             auth:
-              info.password === undefined ? undefined : { type: "basic", username: "jolli", password: info.password },
+              info.password === undefined
+                ? undefined
+                : { type: "basic", username: Brand.authUsername, password: info.password },
           }),
           signal: AbortSignal.timeout(1_000),
         })

@@ -354,11 +354,15 @@ export function createWslRuntime(t: MainContext["t"], useLocalCli = false) {
         ? `if [ -x "${localCliPath}" ]; then printf '%s\\n' "${localCliPath}"; fi`
         : discoverScript()
 
-      return firstLine((await runWslSh(script, distro, opts)).stdout)
+      const result = await runWslSh(script, distro, opts)
+      requireSuccess(result, t("error.executeDistro"))
+
+      return firstLine(result.stdout)
     },
 
     async readCliVersion(command: string, distro: string, opts?: RunWslOptions) {
       const result = await runWslSh(versionScript(shellEscape(command)), distro, opts)
+      requireSuccess(result, t("error.executeDistro"))
 
       return parseVersion(result.stdout)
     },

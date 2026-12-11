@@ -22090,6 +22090,9 @@
               "jolli_login": {
                 "type": "boolean"
               },
+              "jolli_coaching": {
+                "type": "boolean"
+              },
               "jolli_group_chat": {
                 "type": "boolean"
               },

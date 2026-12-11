@@ -15,7 +15,7 @@ const clients = [
     ensure: (options: EnsureOptions) => Effect.runPromise(effect(options).pipe(Effect.provide(NodeFileSystem.layer))),
     stop: (options: StopOptions) => Effect.runPromise(Service.stop(options).pipe(Effect.provide(NodeFileSystem.layer))),
   },
-]
+] as const
 
 for (const client of clients) {
   for (const policy of [
@@ -31,6 +31,7 @@ for (const client of clients) {
       const starts: EnsureReason[] = []
       const options = {
         file: fixture.registration,
+        reconnect: true,
         version: policy.version,
         command: fixture.command("record-start"),
         onStart: (reason: EnsureReason) => starts.push(reason),
@@ -90,5 +91,31 @@ for (const client of clients) {
     expect(await owner.exited).toBe(stoppedExitCode)
     expect(await fixture.signal()).toBe(stopSignal)
     expect(await Bun.file(fixture.registration).exists()).toBe(false)
+  })
+}
+
+for (const [stopper, reconnecting] of [
+  [clients[0], clients[1]],
+  [clients[1], clients[0]],
+]) {
+  test(`${stopper.name} deliberate stop blocks ${reconnecting.name} reconnect until an explicit start`, async () => {
+    await using fixture = await serviceFixture()
+    const owner = fixture.spawn("compatible")
+    await fixture.waitForFile()
+    await stopper.stop({ file: fixture.registration, preventAutomaticRestart: true })
+    expect(await owner.exited).toBe(stoppedExitCode)
+
+    const file = fixture.registration
+    await expect(reconnecting.ensure({ file, reconnect: true, command: fixture.command("record-start") })).rejects.toThrow(
+      "Background service was stopped",
+    )
+    expect(await Bun.file(file).exists()).toBe(false)
+    expect(await Bun.file(file + ".started").exists()).toBe(false)
+
+    const restarted = await stopper.ensure({ file, command: fixture.command("compatible") })
+    const registration = await Bun.file(file).json()
+    fixture.track(registration.pid)
+    expect(registration.pid).not.toBe(owner.pid)
+    expect((await reconnecting.ensure({ file, reconnect: true })).url).toBe(restarted.url)
   })
 }

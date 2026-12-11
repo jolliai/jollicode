@@ -1,4 +1,5 @@
 import type { SessionInfo } from "@opencode/client/promise"
+import { Brand } from "@opencode/util/brand"
 import {
   BuiltinComposerPolicy,
   BuiltinSessionLabel,
@@ -31,6 +32,20 @@ export function useBuiltinSidebar() {
   const host = usePluginHost()
 
   return () => builtinItem(host.items(BuiltinSidebar), host.builtin)?.active() ?? false
+}
+
+/** Lets the sidebar that replaces the app's rows own Previous and Next, including its filters and other record kinds. */
+export function useBuiltinSidebarNavigation() {
+  const host = usePluginHost()
+
+  return (offset: -1 | 1) => {
+    const sidebar = builtinItem(host.items(BuiltinSidebar), host.builtin)
+
+    if (!Brand.builtinSidebar || !sidebar?.active() || !sidebar.navigate) return false
+    sidebar.navigate(offset)
+
+    return true
+  }
 }
 
 /** The built-in's session scope for Home, or undefined when none sets one. Reactive. */

@@ -93,11 +93,11 @@ HTTP 与插件宿主的 session.update 均先执行 metadata 设置，再修改�
 
 异常补偿 Reset 首次立即发出；一秒窗口内的重复异常合并为一次尾随 Reset，确保窗口内丢弃的后续批次仍有最终重读通知。尾随发送前重新核验身份，不复用先前的 sameAccount 结论。账号切换或同账号重新授权会取消旧恢复窗口并立即通知，不受异常抑制影响；计时器随 feed scope 关闭。持续身份读取失败仍会在新帧及重连进入前被拦截。
 
-阶段八客户端必须在 server.connected 后重新 subscribe、watch 并重读，离开群聊界面但保留事件流时调用 unsubscribe（TUI 不接群聊）；subscribe 成功后先刷新一次列表，补足显式订阅前的通知空档。收到 changed 后重读聊天，收到 reset 后按 sameAccount 决定保留或清空账号视图。
+群聊 App 客户端必须在 server.connected 后重新 subscribe、watch 并重读，离开群聊界面但保留事件流时调用 unsubscribe（TUI 不接群聊）；subscribe 成功后先刷新一次列表，补足显式订阅前的通知空档。收到 changed 后重读聊天，收到 reset 后按 sameAccount 决定保留或清空账号视图。
 
 群聊列表先读取当前账号的目录缓存并立即提供在线或离线结果，同时在 API 服务 scope 内合并该身份的后台 host.load；请求不等待目录网络加载。后台加载保留现有 TTL 和共享刷新策略，但等待未完成的局部目录重试，以便在实际完成后通知。刷新前后核验完整身份，仅在 home、课程 ID 或代码改变时发送 listChanged，单纯时间戳或模型变化不触发列表重读。Core 的 groupEnvironment 仍按自身缓存请求 `/api/me/courses` 获取 home 和课程组织，并读取各租户的群聊开关。
 
-目录快照用于课程 ID 准入与完整性判断；在线 courseCode 来自 gateway 列表行，离线回退的 courseCode 才从目录补全。后台刷新完成前，缺少匹配快照时传 undefined，保留网关行计算的 courseId，但返回 complete:false，不删除离线副本。旧快照漏掉新课程时其行暂时为空 courseId；刷新完成后的 listChanged 促使阶段八客户端重读并恢复课程过滤与安全清理。刷新失败或期间换号不会发布旧身份通知，客户端继续保留可读的离线历史。
+目录快照用于课程 ID 准入与完整性判断；在线 courseCode 来自 gateway 列表行，离线回退的 courseCode 才从目录补全。后台刷新完成前，缺少匹配快照时传 undefined，保留网关行计算的 courseId，但返回 complete:false，不删除离线副本。旧快照漏掉新课程时其行暂时为空 courseId；刷新完成后的 listChanged 促使群聊 App 客户端重读并恢复课程过滤与安全清理。刷新失败或期间换号不会发布旧身份通知，客户端继续保留可读的离线历史。
 
 列表与 feed 的目录读取统一使用 lifecycle.matches，要求 lifecycle key 和 sameAccount 同时匹配；feed 调用目录回调前后仍核验 adapter 身份，不能借同账号重新授权复用旧凭据的在途通知。
 
@@ -185,7 +185,7 @@ metadata 绑定保护有意不加 feature flag：它是始终生效的数据完�
 | 6 | map 中同步 JSON schema 解码会把非 JSON JS 值变成 defect；普通坏 JSON 已在 authorized 内转为失败。后续统一使用带错误通道的解码。 |
 | 7 | 已删除第一次 knownGroupHome 预热，避免目录缓存读取故障直接阻止在线聊天；openChat 自己会读取并补齐 home，打开后的读取仍供缓存准入使用。未知 home 不覆盖已有离线副本，恢复 home 后再以正确课程 ID 更新。 |
 | 8 | group share.remove 当前用 HTTP 200 与业务 status 表达拒绝。SDK 仅按 HTTP 状态决定是否 reject，smoke 显式检查 body status；阶段七至八的产品调用方接入时必须遵守该契约。Session share 使用不同既有 schema，不能单凭字段差异认定回归。 |
-| 9 | 群聊 JSON 端点共用 `GroupChatAnswer`（v1 兼容层，OpenAPI 名 `Jolli.GroupChatResult`，以免与事件 `jolli.groupChat.answer` 在生成客户端中同名）。按端点拆分成功形状，留到阶段八 App 接入后按实际用法再定。 |
+| 9 | 群聊 JSON 端点共用 `GroupChatAnswer`（v1 兼容层，OpenAPI 名 `Jolli.GroupChatResult`，以免与事件 `jolli.groupChat.answer` 在生成客户端中同名）。按端点拆分成功形状，群聊 App 接入后按实际用法再定。 |
 | 10 | 懒加载 feed 节点手写 11 个接口成员的转发，包含后台目录完成通知 refreshList；接口新增成员时要同步补上，类型检查会报出遗漏。 |
 | 11 | 历史会话缺少 owner 时，重新认领需 gateway 核验；已有会话展示不以 start 为前置。阶段八须保留离线历史和显式重试 ID。相比修复前的第六阶段实现，该分支原本是 refused，并非离线直接 started；v1 的历史 opener 快返才不检查归属。 |
 | 12 | 已增加一秒异常恢复窗口：首次立即 Reset，重复故障合并并尾随补发；尾随重新核验身份，账号切换及同账号重新授权仍立即通知。 |

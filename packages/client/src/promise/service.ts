@@ -1,7 +1,9 @@
 import { readFile, rm } from "node:fs/promises"
 import type { DiscoverOptions, Endpoint, Info, EnsureOptions, StopOptions } from "../service.js"
+import { ServiceReconnectEnv, ServiceReplacementEnv } from "../service.js"
 import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
+import { ServiceStopIntent } from "../service-stop-intent.js"
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
 import { ServiceDefaults, decide, fallback, headers, probeResult, same } from "../service-probe.js"
@@ -25,11 +27,19 @@ export async function discover(options: DiscoverOptions = {}) {
 }
 
 /** Ensure a healthy, compatible local service is running. */
-export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
+export async function ensure(
+  options: EnsureOptions & {
+    /** Let a replacement-capable command claim the registration before retiring the old server. */
+    readonly coordinatedReplacement?: boolean
+  } = {},
+): Promise<Endpoint> {
+  const file = options.file ?? fallback()
+  if (!options.reconnect) await ServiceStopIntent.clear(file)
   const timing = ensureTiming(options)
   const deadline = Date.now() + timing.promiseTimeout
   const pool = contenderPool(timing)
   let timeouts: { readonly info: Info; readonly count: number } | undefined
+  let replacing: Info | undefined
   let announced = false
 
   const announce = (reason: "missing" | "version-mismatch", previousVersion?: string) => {
@@ -37,11 +47,24 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
     announced = true
     options.onStart?.(reason, previousVersion)
   }
-  const spawnContender = async () => {
+  const spawnContender = async (source?: Info) => {
     const [command, ...args] = options.command ?? [ServiceDefaults.executable, "serve", "--service"]
     if (command === undefined) throw new Error("Missing service command")
+    const env = await PtyHandoff.environment(file, options.env)
+    if (options.reconnect) await ServiceStopIntent.check(file)
     try {
-      return spawnServiceContender(command, args, await PtyHandoff.environment(options.file ?? fallback(), options.env))
+      return spawnServiceContender(command, args, {
+        ...env,
+        [ServiceReconnectEnv]: options.reconnect ? "1" : undefined,
+        [ServiceReplacementEnv]:
+          source &&
+          JSON.stringify({
+            id: source.id,
+            version: source.version,
+            pid: source.pid,
+            url: source.url,
+          }),
+      })
     } catch (cause) {
       throw new Error("Failed to start server", { cause })
     }
@@ -52,6 +75,8 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
       if (Date.now() >= deadline)
         throw pool.failure() ?? new Error("Timed out waiting for the background service to start")
       const registration = await registered(options.file, timing.requestTimeout)
+      if (options.reconnect) await ServiceStopIntent.check(file)
+      if (!registration.timedOut || registration.info === undefined) timeouts = undefined
       if (registration.timedOut && registration.info !== undefined) {
         timeouts = {
           info: registration.info,
@@ -66,8 +91,16 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
           pool.recruitNow()
           timeouts = undefined
         }
-      } else timeouts = undefined
+      }
 
+      if (registration.service === undefined) {
+        const failed = pool.reap()
+        if (failed !== undefined) throw failed
+        if (pool.shouldRecruit(registration.info !== undefined)) {
+          announce("missing")
+          pool.add(await spawnContender())
+        }
+      }
       if (registration.service !== undefined) {
         pool.serviceAnswered()
         const service = registration.service
@@ -81,15 +114,19 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
           announce("version-mismatch", service.version)
           if (service.state !== "ready")
             console.warn("Background service is not ready; replacement cannot preserve persistent terminals")
-          await stop({ file: options.file, pty: decision.pty }).catch(() => undefined)
-          pool.evict(service.info.pid)
-        }
-      } else {
-        const failed = pool.reap()
-        if (failed !== undefined) throw failed
-        if (pool.shouldRecruit(registration.info !== undefined)) {
-          announce("missing")
-          pool.add(await spawnContender())
+          if (options.coordinatedReplacement) {
+            const failed = pool.reap()
+            if (failed !== undefined) throw failed
+            if (replacing === undefined || !same(replacing, service.info)) {
+              await prepareTerminals(file, service.info, decision.pty)
+              pool.add(await spawnContender(service.info))
+              replacing = service.info
+            }
+          }
+          if (!options.coordinatedReplacement) {
+            await stop({ file: options.file, pty: decision.pty }).catch(() => undefined)
+            pool.evict(service.info.pid)
+          }
         }
       }
       await delay(timing.pollInterval)
@@ -101,14 +138,21 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
 
 /** Stop the registered local service. */
 export async function stop(options: StopOptions = {}) {
+  const file = options.file ?? fallback()
+  // Publish before disconnecting any clients so their first reconnect sees the intent.
+  if (options.preventAutomaticRestart) await ServiceStopIntent.mark(file)
   const info = await read(options.file)
+  await prepareTerminals(file, info, options.pty)
+  if (info !== undefined) await terminate(info, options, ensureTiming(options))
+}
+
+async function prepareTerminals(file: string, info?: Info, pty?: StopOptions["pty"]) {
   // Terminal handoff is best-effort; it must never keep the old service running.
   await (
-    options.pty === "handoff" && info !== undefined
-      ? PtyHandoff.prepare(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
-      : PtyHandoff.clear(options.file ?? fallback())
+    pty === "handoff" && info !== undefined
+      ? PtyHandoff.prepare(file, info, defaultEnsureTiming.requestTimeout)
+      : PtyHandoff.clear(file)
   ).catch((cause: unknown) => console.warn("Failed to prepare persistent terminals for replacement", cause))
-  if (info !== undefined) await terminate(info, options, ensureTiming(options))
 }
 
 async function read(file?: string) {

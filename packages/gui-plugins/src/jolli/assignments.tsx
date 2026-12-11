@@ -12,11 +12,13 @@ import { Schema } from "effect"
 import { For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import type definition from "./index"
-import { assignmentDescription, standingLabel } from "./task-copy"
+import { assignmentDescription, standingLabel, taskAccessLabel } from "./task-copy"
 import { transitionAssignments, type AssignmentsState } from "./assignments-machine"
 import type { CourseTaskInput, CourseTaskOutput } from "./task"
 
 type Assignment = typeof Jolli.CourseAssignmentChoice.Type
+
+export type AssignmentTarget = Pick<Assignment, "courseId" | "id"> | Assignment
 
 type Task = typeof Jolli.CourseTaskChoice.Type
 
@@ -29,6 +31,7 @@ const list = Schema.decodeUnknownSync(
 const details = Schema.decodeUnknownSync(
   Schema.Union([
     Schema.Struct({
+      assignment: Schema.optionalKey(Jolli.CourseAssignmentChoice),
       tasks: Schema.Array(Jolli.CourseTaskChoice),
       unavailable: Schema.optionalKey(Schema.Array(Jolli.CourseTaskListing)),
       group: Schema.optionalKey(Jolli.CourseAssignmentGroup),
@@ -52,8 +55,8 @@ export default function AssignmentsDialog(props: {
   ) => Promise<CourseTaskOutput>
   /** Opens a task's session. */
   readonly open: (sessionID: string) => void
-  /** The assignment to show first, as the sidebar row that opened the dialog names it. */
-  readonly initial?: { readonly courseId: string; readonly id: string }
+  /** The assignment named by the sidebar or task header. Closed assignments may be absent from the list. */
+  readonly initial?: AssignmentTarget
   /** An assignment was turned in or a task started, so lists of what is left may read differently. */
   readonly changed: () => void
 }) {
@@ -93,9 +96,13 @@ export default function AssignmentsDialog(props: {
         if ("error" in items) throw new Error(items.error)
         dispatch({ type: "loaded", items: items.assignments })
 
-        const initial = items.assignments.find(
-          (item) => item.courseId === props.initial?.courseId && item.id === props.initial.id,
-        )
+        const target = props.initial
+
+        if (!target) return
+
+        const initial =
+          items.assignments.find((item) => item.courseId === target.courseId && item.id === target.id) ??
+          ("title" in target ? target : undefined)
 
         if (initial) select(initial)
       })
@@ -275,13 +282,17 @@ export default function AssignmentsDialog(props: {
             {(value) => (
               <>
                 <div class="flex flex-col gap-1">
-                  <h3 class="text-14 font-medium">{value.item.title}</h3>
-                  <p class="text-12 text-v2-text-text-tertiary">{assignmentDescription(ctx.t, value.item)}</p>
+                  <h3 class="text-14 font-medium">{(value.view.assignment ?? value.item).title}</h3>
+                  <p class="text-12 text-v2-text-text-tertiary">
+                    {assignmentDescription(ctx.t, value.view.assignment ?? value.item)}
+                  </p>
                   <For each={[...(value.view.group?.lines ?? []), ...(value.view.group?.submitted ?? [])]}>
                     {(line) => <p class="text-12 text-v2-text-text-secondary">{line}</p>}
                   </For>
                 </div>
-                <Show when={value.view.turnIn.status !== "submitted"}>
+                <Show
+                  when={value.view.turnIn.status !== "submitted" || value.view.unavailable?.some((task) => task.reason)}
+                >
                   <div class="flex flex-col divide-y divide-v2-border-border-base rounded-lg border border-v2-border-border-base">
                     <For each={value.view.tasks}>
                       {(task) => (
@@ -312,10 +323,24 @@ export default function AssignmentsDialog(props: {
                       )}
                     </For>
                     {/* Tasks that cannot be started here, with the reason. */}
-                    <For each={value.view.unavailable}>
+                    <For
+                      each={value.view.unavailable?.filter(
+                        (task) => value.view.turnIn.status !== "submitted" || task.reason,
+                      )}
+                    >
                       {(listing) => (
                         <div class="flex min-h-12 flex-col justify-center gap-0.5 px-3 py-2 text-v2-text-text-tertiary">
                           <span class="truncate">{listing.title}</span>
+                          <Show
+                            when={
+                              listing.reason ||
+                              listing.standing.kind === "in-progress" ||
+                              listing.standing.kind === "not-started" ||
+                              listing.standing.kind === "elsewhere"
+                            }
+                          >
+                            <span class="text-12">{taskAccessLabel(ctx.t, listing.readOnly, listing.reason)}</span>
+                          </Show>
                           <span class="truncate text-12">{standingLabel(ctx.t, listing.standing)}</span>
                         </div>
                       )}

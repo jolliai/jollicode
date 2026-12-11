@@ -15,6 +15,7 @@ import Shell from "@/shell/shell"
 import { useTabs } from "@/shell/tabs/tabs"
 import { requireServerKey } from "./session"
 import { PluginAttachment } from "@/runtime/plugin/root"
+import { PluginPage } from "@/runtime/plugin/render"
 
 export const File = lazy(() => import("@opencode/session-ui/file").then((module) => ({ default: module.File })))
 
@@ -83,9 +84,32 @@ export function AppRoutes() {
         )}
       />
       <Route path="/new-session" component={DraftRoute} />
+      <Route path="/extension/:plugin/:page/:item?" component={ExtensionRoute} />
       {Lab && <Route path="/components" component={Lab} />}
     </Route>
   )
+}
+
+function ExtensionRoute() {
+  const params = useParams<{ plugin: string; page: string; item?: string }>()
+
+  return (
+    <PluginPage
+      plugin={decodePageSegment(params.plugin)}
+      page={decodePageSegment(params.page)}
+      item={decodePageSegment(params.item)}
+    />
+  )
+}
+
+function decodePageSegment(segment: string | undefined) {
+  if (segment === undefined) return
+
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return undefined
+  }
 }
 
 function TargetServerRoute(props: ParentProps) {

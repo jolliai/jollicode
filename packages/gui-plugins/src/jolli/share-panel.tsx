@@ -44,7 +44,8 @@ export default function SharePanel(props: {
   )
 
   const answer = () => props.shares.full(key())
-  const readers = () => answer()?.readers ?? []
+  const unsynced = () => answer()?.status === "unsynced"
+  const readers = () => (unsynced() ? [] : (answer()?.readers ?? []))
   const candidates = createMemo(() => shareCandidates(answer()?.members ?? [], readers()))
   const matched = createMemo(() => matchCandidates(candidates(), search()))
   const staff = () => matched().filter((member) => member.kind === "staff")
@@ -61,7 +62,7 @@ export default function SharePanel(props: {
 
   /** Runs one write at a time; each write's answer lands as it comes, so a run refused halfway shows what did land. */
   const run = (task: () => Promise<Jolli.SessionShare | undefined>) => {
-    if (busy()) return
+    if (busy() || unsynced()) return
     setBusy(true)
     setRefusal(undefined)
     void task()
@@ -219,7 +220,7 @@ export default function SharePanel(props: {
           </ctx.ui.Button>
         </Match>
         {/* A session the gateway has not seen yet, and one in no course, have nothing to share yet. */}
-        <Match when={answer()?.status === "unsynced"}>
+        <Match when={unsynced()}>
           <p>{ctx.t("share.unsynced")}</p>
           {people}
         </Match>

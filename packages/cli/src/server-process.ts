@@ -3,7 +3,7 @@ export * as ServerProcess from "./server-process"
 import { Brand } from "@opencode/util/brand"
 import { BrandEnv } from "@opencode/util/brand-env"
 import { NodeServices } from "@effect/platform-node"
-import { Service } from "@opencode/client/effect/service"
+import { Service, ServiceReconnectEnv, ServiceReplacementEnv, ServiceStopIntent } from "@opencode/client/effect/service"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
 import { WindowsInteraction } from "@opencode/util/windows-interaction"
@@ -61,6 +61,10 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
   const interactiveKey = interactive ? randomBytes(32).toString("base64url") : undefined
   const inherited = process.env.OPENCODE_PTY_HANDOFF
   delete process.env.OPENCODE_PTY_HANDOFF
+  const replacement = process.env[ServiceReplacementEnv]
+  delete process.env[ServiceReplacementEnv]
+  const reconnect = process.env[ServiceReconnectEnv] === "1"
+  delete process.env[ServiceReconnectEnv]
   const handoff =
     inherited === undefined
       ? undefined
@@ -81,6 +85,16 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
     Effect.gen(function* () {
       const foreground = options.mode === "default"
       const registrationFile = options.mode === "service" ? yield* ServiceConfig.registrationFile() : undefined
+      if (registrationFile !== undefined)
+        yield* Effect.tryPromise(() =>
+          reconnect ? ServiceStopIntent.check(registrationFile) : ServiceStopIntent.clear(registrationFile),
+        )
+      const instanceID = randomUUID()
+      const pending =
+        registrationFile && replacement
+          ? yield* ServiceRegistration.reserve(registrationFile, instanceID, replacement)
+          : undefined
+      if (registrationFile && replacement && !pending) return
       const socketDirectory =
         registrationFile !== undefined && process.platform !== "win32"
           ? yield* Effect.flatMap(FileSystem.FileSystem, (fs) =>
@@ -125,7 +139,6 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         options.mode === "service"
           ? config.password || randomBytes(32).toString("base64url")
           : (configuredPassword ?? randomBytes(32).toString("base64url"))
-      const instanceID = randomUUID()
       const transform = yield* WebUi.handler()
       const remote = { urls: [] as ReadonlyArray<string> }
       const configContent = BrandEnv.getEntry("CONFIG_CONTENT")
@@ -188,7 +201,9 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
               onListen: (address, shutdown, interactionPort) =>
                 Effect.gen(function* () {
                   if (!config.password) yield* ServiceConfig.password(password)
-                  return yield* ServiceRegistration.register({
+                  // An automatic contender can already be booting when Desktop publishes the stop intent.
+                  if (reconnect) yield* Effect.tryPromise(() => ServiceStopIntent.check(registrationFile))
+                  const unregister = yield* ServiceRegistration.register({
                     address,
                     password,
                     id: instanceID,
@@ -200,6 +215,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                         : undefined,
                     shutdown,
                   })
+                  if (pending) yield* pending.close
+                  return unregister
                 }),
             },
         transform,

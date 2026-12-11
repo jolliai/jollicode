@@ -4,10 +4,12 @@ import type { SessionInfo } from "@opencode/client/promise"
 import { createKeyed, createLatest, type Plugin, type ServerRef } from "@opencode/plugin/gui"
 import { Jolli } from "@opencode/schema/jolli"
 import { Menu } from "@opencode/ui/menu"
-import { createSignal, For, onCleanup, Show, type JSX } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { READ_TIMEOUT_MS, type CourseStore } from "./course-store"
 import type definition from "./index"
+import type { GroupChats } from "./group/chats"
+import { adjacentConversation, sidebarConversations, type SidebarConversation } from "./group/sidebar-rows"
 import type { CourseScope } from "./scope"
 
 type Ctx = Parameters<Plugin.Setup<typeof definition>>[0]
@@ -41,11 +43,119 @@ const ACCENTS: Record<Jolli.Accent, string> = {
   5: "light-dark(#da539a, #ea629c)",
 }
 
+/** Shares the recent-list order with the titlebar even when the vertical sidebar is unmounted. */
+export function createSidebarNavigation(props: {
+  readonly ctx: Ctx
+  readonly server: () => ServerRef
+  readonly scope: CourseScope
+  readonly groups: () => GroupChats | undefined
+  readonly openGroup: (id: string) => void
+}) {
+  const ctx = props.ctx
+  const [tick, setTick] = createSignal(0)
+  const refresh = () => setTick((value) => value + 1)
+  const open = (session: SessionInfo) => ctx.tabs.open({ server: props.server().id, id: session.id }, { focus: true })
+
+  // Sessions change on events, often several at once; one read follows a burst.
+  const pending = new Map<"timer", ReturnType<typeof setTimeout>>()
+
+  // Keyed by the server's data controller, which a restarted server replaces. A subagent's session is never listed, so
+  // its events (often many while it runs) read nothing again.
+  createKeyed(
+    () => props.server().data,
+    (data) =>
+      SESSION_EVENTS.forEach((type) =>
+        onCleanup(
+          data.on(type, (event) => {
+            if (data.session.get(event.data.sessionID)?.parentID) return
+            clearTimeout(pending.get("timer"))
+            pending.set(
+              "timer",
+              setTimeout(() => setTick((value) => value + 1), 500),
+            )
+          }),
+        ),
+      ),
+  )
+  onCleanup(() => clearTimeout(pending.get("timer")))
+
+  const status = () => ctx.stores.sidebar.value.status
+
+  // The `archived` filter a status asks the server for; `all` asks for both.
+  const archivedOf = (value: SessionStatus) => (value === "all" ? undefined : value === "archived")
+
+  const sessions = createLatest(
+    () => JSON.stringify([props.scope.selected(), status(), tick()]),
+    async (_, signal) => {
+      const bounded = AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)])
+      const courseId = props.scope.selected()
+      const current = status()
+      const archived = archivedOf(current)
+
+      const list = courseId
+        ? await props
+            .server()
+            .client.experimental.jolli.session.list({ courseId, archived, limit: SESSION_LIMIT }, { signal: bounded })
+        : await props
+            .server()
+            .client.session.list({ parentID: null, archived, limit: SESSION_LIMIT, order: "desc" }, { signal: bounded })
+
+      // Tagged with what it lists, so a list read for another course or filter never shows under this one's heading.
+      return { courseId, status: current, data: list.data }
+    },
+  )
+
+  // The list for the course and filter shown now; none while it loads or after its read failed.
+  const listed = () => {
+    const latest = sessions.latest
+
+    if (!latest || sessions.error || latest.courseId !== props.scope.selected()) return []
+
+    return latest.status === status() ? latest.data : []
+  }
+
+  const conversations = createMemo(() => {
+    const course = props.scope.selected()
+    const groups = status() === "archived" ? [] : (props.groups()?.rows() ?? [])
+
+    return sidebarConversations(
+      listed(),
+      course ? groups.filter((chat) => chat.courseId === course) : groups,
+      SESSION_LIMIT,
+    )
+  })
+
+  const navigate = (offset: -1 | 1) => {
+    const current = ctx.sessions.current()
+    const group = props.groups()?.selected()
+
+    const selected = group
+      ? { kind: "group" as const, id: group }
+      : current?.server.id === props.server().id
+        ? { kind: "session" as const, id: current.id }
+        : undefined
+
+    const target = adjacentConversation(conversations(), selected, offset)
+
+    if (!target) return
+
+    if (target.kind === "group") return props.openGroup(target.chat.id)
+
+    open(target.session)
+  }
+
+  return { server: props.server, tick, refresh, open, navigate, status, sessions, conversations }
+}
+
 export function JolliSidebar(props: {
   readonly ctx: Ctx
+  readonly navigation: ReturnType<typeof createSidebarNavigation>
   readonly server: ServerRef
   readonly courses: CourseStore
   readonly scope: CourseScope
+  readonly groups?: GroupChats
+  readonly openGroup: (id: string) => void
+  readonly startGroup: (courseID?: string) => void
   /** The assignments still to do, read over the local interactive channel; undefined without one. */
   readonly assignmentList:
     | ((signal: AbortSignal) => Promise<readonly (typeof Jolli.CourseAssignmentChoice.Type)[]>)
@@ -65,34 +175,10 @@ export function JolliSidebar(props: {
 }) {
   const ctx = props.ctx
   const courses = props.courses
-  const [tick, setTick] = createSignal(0)
   // Assignments live on the gateway: they are asked again on Refresh, a turn-in or a task start, never on session events.
   const [asked, setAsked] = createSignal(0)
   // Course folders start open, as in v1; which ones were closed is scratch state, not stored.
   const [closed, setClosed] = createStore<Record<string, boolean>>({})
-
-  // Sessions change on events, often several at once; one read follows a burst.
-  const pending = new Map<"timer", ReturnType<typeof setTimeout>>()
-
-  // Keyed by the server's data controller, which a restarted server replaces. A subagent's session is never listed, so
-  // its events (often many while it runs) read nothing again.
-  createKeyed(
-    () => props.server.data,
-    (data) =>
-      SESSION_EVENTS.forEach((type) =>
-        onCleanup(
-          data.on(type, (event) => {
-            if (data.session.get(event.data.sessionID)?.parentID) return
-            clearTimeout(pending.get("timer"))
-            pending.set(
-              "timer",
-              setTimeout(() => setTick((value) => value + 1), 500),
-            )
-          }),
-        ),
-      ),
-  )
-  onCleanup(() => clearTimeout(pending.get("timer")))
 
   const assignments = createLatest(
     () =>
@@ -103,51 +189,14 @@ export function JolliSidebar(props: {
     async (_, signal) => (await (props.assignmentList?.(signal) ?? [])).filter((item) => !item.turnedInAt),
   )
 
-  const status = () => ctx.stores.sidebar.value.status
-
-  // The `archived` filter a status asks the server for; `all` asks for both.
-  const archivedOf = (value: SessionStatus) => (value === "all" ? undefined : value === "archived")
-
-  const sessions = createLatest(
-    () => JSON.stringify([props.scope.selected(), status(), tick()]),
-    async (_, signal) => {
-      const bounded = AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)])
-      const courseId = props.scope.selected()
-      const current = status()
-      const archived = archivedOf(current)
-
-      const list = courseId
-        ? await props.server.client.experimental.jolli.session.list(
-            { courseId, archived, limit: SESSION_LIMIT },
-            { signal: bounded },
-          )
-        : await props.server.client.session.list(
-            { parentID: null, archived, limit: SESSION_LIMIT, order: "desc" },
-            { signal: bounded },
-          )
-
-      // Tagged with what it lists, so a list read for another course or filter never shows under this one's heading.
-      return { courseId, status: current, data: list.data }
-    },
-  )
-
-  // The list for the course and filter shown now; none while it loads or after its read failed.
-  const listed = () => {
-    const latest = sessions.latest
-
-    if (!latest || sessions.error || latest.courseId !== props.scope.selected()) return []
-
-    return latest.status === status() ? latest.data : []
-  }
-
+  const status = () => props.navigation.status()
   const refreshCourses = () => {
-    setTick((value) => value + 1)
+    props.navigation.refresh()
     void courses.refresh()
+    props.groups?.retry()
   }
 
   const refreshAssignments = () => setAsked((value) => value + 1)
-
-  const open = (session: SessionInfo) => ctx.tabs.open({ server: props.server.id, id: session.id }, { focus: true })
 
   const statusLabel = (value: SessionStatus) => {
     if (value === "all") return ctx.t("sidebar.filter.all")
@@ -166,6 +215,7 @@ export function JolliSidebar(props: {
           actions={
             <ctx.ui.IconButton
               icon="outline-rotate-clockwise"
+              size="small"
               label={ctx.t("sidebar.refreshCourses")}
               onClick={refreshCourses}
             />
@@ -188,10 +238,13 @@ export function JolliSidebar(props: {
                       open={!closed[course.id]}
                       toggle={() => setClosed(course.id, !closed[course.id])}
                       reveal={() => setClosed(course.id, false)}
-                      tick={tick}
+                      tick={props.navigation.tick}
                       label={props.label}
                       newDraft={props.newDraft}
-                      openSession={open}
+                      openSession={props.navigation.open}
+                      groups={props.groups}
+                      openGroup={props.openGroup}
+                      startGroup={props.startGroup}
                     />
                   )}
                 </For>
@@ -209,6 +262,7 @@ export function JolliSidebar(props: {
           actions={
             <ctx.ui.IconButton
               icon="outline-rotate-clockwise"
+              size="small"
               label={ctx.t("sidebar.refresh")}
               onClick={refreshAssignments}
             />
@@ -216,8 +270,26 @@ export function JolliSidebar(props: {
         >
           <For each={assignments.latest}>
             {(assignment) => (
-              <Row onClick={() => props.assignments(assignment)}>
-                {assignment.courseCode} · {assignment.title} ({assignment.tasksHandedIn}/{assignment.tasksTotal})
+              <Row
+                title={`${assignment.courseCode} · ${assignment.title}`}
+                onClick={() => props.assignments(assignment)}
+              >
+                <span class="flex min-w-0 items-center gap-2">
+                  <ctx.ui.Icon name="check" size="small" class="shrink-0 text-v2-icon-icon-muted" />
+                  <span class="min-w-0 flex-1 truncate">{assignment.title}</span>
+                  <Show when={assignment.dueAt}>
+                    {(date) => (
+                      <span class="shrink-0 text-v2-text-text-faint">
+                        {ctx.t("assignments.due", {
+                          date: new Date(date()).toLocaleDateString(ctx.locale.locale(), {
+                            month: "short",
+                            day: "numeric",
+                          }),
+                        })}
+                      </span>
+                    )}
+                  </Show>
+                </span>
               </Row>
             )}
           </For>
@@ -227,9 +299,15 @@ export function JolliSidebar(props: {
         ctx={ctx}
         id="sessions"
         label={ctx.t("sidebar.recentSessions")}
+        collapsible={false}
         actions={
           <>
-            <ctx.ui.IconButton icon="magnifying-glass" label={ctx.t("sidebar.search")} onClick={props.search} />
+            <ctx.ui.IconButton
+              icon="magnifying-glass"
+              size="small"
+              label={ctx.t("sidebar.search")}
+              onClick={props.search}
+            />
             {/* One group per dimension, each naming what is applied, as in v1. The course group writes the same filter
                 the course tree does. */}
             <Menu gutter={4} modal={false} placement="bottom-end">
@@ -238,9 +316,9 @@ export function JolliSidebar(props: {
                 type="button"
                 aria-label={ctx.t("sidebar.filter")}
                 data-selected={props.scope.selected() || status() !== "active" ? "" : undefined}
-                class="flex size-6 shrink-0 items-center justify-center rounded-md text-v2-icon-icon-muted hover:bg-v2-overlay-simple-overlay-hover data-[selected]:text-v2-icon-icon-base"
+                class="flex size-5 shrink-0 items-center justify-center rounded-[4px] text-v2-icon-icon-muted hover:bg-v2-overlay-simple-overlay-hover data-[selected]:text-v2-icon-icon-base"
               >
-                <ctx.ui.Icon name="outline-sliders" size="small" />
+                <ctx.ui.Icon name="outline-sliders" />
               </Menu.Trigger>
               <Menu.Portal>
                 <Menu.Content class="min-w-[200px]">
@@ -275,30 +353,54 @@ export function JolliSidebar(props: {
                 </Menu.Content>
               </Menu.Portal>
             </Menu>
-            <ctx.ui.IconButton icon="edit" label={ctx.t("sidebar.newSessionPlain")} onClick={props.newSession} />
+            <Show when={props.groups?.enabledCourses().length}>
+              <ctx.ui.IconButton
+                icon="bubble-5"
+                size="small"
+                label={ctx.t("groupChat.create")}
+                onClick={() => props.startGroup(props.scope.selected())}
+              />
+            </Show>
+            <ctx.ui.IconButton
+              icon="edit"
+              size="small"
+              label={ctx.t("sidebar.newSessionPlain")}
+              onClick={props.newSession}
+            />
           </>
         }
       >
         <For
-          each={listed()}
+          each={props.navigation.conversations()}
           fallback={
             <Show
-              when={sessions.error}
+              when={props.navigation.sessions.error}
               fallback={
-                <p class="px-2 text-12 text-v2-text-text-tertiary">{sessions.loading ? "" : ctx.t("sidebar.empty")}</p>
+                <p class="px-2 text-12 text-v2-text-text-tertiary">
+                  {props.navigation.sessions.loading ? "" : ctx.t("sidebar.empty")}
+                </p>
               }
             >
               <div class="flex flex-wrap items-center gap-1 px-2 text-12 text-v2-text-text-tertiary">
                 {/* A server older than this app has no course query; restarting replaces it with the bundled one. */}
                 <p>{props.scope.selected() ? ctx.t("sidebar.sessionsFailed") : ctx.t("sidebar.sessionsFailedAll")}</p>
-                <ctx.ui.Button size="small" variant="ghost-muted" onClick={() => setTick((value) => value + 1)}>
+                <ctx.ui.Button size="small" variant="ghost-muted" onClick={props.navigation.refresh}>
                   {ctx.t("course.checkAgain")}
                 </ctx.ui.Button>
               </div>
             </Show>
           }
         >
-          {(session) => <Row onClick={() => open(session)}>{props.label(session)}</Row>}
+          {(row) => (
+            <ConversationRow
+              ctx={ctx}
+              row={row}
+              groups={props.groups}
+              label={props.label}
+              openSession={props.navigation.open}
+              openGroup={props.openGroup}
+            />
+          )}
         </For>
       </Section>
     </div>
@@ -311,6 +413,9 @@ function CourseFolder(props: {
   readonly server: ServerRef
   readonly courses: CourseStore
   readonly scope: CourseScope
+  readonly groups?: GroupChats
+  readonly openGroup: (id: string) => void
+  readonly startGroup: (courseID?: string) => void
   readonly course: Jolli.Course
   readonly open: boolean
   readonly toggle: () => void
@@ -333,6 +438,14 @@ function CourseFolder(props: {
           { signal: AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)]) },
         )
       ).data,
+  )
+
+  const conversations = createMemo(() =>
+    sidebarConversations(
+      sessions.latest ?? [],
+      (props.groups?.rows() ?? []).filter((chat) => chat.courseId === props.course.id),
+      COURSE_SESSION_LIMIT,
+    ),
   )
 
   return (
@@ -373,6 +486,14 @@ function CourseFolder(props: {
           />
           <span class="min-w-0 flex-1 truncate">{props.course.code}</span>
         </button>
+        <Show when={props.groups?.enabledCourses().some((course) => course.id === props.course.id)}>
+          <ctx.ui.IconButton
+            icon="bubble-5"
+            size="small"
+            label={ctx.t("groupChat.createInCourse", { course: props.course.code })}
+            onClick={() => props.startGroup(props.course.id)}
+          />
+        </Show>
         {/* A course waiting for an assistant to open says so instead of offering a session it refuses. */}
         <Show
           when={props.courses.startable(props.course.id)}
@@ -380,6 +501,7 @@ function CourseFolder(props: {
         >
           <ctx.ui.IconButton
             icon="plus"
+            size="small"
             label={ctx.t("sidebar.newSession", { code: props.course.code })}
             onClick={() => props.newDraft(props.course.id)}
           />
@@ -388,14 +510,23 @@ function CourseFolder(props: {
       <Show when={props.open}>
         <div class="flex min-w-0 flex-col ps-6">
           <For
-            each={sessions.latest}
+            each={conversations()}
             fallback={
               <p class="flex h-7 items-center px-1.5 text-13 text-v2-text-text-tertiary">
                 {sessions.loading ? "" : ctx.t("sidebar.empty")}
               </p>
             }
           >
-            {(session) => <Row onClick={() => props.openSession(session)}>{props.label(session)}</Row>}
+            {(row) => (
+              <ConversationRow
+                ctx={ctx}
+                row={row}
+                groups={props.groups}
+                label={props.label}
+                openSession={props.openSession}
+                openGroup={props.openGroup}
+              />
+            )}
           </For>
         </div>
       </Show>
@@ -403,32 +534,70 @@ function CourseFolder(props: {
   )
 }
 
+function ConversationRow(props: {
+  readonly ctx: Ctx
+  readonly row: SidebarConversation
+  readonly groups?: GroupChats
+  readonly label: (session: SessionInfo) => string
+  readonly openSession: (session: SessionInfo) => void
+  readonly openGroup: (id: string) => void
+}) {
+  const row = props.row
+
+  if (row.kind === "session")
+    return <Row onClick={() => props.openSession(row.session)}>{props.label(row.session)}</Row>
+
+  return (
+    <Row selected={props.groups?.selected() === row.chat.id} onClick={() => props.openGroup(row.chat.id)}>
+      <span class="flex min-w-0 items-center gap-1.5">
+        <props.ctx.ui.Icon name="bubble-5" size="small" />
+        <span class="min-w-0 flex-1 truncate">{row.chat.title || props.ctx.t("groupChat.title")}</span>
+        <Show when={row.chat.unreadCount > 0}>
+          <span
+            aria-label={props.ctx.t("groupChat.unread", { count: String(row.chat.unreadCount) })}
+            class="text-12 text-v2-text-text-muted"
+          >
+            {row.chat.unreadCount}
+          </span>
+        </Show>
+      </span>
+    </Row>
+  )
+}
+
 export function Section(props: {
   readonly ctx: Ctx
   readonly id: string
   readonly label: string
+  readonly collapsible?: boolean
   readonly actions?: JSX.Element
   readonly children: JSX.Element
 }) {
-  const collapsed = () => !!props.ctx.stores.sidebar.value.collapsed[props.id]
+  const collapsed = () => props.collapsible !== false && !!props.ctx.stores.sidebar.value.collapsed[props.id]
 
   return (
-    <section data-slot="jolli-sidebar-section" class="flex flex-col">
-      <div class="flex h-7 items-center gap-1 px-2">
-        <button
-          type="button"
-          aria-expanded={!collapsed()}
-          class="flex min-w-0 flex-1 items-center gap-1 truncate text-start text-13 font-medium text-v2-text-text-secondary"
-          onClick={() => props.ctx.stores.sidebar.update((draft) => void (draft.collapsed[props.id] = !collapsed()))}
+    <section data-slot="jolli-sidebar-section" aria-label={props.label} class="flex min-w-0 flex-col gap-1">
+      <div class="flex h-7 min-w-0 shrink-0 items-center gap-1 ps-1.5 pe-1">
+        <Show
+          when={props.collapsible !== false}
+          fallback={<div class="text-13 text-v2-text-text-muted [font-weight:530]">{props.label}</div>}
         >
-          <span
-            class="flex text-v2-icon-icon-muted transition-transform duration-150"
-            style={{ transform: `rotate(${collapsed() ? -90 : 0}deg)` }}
+          <button
+            type="button"
+            aria-expanded={!collapsed()}
+            class="-ms-1 flex h-6 min-w-0 cursor-default items-center gap-0.5 rounded-[4px] ps-0.5 pe-1 text-start text-13 text-v2-text-text-muted [font-weight:530] hover:bg-v2-overlay-simple-overlay-hover hover:text-v2-text-text-base focus-visible:bg-v2-overlay-simple-overlay-hover focus-visible:outline-none"
+            onClick={() => props.ctx.stores.sidebar.update((draft) => void (draft.collapsed[props.id] = !collapsed()))}
           >
-            <props.ctx.ui.Icon name="chevron-down" size="small" />
-          </span>
-          <span class="min-w-0 truncate">{props.label}</span>
-        </button>
+            <span
+              class="flex shrink-0 text-v2-icon-icon-muted transition-transform duration-150"
+              style={{ transform: `rotate(${collapsed() ? -90 : 0}deg)` }}
+            >
+              <props.ctx.ui.Icon name="chevron-down" size="small" />
+            </span>
+            <span class="min-w-0 truncate">{props.label}</span>
+          </button>
+        </Show>
+        <div class="flex-1" />
         {props.actions}
       </div>
       <Show when={!collapsed()}>{props.children}</Show>
@@ -438,17 +607,19 @@ export function Section(props: {
 
 export function Row(props: {
   readonly selected?: boolean
+  readonly title?: string
   readonly onClick: () => void
   readonly trailing?: JSX.Element
   readonly children: JSX.Element
 }) {
   return (
     <div
-      class="group flex h-7 items-center gap-1 rounded-md px-2 text-13 hover:bg-v2-overlay-simple-overlay-hover"
+      class="group flex h-7 items-center gap-1 rounded-md px-1.5 text-13 hover:bg-v2-overlay-simple-overlay-hover"
       classList={{ "bg-v2-overlay-simple-overlay-hover": props.selected }}
     >
       <button
         type="button"
+        title={props.title}
         aria-pressed={props.selected}
         class="min-w-0 flex-1 truncate text-start"
         onClick={props.onClick}

@@ -1,13 +1,16 @@
 import { Effect, FileSystem, Option, Schedule, Schema } from "effect"
 import type { DiscoverOptions, EnsureOptions, StopOptions } from "../service.js"
+import { ServiceReconnectEnv } from "../service.js"
 import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
+import { ServiceStopIntent } from "../service-stop-intent.js"
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
 import { ServiceDefaults, decide, fallback, headers, probeResult, same } from "../service-probe.js"
 
 export * from "../service.js"
 export { headers }
+export { ServiceStopIntent }
 /** Contents of the local service registration file. */
 export type Info = typeof Info.Type
 
@@ -47,6 +50,12 @@ export const incumbent = Effect.fn("service.incumbent")(function* (
 // becomes discoverable. A contender is never killed merely for slow startup.
 /** Ensure a healthy, compatible local service is running. */
 export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOptions = {}) {
+  const file = options.file ?? fallback()
+  if (!options.reconnect) yield* Effect.tryPromise(() => ServiceStopIntent.clear(file))
+  const checkStopIntent = Effect.tryPromise({
+    try: () => ServiceStopIntent.check(file),
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  })
   const timing = ensureTiming(options)
   const pool = contenderPool(timing)
   let timeouts: { readonly info: Info; readonly count: number } | undefined
@@ -60,16 +69,18 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
   const spawnContender = Effect.gen(function* () {
     const [command, ...args] = options.command ?? [ServiceDefaults.executable, "serve", "--service"]
     if (command === undefined) return yield* Effect.fail(new Error("Missing service command"))
-    const env = yield* Effect.tryPromise(() => PtyHandoff.environment(options.file ?? fallback(), options.env))
+    const env = yield* Effect.tryPromise(() => PtyHandoff.environment(file, options.env))
+    if (options.reconnect) yield* checkStopIntent
     return yield* Effect.try({
       try: () => {
-        return spawnServiceContender(command, args, env)
+        return spawnServiceContender(command, args, { ...env, [ServiceReconnectEnv]: options.reconnect ? "1" : undefined })
       },
       catch: (cause) => new Error("Failed to start server", { cause }),
     })
   })
   const found = yield* Effect.gen(function* () {
     const registration = yield* registered(options.file, timing.requestTimeout)
+    if (options.reconnect) yield* checkStopIntent
     const info = registration.info
     const service = registration.service
     if (registration.timedOut && info !== undefined) {
@@ -128,12 +139,15 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
 
 /** Stop the registered local service. */
 export const stop = Effect.fn("service.stop")(function* (options: StopOptions = {}) {
+  const file = options.file ?? fallback()
+  // Publish before disconnecting any clients so their first reconnect sees the intent.
+  if (options.preventAutomaticRestart) yield* Effect.tryPromise(() => ServiceStopIntent.mark(file))
   const info = yield* read(options.file)
   // Terminal handoff is best-effort; it must never keep the old service running.
   yield* Effect.tryPromise(() =>
     options.pty === "handoff" && info !== undefined
-      ? PtyHandoff.prepare(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
-      : PtyHandoff.clear(options.file ?? fallback()),
+      ? PtyHandoff.prepare(file, info, defaultEnsureTiming.requestTimeout)
+      : PtyHandoff.clear(file),
   ).pipe(Effect.catch((cause) => Effect.logWarning("Failed to prepare persistent terminals for replacement", cause)))
   if (info !== undefined) yield* terminate(info, options, ensureTiming(options))
 })
@@ -144,6 +158,7 @@ export const Info = Schema.Struct({
   version: Schema.optional(Schema.String),
   url: Schema.String,
   pid: Schema.Int.check(Schema.isGreaterThan(0)),
+  pending: Schema.optional(Schema.Boolean),
   interactionSocket: Schema.optional(Schema.String),
   interactionWindows: Schema.optional(
     Schema.Struct({
@@ -189,19 +204,24 @@ const stopped = Effect.fnUntraced(function* (pid: number) {
 const terminate = Effect.fnUntraced(function* (info: Info, options: { readonly file?: string }, timing: EnsureTiming) {
   const current = yield* read(options.file)
   if (current === undefined || !same(current, info)) return
-  yield* signal(info.pid, "SIGTERM")
-  const done = yield* stopped(info.pid).pipe(Effect.retry(poll(timing)), Effect.option)
-  // The registration can disappear or change hands before this process exits. Only the PID we
-  // signalled can tell us whether it has stopped, so escalate based on that process.
-  if (Option.isNone(done)) {
-    yield* signal(info.pid, "SIGKILL")
-    yield* stopped(info.pid).pipe(Effect.retry(poll(timing)))
-  }
+  yield* retire(info.pid, timing)
   const latest = yield* read(options.file)
   if (latest === undefined || !same(latest, info)) return
   const fs = yield* FileSystem.FileSystem
   yield* fs.remove(options.file ?? fallback()).pipe(Effect.ignore)
 })
 
+/** Retire a previously verified owner after its replacement has claimed the registration. */
+const retire = Effect.fnUntraced(function* (pid: number, timing = defaultEnsureTiming) {
+  yield* signal(pid, "SIGTERM")
+  const done = yield* stopped(pid).pipe(Effect.retry(poll(timing)), Effect.option)
+  // The registration can disappear or change hands before this process exits. Only the PID we
+  // signalled can tell us whether it has stopped, so escalate based on that process.
+  if (Option.isNone(done)) {
+    yield* signal(pid, "SIGKILL")
+    yield* stopped(pid).pipe(Effect.retry(poll(timing)))
+  }
+})
+
 /** Effect-based local service lifecycle operations. */
-export const Service = { discover, incumbent, ensure, stop, headers, Info }
+export const Service = { discover, incumbent, ensure, stop, retire, headers, Info }

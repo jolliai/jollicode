@@ -65,3 +65,33 @@ export function parseSmallMarkdown(text: string) {
 
   return parser.parser(tokens)
 }
+
+/** Markdown supplied by other people cannot embed HTML or load an image. Links become buttons for the caller to review. */
+export function createUntrustedMarkdown() {
+  const parser = new Marked({
+    renderer: {
+      html({ text }) {
+        return escapeMarkup(text)
+      },
+      image({ text }) {
+        return escapeMarkup(text)
+      },
+      link({ href, tokens }) {
+        const label = this.parser.parseInline(tokens)
+
+        if (!URL.canParse(href)) return label
+        const url = new URL(href)
+
+        if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) return label
+
+        return `<button type="button" class="underline" data-external-link="${escapeMarkup(url.href)}">${label}</button>`
+      },
+    },
+  })
+
+  return (text: string) => parser.parse(text, { async: false })
+}
+
+function escapeMarkup(text: string) {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
+}

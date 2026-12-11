@@ -173,7 +173,7 @@ export function DialogAddWslServer(props: DialogWslServerProps) {
                     label={language.t("onboarding.installedDistros")}
                     value={model().selectedDistro ?? undefined}
                     onChange={controller.setSelectedDistro}
-                    disabled={model().busy}
+                    disabled={model().selectingDistroDisabled}
                   >
                     <For each={model().addableInstalledDistros}>
                       {(item) => {
@@ -183,7 +183,7 @@ export function DialogAddWslServer(props: DialogWslServerProps) {
                           <RadioItem
                             class={`settings-wsl-distro-row${item.version === 1 ? " settings-wsl-distro-row--unsupported" : ""}`}
                             value={item.name}
-                            disabled={item.version === 1 || model().busy}
+                            disabled={item.version === 1 || model().selectingDistroDisabled}
                             label={<span class="settings-wsl-distro-label">{item.name}</span>}
                             description={
                               <Show when={status()}>

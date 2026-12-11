@@ -1,0 +1,72 @@
+import { expect, sourceURL, story } from "../../stories/playwright/story"
+
+const modules = {
+  sidebar: sourceURL(new URL("../../gui-plugins/src/jolli/sidebar.fixture.tsx", import.meta.url)),
+  host: sourceURL(new URL("./plugin-host.fixture.tsx", import.meta.url)),
+}
+
+type SidebarHost = {
+  calls(): { assignments: number; refreshAssignments: number; search: number; newSession: number; addProject: number }
+  unmount(): void
+}
+
+story("Jolli sidebar keeps v1 assignment marks and actionable header icons", async ({ mount, page }, testInfo) => {
+  await mount("ui-line-comment--editor")
+
+  const host = await page.evaluateHandle(async (modules) => {
+    const [{ mountJolliSidebar }, { mountPlugins }] = await Promise.all([import(modules.sidebar), import(modules.host)])
+
+    return mountJolliSidebar(mountPlugins)
+  }, modules)
+
+  const sidebar = page.getByTestId("jolli-sidebar")
+  const assignments = sidebar.getByRole("region", { name: "Assignments", exact: true })
+  const assignment = assignments.getByRole("button", { name: "Binary trees Due Dec 13" })
+
+  await expect(assignment).toBeVisible()
+  await expect(assignment.locator('use[href="#opencode-v2-icon-check"]')).toHaveCount(1)
+  await assignment.click()
+  await expect.poll(() => host.evaluate((host: SidebarHost) => host.calls().assignments)).toBe(1)
+  await assignments.getByRole("button", { name: "Refresh", exact: true }).click()
+  await expect.poll(() => host.evaluate((host: SidebarHost) => host.calls().refreshAssignments)).toBe(2)
+
+  const disclosure = assignments.getByRole("button", { name: "Assignments", exact: true })
+  await disclosure.click()
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false")
+  await expect(assignment).toHaveCount(0)
+  await disclosure.click()
+  await expect(assignment).toBeVisible()
+
+  const recent = sidebar.getByRole("region", { name: "Recent sessions", exact: true })
+  await expect(recent.getByRole("button", { name: "Recent sessions", exact: true })).toHaveCount(0)
+  await recent.getByRole("button", { name: "Search sessions", exact: true }).click()
+  await recent.getByRole("button", { name: "New session", exact: true }).click()
+  await recent.getByRole("button", { name: "Filter sessions", exact: true }).click()
+  await expect(page.getByRole("menuitemradio", { name: "Archived", exact: true })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await sidebar.getByRole("button", { name: "Add project", exact: true }).click()
+  await expect
+    .poll(() => host.evaluate((host: SidebarHost) => host.calls()))
+    .toMatchObject({ search: 1, newSession: 1, addProject: 1 })
+
+  for (const label of [
+    "Refresh courses",
+    "Refresh",
+    "Search sessions",
+    "Filter sessions",
+    "New session",
+    "Add project",
+    "Dr. Flyer Li",
+  ]) {
+    const icon = sidebar.getByRole("button", { name: label, exact: true }).locator("svg")
+
+    await expect(icon).toBeVisible()
+    expect(await icon.evaluate((icon) => icon instanceof SVGGraphicsElement && icon.getBBox().width > 0)).toBe(true)
+  }
+
+  await sidebar.getByRole("button", { name: "Dr. Flyer Li", exact: true }).click()
+  await expect(page.getByRole("menuitem", { name: "Sign out", exact: true })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await sidebar.screenshot({ path: testInfo.outputPath("jolli-sidebar.png") })
+  await host.evaluate((host: SidebarHost) => host.unmount())
+})

@@ -54,10 +54,12 @@ function isHiddenDistro(name: string) {
 
 // Jobs the add dialog waits for: WSL itself, and distros it lists, which have no server yet. Jobs on added servers
 // belong to their rows.
-function dialogJobRunning(state: WslServersState) {
+function dialogJobRunning(state: WslServersState, includeProbes = true) {
   if (state.hostJob === "busy") return true
 
-  return Object.keys(state.distroJobs).some((distro) => !state.servers.some((item) => item.config.distro === distro))
+  return Object.entries(state.distroJobs).some(
+    ([distro, job]) => (includeProbes || job !== "probing") && !state.servers.some((item) => item.config.distro === distro),
+  )
 }
 
 function wslDistroReady(state: WslServersState | undefined, name: string) {
@@ -94,13 +96,16 @@ export function addServerViewModel(input: {
   const filteredInstallableDistros = addServerFilteredInstallableDistros(installableDistros, catalogSearch)
   const catalogTarget = addServerCatalogTarget(selectWslDialogCatalogTarget(input.dialog), filteredInstallableDistros)
   // The dialog's own call counts from the click, before main's state shows the job.
-  const working = (!!state && dialogJobRunning(state)) || selectWslDialogBusy(input.dialog)
+  const actionPending = selectWslDialogBusy(input.dialog)
+  // Distro probes run independently. A slow probe must leave other distros selectable and ready ones addable.
+  const selectingDistroDisabled = actionPending || (!!state && dialogJobRunning(state, false))
 
   return {
     view: selectWslDialogView(input.dialog),
     catalogSearch,
     adding: selectWslDialogAdding(input.dialog),
-    busy: working || input.probingAddable,
+    busy: actionPending || input.probingAddable || (!!state && dialogJobRunning(state)),
+    selectingDistroDisabled,
     runtimeState: addServerRuntimeState(state),
     visibleInstalledDistros,
     visibleOnlineDistros,
@@ -121,7 +126,7 @@ export function addServerViewModel(input: {
       state,
       selectedDistro,
       opencodeCheck,
-      busy: working,
+      busy: selectingDistroDisabled,
       installingOpencode: selectWslDialogInstallingOpencode(input.dialog, selectedDistro),
       adding: selectWslDialogAdding(input.dialog),
       probingAddable: input.probingAddable,

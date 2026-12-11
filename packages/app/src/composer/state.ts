@@ -262,7 +262,7 @@ export function createComposerReady(session: Accessor<ComposerState>) {
 
 export function createMemoryComposerState(initial?: InitialPrompt) {
   const [store, setStore] = createStore<ComposerStore>(initialComposerStore(initial))
-  const ready = Object.assign(() => true, { promise: Promise.resolve(true) })
+  const ready = Object.assign(() => true, { promise: Promise.resolve(true), flush() {} })
 
   return {
     ready,

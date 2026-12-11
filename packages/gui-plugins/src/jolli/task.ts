@@ -19,6 +19,8 @@ export type CourseTaskCall = (method: Jolli.CourseTaskMethod, input: CourseTaskI
 export type TaskHeading = {
   readonly title: string
   readonly standing?: typeof Jolli.CourseTaskStanding.Type
+  readonly assignment?: typeof Jolli.CourseAssignmentChoice.Type
+  readonly reason?: (typeof Jolli.CourseTaskListing.Type)["reason"]
   /**
    * `unavailable` is a task Core lists but does not offer for now (a closed assistant, an order wait), `read-only`
    * one that can no longer be worked on.
@@ -32,6 +34,7 @@ const binding = Schema.decodeUnknownOption(
 
 const tasks = Schema.decodeUnknownOption(
   Schema.Struct({
+    assignment: Schema.optionalKey(Jolli.CourseAssignmentChoice),
     tasks: Schema.Array(Jolli.CourseTaskChoice),
     unavailable: Schema.optionalKey(Schema.Array(Jolli.CourseTaskListing)),
   }),
@@ -69,6 +72,8 @@ export async function readTaskHeading(input: {
       title: listing.title,
       standing: listing.standing,
       access: listing.readOnly ? "read-only" : "unavailable",
+      ...(found.assignment && { assignment: found.assignment }),
+      ...(listing.reason && { reason: listing.reason }),
     }
   )
 }

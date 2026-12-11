@@ -4,6 +4,7 @@ import { useGlobal, useServerCtx, type ServerCtx } from "@/runtime/server/runtim
 import { sessionPermissionRequest, sessionFormRequest } from "@/session/requests/session-request-tree"
 import { autoApprovable, needsUser } from "@/session/requests/auto-approve-machine"
 import { ServerConnection } from "@/runtime/server/registry"
+import { sessionBusy } from "@/runtime/server/data"
 import { projectSettingsKey, useSettings } from "@/settings/model"
 import { useTabs } from "@/shell/tabs/tabs"
 
@@ -96,12 +97,7 @@ function attention(ctx: ServerCtx, sessionId: string, root: boolean, autoApprove
 
 // A root runs while any session in its family is busy.
 function running(data: ServerData, sessionId: string, root: boolean) {
-  if (root)
-    return data.session
-      .list()
-      .some((session) => data.session.root(session.id) === sessionId && sessionBusy(data, session.id))
-
-  return sessionBusy(data, sessionId)
+  return root ? data.session.rootBusy(sessionId) : sessionBusy(data, sessionId)
 }
 
 export type SessionRequests = ReturnType<typeof sessionRequests>
@@ -145,13 +141,5 @@ export function useWindowTabActivity(): Accessor<WindowTabActivity> {
         },
         { waiting: 0, needsYou: 0, failed: false, busy: false },
       ),
-  )
-}
-
-// Like the TUI, work waiting in the inbox counts as busy; parked synthetic context does not.
-export function sessionBusy(data: ServerData, sessionId: string) {
-  return (
-    data.session.status(sessionId) === "running" ||
-    data.session.pending.list(sessionId).some((item) => item.type !== "synthetic")
   )
 }

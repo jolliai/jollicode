@@ -102,9 +102,11 @@ export default function WorkspacePanel(props: {
     toggle() {},
     hide() {},
     settings() {},
+    page() {},
     project() {},
     draft() {},
-    closeDraft() {},
+    completeDraft() {},
+    resetDrafts() {},
     home() {},
     command() {},
   }

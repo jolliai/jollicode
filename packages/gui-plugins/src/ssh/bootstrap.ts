@@ -1,14 +1,17 @@
+import { Brand } from "@opencode/util/brand"
 import { Effect, Option, Schema } from "effect"
-import { HttpClient } from "effect/http"
-import { parseTarget, quote, runSsh, sshArgs, SshFailure } from "./command"
+import { parseTarget, runSsh, sshArgs, SshFailure } from "./command"
 import { RemoteCli } from "./remote-cli"
+
+export { binaryPath } from "./remote-cli"
 
 // Use commands supported by released V2 CLIs. The registration is the service's
 // complete private discovery contract; no remote Python/Node runtime is needed.
 const registrationScript = `status=$("$cli" service status) || exit 0
 if [ "$status" = stopped ]; then exit 0; fi
 printf 'OPENCODE_SSH_STATUS=%s\\n' "$status"
-for file in "\${XDG_STATE_HOME:-$HOME/.local/state}"/opencode/service*.json; do
+state="\${XDG_STATE_HOME:-$HOME/.local/state}"
+for file in "$state"/${Brand.bin}/service*.json "$state"/opencode/service*.json; do
   if [ ! -f "$file" ]; then continue; fi
   printf 'OPENCODE_SSH_REGISTRATION_BEGIN\\n'
   cat "$file"
@@ -21,9 +24,9 @@ ${RemoteCli.discoverScript({ fromPath: true, cache: { directory: ".opencode/desk
 if [ -z "$cli" ]; then exit 0; fi
 ${registrationScript}`
 
-export function startScript(version: string, replace = false) {
+export function startScript(command: string, replace = false) {
   return `set -eu
-cli="${binaryPath(version)}"
+cli=${command}
 "$cli" service ${replace ? "restart" : "start"}
 ${registrationScript}`
 }
@@ -56,10 +59,6 @@ export function parseRegistration(output: string) {
   return undefined
 }
 
-export function binaryPath(version: string) {
-  return `$HOME/.opencode/desktop-ssh/${RemoteCli.requireVersion(version)}/opencode`
-}
-
 function connectionAddress(address: string, password: string) {
   const url = new URL(address)
 
@@ -87,7 +86,8 @@ export const bootstrap = Effect.fn("Ssh.bootstrap")(function* (input: {
       stdin: script,
     })
 
-  const registered = parseRegistration(yield* run(discoverScript))
+  const discovered = yield* run(discoverScript)
+  const registered = parseRegistration(discovered)
 
   if (registered && (input.development || registered.version === input.version))
     return yield* Effect.try({
@@ -96,57 +96,39 @@ export const bootstrap = Effect.fn("Ssh.bootstrap")(function* (input: {
     })
 
   if (registered && !input.replace) return yield* Effect.fail(new SshFailure("version", registered.version))
-  const destination = yield* Effect.try({ try: () => binaryPath(input.version), catch: SshFailure.from })
-  const existing = yield* run(RemoteCli.versionScript(`"${destination}"`))
-  const staged = RemoteCli.parseVersion(existing) === input.version
+  const cached = yield* Effect.try({ try: () => RemoteCli.binaryPath(input.version), catch: SshFailure.from })
 
-  // Source worktree versions are unpublished. Use the installer's beta channel
-  // while retaining support for explicitly staged, matching development builds.
+  // Desktop's private copy wins even when the user's global CLI has another version.
+  const staged = RemoteCli.parseVersion(yield* run(RemoteCli.versionScript(`"${cached}"`))) === input.version
+
+  const installed = discovered.split(/\r?\n/)[0]?.trim() ?? ""
+
   const version =
-    input.development && !staged ? yield* RemoteCli.latestBeta().pipe(Effect.mapError(SshFailure.from)) : input.version
+    !staged && installed
+      ? RemoteCli.parseVersion(yield* run(RemoteCli.versionScript(RemoteCli.quote(installed))))
+      : null
 
-  const setup = { version, directory: `.opencode/desktop-ssh/${version}` }
+  // Source builds may use an existing remote CLI without requesting an unpublished source version.
+  const reusable = !!version && (version === input.version || !!input.development)
 
-  if (!staged) {
-    const output = yield* run(RemoteCli.probeScript).pipe(Effect.mapError(() => new SshFailure("platform")))
+  if (!staged && !reusable) {
+    if (input.version === "local") return yield* Effect.fail(new SshFailure("unpublished", input.version))
 
-    const target = output
-      .split(/\r?\n/)
-      .findLast((line) => line.startsWith("OPENCODE_REMOTE_TARGET="))
-      ?.split("=")[1]
-
-    const url = yield* Effect.try({ try: () => RemoteCli.archiveUrl(target ?? "", version), catch: SshFailure.from })
-    yield* run(RemoteCli.installScript({ ...setup, source: { type: "download", url } })).pipe(
-      Effect.catch(
-        Effect.fnUntraced(function* (error) {
-          const http = yield* HttpClient.HttpClient
-          const response = yield* http.get(url).pipe(Effect.mapError(SshFailure.from))
-
-          if (response.status < 200 || response.status >= 300)
-            return yield* Effect.fail(
-              new SshFailure(
-                response.status === 404 ? "unpublished" : "install",
-                JSON.stringify({ version, target, url, status: response.status }),
-              ),
+    yield* run(RemoteCli.installScript(input.version)).pipe(
+      Effect.mapError((error) =>
+        error.code === "connection"
+          ? new SshFailure(
+              error.detail.includes(`Release cli-v${input.version} not found`) ? "unpublished" : "install",
+              error.detail,
             )
-          const archive = new Uint8Array(yield* response.arrayBuffer.pipe(Effect.mapError(SshFailure.from)))
-
-          // The upload uses stdin; the script itself must be the remote command.
-          return yield* runSsh({
-            args: [
-              ...sshArgs(input.target),
-              input.target.host,
-              `sh -c ${quote(RemoteCli.installScript({ ...setup, source: { type: "archive" } }))}`,
-            ],
-            env: input.env,
-            stdin: archive,
-          }).pipe(Effect.mapError(() => new SshFailure("install", error.message)))
-        }),
+          : error,
       ),
     )
   }
 
-  const registration = parseRegistration(yield* run(startScript(version, input.replace)))
+  const registration = parseRegistration(
+    yield* run(startScript(reusable ? RemoteCli.quote(installed) : `"${cached}"`, input.replace)),
+  )
 
   if (!registration) return yield* Effect.fail(new SshFailure("service"))
 

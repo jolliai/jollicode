@@ -100,6 +100,26 @@ const primary = (distro: string): WslDialogEvent => {
 }
 
 describe("wsl add-server dialog", () => {
+  test("a distro can be selected and added while another distro is still being checked", () => {
+    const state = wsl({
+      ...distros,
+      distroProbes: { Ubuntu: probe("Ubuntu") },
+      opencodeChecks: { Ubuntu: check("Ubuntu", "1.0") },
+      distroJobs: { Debian: "probing" },
+    })
+
+    const model = addServerViewModel({ state, dialog: picked("Ubuntu"), probingAddable: true })
+
+    expect(model.selectingDistroDisabled).toBe(false)
+    expect(model.primaryButton).toMatchObject({ action: "add", disabled: false, loading: false })
+    expect(model.distroStatuses.Debian.label.key).toBe("onboarding.distroStatus.checking")
+
+    const pending = addServerViewModel({ state, dialog: picked("Debian"), probingAddable: true })
+
+    expect(pending.selectingDistroDisabled).toBe(false)
+    expect(pending.primaryButton).toMatchObject({ action: null, disabled: true, loading: true })
+  })
+
   test("installing a distro claims the catalog before main's state shows the job", () => {
     const installing = transitionWslDialog(catalog, {
       type: "catalog.install.requested",

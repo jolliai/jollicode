@@ -1,6 +1,6 @@
 import type { Data } from "@opencode/client/solid"
 import { isSessionNotFoundError, type OpenCodeEvent, type SessionInfo } from "@opencode/client/promise"
-import { onCleanup } from "solid-js"
+import { createMemo, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
 import { uuid } from "@opencode/util/uuid"
 
@@ -28,6 +28,18 @@ export function createDesktopData(input: { data: Data; remove: (sessionID: strin
   const recency = createSessionRecency()
   const [version, setVersion] = createStore({ value: 0 })
   const changed = () => setVersion("value", (value) => value + 1)
+  const visibleSessions = createMemo(() => mutation.apply(input.data.session.list()))
+
+  // Home and the sidebar can ask for dozens of roots in one render. Resolve only busy sessions,
+  // once per server update, and share the result across all of that server's rows.
+  const busyRoots = createMemo(
+    () =>
+      new Set(
+        visibleSessions()
+          .filter((session) => sessionBusy(input.data, session.id))
+          .map((session) => input.data.session.root(session.id)),
+      ),
+  )
 
   const refresh = createSessionRefresh((sessionID) => {
     input.data.session.invalidate(sessionID)
@@ -82,8 +94,9 @@ export function createDesktopData(input: { data: Data; remove: (sessionID: strin
       list: () => {
         version.value
 
-        return mutation.apply(input.data.session.list()).map(recency.project)
+        return visibleSessions().map(recency.project)
       },
+      rootBusy: (sessionID: string) => busyRoots().has(sessionID),
       // Index consumers merge the raw server snapshots before applying pending sends.
       known: input.data.session.list,
       apply,
@@ -105,6 +118,14 @@ export function createDesktopData(input: { data: Data; remove: (sessionID: strin
         }),
     },
   }
+}
+
+// Like the TUI, work waiting in the inbox counts as busy; parked synthetic context does not.
+export function sessionBusy(data: Data, sessionID: string) {
+  return (
+    data.session.status(sessionID) === "running" ||
+    data.session.pending.list(sessionID).some((item) => item.type !== "synthetic")
+  )
 }
 
 export function createSessionRecency() {

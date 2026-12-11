@@ -83,6 +83,13 @@ export function signingIn(state: SignInState) {
 }
 
 export function transitionSignIn(state: SignInState, event: SignInEvent): SignInTransition {
+  // Core can create the listener before the window has the attempt ID it needs to cancel it.
+  if (
+    event.type === "connect.started" &&
+    (state.type === "disposed" || state.type === "idle" || event.attempt !== state.attempt)
+  )
+    return { state, effects: [{ type: "cancel", attemptID: event.attemptID }] }
+
   if (state.type === "disposed") return same(state)
 
   if (event.type === "disposed") return { state: { type: "disposed" }, effects: cancelled(state) }

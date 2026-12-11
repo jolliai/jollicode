@@ -41,10 +41,14 @@ export function DraftCourse(props: {
   // The draft's directory, or the project a new worktree is made from, whose settings stand for it until it exists.
   const settings = () => props.input.directory ?? props.input.project
 
-  // The flags of the draft's directory decide whether it starts a course chat.
+  // The draft's directory supplies its course flags and providers, including after a worktree is created.
   createKeyed(
     () => ({ directory: settings(), data: props.server.data }),
-    (key) => void key.data.location.flags.sync({ directory: key.directory }).catch(() => undefined),
+    (key) => {
+      const location = { directory: key.directory }
+
+      void Promise.allSettled([key.data.location.flags.sync(location), key.data.location.provider.sync(location)])
+    },
     { equals: (previous, next) => previous.directory === next.directory && previous.data === next.data },
   )
 
