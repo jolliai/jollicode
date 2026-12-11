@@ -30,6 +30,20 @@ export function standingLabel(t: Translate, standing: Standing) {
   return standing.optional ? t("task.optional", { status: words }) : words
 }
 
+export function taskAccessLabel(
+  t: Translate,
+  readOnly: boolean,
+  reason?: (typeof Jolli.CourseTaskListing.Type)["reason"],
+) {
+  const access = t(readOnly ? "task.access.readOnly" : "task.access.unavailable")
+
+  if (reason === "assignment-closed") return `${access} · ${t("task.access.assignmentClosed")}`
+
+  if (reason === "assistant-closed") return `${access} · ${t("task.access.assistantClosed")}`
+
+  return access
+}
+
 /** The line under an assignment's title: course, due date and how much is handed in. */
 export function assignmentDescription(t: Translate, assignment: Jolli.AssignmentSummary) {
   return [

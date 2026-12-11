@@ -32,7 +32,8 @@ const unlinkable = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"])
 /** Best effort: remove staged names a crashed process left in this directory, at most once per interval. */
 const sweep = Effect.fnUntraced(
   function* (parent: ProtectedDirectory.Entry["parent"]) {
-    const key = `${parent.info.dev}:${parent.info.ino}`
+    // A removed directory's inode can be reused before this cache expires.
+    const key = `${parent.info.dev}:${parent.info.ino}:${parent.info.birthtimeNs}`
     const now = Date.now()
     if (now - (swept.get(key) ?? -Infinity) < STALE_MS) return
     // Forgetting a directory only lets it be swept again sooner.

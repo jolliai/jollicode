@@ -595,9 +595,13 @@ for (const delivery of Object.keys(scenarios) as ReadonlyArray<keyof typeof scen
         return
       }
       if (delivery === "steer") {
-        expect(evidence).toBeUndefined()
+        expect(evidence).toMatchObject({ messageID: assistantMessageID, part: 0, evidence: [], calls: [] })
         expect(yield* sources.get({ sessionID, messageID: toolMessage, part: 1 })).toEqual([])
-        expect(yield* sources.get({ sessionID, messageID: assistantMessageID, part: 0 })).toEqual([])
+        expect(
+          yield* eventually(sources.answers({ sessionID, messageIDs: [assistantMessageID] }), (entries) =>
+            entries.some((entry) => entry.answer !== null),
+          ),
+        ).toEqual([{ messageID: assistantMessageID, answer: { messageID: assistantMessageID, part: 0, sources: [] } }])
         expect(calls).toEqual([])
         return
       }

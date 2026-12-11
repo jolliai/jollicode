@@ -147,6 +147,35 @@ test("a pasted code completes the attempt; no code withdraws it; late results of
   expect(withdrawn.state).toEqual({ type: "idle", attempt: 1 })
 })
 
+test("a late connect response withdraws its abandoned attempt", () => {
+  const connecting = run([{ type: "start" }, { type: "preflight.ready", attempt: 1 }]).state
+  const cancelled = transitionSignIn(connecting, { type: "cancelled" }).state
+
+  const restarted = run(
+    [
+      { type: "start" },
+      { type: "preflight.ready", attempt: 2 },
+      { type: "connect.started", attempt: 2, attemptID: "new", url: "https://x", paste: false },
+    ],
+    cancelled,
+  ).state
+
+  const disposed = transitionSignIn(connecting, { type: "disposed" }).state
+
+  for (const state of [cancelled, restarted, disposed]) {
+    const late = transitionSignIn(state, {
+      type: "connect.started",
+      attempt: 1,
+      attemptID: "old",
+      url: "https://x",
+      paste: false,
+    })
+
+    expect(late.state).toBe(state)
+    expect(late.effects).toEqual([{ type: "cancel", attemptID: "old" }])
+  }
+})
+
 test("a browser step that never finishes ends at its deadline, and signing in again starts over", () => {
   const waiting = [
     { type: "start" },

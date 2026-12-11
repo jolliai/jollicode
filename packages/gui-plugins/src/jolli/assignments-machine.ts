@@ -8,6 +8,7 @@ type Receipt = typeof Jolli.CourseTurnInReceipt.Type
 type Preview = Extract<typeof Jolli.CourseTurnInStatus.Type, { status: "ready" }>
 
 type Details = {
+  readonly assignment?: Choice
   readonly tasks: ReadonlyArray<typeof Jolli.CourseTaskChoice.Type>
   /** Tasks listed for their standing only, which cannot be started here. */
   readonly unavailable?: ReadonlyArray<typeof Jolli.CourseTaskListing.Type>

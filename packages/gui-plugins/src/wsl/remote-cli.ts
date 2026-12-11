@@ -40,12 +40,25 @@ export function parseVersion(output: string) {
   return version
 }
 
-/** The managed CLI installer also configures the user's shell PATH. JOLLI: Jolli's installer and install directory. */
+/** Stage the Jolli installer under a temporary home and verify its result before replacing the managed CLI. */
 export function installScript(input: { version: string; binary?: string }) {
-  const version = requireVersion(input.version)
+  const version = quote(requireVersion(input.version))
 
   return `set -eu
-curl -fsSL ${Brand.url}/install | bash -s -- ${input.binary ? `--binary ${input.binary}` : `--version ${quote(version)}`}
-test "$("$HOME/.${Brand.bin}/bin/${Brand.bin}" --version | awk '{print $NF}' | sed 's/^v//')" = ${quote(version)}
+umask 077
+destination="$HOME/.${Brand.bin}/bin/${Brand.bin}"
+mkdir -p "$(dirname "$destination")"
+stage=$(mktemp -d "$(dirname "$destination")/.install-XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+curl -fsSL --connect-timeout 15 --max-time 60 ${Brand.url}/install -o "$stage/install.sh"
+HOME="$stage" TMPDIR="$stage" GITHUB_ACTIONS=false bash "$stage/install.sh" ${input.binary ? `--binary ${quote(input.binary)}` : `--version ${version}`} --no-modify-path
+candidate="$stage/.${Brand.bin}/bin/${Brand.bin}"
+actual=$("$candidate" --version | awk 'NF { version=$NF } END { sub(/^v/, "", version); print version }')
+if [ "$actual" != ${version} ]; then
+  printf 'Expected Jolli Code %s; installer produced %s\\n' ${version} "$actual" >&2
+  exit 1
+fi
+test ! -d "$destination"
+mv -f "$candidate" "$destination"
 `
 }

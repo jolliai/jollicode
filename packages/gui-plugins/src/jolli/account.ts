@@ -29,12 +29,12 @@ export function createAccount(input: {
   // The pending poll's timer, cleared when the plugin goes away.
   const timers = new Set<ReturnType<typeof setTimeout>>()
 
-  const dispatch = (event: SignInEvent) => {
+  const dispatch = (event: SignInEvent, origin?: ServerRef) => {
     const next = transitionSignIn(state(), event)
 
     if (next.state === state() && next.effects.length === 0) return
     setState(next.state)
-    next.effects.forEach(run)
+    next.effects.forEach((effect) => run(effect, origin))
   }
 
   onCleanup(() => {
@@ -50,8 +50,8 @@ export function createAccount(input: {
     return effect.message ?? ctx.t("signIn.failed")
   }
 
-  const run = (effect: SignInEffect) => {
-    const server = input.server()
+  const run = (effect: SignInEffect, origin?: ServerRef) => {
+    const server = origin ?? input.server()
 
     if (effect.type === "deadline") {
       const timer = setTimeout(() => {
@@ -150,13 +150,16 @@ export function createAccount(input: {
     if (effect.type === "connect")
       return void client.integration.oauth.connect({ integrationID: JOLLI_INTEGRATION, methodID: "oauth" }).then(
         (answer) =>
-          dispatch({
-            type: "connect.started",
-            attempt: effect.attempt,
-            attemptID: answer.data.attemptID,
-            url: answer.data.url,
-            paste: answer.data.mode === "code",
-          }),
+          dispatch(
+            {
+              type: "connect.started",
+              attempt: effect.attempt,
+              attemptID: answer.data.attemptID,
+              url: answer.data.url,
+              paste: answer.data.mode === "code",
+            },
+            server,
+          ),
         failed,
       )
 

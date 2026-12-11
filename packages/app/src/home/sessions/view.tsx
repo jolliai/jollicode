@@ -898,60 +898,65 @@ function HomeSessionRow(
           </div>
         </button>
       </Show>
-      <Menu
-        modal={false}
-        placement="bottom-start"
-        gutter={2}
-        open={!!menu()}
-        onOpenChange={(open) => {
-          if (open) return
-          props.onRowEvent({ type: "menu.closed", sessionID: sessionID() })
-        }}
-      >
-        {/* Disabled, so it takes no focus: Kobalte focuses the trigger on close, which would blur the rename editor
-            the Rename item just opened. Closing the menu restores focus to the row instead. */}
-        <Menu.Trigger
-          as="span"
-          aria-hidden="true"
-          disabled
-          class="pointer-events-none absolute size-px"
-          style={{ left: `${menu()?.x ?? 0}px`, top: `${menu()?.y ?? 0}px` }}
-        />
-        <Menu.Portal>
-          <Menu.Content
-            onInteractOutside={() => props.onRowEvent({ type: "menu.interact-outside", sessionID: sessionID() })}
-            // The trigger is an invisible positioning span, so Kobalte's close focus restore has no useful target;
-            // closing the menu restores focus to the row instead.
-            onCloseAutoFocus={(event) => event.preventDefault()}
+      {/* Only the active row needs a dropdown tree, including its trigger and focus handling. */}
+      <Show when={menu()}>
+        {(position) => (
+          <Menu
+            modal={false}
+            placement="bottom-start"
+            gutter={2}
+            open
+            onOpenChange={(open) => {
+              if (open) return
+              props.onRowEvent({ type: "menu.closed", sessionID: sessionID() })
+            }}
           >
-            <Menu.Item onSelect={() => props.onOpenSession(props.record.session)}>
-              {props.language.t("common.open")}
-            </Menu.Item>
-            <Menu.Item onSelect={() => props.onOpenSession(props.record.session, { background: true })}>
-              {props.language.t("home.sessions.openInBackground")}
-            </Menu.Item>
-            <Menu.Separator />
-            <Menu.Item
-              onSelect={() => props.onRowEvent({ type: "rename.start", sessionID: sessionID(), title: title() })}
-            >
-              {props.language.t("common.rename")}
-            </Menu.Item>
-            <SessionReadMenuItem server={props.server} session={props.record.session} />
-            <Menu.Separator />
-            <SessionCopyMenu server={props.server} session={props.record.session} />
-            <Menu.Item
-              disabled={props.isExportingSession(props.server, props.record.session)}
-              onSelect={() => props.onExportSession(props.server, props.record.session)}
-            >
-              {props.language.t("common.export")}…
-            </Menu.Item>
-            <Menu.Separator />
-            <Menu.Item onSelect={() => props.onDeleteSession(props.server, props.record.session)}>
-              {props.language.t("common.delete")}…
-            </Menu.Item>
-          </Menu.Content>
-        </Menu.Portal>
-      </Menu>
+            {/* Disabled, so it takes no focus: Kobalte focuses the trigger on close, which would blur the rename editor
+                the Rename item just opened. Closing the menu restores focus to the row instead. */}
+            <Menu.Trigger
+              as="span"
+              aria-hidden="true"
+              disabled
+              class="pointer-events-none absolute size-px"
+              style={{ left: `${position().x}px`, top: `${position().y}px` }}
+            />
+            <Menu.Portal>
+              <Menu.Content
+                onInteractOutside={() => props.onRowEvent({ type: "menu.interact-outside", sessionID: sessionID() })}
+                // The trigger is an invisible positioning span, so Kobalte's close focus restore has no useful target;
+                // closing the menu restores focus to the row instead.
+                onCloseAutoFocus={(event) => event.preventDefault()}
+              >
+                <Menu.Item onSelect={() => props.onOpenSession(props.record.session)}>
+                  {props.language.t("common.open")}
+                </Menu.Item>
+                <Menu.Item onSelect={() => props.onOpenSession(props.record.session, { background: true })}>
+                  {props.language.t("home.sessions.openInBackground")}
+                </Menu.Item>
+                <Menu.Separator />
+                <Menu.Item
+                  onSelect={() => props.onRowEvent({ type: "rename.start", sessionID: sessionID(), title: title() })}
+                >
+                  {props.language.t("common.rename")}
+                </Menu.Item>
+                <SessionReadMenuItem server={props.server} session={props.record.session} />
+                <Menu.Separator />
+                <SessionCopyMenu server={props.server} session={props.record.session} />
+                <Menu.Item
+                  disabled={props.isExportingSession(props.server, props.record.session)}
+                  onSelect={() => props.onExportSession(props.server, props.record.session)}
+                >
+                  {props.language.t("common.export")}…
+                </Menu.Item>
+                <Menu.Separator />
+                <Menu.Item onSelect={() => props.onDeleteSession(props.server, props.record.session)}>
+                  {props.language.t("common.delete")}…
+                </Menu.Item>
+              </Menu.Content>
+            </Menu.Portal>
+          </Menu>
+        )}
+      </Show>
       <Show when={SHOW_HOME_SESSION_ARCHIVE}>
         <div
           class={`

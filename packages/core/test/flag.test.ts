@@ -42,6 +42,7 @@ const every = (
   jolli_session: { enabled: false, source: "default" },
   jolli_course_egress: { enabled: false, source: "default" },
   jolli_group_chat: { enabled: false, source: "default" },
+  jolli_coaching: { enabled: false, source: "default" },
   opencode_api,
 })
 
@@ -57,7 +58,7 @@ describe("Flag.resolve", () => {
     )
   })
 
-  test.each(["same_user_isolation", "todo", "jolli_session", "jolli_group_chat"] as const)(
+  test.each(["same_user_isolation", "todo", "jolli_session", "jolli_group_chat", "jolli_coaching"] as const)(
     "%s is opt-in only: on only when named in OPENCODE_FLAGS or experimental.%s",
     (key) => {
       expect(Flag.resolve({ entries: [], channel: "dev", overrides: "all" })[key]).toEqual({

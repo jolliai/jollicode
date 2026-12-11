@@ -1501,8 +1501,10 @@ export function mountBrowserRegion(input: RegionHost) {
       settings() {},
       project() {},
       draft() {},
-      closeDraft() {},
+      completeDraft() {},
+      resetDrafts() {},
       home() {},
+      page() {},
       command() {},
     })
 

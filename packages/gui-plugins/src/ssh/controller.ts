@@ -215,10 +215,7 @@ export const createSshController = Effect.fn("Ssh.controller")(function* (input:
         development: input.development,
         env: askpass.env,
         replace,
-      }).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-      )
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
 
       const port = yield* freePort
       const http = { url: `http://127.0.0.1:${port}`, password: remote.password }

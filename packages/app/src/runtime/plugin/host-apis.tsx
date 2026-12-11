@@ -38,6 +38,7 @@ import {
 import {
   BuiltinPanel,
   BuiltinPromptGate,
+  type BuiltinContext,
   type BuiltinInteractive,
   type BuiltinProject,
   type BuiltinLayout,
@@ -65,7 +66,8 @@ import { useSettingsSurface } from "@/settings/surface"
 import { fitsSidePane } from "@/session/session-panel-width"
 import { formatKeybindParts, useCommand } from "@/shell/commands/command"
 import { createMediaQuery } from "@solid-primitives/media"
-import { useIsRouting, useLocation } from "@solidjs/router"
+import { useIsRouting, useLocation, useNavigate } from "@solidjs/router"
+import { authTokenFromCredentials } from "@/runtime/server/api"
 import { useLanguage } from "@/runtime/i18n/language"
 import {
   createHostApiAttachState,
@@ -125,8 +127,11 @@ type Attached = {
   settings: (page?: string) => void
   project: (server: string, title: string) => void
   draft: BuiltinLayout["draft"]
-  closeDraft: BuiltinLayout["closeDraft"]
+  completeDraft: BuiltinLayout["completeDraft"]
+  resetDrafts: BuiltinLayout["resetDrafts"]
   home: BuiltinLayout["home"]
+  page: (plugin: string, id: string, item?: string) => void
+  serverFetch: BuiltinContext["serverFetch"]
   command: (id: string) => void
   run: (id: string) => boolean
   notify: (plugin: string, options: NotifyOptions) => Promise<NotifyResult>
@@ -336,6 +341,13 @@ export function createHostApis() {
     // and only its RPC calls: prompts and permission replies stay with the host's composer and docks.
     interactive: (_plugin, _owner, _context, _register, builtin) => (id) =>
       builtin ? current()?.interactive(id) : undefined,
+    serverFetch: (_plugin, _owner, _context, _register, builtin) => (id, path, init) => {
+      const host = current()
+
+      return builtin && host
+        ? host.serverFetch(id, path, init)
+        : Promise.reject(new Error("Server transport is unavailable"))
+    },
     // JOLLI: the projects Home lists, for a built-in that lists them elsewhere, such as the sidebar.
     projects: (_plugin, _owner, _context, _register, builtin) => (id) =>
       builtin ? (current()?.projects(id) ?? []) : [],
@@ -507,13 +519,18 @@ export function createHostApis() {
       project: (server, title) => write((value) => value.project(server, title)),
       // Only a plugin that ships with the app names the draft's id; any other gets a new one.
       draft: ({ draftID, ...input }) => write((value) => value.draft(builtin ? { ...input, draftID } : input)),
-      // JOLLI: only a plugin that ships with the app closes a draft by its id.
-      closeDraft: (draftID) => {
-        if (builtin) write((value) => value.closeDraft(draftID))
+      completeDraft: (draftID, sessionID) => {
+        if (builtin) write((value) => value.completeDraft(draftID, sessionID))
+      },
+      resetDrafts: (server, matches) => {
+        if (builtin) write((value) => value.resetDrafts(server, matches))
       },
       // JOLLI: only a plugin that ships with the app chooses what Home lists.
       home: (input) => {
         if (builtin) write((value) => value.home(input))
+      },
+      page: (id, item) => {
+        if (builtin) write((value) => value.page(plugin, id, item))
       },
       command: (id) => write((value) => value.command(id)),
     }),
@@ -556,6 +573,7 @@ export function createPluginAttachment(apis: HostApis) {
   const host = usePluginHost()
   const command = useCommand()
   const location = useLocation()
+  const navigate = useNavigate()
   const platform = usePlatform()
   const theme = useTheme()
   const menu = createSessionPanelMenu()
@@ -1230,17 +1248,34 @@ export function createPluginAttachment(apis: HostApis) {
         input.prompt,
       )
     },
-    closeDraft: (draftID) => {
-      const index = tabs.store.findIndex((tab) => tab.type === "draft" && tab.draftID === draftID)
-
-      if (index !== -1) tabs.removeTab(index)
-    },
+    completeDraft: tabs.completeDraft,
+    resetDrafts: tabs.resetDrafts,
     home: (input) => {
       layout.home.setSelection(
         input.directory ? { server: ServerConnection.Key.make(input.server), directory: input.directory } : { server: ServerConnection.Key.make(input.server) },
       )
 
       if (layout.route().type !== "home") tabs.toggleHome({ home: false })
+    },
+    page: (plugin, id, item) => {
+      const path = [plugin, id, ...(item === undefined ? [] : [item])].map(encodeURIComponent).join("/")
+
+      navigate(`/extension/${path}`)
+    },
+    serverFetch: async (id, path, init) => {
+      const connection = global.serverCtx(ServerConnection.Key.make(id))?.sdk.http
+
+      if (!connection) throw new Error("Server transport is unavailable")
+      const base = new URL(connection.url.endsWith("/") ? connection.url : `${connection.url}/`)
+      const url = new URL(path.slice(1), base)
+
+      if (url.origin !== base.origin || !url.pathname.startsWith(`${base.pathname}api/`))
+        throw new Error("Invalid server API path")
+      const headers = new Headers(init?.headers)
+
+      if (connection.password) headers.set("Authorization", `Basic ${authTokenFromCredentials({ password: connection.password })}`)
+
+      return (platform.fetch ?? globalThis.fetch)(url, { ...init, headers, redirect: "error" })
     },
     command: (id) => void run(id),
     font: () => terminalFontFamily(settings.appearance.terminalFont()),

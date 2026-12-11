@@ -131,6 +131,41 @@ test("treats SessionNotFoundError on removal as already deleted", async () => {
   expect(mutation.apply([session])).toEqual([])
 })
 
+test("shares running and queued activity by visible session root", async () => {
+  const setup = setupDesktop(async () => Response.json({ data: session }))
+  const data = setup.data.session
+  const child = { ...session, id: "ses_child", parentID: session.id }
+  const unrelated = { ...session, id: "ses_unrelated" }
+
+  try {
+    setup.seed(10)
+    data.remember(child)
+    data.remember(unrelated)
+    data.setStatus(child.id, "running")
+
+    expect(data.rootBusy(session.id)).toBe(true)
+    expect(data.rootBusy(child.id)).toBe(false)
+    expect(data.rootBusy(unrelated.id)).toBe(false)
+
+    data.setStatus(child.id, "idle")
+    expect(data.rootBusy(session.id)).toBe(false)
+
+    setup.emit("session.inbox.enqueued", 51, {
+      sessionID: child.id,
+      inboxID: "msg_input",
+      item: { type: "user", payload: { text: "Hello" }, delivery: "steer" },
+    })
+    expect(data.rootBusy(session.id)).toBe(true)
+
+    const removed = data.remove(child.id)
+    expect(data.rootBusy(session.id)).toBe(false)
+    await removed
+    expect(data.rootBusy(session.id)).toBe(false)
+  } finally {
+    setup.dispose()
+  }
+})
+
 test("passive session events do not promote a session", () => {
   const setup = setupDesktop(async () => Response.json({ data: { ...session, time: { created: 0, updated: 10 } } }))
 

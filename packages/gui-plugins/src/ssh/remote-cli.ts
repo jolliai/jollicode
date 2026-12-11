@@ -1,11 +1,10 @@
 export * as RemoteCli from "./remote-cli"
 
 import { Brand } from "@opencode/util/brand"
-import { Effect, Schema } from "effect"
-import { HttpClient, HttpClientResponse } from "effect/http"
+import { Schema } from "effect"
 
 export class Failure extends Schema.TaggedError<Failure>()("RemoteCliFailure", {
-  code: Schema.Literals(["platform", "version", "install"]),
+  code: Schema.Literal("version"),
   detail: Schema.String,
 }) {
   override get message() {
@@ -24,9 +23,15 @@ export function requireVersion(version: string) {
   return version
 }
 
+export const installedCli = `$HOME/.${Brand.bin}/bin/${Brand.bin}`
+
+export function binaryPath(version: string) {
+  return `$HOME/.opencode/desktop-ssh/${requireVersion(version)}/opencode`
+}
+
 export function discoverScript(options: { fromPath?: boolean; cache?: { directory: string; prefix: string } } = {}) {
   return `cli=${options.fromPath ? `$(command -v ${Brand.bin} || true)` : '""'}
-if [ -z "$cli" ] && [ -x "$HOME/.${Brand.bin}/bin/${Brand.bin}" ]; then cli="$HOME/.${Brand.bin}/bin/${Brand.bin}"; fi
+if [ -z "$cli" ] && [ -x "${installedCli}" ]; then cli="${installedCli}"; fi
 ${
   options.cache
     ? `if [ -z "$cli" ]; then
@@ -60,79 +65,24 @@ export function parseVersion(output: string) {
   return version
 }
 
-export const probeScript = `set -eu
-os=$(uname -s | tr '[:upper:]' '[:lower:]')
-arch=$(uname -m)
-case "$os" in linux|darwin) ;; *) exit 2 ;; esac
-case "$arch" in x86_64|amd64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) exit 2 ;; esac
-target="$os-$arch"
-if [ "$arch" = x64 ]; then target="$target-baseline"; fi
-if [ "$os" = linux ]; then
-  if [ -f /etc/alpine-release ] || (ldd --version 2>&1 | grep -qi musl); then target="$target-musl"; fi
-fi
-printf 'OPENCODE_REMOTE_TARGET=%s\\n' "$target"
-`
-
-export function archiveUrl(target: string, version: string) {
-  if (!/^(linux|darwin)-(x64-baseline|arm64)(-musl)?$/.test(target))
-    throw new Failure({ code: "platform", detail: target })
-
-  return `https://registry.npmjs.org/@opencode/cli-${target}/-/cli-${target}-${requireVersion(version)}.tgz`
-}
-
-type Source = { type: "download"; url: string } | { type: "archive" } | { type: "installer"; binary?: string }
-
-export function installScript(input: { version: string; directory?: string; source: Source }) {
-  const version = requireVersion(input.version)
-
-  // The managed CLI installer also configures the user's shell PATH; JOLLI: Jolli's installer and install directory. Private
-  // installations use archives so their destination and shell setup stay isolated.
-  if (input.source.type === "installer")
-    return `set -eu
-curl -fsSL ${Brand.url}/install | bash -s -- ${input.source.binary ? `--binary ${input.source.binary}` : `--version ${quote(version)}`}
-${verifyScript(`"$HOME/.${Brand.bin}/bin/${Brand.bin}"`, version)}
-`
+export function installScript(version: string) {
+  const pin = quote(requireVersion(version))
 
   return `set -eu
 umask 077
-destination="$HOME"/${quote(`${input.directory ?? ".opencode/bin"}/opencode`)}
+destination="${binaryPath(version)}"
 mkdir -p "$(dirname "$destination")"
 stage=$(mktemp -d "$(dirname "$destination")/.install-XXXXXX")
 trap 'rm -rf "$stage"' EXIT
-${stageBinary(input.source)}
-chmod 755 "$stage/package/bin/opencode"
-${verifyScript('"$stage/package/bin/opencode"', version)}
-mv "$stage/package/bin/opencode" "$destination"
+curl -fsSL --connect-timeout 15 --max-time 60 ${Brand.url}/install -o "$stage/install.sh"
+HOME="$stage" TMPDIR="$stage" GITHUB_ACTIONS=false bash "$stage/install.sh" --version ${pin} --no-modify-path
+candidate="$stage/.${Brand.bin}/bin/${Brand.bin}"
+actual=$("$candidate" --version | awk 'NF { version=$NF } END { sub(/^v/, "", version); print version }')
+if [ "$actual" != ${pin} ]; then
+  printf 'Expected Jolli Code %s; installer produced %s\\n' ${pin} "$actual" >&2
+  exit 1
+fi
+test ! -d "$destination"
+mv -f "$candidate" "$destination"
 `
 }
-
-function stageBinary(source: Exclude<Source, { type: "installer" }>) {
-  if (source.type === "archive") return 'cat > "$stage/archive.tgz"\ntar -xzf "$stage/archive.tgz" -C "$stage"'
-
-  return `url=${quote(source.url)}
-if command -v curl >/dev/null 2>&1; then
-  curl -fsSL --connect-timeout 15 --max-time 180 "$url" -o "$stage/archive.tgz"
-else
-  wget -T 180 -O "$stage/archive.tgz" "$url"
-fi
-tar -xzf "$stage/archive.tgz" -C "$stage"`
-}
-
-function verifyScript(command: string, version: string) {
-  return `test "$(${command} --version | awk '{print $NF}' | sed 's/^v//')" = ${quote(version)}`
-}
-
-const Beta = Schema.Struct({ version: Schema.String.check(Schema.isPattern(/^0\.0\.0-beta-\d+(?:\.\d+)?$/)) })
-
-export const latestBeta = Effect.fn("RemoteCli.latestBeta")(function* () {
-  const http = yield* HttpClient.HttpClient
-
-  const metadata = yield* http.get("https://registry.npmjs.org/@opencode%2fcli/beta").pipe(
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.flatMap(HttpClientResponse.schemaBodyJson(Beta)),
-    Effect.timeout("30 seconds"),
-    Effect.mapError(() => new Failure({ code: "install", detail: "https://registry.npmjs.org/@opencode%2fcli/beta" })),
-  )
-
-  return metadata.version
-})

@@ -49,6 +49,7 @@ import {
 } from "./tab-load-machine"
 import { setSidebarUnread } from "@/shell/sidebar-peek"
 import { createSideFocus } from "@/runtime/plugin/closed-tabs"
+import { useBuiltinSidebarNavigation } from "@/runtime/plugin/builtin-contracts"
 import { createEventListener } from "@solid-primitives/event-listener"
 import {
   INITIAL_TAB_HINTS_STATE,
@@ -406,6 +407,7 @@ export function createSessionRowNavigation(input: {
 }) {
   const command = useCommand()
   const language = useLanguage()
+  const navigateSidebar = useBuiltinSidebarNavigation()
 
   const selectAdjacent = (offset: -1 | 1, include?: (key: string) => boolean) => {
     const key = adjacentTabKey(input.keys(), input.current(), offset, include)
@@ -434,13 +436,17 @@ export function createSessionRowNavigation(input: {
       ...previousSessionCommand,
       category: language.t("command.category.session"),
       title: language.t("command.session.previous"),
-      onSelect: () => selectAdjacent(-1),
+      onSelect: () => {
+        if (!navigateSidebar(-1)) selectAdjacent(-1)
+      },
     },
     {
       ...nextSessionCommand,
       category: language.t("command.category.session"),
       title: language.t("command.session.next"),
-      onSelect: () => selectAdjacent(1),
+      onSelect: () => {
+        if (!navigateSidebar(1)) selectAdjacent(1)
+      },
     },
     {
       id: "session.previous.unseen",

@@ -47,6 +47,7 @@ export const Definition = Rpc.define({
       input: whichAssignment,
       output: Schema.Union([
         Schema.Struct({
+          assignment: Schema.optionalKey(Jolli.CourseAssignmentChoice),
           tasks: Schema.Array(Jolli.CourseTaskChoice),
           unavailable: Schema.optionalKey(Schema.Array(Jolli.CourseTaskListing)),
           turnIn: Jolli.CourseTurnInStatus,
@@ -146,6 +147,7 @@ export const layer = Layer.effect(
       const projected = yield* assignmentFromGateway(assignment, course, data.now, verified)
       return {
         ...data,
+        course,
         assignment,
         projected: course.entryState === "open" ? projected : { ...projected, readyToTurnIn: false },
         org: target.org,
@@ -244,8 +246,19 @@ export const layer = Layer.effect(
             ? courseTaskChoices(data.projected, data.catalog, data.raw.models, data.org, data.now)
             : []
           return {
+            assignment: {
+              ...assignmentSummary(data.course, data.assignment),
+              id: input.assignmentId,
+              ...(data.assignment.progress.turnedInAt && { turnedInAt: data.assignment.progress.turnedInAt }),
+            },
             tasks,
-            unavailable: courseTaskListings(data.projected, tasks, data.org, data.open),
+            unavailable: courseTaskListings(data.projected, tasks, {
+              org: data.org,
+              open: data.open,
+              assignmentClosed: data.assignment.status === "closed",
+              catalog: data.catalog,
+              now: data.now,
+            }),
             turnIn: yield* turnIn.status(input, data),
             ...(group
               ? {

@@ -139,7 +139,13 @@ export function collect(input: {
       return toolEvidence(part)
     }),
   )
-  if (evidence.length === 0 && calls.length === 0) return
+  // A finished step with its own answer and no evidence can settle as an empty list.
+  if (
+    evidence.length === 0 &&
+    calls.length === 0 &&
+    (input.final.finish !== "stop" || target.messageID !== input.final.id)
+  )
+    return
   return {
     messageID: target.messageID,
     part: target.index,

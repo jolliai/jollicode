@@ -9,7 +9,7 @@ import type { persisted } from "@/runtime/persistence/storage"
 const persist: typeof persisted = (_target, _schema, initial) => [
   ...createStore(initial),
   null,
-  Object.assign(() => true, { promise: undefined }),
+  Object.assign(() => true, { promise: undefined, flush() {} }),
 ]
 
 const path = { state: "", config: "", worktree: "", directory: "", home: "" }

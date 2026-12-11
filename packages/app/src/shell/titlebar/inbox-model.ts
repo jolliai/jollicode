@@ -9,10 +9,10 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { projectSettingsKey, useSettings } from "@/settings/model"
 import { useLayout } from "@/shell/state/layout"
 import { useTabs } from "@/shell/tabs/tabs"
-import { sessionBusy, sessionRequests, type SessionRequests } from "@/shell/layout/project-avatar-state"
+import { sessionRequests, type SessionRequests } from "@/shell/layout/project-avatar-state"
 import { pathKey } from "@/workspaces/path-key"
 import { parseHomeSessionIndex } from "@/home/sessions/index"
-import { rawTime } from "@/runtime/server/data"
+import { rawTime, sessionBusy } from "@/runtime/server/data"
 import { mergeRootSessionIndex } from "@/runtime/server/session-index"
 import {
   sessionFormRequest,

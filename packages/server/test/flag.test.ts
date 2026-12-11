@@ -36,7 +36,14 @@ it.live("reports full_codemode on by default in dev builds", () =>
     expect(result.status).toBe(200)
     expect(result.body).toEqual({
       location: expect.objectContaining({ directory: result.project }),
-      data: { full_codemode: true, jolli_login: true, jolli_session: false, same_user_isolation: true },
+      data: {
+        full_codemode: true,
+        jolli_login: true,
+        jolli_session: false,
+        jolli_group_chat: false,
+        jolli_coaching: false,
+        same_user_isolation: true,
+      },
     })
   }),
 )
@@ -48,6 +55,8 @@ it.live("reports full_codemode off by default in releases", () =>
       full_codemode: false,
       jolli_login: false,
       jolli_session: false,
+      jolli_group_chat: false,
+      jolli_coaching: false,
       same_user_isolation: false,
     })
   }),
@@ -61,12 +70,16 @@ it.live("follows the project's jollicode.json", () =>
       full_codemode: true,
       jolli_login: false,
       jolli_session: false,
+      jolli_group_chat: false,
+      jolli_coaching: false,
       same_user_isolation: false,
     })
     expect(off.body.data).toEqual({
       full_codemode: false,
       jolli_login: true,
       jolli_session: false,
+      jolli_group_chat: false,
+      jolli_coaching: false,
       same_user_isolation: true,
     })
   }),
@@ -84,12 +97,16 @@ it.live("lets OPENCODE_FLAGS override config", () =>
       full_codemode: true,
       jolli_login: false,
       jolli_session: false,
+      jolli_group_chat: false,
+      jolli_coaching: false,
       same_user_isolation: false,
     })
     expect(off.body.data).toEqual({
       full_codemode: false,
       jolli_login: true,
       jolli_session: false,
+      jolli_group_chat: false,
+      jolli_coaching: false,
       same_user_isolation: true,
     })
   }),
@@ -102,9 +119,13 @@ it.live("only reports allowlisted flags", () =>
       "full_codemode",
       "jolli_login",
       "jolli_session",
+      "jolli_group_chat",
+      "jolli_coaching",
       "same_user_isolation",
     ])
     expect(result.body.data.jolli_session).toBe(false)
+    expect(result.body.data.jolli_group_chat).toBe(false)
+    expect(result.body.data.jolli_coaching).toBe(false)
   }),
 )
 
@@ -115,22 +136,29 @@ it.live("reports an explicitly enabled Jolli login independently of other flags"
       full_codemode: false,
       jolli_login: true,
       jolli_session: false,
+      jolli_group_chat: false,
+      jolli_coaching: false,
       same_user_isolation: false,
     })
   }),
 )
 
-it.live("reports course sessions only after explicit opt-in and follows an explicit opt-out", () =>
-  Effect.gen(function* () {
-    const configured = yield* request({ channel: "latest", project: { experimental: { jolli_session: true } } })
-    const enabled = yield* request({ channel: "latest", overrides: "jolli_session" })
-    const disabled = yield* request({
-      channel: "dev",
-      project: { experimental: { jolli_session: true } },
-      overrides: "-jolli_session",
-    })
-    expect(configured.body.data.jolli_session).toBe(true)
-    expect(enabled.body.data.jolli_session).toBe(true)
-    expect(disabled.body.data.jolli_session).toBe(false)
-  }),
+it.live("reports Jolli opt-in flags only after explicit opt-in and follows an explicit opt-out", () =>
+  Effect.forEach(
+    ["jolli_session", "jolli_group_chat", "jolli_coaching"] as const,
+    (key) =>
+      Effect.gen(function* () {
+        const configured = yield* request({ channel: "latest", project: { experimental: { [key]: true } } })
+        const enabled = yield* request({ channel: "latest", overrides: key })
+        const disabled = yield* request({
+          channel: "dev",
+          project: { experimental: { [key]: true } },
+          overrides: `-${key}`,
+        })
+        expect(configured.body.data[key]).toBe(true)
+        expect(enabled.body.data[key]).toBe(true)
+        expect(disabled.body.data[key]).toBe(false)
+      }),
+    { discard: true },
+  ),
 )

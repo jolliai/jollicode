@@ -190,3 +190,29 @@ diff --git a/dist/chunk/RFN6X5VH.jsx b/dist/chunk/RFN6X5VH.jsx
      const delegate = access3(mergedProps.keyboardDelegate);
      let focusedKey;
      if (autoFocus === "first") {
+diff --git a/dist/chunk/3565MS4H.jsx b/dist/chunk/3565MS4H.jsx
+index 0ee681e296a6e52bdac5d955eb1b1058d30e9983..86035dd29f924376543e456f9c571cc9e305e45a 100644
+--- a/dist/chunk/3565MS4H.jsx
++++ b/dist/chunk/3565MS4H.jsx
+@@ -67,7 +67,7 @@ function DropdownMenuContent(props) {
+   let hasInteractedOutside = false;
+   const onCloseAutoFocus = (e) => {
+     local.onCloseAutoFocus?.(e);
+-    if (!hasInteractedOutside) {
++    if (!e.defaultPrevented && !hasInteractedOutside) {
+       focusWithoutScrolling(context.triggerRef());
+     }
+     hasInteractedOutside = false;
+diff --git a/dist/chunk/JEP7F7FN.js b/dist/chunk/JEP7F7FN.js
+index a5906978688e5b06e493f93d551a6dd882d5eb51..67024a5dd0d5640acd90c86bbaa4630398334819 100644
+--- a/dist/chunk/JEP7F7FN.js
++++ b/dist/chunk/JEP7F7FN.js
+@@ -37,7 +37,7 @@ function DropdownMenuContent(props) {
+   let hasInteractedOutside = false;
+   const onCloseAutoFocus = (e) => {
+     local.onCloseAutoFocus?.(e);
+-    if (!hasInteractedOutside) {
++    if (!e.defaultPrevented && !hasInteractedOutside) {
+       focusWithoutScrolling(context.triggerRef());
+     }
+     hasInteractedOutside = false;

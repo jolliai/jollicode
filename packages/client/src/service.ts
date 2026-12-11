@@ -35,6 +35,8 @@ export type EnsureReason = "missing" | "version-mismatch"
 
 /** Options used to ensure the local OpenCode service is running. */
 export type EnsureOptions = DiscoverOptions & {
+  /** Respect a deliberate stop when reconnecting an existing client. */
+  readonly reconnect?: boolean
   /** Service command and arguments. Defaults to `jollicode serve --service`. */
   readonly command?: ReadonlyArray<string>
   /** Environment variables added to the inherited service process environment. */
@@ -49,6 +51,8 @@ export type StopOptions = {
   readonly file?: string
   /** How to handle persistent terminals before stopping the service. */
   readonly pty?: "clear" | "handoff"
+  /** Leave the service stopped until a new client explicitly starts it. */
+  readonly preventAutomaticRestart?: boolean
 }
 
 /** Contents of the local service registration file. */
@@ -61,8 +65,16 @@ export type Info = {
   readonly url: string
   /** Operating system process identifier. */
   readonly pid: number
+  /** A replacement is still retiring its predecessor or binding its service port. */
+  readonly pending?: boolean
   readonly interactionSocket?: string
   readonly interactionWindows?: WindowsInteraction
   /** Private service password, when authentication is enabled. */
   readonly password?: string
 }
+
+/** Private launch environment used by the Desktop client and its bundled CLI. */
+export const ServiceReplacementEnv = "OPENCODE_SERVICE_REPLACE"
+
+/** Private launch environment for a contender started by an automatic reconnect. */
+export const ServiceReconnectEnv = "OPENCODE_SERVICE_RECONNECT"

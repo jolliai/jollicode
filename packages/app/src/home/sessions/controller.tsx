@@ -275,7 +275,10 @@ export function createHomeSessionsController(home: HomeController) {
     const inScope = (session: SessionInfo) => !scope || scope.matches(key, session)
 
     const fetched = scope
-      ? [...fetchedSessions().filter(inScope), ...(scopeSessions.isPending ? [] : (scopeSessions.data?.() ?? []))]
+      ? [
+          ...fetchedSessions().filter(inScope),
+          ...(scopeSessions.isPending ? [] : (scopeSessions.data?.().sessions ?? [])),
+        ]
       : [...fetchedSessions(), ...(scoped.isPending ? [] : (scoped.data?.().sessions ?? []))]
 
     const merged = ctx.data.session
@@ -543,7 +546,10 @@ export function createHomeSessionsController(home: HomeController) {
 
         return selectHomeSessionsListView(load(), groups().length > 0)
       }),
-      loading: () => selectHomeSessionsSearchLoading(load()),
+      loading: () =>
+        activeScope()
+          ? scopeSessions.isFetching && (scopeSessions.isPending || !scopeSessions.data?.().complete)
+          : selectHomeSessionsSearchLoading(load()),
       retry: () =>
         activeScope() && scopeSessions.isError ? void scopeSessions.refetch() : dispatchLoad({ type: "retry" }),
       searchRecords: allRecords,

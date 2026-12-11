@@ -14,11 +14,13 @@ import { Keybind } from "@opencode/ui/keybind"
 import { TextShimmer } from "@opencode/ui/text-shimmer"
 import type { BackgroundTask, MountedSession, SessionScreen } from "@opencode/plugin/gui"
 import { PluginSlot } from "@/runtime/plugin/render"
+import { usePluginHost } from "@/runtime/plugin/host"
+import { BuiltinSlot } from "@opencode/plugin/gui/builtin"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useSettings } from "@/settings/model"
 import { useServer } from "@/runtime/server/current"
 import { useWorkspaceLocation } from "@/workspaces/location"
-import { Timeline } from "@opencode/session-ui/timeline/projection"
+import { Timeline, TimelineRow } from "@opencode/session-ui/timeline/projection"
 import { createSessionTimelineRowRenderer } from "@opencode/session-ui/timeline/row"
 import { createNextTimelineRowRenderer, laneGap, StatusLane, timelineStatus } from "@opencode/session-ui/timeline-next"
 import { getReadyMarkdown, preloadMarkdown } from "@opencode/session-ui/markdown-cache"
@@ -201,6 +203,21 @@ function MessageTimelineView(
   const turnPadding = () => "px-4 md:px-6"
   const showHeader = createMemo(() => !props.hideHeader && (props.data.showHeader() || workspaceSession()))
   const messageByID = projection.messageByID
+  const pluginHost = usePluginHost()
+
+  const hasAnswerSlot = createMemo(() =>
+    pluginHost.items(BuiltinSlot).some((item) => item.value.at === "session.answer.end"),
+  )
+
+  const answerEnd = (row: TimelineRow.TimelineRow) => {
+    if (!hasAnswerSlot()) return
+
+    if (
+      Predicate.isTagged(row, "AssistantPart") &&
+      projection.lastAssistantGroupKey().get(row.userMessageID) === row.group.key
+    )
+      return row.userMessageID
+  }
 
   const laneSpacing = createMemo(() => {
     if (!props.next) return
@@ -588,7 +605,27 @@ function MessageTimelineView(
       renderRow={(row, onSizeChange) => (
         <Show
           when={Predicate.isTagged(row(), "Activity")}
-          fallback={<rowRenderer.Row row={row} onSizeChange={onSizeChange} />}
+          fallback={
+            <>
+              <rowRenderer.Row row={row} onSizeChange={onSizeChange} />
+              <Show when={answerEnd(row())}>
+                {(userMessageID) => (
+                  <PluginSlot
+                    at="session.answer.end"
+                    input={{
+                      get session() {
+                        return props.view
+                      },
+                      screen: props.screen,
+                      get userMessageID() {
+                        return userMessageID()
+                      },
+                    }}
+                  />
+                )}
+              </Show>
+            </>
+          }
         >
           {(_) => {
             // This row sits above input still waiting for delivery. Until live status first shows, it takes no room,

@@ -1,0 +1,162 @@
+import { OpenCode } from "@opencode/client/promise"
+import { createData } from "@opencode/client/solid"
+import { BuiltinSlot } from "@opencode/plugin/gui/builtin"
+import type { Plugin } from "@opencode/plugin/gui"
+import type { Entry } from "@opencode/plugin/gui/host"
+import { createStore } from "solid-js/store"
+import definition from "./index"
+import { createCourseStore } from "./course-store"
+import { createCourseScope } from "./scope"
+import { createSidebarNavigation, JolliSidebar } from "./sidebar"
+import { JolliSidebarFooter } from "./footer"
+
+/** Renders the shipping sidebar with the real plugin context, stores, UI components and client data. */
+export function mountJolliSidebar(
+  mount: (input: { definitions: readonly Entry[] }) => { release(): void; unmount(): void },
+) {
+  const [calls, setCalls] = createStore({
+    assignments: 0,
+    refreshAssignments: 0,
+    search: 0,
+    newSession: 0,
+    addProject: 0,
+  })
+
+  const setup: Plugin.Setup<typeof definition> = (ctx) => {
+    const client = OpenCode.make({
+      baseUrl: "http://jolli-sidebar.fixture",
+      fetch: Object.assign(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const path = new URL(new Request(input, init).url).pathname
+
+          if (path === "/api/integration")
+            return Response.json({
+              location: { directory: "/workspace" },
+              data: [{ id: "jolli", name: "Jolli", methods: [], connections: [{ type: "env", name: "fixture" }] }],
+            })
+
+          if (path === "/api/experimental/jolli/course")
+            return Response.json({
+              status: "ok",
+              account: "sidebar-fixture",
+              viewer: { name: "Dr. Flyer Li", email: "flyer@example.com" },
+              modelTiers: {},
+              assistants: [],
+              courses: [
+                {
+                  id: "210",
+                  code: "CS 210",
+                  title: "Computer Science",
+                  kind: "code",
+                  accent: 2,
+                  assistantIds: [],
+                  status: "published",
+                  entryState: "open",
+                  endsOn: null,
+                },
+              ],
+            })
+
+          if (path === "/api/session" || path === "/api/experimental/jolli/session")
+            return Response.json({ location: { directory: "/workspace" }, data: [] })
+
+          throw new Error(`Unexpected sidebar fixture request: ${path}`)
+        },
+        { preconnect() {} },
+      ),
+    })
+
+    const data = createData({
+      api: () => client,
+      directory: "/workspace",
+      event: { on: () => () => {}, listen: () => () => {} },
+    })
+
+    const server = {
+      id: "sidecar",
+      name: "Local",
+      url: "http://jolli-sidebar.fixture",
+      client,
+      data,
+      local: true,
+      builtin: true,
+      compatible: true,
+      connected: true,
+    }
+
+    const courses = createCourseStore({
+      server: () => server,
+      enabled: () => true,
+      memory: ctx.stores.memory,
+      signal: ctx.signal,
+    })
+
+    const scope = createCourseScope({ ctx, server: () => server, courses })
+    const navigation = createSidebarNavigation({
+      ctx,
+      server: () => server,
+      scope,
+      groups: () => undefined,
+      openGroup: () => {},
+    })
+
+    void data.location.integration.sync()
+    ctx.add(BuiltinSlot, {
+      at: "window.bottom",
+      render: () => (
+        <div data-testid="jolli-sidebar" class="flex min-h-[700px] w-[320px] flex-col bg-v2-background-bg-base p-2">
+          <JolliSidebar
+            ctx={ctx}
+            navigation={navigation}
+            server={server}
+            courses={courses}
+            scope={scope}
+            openGroup={() => {}}
+            startGroup={() => {}}
+            assignmentList={async () => {
+              setCalls("refreshAssignments", (count) => count + 1)
+
+              return [
+                {
+                  id: "a1",
+                  courseId: "210",
+                  courseCode: "CS 210",
+                  title: "Binary trees",
+                  dueAt: "2026-12-13T12:00:00Z",
+                  stopAtDue: false,
+                  tasksHandedIn: 0,
+                  tasksTotal: 2,
+                },
+              ]
+            }}
+            newDraft={() => {}}
+            newSession={() => setCalls("newSession", (count) => count + 1)}
+            search={() => setCalls("search", (count) => count + 1)}
+            label={(session) => session.title ?? session.id}
+            assignmentsVersion={() => 0}
+            assignments={() => setCalls("assignments", (count) => count + 1)}
+          />
+          <div class="flex-1" />
+          <JolliSidebarFooter
+            ctx={ctx}
+            courses={courses}
+            projects={() => [{ worktree: "/workspace", name: "Default Project" }]}
+            openProject={() => {}}
+            addProject={() => setCalls("addProject", (count) => count + 1)}
+            settings={() => {}}
+            help={() => {}}
+            signOut={() => {}}
+          />
+        </div>
+      ),
+    })
+  }
+
+  const host = mount({
+    definitions: [{ ...definition, id: "jolli-sidebar-fixture", windowEntry: async () => ({ default: setup }) }],
+  })
+
+  host.release()
+
+  return { ...host, calls: () => ({ ...calls }) }
+}

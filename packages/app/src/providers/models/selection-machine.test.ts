@@ -77,14 +77,14 @@ describe("model selection machine", () => {
     expect(deleted.effects).toEqual([{ type: "persist.write", sessionID: "ses_wt", selection: undefined }])
   })
 
-  test("a promotion the create request already committed keeps only agent memory", () => {
+  test.each([undefined, "default"])("a committed promotion with variant %s keeps only agent memory", (variant) => {
     const choices = { build: choice("c", "low") }
 
     const next = transitionModelSelection(ready(), {
       type: "session.promoted",
       sessionID: "ses_a",
       selection: { agent: "plan", choice: choice("b"), choices },
-      durable: durable("b", undefined, "plan"),
+      durable: durable("b", variant, "plan"),
     })
 
     expect(selectSession(next.state, "ses_a")).toEqual({ phase: "committed", choices })
@@ -211,15 +211,18 @@ describe("model selection machine", () => {
     expect(selectSession(echoed.state, "ses_a")).toMatchObject({ phase, choices: { build: choice("c") } })
   })
 
-  test("an already committed selection releases a matching override without waiting", () => {
+  test.each([
+    { variant: "high", serverVariant: "high" },
+    { variant: undefined, serverVariant: "default" },
+  ])("a committed variant $serverVariant releases a matching override without waiting", ({ variant, serverVariant }) => {
     const result = replay(ready(), [
-      picked("ses_a", "a", "high"),
+      picked("ses_a", "a", variant),
       {
         type: "commit.tracked",
         sessionID: "ses_a",
-        target: target("a", "high"),
+        target: target("a", variant),
         visible: true,
-        durable: durable("a", "high"),
+        durable: durable("a", serverVariant),
       },
     ])
 

@@ -98,18 +98,39 @@ export function courseTaskChoices(
 export function courseTaskListings(
   assignment: Jolli.Assignment,
   choices: readonly (typeof Jolli.CourseTaskChoice.Type)[],
-  org: OrgScope | undefined,
-  open: boolean,
+  input: {
+    readonly org?: OrgScope
+    readonly open: boolean
+    readonly assignmentClosed?: boolean
+    readonly catalog: Jolli.Catalog
+    readonly now: number
+  },
 ): (typeof Jolli.CourseTaskListing.Type)[] {
   const listed = new Set(choices.map((choice) => choice.partId))
-  return assignment.tasks
-    .map((part) => ({
-      title: `${part.title} · ${part.name}`,
-      partId: orgScopedId(org, part.partId),
-      standing: courseTaskStanding(part),
-      readOnly: !open || assignment.turnedIn || taskActionsOf(assignment, part).readOnly,
-    }))
-    .filter((listing) => !listed.has(listing.partId))
+  return assignment.tasks.flatMap((part) => {
+    const partId = orgScopedId(input.org, part.partId)
+    if (listed.has(partId)) return []
+    const readOnly = !input.open || assignment.turnedIn || taskActionsOf(assignment, part).readOnly
+    const assistant = readOnly
+      ? undefined
+      : input.catalog.assistants.find(
+          (entry) => entry.courseId === assignment.courseId && entry.id === part.assistantId,
+        )
+    const reason = input.assignmentClosed
+      ? "assignment-closed"
+      : assistant && windowPhase(assistant, new Date(input.now)) === "after"
+        ? "assistant-closed"
+        : undefined
+    return [
+      {
+        title: `${part.title} · ${part.name}`,
+        partId,
+        standing: courseTaskStanding(part),
+        readOnly,
+        ...(reason && { reason }),
+      },
+    ]
+  })
 }
 
 function courseTaskStanding(part: Jolli.AssignmentTask) {

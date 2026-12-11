@@ -96,7 +96,7 @@ describe("course task picker", () => {
     expect(choices.map((choice) => [choice.partId, choice.sessionID, choice.standing?.kind])).toEqual([
       ["2", "ses_started", "in-progress"],
     ])
-    expect(courseTaskListings(value, choices, undefined, true)).toEqual([])
+    expect(courseTaskListings(value, choices, { catalog, now: NOW, open: true })).toEqual([])
   })
 
   test("tasks that cannot start here are listed with the reason, not hidden", () => {
@@ -106,12 +106,11 @@ describe("course task picker", () => {
       task("3", { place: "web" }),
       task("4", { handedInAt: "2026-10-12T10:00:00Z" }),
     ])
-    const listings = courseTaskListings(
-      value,
-      courseTaskChoices(value, catalog, models, undefined, NOW),
-      undefined,
-      true,
-    )
+    const listings = courseTaskListings(value, courseTaskChoices(value, catalog, models, undefined, NOW), {
+      catalog,
+      now: NOW,
+      open: true,
+    })
     expect(listings).toEqual([
       {
         title: "Task 2 · Practice",
@@ -132,14 +131,39 @@ describe("course task picker", () => {
   test("a started task left out only for now is not read-only, and every task of an ended course is", () => {
     const value = assignment([task("1", { local: { sessionID: "ses_started", directory: "/work" } })])
     // The assistant closed: the task is not offered, but the student can come back to it.
-    const closed = { ...catalog, assistants: [] }
+    const closed = {
+      ...catalog,
+      assistants: catalog.assistants.map((assistant) => ({ ...assistant, endsAt: "2026-10-13T11:00:00.000Z" })),
+    }
     expect(
-      courseTaskListings(value, courseTaskChoices(value, closed, models, undefined, NOW), undefined, true),
+      courseTaskListings(value, courseTaskChoices(value, closed, models, undefined, NOW), {
+        catalog: closed,
+        now: NOW,
+        open: true,
+      }),
     ).toEqual([
-      { title: "Task 1 · Practice", partId: "1", standing: { kind: "in-progress", optional: false }, readOnly: false },
+      {
+        title: "Task 1 · Practice",
+        partId: "1",
+        standing: { kind: "in-progress", optional: false },
+        readOnly: false,
+        reason: "assistant-closed",
+      },
     ])
-    expect(courseTaskListings(value, [], undefined, false)).toEqual([
+    expect(courseTaskListings(value, [], { catalog, now: NOW, open: false })).toEqual([
       { title: "Task 1 · Practice", partId: "1", standing: { kind: "in-progress", optional: false }, readOnly: true },
+    ])
+    const closedAssignment = { ...value, tasks: value.tasks.map((part) => ({ ...part, workBlocked: true })) }
+    expect(
+      courseTaskListings(closedAssignment, [], { catalog: closed, now: NOW, open: true, assignmentClosed: true }),
+    ).toEqual([
+      {
+        title: "Task 1 · Practice",
+        partId: "1",
+        standing: { kind: "in-progress", optional: false },
+        readOnly: true,
+        reason: "assignment-closed",
+      },
     ])
   })
 })

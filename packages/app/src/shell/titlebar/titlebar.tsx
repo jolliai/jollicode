@@ -357,6 +357,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                   return true
                 }
 
+                case "extension":
                 case "automations":
                 case "settings":
                 case "connect":
@@ -830,11 +831,56 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                           "ps-3.5": windows() && !props.verticalTabs,
                         }}
                       >
-                        <Show when={(windows() || linux()) && !hideVerticalTitlebar()}>
+                        <Show
+                          when={(windows() || linux()) && !hideVerticalTitlebar() && (!windows() || !builtinSidebar())}
+                        >
                           <WindowsAppMenu command={command} platform={platform} />
                         </Show>
                         <Show when={windows() && props.verticalTabs}>
                           <SidebarToggle />
+                        </Show>
+                        <Show when={builtinSidebar() && windows()}>
+                          <div class="flex shrink-0 items-center [app-region:no-drag]">
+                            <Tooltip
+                              placement="bottom"
+                              value={
+                                <>
+                                  {language.t("command.session.previous")}
+                                  <Keybind keys={command.keybindParts("session.previous")} variant="neutral" />
+                                </>
+                              }
+                            >
+                              <IconButton
+                                type="button"
+                                variant="ghost-muted"
+                                size="large"
+                                class="!w-9 shrink-0"
+                                icon={<Icon name="arrow-left" />}
+                                onClick={() => command.trigger("session.previous")}
+                                aria-label={language.t("command.session.previous")}
+                              />
+                            </Tooltip>
+                            <Tooltip
+                              placement="bottom"
+                              value={
+                                <>
+                                  {language.t("command.session.next")}
+                                  <Keybind keys={command.keybindParts("session.next")} variant="neutral" />
+                                </>
+                              }
+                            >
+                              <IconButton
+                                type="button"
+                                variant="ghost-muted"
+                                size="large"
+                                class="!w-9 shrink-0"
+                                icon={<Icon name="arrow-right" />}
+                                onClick={() => command.trigger("session.next")}
+                                aria-label={language.t("command.session.next")}
+                              />
+                            </Tooltip>
+                          </div>
+                          <WindowsAppMenu command={command} platform={platform} variant="menubar" />
                         </Show>
                         <Show when={!mobile() && !props.verticalTabs}>
                           {/* Pulls the first tab's avatar 10px from Search, past the row gap plus the tab's own inset. */}

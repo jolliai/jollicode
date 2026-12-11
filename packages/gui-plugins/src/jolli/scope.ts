@@ -31,11 +31,12 @@ export function createCourseScope(input: {
     selected: undefined,
   })
 
-  const selected = () => {
+  // Home and Recent Sessions ask for the current course for each row they filter.
+  const selected = createMemo(() => {
     const current = state()
 
     return current.picked?.account === account() ? current.selected : undefined
-  }
+  })
 
   const setSelected = (courseId: string | undefined) =>
     setPicked(courseId === undefined ? undefined : { account: account(), courseId })

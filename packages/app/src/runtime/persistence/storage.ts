@@ -23,7 +23,7 @@ type PersistedWithReady<T> = [
   Store<T>,
   SetStoreFunction<T>,
   InitType,
-  Accessor<boolean> & { promise: undefined | Promise<unknown> },
+  Accessor<boolean> & { promise: undefined | Promise<unknown>; flush: VoidFunction },
 ]
 
 type PersistTarget = {
@@ -702,6 +702,9 @@ export function persisted<S extends Schema.ConstraintCodec<object, unknown>>(
     store[0],
     persist.setStore,
     persist.init,
-    Object.assign(persist.ready, { promise: persist.init instanceof Promise ? persist.init : undefined }),
+    Object.assign(persist.ready, {
+      promise: persist.init instanceof Promise ? persist.init : undefined,
+      flush: persist.flush,
+    }),
   ]
 }

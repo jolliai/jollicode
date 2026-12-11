@@ -3,6 +3,7 @@ import { isInvalidRequestError, isForbiddenError, isLocationNotFoundError } from
 import { Lookup } from "@opencode/jolli/lookup"
 import type { ServerRef } from "@opencode/plugin/gui"
 import { SessionID } from "@opencode/schema/session-id"
+import { createMemo } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import { MAX_DRAFTS, type CourseStore } from "./course-store"
 import {
@@ -23,24 +24,43 @@ const START_TIMEOUT_MS = 3 * 60_000
 export function createStarts(input: {
   readonly server: () => ServerRef | undefined
   readonly courses: CourseStore
-  readonly opened: (server: string, sessionID: string, draftID: string) => void
+  readonly opened: (draftID: string, sessionID: string) => void
   readonly notify: (failure: StartFailure) => void
   /** The plugin's lifetime: an answer that lands after it ended opens and notifies nothing. */
   readonly signal: AbortSignal
 }) {
-  const [starts, setStarts] = createStore<{ drafts: Record<string, StartState> }>({ drafts: {} })
-  const state = (draftID: string) => starts.drafts[draftID] ?? createStartState()
+  const owner = createMemo((previous: { server: string; connection: string } | undefined) => {
+    const server = input.server()?.id
+    const connection = input.courses.connection()
+
+    if (connection === null) return undefined
+    // Integration data is briefly missing on reconnect. Keep the pending Start for the last confirmed connection.
+    if (connection === undefined || !server) return !server || previous?.server === server ? previous : undefined
+
+    return previous?.server === server && previous.connection === connection ? previous : { server, connection }
+  })
+
+  // A new sign-in starts with its own pending attempts and retry IDs.
+  const starts = createMemo(() =>
+    owner() ? createStore<{ drafts: Record<string, StartState> }>({ drafts: {} }) : undefined,
+  )
 
   const dispatch = (
     draftID: string,
     event: StartEvent,
     request: (effect: StartEffect & { type: "request" }) => void,
   ) => {
-    const next = transitionStart(state(draftID), event)
+    const current = starts()
 
-    if (next.state === state(draftID) && next.effects.length === 0) return
+    if (!current) return
+
+    const [state, setState] = current
+    const previous = state.drafts[draftID] ?? createStartState()
+    const next = transitionStart(previous, event)
+
+    if (next.state === previous && next.effects.length === 0) return
     // A whole new state each time, written last so the oldest drafts go first: a store merges into the object it holds.
-    setStarts(
+    setState(
       produce((draft) => {
         delete draft.drafts[draftID]
         draft.drafts[draftID] = { ...next.state }
@@ -60,13 +80,15 @@ export function createStarts(input: {
   const start = (draftID: string, directory: string) => {
     const server = input.server()
     const binding = input.courses.draft.binding(draftID)
+    const current = starts()
 
-    if (!server || !binding) return
+    if (!server || !binding || !current) return
     const assistant = input.courses.assistant(binding.assistantId)
     const preferred = Lookup.parseModelKey(assistant?.modelId)
     const key = [binding.courseId, binding.assistantId, directory].join("\n")
 
     dispatch(draftID, { type: "start", key, id: SessionID.create() }, (effect) => {
+      const ownsReply = () => !input.signal.aborted && starts() === current
       const settle = (event: Extract<StartEvent, { attempt: number }>) => dispatch(draftID, event, () => undefined)
 
       void server.client.experimental.jolli.session
@@ -87,14 +109,14 @@ export function createStarts(input: {
         )
         .then(
           (answer) => {
-            if (input.signal.aborted) return
+            if (!ownsReply()) return
 
             if (answer.status === "started") {
-              server.data.session.remember(answer.session)
+              input.server()?.data.session.remember(answer.session)
               settle({ type: "started", attempt: effect.attempt })
-              input.opened(server.id, answer.session.id, draftID)
+              input.opened(draftID, answer.session.id)
               // The draft closes with its session open: nothing of its start is needed again.
-              setStarts(produce((draft) => void delete draft.drafts[draftID]))
+              current[1](produce((draft) => void delete draft.drafts[draftID]))
 
               return
             }
@@ -106,7 +128,7 @@ export function createStarts(input: {
             })
           },
           (error) => {
-            if (input.signal.aborted) return
+            if (!ownsReply()) return
             // A declared rejection made nothing; anything else may have reached the gateway, so the id stays.
             const declared = isInvalidRequestError(error) || isForbiddenError(error) || isLocationNotFoundError(error)
 
@@ -124,6 +146,6 @@ export function createStarts(input: {
 
   return {
     start,
-    starting: (draftID: string) => state(draftID).type === "starting",
+    starting: (draftID: string) => starts()?.[0].drafts[draftID]?.type === "starting",
   }
 }

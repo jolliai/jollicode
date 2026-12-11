@@ -3,6 +3,7 @@
 // so who is signed in never scrolls away with a list.
 import type { Plugin } from "@opencode/plugin/gui"
 import type { BuiltinProject } from "@opencode/plugin/gui/builtin"
+import { Avatar } from "@opencode/ui/avatar"
 import { Menu } from "@opencode/ui/menu"
 import { For, Show } from "solid-js"
 import type { CourseStore } from "./course-store"
@@ -33,31 +34,34 @@ export function JolliSidebarFooter(props: {
     project.name || project.worktree.split(/[\\/]/).filter(Boolean).at(-1) || project.worktree
 
   return (
-    <div data-slot="jolli-sidebar-footer" class="flex flex-col gap-1 pb-2">
+    <div
+      data-slot="jolli-sidebar-footer"
+      class="flex min-w-0 flex-col gap-1"
+      style={{ "padding-bottom": "max(4px, env(safe-area-inset-bottom, 0px))" }}
+    >
       <Section
         ctx={ctx}
         id="projects"
         label={ctx.t("sidebar.projects")}
         actions={
-          <ctx.ui.IconButton icon="folder-add-left" label={ctx.t("sidebar.addProject")} onClick={props.addProject} />
+          <ctx.ui.IconButton
+            icon="folder-add-left"
+            size="small"
+            label={ctx.t("sidebar.addProject")}
+            onClick={props.addProject}
+          />
         }
       >
-        <div class="flex max-h-40 flex-col overflow-y-auto">
+        <div data-scrollable class="flex max-h-40 min-w-0 flex-col overflow-y-auto px-1">
           <For each={props.projects()}>
             {(project) => (
               <button
                 type="button"
                 title={project.worktree}
-                class="flex h-7 min-w-0 items-center gap-2 rounded-md px-2 text-start text-13 hover:bg-v2-overlay-simple-overlay-hover"
+                class="flex h-7 min-w-0 shrink-0 items-center gap-2 rounded-md px-1.5 text-start text-13 text-v2-text-text-muted hover:bg-v2-overlay-simple-overlay-hover"
                 onClick={() => props.openProject(project.worktree)}
               >
-                {/* The project's initial in a tile, as v1 and Home mark a project. */}
-                <span
-                  aria-hidden="true"
-                  class="flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-v2-text-text-secondary text-[10px] font-medium leading-none text-v2-background-bg-base"
-                >
-                  {projectName(project).slice(0, 1).toUpperCase()}
-                </span>
+                <Avatar kind="org" size="small" fallback={projectName(project)} aria-hidden="true" />
                 <span class="min-w-0 flex-1 truncate">{projectName(project)}</span>
               </button>
             )}
@@ -68,15 +72,10 @@ export function JolliSidebarFooter(props: {
         <Menu.Trigger
           as="button"
           type="button"
-          aria-label={ctx.t("account.menu")}
-          class="mx-1 flex h-8 items-center gap-2 rounded-md px-1.5 text-start text-13 hover:bg-v2-overlay-simple-overlay-hover"
+          aria-label={label()}
+          class="mx-1 flex h-7 min-w-0 shrink-0 items-center gap-2 rounded-md px-1.5 text-start text-13 text-v2-text-text-muted hover:bg-v2-overlay-simple-overlay-hover"
         >
-          <span
-            aria-hidden="true"
-            class="flex size-5 shrink-0 items-center justify-center rounded-full bg-v2-overlay-simple-overlay-hover text-11 text-v2-text-text-secondary"
-          >
-            {label().slice(0, 1).toUpperCase()}
-          </span>
+          <Avatar kind="user" size="small" fallback={label()} aria-hidden="true" />
           <span class="min-w-0 flex-1 truncate">{label()}</span>
           <ctx.ui.Icon name="outline-dots" size="small" class="shrink-0 text-v2-icon-icon-muted" />
         </Menu.Trigger>

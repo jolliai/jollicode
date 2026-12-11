@@ -340,6 +340,13 @@ to the displayed repository or worktree instead of adding a second menu item.
 
 ### Host APIs
 
+Built-ins that replace the vertical sidebar contribute `BuiltinSidebar` from the workspace-only
+`@opencode/plugin/gui/builtin` entrypoint. Register it with the sidebar component: `active()` reports when its rows
+replace the host's rows, and optional `navigate(offset)` makes the existing Previous/Next session commands and
+shortcuts follow those displayed rows, including filtered sessions and other record kinds. `-1` goes to the previous
+record and `1` to the next; wrap at the ends, use the first or last record when the current view is absent, and leave an
+empty list unchanged. Without `navigate`, the host keeps navigating open tabs.
+
 | Property                     | Type ([window](../plugin/src/gui/host-apis.ts), [main](../plugin/src/gui/main.ts)) | What it does                                                     |
 | ---------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
 | `ctx.layout`                 | `Layout`                                                                           | Side panel tabs, scroll offsets, settings, open project          |

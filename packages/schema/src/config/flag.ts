@@ -15,6 +15,7 @@ export const registry = {
   jolli_course_egress: "Enable the opt-in local Jolli Code Mode HTTP outlet trial with a compatible gateway.",
   jolli_login:
     "Enable experimental Jolli OAuth, gateway providers and model catalogs. Host credential protection remains active when this flag is disabled.",
+  jolli_coaching: "Show opt-in Jolli coaching notes from local rules about completed course conversations.",
   jolli_group_chat:
     "Enable experimental Jolli group chats, attachments, voice and event subscriptions. Off by default in every build until explicitly enabled.",
   todo: "Enable the experimental todowrite tool. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=todo or experimental.todo: true.",
@@ -47,7 +48,14 @@ export const registry = {
 export type Key = keyof typeof registry
 
 /** Flags the server reports to clients at `GET /api/experimental/flag`, so they can adapt their UI. */
-export const ui: readonly Key[] = ["full_codemode", "jolli_login", "jolli_session", "same_user_isolation"]
+export const ui: readonly Key[] = [
+  "full_codemode",
+  "jolli_login",
+  "jolli_session",
+  "jolli_group_chat",
+  "jolli_coaching",
+  "same_user_isolation",
+]
 
 export const optInOnly: ReadonlySet<Key> = new Set([
   "same_user_isolation",
@@ -55,6 +63,7 @@ export const optInOnly: ReadonlySet<Key> = new Set([
   "jolli_session",
   "jolli_course_egress",
   "jolli_group_chat",
+  "jolli_coaching",
 ])
 
 /** Flags that stay off outside local and dev builds, whatever `OPENCODE_FLAGS` or config say. */

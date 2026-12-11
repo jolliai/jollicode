@@ -43,25 +43,35 @@ export function scopeSessionsQuery(
     queryKey: ["home-scope-sessions", server, active] as const,
     queryFn:
       server && scope && active
-        ? async ({ signal }) => {
+        ? async ({ client, queryKey, signal }) => {
             // As long as Home's own fetch may take; a scope that never answers fails like it.
             const bounded = AbortSignal.any([signal, AbortSignal.timeout(HOME_SESSIONS_FETCH_TIMEOUT_MS)])
+            const sessions: SessionInfo[] = []
+            let cursor: string | undefined
 
-            const read = async (gathered: SessionInfo[], cursor?: string): Promise<SessionInfo[]> => {
-              const first = { server, scope: active, limit: limit - gathered.length }
-              const page = await scope.load(cursor ? { ...first, cursor } : first, { signal: bounded })
+            do {
+              const page = await scope.load(
+                { server, scope: active, limit: limit - sessions.length, cursor },
+                {
+                  signal: bounded,
+                },
+              )
 
-              const sessions = [...gathered, ...page.data]
+              bounded.throwIfAborted()
+              sessions.push(...page.data)
+              cursor = page.data.length ? page.next : undefined
 
-              return page.next && page.data.length > 0 && sessions.length < limit ? read(sessions, page.next) : sessions
-            }
+              // Show the first page on a cold selection. A refresh keeps the previously fetched search index intact.
+              if (cursor && sessions.length < limit && client.getQueryData(queryKey) === undefined)
+                client.setQueryData(queryKey, { sessions: [...sessions], complete: false })
+            } while (cursor && sessions.length < limit)
 
-            return read([])
+            return { sessions, complete: true }
           }
         : skipToken,
     retry: false,
     gcTime: 30_000,
-    select: selectSessions,
+    select: (result) => () => result,
   })
 }
 

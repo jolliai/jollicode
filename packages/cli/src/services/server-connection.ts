@@ -161,7 +161,7 @@ const startStandalone = Effect.fnUntraced(function* (interactive?: boolean) {
 function managedService(options: EnsureOptions) {
   const reconnectOptions = { ...options, version: undefined }
   return {
-    reconnect: () => Service.ensure(reconnectOptions),
+    reconnect: () => Service.ensure({ ...reconnectOptions, reconnect: true }),
     restart: () =>
       Effect.gen(function* () {
         yield* Service.stop({ file: options.file, pty: "handoff" })

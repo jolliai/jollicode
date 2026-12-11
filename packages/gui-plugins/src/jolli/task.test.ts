@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import en from "./i18n/en"
-import { assignmentDescription, standingLabel } from "./task-copy"
+import { assignmentDescription, standingLabel, taskAccessLabel } from "./task-copy"
 import { readTaskHeading, type CourseTaskCall, type CourseTaskOutput } from "./task"
 
 const t = (key: keyof typeof en, params: Record<string, string | number> = {}) =>
@@ -68,6 +68,44 @@ test("tells a read-only task from one unavailable for now, and rejects an unread
       courseId: "c1",
     }),
   ).rejects.toThrow("Unreadable course task list")
+})
+
+test("keeps a closed assignment's target and explains its restriction", async () => {
+  const assignment = {
+    id: "a1",
+    courseId: "c1",
+    title: "Practice",
+    courseCode: "MATH",
+    dueAt: null,
+    stopAtDue: false,
+    tasksHandedIn: 0,
+    tasksTotal: 1,
+  }
+
+  const call = course(
+    { assignmentId: "a1", partId: "p1" },
+    {
+      assignment,
+      tasks: [],
+      unavailable: [
+        {
+          title: "Proof",
+          partId: "p1",
+          standing: { kind: "in-progress", optional: false },
+          readOnly: true,
+          reason: "assignment-closed",
+        },
+      ],
+    },
+  )
+
+  expect(await readTaskHeading({ call, sessionID: "s1", courseId: "c1" })).toMatchObject({
+    assignment,
+    access: "read-only",
+    reason: "assignment-closed",
+  })
+  expect(taskAccessLabel(t, true, "assignment-closed")).toBe("Read-only · Assignment closed")
+  expect(taskAccessLabel(t, false, "assistant-closed")).toBe("Unavailable · Assistant closed")
 })
 
 test("words standings and progress as the TUI does", () => {
