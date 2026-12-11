@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 
 // Copies Jolli Code's egress engine into the gateway repo's standalone Bun check, which runs the served rule
-// tables and vectors through it. Run it after every change to these files, and whenever ENGINE_VERSION goes up:
+// tables and vectors through it, and the gateway's data rule catalog and parity vectors through its data rule
+// matcher. Run it after every change to these files, and whenever ENGINE_VERSION goes up:
 //   bun script/export-egress-engine.ts <path to the jolliedu checkout>
 import { mkdir } from "node:fs/promises"
 import { join, resolve } from "node:path"
@@ -14,6 +15,7 @@ const FILES = [
   ["egress-shell-literals", "CodingEgressSnapshotShellLiterals"],
   ["egress-text", "CodingEgressSnapshotText"],
   ["egress-marker", "CodingEgressSnapshotMarker"],
+  ["egress-data-rules", "CodingEgressSnapshotDataRules"],
 ] as const
 
 const target = process.argv[2]
