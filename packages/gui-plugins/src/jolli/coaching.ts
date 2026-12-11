@@ -62,6 +62,7 @@ function questionNote(input: CoachTurnInput): CoachNote | undefined {
 
   // The short-question threshold follows v1's rule for a prompt with almost no context.
   const asked = words(input.promptText)
+
   if (asked === 0 || asked >= 10) return
 
   return {

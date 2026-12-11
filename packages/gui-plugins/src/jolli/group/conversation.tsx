@@ -304,6 +304,7 @@ export default function Conversation(props: {
           .attachment.status({ chatID: id, attachmentId: String(attachment) }, { signal })
           .catch((error): GroupResult | undefined => {
             if (isUnauthorizedError(error)) return { status: "signed-out" }
+
             if (isForbiddenError(error)) return { status: "refused" }
           })
 
