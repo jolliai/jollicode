@@ -57,6 +57,8 @@ describe("shell", () => {
   test("builds command args per shell family", () => {
     expect(Shell.args("/bin/sh", "echo hi", "/tmp")).toEqual(["-c", "echo hi"])
     expect(Shell.args("/usr/bin/fish", "echo hi", "/tmp")).toEqual(["-c", "echo hi"])
+    // cmd skips the registry's AutoRun commands, which would otherwise run before every command.
+    expect(Shell.args("cmd", "echo hi", "/tmp")).toEqual(["/d", "/c", "echo hi"])
     const zsh = Shell.args("/bin/zsh", "echo hi", "/tmp")
     expect(zsh[0]).toBe("-l")
     expect(zsh[1]).toBe("-c")

@@ -2841,6 +2841,7 @@
 	{
 		"name": "checks an ordinary conjunction",
 		"minEngine": 9,
+		"maxEngine": 11,
 		"toolResults": ["TOKEN=FixtureMarker2026"],
 		"askerTexts": [],
 		"outlet": {
@@ -3357,6 +3358,57 @@
 		"expectUnchecked": true
 	},
 	{
+		"name": "checks an ordinary conjunction of readable commands",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "cd app && ls -l" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false
+	},
+	{
+		"name": "leaves a project's test script unchecked",
+		"minEngine": 12,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "cd app && npm test" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "leaves a project's lint script unchecked",
+		"minEngine": 12,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "npm run lint" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "leaves git status unchecked, which runs repository configuration",
+		"minEngine": 12,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "git status --short" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
 		"name": "leaves a directory change to a network mount unchecked",
 		"minEngine": 9,
 		"toolResults": ["TOKEN=FixtureMarker2026"],
@@ -3364,6 +3416,19 @@
 		"outlet": {
 			"tool": "bash",
 			"args": { "command": "cd /net/example.org/repo && npm test" }
+		},
+		"expectSecrets": ["FixtureMarker2026"],
+		"expectMatched": false,
+		"expectUnchecked": true
+	},
+	{
+		"name": "leaves a directory change to a network mount unchecked before a readable command",
+		"minEngine": 9,
+		"toolResults": ["TOKEN=FixtureMarker2026"],
+		"askerTexts": [],
+		"outlet": {
+			"tool": "bash",
+			"args": { "command": "cd /net/example.org/repo && ls" }
 		},
 		"expectSecrets": ["FixtureMarker2026"],
 		"expectMatched": false,

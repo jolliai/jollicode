@@ -33,6 +33,7 @@ import type { IndexedToolOptions } from "./llm/tool-call-ordinals"
 import { EgressGuard } from "@/jolli/egress-guard"
 import { ToolActivity } from "@/jolli/tool-activity"
 import { isJolliProviderId } from "@opencode-ai/core/jolli/gateway-config"
+import { win32 } from "node:path"
 
 const MCP_RESOURCE_TOOLS = {
   list: "list_mcp_resources",
@@ -61,6 +62,14 @@ const SUPPORTED_MCP_RESOURCE_ATTACHMENT_MIMES = new Set([
   "image/png",
   "image/webp",
 ])
+
+/**
+ * Whether a tool that runs commands in `shell` runs them under cmd, which the egress guard reads more strictly. The
+ * name is read as Windows reads a path, whatever machine this runs on, as `Shell.name` does on Windows.
+ */
+export function runsUnderCmd(shell: string | undefined, platform: NodeJS.Platform = process.platform) {
+  return platform === "win32" && shell !== undefined && win32.parse(shell).name.toLowerCase() === "cmd"
+}
 
 export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   agent: Agent.Info
@@ -108,6 +117,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     sessionID: string,
     options: IndexedToolOptions,
     execution: ToolActivity.Execution | undefined,
+    shell: string | undefined,
   ) {
     // Before the check, so a check that fails, dies or is interrupted leaves the call's guard `incomplete`.
     execution?.guardStarted()
@@ -122,6 +132,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       messages: input.messages,
       org,
       providerID: input.model.providerID,
+      // The shell the tool itself runs commands in, never one read again here: cmd is read more strictly.
+      cmd: runsUnderCmd(shell),
     }).pipe(
       Effect.provideService(JolliEgressRuleStore.Service, egressRules),
       Effect.provideService(Session.Service, sessions),
@@ -267,7 +279,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                 { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID },
                 { args },
               )
-              yield* guardEgress(item.id, args, ctx.sessionID, options, execution)
+              yield* guardEgress(item.id, args, ctx.sessionID, options, execution, item.shell)
               execution?.executedNow()
               const result = yield* item.execute(args, ctx)
               const output = {
@@ -602,7 +614,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               { args },
             )
             // Only bash, webfetch and websearch are supported outlet kinds; MCP calls pass through here.
-            yield* guardEgress(key, args, ctx.sessionID, opts, execution)
+            yield* guardEgress(key, args, ctx.sessionID, opts, execution, undefined)
             const result: Awaited<ReturnType<NonNullable<typeof execute>>> = yield* Effect.gen(function* () {
               yield* ctx.ask({ permission: key, metadata: {}, patterns: ["*"], always: ["*"] })
               execution?.executedNow()

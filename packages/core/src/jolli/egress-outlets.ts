@@ -1,4 +1,7 @@
-/** The gateway and device must classify shell outlets and their literal arguments identically. */
+/**
+ * The gateway and device must classify shell outlets and their literal arguments identically, but for `cmd`
+ * (`ShellOptions`), which the device alone sets when the bash tool runs under cmd.
+ */
 export * as JolliEgressOutlets from "./egress-outlets"
 
 import { posix } from "node:path"
@@ -85,15 +88,9 @@ function readableProgram(words: ReadonlyArray<string>, rules: CompiledRules) {
       return readablePrintf(words)
     case "find":
       return findName(words)
-    case "git":
-      return (
-        words[1] === "status" &&
-        words.slice(2).every((word) => ["--short", "--branch", "--porcelain", "-s", "-b"].includes(word))
-      )
-    case "npm":
-      return (
-        (words.length === 2 && words[1] === "test") || (words.length === 3 && words[1] === "run" && words[2] === "lint")
-      )
+    // `npm test`, `npm run lint` and `git status` are not read here: they run the scripts in `package.json`, with
+    // settings from `.npmrc` such as `node-options`, and commands Git's configuration names (`core.fsmonitor`, a
+    // filter in `.gitattributes`), all of which the agent can rewrite before running them.
     case "ls":
       return dataOptions(words, /^-[alhA1]+$/)
     case "cat":
@@ -111,9 +108,23 @@ function readableProgram(words: ReadonlyArray<string>, rules: CompiledRules) {
   }
 }
 
-function classifyCommand(words: ReadonlyArray<string>, piped: boolean, rules: CompiledRules) {
+/**
+ * The cmd built-ins this classifier reads, not every one cmd has. For any program cmd does not run itself it first
+ * looks in the working directory for a same-named `.cmd`, `.bat` or other `PATHEXT` file, which the agent can write
+ * with its file tools.
+ */
+const CMD_BUILTINS = new Set(["cd", "echo"])
+
+/** How the device runs a shell command. The gateway cannot tell, and reads every command as a POSIX shell would. */
+export interface ShellOptions {
+  /** The command runs under cmd, so only cmd's own commands are read. */
+  readonly cmd?: boolean
+}
+
+function classifyCommand(words: ReadonlyArray<string>, piped: boolean, rules: CompiledRules, options: ShellOptions) {
   if (!readableProgram(words, rules)) return "opaque"
   const program = words[0]
+  if (options.cmd && program !== undefined && !CMD_BUILTINS.has(program)) return "opaque"
   if (program === "cd" && leavingDirectory(words.at(-1))) return "opaque"
   // A readable local filter consumes its input as data. Other pipe recipients could interpret or transmit it.
   if (piped && program !== "grep" && program !== "cat") return "opaque"
@@ -122,7 +133,7 @@ function classifyCommand(words: ReadonlyArray<string>, piped: boolean, rules: Co
   return LOCAL_BUILTINS.has(program) ? "local" : "outlet"
 }
 
-function classifyShell(line: string, rules: CompiledRules, workdir?: string) {
+function classifyShell(line: string, rules: CompiledRules, workdir?: string, options: ShellOptions = {}) {
   const directoryField = workdir ? { workdir } : {}
   const opaque = { outlet: true, shell: { opaque: true, words: [], ...directoryField } }
   if (workdir && (workdir.length + line.length > MAX_LITERAL_SHELL_CHARS || uncertainDirectory(workdir))) return opaque
@@ -132,7 +143,7 @@ function classifyShell(line: string, rules: CompiledRules, workdir?: string) {
   // folder, a same-named `git.cmd` that cmd finds before the real one. No list of paths covers them all, so no
   // redirect is read, and neither is input from one, which may be a device or a mount.
   if (commands.some((command) => command.redirects.length > 0)) return opaque
-  const kinds = commands.map((command) => classifyCommand(command.words, command.piped, rules))
+  const kinds = commands.map((command) => classifyCommand(command.words, command.piped, rules, options))
   if (kinds.includes("opaque")) return opaque
   return {
     outlet: !!workdir || kinds.includes("outlet"),
@@ -144,12 +155,12 @@ function classifyShell(line: string, rules: CompiledRules, workdir?: string) {
   }
 }
 
-export function readShellArguments(line: string, rules: CompiledRules) {
-  return classifyShell(line, rules).shell
+export function readShellArguments(line: string, rules: CompiledRules, options: ShellOptions = {}) {
+  return classifyShell(line, rules, undefined, options).shell
 }
 
-export function isNetworkCommand(line: string, rules: CompiledRules) {
-  return classifyShell(line, rules).outlet
+export function isNetworkCommand(line: string, rules: CompiledRules, options: ShellOptions = {}) {
+  return classifyShell(line, rules, undefined, options).outlet
 }
 
 function stringArg(args: unknown, name: string) {
@@ -158,11 +169,16 @@ function stringArg(args: unknown, name: string) {
   return typeof value === "string" && (value.length > 0 || name === "command") ? value : undefined
 }
 
-export function outletOf(toolName: string, args: unknown, rules: CompiledRules): OutletCall | undefined {
+export function outletOf(
+  toolName: string,
+  args: unknown,
+  rules: CompiledRules,
+  options: ShellOptions = {},
+): OutletCall | undefined {
   if (toolName === "bash") {
     const text = stringArg(args, "command")
     if (text === undefined) return undefined
-    const classification = classifyShell(text, rules, stringArg(args, "workdir"))
+    const classification = classifyShell(text, rules, stringArg(args, "workdir"), options)
     return classification.outlet ? { toolName, text, shell: classification.shell } : undefined
   }
   if (toolName !== "webfetch" && toolName !== "websearch") return undefined

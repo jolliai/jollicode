@@ -6,7 +6,9 @@
  * `unknown`, a call that carries a secret this session read is refused, but only `enforce` closes the outlets: under
  * `unknown` the match is refused as unchecked and the outlets stay open. An opaque command is refused as unchecked
  * unless the guard confirms a match, and so is every outlet call when the turn's parent chain, its sources or its
- * table cannot be established (below). The gateway uses the same classifier and matcher.
+ * table cannot be established (below). The gateway uses the same classifier and matcher, but for cmd, which it cannot
+ * tell: when the bash tool runs under cmd the built-in check reads only cmd's own `cd` and `echo`, and data rules also
+ * match a command the gateway reads as sending nothing (see `CheckInput.cmd`).
  *
  * ⚠ ONCE A SESSION HAS READ A PROTECTED VALUE, EVERY SHELL COMMAND THE ENGINE CANNOT READ IS REFUSED. That takes in
  * every redirection, even to an ordinary project file, and everyday local work such as `mkdir`, `sed`, `pytest`,
@@ -49,7 +51,12 @@ import type { SessionV1 } from "@opencode-ai/core/v1/session"
 import { scopedRequest, sendEgressReport } from "@opencode-ai/core/jolli/api"
 import { blockedText, firstHit, ruleTextsOf } from "@opencode-ai/core/jolli/egress-data-rules"
 import { refusalTag, refusalText, type RefusalKind } from "@opencode-ai/core/jolli/egress-marker"
-import { outletOf, type OutletCall } from "@opencode-ai/core/jolli/egress-outlets"
+import {
+  outletOf,
+  readShellArguments,
+  type OutletCall,
+  type ShellOptions,
+} from "@opencode-ai/core/jolli/egress-outlets"
 import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
 import { ENGINE_VERSION, SCHEMA_VERSION } from "@opencode-ai/core/jolli/egress-rules"
 import { matchSecretsForCall, type MatchResult } from "@opencode-ai/core/jolli/egress-secrets"
@@ -109,6 +116,13 @@ export interface CheckInput {
   readonly messages: ReadonlyArray<SessionV1.WithParts>
   readonly org: OrgScope | undefined
   readonly providerID: string
+  /**
+   * The bash tool runs its commands under cmd, which runs a same-named script from the working directory before most
+   * programs, so the built-in check reads only cmd's own commands. The gateway cannot tell, so that check is stricter
+   * here. Data rules still match a command's words as the gateway reads them, and also match those of a command the
+   * gateway reads as sending nothing, as a script cmd runs in its place gets them.
+   */
+  readonly cmd?: boolean
   /** Admission snapshot captured before the provider request, never advanced by an in-flight submission. */
   readonly studentAdmission: {
     readonly unavailable?: boolean
@@ -159,8 +173,8 @@ export const check = Effect.fn("EgressGuard.check")(function* (input: CheckInput
   // The step's bound table determines which calls are outlets.
   const outlet =
     ensured === undefined || ensured === "unavailable"
-      ? outletWithoutRules(input.tool, input.args, rules)
-      : Option.flatMap(rules, (rules) => safeOutlet(input.tool, input.args, rules))
+      ? outletWithoutRules(input, rules, { cmd: input.cmd })
+      : Option.flatMap(rules, (rules) => safeOutlet(input.tool, input.args, rules, { cmd: input.cmd }))
   if (Option.isSome(outlet) && outlet.value === undefined) return passes("not_outlet")
   if (binding?.readMode) {
     const confirmed = yield* EgressSteps.mode(binding)
@@ -203,7 +217,10 @@ export const check = Effect.fn("EgressGuard.check")(function* (input: CheckInput
   if (afterRead) return yield* refuse(afterRead, call)
   if (Exit.isFailure(match)) return yield* refuse("unchecked", call)
   // Only the engine's own unchecked answer means it could not read the command; a timeout or limit is not that.
-  if (match.value.unchecked) return yield* refuse("unchecked", { ...call, unreadableShell: true })
+  if (match.value.unchecked) {
+    // Under cmd no rewrite of another program helps, so the usual hint would mislead.
+    return yield* refuse("unchecked", { ...call, shellHint: input.cmd ? CMD_SHELL_HINT : UNREADABLE_SHELL_HINT })
+  }
   if (!match.value.matched)
     return input.studentAdmission.ancestors ? passes("allowed") : yield* refuse("unchecked", call)
   const found = { ...call, match: match.value, sources }
@@ -237,10 +254,10 @@ const checkDataRules = Effect.fnUntraced(function* (
           Effect.catchCause(() => Effect.succeed(Option.none<JolliEgressRuleStore.CurrentRules>())),
         )
       : Option.some(ensured)
-  const outlet =
-    ensured === "unavailable"
-      ? outletWithoutRules(input.tool, input.args, held)
-      : safeOutlet(input.tool, input.args, ensured)
+  // Data rules match the words as the gateway reads them, under cmd too.
+  const posix =
+    ensured === "unavailable" ? outletWithoutRules(input, held, {}) : safeOutlet(input.tool, input.args, ensured)
+  const outlet = input.cmd ? cmdOutlet(input, posix, ensured === "unavailable" ? held : Option.some(ensured)) : posix
   if (Option.isSome(outlet) && outlet.value === undefined) return passes("not_outlet")
   const call: Call = {
     input,
@@ -278,6 +295,28 @@ const checkDataRules = Effect.fnUntraced(function* (
 })
 
 const safeOutlet = Option.liftThrowable(outletOf)
+const safeShellArguments = Option.liftThrowable(readShellArguments)
+
+/**
+ * The outlet a command is for data rules under cmd. cmd may run a same-named script from the working directory in
+ * place of any program but its own `cd` and `echo`, and the script gets the command's words, so a command the gateway
+ * reads as sending nothing is still an outlet unless cmd's own commands cover it; its words are those the gateway reads.
+ */
+function cmdOutlet(
+  input: Pick<CheckInput, "tool" | "args">,
+  posix: Option.Option<OutletCall | undefined>,
+  table: Option.Option<JolliEgressRuleStore.CurrentRules>,
+): Option.Option<OutletCall | undefined> {
+  if (Option.isNone(posix) || posix.value !== undefined || input.tool !== "bash") return posix
+  const command = typeof input.args === "object" && input.args !== null ? Reflect.get(input.args, "command") : undefined
+  if (typeof command !== "string" || command === "") return posix
+  const own = Option.flatMap(table, (rules) => safeOutlet(input.tool, input.args, rules, { cmd: true }))
+  if (Option.isNone(own) || own.value === undefined) return own
+  return Option.map(
+    Option.flatMap(table, (rules) => safeShellArguments(command, rules)),
+    (shell) => ({ toolName: input.tool, text: command, shell }),
+  )
+}
 
 /**
  * How much text the call would send, or undefined when that is not known. Every outlet the tables name carries a
@@ -295,6 +334,14 @@ export const UNREADABLE_SHELL_HINT =
   "write files with the Write or Edit tool instead of shell redirection, start `curl` with `-q` and `wget` with " +
   "`--no-config -O -`, and avoid scripts, substitutions and programs that run other code."
 
+/** The hint under cmd, where no form of the other programs can be read, so rewriting the command does not help. */
+export const CMD_SHELL_HINT =
+  " Under cmd the check reads only `cd` and `echo`: cmd may run a same-named script from the working directory in " +
+  "place of any other program. `cd` is read only with forward slashes (`cd src/app`, not `cd src\\app`), and shell " +
+  "redirection, a relative `workdir` and leaving the working directory (`cd ..`, a network path) cannot be read " +
+  "either: give `workdir` an absolute path. Use the Read, Write, Edit, Grep and Glob tools instead where they serve, " +
+  "or ask the student to set Jolli Code's shell to PowerShell or Git Bash."
+
 /** The tools whose every call sends text off the machine, whatever the table says of their arguments. */
 const ALWAYS_OUTLETS: ReadonlySet<string> = new Set(["webfetch", "websearch"])
 
@@ -304,14 +351,15 @@ const ALWAYS_OUTLETS: ReadonlySet<string> = new Set(["webfetch", "websearch"])
  * even with its text missing. Such a call is then refused as unchecked; any other call runs.
  */
 function outletWithoutRules(
-  tool: string,
-  args: unknown,
+  input: Pick<CheckInput, "tool" | "args">,
   held: Option.Option<JolliEgressRuleStore.CurrentRules>,
+  options: ShellOptions,
 ): Option.Option<OutletCall | undefined> {
-  const fromHeld = Option.flatMap(held, (rules) => safeOutlet(tool, args, rules))
+  const { tool, args } = input
+  const fromHeld = Option.flatMap(held, (rules) => safeOutlet(tool, args, rules, options))
   if (Option.isSome(fromHeld) && fromHeld.value !== undefined) return fromHeld
   const fromBundled = Option.flatMap(Option.liftThrowable(JolliEgressRuleStore.bundled)(), (rules) =>
-    safeOutlet(tool, args, rules),
+    safeOutlet(tool, args, rules, options),
   )
   if (Option.isSome(fromBundled) && fromBundled.value !== undefined) return fromBundled
   if (ALWAYS_OUTLETS.has(tool)) return Option.some({ toolName: tool, text: "" })
@@ -326,8 +374,8 @@ interface Call {
   readonly outboundLength: number | undefined
   readonly match?: MatchResult
   readonly sources?: ReadonlyArray<Source>
-  /** The call is a shell command refused because the engine could not read it. */
-  readonly unreadableShell?: boolean
+  /** Added to the refusal of a shell command the engine could not read, saying how to write one it can. */
+  readonly shellHint?: string
   /** The text a call refused for a data rule carries, in place of the table's. */
   readonly blocked?: string
 }
@@ -350,7 +398,7 @@ const refuse = Effect.fnUntraced(function* (kind: RefusalKind, call: Call) {
   const verdict: Verdict = {
     guard: "refused",
     refusal: kind,
-    refuse: refusalText(kind, tag, call.unreadableShell ? text + UNREADABLE_SHELL_HINT : text),
+    refuse: refusalText(kind, tag, text + (call.shellHint ?? "")),
   }
   return verdict
 })
