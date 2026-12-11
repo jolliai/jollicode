@@ -160,7 +160,9 @@ const upgradeVectors = Effect.fnUntraced(function* (revision: string, saved: Rea
     return !isDeepStrictEqual(
       {
         ...test,
-        maxEngine: test.maxEngine ?? (known.maxEngine === 8 ? 8 : undefined),
+        // A bound from engine 8 on came after this file; an older one (7) it kept, so its absence still counts.
+        maxEngine:
+          test.maxEngine ?? (known.maxEngine !== undefined && known.maxEngine >= 8 ? known.maxEngine : undefined),
         expectUnchecked: test.expectUnchecked ?? known.expectUnchecked,
       },
       { ...known, maxEngine: known.maxEngine, expectUnchecked: known.expectUnchecked },
@@ -178,6 +180,21 @@ const upgradeVectors = Effect.fnUntraced(function* (revision: string, saved: Rea
   )
     return undefined
   return [...trusted, ...additional]
+})
+
+/**
+ * Cases written before this engine — saved by an earlier engine 9 or later, or served by a gateway older than it — lack
+ * the upper engine bound a case this engine decides differently has since gained, which the bundled cases carry. A
+ * case that is the bundled one but for a bound from `since` on takes it; any other case stays as it was, and so does
+ * an older bound its writer already knew, which a case without it must have dropped on purpose.
+ */
+const boundVectors = Effect.fnUntraced(function* (saved: ReadonlyArray<Vector>, since: number) {
+  const named = new Map((yield* bundledVectors).map((test) => [test.name, test]))
+  return saved.map((test) => {
+    const known = named.get(test.name)
+    if (known?.maxEngine === undefined || known.maxEngine < since || test.maxEngine !== undefined) return test
+    return isDeepStrictEqual({ ...test, maxEngine: known.maxEngine }, known) ? known : test
+  })
 })
 
 export function make(options: Options): EgressRuleStore {
@@ -386,7 +403,9 @@ export function make(options: Options): EgressRuleStore {
     if (!migrate && !newer && !earlier && table.engine !== ENGINE_VERSION) return
     const cases = migrate
       ? yield* upgradeVectors(table.revision, table.vectors ?? [])
-      : (table.vectors ?? (yield* bundledVectors))
+      : earlier && table.vectors
+        ? yield* boundVectors(table.vectors, table.engine)
+        : (table.vectors ?? (yield* bundledVectors))
     if (!cases) {
       // Only the gateway can restore the missing assertions. The file can never serve this engine, so it is dropped
       // rather than read and refused on every start.
@@ -429,7 +448,11 @@ export function make(options: Options): EgressRuleStore {
     const state = tables.get(scope)
     const held = latest(scope)
     const key = `${scope}|${table.revision}`
-    const rules = checked(table, table.vectors)
+    // Bounds a case gained with this engine, which a gateway that predates it serves without; every gateway serving these
+    // tables runs engine 9 or later, so knows the older ones. Kept with the table, so the file this engine writes passes
+    // its own self-check on the next start too.
+    const cases = yield* boundVectors(table.vectors, 9)
+    const rules = checked(table, cases)
     if (!rules) {
       retryAfter.set(key, (yield* Clock.currentTimeNanos) + SELF_CHECK_RETRY_DELAY_NANOS)
       if (reported.has(key)) return
@@ -447,7 +470,7 @@ export function make(options: Options): EgressRuleStore {
         tables.set(scope, { ...state, pinRead })
         return held
       }
-      yield* writeEgressRulesCache(request, table, true)
+      yield* writeEgressRulesCache(request, { ...table, vectors: cases }, true)
       const previous = held.revision === table.revision ? state?.recent[1] : held
       yield* remember(scope, request, previous ? [snapshot, previous] : [snapshot], pinRead)
       return snapshot

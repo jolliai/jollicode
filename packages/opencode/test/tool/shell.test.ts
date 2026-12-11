@@ -204,6 +204,8 @@ describe("tool.shell", () => {
           const fallback = Shell.name(Shell.acceptable("fish"))
           expect(fallback).not.toBe("fish")
           expect(bash.description).toContain(fallback)
+          // The egress guard reads commands as the shell the tool chose, not one it reads from the config again.
+          expect(bash.shell).toBe(Shell.acceptable("fish"))
 
           const result = yield* bash.execute(
             {

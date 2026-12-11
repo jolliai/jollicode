@@ -1,4 +1,4 @@
-import { afterEach, describe, expect } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import { ProjectV2 } from "@opencode-ai/core/project"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { ProviderV2 } from "@opencode-ai/core/provider"
@@ -597,6 +597,18 @@ it.effect("asks for the course server's tools again in code mode when the manife
     expect(relisted).toEqual(["jolliedu"])
   }),
 )
+
+describe("the shell the egress guard reads a command for", () => {
+  test("is cmd only where the bash tool runs commands in cmd on Windows", () => {
+    expect(SessionTools.runsUnderCmd("cmd", "win32")).toBe(true)
+    expect(SessionTools.runsUnderCmd("C:\\Windows\\System32\\CMD.EXE", "win32")).toBe(true)
+    expect(SessionTools.runsUnderCmd("/c/Windows/System32/cmd.exe", "win32")).toBe(true)
+    expect(SessionTools.runsUnderCmd("C:\\Program Files\\PowerShell\\7\\pwsh.exe", "win32")).toBe(false)
+    expect(SessionTools.runsUnderCmd("cmd", "darwin")).toBe(false)
+    expect(SessionTools.runsUnderCmd("pwsh", "win32")).toBe(false)
+    expect(SessionTools.runsUnderCmd(undefined, "win32")).toBe(false)
+  })
+})
 
 describe("the org a session's MCP calls are made in", () => {
   const ACME: OrgScope = { tenantSlug: "acme", orgSlug: "main" }

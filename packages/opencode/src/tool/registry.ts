@@ -354,6 +354,7 @@ const layer = Layer.effect(
             jsonSchema,
             execute: tool.execute,
             formatValidationError: tool.formatValidationError,
+            shell: tool.shell,
           }
         }),
         { concurrency: "unbounded" },

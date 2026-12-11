@@ -195,7 +195,9 @@ export function args(file: string, command: string, cwd: string) {
       cwd,
     ]
   }
-  if (n === "cmd") return ["/c", command]
+  // `/d`: skip the AutoRun commands the registry names, which anyone who can write it could set to run first. This
+  // covers the student's own `!` commands; the bash tool does not come here, and gets `/d` from Node's `shell` option.
+  if (n === "cmd") return ["/d", "/c", command]
   if (ps(file)) return ["-NoProfile", "-Command", command]
   return ["-c", command]
 }

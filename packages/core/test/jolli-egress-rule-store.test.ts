@@ -41,6 +41,9 @@ function served(rules: RuleData, over: { revision?: string; vectors?: ReadonlyAr
   }
 }
 
+/** A bundled case engine 12 decides differently, bounded at 11: tables written before engine 12 carry it unbounded. */
+const BOUNDED_AT_11 = "checks an ordinary conjunction"
+
 /** A vector that cannot pass: the call carries the secret, and the vector says it does not. */
 function failing(minEngine: number): Vector {
   return {
@@ -305,6 +308,20 @@ describe("egress rule store", () => {
     expect(http.fetched).toEqual([])
   })
 
+  test("accepts a table a gateway older than this engine serves without the bounds its cases gained since", async () => {
+    const olderGateway = vectors.map((test) => (test.name === BOUNDED_AT_11 ? { ...test, maxEngine: undefined } : test))
+    expect(olderGateway).not.toEqual(vectors)
+    const http = gateway(() => json(served(widened, { vectors: olderGateway })))
+    const request = req("https://egress-older-gateway.invalid")
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+    expect(await Effect.runPromise(store.ensure(org, revisionOf(widened), "5 seconds"))).toMatchObject({
+      revision: revisionOf(widened),
+    })
+    // The file it wrote holds the bound too, so the table still serves after a restart with the gateway unreachable.
+    const offline = make({ localRequest: () => Effect.succeed(request), request: () => Effect.succeed(undefined) })
+    expect((await Effect.runPromise(offline.prepare(org))).rules.revision).toBe(revisionOf(widened))
+  })
+
   test("fetches a new revision and self-checks it", async () => {
     const request = req("https://egress-fetch.invalid")
     const http = gateway(() => json(served(widened)))
@@ -537,7 +554,10 @@ describe("egress rule store", () => {
     const { expectUnchecked, ...beforeUnchecked } = opaque
     expect(maxEngine).toBe(8)
     expect(expectUnchecked).toBe(true)
-    const table = served(widened, { vectors: [beforeBound, beforeUnchecked, custom] })
+    // A case a later engine than 8 bounded, as a gateway served it to engine 8 before the bound.
+    const { maxEngine: laterBound, ...beforeLaterBound } = vectors.find((vector) => vector.name === BOUNDED_AT_11)!
+    expect(laterBound).toBe(11)
+    const table = served(widened, { vectors: [beforeBound, beforeUnchecked, beforeLaterBound, custom] })
     expect([bundled, revisionOf(rollback.rules)]).not.toContain(table.revision)
     const renewals: string[] = []
     const restart = () =>
@@ -604,7 +624,7 @@ describe("egress rule store", () => {
     expect(await Effect.runPromise(restart().ensure(org, tooWeak.revision, "1 second"))).toBe("unavailable")
   })
 
-  test("serves a table engine 9 or 10 cached, pin and all, once it passes this engine's self-check", async () => {
+  test("serves a table an earlier engine 9 or later cached, pin and all, once it passes this engine's self-check", async () => {
     const request = req("https://egress-earlier-engine.invalid")
     const scoped = { ...request, scope: org }
     const file = egressRulesCachePath(scoped)
@@ -618,6 +638,22 @@ describe("egress rule store", () => {
       await save(engine, table)
       expect((await Effect.runPromise(restart().prepare(org))).rules.revision).toBe(table.revision)
     }
+    // Engine 11 saved its cases before one it read gained its upper bound: the bundled case lends the bound.
+    const servedEarlier = vectors.map((test) =>
+      test.name === BOUNDED_AT_11 ? { ...test, maxEngine: undefined } : test,
+    )
+    expect(servedEarlier).not.toEqual(vectors)
+    await save(11, { ...table, vectors: servedEarlier })
+    expect(await Effect.runPromise(restart().ensure(org, table.revision, "1 second"))).toMatchObject({
+      revision: table.revision,
+    })
+    // Only a case that is otherwise the bundled one takes its bound.
+    const unbounded = vectors.find((test) => test.name === BOUNDED_AT_11)!
+    await save(11, {
+      ...table,
+      vectors: [...vectors, { ...unbounded, maxEngine: undefined, askerTexts: ["a note the bundled case lacks"] }],
+    })
+    expect(await Effect.runPromise(restart().ensure(org, table.revision, "1 second"))).toBe("unavailable")
     await save(ENGINE_VERSION - 1, { ...table, vectors: [...vectors, failing(ENGINE_VERSION - 1)] })
     expect(await Effect.runPromise(restart().ensure(org, table.revision, "1 second"))).toBe("unavailable")
   })

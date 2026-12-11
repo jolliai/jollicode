@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "url"
 import { Effect, Layer, Result, Schema } from "effect"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { ToolRegistry } from "@/tool/registry"
+import { Shell } from "@opencode-ai/core/shell"
 import { Tool } from "@/tool/tool"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -137,6 +138,23 @@ describe("tool.registry", () => {
         if (managed === undefined) delete process.env["JOLLICODE_MANAGED_CLI"]
         else process.env["JOLLICODE_MANAGED_CLI"] = managed
       }
+    }),
+  )
+
+  // The egress guard reads a command as the shell the bash tool chose runs it; without it cmd's stricter reading is lost.
+  it.instance("lists the bash tool with the shell it runs commands in", () =>
+    Effect.gen(function* () {
+      const registry = yield* ToolRegistry.Service
+      const agents = yield* Agent.Service
+      const tools = yield* registry.tools({
+        providerID: ProviderV2.ID.opencode,
+        modelID: ModelV2.ID.make("test"),
+        agent: yield* agents.defaultInfo(),
+      })
+      const bash = tools.find((tool) => tool.id === "bash")
+      // The test configuration names no shell, so the tool takes the default one.
+      expect(bash?.shell).toBe(Shell.acceptable(undefined))
+      expect(tools.find((tool) => tool.id === "read")?.shell).toBeUndefined()
     }),
   )
 

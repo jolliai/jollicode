@@ -118,7 +118,6 @@ describe("shell outlet classification", () => {
 
   it.each([
     "cat 'sam'ple",
-    "git status",
     "cd app",
     "cd ~/app",
     "find . -name sample",
@@ -130,7 +129,7 @@ describe("shell outlet classification", () => {
     "find //server/share -name sample",
     "find /net/host -name sample",
     "find smb://server/share -name sample",
-    "npm test && npm run lint",
+    "cd src && ls -l",
     "ls *.ts",
     "cat package.json | grep version",
     "grep shell notes",
@@ -266,7 +265,12 @@ describe("shell outlet classification", () => {
     "cd //server/share",
     "cd -- smb://server/share",
     "cd FileSystem:://server/share",
-    "cd /net/fixture/repo && npm test",
+    "cd /net/fixture/repo && ls",
+    "npm test",
+    "npm run lint",
+    "cd app && npm test && npm run lint",
+    "git status",
+    "git status --short --branch",
     "printf %s 'sample # label' > notes.txt",
     'echo "sample # label" >> notes.txt',
     "echo sample > ./src/notes",
@@ -352,5 +356,31 @@ describe("shell outlet classification", () => {
     expect(isNetworkCommand("echo sample", { ...rules, networkPrograms: new Set(["echo"]) })).toBe(true)
     const wrappers = new Set(rules.wrappers).add("cat")
     expect(readShellArguments("cat sample", { ...rules, wrappers })).toEqual({ opaque: true, words: [] })
+  })
+
+  it.each([
+    "ls -l",
+    "cat notes",
+    "grep shell notes",
+    "find . -name sample",
+    "curl -q https://example.org/",
+    "pwd",
+    "true",
+    "git --version",
+    "cd src && ls -l",
+  ])("leaves %s unchecked under cmd, which may run a same-named script from the working directory", (line) => {
+    expect(outletOf("bash", { command: line }, rules, { cmd: true })).toEqual({
+      toolName: "bash",
+      text: line,
+      shell: { opaque: true, words: [] },
+    })
+  })
+
+  it("still reads cmd's own commands under cmd", () => {
+    expect(outletOf("bash", { command: "echo sample" }, rules, { cmd: true })).toBeUndefined()
+    expect(outletOf("bash", { command: "cd src && echo sample" }, rules, { cmd: true })?.shell).toEqual({
+      opaque: false,
+      words: ["cd", "src", "echo", "sample"],
+    })
   })
 })
