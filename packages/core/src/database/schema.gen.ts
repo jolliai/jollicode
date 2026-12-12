@@ -133,7 +133,9 @@ export default {
           \`ended_at\` integer NOT NULL,
           \`bytes\` integer NOT NULL,
           \`payload\` text NOT NULL,
-          \`claimed_until\` integer DEFAULT 0 NOT NULL
+          \`claimed_until\` integer DEFAULT 0 NOT NULL,
+          \`clock_boot\` text,
+          \`clock_base\` integer
         );
       `)
       yield* tx.run(`

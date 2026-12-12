@@ -25,6 +25,7 @@ import { JolliSession } from "@opencode-ai/core/jolli/session"
 import { JolliToolActivityEventTable } from "@opencode-ai/core/jolli/sql"
 import { JolliStore } from "@opencode-ai/core/jolli/store"
 import { JolliToolActivity } from "@opencode-ai/core/jolli/tool-activity"
+import { JolliToolActivityClock } from "@opencode-ai/core/jolli/tool-activity-clock"
 import { TOOL_ACTIVITY_NOTICE_VERSION, type ToolEvent } from "@opencode-ai/core/jolli/tool-activity-event"
 import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
 import { providerIdFor } from "@opencode-ai/core/jolli/gateway-config"
@@ -69,6 +70,12 @@ import { ToolRegistry } from "@/tool/registry"
 import { Truncate } from "@/tool/truncate"
 import { TestInstance } from "./fixture"
 import { TestLLMServer } from "../lib/llm-server"
+
+/** A device clock whose boot id is already read and that never changes, so no test reads the real one. */
+const STEADY_CLOCK: JolliToolActivityClock.DeviceClock = {
+  read: () => ({ boot: "boot-test", base: 1_765_000_000_000 }),
+  load: Effect.void,
+}
 
 export const CAPTURE_TENANT = "https://acme.jolli.ai"
 export const CAPTURE_ORG = { tenantSlug: "acme", orgSlug: "cs" }
@@ -147,6 +154,7 @@ export function makeCaptureLayer(options: CaptureOptions = {}) {
         session,
         queue,
         http: gateway(posts, options.reporting ?? true),
+        deviceClock: STEADY_CLOCK,
       })
       const shown = yield* activity.notice(CAPTURE_ORG)
       if (options.acknowledged !== false)

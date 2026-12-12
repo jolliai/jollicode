@@ -1,6 +1,6 @@
 export * as JolliToolActivity from "./tool-activity"
 
-import { Cause, Clock, Context, Duration, Effect, Layer, Schedule, Scope, Semaphore } from "effect"
+import { Cause, Clock, Context, Duration, Effect, Fiber, Layer, Schedule, Scope, Semaphore } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/unstable/http"
 import { makeGlobalNode } from "../effect/app-node"
 import { Flag } from "../flag/flag"
@@ -10,6 +10,7 @@ import { groupChatOwner } from "./group-chat-cache"
 import type { OrgScope } from "./org-scoped-id"
 import { JolliSession } from "./session"
 import { JolliStore } from "./store"
+import { JolliToolActivityClock } from "./tool-activity-clock"
 import { JolliToolActivityExit } from "./tool-activity-exit"
 import {
   scopeKey,
@@ -40,6 +41,12 @@ export const MAX_BODY_BYTES = 98_304
 const MAX_BATCHES = 50
 /** The longest wait, in seconds, after a failure that came with no `Retry-After`. */
 const MAX_BACKOFF_SECONDS = 300
+/**
+ * How long this process's first flush waits for it to read its boot's id, so that a process just started puts right
+ * the rows queued in this boot. A read that takes longer is given up on: rows are then sent and aged out as captured
+ * until it succeeds, as before readings were kept.
+ */
+export const BOOT_WAIT = "2 seconds"
 /** The longest `Retry-After`, in seconds, that is honoured. */
 export const MAX_RETRY_AFTER_SECONDS = 3600
 
@@ -94,6 +101,8 @@ export interface Options {
   readonly queue: ToolActivityQueue
   /** Defaults to `fetch`. Tests pass a fake gateway. */
   readonly http?: Layer.Layer<HttpClient.HttpClient>
+  /** Defaults to this device's clock. Tests pass one they set forward, back or to another boot. */
+  readonly deviceClock?: JolliToolActivityClock.DeviceClock
 }
 
 /**
@@ -124,6 +133,44 @@ function build(options: Options) {
     const http = options.http ?? FetchHttpClient.layer
     const session = options.session
     const queue = options.queue
+    const clock = options.deviceClock ?? JolliToolActivityClock.make()
+    const deviceClock = clock.read
+    /** The read of this boot's id, which never fails. */
+    const bootRead = yield* clock.load.pipe(Effect.forkIn(scope))
+    let bootWaited = false
+    let bootWaitOver = false
+    /**
+     * The first flush, which runs as the service starts, waits up to {@link BOOT_WAIT} for the boot's id, outside the
+     * flush lock; no later one waits, and the flush at exit never does.
+     */
+    const firstWait = () =>
+      Effect.suspend(() => {
+        if (bootWaited) return Effect.void
+        bootWaited = true
+        // Over only once the read is done or BOOT_WAIT has passed: a flush interrupted as the service closes has not
+        // waited, and the flush at exit that follows must still leave the rows with a boot.
+        return Fiber.join(bootRead).pipe(
+          Effect.timeoutOption(BOOT_WAIT),
+          Effect.tap(() =>
+            Effect.sync(() => {
+              bootWaitOver = true
+            }),
+          ),
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              bootWaited = false
+            }),
+          ),
+          Effect.asVoid,
+        )
+      })
+    /**
+     * ⚠ ONLY WHILE THE FIRST FLUSH IS STILL WAITING FOR THE BOOT'S ID are the rows with a boot left alone, as a flush
+     * that does not wait (another timer's, or the one at exit) cannot yet tell whether they are of this boot. Once the
+     * wait is over, they go as captured until the id is read: left any longer, they would pile up for as long as the
+     * id cannot be read.
+     */
+    const leaveBooted = (clock: JolliToolActivityClock.Reading) => !bootWaitOver && clock.boot === undefined
     /** Scope key → the `cache_key` of the sign-in whose read made it fresh. */
     const fresh = new Map<string, string>()
     const touched = new Map<string, OrgScope | undefined>()
@@ -213,7 +260,13 @@ function build(options: Options) {
       const wire = wireSafe(event)
       // Never queued: the upload would refuse it, and every event in its batch with it. Counted as dropped.
       if (!wire) return yield* queue.addDropped(capture.account, scopeKey(capture.org), 1)
-      yield* queue.enqueue({ account: capture.account, org: capture.org, sessionId, event: wire })
+      yield* queue.enqueue({
+        account: capture.account,
+        org: capture.org,
+        sessionId,
+        event: wire,
+        clock: deviceClock(),
+      })
     })
 
     const sessionStarted = Effect.fn("JolliToolActivity.sessionStarted")(function* (org: OrgScope | undefined) {
@@ -418,11 +471,29 @@ function build(options: Options) {
       backoff.set(target.key, { retryAt: now + seconds * 1000, attempt })
     })
 
-    /** Takes the scope's next batch, cuts it to {@link MAX_BODY_BYTES} and sends it. */
+    /**
+     * Takes the scope's next batch, puts each event on the device's clock as it stands now, cuts the batch to
+     * {@link MAX_BODY_BYTES} and sends it.
+     *
+     * ⚠ THE GATEWAY MOVES A BATCH BY ONE OFFSET, MEASURED AT THE SEND. An event captured before the clock was set
+     * forward or back is moved here by that change first, so the offset is right for it too; a sleep moves nothing.
+     * Only the copy that is sent is moved, so a batch sent again is moved again from what was captured.
+     */
     const sendBatch = Effect.fn("JolliToolActivity.sendBatch")(function* (target: Target) {
       const now = yield* Clock.currentTimeMillis
-      const rows = yield* queue.take({ account: target.account, scope: target.scope, since: target.since, now })
-      if (!rows.length) return "stop" satisfies Outcome
+      const clock = deviceClock()
+      const taken = yield* queue.take({
+        account: target.account,
+        scope: target.scope,
+        since: target.since,
+        now,
+        leaveBooted: leaveBooted(clock),
+      })
+      if (!taken.length) return "stop" satisfies Outcome
+      const rows = taken.map((row) => ({
+        id: row.id,
+        event: JolliToolActivityClock.moved(row.event, JolliToolActivityClock.shift(row.clock, clock)),
+      }))
       const until = now + CLAIM_MS
       const dropped = yield* queue.claimDropped(target.account, target.scope, now)
       const fit = fitting(
@@ -465,7 +536,8 @@ function build(options: Options) {
      * to sign in again, or age out after seven days.
      */
     const flush = Effect.fn("JolliToolActivity.flush")(function* () {
-      yield* queue.ageOut(yield* Clock.currentTimeMillis)
+      const clock = deviceClock()
+      yield* queue.ageOut(yield* Clock.currentTimeMillis, clock, leaveBooted(clock))
       const row = yield* signedIn()
       if (!row) return
       const account = groupChatOwner(row)
@@ -486,10 +558,16 @@ function build(options: Options) {
       notice: (org) => quietly("notice could not be read", noticeState(false, null), () => notice(org)),
       acknowledge: (org, version, signIn) =>
         quietly("notice could not be acknowledged", undefined, () => acknowledge(org, version, signIn)),
-      // Runs on timers and as the service closes: one at a time, and it never fails.
-      flush: () => quietly("flush failed", undefined, () => serial.withPermit(flush())),
+      // Runs on timers: one at a time, and it never fails.
+      flush: () =>
+        quietly("flush failed", undefined, () => firstWait().pipe(Effect.andThen(serial.withPermit(flush())))),
     }
-    return { service, readTouched: () => quietly("settings could not be read", undefined, readTouched) }
+    return {
+      service,
+      readTouched: () => quietly("settings could not be read", undefined, readTouched),
+      /** The flush as the service closes: it never waits for the boot's id, as exit has little time. */
+      last: () => quietly("flush failed", undefined, () => serial.withPermit(flush())),
+    }
   })
 }
 
@@ -498,15 +576,20 @@ function build(options: Options) {
  * 5 minutes, and a last flush as it closes or, since nothing shipped closes it, as the process exits
  * (`JolliToolActivityExit`). `http` defaults to `fetch`; tests pass a fake gateway.
  */
-export function makeLayer(http?: Layer.Layer<HttpClient.HttpClient>) {
+export function makeLayer(http?: Layer.Layer<HttpClient.HttpClient>, deviceClock?: JolliToolActivityClock.DeviceClock) {
   return Layer.effect(
     Service,
     Effect.gen(function* () {
       const session = yield* JolliSession.Service
       const store = yield* JolliStore.Service
       if (!store.toolActivity) return Service.of(disabled)
-      const built = yield* build({ session, queue: store.toolActivity, ...(http ? { http } : {}) })
-      const last = built.service.flush().pipe(Effect.timeout(JolliToolActivityExit.TIMEOUT_MS), Effect.ignore)
+      const built = yield* build({
+        session,
+        queue: store.toolActivity,
+        ...(http ? { http } : {}),
+        ...(deviceClock ? { deviceClock } : {}),
+      })
+      const last = built.last().pipe(Effect.timeout(JolliToolActivityExit.TIMEOUT_MS), Effect.ignore)
       // Added before the loops are forked, so it runs after they are interrupted.
       yield* Effect.addFinalizer(() => last)
       // ⚠ NO SHIPPED SURFACE CLOSES THIS SCOPE: each exit path runs the last flush through the exit registry, with

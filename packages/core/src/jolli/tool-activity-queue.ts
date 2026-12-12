@@ -4,6 +4,7 @@ import { and, asc, count, eq, gt, inArray, isNull, lt, ne, notInArray, sql } fro
 import { Effect } from "effect"
 import type { Database } from "../database/database"
 import type { OrgScope } from "./org-scoped-id"
+import { JolliToolActivityClock } from "./tool-activity-clock"
 import { JolliToolActivityEventTable, JolliToolActivityScopeTable, JolliToolActivitySessionTable } from "./sql"
 import { scopeKey, type ToolEvent } from "./tool-activity-event"
 
@@ -51,6 +52,32 @@ export interface QueuedEvent {
   readonly org: OrgScope | undefined
   readonly sessionId: string
   readonly event: ToolEvent
+  /** How the device's clock stood as the event was captured. Left out, the row is never moved before it is sent. */
+  readonly clock?: JolliToolActivityClock.Reading
+}
+
+/**
+ * With `leaveBooted`, only the events whose reading has no boot: a process still waiting to read its boot's id
+ * cannot yet tell whether a reading taken in a boot was taken in its own, so it leaves those to when it can. Those
+ * with no boot (queued before readings were kept, before their process read its id, or on Windows) are never moved.
+ */
+function bootless(leaveBooted: boolean | undefined) {
+  return leaveBooted ? isNull(JolliToolActivityEventTable.clock_boot) : undefined
+}
+
+/**
+ * An event's `ended_at` moved onto the clock as it stands at `clock`: by how far the clock's reading has moved since
+ * the event's capture, under `JolliToolActivityClock.shift`'s rule (same boot, a change of at least its minimum).
+ */
+function endedOnClock(clock: JolliToolActivityClock.Reading | undefined) {
+  const events = JolliToolActivityEventTable
+  if (clock?.boot === undefined) return sql`${events.ended_at}`
+  return sql`${events.ended_at} + case
+    when ${events.clock_boot} = ${clock.boot}
+      and abs(${clock.base} - ${events.clock_base}) >= ${JolliToolActivityClock.MIN_CHANGE_MS}
+    then ${clock.base} - ${events.clock_base}
+    else 0
+  end`
 }
 
 /**
@@ -121,6 +148,8 @@ export function makeToolActivityQueue(database: Database.Interface) {
                   ended_at: Date.parse(row.event.endedAt) || Date.now(),
                   bytes: Buffer.byteLength(payload, "utf8"),
                   payload,
+                  clock_boot: row.clock?.boot ?? null,
+                  clock_base: row.clock?.base ?? null,
                 })
                 .onConflictDoNothing({ target: events.execution_id })
                 .run()
@@ -172,20 +201,27 @@ export function makeToolActivityQueue(database: Database.Interface) {
     /**
      * Hands out up to {@link TAKE_LIMIT} of one partition's events, oldest first, and claims them for
      * {@link CLAIM_MS}. Only events captured under `since`, of a session the gateway knows, and not claimed
-     * by another flush.
+     * by another flush; with `leaveBooted`, only those with no boot (see {@link bootless}).
      */
     take: Effect.fn("JolliToolActivityQueue.take")(function* (input: {
       readonly account: string
       readonly scope: string
       readonly since: string
       readonly now: number
+      /** Set while the process that will send them is still waiting to read its boot's id. */
+      readonly leaveBooted?: boolean
     }) {
       return yield* db
         .transaction(
           (tx) =>
             Effect.gen(function* () {
               const rows = yield* tx
-                .select({ id: events.id, payload: events.payload })
+                .select({
+                  id: events.id,
+                  payload: events.payload,
+                  clock_boot: events.clock_boot,
+                  clock_base: events.clock_base,
+                })
                 .from(events)
                 .where(
                   and(
@@ -194,6 +230,7 @@ export function makeToolActivityQueue(database: Database.Interface) {
                     eq(events.since, input.since),
                     lt(events.claimed_until, input.now),
                     inArray(events.session_id, tx.select({ id: sessions.session_id }).from(sessions)),
+                    bootless(input.leaveBooted),
                   ),
                 )
                 .orderBy(asc(events.id))
@@ -211,7 +248,11 @@ export function makeToolActivityQueue(database: Database.Interface) {
                   )
                   .run()
               // Written by `enqueue` from a `ToolEvent`, and never by anything else.
-              return rows.map((row) => ({ id: row.id, event: JSON.parse(row.payload) as ToolEvent }))
+              return rows.map((row) => ({
+                id: row.id,
+                event: JSON.parse(row.payload) as ToolEvent,
+                clock: { boot: row.clock_boot, base: row.clock_base },
+              }))
             }),
           { behavior: "immediate" },
         )
@@ -251,10 +292,23 @@ export function makeToolActivityQueue(database: Database.Interface) {
      *
      * ⚠ NOTHING TO DO TAKES NO WRITE LOCK. Every process with a store runs this on each flush, signed in or not, so
      * it only reads until a read finds something to delete.
+     *
+     * ⚠ AN EVENT'S END IS READ ON THE CLOCK AS IT STANDS NOW. `ended_at` was stamped by the clock as it stood at
+     * capture; with `clock`, an event of the same boot is first moved as `sendBatch` would move it, so a clock set a
+     * week forward while it waited does not throw away what the send would have put right. With `leaveBooted`, only
+     * events with no boot are aged out (see {@link bootless}).
      */
-    ageOut: Effect.fn("JolliToolActivityQueue.ageOut")(function* (now: number) {
+    ageOut: Effect.fn("JolliToolActivityQueue.ageOut")(function* (
+      now: number,
+      clock?: JolliToolActivityClock.Reading,
+      leaveBooted?: boolean,
+    ) {
       // Unclaimed as `take` sees it: a claim is live through its last millisecond.
-      const stale = and(lt(events.ended_at, now - MAX_EVENT_AGE), lt(events.claimed_until, now))
+      const stale = and(
+        sql`${endedOnClock(clock)} < ${now - MAX_EVENT_AGE}`,
+        lt(events.claimed_until, now),
+        bootless(leaveBooted),
+      )
       const forgotten = and(
         lt(sessions.known_at, now - MAX_EVENT_AGE),
         notInArray(sessions.session_id, db.select({ id: events.session_id }).from(events)),

@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "67336fdb-1655-4512-969c-4da53027c1a7",
+  "id": "fcadf61e-4bed-4a96-a117-c14af7b677e6",
   "prevIds": [
-    "968cfb92-3534-41bb-9b40-475d38a961de"
+    "67336fdb-1655-4512-969c-4da53027c1a7"
   ],
   "ddl": [
     {
@@ -891,6 +891,26 @@
       "default": "0",
       "generated": null,
       "name": "claimed_until",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_event"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "clock_boot",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_event"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "clock_base",
       "entityType": "columns",
       "table": "jolli_tool_activity_event"
     },
