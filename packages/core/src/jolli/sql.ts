@@ -109,6 +109,10 @@ export const JolliToolActivityEventTable = sqliteTable(
     payload: text().notNull(),
     /** Epoch milliseconds until which a flush holds the row. */
     claimed_until: integer().notNull().default(0),
+    /** The boot the event was captured in (`JolliToolActivityClock`); null when none could be read. */
+    clock_boot: text(),
+    /** The device's wall clock less its time since boot as the event was captured, epoch milliseconds. */
+    clock_base: integer(),
   },
   (table) => [index("jolli_tool_activity_event_account_scope_idx").on(table.account, table.scope, table.id)],
 )

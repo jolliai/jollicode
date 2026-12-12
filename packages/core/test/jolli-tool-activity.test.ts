@@ -11,7 +11,9 @@ import type { OrgScope } from "../src/jolli/org-scoped-id"
 import { JolliSession } from "../src/jolli/session"
 import { JolliToolActivityEventTable } from "../src/jolli/sql"
 import { JolliStore } from "../src/jolli/store"
+import { JolliToolActivityClock } from "../src/jolli/tool-activity-clock"
 import {
+  BOOT_WAIT,
   make,
   makeLayer,
   MAX_BODY_BYTES,
@@ -197,6 +199,19 @@ interface RunOptions {
   readonly queue?: (queue: ToolActivityQueue) => ToolActivityQueue
   readonly session?: (session: JolliSession.Interface, store: JolliStore.Interface) => JolliSession.Interface
   readonly testClock?: boolean
+  /** The device's clock, its boot id already read. Defaults to {@link STEADY_CLOCK}. */
+  readonly deviceClock?: () => JolliToolActivityClock.Reading
+  /** The device's clock with the read of its boot id: overrides `deviceClock`. */
+  readonly device?: JolliToolActivityClock.DeviceClock
+}
+
+/**
+ * A device clock whose boot id is already read and that never changes, so no test reads the real one: on a machine
+ * where it cannot be read, a test on the test clock would wait for its retries forever.
+ */
+const STEADY_CLOCK: JolliToolActivityClock.DeviceClock = {
+  read: () => ({ boot: "boot-test", base: 1_765_000_000_000 }),
+  load: Effect.void,
 }
 
 function run(
@@ -216,6 +231,7 @@ function run(
       session: options.session?.(session, store) ?? session,
       queue: options.queue?.(queue) ?? queue,
       http: fake.layer,
+      deviceClock: options.device ?? { read: options.deviceClock ?? STEADY_CLOCK.read, load: Effect.void },
     })
     yield* body({ activity, gateway: fake, queue, account: groupChatOwner(row), store, database })
   })
@@ -1557,7 +1573,7 @@ describe("JolliToolActivity delivery", () => {
 
         // And the last flush as the layer closes.
         yield* queue.enqueue({ account, org: ORG, sessionId: "ses_1", event: toolEvent("e3", S1) })
-      }).pipe(Effect.provide(makeLayer(fake.layer)))
+      }).pipe(Effect.provide(makeLayer(fake.layer, STEADY_CLOCK)))
       expect(delivered(fake)).toEqual(["e1", "e2", "e3"])
     })
     return Effect.runPromise(
@@ -1566,6 +1582,226 @@ describe("JolliToolActivity delivery", () => {
         Effect.provide(AppNodeBuilder.build(services, [[Database.node, Database.layerFromPath(":memory:")]])),
         Effect.scoped,
       ),
+    )
+  })
+})
+
+describe("JolliToolActivity device clock changed while events wait", () => {
+  const HOUR = 60 * 60 * 1000
+  const CAPTURED = { startedAt: "2026-12-07T10:00:00.000Z", endedAt: "2026-12-07T10:00:02.500Z" }
+
+  /** A device clock the test sets forward or back, sleeps, or reboots. */
+  function deviceClock(boot: string | undefined) {
+    const state = { boot, base: 1_765_000_000_000 }
+    return { state, read: () => ({ boot: state.boot, base: state.base }) }
+  }
+
+  /** Captures one event at {@link CAPTURED} on `device`, lets `change` act on it, and sends it. */
+  async function sentAfter(device: ReturnType<typeof deviceClock>, change: () => void) {
+    const sent: ToolEvent[] = []
+    await run(
+      on(S1),
+      (h) =>
+        Effect.gen(function* () {
+          yield* ready(h, ORG)
+          yield* call(h, ORG, "e1", CAPTURED)
+          change()
+          yield* h.activity.flush()
+          sent.push(...h.gateway.state.posts.flatMap((post) => post.events))
+        }),
+      { deviceClock: device.read },
+    )
+    expect(sent).toHaveLength(1)
+    return sent[0]
+  }
+
+  test("a clock set 3 hours forward while the event waits moves it 3 hours forward", async () => {
+    const device = deviceClock("boot-1")
+    const event = await sentAfter(device, () => {
+      device.state.base += 3 * HOUR
+    })
+    expect(event).toMatchObject({ startedAt: "2026-12-07T13:00:00.000Z", endedAt: "2026-12-07T13:00:02.500Z" })
+  })
+
+  test("a clock set 3 hours back while the event waits moves it 3 hours back", async () => {
+    const device = deviceClock("boot-1")
+    const event = await sentAfter(device, () => {
+      device.state.base -= 3 * HOUR
+    })
+    expect(event).toMatchObject({ startedAt: "2026-12-07T07:00:00.000Z", endedAt: "2026-12-07T07:00:02.500Z" })
+  })
+
+  test("a base that has not moved, as after a sleep, moves nothing", async () => {
+    // That a sleep leaves the base where it is, is tested where the base is read (JolliToolActivityClock.make).
+    const device = deviceClock("boot-1")
+    const event = await sentAfter(device, () => {})
+    expect(event).toMatchObject(CAPTURED)
+  })
+
+  test("an event captured 8 days ago by a clock 8 days slow, set right since, is sent rather than aged out", () => {
+    const device = deviceClock("boot-1")
+    const DAY = 24 * HOUR
+    const now = Date.now()
+    const slow = {
+      startedAt: new Date(now - 8 * DAY - 1000).toISOString(),
+      endedAt: new Date(now - 8 * DAY).toISOString(),
+    }
+    return run(
+      on(S1),
+      (h) =>
+        Effect.gen(function* () {
+          yield* ready(h, ORG)
+          yield* call(h, ORG, "e1", slow)
+          device.state.base += 8 * DAY
+          yield* h.activity.flush()
+          expect(delivered(h.gateway)).toEqual(["e1"])
+          expect(h.gateway.state.posts[0].events[0]).toMatchObject({
+            startedAt: new Date(now - 1000).toISOString(),
+            endedAt: new Date(now).toISOString(),
+          })
+          expect((yield* h.queue.claimDropped(h.account, scopeKey(ORG))).count).toBe(0)
+        }),
+      { deviceClock: device.read },
+    )
+  })
+
+  test("readings of an unchanged clock, under 2 seconds apart from whole-second uptimes, move nothing", async () => {
+    const device = deviceClock("boot-1")
+    const event = await sentAfter(device, () => {
+      device.state.base += JolliToolActivityClock.MIN_CHANGE_MS - 1
+    })
+    expect(event).toMatchObject(CAPTURED)
+  })
+
+  test("an event from another boot is not moved; the gateway's per-batch offset is all it gets", async () => {
+    const device = deviceClock("boot-1")
+    const event = await sentAfter(device, () => {
+      device.state.boot = "boot-2"
+      device.state.base += 3 * HOUR
+    })
+    expect(event).toMatchObject(CAPTURED)
+  })
+
+  test("a device with no boot id, as on Windows, moves nothing", async () => {
+    const device = deviceClock(undefined)
+    const event = await sentAfter(device, () => {
+      device.state.base += 3 * HOUR
+    })
+    expect(event).toMatchObject(CAPTURED)
+  })
+
+  test("a row queued with no reading, before readings were kept, moves nothing", () =>
+    run(
+      on(S1),
+      (h) =>
+        Effect.gen(function* () {
+          yield* ready(h, ORG)
+          yield* raw(h, ORG, "e1", CAPTURED)
+          yield* h.activity.flush()
+          expect(h.gateway.state.posts[0].events[0]).toMatchObject(CAPTURED)
+        }),
+      { deviceClock: () => ({ boot: "boot-1", base: 0 }) },
+    ))
+
+  /**
+   * A device whose boot id is read only once the test lets it, as a process that has just started: a row another
+   * process queued in this boot, at {@link CAPTURED}, before the clock was set 3 hours forward.
+   */
+  function slowBoot() {
+    const state = { boot: undefined as string | undefined, base: 1_765_000_000_000 + 3 * HOUR }
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const device: JolliToolActivityClock.DeviceClock = {
+      read: () => ({ boot: state.boot, base: state.base }),
+      load: Effect.promise(() => gate).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            state.boot = "boot-1"
+          }),
+        ),
+      ),
+    }
+    const queueRow = (h: Harness) =>
+      h.queue.enqueue({
+        account: h.account,
+        org: ORG,
+        sessionId: "ses_1",
+        event: { ...toolEvent("e1", S1), sessionId: "ses_1", ...CAPTURED },
+        clock: { boot: "boot-1", base: 1_765_000_000_000 },
+      })
+    return { device, release, queueRow }
+  }
+
+  test("a process's first flush waits for its boot's id, so a row queued in this boot is still put right", () => {
+    const boot = slowBoot()
+    return run(
+      on(S1),
+      (h) =>
+        Effect.gen(function* () {
+          yield* ready(h, ORG)
+          yield* boot.queueRow(h)
+          const flushing = yield* h.activity.flush().pipe(Effect.forkChild)
+          yield* Effect.promise(() => Bun.sleep(20))
+          expect(h.gateway.state.posts).toEqual([])
+          boot.release()
+          yield* Fiber.join(flushing)
+          expect(h.gateway.state.posts[0].events[0]).toMatchObject({
+            startedAt: "2026-12-07T13:00:00.000Z",
+            endedAt: "2026-12-07T13:00:02.500Z",
+          })
+        }),
+      { device: boot.device },
+    )
+  })
+
+  test("a boot id slower than BOOT_WAIT is given up on: the row goes as captured, and no later flush waits", () => {
+    const boot = slowBoot()
+    return run(
+      on(S1),
+      (h) =>
+        Effect.gen(function* () {
+          yield* ready(h, ORG)
+          yield* boot.queueRow(h)
+          const flushing = yield* h.activity.flush().pipe(Effect.forkChild)
+          yield* Effect.promise(() => Bun.sleep(20))
+          expect(h.gateway.state.posts).toEqual([])
+          yield* TestClock.adjust(BOOT_WAIT)
+          yield* Fiber.join(flushing)
+          // As before readings were kept: a read that never succeeds leaves nothing piled up.
+          expect(h.gateway.state.posts[0].events).toEqual([expect.objectContaining({ executionId: "e1", ...CAPTURED })])
+
+          // The next flush does not wait: with the test clock held, it would never return if it did.
+          yield* call(h, ORG, "e2", CAPTURED)
+          yield* TestClock.adjust("2 seconds")
+          yield* h.activity.flush()
+          expect(h.gateway.state.posts).toHaveLength(2)
+        }),
+      { testClock: true, device: boot.device },
+    )
+  })
+
+  test("a re-sent event is moved again from its capture, by the clock as it stands at the new send", () => {
+    const device = deviceClock("boot-1")
+    return run(
+      on(S1),
+      (h) =>
+        Effect.gen(function* () {
+          h.gateway.state.postAnswers.push(503)
+          yield* ready(h, ORG)
+          yield* call(h, ORG, "e1", CAPTURED)
+          device.state.base += HOUR
+          yield* h.activity.flush()
+          device.state.base += HOUR
+          yield* TestClock.adjust("2 seconds")
+          yield* h.activity.flush()
+          const [failed, resent] = h.gateway.state.posts
+          expect([failed.status, resent.status]).toEqual([503, 200])
+          expect(failed.events[0]).toMatchObject({ startedAt: "2026-12-07T11:00:00.000Z" })
+          expect(resent.events[0]).toMatchObject({ startedAt: "2026-12-07T12:00:00.000Z" })
+        }),
+      { testClock: true, deviceClock: device.read },
     )
   })
 })
@@ -1600,7 +1836,7 @@ describe("JolliToolActivityExit", () => {
         const { account, queue } = yield* leftQueued(yield* JolliStore.Service)
         // Built in a scope that is still open when the exit flush runs, as every shipped process leaves it.
         const scope = yield* Scope.make()
-        yield* Layer.buildWithScope(makeLayer(fake.layer), scope)
+        yield* Layer.buildWithScope(makeLayer(fake.layer, STEADY_CLOCK), scope)
         yield* until(() => Effect.succeed(delivered(fake).length === 1))
 
         // Queued after the layer's own flush, and long before its next timer.
@@ -1631,7 +1867,7 @@ describe("JolliToolActivityExit", () => {
         )
         const { account, queue } = yield* leftQueued(yield* JolliStore.Service)
         const scope = yield* Scope.make()
-        yield* Layer.buildWithScope(makeLayer(http), scope)
+        yield* Layer.buildWithScope(makeLayer(http, STEADY_CLOCK), scope)
         // The layer's own flush is hanging on its POST, holding the one flush that may run at a time.
         yield* until(() => Effect.succeed(hung.posts === 1))
 
@@ -1645,6 +1881,63 @@ describe("JolliToolActivityExit", () => {
       }),
     )
   }, 20_000)
+
+  test("the exit flush does not wait for a boot id still being read: it sends what has no boot and leaves the rest", () => {
+    const fake = gateway(on(S1))
+    const reading: JolliToolActivityClock.DeviceClock = {
+      read: () => ({ boot: undefined, base: 1_765_000_000_000 }),
+      load: Effect.never,
+    }
+    return runExit(
+      Effect.gen(function* () {
+        const { account, queue } = yield* leftQueued(yield* JolliStore.Service)
+        // Queued in some boot: until the first flush stops waiting, nothing can tell whether it is this one.
+        yield* queue.enqueue({
+          account,
+          org: ORG,
+          sessionId: "ses_1",
+          event: toolEvent("e2", S1),
+          clock: { boot: "boot-1", base: 1_765_000_000_000 },
+        })
+        const scope = yield* Scope.make()
+        // The layer's own first flush is waiting for the boot's id.
+        yield* Layer.buildWithScope(makeLayer(fake.layer, reading), scope)
+        const started = Date.now()
+        yield* Effect.promise(() => JolliToolActivityExit.flush())
+        expect(Date.now() - started).toBeLessThan(1_000)
+        expect(delivered(fake)).toEqual(["e1"])
+        expect(yield* queue.partitions(account)).toHaveLength(1)
+        yield* Scope.close(scope, Exit.void)
+      }),
+    )
+  })
+
+  test("closing the service while its first flush waits for the boot id still leaves the rows with a boot", () => {
+    const fake = gateway(on(S1))
+    const reading: JolliToolActivityClock.DeviceClock = {
+      read: () => ({ boot: undefined, base: 1_765_000_000_000 }),
+      load: Effect.never,
+    }
+    return runExit(
+      Effect.gen(function* () {
+        const { account, queue } = yield* leftQueued(yield* JolliStore.Service)
+        yield* queue.enqueue({
+          account,
+          org: ORG,
+          sessionId: "ses_1",
+          event: toolEvent("e2", S1),
+          clock: { boot: "boot-1", base: 1_765_000_000_000 },
+        })
+        const scope = yield* Scope.make()
+        yield* Layer.buildWithScope(makeLayer(fake.layer, reading), scope)
+        yield* Effect.promise(() => Bun.sleep(20))
+        // Interrupts the waiting flush, then runs the last one.
+        yield* Scope.close(scope, Exit.void)
+        expect(delivered(fake)).toEqual(["e1"])
+        expect(yield* queue.partitions(account)).toHaveLength(1)
+      }),
+    )
+  })
 
   test("with no service built, the exit flush returns at once", async () => {
     const started = Date.now()

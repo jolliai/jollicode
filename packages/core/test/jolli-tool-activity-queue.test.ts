@@ -589,3 +589,110 @@ test("an event captured under an old since is discarded silently, not counted", 
       expect(yield* queued(database)).toEqual(["exec-4"])
     }),
   ))
+
+test("an event keeps the device clock reading it was queued with; one queued without keeps none", () =>
+  run((queue) =>
+    Effect.gen(function* () {
+      yield* open(queue, "a", "school:course")
+      yield* queue.markKnown("ses_1", NOW)
+      yield* queue.enqueue(
+        { account: "a", org: ORG, sessionId: "ses_1", event: event(1), clock: { boot: "boot-1", base: 1_234_567 } },
+        NOW,
+      )
+      yield* queue.enqueue({ account: "a", org: ORG, sessionId: "ses_1", event: event(2) }, NOW)
+      const taken = yield* queue.take({ account: "a", scope: "school:course", since: SINCE, now: NOW })
+      expect(taken.map((row) => [row.event.executionId, row.clock])).toEqual([
+        ["exec-1", { boot: "boot-1", base: 1_234_567 }],
+        ["exec-2", { boot: null, base: null }],
+      ])
+    }),
+  ))
+
+const DAY = 24 * 60 * 60 * 1000
+const BASE = 1_000_000_000
+
+/** Queues event `n`, ended at `endedAt` by the clock of the time, with a reading taken in `boot`. */
+function endedAt(queue: ToolActivityQueue, n: number, endedAt: number, boot: string) {
+  return queue.enqueue(
+    {
+      account: "a",
+      org: ORG,
+      sessionId: "ses_1",
+      event: event(n, { endedAt: new Date(endedAt).toISOString() }),
+      clock: { boot, base: BASE },
+    },
+    NOW,
+  )
+}
+
+function queuedIds(queue: ToolActivityQueue) {
+  return Effect.gen(function* () {
+    yield* queue.markKnown("ses_1", NOW)
+    const rows = yield* queue.take({ account: "a", scope: "school:course", since: SINCE, now: NOW })
+    return rows.map((row) => row.event.executionId)
+  })
+}
+
+test("ageOut keeps an event whose clock was set forward since, within its boot", () =>
+  run((queue) =>
+    Effect.gen(function* () {
+      yield* open(queue, "a", "school:course")
+      // Ended 8 days ago by a clock that was 8 days slow and has since been set right: it ended just now.
+      yield* endedAt(queue, 1, NOW - 8 * DAY, "boot-1")
+      // The same in an earlier boot: its reading can't be related to the clock now, so it is aged out as before.
+      yield* endedAt(queue, 2, NOW - 8 * DAY, "boot-0")
+      expect(yield* queue.ageOut(NOW, { boot: "boot-1", base: BASE + 8 * DAY })).toBe(1)
+      expect(yield* queuedIds(queue)).toEqual(["exec-1"])
+    }),
+  ))
+
+test("ageOut drops an event whose clock was set back since, as it ended over a week ago", () =>
+  run((queue) =>
+    Effect.gen(function* () {
+      yield* open(queue, "a", "school:course")
+      // Ended now by a clock 8 days fast that has since been set right: it ended 8 days ago.
+      yield* endedAt(queue, 1, NOW, "boot-1")
+      // A change under the minimum moves nothing.
+      expect(yield* queue.ageOut(NOW, { boot: "boot-1", base: BASE - 1_000 })).toBe(0)
+      expect(yield* queue.ageOut(NOW, { boot: "boot-1", base: BASE - 8 * DAY })).toBe(1)
+      expect(yield* queuedIds(queue)).toEqual([])
+    }),
+  ))
+
+test("with leaveBooted, neither take nor ageOut touches an event with a boot; without it, one is aged out by its stored end", () =>
+  run((queue) =>
+    Effect.gen(function* () {
+      yield* open(queue, "a", "school:course")
+      yield* endedAt(queue, 1, NOW - 8 * DAY, "boot-1")
+      // No reading: never moved, so a process without its boot can handle it.
+      yield* queue.enqueue(
+        {
+          account: "a",
+          org: ORG,
+          sessionId: "ses_1",
+          event: event(2, { endedAt: new Date(NOW - 8 * DAY).toISOString() }),
+        },
+        NOW,
+      )
+      yield* queue.enqueue({ account: "a", org: ORG, sessionId: "ses_1", event: event(3) }, NOW)
+      yield* queue.enqueue(
+        { account: "a", org: ORG, sessionId: "ses_1", event: event(4), clock: { boot: "boot-1", base: BASE } },
+        NOW,
+      )
+      const unknown = { boot: undefined, base: BASE + 8 * DAY }
+      expect(yield* queue.ageOut(NOW, unknown, true)).toBe(1)
+      yield* queue.markKnown("ses_1", NOW)
+      const taken = yield* queue.take({
+        account: "a",
+        scope: "school:course",
+        since: SINCE,
+        now: NOW,
+        leaveBooted: true,
+      })
+      expect(taken.map((row) => row.event.executionId)).toEqual(["exec-3"])
+      // Given up on the boot: the clock may have moved 8 days since, but the end is read as stored.
+      expect(yield* queue.ageOut(NOW, unknown)).toBe(1)
+      // exec-3 is still claimed by the take above; exec-4, which has a boot, goes as captured.
+      expect(yield* queuedIds(queue)).toEqual(["exec-4"])
+    }),
+  ))

@@ -10,6 +10,7 @@ import { groupChatOwner } from "@opencode-ai/core/jolli/group-chat-cache"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
 import { JolliStore } from "@opencode-ai/core/jolli/store"
 import { JolliToolActivity } from "@opencode-ai/core/jolli/tool-activity"
+import { JolliToolActivityClock } from "@opencode-ai/core/jolli/tool-activity-clock"
 import { scopeKey, TOOL_ACTIVITY_NOTICE_VERSION, type ToolEvent } from "@opencode-ai/core/jolli/tool-activity-event"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
@@ -25,6 +26,12 @@ import { SessionID } from "../../src/session/schema"
 import { Skill } from "../../src/skill"
 import { TaskError } from "../../src/tool/task-error"
 import { withTmpdirInstance } from "../fixture/fixture"
+
+/** A device clock whose boot id is already read and that never changes, so no test reads the real one. */
+const STEADY_CLOCK: JolliToolActivityClock.DeviceClock = {
+  read: () => ({ boot: "boot-test", base: 1_765_000_000_000 }),
+  load: Effect.void,
+}
 
 const TENANT = "https://acme.jolli.ai"
 const ORG = { tenantSlug: "acme", orgSlug: "cs" }
@@ -113,7 +120,7 @@ function run(
       expiry: Date.now() + 30 * 24 * 60 * 60 * 1000,
     })
     const queue = store.toolActivity!
-    const activity = yield* JolliToolActivity.make({ session, queue, http: settingsOn })
+    const activity = yield* JolliToolActivity.make({ session, queue, http: settingsOn, deviceClock: STEADY_CLOCK })
     const shown = yield* activity.notice(ORG)
     if (options.acknowledged !== false)
       yield* activity.acknowledge(ORG, TOOL_ACTIVITY_NOTICE_VERSION, shown.signIn ?? "")
