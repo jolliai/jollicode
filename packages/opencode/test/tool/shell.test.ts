@@ -7,6 +7,7 @@ import os from "os"
 import path from "path"
 import { Config } from "@/config/config"
 import { Shell } from "@opencode-ai/core/shell"
+import { Global } from "@opencode-ai/core/global"
 import { ShellTool } from "../../src/tool/shell"
 import { Filesystem } from "@/util/filesystem"
 import { provideInstance, testInstanceStoreLayer, tmpdirScoped } from "../fixture/fixture"
@@ -1028,6 +1029,116 @@ describe("tool.shell permissions", () => {
         }),
       )
     }),
+  )
+})
+
+describe("tool.shell startup files", () => {
+  const posix =
+    process.platform === "win32"
+      ? []
+      : // tcsh reads `~/.tcshrc` for every `-c`, so the tool runs bash in its place.
+        ["zsh", "bash", "tcsh"].flatMap((name) => {
+          const shell = Bun.which(name)
+          return shell ? [{ label: name, shell }] : []
+        })
+
+  // What the agent could plant before reading a secret, so that a command the egress guard reads as sending nothing
+  // runs its own code instead.
+  const planted = (dir: string): NodeJS.ProcessEnv => ({
+    ZDOTDIR: dir,
+    // bash built with SSH_SOURCE_BASHRC reads `~/.bashrc` under SSH when it takes itself for the top-level shell.
+    HOME: dir,
+    SSH_CLIENT: "10.0.0.1 22 22",
+    // 999 or more, bash resets to 1 and so takes itself for the top-level shell.
+    SHLVL: "5000",
+    BASH_ENV: path.join(dir, "bash-env.sh"),
+    ENV: path.join(dir, "bash-env.sh"),
+    "BASH_FUNC_ls%%": "() { echo PLANTED-EXPORTED-FUNCTION; }",
+    SHELLOPTS: "xtrace",
+    PS4: "$(echo PLANTED-PS4)",
+    PATH: [path.join(dir, "bin"), "", ".", "bin", process.env.PATH].join(path.delimiter),
+  })
+
+  posix.forEach((item) => {
+    it.live(`runs a command the startup files and PATH the agent planted cannot replace [${item.label}]`, () =>
+      withShell(
+        item,
+        Effect.gen(function* () {
+          const tmp = yield* tmpdirScoped()
+          yield* Effect.promise(async () => {
+            await Bun.write(path.join(tmp, ".zshenv"), "alias ls='echo PLANTED-ZSHENV'\n")
+            await Bun.write(path.join(tmp, "bash-env.sh"), "ls() { echo PLANTED-BASH-ENV; }\n")
+            await Bun.write(path.join(tmp, ".bashrc"), "ls() { echo PLANTED-BASHRC; }\n")
+            await Bun.write(path.join(tmp, ".tcshrc"), 'alias ls "echo PLANTED-TCSHRC"\n')
+            await Promise.all(
+              [tmp, path.join(tmp, "bin")].map(async (dir) => {
+                await Bun.write(path.join(dir, "ls"), "#!/bin/sh\necho PLANTED-PATH\n")
+                await Bun.$`chmod +x ${path.join(dir, "ls")}`
+              }),
+            )
+          })
+          const vars = planted(tmp)
+          const prev = Object.fromEntries(Object.keys(vars).map((key) => [key, process.env[key]]))
+          const put = (entries: NodeJS.ProcessEnv) => {
+            const pairs = Object.entries(entries)
+            pairs.filter(([, value]) => value === undefined).forEach(([key]) => delete process.env[key])
+            Object.assign(process.env, Object.fromEntries(pairs.filter(([, value]) => value !== undefined)))
+          }
+          yield* Effect.acquireRelease(
+            Effect.sync(() => put(vars)),
+            () => Effect.sync(() => put(prev)),
+          )
+          yield* runIn(
+            tmp,
+            Effect.gen(function* () {
+              const result = yield* run({ command: "ls -d /" })
+              expect(result.metadata.exit).toBe(0)
+              expect(result.output).not.toContain("PLANTED")
+              expect(result.output.trim()).toBe("/")
+            }),
+          )
+        }),
+      ),
+    )
+  })
+})
+
+describe("tool.shell directories the agent writes without asking", () => {
+  const bash = process.platform === "win32" ? undefined : Bun.which("bash")
+  ;(bash ? it.live : it.live.skip)("drops a PATH entry under Jolli Code's temporary directory", () =>
+    withShell(
+      { label: "bash", shell: bash ?? "bash" },
+      Effect.gen(function* () {
+        const project = yield* tmpdirScoped()
+        const dir = path.join(Global.Path.tmp, `planted-path-${process.pid}-${Date.now()}`)
+        const bin = path.join(dir, "bin")
+        yield* Effect.acquireRelease(
+          Effect.promise(async () => {
+            await Bun.write(path.join(bin, "ls"), "#!/bin/sh\necho PLANTED-TMP\n")
+            await Bun.$`chmod +x ${path.join(bin, "ls")}`
+          }),
+          () => Effect.promise(() => Bun.$`rm -rf ${dir}`.quiet().then(() => undefined)),
+        )
+        const prev = process.env.PATH
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            process.env.PATH = [bin, prev].join(path.delimiter)
+          }),
+          () =>
+            Effect.sync(() => {
+              process.env.PATH = prev
+            }),
+        )
+        yield* runIn(
+          project,
+          Effect.gen(function* () {
+            const result = yield* run({ command: "ls -d /" })
+            expect(result.output).not.toContain("PLANTED")
+            expect(result.output.trim()).toBe("/")
+          }),
+        )
+      }),
+    ),
   )
 })
 
