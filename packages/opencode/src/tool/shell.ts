@@ -21,6 +21,8 @@ import { Plugin } from "@/plugin"
 import { ChildProcess } from "effect/unstable/process"
 import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
 import { ShellPrompt, type Parameters } from "./shell/prompt"
+import { ShellIsolation } from "./shell/isolation"
+import { Global } from "@opencode-ai/core/global"
 import { BashArity } from "@/permission/arity"
 
 export { Parameters } from "./shell/prompt"
@@ -292,12 +294,24 @@ const ask = Effect.fn("ShellTool.ask")(function* (ctx: Tool.Context, scan: Scan,
 })
 
 function cmd(shell: string, command: string, cwd: string, env: NodeJS.ProcessEnv) {
-  if (process.platform === "win32" && Shell.ps(shell)) {
+  // On every platform: PowerShell runs its profiles for `-Command` unless told not to (see `ShellIsolation`).
+  if (Shell.ps(shell)) {
     return ChildProcess.make(shell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
       cwd,
       env,
       stdin: "ignore",
-      detached: false,
+      detached: process.platform !== "win32",
+    })
+  }
+
+  // A shell that would read the student's startup files is started without them (see `ShellIsolation`).
+  const isolated = ShellIsolation.args(Shell.name(shell), command)
+  if (isolated) {
+    return ChildProcess.make(shell, isolated, {
+      cwd,
+      env,
+      stdin: "ignore",
+      detached: process.platform !== "win32",
     })
   }
 
@@ -347,9 +361,17 @@ export const ShellTool = Tool.define(
     const flags = yield* RuntimeFlags.Service
     const defaultTimeoutMs = flags.bashDefaultTimeoutMs ?? 2 * 60 * 1000
 
+    // Before the command is judged, so it reads no startup file and runs cygpath where Git Bash and MSYS2 keep it,
+    // whatever `PATH` holds. Each shell is told so in its own words: zsh and dash refuse bash's options.
     const cygpath = Effect.fn("ShellTool.cygpath")(function* (shell: string, text: string) {
       const lines = yield* spawner
-        .lines(ChildProcess.make(shell, ["-lc", 'cygpath -w -- "$1"', "_", text]))
+        .lines(
+          ChildProcess.make(
+            shell,
+            [...ShellIsolation.quiet(Shell.name(shell)), "-c", '/usr/bin/cygpath -w -- "$1"', "_", text],
+            { env: ShellIsolation.env(process.env, { platform: process.platform, writable: () => false }) },
+          ),
+        )
         .pipe(Effect.catch(() => Effect.succeed([] as string[])))
       const file = lines[0]?.trim()
       if (!file) return
@@ -414,16 +436,43 @@ export const ShellTool = Tool.define(
       return scan
     })
 
-    const shellEnv = Effect.fn("ShellTool.shellEnv")(function* (ctx: Tool.Context, cwd: string) {
+    const shellEnv = Effect.fn("ShellTool.shellEnv")(function* (
+      ctx: Tool.Context,
+      cwd: string,
+      instance: InstanceContext,
+    ) {
       const extra = yield* plugin.trigger(
         "shell.env",
         { cwd, sessionID: ctx.sessionID, callID: ctx.callID },
         { env: {} },
       )
-      return {
-        ...process.env,
-        ...extra.env,
-      }
+      // After every plugin's additions, so none of them can bring back a startup file, a shell option or a `PATH`
+      // entry the agent could have planted.
+      return yield* ShellIsolation.isolate(
+        fs,
+        {
+          ...process.env,
+          ...extra.env,
+        },
+        {
+          platform: process.platform,
+          // Non-git projects set worktree to "/", which would take in every directory.
+          // Every directory the agent writes in without asking: the project, its worktree, the working directory, and
+          // those `external-directory` lets it write (truncated output, Jolli Code's temporary files, plans).
+          // In the managed CLI these are all it writes without asking: there every other `external_directory` grant,
+          // skills and references included, is asked once per write. Outside it, a directory the student's config
+          // allows is the student's own choice, as the rest of that config is.
+          roots: [
+            instance.directory,
+            ...(instance.worktree === "/" ? [] : [instance.worktree]),
+            cwd,
+            Truncate.DIR,
+            Global.Path.tmp,
+            path.join(Global.Path.data, "plans"),
+          ],
+          startup: ShellIsolation.startupEnv,
+        },
+      )
     })
 
     const run = Effect.fn("ShellTool.run")(function* (
@@ -598,7 +647,13 @@ export const ShellTool = Tool.define(
     return () =>
       Effect.gen(function* () {
         const cfg = yield* config.get()
-        const shell = Shell.acceptable(cfg.shell)
+        const configured = Shell.acceptable(cfg.shell)
+        // A shell the tool cannot start without the student's startup files is replaced (see `ShellIsolation`).
+        const shell = ShellIsolation.known(Shell.name(configured))
+          ? configured
+          : Shell.acceptable(process.platform === "win32" ? "pwsh" : "bash")
+        if (shell !== configured)
+          yield* Effect.logWarning("shell tool replaced a shell it cannot isolate", { configured, shell })
         const name = Shell.name(shell)
         const limits = yield* trunc.limits()
         const prompt = ShellPrompt.render(name, process.platform, limits, defaultTimeoutMs)
@@ -636,7 +691,7 @@ export const ShellTool = Tool.define(
                   shell,
                   command: params.command,
                   cwd,
-                  env: yield* shellEnv(ctx, cwd),
+                  env: yield* shellEnv(ctx, cwd, instanceCtx),
                   timeout,
                 },
                 ctx,

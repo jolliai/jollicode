@@ -11,6 +11,8 @@ import { FSUtil } from "./fs-util"
 import { which } from "./util/which"
 
 const SIGKILL_TIMEOUT_MS = 200
+/** A shell is looked up only where an agent's program in the working directory cannot stand in for it. */
+const STRICT = { strict: true } as const
 const META: Record<string, { deny?: boolean; login?: boolean; posix?: boolean; ps?: boolean }> = {
   bash: { login: true, posix: true },
   dash: { login: true, posix: true },
@@ -71,8 +73,8 @@ function full(file: string) {
     if (shell.startsWith("/") && name(shell) === "bash") return gitbash() || shell
     return shell
   }
-  if (name(shell) === "bash") return gitbash() || which(shell) || shell
-  return which(shell) || shell
+  if (name(shell) === "bash") return gitbash() || which(shell, undefined, STRICT) || shell
+  return which(shell, undefined, STRICT) || shell
 }
 
 function meta(file: string) {
@@ -93,13 +95,18 @@ function resolve(file: string) {
     if (stat(shell)?.isFile()) return shell
     return
   }
-  return which(shell) ?? undefined
+  return which(shell, undefined, STRICT) ?? undefined
 }
 
 function win() {
   return Array.from(
     new Set(
-      [which("pwsh"), which("powershell"), gitbash(), process.env.COMSPEC || "cmd.exe"]
+      [
+        which("pwsh", undefined, STRICT),
+        which("powershell", undefined, STRICT),
+        gitbash(),
+        process.env.COMSPEC || "cmd.exe",
+      ]
         .filter((item): item is string => Boolean(item))
         .map(full),
     ),
@@ -124,7 +131,7 @@ function select(file: string | undefined, opts?: { acceptable?: boolean }) {
 export function gitbash() {
   if (process.platform !== "win32") return
   if (Flag.OPENCODE_GIT_BASH_PATH) return Flag.OPENCODE_GIT_BASH_PATH
-  const git = which("git")
+  const git = which("git", undefined, STRICT)
   if (!git) return
   const file = path.join(git, "..", "..", "bin", "bash.exe")
   if (stat(file)?.size) return file
@@ -132,7 +139,7 @@ export function gitbash() {
 
 function fallback() {
   if (process.platform === "darwin") return "/bin/zsh"
-  const bash = which("bash")
+  const bash = which("bash", undefined, STRICT)
   if (bash) return bash
   return "/bin/sh"
 }
