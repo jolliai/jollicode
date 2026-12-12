@@ -28,6 +28,8 @@ export interface Resolved {
 
 export interface Interface {
   readonly resolve: Effect.Effect<Resolved>
+  /** Previously resolved metadata, without starting lookup or verifying executable bytes during shutdown. */
+  readonly peek: () => Resolved | undefined
   readonly install: Effect.Effect<string, Error>
 }
 
@@ -44,7 +46,7 @@ export const layer = Layer.effect(
     )
 
     // Cached path/version metadata does not prove the staged file still contains the bundled executable.
-    const resolve = lookup.pipe(
+    const resolve = lookup.resolve.pipe(
       Effect.tap((cli) => (cli.validate ? Effect.tryPromise(cli.validate) : Effect.void)),
       Effect.orDie,
     )
@@ -60,13 +62,13 @@ export const layer = Layer.effect(
       return path.join(home, `.${Brand.bin}`, "bin", Brand.bin)
     })
 
-    return Service.of({ resolve, install })
+    return Service.of({ resolve, install, peek: lookup.peek })
   }),
 )
 
 const make = Effect.fn("DesktopCli.resolve")(function* () {
   const development = !app.isPackaged && BrandEnv.get("DESKTOP_CLI_DEV")
-  const version = process.env.OPENCODE_VERSION ?? "local"
+  const version = process.env.JOLLICODE_CLI_VERSION ?? "local"
 
   const cli = development
     ? {
@@ -78,7 +80,7 @@ const make = Effect.fn("DesktopCli.resolve")(function* () {
           "run",
           "--cwd",
           development,
-          "--define=OPENCODE_VERSION=process.env.OPENCODE_VERSION",
+          "--define=OPENCODE_VERSION=process.env.JOLLICODE_CLI_VERSION",
           "src/index.ts",
         ],
         binary: undefined,
@@ -117,7 +119,7 @@ const bundledVersion = Effect.fn("DesktopCli.bundledVersion")(function* (bundled
   // async read waits behind everything else the main thread is doing at that moment.
   const shipped = yield* Effect.sync(() => {
     try {
-      return readFileSync(path.join(path.dirname(bundled), "opencode-cli.version"), "utf8").trim()
+      return readFileSync(path.join(path.dirname(bundled), "jollicode-cli.version"), "utf8").trim()
     } catch {
       return ""
     }

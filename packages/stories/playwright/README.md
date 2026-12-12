@@ -34,6 +34,10 @@ bun turbo test:components --filter=@opencode/app
 
 Component browser coverage deliberately remains separate from each package's default `test` script and from `packages/app`'s `test:e2e`, so expensive browser checks can be scheduled independently from required unit and full-app journey CI. CI runs each suite in its own leg of the `e2e` job in `.github/workflows/check-test.yml` (`session-ui-components` and `app-components`). Set `PLAYWRIGHT_STORIES_URL` to reuse a running story server (`bun --cwd packages/stories dev`) or `PLAYWRIGHT_STORIES_PORT` to choose its port.
 
+The story server prepares the common frame, stylesheet and shared session preview's static modules before its `/__ready` endpoint returns 200. Playwright waits for this endpoint within its server startup budget; an HTML response alone does not signal readiness. Individual stories remain lazy. Each isolated plugin story loads only its own definition and styles, alongside its story module and real host context; the frame renders after those imports finish. Plain UI stories do not load the plugin host. The standalone Lab uses the same context loader when it renders plugin previews.
+
+On Linux hosts where unrelated workloads change network interfaces, Chromium can abort local module requests with `net::ERR_NETWORK_CHANGED`. Diagnose these separately from optimizer reloads or slow mounts. Run the story server and browsers together in an isolated network namespace when available; keep the normal timeouts and retries.
+
 ## Adding a test
 
 Keep inspectable scenarios next to the production component in a `*.lab.tsx` Lab page. A page owns its fixtures, providers, states, and callbacks; its package-local spec owns user-visible interactions and assertions.

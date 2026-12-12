@@ -1,6 +1,6 @@
 import { Effect, FileSystem, Option, Schedule, Schema } from "effect"
-import type { DiscoverOptions, EnsureOptions, StopOptions } from "../service.js"
-import { ServiceReconnectEnv } from "../service.js"
+import type { DiscoverOptions, EnsureOptions, RestartOptions, StopOptions } from "../service.js"
+import { ServiceReconnectEnv, ServiceVersionError } from "../service.js"
 import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
 import { ServiceStopIntent } from "../service-stop-intent.js"
@@ -33,16 +33,16 @@ export const discover = Effect.fn("service.discover")(function* (options: Discov
   return found.endpoint
 })
 
-/** Recognize an authenticated compatible service bound to an expected URL, including while it starts or fails. */
+/** Recognize a registered owner, optionally at an expected URL, including while it starts or fails. */
 export const incumbent = Effect.fn("service.incumbent")(function* (
-  options: DiscoverOptions & { readonly url: string },
+  options: DiscoverOptions & { readonly url?: string },
 ) {
   const info = yield* read(options.file)
   if (info === undefined) return undefined
-  const found = (yield* Effect.promise(() => probeResult({ ...info, url: options.url }))).service
+  const found = (yield* Effect.promise(() => probeResult({ ...info, url: options.url ?? info.url }))).service
   if (!found?.compatible) return undefined
   if (!matchesVersion(found.version, options)) return undefined
-  return { endpoint: found.endpoint, state: found.state }
+  return { endpoint: found.endpoint, state: found.state, version: found.version }
 })
 
 // Idempotent ensure-running: reuses a healthy compatible server, replaces a
@@ -73,7 +73,10 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
     if (options.reconnect) yield* checkStopIntent
     return yield* Effect.try({
       try: () => {
-        return spawnServiceContender(command, args, { ...env, [ServiceReconnectEnv]: options.reconnect ? "1" : undefined })
+        return spawnServiceContender(command, args, {
+          ...env,
+          [ServiceReconnectEnv]: options.reconnect ? "1" : undefined,
+        })
       },
       catch: (cause) => new Error("Failed to start server", { cause }),
     })
@@ -89,6 +92,7 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
         count: timeouts !== undefined && same(timeouts.info, info) ? timeouts.count + 1 : 1,
       }
       if (timeouts.count >= 3) {
+        if (options.allowReplacement?.(info.version) === false) return yield* Effect.fail(new ServiceVersionError())
         yield* announce("missing")
         yield* Effect.logWarning("Background service is unresponsive; recovery cannot preserve persistent terminals")
         yield* Effect.tryPromise(() => PtyHandoff.clear(options.file ?? fallback()))
@@ -110,7 +114,9 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
         yield* announce("version-mismatch", service.version)
         if (service.state !== "ready")
           yield* Effect.logWarning("Background service is not ready; replacement cannot preserve persistent terminals")
-        yield* stop({ file: options.file, pty: decision.pty }).pipe(Effect.ignore)
+        yield* stop({ file: options.file, pty: decision.pty, allowReplacement: options.allowReplacement }).pipe(
+          Effect.catch((error) => (error instanceof ServiceVersionError ? Effect.fail(error) : Effect.void)),
+        )
         pool.evict(service.info.pid)
       }
       return Option.none()
@@ -140,9 +146,10 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
 /** Stop the registered local service. */
 export const stop = Effect.fn("service.stop")(function* (options: StopOptions = {}) {
   const file = options.file ?? fallback()
+  const info = yield* read(options.file)
+  if (info && options.allowReplacement?.(info.version) === false) return yield* Effect.fail(new ServiceVersionError())
   // Publish before disconnecting any clients so their first reconnect sees the intent.
   if (options.preventAutomaticRestart) yield* Effect.tryPromise(() => ServiceStopIntent.mark(file))
-  const info = yield* read(options.file)
   // Terminal handoff is best-effort; it must never keep the old service running.
   yield* Effect.tryPromise(() =>
     options.pty === "handoff" && info !== undefined
@@ -150,6 +157,24 @@ export const stop = Effect.fn("service.stop")(function* (options: StopOptions = 
       : PtyHandoff.clear(file),
   ).pipe(Effect.catch((cause) => Effect.logWarning("Failed to prepare persistent terminals for replacement", cause)))
   if (info !== undefined) yield* terminate(info, options, ensureTiming(options))
+})
+
+/** Restart only an owner this client can replace; otherwise reuse or reject it through ensure. */
+export const restart = Effect.fn("service.restart")(function* (options: RestartOptions = {}) {
+  const info = yield* read(options.file)
+  if (info && options.allowReplacement?.(info.version) === false) {
+    const endpoint = yield* ensure(options)
+    const owner = yield* read(options.file)
+    if (owner && same(info, owner) && endpoint.url === info.url) options.onReuse?.(info.version)
+    return endpoint
+  }
+  yield* stop({ ...options, pty: options.pty ?? "clear" }).pipe(
+    Effect.catchIf(
+      (error) => error instanceof ServiceVersionError,
+      () => Effect.void,
+    ),
+  )
+  return yield* ensure(options)
 })
 
 /** Schema for the local service registration file. */
@@ -224,4 +249,4 @@ const retire = Effect.fnUntraced(function* (pid: number, timing = defaultEnsureT
 })
 
 /** Effect-based local service lifecycle operations. */
-export const Service = { discover, incumbent, ensure, stop, retire, headers, Info }
+export const Service = { discover, incumbent, ensure, restart, stop, retire, headers, Info }

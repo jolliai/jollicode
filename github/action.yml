@@ -1,0 +1,34 @@
+name: Jolli Code
+description: Run a pinned Jolli CLI on a repository with an existing noninteractive model identity
+inputs:
+  working_directory:
+    description: Target checkout directory relative to GITHUB_WORKSPACE; keep the Action checkout separate
+    default: .
+  cli_version:
+    description: Exact CLI version; required until release engineering defines a verified default
+    required: true
+  model:
+    description: Model available to the runner's authenticated Jolli profile
+  agent:
+    description: Existing CLI agent
+  prompt:
+    description: Task text; required for schedule and workflow_dispatch
+  variant:
+    description: Model variant; requires model
+  mentions:
+    description: Comma separated comment triggers
+    default: /jollicode,@jollicode
+  use_github_token:
+    description: Use GITHUB_TOKEN for repository operations, independently of model identity
+    default: "true"
+  oidc_base_url:
+    description: Jolli GitHub App exchange service, used only when use_github_token is false
+    default: https://api.jolli.ai
+outputs:
+  cli_cache_key:
+    description: Validated CLI version and host identity
+  pull_request_url:
+    description: Pull request containing task changes, when any
+runs:
+  using: node24
+  main: dist/runner.mjs

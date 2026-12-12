@@ -15,6 +15,7 @@ import type definition from "./index"
 import { assignmentDescription, standingLabel, taskAccessLabel } from "./task-copy"
 import { transitionAssignments, type AssignmentsState } from "./assignments-machine"
 import type { CourseTaskInput, CourseTaskOutput } from "./task"
+import type { AssignmentStarts } from "./assignment-starts"
 
 type Assignment = typeof Jolli.CourseAssignmentChoice.Type
 
@@ -59,12 +60,13 @@ export default function AssignmentsDialog(props: {
   readonly initial?: AssignmentTarget
   /** An assignment was turned in or a task started, so lists of what is left may read differently. */
   readonly changed: () => void
+  /** The plugin's starts, shared by every dialog at this account, server and location. */
+  readonly starts: AssignmentStarts
+  readonly startScope: string
 }) {
   const ctx = usePlugin<typeof definition>()
   const abort = new AbortController()
   const [state, setState] = createStore<{ value: AssignmentsState }>({ value: { type: "loading" } })
-  // A task started again after a lost reply reuses its session ID, so Core opens one session, not two.
-  const retries = new Map<string, Session.ID>()
   onCleanup(() => abort.abort())
 
   function dispatch(event: Parameters<typeof transitionAssignments>[1]) {
@@ -76,12 +78,16 @@ export default function AssignmentsDialog(props: {
     props.call(method, input, AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]))
 
   // Starting a task and turning one in run to their end even when the dialog closes first: Core makes the session or
-  // records the turn-in either way, so the result still opens the session and refreshes what is left to do.
+  // records the turn-in either way. Closed dialogs refresh the lists, but never change the person's current page.
   const commit = (method: Jolli.CourseTaskMethod, input: CourseTaskInput) =>
     props.call(method, input, AbortSignal.timeout(30_000))
 
-  function failure(cause: unknown) {
-    dispatch({ type: "failed", message: cause instanceof Error ? cause.message : ctx.t("assignments.failed") })
+  function failure(cause: unknown, committed = false) {
+    if (ctx.signal.aborted) return
+    const message = cause instanceof Error ? cause.message : ctx.t("assignments.failed")
+
+    if (committed && abort.signal.aborted) return void ctx.toast.show({ variant: "error", title: message })
+    dispatch({ type: "failed", message })
   }
 
   function loadList() {
@@ -133,6 +139,10 @@ export default function AssignmentsDialog(props: {
         const view = details(output)
 
         if ("error" in view) throw new Error(view.error)
+        view.tasks.forEach((task) => {
+          if (!task.sessionID) return
+          props.starts.observed(task.sessionID)
+        })
         dispatch({ type: "details", view })
       })
       .catch(failure)
@@ -151,30 +161,53 @@ export default function AssignmentsDialog(props: {
     if (task.sessionID && !restart) return open(task.sessionID)
 
     const groupID = current.view.group?.id
-    const key = JSON.stringify([current.item.id, task.partId, groupID, restart])
-    const sessionID = retries.get(key) ?? Session.ID.create()
-    retries.set(key, sessionID)
-    dispatch({ type: "starting" })
 
-    const request = {
-      sessionID,
-      courseId: current.item.courseId,
-      assignmentId: current.item.id,
-      assistantId: task.assistantId,
-      partId: task.partId,
-      model: task.model,
-    }
+    const request = props.starts.start(taskKey(current.item, task, groupID, restart), (sessionID, signal) => {
+      const input = {
+        sessionID,
+        courseId: current.item.courseId,
+        assignmentId: current.item.id,
+        assistantId: task.assistantId,
+        partId: task.partId,
+        model: task.model,
+      }
 
-    return commit("start", groupID === undefined ? request : { ...request, groupID })
-      .then((output) => {
+      return props.call("start", groupID === undefined ? input : { ...input, groupID }, signal).then((output) => {
         const result = opened(output)
 
         if ("error" in result) throw new Error(result.error)
+
+        return result.sessionID
+      })
+    })
+
+    if (!request) return
+    dispatch({ type: "starting" })
+
+    return request
+      .then((sessionID) => {
+        if (ctx.signal.aborted) return
         // A task that started may change what is left to do; continuing one that has a session changes nothing.
         props.changed()
-        open(result.sessionID)
+
+        if (abort.signal.aborted) return
+        open(sessionID)
       })
-      .catch(failure)
+      .catch((cause: unknown) => failure(cause, true))
+  }
+
+  function taskKey(item: Assignment, task: Task, groupID: number | undefined, restart = false) {
+    return JSON.stringify([
+      props.startScope,
+      item.courseId,
+      item.id,
+      task.partId,
+      task.assistantId,
+      task.model,
+      groupID,
+      task.sessionID,
+      restart && !!task.sessionID,
+    ])
   }
 
   function decide(decision: "confirm" | "reject") {
@@ -203,7 +236,7 @@ export default function AssignmentsDialog(props: {
 
         return load(current.item)
       })
-      .catch(failure)
+      .catch((cause: unknown) => failure(cause, true))
   }
 
   const choosing = () => {
@@ -230,8 +263,12 @@ export default function AssignmentsDialog(props: {
     return value.type === "error" ? value : undefined
   }
 
-  const action = (task: Task) => {
-    if (!task.sessionID) return ctx.t("task.start")
+  const action = (item: Assignment, task: Task, groupID: number | undefined) => {
+    const started = props.starts.state(taskKey(item, task, groupID))
+
+    if (started.type === "starting") return ctx.t("dialog.loading")
+
+    if (!task.sessionID && started.type !== "started") return ctx.t("task.start")
 
     return task.restartable ? ctx.t("task.continuePracticing") : ctx.t("task.continue")
   }
@@ -308,16 +345,27 @@ export default function AssignmentsDialog(props: {
                             </Show>
                           </span>
                           <Show when={task.restartable}>
-                            <Button size="small" variant="ghost" onClick={() => void start(task, true)}>
+                            <Button
+                              size="small"
+                              variant="ghost"
+                              disabled={
+                                props.starts.state(taskKey(value.item, task, value.view.group?.id, true)).type ===
+                                "starting"
+                              }
+                              onClick={() => void start(task, true)}
+                            >
                               {ctx.t("task.restart")}
                             </Button>
                           </Show>
                           <Button
                             size="small"
                             variant={task.sessionID ? "neutral" : "contrast"}
+                            disabled={
+                              props.starts.state(taskKey(value.item, task, value.view.group?.id)).type === "starting"
+                            }
                             onClick={() => void start(task)}
                           >
-                            {action(task)}
+                            {action(value.item, task, value.view.group?.id)}
                           </Button>
                         </div>
                       )}

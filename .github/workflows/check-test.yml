@@ -125,6 +125,14 @@ jobs:
       - name: Check compiled Jolli adapters
         run: bun --cwd packages/cli script/jolli-probe.ts
 
+      - name: Check Jolli Action runner
+        working-directory: github
+        run: |
+          bun run test
+          bun check --no-script -p tsconfig.json
+          bun run build
+          git diff --exit-code -- dist/runner.mjs
+
       - name: Verify packed codemode package
         working-directory: packages/codemode
         run: bun run pack

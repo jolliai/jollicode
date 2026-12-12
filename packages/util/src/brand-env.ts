@@ -31,6 +31,7 @@ export const passwordKeys = [Brand.envPrefix, legacyPrefix].flatMap((prefix) => 
 
 export const sensitiveKeys: readonly string[] = [
   ...passwordKeys,
+  "JOLLICODE_EDITOR_AUTH_TOKEN",
   // The developer credential adapter reads only JOLLICODE_JOLLI_TOKEN. Filter its old-prefixed spelling as well.
   ...[Brand.envPrefix, legacyPrefix].flatMap((prefix) =>
     ["AUTH_CONTENT", "CONFIG_CONTENT", "CLI_CONFIG_CONTENT", "JOLLI_TOKEN"].map((name) => prefix + name),

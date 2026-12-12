@@ -52,7 +52,7 @@ export default Runtime.handler(Commands, (input) =>
       server: requestedServer,
       standalone: input.standalone,
       interactive: process.stdin.isTTY === true && process.stdout.isTTY === true,
-      mismatch: "replace",
+      mismatch: OPENCODE_CHANNEL === "local" ? "ignore" : "replace",
       onStart: (reason, previousVersion) => {
         Queue.offerUnsafe(serviceStarts, { reason, previousVersion })
         if (reason === "version-mismatch" && preflight.begin(previousVersion)) return
@@ -132,7 +132,7 @@ export default Runtime.handler(Commands, (input) =>
         service: service
           ? {
               reconnect: (signal) => runServicePromise(service.reconnect(), { signal }),
-              restart: () => runServicePromise(service.restart()),
+              restart: (input) => runServicePromise(service.restart(input)),
             }
           : undefined,
       },

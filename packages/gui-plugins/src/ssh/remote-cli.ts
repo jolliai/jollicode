@@ -1,6 +1,7 @@
 export * as RemoteCli from "./remote-cli"
 
 import { Brand } from "@opencode/util/brand"
+import { parseReleaseVersion } from "@opencode/util/release-version"
 import { Schema } from "effect"
 
 export class Failure extends Schema.TaggedError<Failure>()("RemoteCliFailure", {
@@ -17,7 +18,7 @@ export function quote(value: string) {
 }
 
 export function requireVersion(version: string) {
-  if (version !== "local" && !/^[0-9][a-zA-Z0-9.+-]*$/.test(version))
+  if (version !== "local" && (!parseReleaseVersion(version) || version !== version.trim() || version.startsWith("v")))
     throw new Failure({ code: "version", detail: version })
 
   return version
@@ -66,6 +67,9 @@ export function parseVersion(output: string) {
 }
 
 export function installScript(version: string) {
+  // A local source build has no published archive; never silently resolve a floating installer version.
+  if (version === "local")
+    throw new Failure({ code: "version", detail: "A local CLI requires a source binary, not a release download." })
   const pin = quote(requireVersion(version))
 
   return `set -eu

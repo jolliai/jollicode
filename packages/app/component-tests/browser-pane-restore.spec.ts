@@ -223,6 +223,8 @@ story.beforeEach(async ({ mount, page }) => {
       pruneKeys: layoutKeys.pruneSessionKeys,
     })
   }, modules)
+  // Window entries activate asynchronously. Keep Alpha's initial attachment in place before a test routes to Beta.
+  await expect(page.getByTestId("browser-region-fixture").getByText("Registrations: 1", { exact: true })).toBeVisible()
 })
 
 story("routes an exact HTML file to the pane and reports an unavailable pane instead of opening a file preview", async ({ page }) => {
@@ -1151,6 +1153,7 @@ story("a restored tab on a server without a browser says that the browser could 
 story("an agent show request selects its tab over the selected file, and a plugin open wakes the suspended binding", async ({ page }) => {
   const root = page.getByTestId("browser-region-fixture")
   await root.getByRole("button", { name: "Beta", exact: true }).click()
+  await expect(root.getByText("Registrations: 2", { exact: true })).toBeVisible()
   await root.getByRole("button", { name: "First inventory", exact: true }).click()
   const file = root.getByRole("tab", { name: "beta.ts" })
   await file.click()
@@ -1158,7 +1161,9 @@ story("an agent show request selects its tab over the selected file, and a plugi
   await expect(root.getByRole("tab", { name: "Preview", exact: true })).toHaveAttribute("aria-selected", "true")
   await expect(file).toHaveAttribute("aria-selected", "false")
   await root.getByRole("button", { name: "Suspend binding" }).click()
-  await root.getByRole("button", { name: "Plugin open and close" }).click()
+  await expect(root.getByText("The browser is paused. Click anywhere to bring it back.", { exact: true })).toBeVisible()
+  // The plugin calls its API without a user pointer event, which would itself wake the pane.
+  await root.getByRole("button", { name: "Plugin open and close" }).dispatchEvent("click")
   await expect(root.getByText("Plugin closed: true", { exact: true })).toBeVisible()
   await expect(root.getByText("Registrations: 3", { exact: true })).toBeVisible()
 })

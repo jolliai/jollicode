@@ -22,6 +22,28 @@ const localeValues =
   /(?<=["'](?!(?:provider\.connect\.opencode\.name|provider\.connect\.console\.[\w.]+|settings\.about\.trademark)["'])[\w.-]+["']\s*:\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/g
 const rules = [
   {
+    file: "sdks/vscode/package.json",
+    replacements: [
+      { from: /"name": "opencode"/g, to: `"name": "${Brand.bin}"` },
+      { from: /"displayName": "opencode"/g, to: `"displayName": "${Brand.name}"` },
+      { from: /opencode\./g, to: `${Brand.bin}.` },
+      { from: /"publisher": "sst-dev"/g, to: '"publisher": "Jolli"' },
+      { from: /https:\/\/github\.com\/sst\/opencode/g, to: "https://github.com/jolliai/jollicode" },
+    ],
+  },
+  {
+    file: "sdks/vscode/src/extension.ts",
+    replacements: [{ from: /"opencode\./g, to: `"${Brand.bin}.` }],
+  },
+  {
+    file: "sdks/vscode/README.md",
+    replacements: [
+      { from: /https:\/\/opencode\.ai/g, to: Brand.url },
+      { from: /https:\/\/github\.com\/anomalyco\/opencode/g, to: "https://github.com/jolliai/jollicode" },
+    ],
+  },
+
+  {
     file: "packages/app/index.html",
     replacements: [{ from: />OpenCode<\/title>/g, to: `>${Brand.name}</title>` }],
   },

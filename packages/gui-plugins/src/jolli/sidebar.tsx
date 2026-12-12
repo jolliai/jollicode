@@ -377,7 +377,7 @@ export function JolliSidebar(props: {
             <Show
               when={props.navigation.sessions.error}
               fallback={
-                <p class="px-2 text-12 text-v2-text-text-tertiary">
+                <p class="flex h-7 items-center ps-7 pe-2 text-13 text-v2-text-text-tertiary">
                   {props.navigation.sessions.loading ? "" : ctx.t("sidebar.empty")}
                 </p>
               }

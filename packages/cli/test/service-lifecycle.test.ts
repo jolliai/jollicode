@@ -59,7 +59,7 @@ serviceTest(
 )
 
 serviceTest(
-  "version-agnostic clients keep an older server until a client requires the new version",
+  "version-agnostic clients keep an older server while CLI startup refuses an unrecognized version line",
   async () => {
     await using home = await serviceHome()
     const old = Bun.spawn(
@@ -68,10 +68,12 @@ serviceTest(
     )
     const before = await settled(home, "2.0.0-old")
 
-    await Promise.all([ensureWithEffect(home), cli(home, "service", "start")])
+    await ensureWithEffect(home)
+    await expect(cli(home, "service", "start")).rejects.toThrow("cannot be replaced by this client")
     expect((await settled(home, "2.0.0-old")).pid).toBe(before.pid)
 
-    await Promise.all([ensureWithEffect(home, OPENCODE_VERSION), ensureWithEffect(home), cli(home, "service", "start")])
+    await Promise.all([ensureWithEffect(home, OPENCODE_VERSION), ensureWithEffect(home)])
+    await cli(home, "service", "start")
 
     const after = await settled(home)
     expect(after.pid).not.toBe(before.pid)
@@ -143,7 +145,7 @@ serviceTest(
     )
     await until(() => snapshot(home).then((state) => state.info))
 
-    await expect(cli(home, "service", "start")).rejects.toThrow("incompatible health protocol")
+    await expect(cli(home, "service", "start")).rejects.toThrow("cannot be replaced by this client")
     await expect(ensureWithEffect(home)).rejects.toThrow("incompatible health protocol")
     expect(old.exitCode).toBe(null)
 

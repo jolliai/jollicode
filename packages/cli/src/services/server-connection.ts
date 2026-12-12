@@ -2,7 +2,7 @@ import { Brand } from "@opencode/util/brand"
 import { LocalInteraction } from "@opencode/util/local-interaction"
 import { NodeServices } from "@effect/platform-node"
 import type { Jolli } from "@opencode/schema/jolli"
-import { Service, type Endpoint, type EnsureOptions } from "@opencode/client/effect/service"
+import { Service, type Endpoint, type EnsureOptions, type RestartOptions } from "@opencode/client/effect/service"
 import { ClientError, isUnauthorizedError, OpenCode, type OpenCodeClient } from "@opencode/client/promise"
 import { OPENCODE_VERSION } from "../version"
 import { Effect, Option, Redacted } from "effect"
@@ -77,7 +77,7 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
   const mismatch = args.mismatch ?? "ignore"
   const options = yield* ServiceConfig.options({ checkVersion: mismatch !== "ignore" })
   if (args.autostart === false) {
-    const endpoint = yield* Service.discover({ ...options, version: undefined })
+    const endpoint = yield* Service.discover(options)
     if (!endpoint) return yield* startStandalone(args.interactive)
     return {
       endpoint,
@@ -98,10 +98,8 @@ function managedInteraction(endpoint: Endpoint, options: EnsureOptions, interact
     const url = new URL(String(input))
     if (url.origin !== new URL(endpoint.url).origin || init?.method !== "POST" || typeof init.body !== "string")
       throw new Error("Unexpected request on the local interactive transport")
-    // Any running version: a newer client may have replaced the service this TUI started with, as reconnect allows.
-    const current = await Effect.runPromise(
-      Service.discover({ ...options, version: undefined }).pipe(Effect.provide(NodeServices.layer)),
-    )
+    // JOLLI: reconnection and the private transport keep the same compatibility requirement as initial discovery.
+    const current = await Effect.runPromise(Service.discover(options).pipe(Effect.provide(NodeServices.layer)))
     const authorization = current && Service.headers(current)?.authorization
     if (!current || !authorization || new URL(current.url).origin !== url.origin)
       throw new Error("Local interactive service unavailable")
@@ -159,14 +157,10 @@ const startStandalone = Effect.fnUntraced(function* (interactive?: boolean) {
 })
 
 function managedService(options: EnsureOptions) {
-  const reconnectOptions = { ...options, version: undefined }
   return {
-    reconnect: () => Service.ensure({ ...reconnectOptions, reconnect: true }),
-    restart: () =>
-      Effect.gen(function* () {
-        yield* Service.stop({ file: options.file, pty: "handoff" })
-        yield* Service.ensure(reconnectOptions)
-      }),
+    reconnect: () => Service.ensure({ ...options, reconnect: true }),
+    restart: (input: Pick<RestartOptions, "onReuse"> = {}) =>
+      Service.restart({ ...options, ...input, pty: "handoff" }).pipe(Effect.asVoid),
   }
 }
 

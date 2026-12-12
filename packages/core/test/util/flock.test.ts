@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
+import os from "node:os"
 import { Flock } from "@opencode/util/flock"
 import { Hash } from "@opencode/util/hash"
 import { runLockWorker, spawnLockWorker, stopLockWorker, waitForFile } from "../fixture/lock-worker"
@@ -8,6 +9,7 @@ import { tmpdir } from "../fixture/tmpdir"
 
 type Msg = {
   key: string
+  processBound?: boolean
   dir: string
   staleMs?: number
   timeoutMs?: number
@@ -105,42 +107,135 @@ describe("util.flock", () => {
     }
   }, 15_000)
 
-  test("recovers after a crashed lock owner", async () => {
-    await using tmp = await tmpdir("flock-test-")
-    const dir = path.join(tmp.path, "locks")
-    const key = "flock:crash"
-    const ready = path.join(tmp.path, "ready")
-    const proc = spawnLockWorker(worker, {
-      key,
-      dir,
-      ready,
-      holdMs: 20_000,
-      staleMs: 500,
-      timeoutMs: 30_000,
-    } satisfies Msg)
-
-    try {
-      await waitForFile(ready, 5_000)
-      await stopLockWorker(proc)
-
-      let hit = false
-      await Flock.withLock(
+  test.each([false, true])(
+    "recovers after a crashed owner (processBound=%s)",
+    async (processBound) => {
+      await using tmp = await tmpdir("flock-test-")
+      const dir = path.join(tmp.path, "locks")
+      const key = "flock:crash"
+      const ready = path.join(tmp.path, "ready")
+      const proc = spawnLockWorker(worker, {
         key,
-        async () => {
-          hit = true
-        },
-        {
-          dir,
-          staleMs: 500,
-          timeoutMs: 8_000,
-        },
-      )
+        dir,
+        ready,
+        holdMs: 20_000,
+        processBound,
+        staleMs: 60_000,
+        timeoutMs: 30_000,
+      } satisfies Msg)
 
-      expect(hit).toBe(true)
-    } finally {
-      await stopLockWorker(proc)
+      try {
+        await waitForFile(ready, 5_000)
+        await stopLockWorker(proc)
+        // The heartbeat contract depends on expiry; move the file clock instead of waiting for its minute-long TTL.
+        if (!processBound) await fs.utimes(path.join(lock(dir, key), "heartbeat"), new Date(0), new Date(0))
+
+        const result = { hit: false }
+        await Flock.withLock(
+          key,
+          async () => {
+            result.hit = true
+          },
+          {
+            dir,
+            processBound,
+            staleMs: 60_000,
+            timeoutMs: 0,
+          },
+        )
+
+        expect(result.hit).toBe(true)
+      } finally {
+        await stopLockWorker(proc)
+      }
+    },
+    20_000,
+  )
+
+  test("a live process keeps its lease after heartbeat expiry", async () => {
+    await using tmp = await tmpdir("flock-process-live-")
+    const dir = path.join(tmp.path, "locks")
+    const key = "server-lifetime"
+    await using _ = await Flock.acquire(key, { dir, processBound: true })
+    await fs.utimes(path.join(lock(dir, key), "heartbeat"), new Date(0), new Date(0))
+    await expect(Flock.acquire(key, { dir, processBound: true, timeoutMs: 0 })).rejects.toThrow("Timed out")
+  })
+
+  test("expired process leases recover after PID reuse or a hostname change", async () => {
+    await using tmp = await tmpdir("flock-process-reused-")
+    const dir = path.join(tmp.path, "locks")
+    for (const hostname of [os.hostname(), "previous-hostname.invalid"]) {
+      const key = `server:${hostname}`
+      const directory = lock(dir, key)
+      await fs.mkdir(directory, { recursive: true })
+      await fs.writeFile(
+        path.join(directory, "meta.json"),
+        JSON.stringify({ pid: process.pid, hostname, identity: "previous-process" }),
+      )
+      await fs.writeFile(path.join(directory, "heartbeat"), "")
+      await fs.utimes(path.join(directory, "heartbeat"), new Date(0), new Date(0))
+      await using _lease = await Flock.acquire(key, { dir, processBound: true, timeoutMs: 0 })
+      expect(await exists(path.join(directory, "heartbeat"))).toBe(true)
     }
-  }, 20_000)
+  })
+
+  test("old metadata recovers a reused own PID without expiring a live legacy owner", async () => {
+    await using tmp = await tmpdir("flock-process-legacy-")
+    const dir = path.join(tmp.path, "locks")
+    const key = "legacy-pid"
+    const directory = lock(dir, key)
+    await fs.mkdir(directory, { recursive: true })
+    await fs.writeFile(path.join(directory, "heartbeat"), "")
+    await fs.writeFile(
+      path.join(directory, "meta.json"),
+      JSON.stringify({ pid: process.pid, hostname: os.hostname(), createdAt: new Date(0).toISOString() }),
+    )
+    await using _lease = await Flock.acquire(key, { dir, processBound: true, timeoutMs: 0 })
+    const metadata = JSON.parse(await fs.readFile(path.join(directory, "meta.json"), "utf8"))
+    delete metadata.identity
+    await fs.writeFile(path.join(directory, "meta.json"), JSON.stringify(metadata))
+    await fs.utimes(path.join(directory, "heartbeat"), new Date(0), new Date(0))
+    await expect(Flock.acquire(key, { dir, processBound: true, timeoutMs: 0 })).rejects.toThrow("Timed out")
+  })
+
+  // A non-root Linux user can inspect PID 1's start identity but cannot signal it, producing real EPERM.
+  test.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
+    "recovers a reused PID even when kill(0) returns EPERM",
+    async () => {
+      await using tmp = await tmpdir("flock-permission-identity-")
+      const dir = path.join(tmp.path, "locks")
+      const key = "foreign-user-pid"
+      const directory = lock(dir, key)
+      expect(() => process.kill(1, 0)).toThrow()
+      await fs.mkdir(directory, { recursive: true })
+      await fs.writeFile(
+        path.join(directory, "meta.json"),
+        JSON.stringify({ pid: 1, hostname: os.hostname(), identity: "previous-process" }),
+      )
+      await fs.writeFile(path.join(directory, "heartbeat"), "")
+      await using _lease = await Flock.acquire(key, { dir, processBound: true, timeoutMs: 0 })
+      expect((await readJson<{ pid: number }>(path.join(directory, "meta.json"))).pid).toBe(process.pid)
+    },
+  )
+
+  test("foreign-host process leases use the default minute-long heartbeat expiry", async () => {
+    await using tmp = await tmpdir("flock-foreign-expiry-")
+    const dir = path.join(tmp.path, "locks")
+    const key = "foreign-owner"
+    const directory = lock(dir, key)
+    await fs.mkdir(directory, { recursive: true })
+    await fs.writeFile(
+      path.join(directory, "meta.json"),
+      JSON.stringify({ pid: process.pid, hostname: "previous-hostname.invalid" }),
+    )
+    await fs.writeFile(path.join(directory, "heartbeat"), "")
+    const fresh = new Date(Date.now() - 45_000)
+    await fs.utimes(path.join(directory, "heartbeat"), fresh, fresh)
+    await expect(Flock.acquire(key, { dir, processBound: true, timeoutMs: 0 })).rejects.toThrow("Timed out")
+    const stale = new Date(Date.now() - 75_000)
+    await fs.utimes(path.join(directory, "heartbeat"), stale, stale)
+    await using _lease = await Flock.acquire(key, { dir, processBound: true, timeoutMs: 0 })
+  })
 
   test("breaks stale lock dirs when heartbeat is missing", async () => {
     await using tmp = await tmpdir("flock-test-")

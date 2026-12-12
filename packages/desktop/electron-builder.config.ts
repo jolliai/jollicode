@@ -1,4 +1,4 @@
-import { copyFile, readdir, stat } from "node:fs/promises"
+import { copyFile, readFile, readdir, stat } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -6,7 +6,7 @@ import { Arch, type Configuration } from "electron-builder"
 import { Brand } from "@opencode/util/brand"
 import { NativeArch } from "../../script/native-arch"
 import { DESKTOP_NATIVE_ENGLISH } from "@opencode/app/i18n/desktop-native"
-import { CLI_BINARIES, getCurrentCli, nodePtyPackage, resolveChannel, type Channel } from "./script/utils"
+import { CLI_BINARIES, cliVersion, getCurrentCli, nodePtyPackage, resolveChannel, type Channel } from "./script/utils"
 import { previewBinding, verifyPreviewBinding } from "./script/preview-binding"
 import { resolveIdentity } from "./src/main/identity"
 
@@ -39,7 +39,7 @@ function linuxExecutableName(appId: string): string {
   return appId.replace(/\.desktop$/, "")
 }
 
-const getBase = (channel: Channel): Configuration => {
+const getBase = (channel: Channel) => {
   const identity = resolveIdentity(channel, true)
   const appId = identity.appID
   const packageName = `${Brand.bin}-desktop${channel === "prod" ? "" : "-" + channel}`
@@ -69,6 +69,7 @@ const getBase = (channel: Channel): Configuration => {
       "out/**/*",
       "resources/**/*",
       "!resources/opencode-cli*",
+      "!resources/jollicode-cli.version",
       `!**/node_modules/@yuuang/ffi-rs-!(${binding}){,/**/*}`,
       // Keep only the target platform's node-pty prebuild when cross-packaging with --cpu=*.
       ...CLI_BINARIES.filter((item) => item.os !== target.os || item.cpu !== target.cpu).map(
@@ -97,7 +98,7 @@ const getBase = (channel: Channel): Configuration => {
         filter: [
           "opencode-cli",
           "opencode-cli.exe",
-          "opencode-cli.version",
+          "jollicode-cli.version",
           ...(target.os === "win32" ? ["icons/icon.ico"] : []),
         ],
       },
@@ -134,9 +135,13 @@ const getBase = (channel: Channel): Configuration => {
 
       if (!file.isFile() || file.size === 0) throw new Error(`Bundled CLI must be a non-empty file: ${cli}`)
       await NativeArch.verify(cli, arch)
-      const version = path.join(path.dirname(cli), "opencode-cli.version")
+      const version = path.join(path.dirname(cli), "jollicode-cli.version")
+      const expected = cliVersion()
 
-      if ((await stat(version)).size === 0) throw new Error(`Bundled CLI version must be a non-empty file: ${version}`)
+      if (!expected) throw new Error("JOLLICODE_CLI_VERSION is required when packaging Desktop")
+
+      if ((await readFile(version, "utf8")).trim() !== expected)
+        throw new Error(`Bundled CLI version must match JOLLICODE_CLI_VERSION (${expected}): ${version}`)
 
       // With an Icon Composer mac.icon, electron-builder bundles the ICNS that actool generates as the pre-macOS 26
       // fallback. That one tops out at 256px and draws a light ring around the squircle, so ship ours instead.
@@ -227,7 +232,7 @@ const getBase = (channel: Channel): Configuration => {
       packageName,
       fpm: [rpmNoBuildIdLinksFpm, ...(channel === "prod" ? [] : previewCompressionFpm("rpm")), metainfoFpm(appId)],
     },
-  }
+  } satisfies Configuration
 }
 
 export function getConfig() {

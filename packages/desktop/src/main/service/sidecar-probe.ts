@@ -2,8 +2,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { app } from "electron"
 import type { Endpoint } from "@opencode/client/service"
-import { CHANNEL } from "../constants"
-import { serviceVersion } from "./cli-version"
+import { ServiceVersion } from "@opencode/util/service-version"
 
 // The main thread idles between showing the first window and evaluating the main bundle, waiting
 // for the renderer's asset requests. That slot is long enough to find out whether a compatible
@@ -23,7 +22,7 @@ export function startSidecarProbe() {
 async function discover(version: string) {
   const { Service } = await import("@opencode/client/service")
 
-  return Service.discover({ version: serviceVersion({ channel: CHANNEL, mode: "initial", version }) })
+  return Service.discover(ServiceVersion.requirements(version))
 }
 
 /** The probe's result, once: a later connect must not adopt a service that may have exited since boot. */
@@ -36,7 +35,7 @@ export function takeSidecarProbe() {
 
 function bundledVersion() {
   try {
-    return readFileSync(path.join(process.resourcesPath, "opencode-cli.version"), "utf8").trim()
+    return readFileSync(path.join(process.resourcesPath, "jollicode-cli.version"), "utf8").trim()
   } catch {
     return ""
   }

@@ -11,7 +11,7 @@ import { readIsolation } from "../isolation"
 
 type ManagedService = {
   reconnect: (signal: AbortSignal) => Promise<{ api: OpenCodeClient; url?: string; headers?: Record<string, string> }>
-  restart: () => Promise<void>
+  restart: (options?: { onReuse?: (version: string | undefined) => void }) => Promise<void>
 }
 
 type ClientEventMap = { [Type in OpenCodeEvent["type"]]: Extract<OpenCodeEvent, { type: Type }> }

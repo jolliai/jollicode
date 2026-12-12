@@ -202,7 +202,7 @@ export type TuiInput = {
     local?: boolean
     service?: {
       reconnect: (signal: AbortSignal) => Promise<Endpoint>
-      restart: () => Promise<void>
+      restart: (options?: { onReuse?: (version: string | undefined) => void }) => Promise<void>
     }
   }
   args: Args
@@ -1165,8 +1165,20 @@ function App() {
                 toast.show({ variant: "info", message: "Restarting service…", duration: 30000 })
                 // restart resolves once the replacement service is healthy; the
                 // event stream reattaches through the reconnect loop.
-                await restart()
-                  .then(() => toast.show({ variant: "success", message: "Service restarted" }))
+                const outcome = { reused: false }
+                await restart({
+                  onReuse: (version) => {
+                    outcome.reused = true
+                    toast.show({
+                      variant: "info",
+                      message: `Background service ${version ?? "unknown"} was reused; it was not restarted.`,
+                    })
+                  },
+                })
+                  .then(() => {
+                    if (outcome.reused) return
+                    toast.show({ variant: "success", message: "Service restarted" })
+                  })
                   .catch(toast.error)
               },
               category: "System",

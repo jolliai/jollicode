@@ -8,7 +8,7 @@ import { ServiceConfig } from "../../../services/service-config"
 export default Runtime.handler(
   Commands.commands.service.commands.status,
   Effect.fn("cli.service.status")(function* () {
-    const found = yield* Service.discover({ file: yield* ServiceConfig.registrationFile() })
+    const found = yield* Service.discover({ file: yield* ServiceConfig.registrationFile({ migrate: false }) })
     process.stdout.write((found?.url ?? "stopped") + EOL)
   }),
 )
