@@ -6,6 +6,7 @@ import { HttpClient } from "effect/http"
 import { Flock } from "@opencode/util/flock"
 import { Hash } from "@opencode/util/hash"
 import { addressOf, isVisibleCourse, type ListedCourse } from "@opencode/jolli/catalog"
+import { ENGINE_VERSION } from "@opencode/jolli/egress-rules"
 import { orgScopedId, sameOrg } from "@opencode/jolli/org-scoped-id"
 import {
   fetchMyCourses,
@@ -362,10 +363,17 @@ export const make = Effect.fn("JolliCatalog.make")(function* (input: {
     )
   })
 
+  /**
+   * The file's layout, not the engine's version. Keys are only ever added, as optional keys, so every engine reads every
+   * file and it stays 1; the reader decides by `engine` what to trust (see `JolliEgressRuleStore`). Raise it only for a
+   * change an older reader would misread, which then discards every older file.
+   */
   const EGRESS_RULES_CACHE_SCHEMA = 1
 
   const EgressRulesCache = Schema.Struct({
     schema: Schema.Literal(EGRESS_RULES_CACHE_SCHEMA),
+    engine: Schema.optionalKey(Schema.Number),
+    pinned: Schema.optionalKey(Schema.Boolean),
     ...EgressRules.fields,
     cacheEpoch: Schema.optional(Schema.String),
     // Older files kept the table without its gateway-supplied self-check.
@@ -392,12 +400,15 @@ export const make = Effect.fn("JolliCatalog.make")(function* (input: {
   const writeEgressRulesCache = Effect.fn("Jolli.writeEgressRulesCache")(function* (
     request: GatewayRequest,
     table: EgressRules,
+    pinned: boolean,
     started: string,
   ) {
     const written = yield* writeCacheFile(
       egressRulesCachePath(request),
       {
         schema: EGRESS_RULES_CACHE_SCHEMA,
+        engine: ENGINE_VERSION,
+        pinned,
         schemaVersion: table.schemaVersion,
         revision: table.revision,
         rules: table.rules,
@@ -409,6 +420,14 @@ export const make = Effect.fn("JolliCatalog.make")(function* (input: {
       yield* Effect.logWarning("Jolli: could not write the egress rule table", {
         error: written instanceof Error ? `${written.name}: ${written.message}` : "unknown",
       })
+  })
+
+  /** Delete the table kept for this credential and org. A file that will not delete is left for the orphan sweep. */
+  const dropEgressRulesCache = Effect.fn("Jolli.dropEgressRulesCache")(function* (request: GatewayRequest) {
+    yield* Effect.promise(() => rm(egressRulesCachePath(request), { force: true }).catch(() => {})).pipe(
+      withFilesLock,
+      Effect.catchDefect(() => Effect.void),
+    )
   })
 
   const sweepOrphans = (keep: string, started: string) =>
@@ -680,6 +699,7 @@ export const make = Effect.fn("JolliCatalog.make")(function* (input: {
     touchEgressRulesCache,
     readEgressRulesCache,
     writeEgressRulesCache,
+    dropEgressRulesCache,
     loadCatalog,
     readCatalog,
     clearCatalogCache,

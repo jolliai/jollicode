@@ -307,11 +307,15 @@ export const fetchMcpConfig = (request: GatewayRequest) =>
   get(request, "/api/jollicode/mcp-config", Schema.Struct({ mcp: Schema.Record(Schema.String, Schema.Unknown) }))
 
 /**
- * The coding egress rule table the gateway serves for `schema`. 400 `invalid_schema` and 404
+ * The coding egress rule table the gateway serves for `schema`. With `revision` the gateway serves exactly the snapshot a
+ * step named; without it, the table its rollback switch currently selects (the pin). 400 `invalid_schema` and 404
  * `schema_not_served` are refusals like any other.
  */
-export const fetchEgressRules = (request: GatewayRequest, schema: number) =>
-  get(request, `/api/jollicode/egress/rules?schema=${schema}`, EgressRules)
+export const fetchEgressRules = (request: GatewayRequest, schema: number, revision?: string) => {
+  const query = new URLSearchParams({ schema: String(schema) })
+  if (revision !== undefined) query.set("revision", revision)
+  return get(request, `/api/jollicode/egress/rules?${query}`, EgressRules)
+}
 
 /** Read the organization's egress mode for a student subtask or a step missing its policy header. */
 export const fetchEgressMode = (request: GatewayRequest) =>

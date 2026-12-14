@@ -45,7 +45,14 @@ export type Execution =
       readonly content: Uint8Array
       readonly append: boolean
     }
-  | { readonly type: "shell"; readonly command: string; readonly program: string; readonly codeModeParent?: string }
+  | {
+      readonly type: "shell"
+      readonly command: string
+      readonly program: string
+      /** The working directory exactly as the model asked for it; absent when it gave none. */
+      readonly workdir?: string
+      readonly codeModeParent?: string
+    }
   | {
       readonly type: "model-switch" | "course-submit"
       readonly key: string
@@ -215,7 +222,10 @@ const layer = Layer.effect(
             : input.action === SUBMIT_TASK_PERMISSION
               ? execution?.type === "course-submit" && confirmationChannel && (yield* execution.valid)
                 ? { effect: "interactive-required", key: execution.key, message: execution.message }
-                : { effect: "mandatory-deny", message: "Submitting a task needs you to check the preview and confirm it yourself." }
+                : {
+                    effect: "mandatory-deny",
+                    message: "Submitting a task needs you to check the preview and confirm it yourself.",
+                  }
               : codeModeHTTP(input) && (yield* activeOutlet)
                 ? { effect: "allow" }
                 : yield* JolliSessionGate.outlet(database.db, input)

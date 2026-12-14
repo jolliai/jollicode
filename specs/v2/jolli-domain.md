@@ -45,9 +45,10 @@
 | `egress-outlets.ts`              | `J/egress-outlets.ts`，移除 Buffer 依赖                                              | 4 permission/shell/codemode                             |
 | `egress-rule-store.ts`           | `C/egress-rule-store.ts` 注入请求、管理生命周期和引擎就绪闸门                        | 3–4 真实账号及组织刷新                                  |
 | `egress-rules.ts`                | `J/egress-rules.ts` 解析/规范化，`C/egress-rules.ts` 同步 revision hash              | 4 response revision 判定                                |
-| `egress-rules/schema-1.json`     | `C/egress-rules/schema-1.json`                                                       | 编译探针与规则加载                                      |
+| `egress-rules/schema-1.json`     | `C/egress-rules/schema-1.json`，另有 `schema-1-rollback.json`                        | 编译探针、规则加载与缓存升级                            |
 | `egress-rules/vectors.json`      | `C/egress-rules/vectors.json`                                                        | 编译探针与共享向量                                      |
 | `egress-secrets.ts`              | `J/egress-secrets.ts`                                                                | 4 执行前扫描                                            |
+| `egress-shell-literals.ts`       | `J/egress-shell-literals.ts` engine 9 字面参数，`CT/egress-shell-literals.test.ts`   | 4 shell 出口判定                                        |
 | `egress-step.ts`                 | `J/egress-step.ts` 解析，`C/egress-step.ts` 提供宿主全局、随 scope 释放的内存绑定    | 4 当前 provider step 的 HTTP 响应                       |
 | `egress-text.ts`                 | `J/egress-text.ts` 可移植字节解析                                                    | 4 实际模型输入                                          |
 | `exchange.ts`                    | `J/exchange.ts` 保留旧响应解码子用例；网络与错误行为规格交接                         | 3 原生 integration OAuth                                |

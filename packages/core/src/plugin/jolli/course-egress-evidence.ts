@@ -1,4 +1,4 @@
-import { isNetworkCommand } from "@opencode/jolli/egress-outlets"
+import { outletOf } from "@opencode/jolli/egress-outlets"
 import type { CompiledRules } from "@opencode/jolli/egress-rules"
 import { matchSecrets, scanSecretSource } from "@opencode/jolli/egress-secrets"
 import type { SupportedProtocol } from "@opencode/jolli/gateway-config"
@@ -28,6 +28,8 @@ export interface Payload {
   readonly tool: "bash" | "fetch"
   readonly parts: ReadonlyArray<string>
   readonly incomplete: boolean
+  /** The working directory the model gave a shell call, checked with its command as engine 9 does. */
+  readonly workdir?: string
 }
 
 export type Scan = "matched" | "matched-incomplete" | "no-match-in-request" | "not-outlet" | "unchecked"
@@ -139,8 +141,13 @@ export function outletPayload(input: PermissionConstraints.Input): Payload | und
     if (!/(?:^|[\\/])(?:bash|sh|dash)(?:\.exe)?$/i.test(data.program)) return
     text.add(data.command)
     // A partial command cannot establish whether it has an outlet.
-    if (!text.incomplete) return { tool: "bash", parts: text.parts, incomplete: false }
-    return
+    if (text.incomplete) return
+    return {
+      tool: "bash",
+      parts: text.parts,
+      incomplete: false,
+      ...(data.workdir === undefined ? {} : { workdir: data.workdir }),
+    }
   }
   if (data?.type === "fetch") {
     if (data.bodyOmitted) text.omit()
@@ -161,7 +168,11 @@ export function outletPayload(input: PermissionConstraints.Input): Payload | und
 
 export function scan(evidence: Evidence | undefined, payload: Payload | undefined, rules: CompiledRules): Scan {
   if (!payload) return "unchecked"
-  if (payload.tool === "bash" && !isNetworkCommand(payload.parts[0] ?? "", rules)) return "not-outlet"
+  const shell =
+    payload.tool === "bash"
+      ? outletOf("bash", { command: payload.parts[0] ?? "", workdir: payload.workdir }, rules)
+      : undefined
+  if (payload.tool === "bash" && !shell) return "not-outlet"
   if (!evidence) return "unchecked"
 
   const returned = evidence.returned ?? []
@@ -182,8 +193,13 @@ export function scan(evidence: Evidence | undefined, payload: Payload | undefine
   const values = sources.flatMap((source) =>
     source.values.size === 0 ? [] : [{ id: source.id, values: source.values }],
   )
-  if (values.length > 0 && payload.parts.some((part) => matchSecrets(part, values, rules, payload.tool).matched))
-    return incomplete ? "matched-incomplete" : "matched"
+  const results =
+    values.length === 0
+      ? []
+      : payload.parts.map((part) => matchSecrets(part, values, rules, payload.tool, shell?.shell))
+  if (results.some((result) => result.matched)) return incomplete ? "matched-incomplete" : "matched"
+  // Engine 9 does not read the arguments of an opaque shell command: without a match in its text it stays unchecked.
+  if (results.some((result) => result.unchecked)) return "unchecked"
   return incomplete ? "unchecked" : "no-match-in-request"
 }
 
