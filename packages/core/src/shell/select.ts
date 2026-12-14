@@ -44,6 +44,8 @@ export type Editor = {
 
 export type ResolveInput = {
   priority: "config" | "compat"
+  // For the bash tool: a shell it cannot start without its startup files is replaced (see `startable`).
+  startable?: boolean
 }
 
 export interface Interface extends State.Transformable<Editor> {
@@ -62,8 +64,9 @@ function stat(file: string) {
   return statSync(file, { throwIfNoEntry: false }) ?? undefined
 }
 
+// A shell is looked up only where an agent's program in the working directory cannot stand in for it.
 function findExecutable(name: string, bin?: string) {
-  return which(name, undefined, bin)
+  return which(name, undefined, bin, { strict: true })
 }
 
 function full(file: string, options?: Options, bin?: string) {
@@ -170,10 +173,25 @@ function info(file: string, options?: Options, bin?: string): Item {
   }
 }
 
-export function args(file: string, command: string) {
+/**
+ * Whether the bash tool can start `file` without the startup files an agent could plant code in: bash, sh, dash and
+ * ksh read none for `-c` once `ShellStartup.env` has removed `BASH_ENV` and the rest, zsh under any name (`zsh-5.9`,
+ * `zsh-static`) takes `-f`, and PowerShell `-NoProfile`. cmd stays: the egress guard reads no command under it as one
+ * that sends nothing. Any other, such as tcsh or csh, which read `~/.tcshrc` or `~/.cshrc` for every `-c`, or `rbash`,
+ * `mksh` and Alpine's `ash`, is replaced.
+ */
+export function startable(file: string) {
+  const n = name(file)
+  return /^zsh/.test(n) || ["bash", "sh", "dash", "ksh", "pwsh", "powershell", "cmd"].includes(n)
+}
+
+/** `startup: false` for the bash tool, which starts zsh without the startup files it reads even for `-c`. */
+export function args(file: string, command: string, opts?: { readonly startup?: false }) {
   const n = name(file)
   if (n === "cmd") return ["/c", command]
   if (ps(file)) return ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command]
+  // `-f` reads no startup file but the root-owned `/etc/zshenv`, never `$ZDOTDIR/.zshenv`.
+  if (opts?.startup === false && /^zsh/.test(n)) return ["-f", "+o", "nomatch", "-c", command]
   // zsh aborts the whole line on an unmatched glob; pass it through literally as bash does.
   if (n === "zsh") return ["+o", "nomatch", "-c", command]
   return ["-c", command]
@@ -188,6 +206,16 @@ let defaultConfigured: { bin?: string; value: string } | undefined
 let defaultCompatible: { bin?: string; value: string } | undefined
 
 export function resolve(input: ResolveInput, configShell?: string, options?: Options, bin?: string) {
+  const value = preferred(input, configShell, options, bin)
+  if (!input.startable || startable(value)) return value
+  return select(process.platform === "win32" ? "pwsh" : "bash", options, { compatible: true }, bin)
+}
+resolve.reset = () => {
+  defaultConfigured = undefined
+  defaultCompatible = undefined
+}
+
+function preferred(input: ResolveInput, configShell?: string, options?: Options, bin?: string) {
   const filter = input.priority === "compat" ? { compatible: true } : undefined
   if (configShell) return select(configShell, options, filter, bin)
   if (options?.gitbash) return select(process.env.SHELL, options, filter, bin)
@@ -197,10 +225,6 @@ export function resolve(input: ResolveInput, configShell?: string, options?: Opt
   if (input.priority === "compat") defaultCompatible = { bin, value }
   if (input.priority === "config") defaultConfigured = { bin, value }
   return value
-}
-resolve.reset = () => {
-  defaultConfigured = undefined
-  defaultCompatible = undefined
 }
 
 export async function list(options?: Options, bin?: string): Promise<Item[]> {

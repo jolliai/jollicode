@@ -73,6 +73,8 @@ Windows 上隔离代码照常运行，但目前没有子进程沙箱，默认允
 
 仅对隔离中的不可信配置，`{env:VAR}` 屏蔽 `BrandEnv.isSensitive` 列出的应用敏感变量，替换为空并诊断。可信配置和普通 provider 密钥的替换不被名称模式一并禁掉。命令模板和 Claude Agent CLI 则始终使用过滤后的继承环境，同时保留 provider 明确提供的连接凭据。
 
+bash 工具的 shell 启动隔离（JOLLI-3423，`core/src/shell/startup.ts`）与此分工、不重复清理：`Shell.create` 对所有子进程移除 `BrandEnv.isSensitive` 列出的应用机密，与是否隔离无关；启动隔离只作用于 bash 工具调用（`Shell.create` 的 `startup: false`），在插件 hook 之后移除插件新增或改动的启动代码变量（`BASH_ENV`、`BASH_FUNC_*`、`PS4` 等），清理 `PATH` 等搜索列表中的相对条目和 agent 免确认可写目录内的新条目，并以 `zsh -f` 启动 zsh。它只保证出口 guard 判定的命令就是实际执行的命令，不是进程沙箱，不替代阶段 6–9；学生的 `!` 命令、服务端 shell 接口和自动化仍照常读取启动文件。
+
 ### TUI 与旧守护进程任务
 
 TUI 在加载外部插件前查询服务隔离状态；请求失败、旧服务没有该 flag 或返回缺失值时，按已隔离处理。阶段 1 中隔离 TUI 不加载外部插件；后续由阶段 4 的批准机制接替。重连期间只有成功查询并确认服务从未隔离变为隔离时，既有 TUI 才退出并提示重新启动；请求失败、超时或字段缺失时保留原 API，继续重连。

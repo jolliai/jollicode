@@ -1,5 +1,6 @@
 export * as Shell from "./shell.js"
 
+import { Brand } from "@opencode/util/brand"
 import { BrandEnv } from "@opencode/util/brand-env"
 import path from "path"
 import { isUtf8 } from "node:buffer"
@@ -34,6 +35,7 @@ import { Location } from "./location.js"
 import { Global } from "@opencode/util/global"
 import { PersistentPty } from "./persistent-pty.js"
 import { ShellSelect } from "./shell/select.js"
+import { ShellStartup } from "./shell/startup.js"
 import type { ShellCreateBefore } from "@opencode/plugin/effect/shell"
 import { PluginHooks } from "./plugin/hooks.js"
 import { SessionEnvironment } from "./session/environment.js"
@@ -75,6 +77,9 @@ type CreateInput = Shell.CreateInput & {
   waited?: boolean
   // Where the working directory lives, and so where the command runs. The Location's own environment when unset.
   environment?: Environment.Interface
+  // The bash tool's: the shell runs no startup code an agent could plant, and finds no program it wrote first, so the
+  // command that runs is the one the egress guard read (see `ShellStartup`). Not for the student's own commands.
+  startup?: false
 }
 
 // What a server needs to take a daemon-run command back after a restart, kept in the daemon's metadata.
@@ -994,9 +999,9 @@ const layer = () =>
         const target = input.environment ?? workingDirectory.environment
         // A command anywhere else takes none of this server's variables, keeps its cwd as given and is spawned through
         // its environment.
-        const baseEnv = target.local
-          ? ((Schema.is(SessionSchema.ID)(sessionID) ? yield* environments.get(sessionID) : undefined) ?? process.env)
-          : undefined
+        const sessionEnv =
+          target.local && Schema.is(SessionSchema.ID)(sessionID) ? yield* environments.get(sessionID) : undefined
+        const baseEnv = target.local ? (sessionEnv ?? process.env) : undefined
         // An environment that names its shell runs every command under it, and the command is parsed as that shell.
         const program = target.shell ?? input.shell ?? (yield* shell.resolve({ priority: "config" }))
         const invocation: ShellCreateBefore = {
@@ -1011,12 +1016,41 @@ const layer = () =>
           },
         }
         yield* hooks.trigger("shell", "create.before", invocation)
+        // Before `before`, so a permission check there reads the program that runs. A shell another machine names is
+        // that machine's to choose.
+        if (input.startup === false && target.local && !ShellSelect.startable(invocation.shell)) {
+          const replaced = yield* shell.resolve({ priority: "compat", startable: true })
+          yield* Effect.logWarning("replaced a shell that runs startup files for every command", {
+            shell: invocation.shell,
+            replaced,
+          })
+          invocation.shell = replaced
+        }
         if (before) yield* before(invocation)
         for (const key of Object.keys(invocation.env)) {
           if (BrandEnv.isSensitive(key)) delete invocation.env[key]
         }
         // Absolute for the server's own commands, so the command reports the same cwd wherever it runs.
         if (target.local) invocation.cwd = path.resolve(workingDirectory.absolute, invocation.cwd)
+        // After every hook, so none can bring back a startup file, a shell option or a search entry the agent could
+        // have planted. Both the daemon and the spawner take this environment.
+        if (input.startup === false && target.local)
+          invocation.env = yield* ShellStartup.isolate(fs, invocation.env, {
+            platform: process.platform,
+            startup: sessionEnv ?? ShellStartup.startupEnv,
+            // Every directory the agent writes in without asking. A project outside git has "/" as its worktree,
+            // which would take in every directory.
+            roots: [
+              location.directory,
+              ...(location.project.directory === path.parse(location.project.directory).root
+                ? []
+                : [location.project.directory]),
+              invocation.cwd,
+              path.join(global.data, ToolOutput.DIRECTORY),
+              global.tmp,
+              path.join(global.home, `.${Brand.bin}`, "plan"),
+            ],
+          })
 
         // Created per command: the directory can be removed while the Location stays open.
         yield* fs
@@ -1024,7 +1058,7 @@ const layer = () =>
           .pipe(Effect.mapError((cause) => new AppProcess.AppProcessError({ command: invocation.command, cause })))
 
         const id = Shell.ID.ascending()
-        const args = ShellSelect.args(invocation.shell, invocation.command)
+        const args = ShellSelect.args(invocation.shell, invocation.command, { startup: input.startup })
         const file = path.join(outputDir, `${id}.out`)
 
         const info: Info = {
