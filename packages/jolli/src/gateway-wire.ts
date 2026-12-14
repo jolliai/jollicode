@@ -671,6 +671,8 @@ export const EgressVector = Schema.Struct({
   outlet: Schema.Struct({ tool: Schema.String, args: Schema.Unknown }),
   expectSecrets: EgressWords,
   expectMatched: Schema.Boolean,
+  // Engine 9 leaves an opaque call unchecked without reporting a match. Dropping it would read those cases as negatives.
+  expectUnchecked: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "JolliApi.EgressVector" })
 
 /**

@@ -66,7 +66,7 @@ export const Input = Schema.Struct({
   command: Schema.String.annotate({ description: "Shell command string to execute" }),
   workdir: Schema.optionalKey(Schema.String).annotate({
     description:
-      "Working directory to execute the command in. Defaults to the current working directory. When possible, avoid changing directories in the command and set the working directory here instead.",
+      "Absolute working directory to execute the command in, such as /project/subdir or C:\\project\\subdir. Defaults to the current working directory. When possible, avoid changing directories in the command and set the working directory here instead.",
   }),
   timeout: timeoutInput(DEFAULT_TIMEOUT_MS),
   background: Schema.optionalKey(Schema.Boolean).annotate({
@@ -325,7 +325,7 @@ export const Plugin = {
     const prepare = Effect.fn("ShellTool.prepare")(function* (
       invocation: ShellCreateBefore,
       context: Tool.Context,
-      requested: { readonly cwd: string; readonly target: FileAccess.Target },
+      requested: { readonly cwd: string; readonly target: FileAccess.Target; readonly workdir?: string },
     ) {
       const workingDirectory = yield* currentWorkingDirectory
       // Resolved before the hooks ran; only a hook that moved the working directory needs it resolved again. It always
@@ -364,6 +364,8 @@ export const Plugin = {
           type: "shell",
           command: invocation.command,
           program: invocation.shell,
+          // The egress check reads the model's own directory text, not the resolved default every command has.
+          ...(requested.workdir === undefined ? {} : { workdir: requested.workdir }),
           ...(codeModeParent ? { codeModeParent } : {}),
         }),
       )
@@ -511,7 +513,7 @@ export const Plugin = {
                         invocation.env.OPENCODE_SESSION_ID = context.sessionID
                         // Asking for permission can take a while; a stop then ends the call before any command starts.
                         finalTimeout = yield* restore(
-                          Effect.raceFirst(prepare(invocation, context, { cwd, target }), stoppedBeforeStart),
+                          Effect.raceFirst(prepare(invocation, context, { cwd, target, workdir: input.workdir }), stoppedBeforeStart),
                         )
                         // A foreground timeout moves the command to the background instead of stopping it.
                         if (timeoutBackgrounds) invocation.timeout = 0

@@ -32,6 +32,7 @@
     "./egress-report": "./src/egress-report.ts",
     "./egress-rules": "./src/egress-rules.ts",
     "./egress-secrets": "./src/egress-secrets.ts",
+    "./egress-shell-literals": "./src/egress-shell-literals.ts",
     "./egress-step": "./src/egress-step.ts",
     "./egress-text": "./src/egress-text.ts",
     "./exchange": "./src/exchange.ts",
