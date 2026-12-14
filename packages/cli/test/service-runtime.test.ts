@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { Service } from "@opencode/client/service"
 import { OpenCode } from "@opencode/client/promise"
 import { ServiceVersion } from "@opencode/util/service-version"
+import { realpath } from "node:fs/promises"
 import path from "node:path"
 import { isolatedEnv } from "./fixture/environment"
 import { tmpdir } from "./fixture/tmpdir"
@@ -54,6 +55,7 @@ test("older CLI lifecycle operations preserve the newer shared server and Deskto
       await Bun.sleep(10)
     }
     const before = await Bun.file(registration).json()
+    expect(before.databasePath).toBe(await realpath(path.join(root.path, "data", "jollicode", "jollicode.db")))
     using privatePort = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
     await Bun.write(
       path.join(root.path, "config", "service-pr.json"),
@@ -77,7 +79,7 @@ test("older CLI lifecycle operations preserve the newer shared server and Deskto
     expect(privateInfo.pid).toBe(privateOwner.pid)
     expect(privateInfo.pid).not.toBe(before.pid)
     expect(privateInfo.url).not.toBe(before.url)
-    expect(await Bun.file(path.join(root.path, "data", "jollicode", "jollicode-pr.db")).exists()).toBe(true)
+    expect(privateInfo.databasePath).toBe(await realpath(path.join(root.path, "data", "jollicode", "jollicode-pr.db")))
     const api = OpenCode.make({ baseUrl: before.url, headers: { authorization: "Basic " + btoa("opencode:fixture") } })
     const session = await api.session.create({ location: { directory: root.path }, title: "survives older clients" })
     const worker = path.join(import.meta.dir, "fixture/managed-client.ts")
@@ -96,6 +98,12 @@ test("older CLI lifecycle operations preserve the newer shared server and Deskto
       reconnected: before.url,
       restarted: before.url,
     })
+    const oneOff = await client("0.0.9", worker, ["--one-off"], "latest", {
+      ...env,
+      JOLLICODE_DB: path.join(root.path, "private.db"),
+    })
+    expect(oneOff.code, oneOff.error).toBe(0)
+    expect(JSON.parse(oneOff.output).initial).toBe(before.url)
     const incompatibleStart = await client("0.0.9", index, ["service", "start"])
     expect(incompatibleStart.code).toBe(1)
     expect(incompatibleStart.error).toContain("cannot be replaced by this client")

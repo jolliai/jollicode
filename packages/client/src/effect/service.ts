@@ -194,6 +194,8 @@ export const Info = Schema.Struct({
   url: Schema.String,
   pid: Schema.Int.check(Schema.isGreaterThan(0)),
   processIdentity: Schema.optional(Schema.String),
+  // Private local registration. Recorded after resolving the server's effective DB at startup.
+  databasePath: Schema.optional(Schema.String),
   legacyOwner: Schema.optional(Schema.Literal(true)),
   pending: Schema.optional(Schema.Boolean),
   interactionSocket: Schema.optional(Schema.String),

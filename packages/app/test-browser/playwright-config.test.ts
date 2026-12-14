@@ -25,16 +25,51 @@ test.each([
   const config = JSON.parse(result.stdout.toString())
   expect(config.use.baseURL).toBe("http://127.0.0.1:4321")
   expect(config.webServer.url).toBe(config.use.baseURL)
+  expect(config.webServer.cwd).toBe(path.resolve(import.meta.dirname, ".."))
   expect(config.webServer.command).toBe(
     built
       ? "bun run build && bun e2e/utils/serve.ts --host 127.0.0.1 --port 4321"
       : "bun run dev -- --host 127.0.0.1 --port 4321 --strictPort",
   )
-  expect(config.webServer.reuseExistingServer).toBe(!built)
+  expect(config.webServer.reuseExistingServer).toBe(false)
   expect(config.webServer.env).toEqual({
     VITE_OPENCODE_TEST_FIXTURES: "1",
+    VITE_OPENCODE_TEST_LAYOUTS: "1",
     VITE_OPENCODE_SERVER_HOST: built ? "127.0.0.1" : "127.0.0.2",
     VITE_OPENCODE_SERVER_PORT: built ? "4321" : "4322",
+  })
+})
+
+test("stability fixtures keep the production layout while browser regressions can switch layouts", () => {
+  const result = Bun.spawnSync({
+    cmd: [
+      process.execPath,
+      "-e",
+      `
+        import { resolveConfig } from "vite"
+        import regression from "./playwright.config.ts"
+        import stability from "./e2e/stability/playwright.config.ts"
+        async function layout(config) {
+          Object.assign(process.env, config.webServer.env)
+          const resolved = await resolveConfig({}, "build")
+          return resolved.resolve.alias.some((entry) => entry.find === "@opencode/util/brand")
+        }
+        console.log(JSON.stringify({
+          regression: await layout(regression),
+          stability: await layout(stability),
+          stabilityCwd: stability.webServer.cwd,
+        }))
+      `,
+    ],
+    cwd: path.resolve(import.meta.dirname, ".."),
+    env: { ...process.env, PLAYWRIGHT_BASE_URL: undefined },
+  })
+
+  expect(result.exitCode, result.stderr.toString()).toBe(0)
+  expect(JSON.parse(result.stdout.toString())).toEqual({
+    regression: true,
+    stability: false,
+    stabilityCwd: path.resolve(import.meta.dirname, ".."),
   })
 })
 

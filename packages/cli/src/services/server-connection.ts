@@ -1,5 +1,4 @@
 import { Brand } from "@opencode/util/brand"
-import { BrandEnv } from "@opencode/util/brand-env"
 import { LocalInteraction } from "@opencode/util/local-interaction"
 import { NodeServices } from "@effect/platform-node"
 import type { Jolli } from "@opencode/schema/jolli"
@@ -26,6 +25,8 @@ export type Args = {
 export type Resolved = {
   readonly endpoint: Endpoint
   readonly service?: ReturnType<typeof managedService>
+  /** Send the caller's filtered environment to an independently running local service. */
+  readonly forwardSessionEnvironment: boolean
   /** A private server started for this command alone. */
   readonly standalone?: boolean
   readonly interactivePrompt?: OpenCodeClient["session"]["prompt"]
@@ -64,6 +65,7 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
     return {
       endpoint,
       service: undefined,
+      forwardSessionEnvironment: false,
       interactivePrompt: undefined,
       interactiveCommand: undefined,
       interactivePermissionReply: undefined,
@@ -76,24 +78,26 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
   }
 
   const mismatch = args.mismatch ?? "ignore"
-  const options = yield* ServiceConfig.options({ checkVersion: mismatch !== "ignore" })
+  const checkVersion = mismatch !== "ignore"
   if (args.autostart === false) {
-    const endpoint = yield* Service.discover(options)
-    if (!endpoint) {
-      // The stdio server shares the database without registering as an owner.
-      if (BrandEnv.get("DB") !== ":memory:") yield* ServiceConfig.assertLegacyStopped({ rejectPending: true })
-      return yield* startStandalone(args.interactive)
-    }
+    const local = yield* ServiceConfig.discoverOneOff(checkVersion)
+    if (!local) return yield* startStandalone(args.interactive)
+    const service = local.current
+      ? managedService(yield* ServiceConfig.options({ checkVersion, file: local.options.file }))
+      : undefined
     return {
-      endpoint,
-      service: managedService(options),
-      ...managedInteraction(endpoint, options, args.interactive),
+      endpoint: local.endpoint,
+      service,
+      forwardSessionEnvironment: true,
+      ...managedInteraction(local.endpoint, local.options, args.interactive),
     } satisfies Resolved
   }
+  const options = yield* ServiceConfig.options({ checkVersion })
   const endpoint = yield* resolveManaged({ ...options, onStart: args.onStart }, mismatch)
   return {
     endpoint,
     service: managedService(options),
+    forwardSessionEnvironment: true,
     ...managedInteraction(endpoint, options, args.interactive),
   } satisfies Resolved
 })
@@ -139,6 +143,7 @@ function managedInteraction(endpoint: Endpoint, options: EnsureOptions, interact
 }
 
 const startStandalone = Effect.fnUntraced(function* (interactive?: boolean) {
+  yield* ServiceConfig.assertStandaloneDatabase()
   const {
     interactivePrompt,
     interactiveCommand,
@@ -158,6 +163,7 @@ const startStandalone = Effect.fnUntraced(function* (interactive?: boolean) {
     interactiveCourseTask,
     standalone: true,
     service: undefined,
+    forwardSessionEnvironment: false,
   } satisfies Resolved
 })
 

@@ -12,7 +12,7 @@ type Entry<Tab> = {
   description?: Label
   section?: Label
   subtab?: "mcps" | "plugins" | "skills" | "lsps"
-  available?: "desktop" | "linux" | "browser" | "mobile"
+  available?: "desktop" | "linux" | "browser" | "mobile" | "tab-layout"
 }
 
 export const clientSettings: Entry<SettingsRootTab>[] = [
@@ -34,6 +34,7 @@ export const clientSettings: Entry<SettingsRootTab>[] = [
     label: "settings.general.row.interfaceMode.title",
     target: "settings-tab-layout",
     keywords: "top side tabs inbox sidebar mode layout vertical horizontal focus pro",
+    available: "tab-layout",
   },
   {
     tab: "general",

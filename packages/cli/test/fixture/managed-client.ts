@@ -1,12 +1,30 @@
 import { NodeServices } from "@effect/platform-node"
 import { Global } from "@opencode/util/global"
 import { Effect } from "effect"
-import { ServerConnection } from "../../src/services/server-connection"
+import path from "node:path"
+import type { Resolved } from "../../src/services/server-connection"
+
+// A reconnect that launches a contender must run the CLI entrypoint, not this fixture.
+process.argv[1] = path.join(import.meta.dir, "../../src/index.ts")
+const { ServerConnection } = await import("../../src/services/server-connection")
 
 await Effect.runPromise(
   Effect.scoped(
     Effect.gen(function* () {
-      const resolved = yield* ServerConnection.resolve({ autostart: !process.argv.includes("--one-off") })
+      const resolved: Resolved = yield* ServerConnection.resolve({
+        autostart: !process.argv.includes("--one-off"),
+      })
+      if (process.argv.includes("--resolve-only")) {
+        process.stdout.write(
+          JSON.stringify({
+            url: resolved.endpoint.url,
+            standalone: resolved.standalone === true,
+            managedLifecycle: resolved.service !== undefined,
+            forwardSessionEnvironment: resolved.forwardSessionEnvironment,
+          }),
+        )
+        return
+      }
       if (!resolved.service) return yield* Effect.fail(new Error("Expected a managed connection"))
       const reconnected = yield* resolved.service.reconnect()
       yield* resolved.service.restart()

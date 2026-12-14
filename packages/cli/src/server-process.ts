@@ -2,7 +2,7 @@ export * as ServerProcess from "./server-process"
 
 import { Brand } from "@opencode/util/brand"
 import { BrandEnv } from "@opencode/util/brand-env"
-import { allowsDeveloperOverrides } from "@opencode/util/channel"
+import { allowsDeveloperOverrides, sharesDefaultDatabase } from "@opencode/util/channel"
 import { ServiceVersion } from "@opencode/util/service-version"
 import { NodeServices } from "@effect/platform-node"
 import {
@@ -218,7 +218,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         registrationFile === undefined
           ? undefined
           : {
-              onListen: (address, shutdown, interactionPort) =>
+              onListen: (address, shutdown, interactionPort, ownedDatabase) =>
                 Effect.gen(function* () {
                   if (!config.password) yield* ServiceConfig.password(password)
                   // An automatic contender can already be booting when Desktop publishes the stop intent.
@@ -228,6 +228,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                     password,
                     id: instanceID,
                     file: registrationFile,
+                    databasePath: ownedDatabase,
                     interactionSocket,
                     interactionWindows:
                       interactionWindows && interactionPort
@@ -243,7 +244,9 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         () => remote.urls,
       )
       const launch =
-        registrationFile === undefined ? open : ServiceConfig.assertLegacyStopped().pipe(Effect.andThen(open))
+        registrationFile !== undefined && sharesDefaultDatabase(OPENCODE_CHANNEL)
+          ? ServiceConfig.assertLegacyStopped().pipe(Effect.andThen(open))
+          : open
       const server = yield* launch.pipe(
         Effect.catch((error) => {
           if (findIncumbent === undefined || (!addressInUse(error) && !(error instanceof DatabaseOwnerError)))

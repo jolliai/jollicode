@@ -115,7 +115,7 @@ async function execute(
       : undefined,
     agent: input.agent,
     signal,
-    environment: input.server.service ? Env.session() : undefined,
+    environment: input.server.forwardSessionEnvironment ? Env.session() : undefined,
     prepare: async (next) => {
       if (explicit?.variant && !next.model)
         throw new RunTargetError("Cannot select a variant before selecting a model", next.session?.id)

@@ -356,7 +356,9 @@ for (const count of [0, 7, 8]) {
 test("all indexed client controls resolve to visible production controls", async ({ page }) => {
   const view = await open(page)
 
-  for (const entry of clientSettings.filter((entry) => entry.target && !entry.available)) {
+  for (const entry of clientSettings.filter(
+    (entry) => entry.target && (!entry.available || entry.available === "tab-layout"),
+  )) {
     // SAFETY: catalog labels are typed as i18n keys, and English holds every key.
     await view.search.fill(en[entry.label as keyof typeof en])
     const result = view.results.locator(`[data-setting-target="${entry.target}"]`)

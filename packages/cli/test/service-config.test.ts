@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node"
 import { Global } from "@opencode/util/global"
-import { processIdentity } from "@opencode/util/flock"
+import { Flock, processIdentity } from "@opencode/util/flock"
 import { expect, test } from "bun:test"
 import { Effect, FileSystem } from "effect"
 import fs from "node:fs/promises"
@@ -143,6 +143,8 @@ test("prod registration migration adopts a live owner at its old port and refuse
   const unverified = await run("serve", "--service", "--port", "0")
   expect(unverified.code).toBe(1)
   expect(unverified.error).toContain("health could not be verified")
+  expect(unverified.error).toContain("If you confirm that the registered Jolli service has stopped")
+  expect(unverified.error).toContain(`move the stale registration ${legacy} aside and retry`)
   expect(health.requests).toBeGreaterThan(health.hangAfter)
   health.hangAfter = Infinity
   health.status = 200
@@ -278,37 +280,278 @@ test("an adopted copy without identity is verified again and enriched after reco
   })
 })
 
-test.each([
-  { name: "protects an unreachable named legacy owner", mode: "named", status: 401 },
-  { name: "protects a waiting adopted owner without its source", mode: "adopted", status: 503 },
-  { name: "waits for a coordinated replacement", mode: "pending", status: 503 },
-  { name: "allows automatic fallback to an in-memory database", mode: "memory", status: 401 },
+type RunDatabaseScenario = {
+  name: string
+  owner: "named" | "adopted" | "hashed" | "pending" | "current"
+  status: number
+  channel?: string
+  db?: string
+  reported?: string
+  dangling?: boolean
+  junction?: string
+  standalone?: boolean
+  disabled?: boolean
+  reused?: boolean
+  saved?: string
+  stalled?: boolean
+  invalidURL?: boolean
+  shared?: boolean
+  error?: string
+}
+
+test.each<RunDatabaseScenario>([
+  {
+    name: "protects an unreachable named legacy owner",
+    owner: "named",
+    status: 401,
+    error: "health could not be verified",
+  },
+  { name: "protects a waiting adopted owner", owner: "adopted", status: 503, error: "is starting or stopping" },
+  { name: "protects a waiting hashed owner", owner: "hashed", status: 503, error: "is starting or stopping" },
+  {
+    name: "protects a private channel's database when the hashed legacy owner fails authentication",
+    channel: "pr",
+    owner: "hashed",
+    status: 401,
+    error: "health could not be verified",
+  },
+  { name: "waits for a coordinated replacement", owner: "pending", status: 503, error: "replacement is in progress" },
+  { name: "uses memory during a coordinated replacement", owner: "pending", status: 503, db: ":memory:" },
+  {
+    name: "waits for a registered modern service during startup",
+    owner: "current",
+    status: 503,
+    error: "is starting or stopping",
+  },
+  // File symlinks can require additional privileges on Windows.
+  ...(process.platform === "win32"
+    ? []
+    : [false, true].map<RunDatabaseScenario>((standalone) => ({
+        name: `rejects a dangling database alias with ${standalone ? "--standalone" : "automatic fallback"}`,
+        owner: "current",
+        status: 503,
+        db: "other.db",
+        reported: "opening.db",
+        dangling: true,
+        standalone,
+        error: "is starting or stopping",
+      }))),
+  {
+    name: "allows a separate file database during modern service startup",
+    owner: "current",
+    status: 503,
+    db: "other.db",
+    reported: "legacy.db",
+  },
+  {
+    name: "protects a starting service's database through a directory alias before its parents exist",
+    owner: "current",
+    status: 503,
+    db: "actual/new/other.db",
+    reported: "alias/new/other.db",
+    standalone: true,
+    junction: "actual",
+    error: "is starting or stopping",
+  },
+  {
+    name: "creates missing parents for a separate database during service startup",
+    owner: "current",
+    status: 503,
+    db: "new/nested/other.db",
+    reported: "legacy.db",
+    standalone: true,
+  },
+  {
+    name: "allows a separate file database after the registered parent directory disappears",
+    owner: "current",
+    status: 200,
+    db: "other.db",
+    reported: "removed/a.db",
+    standalone: true,
+  },
+  {
+    name: "asks to retry when an identified managed service times out",
+    owner: "current",
+    status: 200,
+    db: "other.db",
+    reported: "other.db",
+    standalone: true,
+    stalled: true,
+    error: "did not return a usable health response",
+  },
+  {
+    name: "offers a safe stop when the managed service health protocol is incompatible",
+    owner: "current",
+    status: 404,
+    db: "other.db",
+    reported: "other.db",
+    standalone: true,
+    error: "If the problem persists, run jollicode service stop",
+  },
+  {
+    name: "keeps standalone access to a ready managed database",
+    owner: "current",
+    status: 200,
+    db: "other.db",
+    reported: "other.db",
+    standalone: true,
+  },
+  {
+    name: "protects the shared database with --standalone",
+    owner: "named",
+    status: 401,
+    standalone: true,
+    error: "health could not be verified",
+  },
+  {
+    name: "identifies the recorded database when a legacy service fails authentication",
+    owner: "named",
+    status: 401,
+    db: "other.db",
+    reported: "other.db",
+    standalone: true,
+    error: "health could not be verified",
+  },
+  {
+    name: "identifies the shared default through an alias with the service disabled",
+    owner: "named",
+    status: 401,
+    db: "alias/jollicode.db",
+    junction: ".",
+    disabled: true,
+    error: "health could not be verified",
+  },
+  {
+    name: "keeps legacy ownership precautions when a private run finds an invalid service URL",
+    owner: "named",
+    status: 401,
+    db: "other.db",
+    standalone: true,
+    invalidURL: true,
+    error: "health could not be verified",
+  },
+  {
+    name: "explains uncertainty when a private channel sees a starting service without a recorded path",
+    owner: "current",
+    channel: "pr",
+    status: 503,
+    db: "other.db",
+    shared: true,
+    standalone: true,
+    error: "The service did not record its database, so separation",
+  },
+  { name: "allows memory with a named legacy owner", owner: "named", status: 401, db: ":memory:" },
+  {
+    name: "recognizes PID reuse from the adopted copy of a named legacy registration",
+    owner: "named",
+    status: 401,
+    db: "other.db",
+    reused: true,
+    standalone: true,
+  },
+  {
+    name: "allows an independent file when a healthy owner records a different open database",
+    owner: "named",
+    status: 200,
+    db: "other.db",
+    reported: "legacy.db",
+    standalone: true,
+  },
+  {
+    name: "protects a custom database while its legacy owner is shutting down",
+    owner: "named",
+    status: 503,
+    db: "other.db",
+    reported: "other.db",
+    error: "is starting or stopping",
+  },
+  {
+    name: "does not infer isolation from a saved DB override when a legacy service times out",
+    owner: "named",
+    status: 200,
+    db: "other.db",
+    saved: "legacy.db",
+    standalone: true,
+    error: "health could not be verified",
+    stalled: true,
+  },
+  {
+    name: "directs a healthy legacy DB conflict to service stop",
+    owner: "named",
+    status: 200,
+    db: "other.db",
+    saved: "legacy.db",
+    standalone: true,
+    error: "run jollicode service stop",
+  },
 ])("run $name", async (scenario) => {
   await using root = await tmpdir()
-  const version = "0.0.7"
+  const channel = scenario.channel ?? "prod"
+  const version = scenario.owner === "hashed" ? `0.0.0-${channel}-7` : "0.0.7"
+  const request = Promise.withResolvers<Response>()
+  const health = { requests: 0 }
   using listener = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: () => Response.json({ version, pid: process.pid }, { status: scenario.status }),
+    fetch() {
+      health.requests += 1
+      if (scenario.stalled) return request.promise
+      // Once the first probe observed startup, this invocation should not fall through to a same-DB stdio server.
+      const status = scenario.owner === "current" && health.requests > 1 ? 200 : scenario.status
+      return Response.json({ version, pid: process.pid }, { status })
+    },
   })
   const state = path.join(root.path, "state", "jollicode")
-  const info = { id: "old", pid: process.pid, version, url: listener.url.origin }
-  const shared = path.join(state, "service.json")
+  const data = path.join(root.path, "data", "jollicode")
+  const aliasTarget = scenario.dangling ? scenario.reported : undefined
+  if (aliasTarget && scenario.db) {
+    await fs.mkdir(data, { recursive: true })
+    await fs.symlink(aliasTarget, path.join(data, scenario.db))
+  }
+  if (scenario.junction) {
+    const actual = path.join(data, scenario.junction)
+    await fs.mkdir(actual, { recursive: true })
+    await fs.symlink(actual, path.join(data, "alias"), "junction")
+  }
+  const info = {
+    id: "old",
+    pid: process.pid,
+    version,
+    url: scenario.invalidURL ? "invalid service URL" : listener.url.origin,
+    ...(scenario.reported ? { databasePath: path.join(data, scenario.reported) } : {}),
+  }
+  const current = path.join(state, ServiceConfig.filename(scenario.shared ? "prod" : channel))
   const legacy = path.join(state, "service-prod.json")
+  const hashedName = ServiceConfig.legacyFilename(channel)
+  if (!hashedName) throw new Error("Expected a legacy filename")
+  const hashed = path.join(state, hashedName)
   const record =
-    scenario.mode === "pending"
-      ? { ...info, pending: true, processIdentity: await processIdentity(process.pid) }
-      : { ...info, legacyOwner: true }
-  if (scenario.mode === "named") await Bun.write(legacy, JSON.stringify(info))
-  await Bun.write(shared, JSON.stringify(record))
+    scenario.owner === "pending" || scenario.owner === "current"
+      ? {
+          ...info,
+          ...(scenario.owner === "pending" ? { pending: true } : {}),
+          processIdentity: await processIdentity(process.pid),
+        }
+      : { ...info, legacyOwner: true, ...(scenario.reused ? { processIdentity: "previous process" } : {}) }
+  if (scenario.owner === "named") await Bun.write(legacy, JSON.stringify(info))
+  if (scenario.owner === "hashed") await Bun.write(hashed, JSON.stringify(info))
+  if (scenario.owner !== "hashed") await Bun.write(current, JSON.stringify(record))
+  if (scenario.disabled)
+    await Bun.write(path.join(root.path, "config", "service.json"), JSON.stringify({ disabled: true }))
+  if (scenario.saved)
+    await Bun.write(
+      path.join(root.path, "config", "service-prod.json"),
+      JSON.stringify({ env: { JOLLICODE_DB: scenario.saved } }),
+    )
 
   const child = Bun.spawn(
     [
       process.execPath,
       "--define",
-      'OPENCODE_CHANNEL:"prod"',
+      `OPENCODE_CHANNEL:${JSON.stringify(channel)}`,
       path.join(import.meta.dir, "../src/index.ts"),
       "run",
+      ...(scenario.standalone ? ["--standalone"] : []),
       "--format",
       "json",
       "--model",
@@ -316,7 +559,7 @@ test.each([
       "fixture",
     ],
     {
-      env: isolatedEnv(root.path, scenario.mode === "memory" ? { JOLLICODE_DB: ":memory:" } : {}),
+      env: isolatedEnv(root.path, { JOLLICODE_DB: scenario.db }),
       stdout: "pipe",
       stderr: "pipe",
       signal: AbortSignal.timeout(20_000),
@@ -327,17 +570,69 @@ test.each([
     new Response(child.stderr).text(),
     child.exited,
   ])
+  request.resolve(new Response(null, { status: 503 }))
   expect(code, error).toBe(1)
   const event = JSON.parse(output.trim().split("\n").at(-1)!)
   expect(event.type).toBe("error")
-  if (scenario.mode === "memory") expect(event.sessionID).toMatch(/^ses_/)
-  if (scenario.mode === "pending") expect(event.error.message).toContain("replacement is in progress")
-  if (scenario.mode === "named" || scenario.mode === "adopted") {
-    expect(event.error.message).toContain("health could not be verified")
-    expect(event.error.message).toContain(scenario.mode === "named" ? legacy : shared)
+  if (!scenario.error) expect(event.sessionID, event.error.message).toMatch(/^ses_/)
+  if (scenario.error) {
+    expect(event.sessionID).toBe("")
+    expect(event.error.message).toContain(scenario.error)
+
+    if (scenario.error === "health could not be verified") {
+      expect(event.error.message).toContain("If you confirm that the registered Jolli service has stopped")
+      expect(event.error.message).toContain("and no service is using its database")
+      expect(event.error.message).toContain("move the stale registration")
+      if (scenario.reported)
+        expect(event.error.message).toContain(
+          `The service registered its database as ${path.join(data, scenario.reported)}`,
+        )
+      if ((!scenario.db && channel === "prod") || scenario.junction === ".")
+        expect(event.error.message).toContain(`${path.join(data, "jollicode.db")} is the default database`)
+    }
+    if (scenario.error !== "health could not be verified")
+      expect(event.error.message).not.toContain("move the stale registration")
+    if (scenario.stalled && scenario.owner === "current") {
+      expect(event.error.message).toContain("Retry when the service responds")
+      expect(event.error.message).not.toContain("OS process manager")
+      expect(health.requests).toBe(1)
+    }
   }
-  expect(await Bun.file(path.join(root.path, "jollicode.db")).exists()).toBe(false)
-  expect(await Bun.file(shared).json()).toEqual(record)
+  if (scenario.invalidURL) {
+    expect(health.requests).toBe(0)
+    expect(event.error.message).toContain("The service did not record its database, so separation")
+  }
+  if (scenario.owner === "current" && scenario.status === 503)
+    expect(health.requests).toBe(scenario.standalone && !scenario.error ? 0 : 1)
+  expect(await Bun.file(path.join(data, "jollicode.db")).exists()).toBe(false)
+  expect(await Bun.file(path.join(data, "jollicode-pr.db")).exists()).toBe(false)
+  if (aliasTarget) expect(await Bun.file(path.join(data, aliasTarget)).exists()).toBe(false)
+  if (scenario.db && scenario.db !== ":memory:")
+    expect(await Bun.file(path.join(data, scenario.db)).exists()).toBe(!scenario.error)
+  if (scenario.owner === "named") expect(await Bun.file(legacy).json()).toEqual(info)
+  if (scenario.owner === "hashed") {
+    expect(await Bun.file(current).exists()).toBe(false)
+    expect(await Bun.file(hashed).json()).toEqual(info)
+  }
+  if (scenario.owner !== "hashed") expect(await Bun.file(current).json()).toEqual(record)
+})
+
+test("legacy prod cleanup and shared registration acquire the same lock", async () => {
+  await using root = await tmpdir()
+  const shared = path.join(root.path, "service.json")
+  const legacy = path.join(root.path, "service-prod.json")
+  await Effect.runPromise(
+    ServiceConfig.withRegistrationLock(
+      legacy,
+      Effect.promise(async () => {
+        await expect(
+          Flock.acquire(`service-registration:${shared}`, { dir: root.path, timeoutMs: 0, processBound: true }).then(
+            (lease) => lease.release(),
+          ),
+        ).rejects.toBeInstanceOf(Flock.TimeoutError)
+      }),
+    ),
+  )
 })
 
 // Node on Linux can rewrite the kernel's argv via process.title.
@@ -421,7 +716,7 @@ test.skipIf(process.platform !== "linux")(
   },
 )
 
-test("uninstall continues past an unverified owner and retains the shared cache", async () => {
+test("uninstall reports partial failure, continues past an unverified owner, and retains the shared cache", async () => {
   await using root = await tmpdir()
   await using fixture = await serviceFixture()
   const owner = fixture.spawn("graceful")
@@ -449,8 +744,9 @@ test("uninstall continues past an unverified owner and retains the shared cache"
     new Response(child.stderr).text(),
     child.exited,
   ])
-  expect(stderr).toBe("")
-  expect(status).toBe(0)
+  expect(stdout + stderr).toContain("Uninstall incomplete")
+  expect(status).toBe(1)
+  expect(stdout).not.toContain("Done")
   expect(stdout).toContain(protectedFile)
   expect(stdout).toContain("Kept cache")
   expect(await Bun.file(cache).text()).toBe("cached")

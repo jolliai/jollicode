@@ -123,6 +123,7 @@ export default Runtime.handler(
       log.message("To finish removing the binary, run:")
       log.info(`  rm '${process.execPath.replaceAll("'", "'\\''")}'`)
     }
+    if (blocked.length) errors.push("Uninstall incomplete: some background services could not be stopped.")
     if (errors.length) yield* Effect.fail(new Error(errors.join("\n")))
     outro("Done")
   }, handlePromptErrors),

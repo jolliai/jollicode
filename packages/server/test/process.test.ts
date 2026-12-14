@@ -3,6 +3,8 @@ import { Brand } from "@opencode/util/brand"
 import { Database } from "@opencode/core/database/database"
 import { Effect } from "effect"
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { realpath, symlink, unlink } from "node:fs/promises"
+import path from "node:path"
 import { it } from "../../core/test/lib/effect"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { ServerProcess } from "../src/process"
@@ -17,6 +19,35 @@ it.live("a second server is rejected before listening when its database already 
       { onListen: () => Effect.fail(new Error("Unexpected second listener")) },
     ).pipe(Effect.flip)
     expect(error.message).toContain("Database already belongs to another service")
+  }),
+)
+
+// File symlinks can require additional privileges on Windows.
+const fileSymlinks = process.platform === "win32" ? it.live.skip : it.live
+fileSymlinks("the database opens the same file advertised at registration even if its alias changes", () =>
+  Effect.gen(function* () {
+    const root = yield* tmpdirScoped()
+    const alias = path.join(root.path, "alias.db")
+    const original = path.join(root.path, "new", "nested", "original.db")
+    const changed = path.join(root.path, "changed.db")
+    const target = path.relative(root.path, original)
+    yield* Effect.promise(() => symlink(target, alias))
+    const expected = path.join(yield* Effect.promise(() => realpath(root.path)), target)
+
+    yield* ServerProcess.start(
+      { hostname: "127.0.0.1", port: 0, password: "fixture", database: { path: alias } },
+      {
+        onListen: (_address, _shutdown, _interactionPort, registered) =>
+          Effect.promise(async () => {
+            expect(registered).toBe(expected)
+            await unlink(alias)
+            await symlink("changed.db", alias)
+            return Effect.void
+          }),
+      },
+    )
+    expect(yield* Effect.promise(() => Bun.file(original).exists())).toBe(true)
+    expect(yield* Effect.promise(() => Bun.file(changed).exists())).toBe(false)
   }),
 )
 

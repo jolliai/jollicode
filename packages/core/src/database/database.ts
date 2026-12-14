@@ -5,10 +5,11 @@ import { sqliteLayer, sqliteLayerOpen, supportsForeignKeyToggle, supportsTuningP
 import { Context, Effect, Exit, Layer, Option, Schema, Scope } from "effect"
 import type { SqlClient } from "effect/sql"
 import { Global } from "@opencode/util/global"
+import { canonicalFilePath } from "@opencode/util/canonical-file-path"
 import { Flock } from "@opencode/util/flock"
 import { closeSync, existsSync, openSync } from "node:fs"
-import { chmod, mkdir, readlink, realpath } from "node:fs/promises"
-import { basename, dirname, isAbsolute, join, sep } from "path"
+import { chmod, mkdir } from "node:fs/promises"
+import { dirname, isAbsolute, join } from "path"
 import { DatabaseMigration } from "./migration.js"
 import { StorageFailure } from "./storage-failure.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
@@ -37,13 +38,13 @@ export class DatabaseOwnerError extends Error {
 
 /** A server owns the canonical database for its lifetime, independently of its channel, XDG state or port. */
 export const acquireOwner = Effect.fn("Database.acquireOwner")(function* (options: Options = {}) {
-  if (!options.path || options.path === ":memory:") return
+  if (options.path === ":memory:") return options.path
+  if (!options.path) return
   const global = yield* Effect.serviceOption(Global.Service)
   const requested = isAbsolute(options.path)
     ? options.path
     : join(Option.isSome(global) ? global.value.data : Global.Path.data, options.path)
-  yield* Effect.tryPromise(() => mkdir(dirname(requested), { recursive: true }))
-  const file = yield* Effect.tryPromise(() => canonicalPath(requested))
+  const file = yield* Effect.tryPromise(() => prepareDatabasePath(requested))
   yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: () =>
@@ -59,7 +60,14 @@ export const acquireOwner = Effect.fn("Database.acquireOwner")(function* (option
     }),
     (lease) => Effect.promise(lease.release),
   )
+  return file
 })
+
+async function prepareDatabasePath(requested: string) {
+  const file = await canonicalFilePath(requested)
+  await mkdir(dirname(file), { recursive: true })
+  return file
+}
 
 // Only a database file the user opens imports their legacy auth.json; in-memory and injected databases belong to
 // embedders and tests, which must not pick up the user's credentials.
@@ -87,13 +95,14 @@ const databaseLayer = (file?: Interface["file"]) =>
     }).pipe(Effect.annotateLogs(file ? { databasePath: file.canonical } : {}), Effect.orDie),
   )
 
-export function layer(options: Options = { path: ":memory:" }) {
+export function layer(options: Options = { path: ":memory:" }, ownedPath?: string) {
   const filename = options.path ?? ":memory:"
   if (filename === ":memory:") return databaseLayer().pipe(Layer.provide(sqliteLayer({ filename })))
   return Layer.unwrap(
     Effect.gen(function* () {
       const requested = isAbsolute(filename) ? filename : join((yield* Global.Service).data, filename)
-      const file = yield* Effect.promise(() => canonicalPath(requested))
+      // Keep the lease's target even if a symlink changes after the server binds its health listener.
+      const file = ownedPath ?? (yield* Effect.promise(() => prepareDatabasePath(requested)))
       yield* Effect.promise(() => restrictToOwner(file))
       const connection = Layer.effectContext(
         Effect.scope.pipe(
@@ -114,23 +123,6 @@ export function layer(options: Options = { path: ":memory:" }) {
       return databaseLayer({ requested, canonical: file }).pipe(Layer.provide(connection))
     }),
   )
-}
-
-async function canonicalPath(filename: string): Promise<string> {
-  return realpath(filename).catch(async (error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error
-    const parent = await realpath(dirname(filename))
-    const file = join(parent, basename(filename))
-    // realpath cannot follow a final symlink whose database has not been created yet.
-    const target = await readlink(file).catch((cause: NodeJS.ErrnoException) => {
-      if (cause.code !== "ENOENT" && cause.code !== "EINVAL") throw cause
-      return undefined
-    })
-    if (target === undefined) return file
-    if (isAbsolute(target)) return canonicalPath(target)
-    const prefix = parent.endsWith(sep) ? parent : parent + sep
-    return canonicalPath(prefix + target)
-  })
 }
 
 // SQLite creates new sidecars with the database's mode, but does not tighten existing sidecars.
@@ -163,8 +155,8 @@ async function restrictToOwner(filename: string) {
 // this layer over its own storage.
 export const layerFromClient: Layer.Layer<Service, never, SqlClient.SqlClient | Global.Service> = databaseLayer()
 
-export function configured(options?: Options) {
-  return makeGlobalNode({ service: Service, layer: layer(options), deps: [Global.node] })
+export function configured(options?: Options, ownedPath?: string) {
+  return makeGlobalNode({ service: Service, layer: layer(options, ownedPath), deps: [Global.node] })
 }
 
 /** `configured`, but over an injected SqlClient layer instead of a filesystem path. */

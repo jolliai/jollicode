@@ -1,4 +1,4 @@
-import { defineConfig, devices } from "@playwright/test"
+import { devices, type PlaywrightTestConfig } from "@playwright/test"
 
 const port = Number(process.env.PLAYWRIGHT_PORT ?? 3000)
 
@@ -28,7 +28,7 @@ const workers = Number(process.env.PLAYWRIGHT_WORKERS ?? (process.env.CI ? 5 : 0
 
 const touchScroll = /mobile-timeline-scroll\.spec\.ts/
 
-export default defineConfig({
+export default {
   testDir: "./e2e",
   // Each has its own config and script: test:service-worker and test:stability.
   testIgnore: ["service-worker/**", "stability/**"],
@@ -45,12 +45,14 @@ export default defineConfig({
   webServer: process.env.PLAYWRIGHT_BASE_URL
     ? undefined
     : {
+        cwd: import.meta.dirname,
         command,
         url: baseURL,
-        reuseExistingServer: !built,
+        reuseExistingServer: false,
         timeout: 120_000,
         env: {
           VITE_OPENCODE_TEST_FIXTURES: "1",
+          VITE_OPENCODE_TEST_LAYOUTS: "1",
           VITE_OPENCODE_SERVER_HOST: serverHost,
           VITE_OPENCODE_SERVER_PORT: serverPort,
         },
@@ -82,4 +84,4 @@ export default defineConfig({
       fullyParallel: true,
     },
   ],
-})
+} satisfies PlaywrightTestConfig
