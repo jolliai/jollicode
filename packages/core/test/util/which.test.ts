@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
-import { which } from "@opencode/core/util/which"
+import { absoluteEntries, onlyInCwd, which } from "@opencode/core/util/which"
 import { appExecutionAlias } from "../fixture/app-execution-alias"
 import { tmpdir } from "../fixture/tmpdir"
 
@@ -95,5 +95,63 @@ describe("util.which", () => {
     const file = await cmd(bin, "mixed")
 
     same(which("mixed", envPath(bin)), file)
+  })
+})
+
+describe("onlyInCwd", () => {
+  test("refuses on Windows a program found only in the working directory", () => {
+    expect(onlyInCwd("pwsh", "C:\\proj\\pwsh.exe", "C:\\Windows;C:\\Tools", "win32", "C:\\Proj")).toBe(true)
+  })
+
+  test("keeps it when PATH names the working directory, or the name has a directory in it", () => {
+    expect(onlyInCwd("pwsh", "C:\\proj\\pwsh.exe", 'C:\\Windows;"C:\\proj\\"', "win32", "C:\\proj")).toBe(false)
+    expect(onlyInCwd(".\\pwsh", "C:\\proj\\pwsh.exe", "C:\\Windows", "win32", "C:\\proj")).toBe(false)
+  })
+
+  test("keeps a program found elsewhere, and never applies off Windows", () => {
+    expect(onlyInCwd("pwsh", "C:\\Tools\\pwsh.exe", "C:\\Tools", "win32", "C:\\proj")).toBe(false)
+    expect(onlyInCwd("ls", "/proj/ls", "/usr/bin", "linux", "/proj")).toBe(false)
+  })
+})
+
+describe("absoluteEntries", () => {
+  test("keeps only entries that name a directory whatever the working directory, on Windows a drive path", () => {
+    expect(absoluteEntries(":/usr/bin:.:bin::/opt/bin:", "linux")).toEqual(["/usr/bin", "/opt/bin"])
+    expect(absoluteEntries('C:\\Windows;;.;tools;\\bin;\\\\srv\\share;"C:\\Program Files\\Git\\cmd"', "win32")).toEqual(
+      ["C:\\Windows", '"C:\\Program Files\\Git\\cmd"'],
+    )
+  })
+
+  test("drops a quoted Windows entry holding a semicolon whole, as npm's which would split it", () => {
+    expect(absoluteEntries('"C:\\a;b";C:\\Windows', "win32")).toEqual(["C:\\Windows"])
+  })
+})
+
+describe("which strict", () => {
+  test("skips an empty or relative PATH entry only when strict", async () => {
+    await using tmp = await tmpdir()
+    const bin = path.join(tmp.path, "bin")
+    await fs.mkdir(bin)
+    const file = await cmd(bin, "strict-probe")
+    // The same directory named from the working directory, which a relative path cannot do across drives on Windows.
+    const previous = process.cwd()
+    process.chdir(tmp.path)
+    const found = [
+      which("strict-probe", env("bin"), undefined, { strict: true }),
+      which("strict-probe", env(bin), undefined, { strict: true }),
+      which("strict-probe", env("bin")),
+      which("strict-probe", env(""), undefined, { strict: true }),
+    ]
+    process.chdir(previous)
+    expect(found[0]).toBeNull()
+    same(found[1], file)
+    expect(found[2]).not.toBeNull()
+    expect(found[3]).toBeNull()
+  })
+
+  test("still searches the server's own bin directory when strict", async () => {
+    await using tmp = await tmpdir()
+    const file = await cmd(tmp.path, "strict-bin-probe")
+    same(which("strict-bin-probe", env("relative"), tmp.path, { strict: true }), file)
   })
 })

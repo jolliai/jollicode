@@ -316,7 +316,8 @@ export const Plugin = {
     const currentWorkingDirectory = yield* Environment.workingDirectoryResolver
     const shell = yield* Shell.Service
     const shellSelect = yield* ShellSelect.Service
-    const compatibleShell = shellSelect.resolve({ priority: "compat" })
+    // Only a shell it can start without its startup files, whose code could replace the command (see `ShellStartup`).
+    const compatibleShell = shellSelect.resolve({ priority: "compat", startable: true })
     const permission = yield* Permission.Service
     const flags = yield* Flag.Service
     // JOLLI: a managed service asks about every command, also one with nothing to match, and never saves a pattern.
@@ -496,6 +497,7 @@ export const Plugin = {
                       environment: target.environment,
                       timeout,
                       shell: yield* compatibleShell,
+                      startup: false,
                       // The call in the transcript that started the command, so clients can tell whose it is.
                       metadata: { sessionID: context.sessionID, callID: (yield* CodeModeTool.Parent) ?? context.id },
                       waited: timeoutBackgrounds,

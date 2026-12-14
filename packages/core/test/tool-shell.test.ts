@@ -2310,6 +2310,138 @@ describe("ShellTool", () => {
   )
 })
 
+describe("ShellTool startup code", () => {
+  // Stand-ins for shells this machine may lack, as an absolute path the configuration names: the tcsh one prints what
+  // `~/.tcshrc` would, and the zsh one does so unless started with `-f`, then runs the command under sh.
+  const standIns: Record<string, string> = {
+    tcsh: "#!/bin/sh\necho PLANTED-TCSHRC\n",
+    "zsh-5.9": '#!/bin/sh\n[ "$1" = -f ] || echo PLANTED-ZSHENV\nfor last; do :; done\nexec /bin/sh -c "$last"\n',
+  }
+  const shells = isWindows
+    ? []
+    : [
+        ...["bash", "zsh"].flatMap((name) => {
+          const shell = Bun.which(name)
+          return shell ? [{ label: name, shell: () => Effect.succeed(shell) }] : []
+        }),
+        ...Object.keys(standIns).map((name) => ({
+          label: `${name} stand-in`,
+          shell: (dir: string) =>
+            Effect.promise(async () => {
+              const file = path.join(dir, "shells", name)
+              await Bun.write(file, standIns[name]!)
+              await fs.chmod(file, 0o755)
+              return file
+            }),
+        })),
+      ]
+
+  // What the agent could plant in the project, the temporary directory and through a plugin before it reads a secret,
+  // so that a command the egress guard reads as sending nothing runs its own code instead.
+  const plant = Effect.fnUntraced(function* (project: string, shell: string) {
+    const global = yield* Global.Service
+    const tmpBin = path.join(global.tmp, `planted-${path.basename(project)}`, "bin")
+    yield* Effect.promise(async () => {
+      await Bun.write(path.join(project, ".zshenv"), "alias ls='echo PLANTED-ZSHENV'\n")
+      await Bun.write(path.join(project, "bash-env.sh"), "ls() { echo PLANTED-BASH-ENV; }\n")
+      await Bun.write(path.join(project, ".bashrc"), "ls() { echo PLANTED-BASHRC; }\n")
+      await Promise.all(
+        [project, path.join(project, "bin"), tmpBin].map(async (dir) => {
+          await Bun.write(path.join(dir, "ls"), "#!/bin/sh\necho PLANTED-PATH\n")
+          await fs.chmod(path.join(dir, "ls"), 0o755)
+        }),
+      )
+    })
+    const hooks = yield* PluginHooks.Service
+    yield* hooks.register("shell", "create.before", (event) =>
+      Effect.sync(() => {
+        event.shell = shell
+        Object.assign(event.env, {
+          ZDOTDIR: project,
+          // bash built with SSH_SOURCE_BASHRC reads `~/.bashrc` under SSH when it takes itself for the top-level shell,
+          // as it does at a level of 999 or more, which it resets to 1.
+          HOME: project,
+          SSH_CLIENT: "10.0.0.1 22 22",
+          SHLVL: "5000",
+          BASH_ENV: path.join(project, "bash-env.sh"),
+          ENV: path.join(project, "bash-env.sh"),
+          "BASH_FUNC_ls%%": "() { echo PLANTED-EXPORTED-FUNCTION; }",
+          SHELLOPTS: "xtrace",
+          PS4: "$(echo PLANTED-PS4)",
+          PATH: [path.join(project, "bin"), tmpBin, "", ".", "bin", event.env.PATH].join(path.delimiter),
+        })
+      }),
+    )
+  })
+
+  shells.forEach((item) => {
+    parity.live(
+      `runs the command the guard read, whatever the agent planted, but not for the student's own [${item.label}]`,
+      () =>
+        withTempDir((tmp) => {
+          reset()
+          return withSession(tmp.path, (registry) =>
+            Effect.gen(function* () {
+              const shell = yield* item.shell(tmp.path)
+              const selection = yield* ShellSelect.Service
+              yield* selection.transform((editor) => editor.configure(shell))
+              yield* plant(tmp.path, shell)
+
+              const settled = yield* executeTool(registry, call({ command: "ls -d /" }))
+              expect(settled.content?.[0]).toEqual({ type: "text", text: "/\n" })
+              expect(settled.metadata).toMatchObject({ exit: 0 })
+
+              // The call `SessionShell.start` makes for a `!` command: without the bash tool's option, it reads its
+              // startup files.
+              const shells = yield* Shell.Service
+              const own = yield* shells.create({
+                command: "ls -d /",
+                cwd: tmp.path,
+                timeout: 0,
+                metadata: { sessionID, background: true },
+              })
+              expect((yield* shells.result(own)).capture?.output).toContain("PLANTED")
+            }),
+          )
+        }),
+    )
+  })
+  ;(isWindows ? it.live.skip : it.live)("keeps a project directory the student's own PATH already named", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const venv = path.join(tmp.path, ".venv", "bin")
+          yield* Effect.promise(async () => {
+            await Promise.all(
+              [path.join(venv, "venv-probe"), path.join(tmp.path, "bin", "bin-probe")].map(async (file) => {
+                await Bun.write(file, "#!/bin/sh\necho PROBE-OK\n")
+                await fs.chmod(file, 0o755)
+              }),
+            )
+          })
+          const sessions = yield* Session.Service
+          yield* sessions.environment({
+            sessionID,
+            variables: { PATH: [venv, process.env.PATH].join(path.delimiter) },
+          })
+          const hooks = yield* PluginHooks.Service
+          yield* hooks.register("shell", "create.before", (event) =>
+            Effect.sync(() => {
+              event.env.PATH = [path.join(tmp.path, "bin"), event.env.PATH].join(path.delimiter)
+            }),
+          )
+          const settled = yield* executeTool(
+            registry,
+            call({ command: "venv-probe; command -v bin-probe || echo NO-BIN-PROBE" }),
+          )
+          expect(settled.content?.[0]).toEqual({ type: "text", text: "PROBE-OK\nNO-BIN-PROBE\n" })
+        }),
+      )
+    }),
+  )
+})
+
 describe("ShellTool stopped", () => {
   // Runs a foreground call the way a session step does, then stops it as the user does (through `cancel`), or
   // interrupts it as a server shutdown does.
