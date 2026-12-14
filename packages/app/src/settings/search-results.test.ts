@@ -55,7 +55,7 @@ describe("settings search index", () => {
     expect(targets({})).not.toContain("settings-zoom")
     expect(targets({})).not.toContain("settings-experimental-browser")
     expect(targets({})).not.toContain("settings-show-project-icon")
-    expect(targets({})).toContain("settings-tab-layout")
+    expect(targets({})).not.toContain("settings-tab-layout")
     expect(targets({ desktop: true })).toContain("settings-pinch-zoom")
     expect(targets({ desktop: true })).toContain("settings-zoom")
     expect(targets({ desktop: true })).not.toContain("settings-smooth-scrolling")

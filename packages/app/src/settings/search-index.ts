@@ -2,6 +2,7 @@ import type { SettingsPage } from "@opencode/plugin/gui"
 import type { useLanguage } from "@/runtime/i18n/language"
 import type { LocalProject } from "@/shell/state/layout"
 import { displayName } from "@opencode/ui/project-avatar"
+import { Brand } from "@opencode/util/brand"
 import { clientSettings, projectSettings, serverSettings } from "./search-catalog"
 import { pageIcons, pageLabels } from "./pages"
 import type { SettingsSearchResult } from "./search-results"
@@ -100,6 +101,8 @@ export function settingsSearchIndex(input: {
     if (entry.available === "browser" && !input.browser) return
 
     if (entry.available === "mobile" && !input.mobile) return
+
+    if (entry.available === "tab-layout" && Brand.tabLayout) return
     add(entry, { type: "root", tab: entry.tab, target: entry.target }, "")
   })
   plugins.forEach((item) => {

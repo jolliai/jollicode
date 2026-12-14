@@ -86,6 +86,8 @@ export type Info = {
   readonly pid: number
   /** Operating system start identity recorded for this PID. */
   readonly processIdentity?: string
+  /** Effective database path recorded by the managed service. Older registrations omit it. */
+  readonly databasePath?: string
   /** Copied from a service that did not take the shared database lease. */
   readonly legacyOwner?: true
   /** A replacement is still retiring its predecessor or binding its service port. */

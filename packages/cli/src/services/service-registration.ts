@@ -64,6 +64,7 @@ export const register = Effect.fnUntraced(function* (options: {
   readonly password: string
   readonly id: string
   readonly file: string
+  readonly databasePath?: Info["databasePath"]
   readonly interactionSocket?: string
   readonly interactionWindows?: Info["interactionWindows"]
   readonly shutdown: Effect.Effect<void>
@@ -75,6 +76,7 @@ export const register = Effect.fnUntraced(function* (options: {
     url: HttpServer.formatAddress(options.address),
     pid: process.pid,
     processIdentity: yield* Effect.promise(() => processIdentity(process.pid)),
+    databasePath: options.databasePath,
     password: options.password,
     ...(options.interactionSocket === undefined ? {} : { interactionSocket: options.interactionSocket }),
     ...(options.interactionWindows === undefined ? {} : { interactionWindows: options.interactionWindows }),
@@ -82,6 +84,7 @@ export const register = Effect.fnUntraced(function* (options: {
   const current = fs.readFileString(options.file).pipe(Effect.flatMap(decodeInfo))
   const owns = (found: Info) =>
     sameOwner(found, info) &&
+    found.databasePath === info.databasePath &&
     found.password === info.password &&
     found.interactionSocket === info.interactionSocket &&
     found.interactionWindows?.port === info.interactionWindows?.port &&

@@ -5,13 +5,13 @@ description: Use when writing, changing, reviewing, or debugging Playwright e2e 
 
 # App e2e tests
 
-Read `packages/app/e2e/AGENTS.md` and the Tests section of `packages/app/AGENTS.md` first. They define what to test, which locators to use, and how to assert. `packages/app/README.md` (E2E Testing) documents run modes and env vars. This skill covers what makes these tests slow or flaky in CI, which runs the suite as two shards per OS on 4-vCPU runners (`.github/workflows/check-test.yml:217-240`). Most races below were found on Windows.
+Read `packages/app/e2e/AGENTS.md` and the Tests section of `packages/app/AGENTS.md` first. They define what to test, which locators to use, and how to assert. `packages/app/README.md` (E2E Testing) documents run modes and env vars. The browser job in `.github/workflows/check-test.yml` runs the app suite as three shards.
 
 All paths below are relative to `packages/app` unless they start with `packages/`, `services/` or `.github/`.
 
 ## What a test runs against
 
-- **No opencode backend.** Each shard leg runs `bun --cwd packages/app test:e2e:built --shard=<n>/2` (`check-test.yml:287-292`). It builds once and starts one Bun static server, `e2e/utils/serve.ts`, on `127.0.0.1:${PLAYWRIGHT_PORT ?? 3000}`. All 5 workers share it (`playwright.config.ts:23-27`).
+- Each shard runs `bun --cwd packages/app test:e2e:built --shard=<n>/3`. It builds once and starts the Bun static server `e2e/utils/serve.ts` on `127.0.0.1:${PLAYWRIGHT_PORT ?? 3000}`. All five CI workers share that server.
   - `serve.ts` keeps vite preview's SPA fallback rules. Do not move built e2e back to vite preview. On case-insensitive file systems it synchronously reads the whole `dist/_assets` directory (about 3,100 files) for every asset request, so every worker's page loads wait in line.
 - **The API is an in-memory mock per page,** running in the test worker. `mockOpenCodeServer` (`e2e/utils/mock-server.ts:202`):
   - answers `page.route("**/api/**")` with an Effect HttpApi handler;
@@ -39,7 +39,7 @@ All paths below are relative to `packages/app` unless they start with `packages/
 
 - **Navigate once.** Every `goto` or `reload` is a cold load of the production bundle: about 150 requests per session open, about 125 of them static files. Each test has a new context, and any `page.route` disables the HTTP cache. Reach later states through the UI or through pushed events. Reload only when surviving a reload is the contract.
 - **Service workers are already blocked suite-wide** (`serviceWorkers: "block"`, `playwright.config.ts:66-67`). Do not add a per-file block; the 11 in `e2e/regression` are redundant.
-  - Production registers `/sw.js` on load (`src/entry.tsx:54-55`) and precaches about 1,600 files (`globPatterns: ["**/*"]`, `vite.pwa.ts:34`). `e2e/service-worker/` covers it under its own config. The main config ignores that directory (`playwright.config.ts:33-36`), and CI runs it after shard 2 (`check-test.yml:294-298`).
+  - Production registers `/sw.js` on load (`src/entry.tsx:54-55`) and precaches about 1,600 files (`globPatterns: ["**/*"]`, `vite.pwa.ts:34`). `e2e/service-worker/` covers it under its own config. The main config ignores that directory, and CI runs it after the last app shard.
   - Opt back in with `test.use({ serviceWorkers: "allow" })` only when the worker is the contract. It never controls the first load (`clientsClaim: false`, `vite.pwa.ts:26-28`). After a reload it can control the page, and page routes may then miss its requests.
   - Every built-mode page load logs Playwright's block warning. Console collectors must ignore it, as `captureConsoleWarnings` does (`e2e/utils/command-palette.ts:15-26`).
 - **Match new routes with a RegExp or a query-aware glob, not a function.**
@@ -66,7 +66,7 @@ Most of these rarely reproduce on an idle local machine.
 - **`goto` returns late, so a modal may already be open.**
   - `goto` waits for `load`, which can fire after the app is already interactive.
   - An open dialog sets `aria-hidden` on the app root, which hides everything behind it from role locators.
-  - What's New opens 500 ms after the changelog response, and it raced the Settings check in 11 of 36 Windows runs. Hold the request that opens a modal until readiness is asserted, as `startUpgraded` does (`whats-new.spec.ts:227-234`).
+  - If a request opens a dialog during startup, hold that request until the app has reached the state the test needs.
 - **`pauseAt(new Date())` right after `install()` can throw** "Cannot fast-forward to the past", because the installed clock starts slightly ahead of the runner's clock. Install at an explicit time and pause at an offset from it (`tabs.spec.ts:443-445`).
 - **A shortcut that does nothing is usually a product guard, not timing.** The global handler ignores keys while `dialog.active` (`src/shell/commands/command.tsx:489`). `active` is the top dialog that has not started closing (`packages/ui/src/context/dialog.tsx:52`, `:310-311`). A dialog that has started closing does not block keys during its 100 ms exit (`dialog.tsx:87`), but any open dialog does, including one you did not expect. Check that guard before you add a wait.
 - **Shortcut tests fail on local macOS; that is not a regression.**
@@ -89,7 +89,7 @@ Most of these rarely reproduce on an idle local machine.
   - A rename that the regex misses quietly puts the file back in `chromium` as that serial group.
   - `--project chromium`, UI mode and the VS Code extension's default project skip the file.
 - **In `chromium`, files are the scheduling unit.** `fullyParallel` is off unless `PLAYWRIGHT_FULLY_PARALLEL=1` (`:42`), so a file's tests run in order on one worker. A long file sets a floor and leaves an idle tail. New regressions go into the area's keeper file (`e2e/AGENTS.md`), so keep each case cheap.
-- **Shards split whole files by test count, not duration** (`check-test.yml:229-232`). The touch project queues last, so its tests always fall in shard 2. To reproduce a leg's schedule, pass the same `--shard`.
+- **Shards split whole files by test count**. The touch project queues last, so its tests fall in the last shard. To reproduce a leg's schedule, pass the same `--shard`.
 - **Worker-scoped options fork a worker.** `launchOptions`, `channel`, `headless`, `video`, `trace`, `screenshot` and `defaultBrowserType` give a file its own worker hash.
   - Playwright groups a project's files by worker hash in order of first appearance, so such a file runs after every default file in its project.
   - Use test-scoped options instead: `viewport`, `deviceScaleFactor`, `hasTouch`, `isMobile`, `userAgent`, `colorScheme`, `serviceWorkers`, `locale`.
@@ -105,9 +105,9 @@ Most of these rarely reproduce on an idle local machine.
 Run from `packages/app`:
 
 - [ ] Run in built mode, as CI does: `bun run test:e2e:built -- e2e/regression/<file>.spec.ts`. Dev mode serves unbundled modules, with the API on another origin (`playwright.config.ts:19-21`).
-- [ ] Use a free port when another worktree or agent may hold 3000: `PLAYWRIGHT_PORT=4310 bun run test:e2e:built -- ...`. Built runs never reuse a server, and `serve.ts` fails on a busy port. Stay below 49152 on Windows: it reserves ports from there up and hands them out for outgoing connections (`services/site/src/docs/content/cli/web.mdx:43`, `packages/client/test/fixture/service-fixture.ts:108-109`).
+- [ ] Use a free port when another worktree holds port 3000. Run `PLAYWRIGHT_PORT=4310 bun run test:e2e:built -- ...`. Managed runs require their own port. Windows reserves ports starting at 49152 for outgoing connections.
 - [ ] To repeat without rebuilding:
-  - build once with `VITE_OPENCODE_TEST_FIXTURES=1 bun run build`;
+  - build once with `VITE_OPENCODE_TEST_FIXTURES=1 VITE_OPENCODE_TEST_LAYOUTS=1 bun run build`;
   - keep `bun e2e/utils/serve.ts --host 127.0.0.1 --port 4310` running;
   - run `PLAYWRIGHT_BUILD=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:4310 bun run test:e2e -- ...`.
 - [ ] Repeat new or changed tests at CI concurrency without retries: `--repeat-each=10 --workers=5 --retries=0 -g "<title>"`. Run the file once with `PLAYWRIGHT_FULLY_PARALLEL=1` to prove that order does not matter.
@@ -118,12 +118,12 @@ Run from `packages/app`:
 - [ ] Check the cost on a noisy machine. Other agents add load, and local A/Bs at a load average of 20-35 were inconclusive.
   - Compare the medians of interleaved before/after runs at `--workers=5`, or the step durations in the report (`bun run test:e2e:report`).
   - Count every `goto` and `reload` you added.
-- [ ] `bun run typecheck:e2e` reports 2 existing errors: `timeline-stream.spec.ts:1822` and `:1825`. Add none. If you changed `playwright.config.ts`, update `test-browser/playwright-config.test.ts`.
+- [ ] Run `bun run typecheck:e2e`. If you changed `playwright.config.ts`, update `test-browser/playwright-config.test.ts`.
 
 ## When CI flakes
 
 - **Find it.** e2e runs on every push to dev and beta, on nightly and manual runs, and as the gate `release.yml` calls before a stable release. Pull requests never run it. On a push the `affected` gate still skips it when nothing in `@opencode/app` or `@opencode/stories`, or their workspace dependencies, changed (`.github/workflows/check-test.yml`).
-  - Each OS has the legs `app-1` and `app-2` (the shards), `session-ui-components` and `app-components`.
+  - The app shards are `app-1`, `app-2` and `app-3`. `session-ui-components` and `app-components` run separately.
   - The `e2e (linux)` and `e2e (windows)` checks only aggregate those legs.
   - A pass on retry leaves a leg green. Check each Windows shard report's Flaky list, and make sure your new tests are not on it.
 - **Download:** `gh run download <run-id> -n playwright-windows-app-2-1 -D <dir>`. Artifacts are named `playwright-<os>-<leg>-<run attempt>` (`check-test.yml:314-327`). App e2e results are in `<dir>/app/e2e/`.

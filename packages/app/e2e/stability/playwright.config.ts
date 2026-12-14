@@ -19,7 +19,7 @@ export default {
     ? {
         ...config.webServer,
         command: `bun run build && bun e2e/utils/serve.ts --host 127.0.0.1 --port ${port}`,
-        reuseExistingServer: false,
+        env: { ...config.webServer.env, VITE_OPENCODE_TEST_LAYOUTS: "0" },
       }
     : undefined,
   use: {

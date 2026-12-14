@@ -13,6 +13,7 @@ import { ServerConnection } from "../src/services/server-connection"
 import { ServiceConfig } from "../src/services/service-config"
 import { withEnv } from "../../core/test/fixture/env"
 import { isolatedEnv } from "./fixture/environment"
+import { tmpdir } from "./fixture/tmpdir"
 
 test("resolution groups Effect-native lifecycle operations only for the managed service", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-server-resolution-"))
@@ -85,6 +86,126 @@ test("service options only require a matching version when requested", async () 
     await fs.rm(root, { recursive: true, force: true })
   }
 })
+
+test.each([
+  { name: "reuses named prod without migrating the hashed entry", registration: "service-prod.json", staleHashed: true },
+  { name: "reuses named prod while an unrelated managed database starts", registration: "service-prod.json", unrelated: true },
+  { name: "waits for the current replacement instead of using named prod", registration: "service-prod.json", pending: true },
+  {
+    name: "notices a replacement reserved during the named prod health request",
+    registration: "service-prod.json",
+    pendingDuringProbe: true,
+  },
+  { name: "reuses an eligible hashed entry without migrating it", registration: "hashed" },
+  // A self-referential file symlink can require additional privileges on Windows.
+  ...(process.platform === "win32"
+    ? []
+    : [{ name: "reuses the current service even with a broken default path", registration: "service.json", brokenDefault: true }]),
+])("one-off discovery $name", async (scenario) => {
+  await using root = await tmpdir()
+  const state = path.join(root.path, "state", "jollicode")
+  const data = path.join(root.path, "data", "jollicode")
+  const database = path.join(data, "private.db")
+  if (scenario.brokenDefault) {
+    await fs.mkdir(data, { recursive: true })
+    await fs.symlink("jollicode.db", path.join(data, "jollicode.db"))
+  }
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch() {
+      if (scenario.pendingDuringProbe) await Bun.write(shared, JSON.stringify(pending))
+      return Response.json({ version: OPENCODE_VERSION, pid: process.pid, urls: [] })
+    },
+  })
+  const url = server.url.origin
+  const hash = ServiceConfig.legacyFilename("prod")
+  if (!hash) throw new Error("Expected a legacy prod filename")
+  const hashed = path.join(state, hash)
+  const shared = path.join(state, "service.json")
+  const registration = scenario.registration === "hashed" ? hashed : path.join(state, scenario.registration)
+  const info = { id: "one-off", pid: process.pid, version: OPENCODE_VERSION, url, password: "fixture" }
+  await Bun.write(registration, JSON.stringify(info))
+  using unavailable = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => Response.json({ version: OPENCODE_VERSION, pid: process.pid }, { status: 503 }),
+  })
+  const old = { ...info, id: "old", url: unavailable.url.origin }
+  if (scenario.staleHashed) await Bun.write(hashed, JSON.stringify(old))
+  const unrelated = { ...old, databasePath: path.join(data, "unrelated.db") }
+  if (scenario.unrelated) await Bun.write(shared, JSON.stringify(unrelated))
+  const pending = { ...old, id: "replacement", pending: true }
+  if (scenario.pending) await Bun.write(shared, JSON.stringify(pending))
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--define",
+      'OPENCODE_CHANNEL:"prod"',
+      path.join(import.meta.dir, "fixture/managed-client.ts"),
+      "--one-off",
+      "--resolve-only",
+    ],
+    {
+      env: isolatedEnv(root.path, { JOLLICODE_DB: database }),
+      stdout: "pipe",
+      stderr: "pipe",
+      signal: AbortSignal.timeout(20_000),
+    },
+  )
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ])
+  if (scenario.pending || scenario.pendingDuringProbe) {
+    expect(code, stderr).toBe(1)
+    expect(stderr).toContain("replacement is in progress")
+    expect(await Bun.file(shared).json()).toEqual(pending)
+    return
+  }
+  expect(code, stderr).toBe(0)
+  expect(JSON.parse(stdout)).toEqual({
+    url,
+    standalone: false,
+    managedLifecycle: scenario.registration === "service.json",
+    forwardSessionEnvironment: true,
+  })
+  expect(await Bun.file(database).exists()).toBe(false)
+  expect(await Bun.file(registration).json()).toEqual(info)
+  if (scenario.unrelated) expect(await Bun.file(shared).json()).toEqual(unrelated)
+  if (scenario.registration !== "service.json" && !scenario.unrelated)
+    expect(await Bun.file(shared).exists()).toBe(false)
+  if (scenario.staleHashed) expect(await Bun.file(hashed).json()).toEqual(old)
+})
+
+// Only an unprivileged POSIX process reliably observes permission denied on this symlink target.
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "standalone permits a private DB without probing an inaccessible default when there are no owners",
+  async () => {
+    await using root = await tmpdir()
+    const data = path.join(root.path, "data", "jollicode")
+    const restricted = path.join(root.path, "restricted")
+    const target = path.join(restricted, "old.db")
+    const database = path.join(data, "private.db")
+    await fs.mkdir(data, { recursive: true })
+    await Bun.write(target, "unavailable database fixture")
+    await fs.symlink(target, path.join(data, "jollicode.db"))
+    await fs.chmod(restricted, 0)
+    try {
+      await expect(fs.stat(path.join(data, "jollicode.db"))).rejects.toHaveProperty("code", "EACCES")
+      const global = Global.make({ data, state: path.join(root.path, "state"), config: path.join(root.path, "config") })
+      await Effect.runPromise(
+        withEnv({ JOLLICODE_DB: database }, () => ServiceConfig.assertStandaloneDatabase()).pipe(
+          Effect.provideService(Global.Service, global),
+          Effect.provide(NodeFileSystem.layer),
+        ),
+      )
+    } finally {
+      await fs.chmod(restricted, 0o700)
+    }
+  },
+)
 
 test("global --server and --standalone flags parse in any position for server-connecting commands and reject on local-only commands", async () => {
   const captured: Array<{

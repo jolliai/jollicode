@@ -31,7 +31,7 @@ Your app is ready to be deployed!
 
 ## E2E Testing
 
-Locally, Playwright starts the Vite dev server automatically via `webServer`, or reuses one already running at the configured address. The browser suite uses isolated API fixtures rather than a live opencode backend.
+Locally, Playwright starts a dedicated Vite dev server. If the default port is busy, set `PLAYWRIGHT_PORT` to a free port. The browser suite uses isolated API fixtures rather than a live opencode backend.
 
 ```bash
 bunx playwright install chromium
@@ -46,19 +46,21 @@ bun run test:e2e:built
 bun run test:e2e:built -- --grep "settings"
 ```
 
-To test an already-running dev server without starting or building a server:
+The browser regression suite retains Jolli branding and enables configurable layouts for the shared shell. Regular builds and the visual stability suite keep Jolli's fixed sidebar. The Jolli assignment fixtures run in the app component suite.
+
+Start an externally managed dev server for the regression suite with `VITE_OPENCODE_TEST_FIXTURES=1 VITE_OPENCODE_TEST_LAYOUTS=1`, then run:
 
 ```bash
 PLAYWRIGHT_BASE_URL=http://127.0.0.1:4444 bun run test:e2e
 ```
 
-For an already-running production build, also set `PLAYWRIGHT_BUILD=1` so the fixture API uses the app's origin:
+For an externally managed production build for the regression suite, run `VITE_OPENCODE_TEST_FIXTURES=1 VITE_OPENCODE_TEST_LAYOUTS=1 bun run build` and start the static server. Set `PLAYWRIGHT_BUILD=1` so the fixture API uses the app's origin:
 
 ```bash
 PLAYWRIGHT_BUILD=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:4444 bun run test:e2e
 ```
 
-External targets must use HTTP because fixture URLs use HTTP. `PLAYWRIGHT_BASE_URL` skips server startup and building in either mode.
+External targets must use HTTP because fixture URLs use HTTP. `PLAYWRIGHT_BASE_URL` skips server startup and building in either mode. For an external visual stability run, build with the fixture pages enabled and omit `VITE_OPENCODE_TEST_LAYOUTS`.
 
 Compiled CLI startup and service lifecycle coverage runs separately in CI via `packages/cli/script/service-smoke.ts`.
 

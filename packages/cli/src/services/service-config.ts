@@ -1,4 +1,5 @@
 import { Global } from "@opencode/util/global"
+import { BrandEnv } from "@opencode/util/brand-env"
 import { ServiceVersion } from "@opencode/util/service-version"
 import { sharesDefaultDatabase } from "@opencode/util/channel"
 import { Flock, processIdentity } from "@opencode/util/flock"
@@ -9,6 +10,7 @@ import { Effect, FileSystem, Option, Result, Schedule, Schema } from "effect"
 import { randomBytes } from "crypto"
 import path from "path"
 import { selfCommand } from "../util/process"
+import { databasePath, defaultDatabasePath, sameDatabase } from "../database-path"
 import { RemoteTunnel } from "./remote-tunnel"
 
 // The CLI's service configuration file, plus the Service.EnsureOptions binding that
@@ -40,17 +42,58 @@ export class InvalidError extends Schema.TaggedError<InvalidError>()("ServiceCon
   }
 }
 
+const DatabaseConflict = Schema.Struct({
+  path: Schema.String,
+  source: Schema.Literals(["reported", "channel-default", "unknown"]),
+})
+type DatabaseConflict = typeof DatabaseConflict.Type
+
 export class UnverifiedOwnerError extends Schema.TaggedError<UnverifiedOwnerError>()(
   "ServiceConfig.UnverifiedOwnerError",
-  { path: Schema.String, pid: Schema.Number, url: Schema.String },
+  {
+    path: Schema.String,
+    pid: Schema.Number,
+    url: Schema.String,
+    database: Schema.optional(DatabaseConflict),
+  },
 ) {
   override get message() {
+    const database = this.database ? describeDatabase(this.database) + " " : ""
     return (
       `Service PID ${this.pid} is still alive but its identity or health could not be verified at ${this.url}. ` +
-      `Check PID ${this.pid} in the OS process manager. If it is Jolli's background service, stop it there and retry. ` +
-      `If no Jolli service is using this database, move the stale registration ${this.path} aside and retry.`
+      database +
+      `Check PID ${this.pid} in the OS process manager. If it is the registered Jolli service, stop it and retry. ` +
+      `If you confirm that the registered Jolli service has stopped and no service is using its database, ` +
+      `move the stale registration ${this.path} aside and retry.`
     )
   }
+}
+
+class ActiveDatabaseOwner extends Schema.TaggedError<ActiveDatabaseOwner>()("ServiceConfig.ActiveDatabaseOwner", {
+  database: DatabaseConflict,
+  path: Schema.String,
+  pid: Schema.Number,
+  state: Schema.Literals(["ready", "waiting", "failed", "unresponsive"]),
+}) {
+  override get message() {
+    const owner = `Service PID ${this.pid} (${this.path})`
+    const database = describeDatabase(this.database)
+    if (this.state === "unresponsive")
+      return (
+        `${owner} did not return a usable health response. ${database} Retry when the service responds. ` +
+        "If the problem persists, run jollicode service stop for its channel before retrying."
+      )
+    if (this.state === "waiting")
+      return `${owner} is starting or stopping. ${database} Retry when it is ready or has stopped.`
+    return `${owner} is still running. ${database} Use that service or run jollicode service stop for its channel before retrying.`
+  }
+}
+
+function describeDatabase(database: DatabaseConflict) {
+  if (database.source === "reported") return `The service registered its database as ${database.path}.`
+  if (database.source === "channel-default")
+    return `${database.path} is the default database for the service's channel. Its actual database was not recorded.`
+  return `The service did not record its database, so separation from ${database.path} could not be confirmed.`
 }
 
 const keys = ["disabled", "remote", "hostname", "port", "password", "cors", "env"] as const
@@ -64,16 +107,20 @@ const decodeLegacy = Schema.decodeUnknownOption(
 const decodeRegistration = Schema.decodeUnknownEffect(Schema.fromJsonString(Service.Info))
 const encodeRegistration = Schema.encodeEffect(Schema.fromJsonString(Service.Info))
 type ServiceInfo = typeof Service.Info.Type
+const legacyProdRegistration = "service-prod.json"
 
 function sameRegistration(left: ServiceInfo, right: ServiceInfo) {
   return left.pid === right.pid && left.url === right.url && left.id === right.id
 }
 
 export function withRegistrationLock<A, E, R>(file: string, operation: Effect.Effect<A, E, R>) {
+  // Adoption and stop both operate on the old prod file and its shared successor.
+  const registration =
+    path.basename(file) === legacyProdRegistration ? path.join(path.dirname(file), filename("prod")) : file
   return Effect.acquireUseRelease(
     Effect.tryPromise((signal) =>
-      Flock.acquire(`service-registration:${file}`, {
-        dir: path.dirname(file),
+      Flock.acquire(`service-registration:${registration}`, {
+        dir: path.dirname(registration),
         processBound: true,
         signal,
       }),
@@ -252,46 +299,120 @@ export const adoptSharedRegistration = Effect.fnUntraced(function* (legacy: stri
   )
 })
 
-/** Before opening the shared DB, account for old owners even if their original file has been removed. */
-export const assertLegacyStopped = Effect.fnUntraced(function* (options: { readonly rejectPending?: boolean } = {}) {
-  const { fs, file, sharedLegacyRegistrationFile } = yield* paths
-  if (sharedLegacyRegistrationFile === undefined) return
-  const registration = (name: string) => fs.readFileString(name).pipe(Effect.flatMap(decodeRegistration), Effect.option)
-  const current = yield* registration(file)
-  const legacy = yield* registration(sharedLegacyRegistrationFile)
-  if (Option.isSome(legacy)) {
-    const owner = Option.isSome(current) && sameRegistration(current.value, legacy.value) ? current.value : legacy.value
-    if (yield* ownerStillRunning(owner)) return yield* Effect.fail(unverifiedOwner(sharedLegacyRegistrationFile, owner))
-  }
-  if (
-    options.rejectPending &&
-    Option.isSome(current) &&
-    current.value.pending &&
-    (yield* ownerStillRunning(current.value))
+const readRegistration = Effect.fnUntraced(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem
+  const text = yield* fs.readFileString(file).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.undefined,
+    ),
   )
-    return yield* Effect.fail(new Error("A background service replacement is in progress. Retry when it is ready."))
-  if (
-    Option.isSome(current) &&
-    !(current.value.pending && current.value.pid === process.pid) &&
-    (current.value.legacyOwner || !current.value.processIdentity)
-  ) {
-    // Pre-9A ordinary shared registrations also referenced an unleased database.
-    // Keep an identityless claim while its PID is live, even if the service cannot answer a health probe.
-    if (yield* ownerStillRunning(current.value)) return yield* Effect.fail(unverifiedOwner(file, current.value))
-    yield* cleanupRegistration(file, current.value)
+  if (text === undefined) return undefined
+  return yield* decodeRegistration(text).pipe(Effect.orElseSucceed(() => undefined))
+})
+
+/** Protect managed startup from pre-9A owners, which did not hold the database lease. */
+export const assertLegacyStopped = Effect.fnUntraced(function* () {
+  const global = yield* Global.Service
+  const currentFile = path.join(global.state, filename("prod"))
+  const legacyFile = path.join(global.state, legacyProdRegistration)
+  const current = yield* readRegistration(currentFile)
+  const legacy = yield* readRegistration(legacyFile)
+  if (legacy) {
+    const owner = current && sameRegistration(current, legacy) ? current : legacy
+    if (yield* ownerStillRunning(owner)) return yield* Effect.fail(unverifiedOwner(legacyFile, owner))
+    yield* cleanupRegistration(legacyFile, legacy)
+  }
+  if (!current || (current.pending && current.pid === process.pid)) return
+  if (current.processIdentity && !current.legacyOwner) return
+  if (yield* ownerStillRunning(current)) return yield* Effect.fail(unverifiedOwner(currentFile, current))
+  yield* cleanupRegistration(currentFile, current)
+})
+
+/** Stdio may share a steady managed database, but cannot join a legacy or transitional owner. */
+export const assertStandaloneDatabase = Effect.fnUntraced(function* () {
+  const global = yield* Global.Service
+  const database = databasePath(global.data)
+  if (database === ":memory:") return
+  const shared = filename("prod")
+  const sharedOwner = yield* readRegistration(path.join(global.state, shared))
+  const current = filename()
+  const hashed = legacyFilename()
+  const candidates = [
+    { name: legacyProdRegistration, channel: "prod", legacy: true },
+    { name: shared, channel: "prod", legacy: false },
+    ...(current !== shared ? [{ name: current, channel: OPENCODE_CHANNEL, legacy: false }] : []),
+    ...(hashed ? [{ name: hashed, channel: OPENCODE_CHANNEL, legacy: true }] : []),
+  ]
+
+  for (const candidate of candidates) {
+    const file = path.join(global.state, candidate.name)
+    const owner = candidate.name === shared ? sharedOwner : yield* readRegistration(file)
+    if (!owner) continue
+    const identity =
+      candidate.name === legacyProdRegistration && sharedOwner && sameRegistration(sharedOwner, owner)
+        ? sharedOwner
+        : owner
+    const liveness = yield* ownerLiveness(identity)
+    if (liveness === "gone") continue
+    const conflict = yield* databaseConflict(global, candidate.channel, identity)
+    if (!conflict) continue
+    if (owner.pending) return yield* Effect.fail(replacementInProgress())
+    const found = URL.canParse("/api/info", owner.url) ? yield* Service.incumbent({ file, expected: owner }) : undefined
+    const modern = !candidate.legacy && !owner.legacyOwner && Boolean(owner.processIdentity)
+    if (!found && !(modern && liveness === "verified"))
+      return yield* Effect.fail(unverifiedOwner(file, owner, conflict))
+    if (found?.state === "ready" && modern) continue
+    return yield* Effect.fail(
+      new ActiveDatabaseOwner({
+        database: conflict,
+        path: file,
+        pid: owner.pid,
+        state: found?.state ?? "unresponsive",
+      }),
+    )
   }
 })
 
-function unverifiedOwner(file: string, owner: ServiceInfo) {
-  return new UnverifiedOwnerError({ path: file, pid: owner.pid, url: owner.url })
+const databaseConflict = Effect.fnUntraced(function* (global: Global.Interface, channel: string, owner: ServiceInfo) {
+  const database = databasePath(global.data)
+  if (database === ":memory:" || owner.databasePath === ":memory:") return
+  const reported = registeredDatabasePath(owner)
+  const expected = reported ?? defaultDatabasePath(global.data, channel)
+  const matches = yield* sameDatabase(database, expected)
+  // A saved config or a channel default cannot rule out an environment override in a running process.
+  if (reported && !matches) return
+  const source = reported ? "reported" : matches ? "channel-default" : "unknown"
+  return { path: matches ? expected : database, source } as const
+})
+
+function registeredDatabasePath(owner: ServiceInfo) {
+  return owner.databasePath && path.isAbsolute(owner.databasePath) ? owner.databasePath : undefined
 }
 
-const ownerStillRunning = Effect.fnUntraced(function* (owner: ServiceInfo) {
-  if (!processAlive(owner.pid)) return false
-  if (owner.processIdentity === undefined) return true
+function replacementInProgress() {
+  return new Error("A background service replacement is in progress. Retry when it is ready.")
+}
+
+function unverifiedOwner(file: string, owner: ServiceInfo, conflict?: DatabaseConflict) {
+  const reported = registeredDatabasePath(owner)
+  return new UnverifiedOwnerError({
+    path: file,
+    pid: owner.pid,
+    url: owner.url,
+    database: conflict ?? (reported ? { path: reported, source: "reported" } : undefined),
+  })
+}
+
+const ownerLiveness = Effect.fnUntraced(function* (owner: ServiceInfo) {
+  if (!processAlive(owner.pid)) return "gone" as const
+  if (owner.processIdentity === undefined) return "unverified" as const
   const identity = yield* Effect.promise(() => processIdentity(owner.pid))
-  return identity === undefined || identity === owner.processIdentity
+  if (identity === undefined) return "unverified" as const
+  return identity === owner.processIdentity ? ("verified" as const) : ("gone" as const)
 })
+
+const ownerStillRunning = (owner: ServiceInfo) => ownerLiveness(owner).pipe(Effect.map((state) => state !== "gone"))
 
 /** Bind each stop attempt to one OS process, even after it drops its listener and registration. */
 export function verifyServiceOwner(file: string, owner: ServiceInfo) {
@@ -362,12 +483,57 @@ const paths = Effect.gen(function* () {
       ...(OPENCODE_CHANNEL === "prod" ? [path.join(global.config, "service-prod.json")] : []),
       ...(legacy ? [path.join(global.config, legacy)] : []),
     ],
-    sharedLegacyRegistrationFile: name === "service.json" ? path.join(global.state, "service-prod.json") : undefined,
+    sharedLegacyRegistrationFile: name === "service.json" ? path.join(global.state, legacyProdRegistration) : undefined,
     legacyRegistrationFiles: [
       ...(legacy ? [path.join(global.state, legacy)] : []),
       ...(name !== "service.json" && OPENCODE_CHANNEL !== "local" ? [path.join(global.state, "service.json")] : []),
     ],
     configFile: path.join(global.config, name),
+  }
+})
+
+export const discoverOneOff = Effect.fnUntraced(function* (checkVersion: boolean) {
+  const { file, sharedLegacyRegistrationFile, legacyRegistrationFiles } = yield* paths
+  const version = checkVersion ? ServiceVersion.requirements(OPENCODE_VERSION).version : undefined
+  const onReplacement = () =>
+    BrandEnv.get("DB") === ":memory:" ? Effect.undefined : Effect.fail(replacementInProgress())
+  const candidates = [
+    file,
+    ...(sharedLegacyRegistrationFile ? [sharedLegacyRegistrationFile] : []),
+    ...legacyRegistrationFiles,
+  ]
+  for (const candidate of candidates) {
+    const owner = yield* readRegistration(candidate)
+    if (!owner) continue
+    const current = candidate === file
+    if (!current && candidate !== sharedLegacyRegistrationFile && !registrationVersionBelongs(candidate, owner.version))
+      continue
+    const shared = candidate === sharedLegacyRegistrationFile ? yield* readRegistration(file) : undefined
+    const identity = shared && sameRegistration(shared, owner) ? shared : owner
+    if (!(yield* ownerStillRunning(identity))) continue
+    if (current && owner.pending) return yield* onReplacement()
+    if (!URL.canParse("/api/info", owner.url)) continue
+    const options = { file: candidate, version }
+    const found = yield* Service.incumbent({ file: candidate, expected: owner })
+    if (!found) continue
+    if (owner.pending) return yield* onReplacement()
+    if (found.state !== "ready") {
+      const global = yield* Global.Service
+      const channel =
+        candidate === sharedLegacyRegistrationFile || path.basename(candidate) === filename("prod")
+          ? "prod"
+          : OPENCODE_CHANNEL
+      const conflict = yield* databaseConflict(global, channel, identity)
+      if (!conflict) continue
+      return yield* Effect.fail(
+        new ActiveDatabaseOwner({ database: conflict, path: candidate, pid: owner.pid, state: found.state }),
+      )
+    }
+    if (version && (found.version === undefined || !version(found.version))) continue
+    // The managed client may reserve a replacement while the legacy health request is in flight.
+    const latest = current ? undefined : yield* readRegistration(file)
+    if (latest?.pending && (yield* ownerStillRunning(latest))) return yield* onReplacement()
+    return { endpoint: found.endpoint, options, current }
   }
 })
 
@@ -410,10 +576,12 @@ export const registrationFile = Effect.fnUntraced(function* (input: { readonly m
   return file
 })
 
-export const options = Effect.fnUntraced(function* (input: { readonly checkVersion?: boolean } = {}) {
+export const options = Effect.fnUntraced(function* (
+  input: { readonly checkVersion?: boolean; readonly file?: string } = {},
+) {
   const requirements = ServiceVersion.requirements(OPENCODE_VERSION)
   return {
-    file: yield* registrationFile(),
+    file: input.file ?? (yield* registrationFile()),
     version: input.checkVersion ? requirements.version : undefined,
     allowReplacement: requirements.allowReplacement,
     ...ownerChecks,

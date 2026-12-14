@@ -41,6 +41,7 @@ export interface Lifecycle<E = never, R = never> {
     address: NetAddress.SocketAddress,
     shutdown: Effect.Effect<void>,
     interactionPort?: number,
+    databasePath?: string,
   ) => Effect.Effect<Effect.Effect<void>, E, R>
 }
 
@@ -77,8 +78,10 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
   // JOLLI: service election protects managed/foreground owners, not the upstream stdio client's lifetime.
   const scope = yield* Scope.Scope
   const ownerScope = yield* Scope.fork(scope)
-  if (options.databaseOwner !== false)
-    yield* Database.acquireOwner(options.database).pipe(Effect.provideService(Scope.Scope, ownerScope))
+  const databasePath =
+    options.databaseOwner === false
+      ? undefined
+      : yield* Database.acquireOwner(options.database).pipe(Effect.provideService(Scope.Scope, ownerScope))
   // JOLLI: a release build ignores the Jolli developer overrides from a shell profile or a saved service environment.
   // Dropped before any layer is built, so no Jolli read of the environment ever sees them.
   if (options.experimental?.jolli?.release) {
@@ -150,7 +153,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
     return address && typeof address !== "string" ? address.port : undefined
   })
   if (lifecycle)
-    yield* lifecycle.onListen(bound.http.address, shutdown.open.pipe(Effect.asVoid), privatePort).pipe(
+    yield* lifecycle.onListen(bound.http.address, shutdown.open.pipe(Effect.asVoid), privatePort, databasePath).pipe(
       Effect.flatMap((cleanup) =>
         Effect.addFinalizer(() => Scope.close(bound.scope, Exit.void).pipe(Effect.andThen(cleanup))),
       ),
@@ -177,13 +180,18 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
           password,
         },
         urls,
-        interactivePrompt || interactionSocket || interactionWindowsKey
-          ? [
-              PermissionConstraints.confirmationChannelNode.replace(
-                Layer.succeed(PermissionConstraints.ConfirmationChannel, true),
-              ),
-            ]
-          : [],
+        [
+          ...(databasePath === undefined
+            ? []
+            : [Database.node.replace(Database.configured(routeOptions.database, databasePath))]),
+          ...(interactivePrompt || interactionSocket || interactionWindowsKey
+            ? [
+                PermissionConstraints.confirmationChannelNode.replace(
+                  Layer.succeed(PermissionConstraints.ConfirmationChannel, true),
+                ),
+              ]
+            : []),
+        ],
       ).pipe(Layer.provideMerge(NodeHttpServer.layerHttpServices)),
       applicationScope,
     )

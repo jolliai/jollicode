@@ -218,13 +218,16 @@ jobs:
         quarantine: ${{ fromJSON(inputs.quarantine && '[true]' || '[false]') }}
         # Playwright splits whole spec files across shards by test count, not duration. Every app-N
         # entry must use the same total, and the entries must cover 1..total. The service worker suite
-        # reuses shard 2's production build. Each component suite runs in its own leg, so the
+        # runs after the last app shard. Each component suite runs in its own leg, so the
         # two suites' story servers and test time are not added up on one runner.
         suite:
           - id: app-1
-            shard: 1/2
+            shard: 1/3
           - id: app-2
-            shard: 2/2
+            shard: 2/3
+          - id: app-3
+            shard: 3/3
+            service-worker: true
           - id: session-ui-components
           - id: app-components
     runs-on: ubuntu-24.04
@@ -281,7 +284,7 @@ jobs:
         timeout-minutes: ${{ (matrix.quarantine || github.ref == 'refs/heads/beta') && 10 || 15 }}
 
       - name: Verify service worker precaching and upgrades
-        if: matrix.suite.shard == '2/2' && !matrix.quarantine
+        if: matrix.suite.service-worker && !matrix.quarantine
         working-directory: packages/app
         run: bunx playwright test --config e2e/service-worker/playwright.config.ts
         timeout-minutes: 5
