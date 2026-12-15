@@ -23,6 +23,7 @@ import { ShellSelect } from "../../shell/select.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import { ConfigMarkdown } from "../markdown.js"
 import { ConfigEntryObserver } from "./entry-observer.js"
+import { Isolation } from "../../isolation.js"
 import { ProtectedPaths } from "../../isolation/paths.js"
 import { ProtectedFile } from "../../isolation/file.js"
 
@@ -35,9 +36,12 @@ export const Plugin = define({
     const config = yield* Config.Service
     const fs = yield* FSUtil.Service
     const paths = yield* ProtectedPaths.Service
+    const managed = Isolation.managed(yield* Isolation.Service)
     const loadEntry = Effect.fnUntraced(function* (entry: Entry) {
       if (entry.type === "document") return [{ commands: entry.info.commands }]
       if (entry.type !== "directory") return []
+      // JOLLI: a managed service loads no commands from project directories (v1 #99).
+      if (entry.scope === "project" && managed) return []
       const commands = yield* loadDirectory(fs, paths, entry.path)
       return [{ commands: Object.fromEntries(commands.map((command) => [command.name, command.info])) }]
     })
@@ -61,6 +65,8 @@ export const Plugin = define({
     yield* ctx.command.transform((editor) => {
       for (const document of loaded.documents) {
         for (const [name, command] of Object.entries(document.commands ?? {})) {
+          // JOLLI: configured commands cannot replace a managed service's built-in init and review commands.
+          if (managed && builtins.has(name)) continue
           const subagent = command.subagent ?? command.subtask
           editor.add({
             name,
@@ -93,11 +99,15 @@ export const Plugin = define({
                   location,
                   processes,
                   shell,
-                  beforeShell: JolliSessionGate.protectedSession(store, input.sessionID).pipe(
-                    Effect.flatMap((protectedSession) =>
-                      protectedSession ? Effect.fail(new Error("课程会话的命令模板不能执行 shell。")) : Effect.void,
-                    ),
-                  ),
+                  beforeShell: managed
+                    ? Effect.fail(
+                        new Error("Managed Jolli Code does not run shell commands embedded in command templates."),
+                      )
+                    : JolliSessionGate.protectedSession(store, input.sessionID).pipe(
+                        Effect.flatMap((protectedSession) =>
+                          protectedSession ? Effect.fail(new Error("课程会话的命令模板不能执行 shell。")) : Effect.void,
+                        ),
+                      ),
                 })
                 if (runSubagent) {
                   const parent = yield* sessions.get(input.sessionID)
@@ -152,6 +162,8 @@ export const Plugin = define({
     })
   }),
 })
+
+const builtins = new Set(["init", "review"])
 
 // Keep in sync with the loadDirectory scan pattern and the name-strip regex in decode.
 const sourceDirectories = ["command", "commands"] as const

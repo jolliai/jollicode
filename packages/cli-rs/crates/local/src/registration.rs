@@ -22,6 +22,9 @@ pub struct Registration {
     pub pid: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    /// JOLLI: started by the managed launcher (`managed: true`, the only value the schema accepts).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub managed: bool,
 }
 
 // Keeps the password out of logs.
@@ -33,14 +36,15 @@ impl fmt::Debug for Registration {
             .field("url", &self.url)
             .field("pid", &self.pid)
             .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("managed", &self.managed)
             .finish()
     }
 }
 
 impl Registration {
     /// Parses registration text; `None` when it does not match the schema: `url` a string, `pid` a
-    /// positive integer (`3.0` counts, as in JavaScript), and the optional fields absent or strings
-    /// (`null` fails, as with `Schema.optional`).
+    /// positive integer (`3.0` counts, as in JavaScript), the optional fields absent or strings
+    /// (`null` fails, as with `Schema.optional`), and `managed` absent or `true` (`Schema.Literal(true)`).
     pub fn parse(text: &str) -> Option<Self> {
         let value: serde_json::Map<String, serde_json::Value> = serde_json::from_str(text).ok()?;
         let optional = |key: &str| match value.get(key) {
@@ -56,6 +60,11 @@ impl Registration {
             url: value.get("url")?.as_str()?.to_string(),
             pid: pid as u32,
             password: optional("password")?,
+            managed: match value.get("managed") {
+                None => false,
+                Some(serde_json::Value::Bool(true)) => true,
+                Some(_) => return None,
+            },
         })
     }
 
@@ -134,6 +143,17 @@ mod tests {
     }
 
     // The schema is `channel_and_registration_match_typescript`'s (tests/interop.rs).
+    #[test]
+    fn managed_is_absent_or_true() {
+        let parse = |managed: &str| Registration::parse(&format!(r#"{{"url":"http://x","pid":3{managed}}}"#));
+        assert!(!parse("").unwrap().managed);
+        assert!(parse(r#","managed":true"#).unwrap().managed);
+        for invalid in [r#","managed":false"#, r#","managed":"true""#, r#","managed":null"#] {
+            assert_eq!(parse(invalid), None, "{invalid}");
+        }
+        assert_eq!(serde_json::to_value(parse("").unwrap()).unwrap().get("managed"), None);
+    }
+
     #[test]
     fn debug_redacts_the_password() {
         let ok = Registration::parse(r#"{"url":"http://x","pid":3,"password":"hunter2"}"#).unwrap();

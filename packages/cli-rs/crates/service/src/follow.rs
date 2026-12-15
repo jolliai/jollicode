@@ -316,6 +316,7 @@ mod tests {
             url: url.to_owned(),
             pid: 9,
             password: None,
+            managed: false,
         };
         let probe = crate::probe::probe(server.as_ref(), &registration, std::time::Duration::from_secs(1)).await;
         assert!(probe.service.is_none() && !probe.timed_out);

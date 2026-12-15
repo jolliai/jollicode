@@ -56,11 +56,21 @@ pub struct Options {
     /// loop.
     pub version: Option<String>,
     pub timing: Timing,
+    /// JOLLI: this client was started by the managed launcher; it never replaces a service whose managed state differs.
+    pub managed: bool,
 }
 
 impl Options {
     pub fn new(file: PathBuf, state: PathBuf, ts: &TsCommand) -> Self {
-        Self { file, state, command: ts.service(), env: Vec::new(), version: None, timing: Timing::default() }
+        Self {
+            file,
+            state,
+            command: ts.service(),
+            env: Vec::new(),
+            version: None,
+            timing: Timing::default(),
+            managed: false,
+        }
     }
 }
 
@@ -164,6 +174,9 @@ impl Run<'_> {
                     Ok(Some(Ensured { service, file }))
                 }
                 Decision::Replace { handoff } => {
+                    if let Some(refusal) = probe::managed_refusal(service.registration.managed, self.options.managed) {
+                        return Err(Error(refusal.to_owned()));
+                    }
                     self.replace(&service, handoff).await;
                     Ok(None)
                 }

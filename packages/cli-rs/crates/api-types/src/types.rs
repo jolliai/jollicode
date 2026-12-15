@@ -7476,6 +7476,16 @@ pub struct CredentialRemoveInput {
     pub credential_id: CredentialID,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliServicePolicy {
+    pub managed: bool,
+    #[serde(rename = "policyVersion")]
+    pub policy_version: i64,
+}
+
+/// Output of `Client::experimental_jolli_policy_get`.
+pub type ExperimentalJolliPolicyGetOutput = JolliServicePolicy;
+
 /// Input of `Client::experimental_jolli_course_list`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExperimentalJolliCourseListInput {

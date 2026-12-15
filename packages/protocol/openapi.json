@@ -8713,6 +8713,48 @@
         "summary": "Activate credential"
       }
     },
+    "/api/experimental/jolli/policy": {
+      "get": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.policy.get",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.ServicePolicy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.ServicePolicy"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read whether this service was started as a managed Jolli service, and its policy version. Experimental: may change without compatibility guarantees.",
+        "summary": "Read whether this service was started as a managed Jolli service, and its policy version"
+      }
+    },
     "/api/experimental/jolli/course": {
       "get": {
         "tags": ["jolli"],
@@ -26898,6 +26940,21 @@
             "additionalProperties": false
           }
         ]
+      },
+      "Jolli.ServicePolicy": {
+        "type": "object",
+        "properties": {
+          "managed": {
+            "type": "boolean"
+          },
+          "policyVersion": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["managed", "policyVersion"],
+        "additionalProperties": false
       },
       "Jolli.SessionReader": {
         "anyOf": [

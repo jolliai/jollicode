@@ -34,6 +34,7 @@ import { Credential } from "../credential.js"
 import { Bus } from "../bus.js"
 import { Environment } from "../environment/index.js"
 import { Flag } from "../flag.js"
+import { Isolation } from "../isolation.js"
 import { Form } from "../form.js"
 import { Integration } from "../integration.js"
 import { KeyedMutex } from "../effect/keyed-mutex.js"
@@ -527,6 +528,7 @@ export const layer = (options?: Options) =>
       const credentials = yield* Credential.Service
       const fetch = yield* FetchHttpClient.Fetch
       const pool = yield* McpPool.Service
+      const managed = Isolation.managed(yield* Isolation.Service)
       const root = yield* Effect.scope
       const fork = yield* FiberSet.makeRuntime<never, void, never>()
       // Server scopes close in parallel on shutdown, so one slow server's stop grace does not delay
@@ -1102,7 +1104,16 @@ export const layer = (options?: Options) =>
           ([server]) => Effect.logWarning("ignoring configured MCP server in a reserved namespace", { server }),
           { discard: true },
         )
-        const servers = new Map(configured.filter(([name]) => !McpBuiltin.reserved(name)))
+        // JOLLI: a managed service never starts a local MCP process, whether configured or added at runtime.
+        const local = managed ? configured.filter(([, server]) => server.type === "local") : []
+        yield* Effect.forEach(
+          local,
+          ([server]) => Effect.logWarning("ignoring local MCP server in a managed service", { server }),
+          { discard: true },
+        )
+        const servers = new Map(
+          configured.filter(([name, server]) => !McpBuiltin.reserved(name) && !(managed && server.type === "local")),
+        )
         if (!booted) {
           booted = true
           const started = yield* Clock.currentTimeMillis
@@ -1482,6 +1493,7 @@ export function configured(options?: Options) {
       Integration.node,
       Credential.node,
       Flag.node,
+      Isolation.node,
       httpFetch,
       McpPool.node,
     ],

@@ -8,6 +8,7 @@ import { OPENCODE_VERSION } from "../version"
 import { Effect, Option, Redacted } from "effect"
 import { Server, Standalone } from "../commands/commands"
 import { Env } from "../env"
+import { ManagedLauncher } from "./managed-launcher"
 import { ServiceConfig } from "./service-config"
 import { start } from "./standalone"
 import { errorMessage } from "../util/error"
@@ -38,7 +39,17 @@ export type Resolved = {
   ) => ReturnType<OpenCodeClient["rpc"]["call"]>
 }
 
+/**
+ * Resolves the target service. A managed launcher then confirms the service's frozen policy before the caller creates
+ * a project Location, loads extensions or sends any course request.
+ */
 export const resolve = Effect.fn("cli.server-connection.resolve")(function* (args: Args = {}) {
+  const resolved = yield* target(args)
+  if (ManagedLauncher.requested()) yield* ManagedLauncher.check(resolved.endpoint)
+  return resolved
+})
+
+const target = Effect.fnUntraced(function* (args: Args) {
   const serverFlag = yield* Effect.serviceOption(Server).pipe(Effect.map(Option.flatten))
   const standaloneFlag = yield* Effect.serviceOption(Standalone)
   const server = args.server ?? Option.getOrUndefined(serverFlag)
@@ -168,10 +179,13 @@ const startStandalone = Effect.fnUntraced(function* (interactive?: boolean) {
 })
 
 function managedService(options: EnsureOptions) {
+  // A replacement or reconnected service is checked again: it may not be the service that passed before.
+  const verify = (endpoint: Endpoint) =>
+    ManagedLauncher.requested() ? ManagedLauncher.check(endpoint).pipe(Effect.as(endpoint)) : Effect.succeed(endpoint)
   return {
-    reconnect: () => Service.ensure({ ...options, reconnect: true }),
+    reconnect: () => Service.ensure({ ...options, reconnect: true }).pipe(Effect.flatMap(verify)),
     restart: (input: Pick<RestartOptions, "onReuse"> = {}) =>
-      Service.restart({ ...options, ...input, pty: "handoff" }).pipe(Effect.asVoid),
+      Service.restart({ ...options, ...input, pty: "handoff" }).pipe(Effect.flatMap(verify), Effect.asVoid),
   }
 }
 
@@ -185,7 +199,15 @@ export const shutdownPersistentPty = Effect.fn("cli.server-connection.shutdown-p
 })
 
 const resolveManaged = Effect.fnUntraced(function* (options: EnsureOptions, mismatch: NonNullable<Args["mismatch"]>) {
-  if (mismatch === "replace") return yield* Service.ensure(options)
+  if (mismatch === "replace") {
+    // JOLLI: a managed launcher may replace an outdated managed service, never a running unmanaged one. A ready one is
+    // named here; `ensure` refuses any other unmanaged registration, starting or not.
+    const existing = ManagedLauncher.requested()
+      ? yield* Service.discover({ ...options, version: undefined })
+      : undefined
+    if (existing) yield* ManagedLauncher.check(existing)
+    return yield* Service.ensure(options)
+  }
   if (mismatch === "ignore") return yield* Service.ensure({ ...options, version: undefined })
 
   const compatible = yield* Service.discover(options)

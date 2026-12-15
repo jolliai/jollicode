@@ -8,7 +8,7 @@
 
 插件在 `app` 槽位的渲染函数里取得宿主 hooks；`setup` 和命令回调没有 Solid owner，不能直接调用 `useClient()`。宿主 client 以 getter 读取，托管服务重连后不会过期（`plugin/api.tsx` 的 `client` 也改为 getter）。
 
-命令与槽位都注册，用 `data.location.flag()` 响应式控制：`jolli_login` 关闭时全部隐藏；`jolli_session` 关闭时只保留登录与登出。两者在发布构建中默认关闭，`jolli_session` 是 opt-in。客户端能读到它们，是因为阶段四已把两者列入 `ConfigFlag.ui`；本阶段不改 `flag.ts`。开关按当前 Location 读取，与 Core 的课程准入和阶段六的开聊端点一致；两个开关做了 memo，Location 或 flag 刷新而结果不变时不会重读目录。
+命令与槽位都注册，用 `data.location.flag()` 响应式控制：`jolli_login` 关闭时全部隐藏；`jolli_session` 关闭时只保留登录与登出。`jolli_session` 在发布构建中默认关闭且是 opt-in；`jolli_login` 在发布构建和受管服务中始终开启（`Isolation.locked`），只在 local/dev 构建可关闭。客户端能读到它们，是因为阶段四已把两者列入 `ConfigFlag.ui`；本阶段不改 `flag.ts`。开关按当前 Location 读取，与 Core 的课程准入和阶段六的开聊端点一致；两个开关做了 memo，Location 或 flag 刷新而结果不变时不会重读目录。
 
 | 命令                | 斜杠                          | 条件                         |
 | ------------------- | ----------------------------- | ---------------------------- |

@@ -56,6 +56,16 @@ const StartResult = Schema.Union([
 export const makeJolliGroup = <I extends HttpApiMiddleware.AnyId, S>(sessionLocationMiddleware: Context.Key<I, S>) =>
   HttpApiGroup.make("server.jolli")
     .add(
+      HttpApiEndpoint.get("policy.get", `${root}/policy`, {
+        success: Jolli.ServicePolicy,
+      }).annotateMerge(
+        documentation(
+          "policy.get",
+          "Read whether this service was started as a managed Jolli service, and its policy version",
+        ),
+      ),
+    )
+    .add(
       HttpApiEndpoint.get("course.list", `${root}/course`, {
         query: Schema.Struct({ fresh: BooleanFromString.pipe(Schema.optional) }),
         success: Jolli.Catalog,

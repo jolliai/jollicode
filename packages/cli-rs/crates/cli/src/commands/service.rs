@@ -11,6 +11,7 @@ use opencode_local::service_config::{Edit, ServiceConfig};
 use opencode_service::connect::{self, Env};
 use opencode_service::delegate;
 use opencode_service::discover::{self, Found};
+use opencode_service::probe;
 use opencode_service::stop::{self, Poll, Pty};
 use opencode_service::ts_command::TsCommand;
 use opencode_util::error;
@@ -101,15 +102,25 @@ impl Local {
     /// else the client channel's. No explicit daemon shutdown: stopping without a handoff drops the daemon's
     /// owner, which stops it with its processes.
     pub async fn stop(&self) -> error::Result<()> {
-        let file = match discover::discover(self.transport.as_ref(), &self.paths, self.env.channel.as_deref()).await {
-            Ok(found) => found.file,
-            Err(missing) => missing.pending.unwrap_or_else(|| self.file()),
-        };
-        stop::stop(self.transport.clone(), &file, Pty::Clear, Poll::default()).await?;
+        stop::stop(self.transport.clone(), &self.stopped().await, Pty::Clear, Poll::default()).await?;
         Ok(())
     }
 
+    // The registration `stop` stops.
+    async fn stopped(&self) -> PathBuf {
+        match discover::discover(self.transport.as_ref(), &self.paths, self.env.channel.as_deref()).await {
+            Ok(found) => found.file,
+            Err(missing) => missing.pending.unwrap_or_else(|| self.file()),
+        }
+    }
+
     async fn restart(&self) -> error::Result<String> {
+        // JOLLI: a restart would hand the service to the other side of the managed launcher boundary.
+        if let Some(registered) = registration::read(&self.stopped().await)
+            && let Some(refusal) = probe::managed_refusal(registered.managed, self.env.managed)
+        {
+            return Err(error::Error::msg(refusal));
+        }
         self.stop().await?;
         Ok(self.ensure().await?.service.endpoint.url)
     }

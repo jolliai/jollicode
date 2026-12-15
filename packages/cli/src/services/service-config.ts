@@ -1,4 +1,5 @@
 import { Global } from "@opencode/util/global"
+import { Brand } from "@opencode/util/brand"
 import { BrandEnv } from "@opencode/util/brand-env"
 import { ServiceVersion } from "@opencode/util/service-version"
 import { sharesDefaultDatabase } from "@opencode/util/channel"
@@ -12,6 +13,7 @@ import path from "path"
 import { selfCommand } from "../util/process"
 import { databasePath, defaultDatabasePath, sameDatabase } from "../database-path"
 import { RemoteTunnel } from "./remote-tunnel"
+import { ManagedLauncher } from "./managed-launcher"
 
 // The CLI's service configuration file, plus the Service.EnsureOptions binding that
 // points the client package's service operations at this CLI: which
@@ -540,10 +542,21 @@ export const discoverOneOff = Effect.fnUntraced(function* (checkVersion: boolean
 // Clients find the service at its registration under XDG_STATE_HOME. A saved value would move the
 // registration away from them, and children of the service (tool shells, a relaunched Desktop) would
 // look for it in the wrong place, so the service keeps the state directory it was launched with.
+// JOLLI: whether a service is managed comes from its launcher's own environment alone, never from saved settings.
 export function processEnv(env: Info["env"]) {
   if (env === undefined) return undefined
-  const { XDG_STATE_HOME: _state, ...rest } = env
-  return rest
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !launchOnly(key)))
+}
+
+const launchOnlyKeys = new Set([
+  "XDG_STATE_HOME",
+  Brand.envPrefix + "MANAGED_CLI",
+  BrandEnv.legacyPrefix + "MANAGED_CLI",
+])
+
+// Windows environment names ignore case, so a child reads `jollicode_managed_cli` as the mark too.
+function launchOnly(key: string) {
+  return launchOnlyKeys.has(process.platform === "win32" ? key.toUpperCase() : key)
 }
 
 export const registrationFile = Effect.fnUntraced(function* (input: { readonly migrate?: boolean } = {}) {
@@ -584,6 +597,8 @@ export const options = Effect.fnUntraced(function* (
     file: input.file ?? (yield* registrationFile()),
     version: input.checkVersion ? requirements.version : undefined,
     allowReplacement: requirements.allowReplacement,
+    // JOLLI: a managed launcher and an ordinary client never replace each other's service.
+    managed: ManagedLauncher.requested(),
     ...ownerChecks,
     env: processEnv((yield* read()).env),
     command: [...selfCommand(), "serve", "--service"],
@@ -735,6 +750,9 @@ export const set = Effect.fn("cli.service-config.set")(function* (key: string, v
     }
     case "env": {
       if (nestedValue === undefined) throw new Error("Usage: jollicode service set env <key> <value>")
+      // Refused before stopping anything: the service would never read it.
+      if (launchOnly(value))
+        throw new Error(`${value} comes from the process that starts the service and cannot be saved for it`)
       yield* Service.stop(yield* options())
       const existing = yield* read()
       yield* write({ ...existing, env: { ...existing.env, [value]: nestedValue } })

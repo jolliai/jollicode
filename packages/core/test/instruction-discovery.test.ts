@@ -26,6 +26,8 @@ import { testEffect } from "./lib/effect"
 import { host } from "./plugin/host"
 
 const it = testEffect(Layer.empty)
+// Creating file symlinks can require elevated privileges on Windows.
+const posix = process.platform === "win32" ? it.live.skip : it.live
 
 const instructionLayer = (input: {
   config?: string
@@ -36,7 +38,7 @@ const instructionLayer = (input: {
   http?: HttpClient.HttpClient
   project?: boolean
   claude?: boolean
-  isolation?: boolean
+  isolation?: boolean | readonly string[]
 }) => {
   const watcher = Watcher.testLayer
   const config = Config.testLayer(input.instructions ? [configured(input.instructions)] : [])
@@ -51,6 +53,7 @@ const instructionLayer = (input: {
         Location.node,
         Watcher.node,
         ProtectedPaths.node,
+        Isolation.node,
       ]),
       [
         Config.node.replace(config),
@@ -335,6 +338,52 @@ describe("ConfigInstructionPlugin.Plugin", () => {
             }),
           ),
         )
+      }),
+    ),
+  )
+
+  // JOLLI: v1 #99 managed instruction paths.
+  posix("keeps a managed service's instructions inside the project", () =>
+    tmpdirScoped().pipe(
+      Effect.flatMap((tmp) => {
+        const home = path.join(tmp.path, "home")
+        const project = path.join(home, "project")
+        const outside = path.join(tmp.path, "outside.md")
+        const load = (isolation: readonly string[]) =>
+          Effect.gen(function* () {
+            const discovery = yield* start()
+            return (yield* readInitial(yield* discovery.load())).text
+          }).pipe(
+            Effect.provide(
+              instructionLayer({
+                config: path.join(tmp.path, "config"),
+                home,
+                isolation,
+                instructions: ["linked.md", "notes.md"],
+                locationServiceLayer: Layer.succeed(
+                  Location.Service,
+                  Location.Service.of(location({ directory: AbsolutePath.make(project) })),
+                ),
+              }),
+            ),
+          )
+        return Effect.gen(function* () {
+          yield* Effect.promise(async () => {
+            await Bun.write(path.join(home, "AGENTS.md"), "above the project")
+            await Bun.write(path.join(project, "AGENTS.md"), "project rules")
+            await Bun.write(path.join(project, "notes.md"), "project notes")
+            await Bun.write(outside, "outside notes")
+            await fs.symlink(outside, path.join(project, "linked.md"))
+          })
+          const managed = yield* load(["managed-launcher"])
+          expect(managed).toContain("project rules")
+          expect(managed).toContain("project notes")
+          expect(managed).not.toContain("above the project")
+          expect(managed).not.toContain("outside notes")
+          const ordinary = yield* load(["test"])
+          expect(ordinary).toContain("above the project")
+          expect(ordinary).toContain("outside notes")
+        })
       }),
     ),
   )

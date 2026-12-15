@@ -3204,6 +3204,11 @@ export type JolliReferenceTarget = ({
     kind: "account",
 })
 
+export type JolliServicePolicy = {
+    managed: boolean,
+    policyVersion: number,
+}
+
 export type JolliSessionReader = ({
     kind: "person",
     userId: number,
@@ -5844,6 +5849,9 @@ export type Client = {
                     stream: string,
                     active: boolean,
                 }) -> (JolliGroupChatResult?, string?),
+            },
+            policy: {
+                get: (input: {}?) -> (JolliServicePolicy?, string?),
             },
             reference: {
                 read: (input: {

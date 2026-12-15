@@ -7,6 +7,19 @@ import { Model } from "./model.js"
 import { Session } from "./session.js"
 import { optional } from "./schema.js"
 
+/**
+ * The managed-service policy version this build enforces. A managed launcher refuses a service that reports any other
+ * version, so raise it whenever the managed constraints change in a way an older service would not enforce.
+ */
+export const MANAGED_POLICY_VERSION = 1
+
+/** A service's policy, frozen from its startup options; no query, metadata or project configuration changes it. */
+export const ServicePolicy = Schema.Struct({
+  managed: Schema.Boolean,
+  policyVersion: Schema.Int,
+}).annotate({ identifier: "Jolli.ServicePolicy" })
+export interface ServicePolicy extends Schema.Schema.Type<typeof ServicePolicy> {}
+
 /** Public identity of a private server snapshot; instruction bodies never cross this contract. */
 export const CourseSkillReference = Schema.Struct({
   type: Schema.Literal("course_skill_ref"),

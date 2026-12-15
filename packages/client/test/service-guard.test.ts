@@ -3,7 +3,13 @@ import { NodeFileSystem } from "@effect/platform-node"
 import { Effect } from "effect"
 import { Service } from "../src/effect/service"
 import { ensure, restart, stop } from "../src/promise/service"
-import { ServiceVersionError, type EnsureOptions, type RestartOptions, type StopOptions } from "../src/service"
+import {
+  ServiceManagedError,
+  ServiceVersionError,
+  type EnsureOptions,
+  type RestartOptions,
+  type StopOptions,
+} from "../src/service"
 import { serviceFixture, stoppedExitCode } from "./fixture/service-fixture"
 import { accelerate } from "./fixture/service-timing"
 
@@ -18,6 +24,52 @@ const clients = [
   },
   { name: "Promise", ensure, restart, stop },
 ]
+
+test.each(clients)("$name timeout recovery leaves an unmanaged owner to a managed launcher", async (client) => {
+  await using fixture = await serviceFixture()
+  const existing = fixture.spawn("hanging")
+  await fixture.waitForFile()
+  const before = await Bun.file(fixture.registration).text()
+  await expect(
+    accelerate(client.ensure)(
+      { file: fixture.registration, version: "old-client", managed: true, command: [] },
+      { requestTimeout: 20, pollInterval: 1 },
+    ),
+  ).rejects.toBeInstanceOf(ServiceManagedError)
+  expect(await Bun.file(fixture.registration).text()).toBe(before)
+  expect(existing.exitCode).toBeNull()
+})
+
+test.each(clients)(
+  "$name restart leaves a service on the other side of the managed launcher running",
+  async (client) => {
+    for (const [mode, managed] of [
+      ["managed", false],
+      ["compatible", true],
+    ] as const) {
+      await using fixture = await serviceFixture()
+      const existing = fixture.spawn(mode)
+      await fixture.waitForFile()
+      const before = await Bun.file(fixture.registration).text()
+      await expect(client.restart({ file: fixture.registration, managed, command: [] })).rejects.toBeInstanceOf(
+        ServiceManagedError,
+      )
+      expect(await Bun.file(fixture.registration).text()).toBe(before)
+      expect(existing.exitCode).toBeNull()
+    }
+  },
+)
+
+test.each(clients)("$name keeps a managed service on an automatic stop but not an explicit one", async (client) => {
+  await using fixture = await serviceFixture()
+  const existing = fixture.spawn("managed")
+  await fixture.waitForFile()
+  await client.stop({ file: fixture.registration, keepManaged: true })
+  expect(existing.exitCode).toBeNull()
+  expect(await Bun.file(fixture.registration).exists()).toBe(true)
+  await client.stop({ file: fixture.registration })
+  expect(await existing.exited).toBe(stoppedExitCode)
+})
 
 test.each(clients)(
   "$name keeps a newer owner across ensure/restart and refuses incompatible replacement",

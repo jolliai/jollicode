@@ -14,8 +14,9 @@ import {
 } from "@opencode/client/effect/service"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
+import { GatewayPin } from "@opencode/util/gateway-pin"
 import { WindowsInteraction } from "@opencode/util/windows-interaction"
-import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_VERSION } from "./version"
+import { JOLLICODE_GATEWAY_PIN, OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_VERSION } from "./version"
 import { AppProcess } from "@opencode/util/process"
 import { randomBytes, randomUUID } from "node:crypto"
 import { Effect, FileSystem, Option, Redacted, Schema } from "effect"
@@ -25,6 +26,7 @@ import { NetAddress } from "effect/net"
 import { Env } from "./env"
 import { PortOwner } from "./services/port-owner"
 import { ServiceConfig } from "./services/service-config"
+import { ManagedLauncher } from "./services/managed-launcher"
 import { RetainedImage } from "./services/retained-image"
 import { ServiceRegistration } from "./services/service-registration"
 import { RemoteTunnel } from "./services/remote-tunnel"
@@ -39,6 +41,8 @@ export type Options = {
   readonly hostname?: string
   readonly port?: number
   readonly cors?: readonly string[]
+  /** JOLLI: a Desktop build's gateway pin, passed only by Desktop when it starts the background service. */
+  readonly gatewayURL?: string
 }
 
 // The process effect lives until server shutdown; tracing it would parent every request to one process-lifetime trace.
@@ -58,6 +62,25 @@ export const run = Effect.fnUntraced(function* (options: Options) {
 })
 
 const processEffect = Effect.fnUntraced(function* (options: Options) {
+  // JOLLI: a managed launcher marks the service it starts. Read before the saved service environment is applied, and
+  // frozen in the startup options: nothing after startup can turn it off.
+  // The gateway pin arrives only as Desktop's startup argument. Drop any inherited variable so no later reader sees one.
+  for (const key of ["JOLLICODE_GATEWAY_URL", "OPENCODE_GATEWAY_URL"]) delete process.env[key]
+  const jolli = jolliOptions({
+    mode: options.mode,
+    managed: ManagedLauncher.requested(),
+    gatewayURL: options.gatewayURL,
+    builtPin: JOLLICODE_GATEWAY_PIN,
+    release: !allowsDeveloperOverrides(OPENCODE_CHANNEL),
+  })
+  if (jolli instanceof Error) return yield* Effect.fail(jolli)
+  // Only a managed service or a server outside service mode is left: an empty or invalid pin already failed.
+  if (options.gatewayURL !== undefined && jolli.gatewayURL === undefined)
+    yield* Effect.logWarning(
+      jolli.managed
+        ? "Ignoring the Jolli gateway pin in a managed service"
+        : "Ignoring the Jolli gateway pin outside a Desktop background service",
+    )
   // The initiator gets the capability over the private readiness pipe, independently of HTTP credentials.
   const interactive =
     options.mode === "stdio" &&
@@ -167,9 +190,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             channel: OPENCODE_CHANNEL,
           },
           // JOLLI: only the original local/dev channels permit overrides, including when building on a branch.
-          experimental: {
-            jolli: { mode: "cli", release: !allowsDeveloperOverrides(OPENCODE_CHANNEL) },
-          },
+          experimental: { jolli },
           hostname,
           port,
           cors: options.cors ?? config.cors,
@@ -234,6 +255,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                       interactionWindows && interactionPort
                         ? { port: interactionPort, sealedKey: interactionWindows.sealedKey }
                         : undefined,
+                    managed: jolli.managed,
                     shutdown,
                   })
                   if (pending) yield* pending.close
@@ -341,6 +363,34 @@ function acknowledgeIncumbent(found: { state: string; version?: string }, conten
 
 function serviceURL(hostname: string, port: number) {
   return `http://${hostname.includes(":") ? `[${hostname}]` : hostname}:${port}`
+}
+
+/**
+ * JOLLI: the Jolli startup options a service freezes. A managed launcher's `JOLLICODE_MANAGED_CLI` marks the service
+ * managed (read before the saved service environment applies, so nothing later turns it off). Only a background
+ * service Desktop starts takes a gateway pin, from its own build; a managed service ignores it, and an invalid pin
+ * stops startup instead of silently sending the student's credential elsewhere.
+ */
+export function jolliOptions(input: {
+  readonly mode: Mode
+  readonly managed: boolean
+  readonly release: boolean
+  readonly gatewayURL?: string
+  /** The pin this executable was built with. */
+  readonly builtPin?: string
+}) {
+  const pinned = input.managed || input.mode !== "service" ? undefined : input.gatewayURL
+  const gatewayURL = GatewayPin.strict(pinned, "The Jolli gateway pin")
+  if (gatewayURL instanceof Error) return gatewayURL
+  // Anyone can start `serve --service`; only the pin compiled into this executable may point it elsewhere.
+  if (gatewayURL !== undefined && gatewayURL !== GatewayPin.parse(input.builtPin))
+    return new Error("This Jolli Code CLI was not built with that Jolli gateway pin")
+  return {
+    mode: "cli" as const,
+    release: input.release,
+    ...(input.managed ? { managed: true } : {}),
+    ...(gatewayURL ? { gatewayURL } : {}),
+  }
 }
 
 function truthy(value?: string) {

@@ -125,6 +125,13 @@ impl Client {
     endpoint!(" `PATCH /api/credential/:credentialID` (`update`)", credential_update, credential_update_call, empty, (), input: CredentialUpdateInput);
     endpoint!(" `POST /api/credential/:credentialID/activate` (`activate`)", credential_activate, credential_activate_call, empty, (), input: CredentialActivateInput);
     endpoint!(" `DELETE /api/credential/:credentialID` (`remove`)", credential_remove, credential_remove_call, empty, (), input: CredentialRemoveInput);
+    endpoint!(
+        " `GET /api/experimental/jolli/policy` (`policy.get`)",
+        experimental_jolli_policy_get,
+        experimental_jolli_policy_get_call,
+        json,
+        ExperimentalJolliPolicyGetOutput
+    );
     endpoint!(" `GET /api/experimental/jolli/course` (`course.list`)", experimental_jolli_course_list, experimental_jolli_course_list_call, json, ExperimentalJolliCourseListOutput, input: ExperimentalJolliCourseListInput);
     endpoint!(" `POST /api/experimental/jolli/session` (`session.start`)", experimental_jolli_session_start, experimental_jolli_session_start_call, json, ExperimentalJolliSessionStartOutput, input: ExperimentalJolliSessionStartInput);
     endpoint!(" `GET /api/experimental/jolli/session` (`session.list`)", experimental_jolli_session_list, experimental_jolli_session_list_call, json, ExperimentalJolliSessionListOutput, input: ExperimentalJolliSessionListInput);

@@ -1,6 +1,6 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { ServiceVersionError, type EnsureOptions, type Endpoint, type Info } from "./service.js"
+import { ServiceManagedError, ServiceVersionError, type EnsureOptions, type Endpoint, type Info } from "./service.js"
 import { defaultEnsureTiming } from "./service-timing.js"
 import { matchesVersion } from "./service-version.js"
 
@@ -28,8 +28,8 @@ export type LocalService = {
 export function decide(service: LocalService, options: EnsureOptions) {
   if (service.info.pending && service.state === "waiting") return { _tag: "wait" } as const
   if (!matchesVersion(service.version, options)) {
-    if (options.allowReplacement?.(service.version) === false)
-      return { _tag: "fail" as const, error: new ServiceVersionError() }
+    const refusal = replacementRefusal(service.info, service.version, options)
+    if (refusal) return { _tag: "fail" as const, error: refusal }
     return { _tag: "replace", pty: service.state === "ready" ? "handoff" : "clear" } as const
   }
   if (!service.compatible)
@@ -39,6 +39,13 @@ export function decide(service: LocalService, options: EnsureOptions) {
   if (service.state === "ready") return { _tag: "reuse" } as const
   if (service.state === "failed") return fail("Background service failed to start")
   return { _tag: "wait" } as const
+}
+
+/** Why this client may not stop a registered owner it would otherwise replace or recover, if it may not. */
+export function replacementRefusal(info: Info, version: string | undefined, options: EnsureOptions) {
+  if (options.allowReplacement?.(version) === false) return new ServiceVersionError()
+  if ((info.managed === true) !== (options.managed === true)) return new ServiceManagedError(info.managed === true)
+  return undefined
 }
 
 function fail(message: string) {

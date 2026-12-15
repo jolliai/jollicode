@@ -220,7 +220,7 @@ The relative policy precedence of direct project files and `.opencode` files is 
 
 ## Organization-Managed Policy
 
-Organization-managed policy is not ordinary authored config. Managed statements are appended after the reversed authored statements so they have final authority: an organization `deny` cannot be lifted by a repository or user `allow`, and an organization `allow` lifts a lower-authority `deny`.
+Organization-managed policy is not ordinary authored config. Managed statements are appended after the reversed authored statements so they have final authority: an organization `deny` cannot be lifted by a repository or user `allow`, and an organization `allow` lifts a lower-authority `deny`. One exception: a service started by the Jolli managed launcher evaluates its built-in managed policy document before every other policy, organization-managed policy included, so no organization `allow` lifts it (see `jolli-login.md`).
 
 ```text
 repository policy -> user-global policy -> organization-managed policy

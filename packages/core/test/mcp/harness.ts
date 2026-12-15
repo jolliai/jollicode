@@ -2,6 +2,7 @@ import path from "node:path"
 import { Document, Event, Info } from "@opencode/schema/config"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import type { ConfigPolicy } from "@opencode/schema/config/policy"
+import { Isolation } from "@opencode/core/isolation"
 import { Bus } from "@opencode/core/bus"
 import { Command } from "@opencode/core/command"
 import { Config } from "@opencode/core/config"
@@ -143,7 +144,7 @@ const plugins = (config: boolean) =>
         )
       }),
     ),
-    deps: [Bus.node, Config.node, Mcp.node, Skill.node, Command.node, Location.node, SessionStore.node],
+    deps: [Bus.node, Config.node, Mcp.node, Skill.node, Command.node, Location.node, SessionStore.node, Isolation.node],
   })
 
 export interface Configuration {
@@ -166,6 +167,8 @@ export interface Open extends Configuration {
   readonly integration?: Layer.Layer<Integration.Service>
   /** Where local servers run; the host by default. */
   readonly environment?: Layer.Layer<Environment.Service>
+  /** The frozen startup reasons, such as `managed-launcher`; none by default. */
+  readonly isolation?: readonly string[]
 }
 
 /**
@@ -222,6 +225,7 @@ export const world = Effect.gen(function* () {
           Location.node.replace(Layer.succeed(Location.Service, Location.Service.of(location({ directory })))),
           Environment.node.replace(input.environment ?? hostEnvironmentLayer),
           Integration.node.replace(input.integration ?? integration()),
+          Isolation.node.replace(Isolation.testLayer(input.isolation ?? [])),
         ],
       ),
       scope,

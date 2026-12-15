@@ -67,6 +67,7 @@ export const register = Effect.fnUntraced(function* (options: {
   readonly databasePath?: Info["databasePath"]
   readonly interactionSocket?: string
   readonly interactionWindows?: Info["interactionWindows"]
+  readonly managed?: boolean
   readonly shutdown: Effect.Effect<void>
 }) {
   const fs = yield* FileSystem.FileSystem
@@ -80,6 +81,7 @@ export const register = Effect.fnUntraced(function* (options: {
     password: options.password,
     ...(options.interactionSocket === undefined ? {} : { interactionSocket: options.interactionSocket }),
     ...(options.interactionWindows === undefined ? {} : { interactionWindows: options.interactionWindows }),
+    ...(options.managed ? { managed: true as const } : {}),
   }
   const current = fs.readFileString(options.file).pipe(Effect.flatMap(decodeInfo))
   const owns = (found: Info) =>

@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, beforeEach, expect, test } from "bun:test"
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -10,7 +10,13 @@ const environment = {
   OPENCODE_VERSION: process.env.OPENCODE_VERSION,
   OPENCODE_TARGET: process.env.OPENCODE_TARGET,
   JOLLICODE_CLI_VERSION: process.env.JOLLICODE_CLI_VERSION,
+  JOLLICODE_GATEWAY_URL: process.env.JOLLICODE_GATEWAY_URL,
 }
+
+// A pinned build machine's own pin must not reach the tests that do not set one.
+beforeEach(() => {
+  delete process.env.JOLLICODE_GATEWAY_URL
+})
 
 afterEach(() => {
   Object.entries(environment).forEach(([key, value]) => {
@@ -89,6 +95,63 @@ test.each(["matching", "wrong-package", "wrong-binary"] as const)(
     }
   },
 )
+
+test("bundles only a CLI built with the Desktop build's own gateway pin, and refuses an invalid one", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "jolli-desktop-cli-pin-"))
+  delete process.env.OPENCODE_TARGET
+  process.env.OPENCODE_CHANNEL = "beta"
+  process.env.OPENCODE_VERSION = "9.0.0"
+  process.env.JOLLICODE_CLI_VERSION = Bun.version
+  const pkg = path.join(root, getCurrentCli().directory)
+  const dest = windowsify(path.join(root, "resources", "opencode-cli"))
+  const valid = "https://gw.example/t/secret"
+  const other = "https://other.example/t/secret"
+  const invalid = ["https://gw.example/t/secret?", "https://gw.example/t/secret#", "https://user:pw@gw.example"]
+
+  // Each Desktop pin and CLI pin (undefined: none) with the error it gives, or none when the CLI is bundled.
+  const cases: Array<[string | undefined, string | undefined, string | undefined]> = [
+    [undefined, undefined, undefined],
+    [valid, valid, undefined],
+    [valid, `${valid}/`, undefined],
+    [valid, undefined, "built with no Jolli gateway pin"],
+    [valid, other, "built with a different Jolli gateway pin"],
+    [undefined, valid, "but this Desktop build pins none"],
+    ...invalid.flatMap(
+      (pin): Array<[string | undefined, string | undefined, string]> => [
+        [pin, undefined, "JOLLICODE_GATEWAY_URL must be"],
+        [pin, valid, "JOLLICODE_GATEWAY_URL must be"],
+        [undefined, pin, "The bundled CLI's Jolli gateway pin must be"],
+        [valid, pin, "The bundled CLI's Jolli gateway pin must be"],
+      ],
+    ),
+  ]
+
+  try {
+    await mkdir(path.join(pkg, "bin"), { recursive: true })
+    await mkdir(path.dirname(dest))
+    await copyFile(process.execPath, path.join(pkg, "bin", windowsify(Brand.bin)))
+
+    for (const [desktop, cli, error] of cases) {
+      if (desktop === undefined) delete process.env.JOLLICODE_GATEWAY_URL
+
+      if (desktop !== undefined) process.env.JOLLICODE_GATEWAY_URL = desktop
+      await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ version: Bun.version, jolliGatewayPin: cli }))
+
+      const result = await copyBuiltCliToResources(root, dest).then(
+        () => undefined,
+        (cause: Error) => cause.message,
+      )
+
+      if (error === undefined) expect(result).toBeUndefined()
+
+      if (error !== undefined) expect(result).toContain(error)
+      // A pin's path may carry a tenant secret: no message names one.
+      expect(result ?? "").not.toContain("secret")
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 // A real local registry protects the package/OS/CPU/version contract without a publishing prerequisite.
 test.skipIf(process.platform === "win32")(

@@ -2,6 +2,7 @@ export * as DesktopCli from "./desktop-cli"
 
 import { Brand } from "@opencode/util/brand"
 import { BrandEnv } from "@opencode/util/brand-env"
+import { GatewayPin } from "@opencode/util/gateway-pin"
 import { execFile, spawn } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { promisify } from "node:util"
@@ -13,6 +14,7 @@ import { BUNDLED_CLI_VERSION_KEY } from "../storage/keys"
 import { getStore } from "../storage/store"
 import { parseCliVersion, stageName } from "./cli-version"
 import { DesktopCliState } from "./desktop-cli-state"
+import { DesktopGatewayPin } from "./gateway-pin"
 import { CliIntegrity } from "./cli-integrity"
 
 const execFileAsync = promisify(execFile)
@@ -69,6 +71,11 @@ export const layer = Layer.effect(
 const make = Effect.fn("DesktopCli.resolve")(function* () {
   const development = !app.isPackaged && BrandEnv.get("DESKTOP_CLI_DEV")
   const version = process.env.JOLLICODE_CLI_VERSION ?? "local"
+  // JOLLI: the source CLI accepts only the pin it is built with, so it takes this build's own. A packaged build checks
+  // its pin when it is built; this path has no such step, so an invalid one stops here rather than becoming none.
+  const pin = development ? GatewayPin.strict(DesktopGatewayPin.buildPin, "JOLLICODE_GATEWAY_URL") : undefined
+
+  if (pin instanceof Error) return yield* Effect.die(pin)
 
   const cli = development
     ? {
@@ -81,6 +88,7 @@ const make = Effect.fn("DesktopCli.resolve")(function* () {
           "--cwd",
           development,
           "--define=OPENCODE_VERSION=process.env.JOLLICODE_CLI_VERSION",
+          `--define=JOLLICODE_GATEWAY_PIN=${JSON.stringify(pin ?? "")}`,
           "src/index.ts",
         ],
         binary: undefined,

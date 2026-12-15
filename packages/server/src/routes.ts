@@ -16,6 +16,7 @@ import { ManagedCredential } from "@opencode/core/managed-credential"
 import { JolliHost } from "@opencode/core/plugin/jolli/host"
 // JOLLI: account-wide APIs and stream leases are shared across all Locations.
 import { JolliApi } from "@opencode/core/plugin/jolli/http-api"
+import { JolliProviderConfig } from "@opencode/core/plugin/jolli/provider-config"
 import { JolliGroupChatApi } from "@opencode/core/plugin/jolli/group-chat-api"
 import { JolliGroupChatExtension } from "./jolli-group-chat-extension"
 import { Config } from "@opencode/core/config"
@@ -191,14 +192,20 @@ function makeRoutes(
       }),
     ),
     ...(options.experimental?.jolli
-      ? [JolliHost.node.replace(JolliHost.configured({ ...options.experimental.jolli, defaults: true }))]
+      ? [JolliHost.node.replace(JolliHost.configured(JolliProviderConfig.startup(options.experimental.jolli)))]
       : []),
     Database.node.replace(Database.configured(options.database)),
     WorkspaceConnector.node.replace(Workspace.connectorNode),
     PersistentPty.node.replace(PersistentPty.configured(options.pty)),
     Bus.node.replace(Bus.configured({ persist: options.events?.persist })),
     App.node.replace(App.configured(options.app)),
-    Isolation.node.replace(Isolation.configured(options.config)),
+    Isolation.node.replace(
+      Isolation.configured({
+        ...options.config,
+        release: options.experimental?.jolli?.release,
+        managed: options.experimental?.jolli?.managed,
+      }),
+    ),
     ModelsDev.node.replace(ModelsDev.configured(options.models)),
     httpFetch.replace(fetchLayer(options.fetch)),
     Watcher.node.replace(Watcher.configured({ enabled: options.fs?.filewatcher })),

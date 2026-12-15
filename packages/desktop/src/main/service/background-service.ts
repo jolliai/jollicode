@@ -1,4 +1,5 @@
 import { BrandEnv } from "@opencode/util/brand-env"
+import { DesktopGatewayPin } from "./gateway-pin"
 import { Brand } from "@opencode/util/brand"
 import { ServiceVersion } from "@opencode/util/service-version"
 import { app } from "electron"
@@ -93,6 +94,7 @@ const ensure = Effect.fn("BackgroundService.ensure")(function* (mode: Background
         "serve",
         "--service",
         ...(setup.isolated ? ["--hostname", "0.0.0.0", "--port", String(0x0c0c)] : []),
+        ...DesktopGatewayPin.serviceArguments(),
       ],
       onStart: (reason, previousVersion) =>
         runFork(Effect.logInfo("v2 CLI background service starting", { reason, previousVersion })),
@@ -129,6 +131,8 @@ const stop = Effect.fn("BackgroundService.stop")(function* () {
       file: serviceFile(path, false),
       pty: "clear",
       preventAutomaticRestart: true,
+      // JOLLI: a service the managed launcher started belongs to it, not to Desktop.
+      keepManaged: true,
       allowReplacement: cli ? ServiceVersion.requirements(cli.version).allowReplacement : () => false,
     }),
   ).pipe(Effect.catch((error) => Effect.logError("failed to stop v2 background service on quit", { error })))
@@ -144,6 +148,10 @@ const prepare = Effect.fn("BackgroundService.prepare")(function* () {
   const requirements = ServiceVersion.requirements(cli.version)
 
   if (isolated) process.env.XDG_STATE_HOME = app.getPath("userData")
+  DesktopGatewayPin.scrubInherited()
+
+  if (DesktopGatewayPin.buildPin && DesktopGatewayPin.serviceArguments().length === 0)
+    yield* Effect.logError("ignoring an invalid Jolli gateway pin in this Desktop build")
   const client = yield* Effect.promise(() => import("@opencode/client/service"))
 
   const file = serviceFile(path, reuse)

@@ -3,10 +3,13 @@ export * as PermissionConstraints from "./constraints.js"
 import type { Agent } from "@opencode/schema/agent"
 import type { Permission } from "@opencode/schema/permission"
 import { Hash } from "@opencode/util/hash"
+import { FSUtil } from "@opencode/util/fs-util"
 import { makeGlobalNode, makeLocationNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer, Scope } from "effect"
+import path from "node:path"
 import type { State } from "../state.js"
 import { Database } from "../database/database.js"
+import { Location } from "../location.js"
 import { JolliSessionGate } from "../plugin/jolli/session-gate.js"
 import { modelSwitchAction } from "../plugin/jolli/course-model-switch.js"
 import { SUBMIT_TASK_PERMISSION } from "@opencode/jolli/assignment"
@@ -110,6 +113,9 @@ const layer = Layer.effect(
     const paths = yield* ProtectedPaths.Service
     const roots = yield* WritableRoots.Service
     const confirmationChannel = yield* ConfirmationChannel
+    const location = yield* Location.Service
+    const fs = yield* FSUtil.Service
+    const managed = Isolation.managed(isolation)
     const callbacks = new Map<
       object,
       {
@@ -118,6 +124,25 @@ const layer = Layer.effect(
       }
     >()
     const outlets = new Set<Outlet>()
+    // JOLLI: a `.git` file can name a separate Git directory without a `.git` segment (`git init --separate-git-dir`,
+    // worktrees), and its `commondir` the shared one. Both are repository metadata, read fresh for every write.
+    const separateMetadata = Effect.gen(function* () {
+      const found: string[] = []
+      for (const directory of new Set([location.directory, location.project.directory])) {
+        const pointer = path.join(directory, ".git")
+        if (!(yield* fs.isFile(pointer))) continue
+        const text = yield* fs.readFileStringSafe(pointer).pipe(Effect.orElseSucceed(() => undefined))
+        const gitdir = text?.match(/^gitdir:\s*(.+?)\s*$/m)?.[1]
+        if (!gitdir) continue
+        const resolved = path.resolve(directory, gitdir)
+        found.push(resolved)
+        const common = (yield* fs
+          .readFileStringSafe(path.join(resolved, "commondir"))
+          .pipe(Effect.orElseSucceed(() => undefined)))?.trim()
+        if (common) found.push(path.resolve(resolved, common))
+      }
+      return yield* Effect.forEach(found, (root) => paths.canonical(root).pipe(Effect.orElseSucceed(() => root)))
+    })
     // Registration changes invalidate previously issued interaction capabilities, even when the decision is unchanged.
     let revision = 0
     const register: Interface["register"] = (callback, options) =>
@@ -168,6 +193,16 @@ const layer = Layer.effect(
       const result = yield* outlet.authorize(input)
       return outlets.has(outlet) && (yield* outlet.enabled) ? result : baseline
     })
+    // JOLLI: an external directory request inside the session's writable roots, such as reading truncated tool output.
+    const builtIn = (input: Input) => {
+      if (input.action !== "external_directory") return Effect.succeed(false)
+      const directories = input.resources.map((resource) => resource.replace(/[\\/]\*$/, ""))
+      if (!directories.every((directory) => path.isAbsolute(directory))) return Effect.succeed(false)
+      return Effect.forEach(directories, (directory) => roots.contains(directory, input.sessionID)).pipe(
+        Effect.map((inside) => inside.every(Boolean)),
+        Effect.orElseSucceed(() => false),
+      )
+    }
     const evaluate: Interface["evaluate"] = (input) =>
       Effect.gen(function* () {
         const version = revision
@@ -184,6 +219,24 @@ const layer = Layer.effect(
               : codeModeHTTP(input) && (yield* activeOutlet)
                 ? { effect: "allow" }
                 : yield* JolliSessionGate.outlet(database.db, input)
+        // JOLLI: a managed service has the person confirm each shell command and outside directory themselves, every
+        // time (v1 #99 once-only approvals): configured and saved allow rules do not settle them and nothing is
+        // remembered. The session's own writable roots outside the project (plans, tool output, memory) keep the
+        // ordinary rules, as v1's built-in directories did.
+        const onceOnly: Constraint =
+          managed && (input.action === "shell" || input.action === "external_directory") && !(yield* builtIn(input))
+            ? confirmationChannel
+              ? {
+                  effect: "interactive-required",
+                  message: "Managed Jolli Code needs your own confirmation for this, each time.",
+                  key: "managed-once-only",
+                }
+              : {
+                  effect: "mandatory-deny",
+                  message: "Managed Jolli Code needs a local interactive client to approve this.",
+                  key: "managed-once-only",
+                }
+            : { effect: "allow" }
         const registered = yield* Effect.forEach(Array.from(callbacks.values()), (callback) =>
           callback
             .evaluate(input)
@@ -199,6 +252,29 @@ const layer = Layer.effect(
               message: "This path is protected by same-user isolation.",
               key: "isolation-protected-path",
             }
+          // JOLLI: file tools never change repository metadata. `.git/config` can name programs the user's own Git
+          // runs, so a link into `.git` counts as well.
+          if (write && input.action !== "cd") {
+            const separate = yield* separateMetadata
+            const metadata = yield* Effect.forEach(input.paths, (file) =>
+              paths
+                .canonical(file)
+                .pipe(
+                  Effect.map(
+                    (physical) =>
+                      gitMetadata(file) ||
+                      gitMetadata(physical) ||
+                      separate.some((root) => FSUtil.contains(root, physical)),
+                  ),
+                ),
+            )
+            if (metadata.some(Boolean))
+              return {
+                effect: "mandatory-deny",
+                message: "Git metadata is read-only for file tools.",
+                key: "isolation-git-metadata",
+              }
+          }
           if (input.action === "edit" || input.action === "write") {
             const blocked = yield* Effect.forEach(input.paths, (file) =>
               paths.assert(file, "write").pipe(
@@ -236,7 +312,7 @@ const layer = Layer.effect(
             }),
           ),
         )
-        const decisions = [baseline, filePolicy, ...registered]
+        const decisions = [baseline, filePolicy, onceOnly, ...registered]
         if (version !== revision) return yield* evaluate(input)
         const result = decisions.reduce<Constraint>(
           (current, next) => (rank[next.effect] > rank[current.effect] ? next : current),
@@ -270,8 +346,23 @@ const layer = Layer.effect(
   }),
 )
 
+function gitMetadata(file: string) {
+  return path
+    .resolve(file)
+    .split(/[\\/]/)
+    .some((part) => part.toLowerCase() === ".git")
+}
+
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Database.node, confirmationChannelNode, Isolation.node, ProtectedPaths.node, WritableRoots.node],
+  deps: [
+    Database.node,
+    confirmationChannelNode,
+    Isolation.node,
+    ProtectedPaths.node,
+    WritableRoots.node,
+    Location.node,
+    FSUtil.node,
+  ],
 })

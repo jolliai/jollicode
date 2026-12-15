@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { IntegrationInfo } from "@opencode/client"
-import { loginChoices } from "../src/commands/handlers/auth/login"
+import { JOLLI_ONLY_LOGIN_MESSAGE, lockedLoginTarget, loginChoices } from "../src/commands/handlers/auth/login"
 
 const integration = (value: Partial<IntegrationInfo> & Pick<IntegrationInfo, "id" | "name">): IntegrationInfo => ({
   methods: [{ type: "key" }],
@@ -46,4 +46,17 @@ test("hides OpenCode Go until a Go key is saved", () => {
       integration({ id: "opencode-go", name: "OpenCode Go", connections: [{ type: "env", name: "OPENCODE_API_KEY" }] }),
     ]).map((choice) => choice.value),
   ).toEqual(["opencode"])
+})
+
+// JOLLI: v1 #103 `lockedLoginTarget`. Release builds and managed launchers sign in to Jolli only.
+test("a locked login signs in to Jolli and refuses login URLs and other providers", () => {
+  expect(lockedLoginTarget(undefined, true)).toEqual({ target: "jolli" })
+  expect(lockedLoginTarget("JOLLI", true)).toEqual({ target: "jolli" })
+  expect(lockedLoginTarget("jolli-anthropic", true)).toEqual({ target: "jolli" })
+  for (const target of ["https://login.example.com", "http://127.0.0.1:4096", "anthropic", "openai", "opencode"])
+    expect(lockedLoginTarget(target, true)).toEqual({ error: JOLLI_ONLY_LOGIN_MESSAGE })
+  expect(JOLLI_ONLY_LOGIN_MESSAGE).toContain("does not store other provider keys")
+  // Local and dev builds keep explicit developer overrides.
+  expect(lockedLoginTarget("https://login.example.com", false)).toEqual({ target: "https://login.example.com" })
+  expect(lockedLoginTarget(undefined, false)).toEqual({ target: undefined })
 })

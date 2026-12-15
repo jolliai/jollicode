@@ -628,6 +628,11 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
         ),
         service: Flag.Boolean("service").pipe(Flag.withDefault(false)),
         stdio: Flag.Boolean("stdio").pipe(Flag.withDefault(false)),
+        // JOLLI: only Desktop passes its build's gateway pin, never a shell environment variable.
+        jolliGateway: Flag.String("jolli-gateway").pipe(
+          Flag.withDescription("Desktop only: the Jolli gateway this Desktop build is pinned to (with --service)"),
+          Flag.optional,
+        ),
       },
     }),
   ],

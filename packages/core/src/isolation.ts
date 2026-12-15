@@ -36,6 +36,10 @@ export interface Options {
   readonly contentSource?: string
   readonly cwd?: string
   readonly system?: boolean | string
+  /** JOLLI: a release build always offers Jolli sign-in, so isolation starts with it, as in local/dev builds. */
+  readonly release?: boolean
+  /** JOLLI: started by a managed launcher (`JOLLICODE_MANAGED_CLI`); frozen for the life of the service. */
+  readonly managed?: boolean
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Isolation") {}
@@ -82,6 +86,8 @@ export function layer(options: Options = {}) {
       )
         reasons.push("environment")
       if (app.channel === "local" || app.channel === "dev") reasons.push("development-build")
+      if (options.release) reasons.push("release-build")
+      if (options.managed) reasons.push("managed-launcher")
       if (BrandEnv.get("JOLLI_TOKEN")?.trim()) reasons.push("environment-credential")
 
       const read = Effect.fnUntraced(function* (file: string, managed = false) {
@@ -248,7 +254,15 @@ function ancestors(directory: string): string[] {
   return parent === directory ? [directory] : [directory, ...ancestors(parent)]
 }
 
-export const testLayer = (active = false) => Layer.succeed(Service, make(active ? ["test"] : []))
+/** JOLLI: the service was started by a managed launcher. The value is frozen with the rest of the startup decision. */
+export const managed = (isolation: Interface) => isolation.reason().includes("managed-launcher")
+
+/** JOLLI: the product lock (Jolli providers and sign-in only) applies to release builds and managed services. */
+export const locked = (isolation: Interface) =>
+  isolation.reason().some((reason) => reason === "release-build" || reason === "managed-launcher")
+
+export const testLayer = (active: boolean | readonly string[] = false) =>
+  Layer.succeed(Service, make(typeof active === "boolean" ? (active ? ["test"] : []) : active))
 
 export const configured = (options?: Options) =>
   makeGlobalNode({

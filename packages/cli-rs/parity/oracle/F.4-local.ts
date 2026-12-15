@@ -63,6 +63,8 @@ if (command === "oracle") {
     '{"url":"http://x","pid":1.5}',
     '{"url":"http://x","pid":"1"}',
     '{"url":"http://x","pid":1,"password":null}',
+    '{"url":"http://x","pid":1,"managed":true}',
+    '{"url":"http://x","pid":1,"managed":false}',
     '{"url":1,"pid":1}',
     '{"pid":1}',
     "[]",

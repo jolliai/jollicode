@@ -1,4 +1,5 @@
 import { Flag } from "@opencode/core/flag"
+import { Isolation } from "@opencode/core/isolation"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -156,7 +157,13 @@ export const JolliHandler = HttpApiBuilder.group(Api, "server.jolli", (handlers)
         }),
       )
     const invalid = (error: JolliApi.InvalidRequest) => new InvalidRequestError({ message: error.message })
+    // Frozen at startup with the rest of the isolation decision, before configuration or plugins load.
+    const policy = {
+      managed: Isolation.managed(yield* Isolation.Service),
+      policyVersion: Jolli.MANAGED_POLICY_VERSION,
+    }
     return handlers
+      .handle("policy.get", () => Effect.succeed(policy))
       .handle("course.list", (ctx) => globalFlags("jolli_login").pipe(Effect.andThen(api.catalog(ctx.query))))
       // Sessions of every directory, as the catalogue is: the course list reads sign-in in the global configuration.
       .handle("session.list", (ctx) =>

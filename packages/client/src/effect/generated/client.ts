@@ -184,6 +184,7 @@ import type {
   CredentialActivateOutput,
   CredentialRemoveInput,
   CredentialRemoveOutput,
+  ExperimentalJolliPolicyGetOutput,
   ExperimentalJolliCourseListInput,
   ExperimentalJolliCourseListOutput,
   ExperimentalJolliSessionStartInput,
@@ -1416,6 +1417,9 @@ const adaptGroupCredential = (raw: RawClient["server.credential"]) => ({
   remove: EndpointCredentialRemove(raw),
 })
 
+const EndpointExperimentalJolliPolicyGet = (raw: RawClient["server.jolli"]) => () =>
+  preserveEffect<ExperimentalJolliPolicyGetOutput>()(raw["policy.get"]({}).pipe(Effect.mapError(mapClientError)))
+
 const EndpointExperimentalJolliCourseList =
   (raw: RawClient["server.jolli"]) => (input?: ExperimentalJolliCourseListInput) =>
     preserveEffect<ExperimentalJolliCourseListOutput>()(
@@ -1656,6 +1660,7 @@ const EndpointExperimentalJolliGroupChatAttachmentStatus =
     )
 
 const adaptGroupExperimentalJolli = (raw: RawClient["server.jolli"]) => ({
+  policy: { get: EndpointExperimentalJolliPolicyGet(raw) },
   course: { list: EndpointExperimentalJolliCourseList(raw) },
   session: {
     start: EndpointExperimentalJolliSessionStart(raw),

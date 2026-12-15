@@ -50,6 +50,9 @@ pub struct Env {
     pub print_logs: bool,
     /// `OPENCODE_TS_BIN`, the TypeScript binary that serves.
     pub ts_bin: Option<String>,
+    /// JOLLI: `JOLLICODE_MANAGED_CLI` (or `OPENCODE_MANAGED_CLI`) is `1` or `true`: started by the managed launcher
+    /// (`ManagedLauncher.requested`). Such a client and an ordinary one never replace each other's service.
+    pub managed: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -65,6 +68,7 @@ impl std::fmt::Debug for Env {
             .field("channel", &self.channel)
             .field("print_logs", &self.print_logs)
             .field("ts_bin", &self.ts_bin)
+            .field("managed", &self.managed)
             .finish()
     }
 }
@@ -88,6 +92,10 @@ impl Env {
             channel: var("OPENCODE_CHANNEL").filter(|channel| !channel.is_empty()),
             print_logs: var("OPENCODE_PRINT_LOGS").as_deref() == Some("1"),
             ts_bin: var(TsCommand::VAR),
+            managed: ["JOLLICODE_MANAGED_CLI", "OPENCODE_MANAGED_CLI"]
+                .into_iter()
+                .find_map(var)
+                .is_some_and(|value| value == "1" || value.to_lowercase() == "true"),
         }
     }
 
@@ -170,8 +178,22 @@ impl Error {
     }
 }
 
-/// Finds the server to use: `--server`, else standalone, else a registered service.
+/// Finds the server to use: `--server`, else standalone, else a registered service. A client the managed launcher
+/// started then confirms the service's frozen policy before it is used (JOLLI, `ServerConnection.resolve`).
 pub async fn resolve(
+    transport: Arc<dyn Transport>,
+    paths: &Paths,
+    env: &Env,
+    options: &Options,
+) -> Result<Connection, Error> {
+    let connection = target(transport.clone(), paths, env, options).await?;
+    if env.managed {
+        check_managed(transport, &connection.endpoint).await?;
+    }
+    Ok(connection)
+}
+
+async fn target(
     transport: Arc<dyn Transport>,
     paths: &Paths,
     env: &Env,
@@ -250,8 +272,17 @@ pub async fn resolve(
     })
 }
 
-/// Rediscovers the registered service after disconnecting, starting one quietly if necessary.
+/// Rediscovers the registered service after disconnecting, starting one quietly if necessary. A client the managed
+/// launcher started checks it again: it may not be the service that passed before.
 pub async fn reconnect(transport: Arc<dyn Transport>, paths: &Paths, env: &Env) -> Result<discover::Found, Error> {
+    let found = rediscover(transport.clone(), paths, env).await?;
+    if env.managed {
+        check_managed(transport, &found.service.endpoint).await?;
+    }
+    Ok(found)
+}
+
+async fn rediscover(transport: Arc<dyn Transport>, paths: &Paths, env: &Env) -> Result<discover::Found, Error> {
     match discover::discover_with(transport.as_ref(), paths, env.channel.as_deref(), &discover::Owner::new(env.ts()))
         .await
     {
@@ -329,6 +360,7 @@ async fn run_ensure(
     let mut ensure_options = ensure::Options::new(file, paths.state.clone(), &env.ts());
     ensure_options.env = service_config::process_env(config.env.as_ref()).unwrap_or_default().into_iter().collect();
     ensure_options.version = version;
+    ensure_options.managed = env.managed;
     let ensured = ensure::ensure(transport, &ensure_options, &mut |reason| {
         if let Some(on_start) = on_start {
             on_start(&reason);
@@ -346,6 +378,40 @@ fn mismatch(endpoint: &Endpoint, version: &str, options: &Options) -> Option<Str
             endpoint.url, options.client_version
         )
     })
+}
+
+/// JOLLI: the policy version this build's managed launcher requires (`Jolli.MANAGED_POLICY_VERSION`).
+const MANAGED_POLICY_VERSION: i64 = 1;
+const MANAGED_RESTART: &str = "Finish or stop its sessions, run `jollicode service stop`, then start Jolli Code again from the managed launcher so it starts a managed service.";
+
+/// JOLLI: `ManagedLauncher.check`. Confirms that the service was started as a managed service with this build's policy
+/// version, before any project Location or request; it never stops or replaces the service.
+pub async fn check_managed(transport: Arc<dyn Transport>, endpoint: &Endpoint) -> Result<(), Error> {
+    let url = &endpoint.url;
+    let unconfirmed =
+        || Error::new(format!("Could not confirm that the Jolli Code service at {url} is managed. {MANAGED_RESTART}"));
+    let client = endpoint.client(transport).map_err(|_| unconfirmed())?;
+    let policy = match tokio::time::timeout(Duration::from_secs(5), client.experimental_jolli_policy_get()).await {
+        Ok(Ok(policy)) => policy,
+        Ok(Err(ApiError::UnexpectedStatus { status: 404 } | ApiError::Status { status: 404, .. })) => {
+            return Err(Error::new(format!(
+                "The Jolli Code service at {url} is too old to report a managed policy. {MANAGED_RESTART}"
+            )));
+        }
+        _ => return Err(unconfirmed()),
+    };
+    if !policy.managed {
+        return Err(Error::new(format!(
+            "The Jolli Code service at {url} was not started as a managed service. {MANAGED_RESTART}"
+        )));
+    }
+    if policy.policy_version != MANAGED_POLICY_VERSION {
+        return Err(Error::new(format!(
+            "The managed Jolli Code service at {url} enforces policy version {}; this launcher requires version {MANAGED_POLICY_VERSION}. {MANAGED_RESTART}",
+            policy.policy_version
+        )));
+    }
+    Ok(())
 }
 
 async fn server_version(transport: Arc<dyn Transport>, endpoint: &Endpoint) -> Result<String, Error> {
@@ -537,6 +603,37 @@ mod tests {
     }
 
     // Never the real `opencode`: the child would inherit this process's real state directories.
+    #[tokio::test]
+    async fn a_managed_launcher_uses_only_a_managed_service_with_its_policy_version() {
+        const POLICY: &str = "http://127.0.0.1:4096/api/experimental/jolli/policy";
+        let check = |reply: Reply| async move {
+            let server: Arc<dyn Transport> = Arc::new(Server::default().reply(POLICY, reply));
+            check_managed(server, &Endpoint::new("http://127.0.0.1:4096", None)).await.map_err(|error| error.message)
+        };
+        assert!(check(Reply::json(200, r#"{"managed":true,"policyVersion":1}"#)).await.is_ok());
+        let refused = [
+            (Reply::json(200, r#"{"managed":false,"policyVersion":1}"#), "was not started as a managed service"),
+            (Reply::json(200, r#"{"managed":true,"policyVersion":2}"#), "enforces policy version 2"),
+            (Reply::json(404, "{}"), "too old to report a managed policy"),
+            (Reply::Refused, "Could not confirm"),
+        ];
+        for (reply, expected) in refused {
+            let error = check(reply).await.unwrap_err();
+            assert!(error.contains(expected) && error.ends_with("starts a managed service."), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_managed_launcher_is_told_by_its_environment() {
+        let managed = |vars: &[(&str, &str)]| {
+            Env::from_vars(|name| vars.iter().find(|(key, _)| *key == name).map(|(_, value)| value.to_string())).managed
+        };
+        assert!(!managed(&[]));
+        assert!(managed(&[("JOLLICODE_MANAGED_CLI", "1")]));
+        assert!(managed(&[("OPENCODE_MANAGED_CLI", "TRUE")]));
+        assert!(!managed(&[("JOLLICODE_MANAGED_CLI", "0"), ("OPENCODE_MANAGED_CLI", "1")]));
+    }
+
     fn missing_ts() -> Env {
         Env { ts_bin: Some("/nonexistent/opencode-ts".to_owned()), ..Env::default() }
     }

@@ -35,6 +35,9 @@ export default defineConfig(({ command }) => {
       define: {
         // Local renderer/server mode still uses the dev application identity and updater policy.
         "import.meta.env.OPENCODE_CHANNEL": JSON.stringify(channel === "local" ? "dev" : channel),
+        // JOLLI: build-time, never runtime. The gateway receives the student's credential, and a runtime variable would
+        // come from the student's login shell. Empty lets the signed-in tenant decide.
+        "import.meta.env.JOLLICODE_GATEWAY_URL": JSON.stringify(process.env.JOLLICODE_GATEWAY_URL ?? ""),
       },
       build: {
         minify: command === "build",

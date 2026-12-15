@@ -310,6 +310,8 @@ export type CredentialPreflight = {
 
 export type CredentialKey = { type: "key"; key: string; metadata?: { [x: string]: JsonValue } }
 
+export type JolliServicePolicy = { managed: boolean; policyVersion: number }
+
 export type JolliCatalogStatus = "ok" | "unreachable"
 
 export type JolliCourseKind = "standard" | "code"
@@ -4896,6 +4898,8 @@ export type CredentialActivateOutput = void
 export type CredentialRemoveInput = { readonly credentialID: string }
 
 export type CredentialRemoveOutput = void
+
+export type ExperimentalJolliPolicyGetOutput = JolliServicePolicy
 
 export type ExperimentalJolliCourseListInput = { readonly fresh?: boolean | undefined }
 

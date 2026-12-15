@@ -256,10 +256,26 @@ const layer = Layer.effect(
       const absolute = located.absolute
       const worktree = path.resolve(location.project.directory)
       // A path that is textually under a cwd on another machine is still this server's own.
-      const internal =
-        (located.environment.id === workingDirectory.environment.id &&
-          FSUtil.contains(workingDirectory.absolute, absolute)) ||
-        (worktree !== path.parse(worktree).root && FSUtil.contains(worktree, absolute))
+      const roots = [
+        ...(located.environment.id === workingDirectory.environment.id ? [workingDirectory.absolute] : []),
+        ...(worktree !== path.parse(worktree).root ? [worktree] : []),
+      ]
+      // JOLLI: under isolation a link inside the project that leads outside it is external too. Links resolve
+      // segment by segment before `..`, so `link/../x` is judged where it really points.
+      const physical =
+        roots.some((root) => FSUtil.contains(root, absolute)) && paths.active()
+          ? yield* paths.canonical(absolute).pipe(Effect.option)
+          : undefined
+      const escaped =
+        physical !== undefined &&
+        (physical._tag === "None" ||
+          !(yield* Effect.forEach(roots, (root) =>
+            paths.canonical(root).pipe(
+              Effect.map((real) => FSUtil.contains(real, physical.value)),
+              Effect.orElseSucceed(() => false),
+            ),
+          )).some(Boolean))
+      const internal = !escaped && roots.some((root) => FSUtil.contains(root, absolute))
       if (internal) {
         // The resource stays relative to the directory the path was written in; a cwd on another machine cannot name one.
         const base =

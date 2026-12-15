@@ -9,11 +9,13 @@ test("publishes all Jolli routes with an explicit feature-disabled error", () =>
     .flatMap(([, item]) =>
       [item.get, item.post, item.patch, item.put, item.delete].filter((value) => value !== undefined),
     )
-  expect(operations).toHaveLength(36)
+  expect(operations).toHaveLength(37)
   for (const operation of operations) {
     expect(operation.operationId).toStartWith("experimental.jolli.")
     expect(operation.description).toContain("Experimental: may change without compatibility guarantees.")
-    expect(operation.responses["403"]).toBeDefined()
+    // A managed launcher reads the service policy before any Jolli feature can be enabled, so it is never refused.
+    if (operation.operationId === "experimental.jolli.policy.get") expect(operation.responses["403"]).toBeUndefined()
+    else expect(operation.responses["403"]).toBeDefined()
   }
   expect(spec.paths["/api/experimental/jolli/course"].get?.parameters).toContainEqual({
     name: "fresh",

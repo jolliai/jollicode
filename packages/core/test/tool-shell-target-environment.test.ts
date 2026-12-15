@@ -12,6 +12,7 @@ import { Config } from "@opencode/core/config"
 import { Environment } from "@opencode/core/environment/index"
 import { FileAccess } from "@opencode/core/file-access"
 import { Flag } from "@opencode/core/flag"
+import { Isolation } from "@opencode/core/isolation"
 import { Job } from "@opencode/core/job"
 import { Location } from "@opencode/core/location"
 import { Permission } from "@opencode/core/permission"
@@ -41,6 +42,7 @@ const shellToolNode = makeLocationNode({
     Environment.node,
     FileAccess.node,
     Flag.node,
+    Isolation.node,
     Permission.node,
     Session.node,
     Job.node,

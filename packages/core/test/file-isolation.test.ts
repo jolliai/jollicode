@@ -25,7 +25,7 @@ import { tmpdirScoped } from "./fixture/tmpdir"
 import { toolIdentity } from "./lib/tool"
 import { it } from "./lib/effect"
 
-const fixture = Effect.fnUntraced(function* (interactive = false) {
+const fixture = Effect.fnUntraced(function* (interactive = false, isolation: boolean | readonly string[] = true) {
   const temporary = yield* tmpdirScoped()
   const directory = AbsolutePath.make(path.join(temporary.path, "project"))
   yield* Effect.promise(() => Bun.write(path.join(directory, "ordinary.txt"), "ordinary"))
@@ -42,7 +42,7 @@ const fixture = Effect.fnUntraced(function* (interactive = false) {
         Session.node,
       ]),
       [
-        Isolation.node.replace(Isolation.testLayer(true)),
+        Isolation.node.replace(Isolation.testLayer(isolation)),
         Config.node.replace(Config.testLayer()),
         Location.node.replace(Layer.succeed(Location.Service, location({ directory }))),
         Global.node.replace(
@@ -221,5 +221,149 @@ it.live("requires a fresh trusted confirmation for each outside write and never 
       yield* Fiber.interrupt(watching)
       expect(yield* Effect.promise(() => Bun.file(input.outside).text())).toBe(content)
     }
+  }),
+)
+
+// JOLLI: v1 managed `writable-path.ts` and `external-directory.ts` rules, enforced under v2 isolation.
+// Creating directory symlinks can require elevated privileges on Windows.
+if (process.platform !== "win32")
+  it.live("refuses file-tool writes to repository Git metadata, also through a link", () =>
+    Effect.gen(function* () {
+      const input = yield* fixture()
+      const git = path.join(input.directory, ".git")
+      yield* Effect.promise(async () => {
+        await Bun.write(path.join(git, "config"), "[core]\n")
+        await fs.mkdir(path.join(git, "objects"))
+        await fs.symlink(git, path.join(input.directory, "metadata"))
+        await fs.symlink(path.join(git, "objects"), path.join(input.directory, "objects-link"))
+      })
+      for (const target of [
+        path.join(git, "config"),
+        path.join(input.directory, ".GIT", "hooks", "pre-commit"),
+        path.join(input.directory, "metadata", "config"),
+        path.join(input.directory, "objects-link", "pack"),
+      ]) {
+        const failure = yield* input.permission
+          .assertNotDenied({
+            ...Permission.invocation(input.invocation),
+            action: "edit",
+            resources: [target],
+            paths: [target],
+          })
+          .pipe(Effect.flip)
+        expect(failure.message).toContain("Git metadata is read-only")
+      }
+      expect(
+        Exit.isFailure(
+          yield* input.writes
+            .write(
+              { path: path.join(input.directory, "metadata", "config"), content: "[core]\n\tfsmonitor = x\n" },
+              input.invocation,
+            )
+            .pipe(Effect.exit),
+        ),
+      ).toBe(true)
+      expect(yield* Effect.promise(() => Bun.file(path.join(git, "config")).text())).toBe("[core]\n")
+      const ordinary = path.join(input.directory, "ordinary.txt")
+      yield* input.writes.write({ path: ordinary, content: "changed" }, input.invocation)
+      expect(yield* Effect.promise(() => Bun.file(ordinary).text())).toBe("changed")
+    }),
+  )
+
+if (process.platform !== "win32")
+  it.live("treats a project link that leads outside the project as an external directory", () =>
+    Effect.gen(function* () {
+      const input = yield* fixture()
+      const outside = path.join(path.dirname(input.outside), "shared")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(outside, { recursive: true })
+        await fs.symlink(outside, path.join(input.directory, "linked"))
+        await fs.mkdir(path.join(input.directory, "inner"))
+        await fs.symlink(path.join(input.directory, "inner"), path.join(input.directory, "inner-link"))
+      })
+      const escaped = yield* input.access.resolve({ path: "linked/missing.txt", kind: "file" })
+      expect(escaped.externalDirectory?.action).toBe("external_directory")
+      const dotdot = yield* input.access.resolve({ path: "linked/../linked/notes.txt", kind: "file" })
+      expect(dotdot.externalDirectory?.action).toBe("external_directory")
+      const internal = yield* input.access.resolve({ path: "inner-link/notes.txt", kind: "file" })
+      expect(internal.externalDirectory).toBeUndefined()
+    }),
+  )
+
+// JOLLI: v1 #99 reads `gitdir:` and `commondir` too, so a separate Git directory without a `.git` segment is metadata.
+it.live("refuses file-tool writes to a separate Git directory a .git file names", () =>
+  Effect.gen(function* () {
+    const input = yield* fixture()
+    const separate = path.join(input.directory, "metadata-store")
+    const common = path.join(input.directory, "common-store")
+    yield* Effect.promise(async () => {
+      await Bun.write(path.join(input.directory, ".git"), "gitdir: metadata-store\n")
+      await Bun.write(path.join(separate, "commondir"), "../common-store\n")
+      await Bun.write(path.join(separate, "config"), "[core]\n")
+      await Bun.write(path.join(common, "config"), "[core]\n")
+    })
+    for (const target of [
+      path.join(separate, "config"),
+      path.join(separate, "hooks", "pre-commit"),
+      path.join(common, "config"),
+    ]) {
+      const failure = yield* input.permission
+        .assertNotDenied({
+          ...Permission.invocation(input.invocation),
+          action: "write",
+          resources: [target],
+          paths: [target],
+        })
+        .pipe(Effect.flip)
+      expect(failure.message).toContain("Git metadata is read-only")
+    }
+    const ordinary = path.join(input.directory, "ordinary.txt")
+    yield* input.writes.write({ path: ordinary, content: "changed" }, input.invocation)
+    expect(yield* Effect.promise(() => Bun.file(ordinary).text())).toBe("changed")
+  }),
+)
+
+// JOLLI: v1 #99 once-only approvals. A managed service has the person confirm each shell command and outside
+// directory through the trusted channel, even when rules allow it; nothing is saved.
+it.live("asks a managed service's person to confirm every shell command and outside directory", () =>
+  Effect.gen(function* () {
+    const shell = { action: "shell", resources: ["ls"], save: ["ls *"] }
+    const outside = { action: "external_directory", resources: ["/elsewhere/*"], save: ["/elsewhere/*"] }
+
+    const ordinary = yield* fixture(true)
+    expect((yield* ordinary.permission.ask({ ...Permission.invocation(ordinary.invocation), ...shell })).effect).toBe(
+      "allow",
+    )
+
+    const managed = yield* fixture(true, ["managed-launcher"])
+    const asked = yield* managed.permission.ask({ ...Permission.invocation(managed.invocation), ...shell })
+    expect(asked.effect).toBe("ask")
+    expect((yield* managed.permission.get(asked.id))?.experimental).toEqual({ confirmation: "required" })
+    const reply = yield* managed.permission.reply({ requestID: asked.id, reply: "always" }).pipe(Effect.flip)
+    expect(reply._tag).toBe("Permission.ConfirmationRequiredError")
+    const confirmation = yield* managed.permission.interaction(asked.id)
+    yield* confirmation.approve
+    // The approval answered that request only.
+    expect((yield* managed.permission.ask({ ...Permission.invocation(managed.invocation), ...shell })).effect).toBe(
+      "ask",
+    )
+    expect((yield* managed.permission.ask({ ...Permission.invocation(managed.invocation), ...outside })).effect).toBe(
+      "ask",
+    )
+    // The session's own writable roots outside the project, such as truncated tool output, keep the ordinary rules.
+    const output = path.join(managed.global.data, "tool-output")
+    expect(
+      (yield* managed.permission.ask({
+        ...Permission.invocation(managed.invocation),
+        action: "external_directory",
+        resources: [`${output}/*`],
+      })).effect,
+    ).toBe("allow")
+
+    // Without a trusted local channel there is nobody who can confirm.
+    const remote = yield* fixture(false, ["managed-launcher"])
+    expect((yield* remote.permission.ask({ ...Permission.invocation(remote.invocation), ...shell })).effect).toBe(
+      "deny",
+    )
   }),
 )

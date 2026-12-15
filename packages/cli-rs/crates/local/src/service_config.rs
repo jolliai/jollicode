@@ -301,6 +301,12 @@ impl Edit {
             Key::Password => Edit::Password(value.to_string()),
             Key::Env => {
                 let nested = nested.ok_or_else(|| invalid(format!("Usage: {APP} service set env <key> <value>")))?;
+                // JOLLI: refused before anything stops the service, which would never read it.
+                if launch_only(value) {
+                    return Err(invalid(format!(
+                        "{value} comes from the process that starts the service and cannot be saved for it"
+                    )));
+                }
                 Edit::Env(value.to_string(), nested.to_string())
             }
             Key::Cors => {
@@ -348,10 +354,21 @@ fn is_origin(origin: &str) -> bool {
         .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.origin().ascii_serialization() == origin)
 }
 
-/// Drops `XDG_STATE_HOME` from the configured service environment: the service keeps the state
-/// directory it was started with, where clients find its registration.
+/// Drops the variables only the launching process supplies from the configured service environment: the service keeps
+/// the state directory it was started with, where clients find its registration, and whether it is managed comes from
+/// its launcher's own environment alone (JOLLI).
 pub fn process_env(env: Option<&IndexMap<String, String>>) -> Option<IndexMap<String, String>> {
-    env.map(|env| env.iter().filter(|(key, _)| *key != "XDG_STATE_HOME").map(|(k, v)| (k.clone(), v.clone())).collect())
+    env.map(|env| env.iter().filter(|(key, _)| !launch_only(key)).map(|(k, v)| (k.clone(), v.clone())).collect())
+}
+
+const LAUNCH_ONLY: [&str; 3] = ["XDG_STATE_HOME", "JOLLICODE_MANAGED_CLI", "OPENCODE_MANAGED_CLI"];
+
+// Windows environment names ignore case, so a child reads `jollicode_managed_cli` as the mark too.
+fn launch_only(key: &str) -> bool {
+    if cfg!(windows) {
+        return LAUNCH_ONLY.iter().any(|name| name.eq_ignore_ascii_case(key));
+    }
+    LAUNCH_ONLY.contains(&key)
 }
 
 /// The service config file of a channel.
@@ -661,9 +678,33 @@ mod tests {
     }
 
     #[test]
-    fn process_env_keeps_the_state_directory() {
+    fn a_launch_only_variable_is_refused_not_saved() {
+        for key in ["JOLLICODE_MANAGED_CLI", "OPENCODE_MANAGED_CLI", "XDG_STATE_HOME"] {
+            let error = Edit::set("env", key, Some("1")).unwrap_err().to_string();
+            assert!(error.ends_with("cannot be saved for it"), "{error}");
+        }
+        assert!(Edit::set("env", "A", Some("1")).is_ok());
+    }
+
+    // Windows environment names ignore case, so a child would read these as the same variables.
+    #[cfg(windows)]
+    #[test]
+    fn launch_only_variables_are_dropped_in_any_case() {
         let env: IndexMap<String, String> =
-            [("XDG_STATE_HOME", "/x"), ("A", "b")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            [("jollicode_managed_cli", "1"), ("Opencode_Managed_Cli", "1"), ("xdg_state_home", "/x"), ("A", "b")]
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+        assert_eq!(process_env(Some(&env)).unwrap().keys().collect::<Vec<_>>(), vec!["A"]);
+    }
+
+    #[test]
+    fn process_env_keeps_the_state_directory_and_the_managed_mark() {
+        let env: IndexMap<String, String> =
+            [("XDG_STATE_HOME", "/x"), ("JOLLICODE_MANAGED_CLI", "0"), ("OPENCODE_MANAGED_CLI", "1"), ("A", "b")]
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
         assert_eq!(
             process_env(Some(&env)).unwrap().into_iter().collect::<Vec<_>>(),
             vec![("A".to_string(), "b".to_string())]

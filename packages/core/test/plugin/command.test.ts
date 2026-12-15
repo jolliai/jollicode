@@ -1,6 +1,7 @@
 import { describe, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { Command } from "@opencode/core/command"
+import { Isolation } from "@opencode/core/isolation"
 import { Bus } from "@opencode/core/bus"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Location } from "@opencode/core/location"
@@ -44,8 +45,9 @@ const sessionLayer = Layer.mock(SessionStore.Service)({
     ),
 })
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Command.node, Mcp.node, Bus.node, SessionStore.node]), [
+  AppNodeBuilder.build(LayerNode.group([Command.node, Mcp.node, Bus.node, SessionStore.node, Isolation.node]), [
     Mcp.node.replace(emptyMcpLayer),
+    Isolation.node.replace(Isolation.testLayer()),
     Location.node.replace(locationLayer),
     SessionStore.node.replace(sessionLayer),
   ]),
@@ -237,6 +239,35 @@ describe("CommandPlugin.Plugin", () => {
         message: "课程会话的 MCP 命令尚未开放。",
       })
       expect(requested).toEqual([{ topic: "files" }, { topic: "rejected" }])
+    }),
+  )
+
+  // JOLLI: v1 #99. A managed service offers MCP prompts from the authenticated course server only.
+  it.effect("lists only course MCP prompts in a managed service", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const mcp = Mcp.Service.of({
+        ...emptyMcp,
+        prompts: () =>
+          Effect.succeed([
+            { server: Mcp.ServerName.make("docs"), name: "explain" },
+            { server: Mcp.ServerName.make("jolliedu"), name: "hint" },
+          ]),
+      })
+      yield* CommandPlugin.Plugin.effect(
+        host({
+          command: {
+            list: () => Effect.die("unused command.list"),
+            transform: command.transform,
+            reload: command.reload,
+          },
+        }),
+      ).pipe(
+        Effect.provideService(Mcp.Service, mcp),
+        Effect.provide(locationLayer),
+        Effect.provide(Isolation.testLayer(["managed-launcher"])),
+      )
+      expect((yield* command.list()).map((item) => item.name).toSorted()).toEqual(["init", "jolliedu:hint", "review"])
     }),
   )
 })

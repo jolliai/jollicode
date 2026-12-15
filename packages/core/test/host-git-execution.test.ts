@@ -20,7 +20,7 @@ import { initRepo } from "./fixture/git"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { it } from "./lib/effect"
 
-const provide = (root: string, active = true) =>
+const provide = (root: string, active: boolean | readonly string[] = true) =>
   Effect.provide(
     AppNodeBuilder.build(
       LayerNode.group([HostGit.node, HostPrograms.node, ProtectedPaths.node, CrossSpawnSpawner.node]),
@@ -238,6 +238,32 @@ it.live("refuses a writable .git file that points into protected application sto
         // The application still runs Git inside its own protected checkout.
         expect((yield* host.run(["status"], { cwd: cached })).exitCode).toBe(0)
       }).pipe(provide(root)),
+    )
+  }),
+)
+
+// JOLLI: a managed launcher turns the isolation hardening on (v1 #99 `git-command.ts`), with its two extra settings.
+it.live("hardens Git for a managed service: no hooks, no automatic maintenance and no optional locks", () =>
+  Effect.gen(function* () {
+    const root = (yield* tmpdirScoped()).path
+    const project = path.join(root, "project")
+    yield* Effect.promise(() => initRepo(project))
+    const probe = yield* Effect.promise(() => markerProgram(root))
+    yield* Effect.promise(async () => {
+      await fs.copyFile(probe.executable, path.join(project, ".git/hooks/post-checkout"))
+      await fs.chmod(path.join(project, ".git/hooks/post-checkout"), 0o755)
+      await fs.appendFile(path.join(project, ".git/config"), "[maintenance]\n\tauto = true\n")
+    })
+    yield* withEnv(environment(root), () =>
+      Effect.gen(function* () {
+        const host = yield* HostGit.Service
+        expect((yield* host.run(["checkout", "--detach", "HEAD"], { cwd: project })).exitCode).toBe(0)
+        expect(yield* Effect.promise(() => Bun.file(probe.marker).exists())).toBe(false)
+        const maintenance = yield* host.run(["config", "--get", "maintenance.auto"], { cwd: project })
+        expect(maintenance.stdout.toString().trim()).toBe("false")
+        const locks = yield* host.run(["-c", "alias.locks=!printenv GIT_OPTIONAL_LOCKS", "locks"], { cwd: project })
+        expect(locks.stdout.toString().trim()).toBe("0")
+      }).pipe(provide(root, ["managed-launcher"])),
     )
   }),
 )

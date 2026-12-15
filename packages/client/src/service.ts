@@ -39,6 +39,11 @@ export type EnsureOptions = DiscoverOptions & {
   readonly reconnect?: boolean
   /** Whether this client may stop the registered version, including during timeout recovery. */
   readonly allowReplacement?: (version: string | undefined) => boolean
+  /**
+   * JOLLI: whether this client was started by the managed launcher. It never stops a registered owner whose managed
+   * state differs from its own, so neither side can replace the other's service.
+   */
+  readonly managed?: boolean
   /** Service command and arguments. Defaults to `jollicode serve --service`. */
   readonly command?: ReadonlyArray<string>
   /** Environment variables added to the inherited service process environment. */
@@ -65,12 +70,32 @@ export type StopOptions = {
   readonly pty?: "clear" | "handoff"
   /** Leave the service stopped until a new client explicitly starts it. */
   readonly preventAutomaticRestart?: boolean
+  /**
+   * JOLLI: leave a service the managed launcher started running. For an automatic stop, such as quitting Desktop; an
+   * explicit stop omits it.
+   */
+  readonly keepManaged?: boolean
 }
 
 /** Replacing this owner would violate the caller's service compatibility policy. */
 export class ServiceVersionError extends Error {
   constructor() {
     super("Background service cannot be replaced by this client. Update this client or stop the service explicitly.")
+  }
+}
+
+/** JOLLI: replacing this owner would cross the managed launcher boundary in either direction. */
+export class ServiceManagedError extends Error {
+  /** Whether the registered owner was started by the managed launcher. */
+  readonly managed: boolean
+
+  constructor(managed: boolean) {
+    super(
+      managed
+        ? "Background service was started by the managed launcher and cannot be replaced by this client. Use the managed launcher, or finish its sessions and stop the service explicitly."
+        : "Background service was not started by the managed launcher, and the launcher does not replace it. Finish its sessions, stop the service explicitly, then start again from the managed launcher.",
+    )
+    this.managed = managed
   }
 }
 
@@ -96,6 +121,8 @@ export type Info = {
   readonly interactionWindows?: WindowsInteraction
   /** Private service password, when authentication is enabled. */
   readonly password?: string
+  /** JOLLI: started by the managed launcher. */
+  readonly managed?: true
 }
 
 /** Private launch environment used by the Desktop client and its bundled CLI. */

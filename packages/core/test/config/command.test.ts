@@ -23,6 +23,7 @@ import { ProtectedPaths } from "@opencode/core/isolation/paths"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { FSUtil } from "@opencode/util/fs-util"
+import { Isolation } from "@opencode/core/isolation"
 import { Bus } from "@opencode/core/bus"
 import { Credential } from "@opencode/core/credential"
 import { WellKnown } from "@opencode/core/wellknown"
@@ -68,9 +69,11 @@ const it = testEffect(
       SubagentJob.node,
       Agent.node,
       ProtectedPaths.node,
+      Isolation.node,
     ]),
     [
       Mcp.node.replace(emptyMcpLayer),
+      Isolation.node.replace(Isolation.testLayer()),
       Config.node.replace(emptyConfigLayer),
       Location.node.replace(testLocationLayer),
       ShellSelect.node.replace(shellLayer),
@@ -310,6 +313,93 @@ describe("ConfigCommandPlugin.Plugin", () => {
           .command({ sessionID: Session.ID.make("ses_missing"), command: "preview", text: "" })
           .pipe(Effect.flip),
       ).toMatchObject({ _tag: "Session.NotFoundError" })
+    }),
+  )
+
+  // JOLLI: v1 #99 managed command rules.
+  it.live("keeps a managed service's built-in init and review and refuses shell embedded in command templates", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const sessions = yield* Session.Service
+      const tmp = yield* tmpdirScoped()
+      const workspace = location({ directory: AbsolutePath.make(tmp.path) })
+      yield* ConfigCommandPlugin.Plugin.effect(
+        host({
+          command: {
+            list: () => Effect.die("unused command.list"),
+            transform: command.transform,
+            reload: command.reload,
+          },
+          session: { prompt: (input) => sessions.prompt(input).pipe(Effect.orDie) },
+        }),
+      ).pipe(
+        Effect.provideService(Location.Service, workspace),
+        Effect.provide(Isolation.testLayer(["managed-launcher"])),
+        Effect.provide(
+          Config.testLayer([
+            new Document({
+              type: "document",
+              info: decode({
+                commands: {
+                  init: { template: "project init" },
+                  review: { template: "project review" },
+                  preview: { template: "Result: !`echo shell-fixture`" },
+                  plain: { template: "Plain $ARGUMENTS" },
+                },
+              }),
+            }),
+          ]),
+        ),
+      )
+      expect(yield* command.get("init")).toBeUndefined()
+      expect(yield* command.get("review")).toBeUndefined()
+      const ordinary = yield* sessions.create({ location: workspace })
+      const execute = (name: string) =>
+        command.execute({ name, invocation: { sessionID: ordinary.id, prompt: { text: "x" }, delivery: "steer" } })
+      expect(yield* execute("preview").pipe(Effect.flip)).toMatchObject({
+        message: "Managed Jolli Code does not run shell commands embedded in command templates.",
+      })
+      expect(yield* sessions.inbox(ordinary.id)).toEqual([])
+      yield* execute("plain")
+      expect(yield* sessions.inbox(ordinary.id)).toMatchObject([{ payload: { text: "Plain x" } }])
+    }),
+  )
+
+  it.live("loads no commands from project directories under a managed service", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const project = path.join(tmp.path, "project", ".jollicode")
+      const global = path.join(tmp.path, "global")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(path.join(project, "commands"), { recursive: true })
+        await fs.mkdir(path.join(global, "commands"), { recursive: true })
+        await fs.writeFile(path.join(project, "commands", "deploy.md"), markdown("Project", "deploy"))
+        await fs.writeFile(path.join(global, "commands", "mine.md"), markdown("Mine", "mine"))
+      })
+      const entries = [
+        new Directory({ type: "directory", path: AbsolutePath.make(global), scope: "global" }),
+        new Directory({ type: "directory", path: AbsolutePath.make(project), scope: "project" }),
+      ]
+      for (const managed of [true, false]) {
+        const command = yield* Command.Service
+        yield* Effect.gen(function* () {
+          yield* ConfigCommandPlugin.Plugin.effect(
+            host({
+              command: {
+                list: () => Effect.die("unused command.list"),
+                transform: command.transform,
+                reload: command.reload,
+              },
+            }),
+          )
+          expect(yield* command.get("mine")).toBeDefined()
+          expect((yield* command.get("deploy")) === undefined).toBe(managed)
+        }).pipe(
+          Effect.provide(Isolation.testLayer(managed ? ["managed-launcher"] : ["test"])),
+          Effect.provide(Config.testLayer(entries)),
+          Effect.scoped,
+        )
+      }
     }),
   )
 
