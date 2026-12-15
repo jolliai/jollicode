@@ -690,6 +690,51 @@ export const EgressRules = Schema.Struct({
 
 export interface EgressRules extends Schema.Schema.Type<typeof EgressRules> {}
 
+const EgressMode = Schema.Literals(["off", "shadow", "enforce", "unknown"])
+
+/**
+ * The mode and the data rule device set a session's step would be admitted with, for a step missing its policy header:
+ * `org` is the set's revision or `none`, with `org_grant` to download it. A gateway from before data rules on the
+ * machine answers the session form as the bare one, with no `org`: it has no set to name.
+ */
+export const EgressSessionMode = Schema.Struct({
+  mode: EgressMode,
+  org: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^(?:none|[0-9a-f]{16})$/))),
+  org_grant: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "JolliApi.EgressSessionMode" })
+
+/**
+ * One rule of a data rule device set, as `GET /org-rules` serves it. Every field the gateway hashes is declared, since
+ * a field left out here would be dropped and the set would no longer hash to its revision. A built-in entry's validator
+ * is read as any name or none: whether this engine runs it, at that version, is the compiler's to say.
+ */
+const EgressDeviceRule = Schema.Struct({
+  id: Schema.Number,
+  title: Schema.String,
+  countsTypedText: Schema.Boolean,
+  match: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("phrases"), phrases: Schema.Array(Schema.Array(Schema.String)) }),
+    Schema.Struct({ kind: Schema.Literal("pattern"), pattern: Schema.String }),
+    Schema.Struct({
+      kind: Schema.Literal("built_in"),
+      catalogId: Schema.String,
+      patterns: Schema.Array(Schema.String),
+      validator: Schema.NullOr(Schema.String),
+      validatorVersion: Schema.NullOr(Schema.Number),
+    }),
+  ]),
+})
+
+/** A data rule device set, as the gateway serves the revision a step named. */
+export const EgressDeviceSet = Schema.Struct({
+  revision: Schema.String,
+  schemaVersion: Schema.Number,
+  rules: Schema.Array(EgressDeviceRule),
+  institution: Schema.String,
+}).annotate({ identifier: "JolliApi.EgressDeviceSet" })
+
+export interface EgressDeviceSet extends Schema.Schema.Type<typeof EgressDeviceSet> {}
+
 /**
  * A chat model with its owning provider's wire protocol denormalised onto it.
  *

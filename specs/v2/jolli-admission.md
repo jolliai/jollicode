@@ -43,7 +43,7 @@ origin 当前为 `interactive`、`agent`、`automation`、`unknown` 或 `import`
 
 命令的范围、命令名和展开正文摘要存放在原生准入表，与 Inbox 写入同事务。学生参数与模板、shell 输出和生成内容分别处理。在编码后的 HTTP 请求中按整块摘要和 UTF-16 范围声明参数。请求发生可见正文变动时在发送前拒绝。压缩缩减保留与实际正文相符的范围，无参数命令不会推进学生出口水位。
 
-Core 配置命令只允许由模板提供的定界符开启或关闭 shell 片段，参数中的定界符按文本保留。Core 在执行前拒绝含有学生参数的 shell 片段。若需要向进程传参，通过独立的参数绑定传入，并验证数据与 shell 源码的边界。
+Core 配置命令只允许由模板提供的定界符开启或关闭 shell 片段，参数中的定界符按文本保留。Core 在执行前拒绝含有学生参数的 shell 片段。受管服务中任何内嵌 shell 片段的模板都直接报错。若需要向进程传参，通过独立的参数绑定传入，并验证数据与 shell 源码的边界。
 
 ## 原生重试与命令身份
 
@@ -56,7 +56,7 @@ Core 配置命令只允许由模板提供的定界符开启或关闭 shell 片�
 
 此行为已由原有 `session-prompt.test.ts` 的不同 prompt、不同 delivery、metadata、synthetic 重试和并发重试用例固定。4a 沿用该行为，不静默把所有原生请求改成精确 payload 冲突判定。
 
-命令扩展复用可选 prompt 身份：公开输入增加 `experimental.messageID`，进入 Core `Session.command`、`SessionCommand.execute` 与插件 `CommandInvocation.experimental.messageID`，内置 init/review、MCP prompt、普通配置命令和 goal 的 prompt/synthetic 展开传给原生 `id`。不另造 invocation ID。未传 ID 的调用不变。
+命令扩展复用可选 prompt 身份：公开输入增加 `experimental.messageID`，进入 Core `Session.command`、`SessionCommand.execute` 与插件 `CommandInvocation.experimental.messageID`，内置 init/review、MCP prompt、普通配置命令和 goal 的 prompt/synthetic 展开传给原生 `id`。受管服务中任何配置层名为 `init`/`review` 的命令都被忽略，MCP prompt 命令只来自 `jolliedu`。不另造 invocation ID。未传 ID 的调用不变。
 
 调用方传入 `experimental.messageID` 时，Core 在命令展开前按该 ID 写入 `session_command`。同一会话中的用户 prompt 或合成输入在原生 Inbox 事务中关联准入序号。调用方取消等待后，已经准入的工作仍由 runner 执行。未准入且展开结果不明时，重试返回命令错误并保留登记。确认命令定义不存在时释放登记。已完成但没有展开同 ID prompt 的命令保留派发状态。
 

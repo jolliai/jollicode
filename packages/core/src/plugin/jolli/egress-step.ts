@@ -7,7 +7,7 @@ import type { Session } from "@opencode/schema/session"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import type { Evidence } from "./course-egress-evidence.js"
 import type { ReportInput } from "./course-egress-return.js"
-import type { CurrentRules } from "./egress-rule-store.js"
+import type { CurrentRules, DeviceSetOutcome } from "./egress-rule-store.js"
 import type { VisibleAncestor } from "./egress-state.js"
 import type { ChildReceipt } from "./egress-child-receipt.js"
 
@@ -26,6 +26,10 @@ export interface Receipt {
   readonly reports?: ReadonlyArray<ReportInput>
   readonly studentSnapshotComplete?: Effect.Effect<boolean>
   readonly ensureRules?: Effect.Effect<CurrentRules | "unavailable">
+  /** What the student typed in this step's request, which a data rule that does not count typed text excuses. */
+  readonly students?: ReadonlyArray<string>
+  /** Download the step's data rule device set with its grant; see `binding.org`. */
+  readonly deviceSet?: (revision: string, grant: string) => Effect.Effect<DeviceSetOutcome>
   readonly reportChild?: (receipt: ChildReceipt) => Effect.Effect<boolean>
 }
 

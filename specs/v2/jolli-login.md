@@ -21,7 +21,7 @@
 
 上表路径均相对 `packages/`。凭据权威、事务和回退边界详见 [原生凭据与兼容镜像](./jolli-credential-bridge.md)。
 
-新产品接线使用 `jolli_login` flag，公开模型目录字段为 `Integration.Ref/Info.experimental.modelCatalog`。凭据保护不受该开关或插件加载状态影响。目录就绪复用此字段，不新增独立目录状态端点。全量模型列表和真正未指定模型的运行允许跳过失败的可选目录；显式或配置选择 Jolli 时仍要求其目录可用。
+新产品接线使用 `jolli_login` flag（release 构建和受管服务强制开启，只有 local/dev 可关闭，见下文宿主模式），公开模型目录字段为 `Integration.Ref/Info.experimental.modelCatalog`。凭据保护不受该开关或插件加载状态影响。目录就绪复用此字段，不新增独立目录状态端点。全量模型列表和真正未指定模型的运行允许跳过失败的可选目录；显式或配置选择 Jolli 时仍要求其目录可用。
 
 宿主模式在服务启动时通过 `ServerOptions.experimental.jolli.mode` 明确选择。CLI 的服务、独立和前台启动均传 `cli`，并按构建通道传 `release`：严格构建（原始通道不是 local/dev 的所有值）无条件安装不可被 flag、用户或项目策略覆盖的上限（只允许 Jolli provider，`integration.connect` 只允许 `jolli`，个人密钥和自定义登录 URL 由服务拒绝），无条件注册 Jolli integration 并保持 `jolli_login` 开启，不读取或拉取已保存的 wellknown 登录，并在启动时忽略 `JOLLICODE_JOLLI_TOKEN`、`JOLLICODE_JOLLI_BASE_URL` 与 `JOLLI_URL`（记一条警告）；`jolli_login` 只作为原始 local/dev 的开发开关，也只有原始 local/dev 的 Jolli 默认 provider 范围可由明确的用户策略覆盖；分支名、pr、detached、空字符串和未知值均严格处理。锁定构建的 `auth login` 不带目标或以 `jolli`/Jolli provider 为目标时登录 Jolli，URL 和其他 provider 在连接服务前拒绝。`desktop` 模式安装同一严格上限。组织受管策略仍优先于产品上限。Core 作为库使用时默认不安装产品默认层。阶段 8 起 Desktop 与 CLI 共用同一个服务，上限由运行中服务的构建通道决定，与谁启动服务无关（见 [jolli-app.md](./jolli-app.md)）。
 

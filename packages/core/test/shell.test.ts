@@ -55,6 +55,8 @@ describe("shell", () => {
   test("builds command args per shell family", () => {
     expect(ShellSelect.args("/bin/sh", "echo hi")).toEqual(["-c", "echo hi"])
     expect(ShellSelect.args("/usr/bin/fish", "echo hi")).toEqual(["-c", "echo hi"])
+    // cmd skips the registry's AutoRun commands, which would otherwise run before every command.
+    expect(ShellSelect.args("cmd", "echo hi")).toEqual(["/d", "/c", "echo hi"])
     expect(ShellSelect.args("/bin/zsh", "echo hi")).toEqual(["+o", "nomatch", "-c", "echo hi"])
     expect(ShellSelect.args("/bin/bash", "echo hi")).toEqual(["-c", "echo hi"])
     for (const shell of ["pwsh", "powershell", "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"])

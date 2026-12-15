@@ -14,6 +14,11 @@
  *
  * ⚠ A FETCH CAN BE RETRIED AFTER A SHORT COOLDOWN when the gateway could not supply the requested revision.
  *
+ * ⚠ AN INSTITUTION'S DATA RULE DEVICE SET IS HELD IN MEMORY FOR 5 MINUTES, NEVER ON DISK. A step names the revision it
+ * was admitted with and carries a grant to download it; `deviceSet` returns that set once it hashes to its revision and
+ * every rule compiles, and otherwise reports a `guard_error` and answers `unavailable` (no download) or `rejected` (not
+ * the set it says it is), which refuses the step's outlet calls as unchecked.
+ *
  * ⚠ NO RULE CONTENT IS EVER LOGGED, only revisions and the name and message of what failed.
  */
 export * as JolliEgressRuleStore from "./egress-rule-store.js"
@@ -26,8 +31,10 @@ import { KeyedMutex } from "../../effect/keyed-mutex.js"
 import {
   type EgressRules,
   EgressVector,
+  fetchEgressDeviceSet,
   fetchEgressMode,
   fetchEgressRules,
+  fetchEgressSessionMode,
   scopedRequest,
   sendEgressReport,
   type GatewayRequest,
@@ -46,11 +53,28 @@ import schema1 from "./egress-rules/schema-1.json"
 import rollback from "./egress-rules/schema-1-rollback.json"
 import vectors from "./egress-rules/vectors.json"
 import { vectorPasses } from "@opencode/jolli/egress-secrets"
-import type { EgressMode } from "@opencode/jolli/egress-step"
+import type { EgressMode, EgressOrgRules, EgressSessionQuery } from "@opencode/jolli/egress-step"
+import { compileDeviceSet, type CompiledDeviceSet } from "./egress-data-rules.js"
 import type { OrgScope } from "@opencode/jolli/org-scoped-id"
 
 /** A table ready for the engine, named by its revision. */
 export type CurrentRules = CompiledRules & { readonly revision: string }
+
+/** The device set a step names, the session its grant is bound to, and the grant. */
+export interface DeviceSetRequest {
+  readonly session: EgressSessionQuery
+  readonly revision: string
+  readonly grant: string
+}
+
+/** A device set ready to match, or why there is none: it could not be downloaded, or it is not the set it says. */
+export type DeviceSetOutcome = CompiledDeviceSet | "unavailable" | "rejected"
+
+/** What the session form of the mode lookup says of a step that lost its policy header. */
+export interface SessionMode {
+  readonly mode: EgressMode
+  readonly org: EgressOrgRules | "none" | "unknown"
+}
 
 /** Available even if compiling the bundled table fails. */
 export const bundledRefusalBodies = schema1.refusalBodies
@@ -72,6 +96,22 @@ export interface EgressRuleStore {
     revision: string,
     timeout: Duration.Input,
   ) => Effect.Effect<CurrentRules | "unavailable">
+  /**
+   * The data rule device set of a step, downloaded with its grant and held for 5 minutes. A set that cannot be had or
+   * used is reported once as a guard error and retried after a short cooldown. It never fails.
+   */
+  readonly deviceSet: (
+    org: OrgScope | undefined,
+    input: DeviceSetRequest,
+    timeout: Duration.Input,
+  ) => Effect.Effect<DeviceSetOutcome>
+  /** The revision of the device set last held for this login and org within 5 minutes, or `none`. */
+  readonly heldOrg: (org: OrgScope | undefined) => Effect.Effect<string>
+  /** The mode and device set a session's step would be admitted with, for a step missing its policy header. */
+  readonly readSession: (
+    org: OrgScope | undefined,
+    session: EgressSessionQuery,
+  ) => Effect.Effect<SessionMode | undefined>
 }
 
 export interface Options {
@@ -97,6 +137,11 @@ type Outcome = CurrentRules | "unavailable"
 const FETCH_RETRY_DELAY_NANOS = 1_000_000_000n
 const PIN_REFRESH_DELAY_NANOS = 5_000_000_000n
 const SELF_CHECK_RETRY_DELAY_NANOS = 60_000_000_000n
+const DEVICE_SET_HOLD_NANOS = 300_000_000_000n
+/** Device sets held at once; the oldest goes first. */
+const MAX_DEVICE_SETS = 32
+/** Device set revisions remembered as reported; one forgotten may be reported once more. */
+const MAX_REPORTED_SETS = 256
 
 /** The table this build ships, which every org starts from. */
 const bundledRules = Result.getOrUndefined(Result.try(() => ({ ...compile(schema1), revision: revisionOf(schema1) })))
@@ -108,9 +153,10 @@ export function bundled() {
 /** The bundled table must compile before the host can declare its engine to the gateway. */
 export const ready = bundledRules !== undefined
 
-export function declaration(rules: CurrentRules | undefined) {
+/** `org` is the revision of the data rule device set the guard holds for the session's org, or `none`. */
+export function declaration(rules: CurrentRules | undefined, org = "none") {
   if (!ready || !rules?.revision) return undefined
-  return { engine: ENGINE_VERSION, schema: SCHEMA_VERSION, rules: rules.revision }
+  return { engine: ENGINE_VERSION, schema: SCHEMA_VERSION, rules: rules.revision, org }
 }
 
 /** Legacy cache files lack their own vectors. If the bundled checks fail, fetch a fresh snapshot. */
@@ -138,7 +184,9 @@ const upgradeVectors = Effect.fnUntraced(function* (revision: string, saved: Rea
     return !isDeepStrictEqual(
       {
         ...test,
-        maxEngine: test.maxEngine ?? (known.maxEngine === 8 ? 8 : undefined),
+        // A bound from engine 8 on came after this file; an older one (7) it kept, so its absence still counts.
+        maxEngine:
+          test.maxEngine ?? (known.maxEngine !== undefined && known.maxEngine >= 8 ? known.maxEngine : undefined),
         expectUnchecked: test.expectUnchecked ?? known.expectUnchecked,
       },
       { ...known, maxEngine: known.maxEngine, expectUnchecked: known.expectUnchecked },
@@ -156,6 +204,21 @@ const upgradeVectors = Effect.fnUntraced(function* (revision: string, saved: Rea
   )
     return undefined
   return [...trusted, ...additional]
+})
+
+/**
+ * Cases written before this engine — saved by an earlier engine 9 or later, or served by a gateway older than it — lack
+ * the upper engine bound a case this engine decides differently has since gained, which the bundled cases carry. A
+ * case that is the bundled one but for a bound from `since` on takes it; any other case stays as it was, and so does
+ * an older bound its writer already knew, which a case without it must have dropped on purpose.
+ */
+const boundVectors = Effect.fnUntraced(function* (saved: ReadonlyArray<Vector>, since: number) {
+  const named = new Map((yield* bundledVectors).map((test) => [test.name, test]))
+  return saved.map((test) => {
+    const known = named.get(test.name)
+    if (known?.maxEngine === undefined || known.maxEngine < since || test.maxEngine !== undefined) return test
+    return isDeepStrictEqual({ ...test, maxEngine: known.maxEngine }, known) ? known : test
+  })
 })
 
 /** Check the shipped rule table against the gateway vectors this engine supports. */
@@ -410,10 +473,16 @@ export const make = Effect.fn("JolliEgressRuleStore.make")(function* (options: O
     // A newer engine wrote this before a downgrade: its cases carry engine bounds, so this engine checks the ones it
     // supports, and the table serves offline, though never as the pin, until the gateway names one again.
     const newer = table.engine !== undefined && table.engine > ENGINE_VERSION
-    if (!migrate && !newer && table.engine !== ENGINE_VERSION) return
+    // Engines 9 and later read the same tables and keep their vectors with them, so a file an earlier one wrote is this
+    // engine's once its own self-check passes, pin and all: an engine upgrade alone does not leave a student offline
+    // with the bundled table.
+    const earlier = table.engine !== undefined && table.engine >= 9 && table.engine < ENGINE_VERSION
+    if (!migrate && !newer && !earlier && table.engine !== ENGINE_VERSION) return
     const cases = migrate
       ? yield* upgradeVectors(table.revision, table.vectors ?? [])
-      : (table.vectors ?? (yield* bundledVectors))
+      : earlier && table.vectors
+        ? yield* boundVectors(table.vectors, table.engine)
+        : (table.vectors ?? (yield* bundledVectors))
     if (!cases) {
       // Only the gateway can restore the missing assertions. The file can never serve this engine, so it is dropped
       // rather than read and refused on every start.
@@ -472,7 +541,11 @@ export const make = Effect.fn("JolliEgressRuleStore.make")(function* (options: O
     const held = latest(snapshot, scope)
     if (!held) return
     const key = `${scope}|${table.revision}`
-    const rules = checked(table, table.vectors)
+    // Bounds a case gained with this engine, which a gateway that predates it serves without; every gateway serving these
+    // tables runs engine 9 or later, so knows the older ones. Kept with the table, so the file this engine writes passes
+    // its own self-check on the next start too.
+    const cases = yield* boundVectors(table.vectors, 9)
+    const rules = checked(table, cases)
     if (!rules) {
       snapshot.retryAfter.set(key, (yield* Clock.currentTimeNanos) + SELF_CHECK_RETRY_DELAY_NANOS)
       if (snapshot.reported.has(key)) return
@@ -490,7 +563,7 @@ export const make = Effect.fn("JolliEgressRuleStore.make")(function* (options: O
         snapshot.tables.set(scope, { ...state, pinRead })
         return held
       }
-      yield* options.cache.writeEgressRulesCache(request, table, true, snapshot.generation)
+      yield* options.cache.writeEgressRulesCache(request, { ...table, vectors: cases }, true, snapshot.generation)
       const previous = held.revision === table.revision ? state?.recent[1] : held
       yield* remember(snapshot, scope, org, request, previous ? [snapshotRules, previous] : [snapshotRules], pinRead)
       return (yield* stillScoped(snapshot, scope, org)) ? snapshotRules : undefined
@@ -541,7 +614,122 @@ export const make = Effect.fn("JolliEgressRuleStore.make")(function* (options: O
     return rules ? { rules, readMode } : undefined
   })
 
-  return { current, ensure, prepare } satisfies EgressRuleStore
+  const readSession = Effect.fn("JolliEgressRuleStore.readSession")(
+    function* (org: OrgScope | undefined, session: EgressSessionQuery) {
+      const snapshot = yield* currentState
+      const scope = yield* identity(org)
+      if (!scope) return undefined
+      const base = yield* options.request()
+      if (!base || !(yield* isCurrent(snapshot))) return undefined
+      const request = scopedRequest(base, org)
+      if (options.cache.egressRulesCachePath(request) !== scope) return undefined
+      const answer = yield* fetchEgressSessionMode(request, session)
+      // A delayed answer belongs only to the login that asked.
+      if (!(yield* stillScoped(snapshot, scope, org))) return undefined
+      const orgRules: SessionMode["org"] =
+        answer.org === undefined || answer.org === "none"
+          ? "none"
+          : answer.org_grant
+            ? { revision: answer.org, grant: answer.org_grant }
+            : "unknown"
+      return { mode: answer.mode, org: orgRules }
+    },
+    Effect.provide(http),
+    Effect.timeout("5 seconds"),
+    Effect.catchCause(() => Effect.succeed(undefined)),
+  )
+
+  const heldOrg = Effect.fn("JolliEgressRuleStore.heldOrg")(function* (org: OrgScope | undefined) {
+    const snapshot = yield* currentState
+    const scope = yield* identity(org)
+    if (!scope || !(yield* isCurrent(snapshot))) return "none"
+    const now = yield* Clock.currentTimeNanos
+    const held = [...snapshot.deviceSets.values()].findLast((entry) => entry.scope === scope && entry.until > now)
+    return held?.set.revision ?? "none"
+  })
+
+  const loadDeviceSet = Effect.fnUntraced(function* (
+    snapshot: GenerationState,
+    scope: string,
+    local: GatewayRequest,
+    input: DeviceSetRequest,
+  ) {
+    const request = yield* scopedRemote(snapshot, scope, local)
+    if (!request) return "unavailable" as const
+    const served = yield* fetchEgressDeviceSet(request, {
+      ...input.session,
+      revision: input.revision,
+      grant: input.grant,
+    }).pipe(Effect.provide(http), Effect.option)
+    if (Option.isNone(served)) return "unavailable" as const
+    if (served.value.revision !== input.revision) return "rejected" as const
+    return Result.getOrElse(
+      Result.try(() => compileDeviceSet(input.revision, served.value)),
+      () => "rejected" as const,
+    )
+  })
+
+  const deviceSet = Effect.fn("JolliEgressRuleStore.deviceSet")(
+    function* (org: OrgScope | undefined, input: DeviceSetRequest, timeout: Duration.Input) {
+      const snapshot = yield* currentState
+      const local = yield* localRequest(org)
+      if (!local || !(yield* isCurrent(snapshot))) return "unavailable" as const
+      const scope = options.cache.egressRulesCachePath(local)
+      const key = `${scope}|${input.revision}`
+      const now = yield* Clock.currentTimeNanos
+      const held = snapshot.deviceSets.get(key)
+      if (held && held.until > now) return held.set
+      const failed = snapshot.deviceRetryAfter.get(key)
+      if (failed && failed.until > now) return failed.outcome
+      // Parallel calls of a step share one download.
+      const shared = yield* snapshot.withRegistration(
+        Effect.gen(function* () {
+          const known = snapshot.deviceLoads.get(key)
+          if (known) return known
+          const made: Effect.Effect<DeviceSetOutcome> = yield* Effect.cached(
+            loadDeviceSet(snapshot, scope, local, input).pipe(
+              Effect.timeoutOption(timeout),
+              Effect.map((outcome) => Option.getOrElse(outcome, () => "unavailable" as const)),
+              Effect.catchCause(() => Effect.succeed("unavailable" as const)),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  if (snapshot.deviceLoads.get(key) === made) snapshot.deviceLoads.delete(key)
+                }),
+              ),
+            ),
+          )
+          snapshot.deviceLoads.set(key, made)
+          return made
+        }),
+      )
+      // A caller may stop waiting without interrupting the download the others share.
+      const loaded = yield* Effect.flatMap(Effect.forkIn(shared, scopeOwner), Fiber.join)
+      if (!(yield* stillScoped(snapshot, scope, org))) return "unavailable" as const
+      // The retry pause and the hold count from the download's end, not from before it (which took up to `timeout`).
+      const finished = yield* Clock.currentTimeNanos
+      if (typeof loaded === "string") {
+        snapshot.deviceRetryAfter.set(key, { until: finished + FETCH_RETRY_DELAY_NANOS, outcome: loaded })
+        // Every set that could not be used counts once as a guard error of this machine.
+        if (!snapshot.reportedSets.has(key)) {
+          snapshot.reportedSets.add(key)
+          const oldest = snapshot.reportedSets.values().next()
+          if (snapshot.reportedSets.size > MAX_REPORTED_SETS && !oldest.done) snapshot.reportedSets.delete(oldest.value)
+          const request = yield* scopedRemote(snapshot, scope, local)
+          if (request) yield* Effect.forkIn(report(request, input.revision), scopeOwner)
+        }
+        return loaded
+      }
+      snapshot.deviceRetryAfter.delete(key)
+      snapshot.deviceSets.delete(key)
+      snapshot.deviceSets.set(key, { scope, set: loaded, until: finished + DEVICE_SET_HOLD_NANOS })
+      const oldest = snapshot.deviceSets.keys().next()
+      if (snapshot.deviceSets.size > MAX_DEVICE_SETS && !oldest.done) snapshot.deviceSets.delete(oldest.value)
+      return loaded
+    },
+    Effect.catchCause(() => Effect.succeed("unavailable" as const)),
+  )
+
+  return { current, ensure, prepare, deviceSet, heldOrg, readSession } satisfies EgressRuleStore
 })
 
 type GenerationState = ReturnType<typeof generationState>
@@ -560,6 +748,11 @@ function generationState(generation: string) {
     // Share a fetch or its retry deadline between callers for the same org and revision.
     pending: new Map<string, Effect.Effect<Outcome>>(),
     retryAfter: new Map<string, bigint>(),
+    // Data rule device sets by scope and revision, least recently stored first. Memory only.
+    deviceSets: new Map<string, { readonly scope: string; readonly set: CompiledDeviceSet; readonly until: bigint }>(),
+    reportedSets: new Set<string>(),
+    deviceLoads: new Map<string, Effect.Effect<DeviceSetOutcome>>(),
+    deviceRetryAfter: new Map<string, { readonly until: bigint; readonly outcome: "unavailable" | "rejected" }>(),
     withRegistration: Semaphore.makeUnsafe(1).withPermit,
     snapshots: KeyedMutex.makeUnsafe<string>(),
   }

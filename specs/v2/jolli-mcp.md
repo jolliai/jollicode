@@ -31,7 +31,7 @@ Core 在任何 Location 或插件激活之前预留规范化后的 `jolliedu` �
 
 显示规则在最终工具快照中按名称判断，课程会话的允许集合提前全部标记为 direct。准备之后才 attach 或 relist 的工具同样受这些规则约束，不依赖准备时枚举的 MCP 列表。
 
-课程会话中的其他 MCP 服务、prompt 和 resource 继续受强制出口限制。受限放行需要真实允许工具执行作用域中的私有许可，插件未就绪时仍关闭。课程默认 allow 不覆盖用户显式 deny；普通账号工具保留原生 ask/deny，身份许可不自动批准权限。
+课程会话中的其他 MCP 服务、prompt 和 resource 继续受强制出口限制。受管启动器启动的服务不启动任何 `local` MCP（配置或运行时添加），也不提供 `jolliedu` 以外的 MCP prompt。受限放行需要真实允许工具执行作用域中的私有许可，插件未就绪时仍关闭。课程默认 allow 不覆盖用户显式 deny；普通账号工具保留原生 ask/deny，身份许可不自动批准权限。
 
 模型 schema 隐藏 `courseId`、`assistantId`、`sessionId` 和 `describeOnly`。执行前由绑定覆盖课程和助手 ID，清除模型伪造的内部参数。只有本次调用捕获的服务端 schema 声明 `sessionId` 时才注入当前 Session ID；relist 不改变在途调用的参数契约。执行仍按原服务端 schema 校验。
 
@@ -85,7 +85,7 @@ Mercure 与普通读取使用同一账号绑定 transport，响应头等待最�
 
 | 文件                                              | 本阶段变化                                               |
 | ------------------------------------------------- | -------------------------------------------------------- |
-| `core/src/mcp/index.ts` 与 `mcp/builtin.ts`       | 宿主命名空间保留、owner、私有查询、逐调用许可和主动刷新  |
+| `core/src/mcp/index.ts` 与 `mcp/builtin.ts`       | 宿主命名空间保留、owner、私有查询、逐调用许可和主动刷新；受管服务过滤 `local` MCP |
 | `core/src/mcp/client.ts`                          | attached 连接的私有执行期限                              |
 | `core/src/tool/mcp.ts`                            | 本地初始 transform 的 `ready` 接缝，保证课程执行包装顺序 |
 | `core/src/tool.ts`                                | hidden 类型只要求消费方使用的 `has`，支持快照时判断      |

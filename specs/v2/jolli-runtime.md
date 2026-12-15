@@ -10,7 +10,7 @@
 | --- | --- |
 | Jolli 开发覆盖 | 只有原始通道恰为 `local` 或 `dev` 才允许开发凭据、gateway、JOLLI_URL 和用户策略覆盖；其他值均严格，包括 `pr`、分支名、`detached`、空字符串和未知值 |
 | GUI 通道映射 | 映射仅用于应用身份，不能将未知原始通道变成可覆盖的 dev 构建 |
-| 服务版本 | Desktop、显式 replace 和 service start/restart 使用共享 ServiceVersion；同 major/minor 的兼容较新 patch 可复用，可比较且较旧的 owner 可以升级；较新或不可比较的 owner 不可由旧客户端停止替换 |
+| 服务版本 | Desktop、显式 replace 和 service start/restart 使用共享 ServiceVersion；同 major/minor 的兼容较新 patch 可复用，可比较且较旧的 owner 可以升级；较新或不可比较的 owner 不可由旧客户端停止替换；注册的受管状态与调用方不同时任何一方都不替换、不在超时恢复时终止（见 jolli-login.md） |
 | CLI 初连 | 完整 TUI 与 mini 仅 local 使用 `ignore`，其余通道使用 `replace` 和 ServiceVersion 矩阵；api、run 依赖默认 `ignore`。初连、重连和私有交互传输沿用所选策略。显式 URL 警告后继续，不自动替换 |
 | 独立版本 | Desktop 使用 OPENCODE_VERSION，CLI pin 使用 JOLLICODE_CLI_VERSION；不得用 Desktop 版本隐式选择 CLI |
 | 资源 | 二进制仍为 opencode-cli / opencode-cli.exe，旁文件为 jollicode-cli.version。所有 Desktop 打包（含 dev）要求显式 CLI pin，并验证旁文件与 pin 一致 |
@@ -39,7 +39,7 @@ Windows 将共享与 local 端口分别映射为 0x70E0 / 0x70E1。显式 DB 覆
 
 旧进程确认已退出或记录的操作系统进程身份确认 PID 已复用时，持锁清理未变化的登记。活进程的登记保留，错误给出 PID、文件路径及停止或重试步骤。身份未验证且无法自动清理时，先通过系统进程管理器确认登记的服务已停止，并确认没有服务在用该库，再移走过期登记重试。卸载继续处理其他登记和安装文件，为可能仍在运行的服务保留缓存，并以非零状态报告部分失败。活双 owner 阻止普通连接自动迁入。status、stop、heap-dump 使用只读选择，优先活的当前 owner，其次可归属本通道的活旧 owner。分支通道不会因版本号相同而选中正式共享服务。损坏配置须保留，诊断和停止可独立执行。
 
-显式 service restart 默认清理持久终端；用户主动触发的 TUI “Restart service” 请求 handoff；自动重连使用 `ensure({ reconnect: true })`。不能替换较新 owner 时继续保留服务，同时 CLI 在 stderr 说明未重启。Desktop 退出停服读取已解析元数据，不重新哈希或复制 CLI；没有缓存元数据时拒绝停止未知 owner。
+显式 service restart 默认清理持久终端；用户主动触发的 TUI “Restart service” 请求 handoff；自动重连使用 `ensure({ reconnect: true })`。不能替换较新 owner 时继续保留服务，同时 CLI 在 stderr 说明未重启。Desktop 退出停服读取已解析元数据，不重新哈希或复制 CLI；没有缓存元数据时拒绝停止未知 owner；受管服务不在 Desktop 退出时停止。
 
 ## CLI updater、Desktop 和 WSL
 

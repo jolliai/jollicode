@@ -21,8 +21,13 @@ export * as JolliEgressRules from "./egress-rules.js"
 /** The rule table's layout. A table that adds or changes a field is written in the next schema. */
 export const SCHEMA_VERSION = 1
 
-/** Engine 9 reads literal shell arguments and checks the original text of opaque commands. */
-export const ENGINE_VERSION = 9
+/**
+ * Engine 9 reads literal shell arguments and checks the original text of opaque commands; engine 10 also enforces the
+ * institution's data rule device set (`egress-data-rules`); engine 11 also reads device set schema 2, whose rules may
+ * look for a built-in catalog entry (US Social Security numbers, payment card numbers); engine 12 no longer reads
+ * `npm test`, `npm run lint` or `git status`, which run project files the agent can edit.
+ */
+export const ENGINE_VERSION = 12
 
 /** Whether this engine implements the policy described by a conformance case. */
 export function supportsVector(vector: Vector) {

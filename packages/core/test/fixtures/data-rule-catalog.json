@@ -1,0 +1,84 @@
+{
+	"entries": [
+		{
+			"id": "us_ssn",
+			"title": {
+				"en": "US Social Security numbers",
+				"es": "Números de Seguro Social de EE. UU."
+			},
+			"checks": ["data_rules"],
+			"patterns": ["###-##-####", "### ## ####"],
+			"validator": "us_ssn",
+			"vectors": [
+				{ "text": "My SSN is 536-90-4399, please keep it.", "matches": ["536-90-4399"] },
+				{ "text": "SSN 536 90 4399 on file", "matches": ["536 90 4399"] },
+				{ "text": "学号536-90-4399", "matches": ["536-90-4399"] },
+				{ "text": "Two: 536-90-4399 and 212-45-6789.", "matches": ["536-90-4399", "212-45-6789"] },
+				{ "text": "000-12-3456 is never issued", "matches": [] },
+				{ "text": "666-12-3456 is never issued", "matches": [] },
+				{ "text": "912-12-3456 is never issued", "matches": [] },
+				{ "text": "536-00-4399 has group 00", "matches": [] },
+				{ "text": "536-90-0000 has serial 0000", "matches": [] },
+				{ "text": "The sample card reads 078-05-1120.", "matches": [] },
+				{ "text": "Part 1536-90-43991 is longer", "matches": [] },
+				{ "text": "Written together: 536904399", "matches": [] },
+				{ "text": "Mixed 536-90 4399", "matches": [] }
+			]
+		},
+		{
+			"id": "payment_card",
+			"title": {
+				"en": "Payment card numbers",
+				"es": "Números de tarjetas de pago"
+			},
+			"checks": ["data_rules"],
+			"patterns": [
+				"###################",
+				"#### #### #### #### ###",
+				"####-####-####-####-###",
+				"##################",
+				"#################",
+				"################",
+				"#### #### #### ####",
+				"####-####-####-####",
+				"###############",
+				"#### ###### #####",
+				"####-######-#####",
+				"##############",
+				"#### ###### ####",
+				"####-######-####",
+				"#############"
+			],
+			"validator": "payment_card",
+			"vectors": [
+				{ "text": "Card 4111 1111 1111 1111 exp 12/29", "matches": ["4111 1111 1111 1111"] },
+				{ "text": "4111-1111-1111-1111", "matches": ["4111-1111-1111-1111"] },
+				{ "text": "pay with 4242424242424242 now", "matches": ["4242424242424242"] },
+				{ "text": "Mastercard 5555555555554444", "matches": ["5555555555554444"] },
+				{ "text": "Mastercard 2223003122003222", "matches": ["2223003122003222"] },
+				{ "text": "Amex 3782 822463 10005", "matches": ["3782 822463 10005"] },
+				{ "text": "Amex 378282246310005", "matches": ["378282246310005"] },
+				{ "text": "Discover 6011111111111117", "matches": ["6011111111111117"] },
+				{ "text": "JCB 3530111333300000", "matches": ["3530111333300000"] },
+				{ "text": "Diners 3056 930902 5904", "matches": ["3056 930902 5904"] },
+				{ "text": "Diners 30569309025904009", "matches": ["30569309025904009"] },
+				{ "text": "Discover 601111111111111114", "matches": ["601111111111111114"] },
+				{ "text": "UnionPay 6222021000000000009", "matches": ["6222021000000000009"] },
+				{ "text": "Visa 4111 1111 1111 1111 110", "matches": ["4111 1111 1111 1111 110"] },
+				{ "text": "Visa 4222222222222", "matches": ["4222222222222"] },
+				{
+					"text": "卡号４１１１ １１１１ １１１１ １１１１",
+					"matches": ["４１１１ １１１１ １１１１ １１１１"]
+				},
+				{ "text": "4111 1111 1111 1112 fails its checksum", "matches": [] },
+				{ "text": "Order 1234567812345670 passes Luhn but no brand issues it", "matches": [] },
+				{ "text": "exp 2024 4111 1111 1111 1111", "matches": ["4111 1111 1111 1111"] },
+				{ "text": "exp 2024-4111-1111-1111-1111", "matches": ["4111-1111-1111-1111"] },
+				{ "text": "0000 0000 0000 0000", "matches": [] },
+				{ "text": "41111111111111111 is one digit too long", "matches": [] },
+				{ "text": "Amex prefix at Visa length: 3782822463100055", "matches": [] },
+				{ "text": "Ref A4111111111111111", "matches": [] }
+			]
+		}
+	]
+}

@@ -122,7 +122,7 @@ describe("coding egress engine", () => {
 
   test("reads the bundled schema with the current engine", () => {
     expect(SCHEMA_VERSION).toBe(1)
-    expect(ENGINE_VERSION).toBe(9)
+    expect(ENGINE_VERSION).toBe(12)
   })
 
   test("names the bundled table by the gateway's revision", () => {

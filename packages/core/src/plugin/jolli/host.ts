@@ -4,6 +4,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { httpClient } from "@opencode/util/effect/app-node-platform"
 import { Global } from "@opencode/util/global"
 import { Document, Info } from "@opencode/schema/config"
+import type { EgressSessionQuery } from "@opencode/jolli/egress-step"
 import type { OrgScope } from "@opencode/jolli/org-scoped-id"
 import { Context, Effect, Layer } from "effect"
 import { HttpClient, HttpClientError } from "effect/http"
@@ -14,7 +15,13 @@ import { JolliAuth } from "./auth.js"
 import { JolliCatalog, type CatalogSnapshot } from "./cache.js"
 import { fetchEgressMode, JolliApiError, sendChildEgressReceipt } from "./api.js"
 import type { ChildReceipt } from "./egress-child-receipt.js"
-import { JolliEgressRuleStore, type CurrentRules } from "./egress-rule-store.js"
+import {
+  JolliEgressRuleStore,
+  type CurrentRules,
+  type DeviceSetOutcome,
+  type DeviceSetRequest,
+  type SessionMode,
+} from "./egress-rule-store.js"
 import type { AccountIdentity, AuthenticatedRequest } from "./gateway-auth.js"
 import { JolliProviderConfig } from "./provider-config.js"
 import { JolliTransport } from "./transport.js"
@@ -51,6 +58,18 @@ export class Service extends Context.Service<
       org: OrgScope | undefined,
       revision: string,
     ) => Effect.Effect<CurrentRules | "unavailable">
+    readonly egressDeviceSet: (
+      identity: AccountIdentity,
+      org: OrgScope | undefined,
+      input: DeviceSetRequest,
+    ) => Effect.Effect<DeviceSetOutcome>
+    /** The data rule device set revision the guard holds for this login and org, or `none`. */
+    readonly heldEgressOrg: (identity: AccountIdentity, org: OrgScope | undefined) => Effect.Effect<string>
+    readonly readEgressSession: (
+      identity: AccountIdentity,
+      org: OrgScope | undefined,
+      session: EgressSessionQuery,
+    ) => Effect.Effect<SessionMode | undefined>
     readonly supportsChildReceipts?: (identity: AccountIdentity, org: OrgScope | undefined) => Effect.Effect<boolean>
     readonly sendChildReceipt?: (
       identity: AccountIdentity,
@@ -147,20 +166,26 @@ export function layer(options: JolliProviderConfig.Options = { mode: "cli" }) {
         request: () => boundRequest,
         http: Layer.succeed(HttpClient.HttpClient, http),
       })
-      const ensureEgressRules = Effect.fn("JolliHost.ensureEgressRules")(function* (
-        identity: AccountIdentity,
-        org: OrgScope | undefined,
-        revision: string,
-      ) {
-        const bound = yield* auth.localRequest().pipe(Effect.orElseSucceed(() => undefined))
-        if (!bound || loginKey(bound.identity) !== loginKey(identity)) return "unavailable" as const
-        yield* synchronize(bound.identity)
-        return yield* Effect.gen(function* () {
-          if (!(yield* boundRequest)) return "unavailable" as const
-          const rules = yield* egress.ensure(org, revision, "4 seconds")
-          return (yield* boundRequest) ? rules : ("unavailable" as const)
-        }).pipe(Effect.provideService(CurrentRequest, bound))
-      })
+      // The rule store answers only for the login that asked, and only while it is still signed in.
+      const withRuleStore = <A, B>(identity: AccountIdentity, use: Effect.Effect<A>, absent: B) =>
+        Effect.gen(function* () {
+          const bound = yield* auth.localRequest().pipe(Effect.orElseSucceed(() => undefined))
+          if (!bound || loginKey(bound.identity) !== loginKey(identity)) return absent
+          yield* synchronize(bound.identity)
+          return yield* Effect.gen(function* () {
+            if (!(yield* boundRequest)) return absent
+            const result = yield* use
+            return (yield* boundRequest) ? result : absent
+          }).pipe(Effect.provideService(CurrentRequest, bound))
+        })
+      const ensureEgressRules = (identity: AccountIdentity, org: OrgScope | undefined, revision: string) =>
+        withRuleStore(identity, egress.ensure(org, revision, "4 seconds"), "unavailable" as const)
+      const egressDeviceSet = (identity: AccountIdentity, org: OrgScope | undefined, input: DeviceSetRequest) =>
+        withRuleStore(identity, egress.deviceSet(org, input, "5 seconds"), "unavailable" as const)
+      const heldEgressOrg = (identity: AccountIdentity, org: OrgScope | undefined) =>
+        withRuleStore(identity, egress.heldOrg(org), "none")
+      const readEgressSession = (identity: AccountIdentity, org: OrgScope | undefined, session: EgressSessionQuery) =>
+        withRuleStore(identity, egress.readSession(org, session), undefined)
       const withAccount = <A, E>(
         identity: AccountIdentity,
         org: OrgScope | undefined,
@@ -232,7 +257,19 @@ export function layer(options: JolliProviderConfig.Options = { mode: "cli" }) {
               yield* invalidate()
             }),
       )
-      return { options, catalog, cached, load, invalidate, ensureEgressRules, supportsChildReceipts, sendChildReceipt }
+      return {
+        options,
+        catalog,
+        cached,
+        load,
+        invalidate,
+        ensureEgressRules,
+        egressDeviceSet,
+        heldEgressOrg,
+        readEgressSession,
+        supportsChildReceipts,
+        sendChildReceipt,
+      }
     }),
   )
 }

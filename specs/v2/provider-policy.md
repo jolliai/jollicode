@@ -220,10 +220,10 @@ The relative policy precedence of direct project files and `.opencode` files is 
 
 ## Organization-Managed Policy
 
-Organization-managed policy is not ordinary authored config. Managed statements are appended after the reversed authored statements so they have final authority: an organization `deny` cannot be lifted by a repository or user `allow`, and an organization `allow` lifts a lower-authority `deny`. One exception: a service started by the Jolli managed launcher evaluates its built-in managed policy document before every other policy, organization-managed policy included, so no organization `allow` lifts it (see `jolli-login.md`).
+Organization-managed policy is not ordinary authored config. Managed statements are appended after the reversed authored statements so they have final authority: an organization `deny` cannot be lifted by a repository or user `allow`, and an organization `allow` lifts a lower-authority `deny`. One exception: a service started by the Jolli managed launcher appends its built-in managed policy document after every other policy, organization-managed policy included, so its statements decide last. No organization `allow` lifts its denies, and its explicit allows (the Jolli providers, `integration.connect` for `jolli`) also lift an organization `deny` of those resources (see `jolli-login.md`).
 
 ```text
-repository policy -> user-global policy -> organization-managed policy
+repository policy -> user-global policy -> organization-managed policy -> Jolli managed-launcher policy (managed services only)
 ```
 
 ### Delivery
@@ -339,7 +339,7 @@ Flow:
 
 1. Build provider/model catalog entries, including providers managed by the connected Console.
 2. Apply configured provider and model overrides.
-3. Run the terminal config policy transform over the reversed authored statements followed by the organization-managed statements.
+3. Run the terminal config policy transform over the reversed authored statements followed by the organization-managed statements, and, in a managed-launcher service, its built-in statements last.
 4. Remove providers denied by the final matching `provider.use` statement.
 
 Config reload refreshes the plugin's policy snapshot and rebuilds the catalog. A changed Console snapshot notifies the policy plugin to rebuild its catalogs and re-run the terminal transforms.
@@ -395,4 +395,4 @@ The protected terminal config policy plugin applies `mcp.use` statements to MCP 
 
 Plugin activation batches catalog registrations, so denied servers never open an initial connection. Config and managed policy updates reload the catalog. Removing an existing server closes its connection and removes its tools, instructions, prompts, resources, and resource templates. Explicit connect and direct tool, prompt, and resource calls reject removed servers through the ordinary not-found path. Allowing the server again restores its catalog entry and reconnects it.
 
-Policies are evaluated after authored statements and then organization statements, with the final matching statement deciding access. API-added server overrides are inputs to the same catalog, so they also pass through the policy transform. Catalog removal does not sandbox arbitrary executable plugins; plugin import governance remains a separate `plugin:*` integration policy check.
+Policies are evaluated after authored statements and then organization statements (then a managed-launcher service's built-in statements), with the final matching statement deciding access. API-added server overrides are inputs to the same catalog, so they also pass through the policy transform. Catalog removal does not sandbox arbitrary executable plugins; plugin import governance remains a separate `plugin:*` integration policy check.

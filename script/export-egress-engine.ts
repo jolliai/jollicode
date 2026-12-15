@@ -3,7 +3,9 @@
 // Copies Jolli Code's egress engine into the gateway repo's standalone Bun check, which runs the served rule tables and
 // vectors through it. Run it after every change to these files, and whenever ENGINE_VERSION goes up:
 //   bun script/export-egress-engine.ts <path to the jolliedu checkout>
-// The engine lives in the domain package; the marker needs node:crypto and stays in Core.
+// The engine lives in the domain package. The marker and the data rule set revision need node:crypto and stay in Core:
+// the gateway loads the matcher through Core's module, which keeps the names its tests import. The catalog and parity
+// vectors are the gateway's own fixtures and are not exported.
 import { mkdir } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { ENGINE_VERSION } from "../packages/jolli/src/egress-rules"
@@ -17,7 +19,9 @@ const FILES = [
   ["egress-outlets", "CodingEgressSnapshotOutlets", domain],
   ["egress-shell-literals", "CodingEgressSnapshotShellLiterals", domain],
   ["egress-text", "CodingEgressSnapshotText", domain],
+  ["egress-data-rules", "CodingEgressSnapshotDataRuleMatcher", domain],
   ["egress-marker", "CodingEgressSnapshotMarker", core],
+  ["egress-data-rules", "CodingEgressSnapshotDataRules", core],
 ] as const
 
 const target = process.argv[2]
@@ -30,19 +34,17 @@ const destination = join(resolve(target), "tools/coding-egress-bun-check/engine"
 const exported = await Promise.all(
   FILES.map(async ([file, name, directory]) => {
     const text = await Bun.file(join(directory, `${file}.ts`)).text()
-    const rewritten = FILES.reduce(
-      (text, [module, snapshot]) =>
-        text
-          .replaceAll(`"./${module}.js"`, `"./${snapshot}"`)
-          .replaceAll(`"@opencode/jolli/${module}"`, `"./${snapshot}"`),
-      text,
-    )
+    // A relative import names a file beside this one; a package import names one of the domain package's.
+    const rewritten = FILES.reduce((text, [module, snapshot, from]) => {
+      const relative = from === directory ? text.replaceAll(`"./${module}.js"`, `"./${snapshot}"`) : text
+      return from === domain ? relative.replaceAll(`"@opencode/jolli/${module}"`, `"./${snapshot}"`) : relative
+    }, text)
     return { name, rewritten }
   }),
 )
-// The snapshot runs on its own: every value import must resolve inside it. Type-only imports are erased by Bun.
+// The snapshot runs on its own: every value import and re-export must resolve inside it. Bun erases type-only ones.
 const unresolved = exported.flatMap(({ name, rewritten }) =>
-  [...rewritten.matchAll(/^import (?!type )[^\n]*from "((?:\.|@opencode\/)[^"]+)"/gm)]
+  [...rewritten.matchAll(/^(?:import|export) (?!type )(?:\{[^}]*\}|[^\n{]*?) from "((?:\.|@opencode\/)[^"]+)"/gm)]
     .map((match) => match[1])
     .filter((module) => !FILES.some(([, snapshot]) => module === `./${snapshot}`))
     .map((module) => `${name}: ${module}`),
