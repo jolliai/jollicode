@@ -1,13 +1,14 @@
 export * as JolliCourseEgress from "./course-egress.js"
 
 import type { CourseBinding } from "@opencode/jolli/binding"
-import { parseEgressHeader } from "@opencode/jolli/egress-step"
+import { blockedText, firstHit } from "@opencode/jolli/egress-data-rules"
+import { bindingOf, egressOrg, parseEgressHeader, type EgressMode } from "@opencode/jolli/egress-step"
 import { ENGINE_VERSION } from "@opencode/jolli/egress-rules"
 import { parseCourseBinding } from "@opencode/jolli/org-scoped-id"
 import type { SessionRequestEnvelope } from "@opencode/plugin/effect/session"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { Cause, Context, Effect, FiberSet, Layer } from "effect"
+import { Cause, Context, Effect, FiberSet, Layer, Result } from "effect"
 import { Database } from "../../database/database.js"
 import { Flag } from "../../flag.js"
 import { Location } from "../../location.js"
@@ -18,6 +19,7 @@ import { SessionStore } from "../../session/store.js"
 import { JolliAuth } from "./auth.js"
 import { delegatedInputs } from "./course-delegation.js"
 import {
+  dataRuleTexts,
   isSubagentReport,
   outletPayload,
   scan,
@@ -30,7 +32,7 @@ import { returnedEvidence, type ReportInput } from "./course-egress-return.js"
 import { JolliCourseOwner } from "./course-owner.js"
 import { JolliEgressRuleStore } from "./egress-rule-store.js"
 import { JolliEgressState } from "./egress-state.js"
-import { JolliEgressSteps } from "./egress-step.js"
+import { egressMode, JolliEgressSteps } from "./egress-step.js"
 import type { AccountIdentity } from "./gateway-auth.js"
 import { JolliHost } from "./host.js"
 import { JolliSessionBinding } from "./session-binding.js"
@@ -79,6 +81,10 @@ type CheckInput = Pick<PermissionConstraints.Input, "action" | "sessionID" | "so
 interface ScanResult {
   readonly type: Scan | "off" | "closed" | "closure-recorded"
   readonly mode?: "off" | "shadow" | "enforce"
+  /** The refusal text of a call that carried a match for one of the institution's data rules. */
+  readonly blocked?: string
+  /** Why the step's data rules left the call unchecked: no grant, no device set, or one that is not the set named. */
+  readonly reason?: "data-rule-grant" | "data-rule-unavailable" | "data-rule-rejected"
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/JolliCourseEgress") {}
@@ -154,7 +160,11 @@ export const registerOutletChecks = Effect.fn("JolliCourseEgress.registerOutletC
         egress.scanForTool(check, payload).pipe(
           Effect.flatMap((result) =>
             result
-              ? Effect.logDebug("Jolli course outlet check", { result: result.type, mode: result.mode })
+              ? Effect.logDebug("Jolli course outlet check", {
+                  result: result.type,
+                  mode: result.mode,
+                  reason: result.reason,
+                })
               : Effect.void,
           ),
           Effect.catchCauseIf(
@@ -228,6 +238,149 @@ export const layer = Layer.effect(
       })
     })
 
+    const isClosed = Effect.fnUntraced(function* (envelope: SessionRequestEnvelope, receipt: JolliEgressSteps.Receipt) {
+      const watermarks = yield* state.read(envelope.session.id)
+      return (
+        (watermarks !== undefined && watermarks.closed > 0 && watermarks.closed >= receipt.through) ||
+        (yield* state.ancestorClosed(receipt.ancestors))
+      )
+    })
+    /** Close the session's outlets for the step's turn, unless `refuse` names a result to return first. */
+    const closeOutlets = (
+      envelope: SessionRequestEnvelope,
+      receipt: JolliEgressSteps.Receipt,
+      refuse: Effect.Effect<ScanResult["type"] | undefined>,
+    ) =>
+      database.db
+        .transaction(() =>
+          Effect.gen(function* (): Effect.fn.Return<ScanResult["type"]> {
+            if (!(yield* receipt.current) || steps.of(envelope) !== receipt) return "unchecked"
+            if (yield* state.ancestorClosed(receipt.ancestors)) return "closed"
+            if (receipt.through === 0) return "unchecked"
+            const watermarks = yield* state.read(envelope.session.id)
+            if (!watermarks) return "unchecked"
+            if (receipt.through <= watermarks.closed) return "closed"
+            const refused = yield* refuse
+            if (refused) return refused
+            const closed = yield* state.close(envelope.session.id, receipt.through)
+            return closed ? "closure-recorded" : "unchecked"
+          }),
+        )
+        .pipe(Effect.orDie)
+    /**
+     * The verdict the step's data rule device set gives a call, or undefined when the call goes on to the built-in
+     * check: no set to enforce, a call that is no outlet, a shell command the engine cannot read, or no match. A match
+     * closes the outlets under every mode. A set that cannot be checked (no grant, a set not downloaded or not the one
+     * named, text not all known) answers `unchecked` with its reason, and the call still goes on to the built-in check.
+     */
+    const dataRules = Effect.fnUntraced(function* (
+      envelope: SessionRequestEnvelope,
+      receipt: JolliEgressSteps.Receipt,
+      payload: Payload | undefined,
+      stepMode: EgressMode,
+      ensureRules: JolliEgressSteps.Receipt["ensureRules"],
+    ): Effect.fn.Return<ScanResult | undefined> {
+      const org = yield* egressOrg(receipt.binding)
+      if (org === "none") return
+      const mode = stepMode === "unknown" ? undefined : stepMode
+      // The table is no part of a data rule's match: the bundled one says what a call is if the step's is not at hand.
+      const ensured = ensureRules ? yield* ensureRules : "unavailable"
+      const rules =
+        ensured !== "unavailable" && ensured.revision === receipt.binding.rules
+          ? ensured
+          : JolliEgressRuleStore.bundled()
+      if (!rules) return { type: "unchecked", mode }
+      const texts = Result.try(() => dataRuleTexts(payload, rules))
+      if (Result.isFailure(texts)) return { type: "unchecked", mode }
+      if (texts.success === "not-outlet" || texts.success === "unreadable") return
+      if (yield* isClosed(envelope, receipt)) return { type: "closed", mode }
+      if (texts.success === "unchecked" || org === "unknown") return { type: "unchecked", mode }
+      if (org.grant === undefined || !receipt.deviceSet) return { type: "unchecked", mode, reason: "data-rule-grant" }
+      const set = yield* receipt.deviceSet(org.revision, org.grant)
+      if (set === "unavailable") return { type: "unchecked", mode, reason: "data-rule-unavailable" }
+      if (set === "rejected") return { type: "unchecked", mode, reason: "data-rule-rejected" }
+      const matched = texts.success
+      const hit = Result.try(() => firstHit(set, matched, receipt.students ?? []))
+      if (Result.isFailure(hit)) return { type: "unchecked", mode }
+      if (!hit.success) return
+      const type = yield* closeOutlets(envelope, receipt, Effect.succeed(undefined))
+      if (type !== "closure-recorded") return { type, mode }
+      return { type, mode, blocked: blockedText(set.institution, hit.success.title) }
+    })
+
+    /** The built-in check of a call against the step's student evidence; only `enforce` closes the outlets. */
+    const builtIn = Effect.fnUntraced(function* (
+      envelope: SessionRequestEnvelope,
+      receipt: JolliEgressSteps.Receipt,
+      payload: Payload | undefined,
+      mode: EgressMode,
+      ensureRules: JolliEgressSteps.Receipt["ensureRules"],
+    ): Effect.fn.Return<ScanResult> {
+      if (mode === "off") return { type: "off", mode }
+      if (mode === "unknown" || !ensureRules) return { type: "unchecked" }
+      const rules = yield* ensureRules
+      if (
+        rules === "unavailable" ||
+        rules.revision !== receipt.binding.rules ||
+        !(yield* receipt.current) ||
+        steps.of(envelope) !== receipt
+      )
+        return { type: "unchecked" }
+      const evidence = receipt.evidence
+      const returned =
+        evidence?.sources.some(isSubagentReport) &&
+        receipt.course &&
+        (yield* returnedEvidence({
+          db: database.db,
+          store,
+          envelope,
+          steps,
+          course: receipt.course,
+          evidence,
+        }).pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            () => Effect.succeed([]),
+          ),
+          Effect.orDie,
+        ))
+      const compacted =
+        evidence && payload && receipt.checkpointID
+          ? yield* compactedEvidence(database.db, envelope.session.id, receipt.checkpointID).pipe(
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterruptsOnly(cause),
+                () => Effect.succeed(undefined),
+              ),
+              Effect.orDie,
+            )
+          : undefined
+      if ((returned || receipt.checkpointID) && (!(yield* receipt.current) || steps.of(envelope) !== receipt))
+        return { type: "unchecked" }
+      const type = scan(
+        evidence && {
+          student: compacted ? [...evidence.student, ...compacted.student] : evidence.student,
+          sources: compacted ? [...evidence.sources, ...compacted.sources] : evidence.sources,
+          incomplete: evidence.incomplete || receipt.checkpointID !== undefined,
+          returned: returned || undefined,
+        },
+        payload,
+        rules,
+      )
+      if (mode !== "enforce" || type === "not-outlet") return { type, mode }
+
+      const outcome = yield* closeOutlets(
+        envelope,
+        receipt,
+        Effect.gen(function* () {
+          if (type !== "matched") return type
+          // An input omitted from the request could have contained the matched value itself.
+          if (!receipt.studentSnapshotComplete || !(yield* receipt.studentSnapshotComplete))
+            return "matched-incomplete" as const
+        }),
+      )
+      return { type: outcome, mode }
+    })
+
     const service: Interface = {
       enabled,
       declaration: Effect.fn("JolliCourseEgress.declaration")(function* (identity, course) {
@@ -241,16 +394,47 @@ export const layer = Layer.effect(
         )
           return
         if (!(yield* host.supportsChildReceipts(identity, target.org))) return
-        return JolliEgressRuleStore.declaration(JolliEgressRuleStore.bundled())
+        // `org` names the device set held for this login and org, which the gateway can admit the step against.
+        return JolliEgressRuleStore.declaration(
+          JolliEgressRuleStore.bundled(),
+          yield* host.heldEgressOrg(identity, target.org),
+        )
       }),
       accepted: Effect.fn("JolliCourseEgress.accepted")(function* (input) {
         if (input.envelope.kind !== "primary" || !input.envelope.assistantMessageID || !here(input.envelope.session))
           return
-        const policy =
-          input.header !== undefined && input.header.length <= 256 ? parseEgressHeader(input.header) : undefined
-        if (!policy || policy.mode === "unknown" || policy.key?.length !== 32 || !revision.test(policy.rules)) return
         const target = parseCourseBinding(input.course)
         if (!target) return
+        // A step without the header was sent without this client's guard. Only the opt-in course egress trial looks up
+        // its mode and device set; otherwise every course tool call would cost gateway lookups and closure writes.
+        if (input.header === undefined && !(yield* enabled)) return
+        // The gateway binds a step's data rule grant to its session, or a subagent's to its parent's.
+        const orgSession = {
+          session: input.envelope.session.parentID ?? input.envelope.session.id,
+          space: target.courseId,
+          agent: target.assistantId,
+        }
+        const parsed =
+          input.header !== undefined && input.header.length <= 256 ? parseEgressHeader(input.header) : undefined
+        // Without the header only the session form of the mode lookup can say which mode and device set it was
+        // admitted with. The step has no key, so no Code Mode receipt can be signed for it.
+        const recheck =
+          input.header === undefined
+            ? yield* Effect.cached(host.readEgressSession(input.identity, target.org, orgSession))
+            : undefined
+        const policy = recheck
+          ? bindingOf(
+              undefined,
+              input.gatewayRequestID,
+              Effect.map(recheck, (found) => found?.mode ?? "unknown"),
+              { session: orgSession, readOrg: Effect.map(recheck, (found) => found?.org ?? "unknown") },
+            )
+          : parsed && { ...parsed, orgSession, requestId: input.gatewayRequestID }
+        if (
+          !policy ||
+          (!recheck && (policy.mode === "unknown" || policy.key?.length !== 32 || !revision.test(policy.rules)))
+        )
+          return
 
         const students = input.envelope.sources.filter(
           (source) =>
@@ -334,7 +518,7 @@ export const layer = Layer.effect(
         const receiptKey = policy.key
         const sendChildReceipt = host.sendChildReceipt
         steps.bind(input.envelope, {
-          binding: { ...policy, requestId: input.gatewayRequestID },
+          binding: policy,
           through: last?.sequence ?? 0,
           ancestors: accepted.ancestors,
           evidence: policy.mode === "off" ? undefined : input.evidence,
@@ -353,10 +537,14 @@ export const layer = Layer.effect(
                   earlier.every((item) => visible.get(item.messageID) === item.sequence)
                 )
               }),
+          // Data rules also run under `off`, and classify a call by the step's table.
           ensureRules:
-            policy.mode === "off" ? undefined : host.ensureEgressRules(input.identity, target.org, policy.rules),
+            policy.rules === "" ? undefined : host.ensureEgressRules(input.identity, target.org, policy.rules),
+          students: input.evidence?.student,
+          deviceSet: (revision, grant) =>
+            host.egressDeviceSet(input.identity, target.org, { session: orgSession, revision, grant }),
           reportChild:
-            input.childReceipts && sendChildReceipt
+            input.childReceipts && sendChildReceipt && receiptKey
               ? (receipt) =>
                   sendChildReceipt(input.identity, target.org, {
                     ...receipt,
@@ -409,78 +597,21 @@ export const layer = Layer.effect(
         if (!envelope) return
         const receipt = yield* currentReceipt(envelope)
         if (!receipt) return { type: "unchecked" }
-        const mode = receipt.binding.mode
-        if (mode === "off") return { type: "off", mode }
-        if (mode === "unknown" || !receipt.ensureRules) return { type: "unchecked" }
-        const rules = yield* receipt.ensureRules
-        if (
-          rules === "unavailable" ||
-          rules.revision !== receipt.binding.rules ||
-          !(yield* receipt.current) ||
-          steps.of(envelope) !== receipt
-        )
-          return { type: "unchecked" }
-        const evidence = receipt.evidence
-        const returned =
-          evidence?.sources.some(isSubagentReport) &&
-          receipt.course &&
-          (yield* returnedEvidence({
-            db: database.db,
-            store,
-            envelope,
-            steps,
-            course: receipt.course,
-            evidence,
-          }).pipe(
-            Effect.catchCauseIf(
-              (cause) => !Cause.hasInterruptsOnly(cause),
-              () => Effect.succeed([]),
-            ),
-            Effect.orDie,
-          ))
-        const compacted =
-          evidence && payload && receipt.checkpointID
-            ? yield* compactedEvidence(database.db, envelope.session.id, receipt.checkpointID).pipe(
-                Effect.catchCauseIf(
-                  (cause) => !Cause.hasInterruptsOnly(cause),
-                  () => Effect.succeed(undefined),
-                ),
-                Effect.orDie,
-              )
-            : undefined
-        if ((returned || receipt.checkpointID) && (!(yield* receipt.current) || steps.of(envelope) !== receipt))
-          return { type: "unchecked" }
-        const type = scan(
-          evidence && {
-            student: compacted ? [...evidence.student, ...compacted.student] : evidence.student,
-            sources: compacted ? [...evidence.sources, ...compacted.sources] : evidence.sources,
-            incomplete: evidence.incomplete || receipt.checkpointID !== undefined,
-            returned: returned || undefined,
-          },
-          payload,
-          rules,
-        )
-        if (mode !== "enforce" || type === "not-outlet") return { type, mode }
-
-        const outcome = yield* database.db
-          .transaction(() =>
-            Effect.gen(function* (): Effect.fn.Return<ScanResult["type"]> {
-              if (!(yield* receipt.current) || steps.of(envelope) !== receipt) return "unchecked"
-              if (yield* state.ancestorClosed(receipt.ancestors)) return "closed"
-              if (receipt.through === 0) return "unchecked"
-              const watermarks = yield* state.read(envelope.session.id)
-              if (!watermarks) return "unchecked"
-              if (receipt.through <= watermarks.closed) return "closed"
-              if (type !== "matched") return type
-              // An input omitted from the request could have contained the matched value itself.
-              if (!receipt.studentSnapshotComplete || !(yield* receipt.studentSnapshotComplete))
-                return "matched-incomplete"
-              const closed = yield* state.close(envelope.session.id, receipt.through)
-              return closed ? "closure-recorded" : "unchecked"
-            }),
-          )
-          .pipe(Effect.orDie)
-        return { type: outcome, mode }
+        // A headerless step's mode is the session lookup's; it has no table to authorize a call by.
+        const mode = yield* egressMode(receipt.binding)
+        // Both checks read the step's table: one lookup, and its wait, serves them both.
+        const ensureRules = receipt.ensureRules && (yield* Effect.cached(receipt.ensureRules))
+        // The institution's data rules apply under every mode, before the built-in check.
+        const ruled = yield* dataRules(envelope, receipt, payload, mode, ensureRules)
+        if (ruled && ruled.type !== "unchecked") return ruled
+        const checked = yield* builtIn(envelope, receipt, payload, mode, ensureRules)
+        if (!ruled) return checked
+        // Data rules that could not be checked never skip the built-in check: a protected secret still closes the
+        // outlets (or is refused). Short of that the call stays unchecked for the data rules' reason, so a Code Mode
+        // request the device set could not clear is still refused, as it would not be after a shadow match.
+        const strict =
+          checked.type === "closure-recorded" || checked.type === "closed" || checked.type === "matched-incomplete"
+        return strict ? checked : ruled
       }),
       authorizeOutlet: Effect.fn("JolliCourseEgress.authorizeOutlet")(function* (input) {
         const deny = { effect: "mandatory-deny" as const, message: "无法核验本次课程联网请求。" }
@@ -498,16 +629,9 @@ export const layer = Layer.effect(
         const payload = outletPayload(input)
         const result = yield* service.scanForTool(check, payload)
         const mode = receipt.binding.mode
-        const isClosed = Effect.gen(function* () {
-          const watermarks = yield* state.read(envelope.session.id)
-          return (
-            (watermarks !== undefined && watermarks.closed > 0 && watermarks.closed >= receipt.through) ||
-            (yield* state.ancestorClosed(receipt.ancestors))
-          )
-        })
         const kind = yield* Effect.gen(function* (): Effect.fn.Return<ChildReceipt["kind"]> {
           if (result?.type === "closure-recorded") return "refused"
-          if (result?.type === "closed" || (yield* isClosed)) return "closed"
+          if (result?.type === "closed" || (yield* isClosed(envelope, receipt))) return "closed"
           if (!payload || payload.incomplete) return "unchecked"
           if (mode === "shadow" && result?.type === "matched") return "shadow_match"
           if (result?.type === "no-match-in-request" || result?.type === "off") return "allowed"
@@ -515,9 +639,10 @@ export const layer = Layer.effect(
         })
         const sent = yield* reportChild(envelope, receipt, parentCallId, "fetch", kind)
         if (!sent || steps.of(envelope) !== receipt || !(yield* receipt.current)) return deny
+        if (kind === "refused" && result?.blocked) return { effect: "mandatory-deny", message: result.blocked }
         if (kind === "closed" || kind === "refused") return closed
         if (kind === "unchecked") return deny
-        if (yield* isClosed) return closed
+        if (yield* isClosed(envelope, receipt)) return closed
         return { effect: "allow" }
       }),
       reportBlockedShell: Effect.fn("JolliCourseEgress.reportBlockedShell")(function* (input, parent, result) {

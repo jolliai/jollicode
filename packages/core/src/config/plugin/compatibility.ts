@@ -53,6 +53,9 @@ export const Plugin = define({
         const directories = [...roots.claude, ...roots.agents].map((root) => path.join(root, "skills"))
         const loaded = new Map<Skill.ID, Skill.Info>()
         for (const directory of directories) {
+          // A project `skills` directory that links outside the project is judged as written: once resolved, the files
+          // it holds no longer read as inside the project.
+          if (managed && (yield* ConfigManagedLauncher.escapes(fs, managed, directory))) continue
           const resolved = yield* fs.realPath(directory).pipe(Effect.orElseSucceed(() => undefined))
           if (!resolved) continue
           yield* watch(resolved, "directory")

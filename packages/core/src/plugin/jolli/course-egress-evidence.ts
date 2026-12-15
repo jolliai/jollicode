@@ -1,3 +1,4 @@
+import { ruleTextsOf } from "@opencode/jolli/egress-data-rules"
 import { outletOf } from "@opencode/jolli/egress-outlets"
 import type { CompiledRules } from "@opencode/jolli/egress-rules"
 import { matchSecrets, scanSecretSource } from "@opencode/jolli/egress-secrets"
@@ -201,6 +202,28 @@ export function scan(evidence: Evidence | undefined, payload: Payload | undefine
   // Engine 9 does not read the arguments of an opaque shell command: without a match in its text it stays unchecked.
   if (results.some((result) => result.unchecked)) return "unchecked"
   return incomplete ? "unchecked" : "no-match-in-request"
+}
+
+/**
+ * The texts a call's data rules match, as the gateway reads them: a readable shell command's words joined by spaces, or
+ * a fetch's parts, each with the decoded forms of its addresses. Otherwise why there are none: the call is no outlet,
+ * it is a shell command the engine cannot read (never refused for a data rule; the gateway records it), or not all of
+ * its text is known.
+ */
+export function dataRuleTexts(
+  payload: Payload | undefined,
+  rules: CompiledRules,
+): ReadonlyArray<string> | "not-outlet" | "unreadable" | "unchecked" {
+  if (!payload) return "unreadable"
+  if (payload.tool === "bash") {
+    const outlet = outletOf("bash", { command: payload.parts[0] ?? "", workdir: payload.workdir }, rules)
+    if (!outlet) return "not-outlet"
+    if (!outlet.shell || outlet.shell.opaque) return "unreadable"
+    const text = outlet.shell.words.join(" ")
+    return text === "" ? "unchecked" : ruleTextsOf(text)
+  }
+  if (payload.incomplete || payload.parts.length === 0) return "unchecked"
+  return payload.parts.flatMap(ruleTextsOf)
 }
 
 function scanReturn(

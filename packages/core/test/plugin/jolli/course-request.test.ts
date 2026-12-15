@@ -1376,8 +1376,12 @@ it.effect(
           yield* compact.options.http(encodedCompaction, (request) =>
             Effect.succeed(response(request, 200, header("enforce"))),
           )
-          expect(yield* state.read(session.id)).toBeUndefined()
-          expect(yield* egress.forStep(envelope)).toBeUndefined()
+          // Only the headerless 200 bound the step: it waits on the session lookup, with no table, key or closure.
+          expect((yield* state.read(session.id))?.closed).toBe(0)
+          const headerless = yield* egress.forStep(envelope)
+          expect(headerless?.binding).toMatchObject({ mode: "unknown", rules: "", key: undefined, org: "unknown" })
+          expect(headerless?.binding.readMode).toBeDefined()
+          expect(headerless?.binding.readOrg).toBeDefined()
 
           const wireRequestID = encoded.headers["x-jolli-request-id"]
           const starts = yield* Deferred.make<void>()

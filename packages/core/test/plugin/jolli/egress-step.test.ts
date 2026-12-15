@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { bindingOf, parseEgressHeader } from "@opencode/jolli/egress-step"
+import { bindingOf, egressOrg, parseEgressHeader } from "@opencode/jolli/egress-step"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
@@ -17,9 +17,20 @@ describe("parseEgressHeader", () => {
       mode: "enforce",
       rules: "rev-7",
       key,
+      org: "none",
     })
-    expect(parseEgressHeader(`key=${encoded};mode=shadow;rules=rev-8`)).toEqual({ mode: "shadow", rules: "rev-8", key })
-    expect(parseEgressHeader("mode=off; rules=rev-9")).toEqual({ mode: "off", rules: "rev-9", key: undefined })
+    expect(parseEgressHeader(`key=${encoded};mode=shadow;rules=rev-8`)).toEqual({
+      mode: "shadow",
+      rules: "rev-8",
+      key,
+      org: "none",
+    })
+    expect(parseEgressHeader("mode=off; rules=rev-9")).toEqual({
+      mode: "off",
+      rules: "rev-9",
+      key: undefined,
+      org: "none",
+    })
   })
 
   test("a missing header provides no mode", () => {
@@ -38,14 +49,21 @@ describe("parseEgressHeader", () => {
       mode: "unknown",
       rules: "rev-7",
       key,
+      org: "none",
     })
     for (const bad of ["", "not base64!", `${encoded}=`, "A", "a+b/"])
       expect(parseEgressHeader(`mode=unknown; rules=rev-7; key=${bad}`)).toEqual({
         mode: "unknown",
         rules: "rev-7",
         key: undefined,
+        org: "none",
       })
-    expect(parseEgressHeader("mode=enforce; key=@@")).toEqual({ mode: "enforce", rules: "", key: undefined })
+    expect(parseEgressHeader("mode=enforce; key=@@")).toEqual({
+      mode: "enforce",
+      rules: "",
+      key: undefined,
+      org: "none",
+    })
   })
 })
 
@@ -56,6 +74,7 @@ describe("bindingOf", () => {
       mode: "unknown",
       rules: "",
       key: undefined,
+      org: "none",
       requestId: "attempt:0",
     })
     const confirmed = Effect.succeed("off" as const)
@@ -64,14 +83,54 @@ describe("bindingOf", () => {
       mode: "unknown",
       rules: "",
       key: undefined,
+      org: "unknown",
       requestId: "attempt:1",
     })
     expect(bindingOf(`mode=enforce; rules=rev-7; key=${encoded}`, "attempt:2")).toEqual({
       mode: "enforce",
       rules: "rev-7",
       key,
+      org: "none",
       requestId: "attempt:2",
     })
+  })
+
+  test("binds the data rule device set a step names, with its grant and the session the grant is for", () => {
+    const session = { session: "ses_parent", space: 4, agent: 9 }
+    expect(
+      bindingOf(
+        `mode=off; rules=rev-7; key=${encoded}; org=0123456789abcdef; org_grant=v1.1.abc`,
+        "attempt:3",
+        undefined,
+        {
+          session,
+        },
+      ),
+    ).toEqual({
+      mode: "off",
+      rules: "rev-7",
+      key,
+      org: { revision: "0123456789abcdef", grant: "v1.1.abc" },
+      orgSession: session,
+      requestId: "attempt:3",
+    })
+    expect(parseEgressHeader("mode=off; org=0123456789abcdef")?.org).toEqual({
+      revision: "0123456789abcdef",
+      grant: undefined,
+    })
+    expect(parseEgressHeader("mode=off; org=none; org_grant=v1.1.abc")?.org).toBe("none")
+    expect(parseEgressHeader("mode=off; org=../etc")?.org).toBe("unknown")
+  })
+
+  test("a step without its header reads its device set from the session lookup, and no binding names none it could use", () => {
+    const readOrg = Effect.succeed({ revision: "0123456789abcdef", grant: "v1.1.abc" })
+    const headerless = bindingOf(undefined, "attempt:4", Effect.succeed("off" as const), {
+      session: undefined,
+      readOrg,
+    })
+    expect(Effect.runSync(egressOrg(headerless))).toEqual({ revision: "0123456789abcdef", grant: "v1.1.abc" })
+    expect(Effect.runSync(egressOrg(bindingOf(undefined, "attempt:5")))).toBe("none")
+    expect(Effect.runSync(egressOrg(undefined))).toBe("unknown")
   })
 })
 

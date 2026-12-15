@@ -4,7 +4,7 @@
 
 ## HTTP 契约
 
-Protocol 的 `server.jolli` 声明全部 36 条端点，Server 只转换 HTTP 契约。目录、开聊和分享由 Core `JolliApi` 承担，群聊资源和离线视图由 Core `JolliGroupChatApi` 承担。Schema 是公开 DTO 的唯一来源；客户端运行时不依赖 Core 或 Server。
+Protocol 的 `server.jolli` 声明全部 37 条端点，Server 只转换 HTTP 契约；`policy.get` 由 Server 直接用 Core `Isolation` 冻结的启动原因和 Schema 常量 `MANAGED_POLICY_VERSION` 组成。目录、开聊和分享由 Core `JolliApi` 承担，群聊资源和离线视图由 Core `JolliGroupChatApi` 承担。Schema 是公开 DTO 的唯一来源；客户端运行时不依赖 Core 或 Server。
 
 以下路径均相对于 `/api/experimental/jolli`，标识符省略 `experimental.jolli.`：
 
@@ -46,10 +46,11 @@ Protocol 的 `server.jolli` 声明全部 36 条端点，Server 只转换 HTTP �
 | GET    | `/group-chat/:chatID/voice/transcription/:requestId`   | `groupChat.voice.poll`          | 全局                | —                                                                                                              | 透传（含 `retry-after`）                                          | #18（raw）                                |
 | POST   | `/group-chat/:chatID/voice/read-aloud`                 | `groupChat.voice.readAloud`     | 全局                | `{ messageId, segment, narrationVersion? }`                                                                    | 音频字节 + `x-voice-*` 头                                         | #19（raw）                                |
 | DELETE | `/group-chat/:chatID/voice/session`                    | `groupChat.voice.release`       | 全局                | 头 `x-voice-session`                                                                                           | 透传                                                              | #20（raw）                                |
+| GET    | `/policy`                                              | `policy.get`                    | 全局                | —                                                                                                              | `Jolli.ServicePolicy`（`{ managed, policyVersion }`，服务启动时冻结） | 新增：受管启动器检查（v1 #99） |
 
 失败分三类：
 
-- 功能关闭返回已声明的 `ForbiddenError`（403），文案写明读取的是哪一层配置；
+- 功能关闭返回已声明的 `ForbiddenError`（403），文案写明读取的是哪一层配置；`policy.get` 例外：不声明 403、不检查 flag、不解析 Location，受管启动器在任何 Jolli 功能可用之前就要读取它；
 - JSON 端点的业务结果写在 body 的 `status` 里，各自保留 Schema 的状态词，不混用枚举（v1 兼容层，见“评审项状态”第 9 项）；
 - 六个 raw 端点共用已声明的失败契约：登出或凭据被拒为 `JolliGroupChatSignedOutError`（401），非法请求为 `InvalidRequestError`（400，`kind` 为 Jolli 的错误码，如 `size_mismatch`），其余为 `JolliGroupChatUpstreamError`（502，带 `code?` 与 `upstreamStatus?`）。只有实际收到 HTTP 响应时才填 upstreamStatus；本地切号只带 `account_changed`，连接失败、超时等本地状态也不冒充上游应答。附件和语音的上游 403、404、413、429、5xx 均按此契约返回；成功的语音响应继续透传，错误响应仍保留 Retry-After 和语音元数据头。
 
@@ -57,7 +58,7 @@ raw 调用方必须按错误体的 `_tag` 区分两种 401：服务器 Basic 认
 
 参数非法、未知流、Location/Session 不存在使用 Protocol 错误。所有常规产品服务端点经过同一 Basic auth。新端点不加入签名本机交互端口。
 
-课程目录只检查 `jolli_login`。普通开聊、开聊记录、会话分享和引用读取检查 `jolli_login` 与 `jolli_session`。群聊检查 `jolli_login` 与 opt-in `jolli_group_chat`。课程目录、引用读取与群聊跟账号走，按服务端基础配置的 Location 解析，因此项目级配置不影响它们。开聊按目标目录（payload `location`，缺省为服务端工作目录）解析，会话端点按会话所在 Location 解析，与 Core 的课程准入、课程工具和 TUI 的读取方式一致。所以项目配置关闭 `jolli_session` 时，目录仍可读、开聊返回 403，属于预期行为。403 文案依次写 `in the global configuration`、`for the target directory`、`for this Session's directory`，用来区分这一层与整个构建未开启。不改为统一读全局：Core 约 13 处 Location 作用域代码按会话目录读取，要统一就得改上游 flag 解析器并识别配置文档的作用域。
+`policy.get` 不检查任何 flag。课程目录只检查 `jolli_login`。普通开聊、开聊记录、会话分享和引用读取检查 `jolli_login` 与 `jolli_session`。群聊检查 `jolli_login` 与 opt-in `jolli_group_chat`。课程目录、引用读取与群聊跟账号走，按服务端基础配置的 Location 解析，因此项目级配置不影响它们。开聊按目标目录（payload `location`，缺省为服务端工作目录）解析，会话端点按会话所在 Location 解析，与 Core 的课程准入、课程工具和 TUI 的读取方式一致。所以项目配置关闭 `jolli_session` 时，目录仍可读、开聊返回 403，属于预期行为。403 文案依次写 `in the global configuration`、`for the target directory`、`for this Session's directory`，用来区分这一层与整个构建未开启。不改为统一读全局：Core 约 13 处 Location 作用域代码按会话目录读取，要统一就得改上游 flag 解析器并识别配置文档的作用域。
 
 ## 课程会话
 
@@ -117,7 +118,7 @@ HTTP 与插件宿主的 session.update 均先执行 metadata 设置，再修改�
 | protocol/src/groups/session.ts          | 为稳定 session.update 声明 metadata 拒绝使用的既有 400 错误          |
 | server/src/handlers.ts                  | handler 与 EventFeed Extension 注册                                 |
 | server/src/handlers/session.ts          | metadata 错误映射与先于标题变更的准入顺序                            |
-| server/src/routes.ts                    | 全局 Jolli API、群聊 API 与租约服务 node                            |
+| server/src/routes.ts                    | 全局 Jolli API、群聊 API 与租约服务 node；`Isolation.configured({ release, managed })` 与 `JolliHost.configured(JolliProviderConfig.startup(...))` |
 | schema/src/config/flag.ts               | opt-in jolli_group_chat 注册                                        |
 | client/script/generate.ts               | Jolli canonical schema namespace 引用                               |
 | client/src/effect/index.ts              | 导出 Jolli canonical schema                                        |

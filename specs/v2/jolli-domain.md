@@ -26,7 +26,7 @@
 
 ## 45 个 Core 源文件的去向
 
-表中的 `J` 表示 `packages/jolli/src`，`C` 表示 `packages/core/src/plugin/jolli`。后续阶段列说明尚未接入的宿主行为，不能据此认定旧全链路已经通过。
+表中的 `J` 表示 `packages/jolli/src`，`C` 表示 `packages/core/src/plugin/jolli`。`egress-data-rules.ts` 与 `egress-shell-literals.ts` 两行不在固定源 `ad2f687848` 中，来自后续 v1 补齐源 `aab9152ccc`（engine 9–12），不计入 45 个。后续阶段列说明尚未接入的宿主行为，不能据此认定旧全链路已经通过。
 
 | 固定源 `packages/core/src/jolli` | 当前去向或交接                                                                       | 后续阶段                                                |
 | -------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------- |
@@ -41,6 +41,7 @@
 | `closed-assistants.ts`           | `J/closed-assistants.ts` 拒绝状态 factory                                            | 3–4 全局宿主实例及登录失效                              |
 | `coding-headers.ts`              | `J/coding-headers.ts` 组合，`C/coding-hash.ts` 同步 SHA-256                          | 4 实际请求及 turn identity                              |
 | `course-guardrails.ts`           | `J/course-guardrails.ts` 目录规则，`C/course-guardrails.ts` scoped DI 读策略 factory | 4 实际 Session context 与工具门禁 hooks                 |
+| `egress-data-rules.ts`           | `J/egress-data-rules.ts` 编译与匹配，`C/egress-data-rules.ts` 算 revision            | 4 机构数据规则判定                                      |
 | `egress-marker.ts`               | `C/egress-marker.ts` HMAC，领域包保留非秘密标记规则                                  | 4 实际拒绝输出                                          |
 | `egress-outlets.ts`              | `J/egress-outlets.ts`，移除 Buffer 依赖                                              | 4 permission/shell/codemode                             |
 | `egress-rule-store.ts`           | `C/egress-rule-store.ts` 注入请求、管理生命周期和引擎就绪闸门                        | 3–4 真实账号及组织刷新                                  |
@@ -191,7 +192,7 @@ CI 的 Linux 单元测试任务直接运行 Jolli 编译探针，覆盖 PR 和�
 ### 接线约束
 
 - 阶段 3 在宿主 provider 集成中恢复 v1 `jolliBaseConfig` 的 provider 与模型约束。登录前维持 Jolli provider 白名单，凭据可用后再注册提供者。课程模型取目录授权范围，目录为空时保持空模型列表。桌面配置继续提供锁定上限，独立 CLI 配置保留 v1 的默认层级。
-- 阶段 4 的 provider 入口为有效组织准备规则，使用 `JolliEgressRuleStore.declaration(rules)` 生成声明。内置规则编译失败时，`ready` 为 `false`，`current` 和 `prepare` 返回无规则，`ensure` 返回 `unavailable`。宿主跳过声明，出口门禁按校验失败处理。
+- 阶段 4 的 provider 入口为有效组织准备规则，使用 `JolliEgressRuleStore.declaration(rules, org)` 生成声明，`org` 为本机为该账号和组织持有的机构设备规则集 revision（未持有时为 `none`）。内置规则编译失败时，`ready` 为 `false`，`current` 和 `prepare` 返回无规则，`ensure` 返回 `unavailable`。宿主跳过声明，出口门禁按校验失败处理。
 - 阶段 4 使用同一宿主的 `JolliEgressSteps.Service` 写入 provider 响应绑定并供工具侧查询。每个宿主只构建一次全局 `JolliEgressSteps.node`，以 Session ID 与 assistant message ID 定位绑定，随宿主 scope 释放。查不到绑定时保持 `unknown`。
 - 阶段 4 在宿主侧将 v2 工具名 `shell` 映射为 `bash`，出口识别和秘密匹配都使用映射后的名字。领域引擎和网关共享向量保留 `bash`。验收覆盖原生 `shell` 工具调用，并单独验证 CodeMode `fetch` 的实际出站 URL、请求头、请求体及重定向请求。CodeMode 当前执行原生 `webfetch` 权限检查，Jolli 出站检查由阶段 4 接入。
 - 阶段 4 构建 `createJolliInput` 时，`hash` 使用 `C/coding-hash.ts` 的 `jolliInputTextHash`，对 UTF-8 输入返回 SHA-256 hex；`closingNote` 使用 `packages/core/src/session/runner/max-steps.ts` 的实际 `MAX_STEPS_PROMPT`。

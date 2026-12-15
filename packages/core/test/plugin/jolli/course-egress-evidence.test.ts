@@ -48,6 +48,10 @@ test("scans the full shell invocation and skips local programs and unsupported s
   expect(run({ command: opaque })).toBe("unchecked")
   expect(run({ command: "printf Marker1001" })).toBe("not-outlet")
   expect(run({ command: opaque, program: "pwsh.exe" })).toBe("unchecked")
+  // Engine 12 no longer reads project scripts or Git, which run files the agent can edit, and cmd stays unread.
+  for (const command of ["npm test", "cd app && npm run lint", "git status --short"])
+    expect(run({ command })).toBe("unchecked")
+  expect(run({ command: "echo Marker1001", program: "C:\\Windows\\System32\\cmd.exe" })).toBe("unchecked")
 })
 
 test("checks the working directory the model gave a shell call with its command", () => {

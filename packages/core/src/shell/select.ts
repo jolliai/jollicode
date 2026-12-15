@@ -188,7 +188,9 @@ export function startable(file: string) {
 /** `startup: false` for the bash tool, which starts zsh without the startup files it reads even for `-c`. */
 export function args(file: string, command: string, opts?: { readonly startup?: false }) {
   const n = name(file)
-  if (n === "cmd") return ["/c", command]
+  // `/d`: skip the AutoRun commands the registry names, which anyone who can write it could set to run first. This
+  // covers the bash tool and the student's own `!` commands alike.
+  if (n === "cmd") return ["/d", "/c", command]
   if (ps(file)) return ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command]
   // `-f` reads no startup file but the root-owned `/etc/zshenv`, never `$ZDOTDIR/.zshenv`.
   if (opts?.startup === false && /^zsh/.test(n)) return ["-f", "+o", "nomatch", "-c", command]

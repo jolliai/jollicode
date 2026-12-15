@@ -28,6 +28,7 @@
     "./course-guardrails": "./src/course-guardrails.ts",
     "./course-tools": "./src/course-tools.ts",
     "./credential-error": "./src/credential-error.ts",
+    "./egress-data-rules": "./src/egress-data-rules.ts",
     "./egress-outlets": "./src/egress-outlets.ts",
     "./egress-report": "./src/egress-report.ts",
     "./egress-rules": "./src/egress-rules.ts",

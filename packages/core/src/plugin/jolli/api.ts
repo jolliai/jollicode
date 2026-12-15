@@ -6,6 +6,7 @@ import { orgScopeHeaders } from "@opencode/jolli/org-scoped-id"
 import { isJolliOriginAllowed, parseJolliUrl } from "@opencode/jolli/origin"
 import { Jolli } from "@opencode/schema/jolli"
 import { JOLLI_CODE_PARTICIPATION_HEADER, JOLLI_CODE_PARTICIPATION_VERSION } from "@opencode/jolli/coding-headers"
+import type { EgressSessionQuery } from "@opencode/jolli/egress-step"
 import type { ChildReceipt } from "./egress-child-receipt.js"
 import {
   JolliApiError,
@@ -30,6 +31,8 @@ import {
   type SkillInvocationSource,
   ForkedSkillReference,
   EgressRules,
+  EgressDeviceSet,
+  EgressSessionMode,
   type CatalogModel,
   type HandInInput,
 } from "@opencode/jolli/gateway-wire"
@@ -80,6 +83,7 @@ export {
   EgressRuleData,
   EgressVector,
   EgressRules,
+  EgressDeviceSet,
   type CatalogModel,
   type HandInInput,
 } from "@opencode/jolli/gateway-wire"
@@ -116,6 +120,7 @@ const get = Effect.fn("Jolli.get")(function* <A, I>(
   path: string,
   schema: Schema.Codec<A, I>,
   readRefusal = false,
+  headers: Readonly<Record<string, string>> = {},
 ) {
   const http = HttpClient.filterStatusOk(
     (yield* HttpClient.HttpClient).pipe(
@@ -140,6 +145,7 @@ const get = Effect.fn("Jolli.get")(function* <A, I>(
     request.tenantSlug ? HttpClientRequest.setHeader("x-tenant-slug", request.tenantSlug) : (r) => r,
     // After the home tenant's header, so the scope's tenant wins rather than being appended to it.
     HttpClientRequest.setHeaders(orgScopeHeaders(request.scope)),
+    HttpClientRequest.setHeaders(headers),
     http.execute,
     Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
     Effect.timeout("15 seconds"),
@@ -327,6 +333,28 @@ export const fetchEgressMode = (request: GatewayRequest) =>
       childReceipts: Schema.optionalKey(Schema.Literal(1)),
     }),
   )
+
+const sessionQuery = (query: EgressSessionQuery) =>
+  new URLSearchParams({ session: query.session, space: String(query.space), agent: String(query.agent) })
+
+/** Read the mode and the data rule device set a session's step would be admitted with (`EgressSessionMode`). */
+export const fetchEgressSessionMode = (request: GatewayRequest, query: EgressSessionQuery) =>
+  get(request, `/api/jollicode/egress/mode?${sessionQuery(query)}`, EgressSessionMode)
+
+/**
+ * Download the data rule device set of `revision` for a session, with the grant its step's response carried. The grant
+ * goes in a header, never in the address, so it is not logged with it.
+ */
+export const fetchEgressDeviceSet = (
+  request: GatewayRequest,
+  query: EgressSessionQuery & { readonly revision: string; readonly grant: string },
+) => {
+  const search = sessionQuery(query)
+  search.set("revision", query.revision)
+  return get(request, `/api/jollicode/egress/org-rules?${search}`, EgressDeviceSet, false, {
+    "x-jolli-egress-grant": query.grant,
+  })
+}
 
 /**
  * One egress report: a refusal Jolli Code made, or a `guard_error` naming a rule revision it could not

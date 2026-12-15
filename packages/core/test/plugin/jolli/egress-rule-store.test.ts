@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { mkdtemp, rm, stat, utimes, writeFile } from "node:fs/promises"
-import { Effect, Exit, Layer, Scheduler, Scope } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Scheduler, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import type { GatewayRequest } from "../../../src/plugin/jolli/api.js"
@@ -10,9 +10,12 @@ import { JolliEgressRuleStore } from "../../../src/plugin/jolli/egress-rule-stor
 import { ENGINE_VERSION, SCHEMA_VERSION, type RuleData, type Vector } from "@opencode/jolli/egress-rules"
 import type { OrgScope } from "@opencode/jolli/org-scoped-id"
 import { revisionOf } from "../../../src/plugin/jolli/egress-rules.js"
+import { JolliEgressDataRuleSets } from "../../../src/plugin/jolli/egress-data-rules.js"
 import schema1 from "../../../src/plugin/jolli/egress-rules/schema-1.json"
 import rollback from "../../../src/plugin/jolli/egress-rules/schema-1-rollback.json"
 import vectors from "../../../src/plugin/jolli/egress-rules/vectors.json"
+import { firstHit } from "@opencode/jolli/egress-data-rules"
+import catalog from "../../fixtures/data-rule-catalog.json"
 import { it } from "../../lib/effect.js"
 
 import os from "node:os"
@@ -69,6 +72,22 @@ function served(rules: RuleData, over: { revision?: string; vectors?: ReadonlyAr
     vectors: over.vectors ?? vectors,
   }
 }
+
+/** A bundled case engine 12 decides differently, bounded at 11: tables written before engine 12 carry it unbounded. */
+const BOUNDED_AT_11 = "checks an ordinary conjunction"
+
+/** A schema 1 device set and the revision the gateway names it by (jolliedu DataRuleSetRevision.test.ts). */
+const deviceRules = [
+  { id: 7, title: "Student ID", countsTypedText: false, match: { kind: "pattern", pattern: "N#######" } },
+  {
+    id: 9,
+    title: "Project Falcon",
+    countsTypedText: true,
+    match: { kind: "phrases", phrases: [["project", "falcon"]] },
+  },
+]
+const deviceRevision = "803f3cffbbab0fad"
+const deviceSession = { session: "ses_a", space: 4, agent: 9 }
 
 /** A vector that cannot pass: the call carries the secret, and the vector says it does not. */
 function failing(minEngine: number): Vector {
@@ -128,7 +147,9 @@ describe("egress rule store", () => {
       engine: ENGINE_VERSION,
       schema: SCHEMA_VERSION,
       rules: revisionOf(widened),
+      org: "none",
     })
+    expect(JolliEgressRuleStore.declaration(rules, "fedcba9876543210")?.org).toBe("fedcba9876543210")
     expect(JolliEgressRuleStore.declaration(undefined)).toBeUndefined()
   })
 
@@ -141,6 +162,240 @@ describe("egress rule store", () => {
     for (const expected of ["shadow", "enforce", "off", "unknown"] as const)
       expect(await Effect.runPromise(Effect.flatMap(prepare(store), (step) => step.readMode))).toBe(expected)
     expect(http.fetched).toEqual(Array(4).fill("/api/jollicode/egress/mode cs"))
+  })
+
+  test("reads the session's mode and data rule device set, and none from a gateway that names no set", async () => {
+    const answers: unknown[] = [
+      { mode: "off", childReceipts: 1, org: deviceRevision, org_grant: "v1.1.grant", engine: 10 },
+      { mode: "enforce", childReceipts: 1 },
+      { mode: "shadow", org: deviceRevision },
+      { mode: "enforce", org: "../etc" },
+    ]
+    const http = gateway(() => json(answers.shift()))
+    const request = req("https://egress-session-mode.invalid")
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+    const session = { session: "ses_parent", space: 4, agent: 9 }
+    const read = () => Effect.runPromise(store.readSession(org, session))
+
+    expect(await read()).toEqual({ mode: "off", org: { revision: deviceRevision, grant: "v1.1.grant" } })
+    expect(await read()).toEqual({ mode: "enforce", org: "none" })
+    // A set named without the grant to download it cannot be checked against.
+    expect(await read()).toEqual({ mode: "shadow", org: "unknown" })
+    // An answer naming no revision this engine could download does not decode.
+    expect(await read()).toBeUndefined()
+    expect(http.fetched[0]).toBe("/api/jollicode/egress/mode?session=ses_parent&space=4&agent=9 cs")
+    const signedOut = make({ request: () => Effect.succeed(undefined), http: http.layer })
+    expect(await Effect.runPromise(signedOut.readSession(org, session))).toBeUndefined()
+    expect(http.fetched).toHaveLength(4)
+  })
+
+  test("downloads a device set once for parallel calls, holds it, and reports one that is not what it says once", async () => {
+    let served: unknown = { revision: deviceRevision, schemaVersion: 1, rules: deviceRules, institution: "Northfield" }
+    const grants: Array<string | undefined> = []
+    const http = gateway(async () => {
+      await Bun.sleep(10)
+      return json(served)
+    })
+    const request = req("https://egress-device-set.invalid")
+    const store = make({
+      request: () => Effect.succeed(request),
+      http: Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((outbound) =>
+          Effect.flatMap(HttpClient.HttpClient, (client) => {
+            grants.push(outbound.headers["x-jolli-egress-grant"])
+            return client.execute(outbound)
+          }).pipe(Effect.provide(http.layer)),
+        ),
+      ),
+    })
+    const input = { session: deviceSession, revision: deviceRevision, grant: "g" }
+    const get = () => Effect.runPromise(store.deviceSet(org, input, "1 second"))
+
+    expect(await Effect.runPromise(store.heldOrg(org))).toBe("none")
+    const [first, second] = await Promise.all([get(), get()])
+    expect(first).toMatchObject({ revision: deviceRevision, institution: "Northfield" })
+    expect(second).toBe(first)
+    expect(await get()).toBe(first)
+    expect(http.fetched).toEqual([
+      `/api/jollicode/egress/org-rules?session=ses_a&space=4&agent=9&revision=${deviceRevision} cs`,
+    ])
+    // The grant goes in a header, never in the address.
+    expect(grants).toEqual(["g"])
+    expect(await Effect.runPromise(store.heldOrg(org))).toBe(deviceRevision)
+    expect(await Effect.runPromise(store.heldOrg({ ...org, orgSlug: "physics" }))).toBe("none")
+
+    served = { revision: "0123456789abcdef", schemaVersion: 1, rules: deviceRules, institution: "Northfield" }
+    const altered = { ...input, revision: "0123456789abcdef" }
+    expect(await Effect.runPromise(store.deviceSet(org, altered, "1 second"))).toBe("rejected")
+    expect(await Effect.runPromise(store.deviceSet(org, altered, "1 second"))).toBe("rejected")
+    await settle(() => http.reports.length > 0)
+    expect(http.reports).toEqual([{ kind: "guard_error", engine: ENGINE_VERSION, rules: "0123456789abcdef" }])
+    expect(http.fetched).toHaveLength(2)
+  })
+
+  it.effect(
+    "tells a device set it could not download from one that does not compile, and retries each after a cooldown",
+    () =>
+      Effect.gen(function* () {
+        const answers = [
+          json({ code: "grant_expired" }, 403),
+          json({ revision: deviceRevision, schemaVersion: 1, rules: deviceRules, institution: "Northfield" }),
+        ]
+        const http = gateway(() => answers.shift() ?? json({}, 404))
+        const request = req("https://egress-device-set-failures.invalid")
+        const store = make({ request: () => Effect.succeed(request), http: http.layer })
+        const input = { session: deviceSession, revision: deviceRevision, grant: "g" }
+
+        expect(yield* store.deviceSet(org, input, "5 seconds")).toBe("unavailable")
+        expect(yield* store.deviceSet(org, input, "5 seconds")).toBe("unavailable")
+        expect(http.fetched).toHaveLength(1)
+        yield* TestClock.adjust("1 second")
+        expect(yield* store.deviceSet(org, input, "5 seconds")).toMatchObject({ revision: deviceRevision })
+        expect(http.fetched).toHaveLength(2)
+
+        // A set holding a built-in entry in schema 1, or a validator at a version this engine does not run, is never used.
+        const ssn = catalog.entries.find((entry) => entry.id === "us_ssn")!
+        const builtIn = (schemaVersion: number, validatorVersion: number) => {
+          const rules = [
+            {
+              id: 12,
+              title: "US Social Security numbers",
+              countsTypedText: false,
+              match: {
+                kind: "built_in" as const,
+                catalogId: ssn.id,
+                patterns: ssn.patterns,
+                validator: ssn.validator,
+                validatorVersion,
+              },
+            },
+          ]
+          return { schemaVersion, rules, institution: "Northfield" }
+        }
+        for (const set of [builtIn(1, 1), builtIn(2, 2)]) {
+          const revision = JolliEgressDataRuleSets.revisionOf(set)
+          answers.push(json({ ...set, revision }))
+          expect(yield* store.deviceSet(org, { ...input, revision }, "5 seconds")).toBe("rejected")
+        }
+      }),
+  )
+
+  it.effect("holds a device set for five minutes, and a new login starts without it", () =>
+    Effect.gen(function* () {
+      const set = { revision: deviceRevision, schemaVersion: 1, rules: deviceRules, institution: "Northfield" }
+      const http = gateway(() => json(set))
+      const first = req("https://egress-device-set-hold.invalid")
+      let active: GatewayRequest = first
+      const store = make({ request: () => Effect.sync(() => active), http: http.layer })
+      const input = { session: deviceSession, revision: deviceRevision, grant: "g" }
+
+      expect(yield* store.deviceSet(org, input, "5 seconds")).toMatchObject({ revision: deviceRevision })
+      expect(yield* store.heldOrg(org)).toBe(deviceRevision)
+      active = { ...first, identity: "student-b" }
+      expect(yield* store.heldOrg(org)).toBe("none")
+      active = first
+      yield* TestClock.adjust("4 minutes")
+      expect(yield* store.heldOrg(org)).toBe(deviceRevision)
+      expect(yield* store.deviceSet(org, input, "5 seconds")).toMatchObject({ revision: deviceRevision })
+      expect(http.fetched).toHaveLength(1)
+      yield* TestClock.adjust("1 minute")
+      expect(yield* store.heldOrg(org)).toBe("none")
+      expect(yield* store.deviceSet(org, input, "5 seconds")).toMatchObject({ revision: deviceRevision })
+      expect(http.fetched).toHaveLength(2)
+
+      // A clear starts the same account over: nothing it downloaded before is held.
+      yield* makeCacheForTest(directory, owner).clearCatalogCache()
+      expect(yield* store.heldOrg(org)).toBe("none")
+      expect(yield* store.deviceSet(org, input, "5 seconds")).toMatchObject({ revision: deviceRevision })
+      expect(http.fetched).toHaveLength(3)
+    }),
+  )
+
+  it.effect("counts the retry pause and the hold of a device set from the end of a slow download", () =>
+    Effect.gen(function* () {
+      const set = { revision: deviceRevision, schemaVersion: 1, rules: deviceRules, institution: "Northfield" }
+      const answers = [json({ code: "grant_expired" }, 403), json(set)]
+      const fetched: string[] = []
+      let started = yield* Deferred.make<void>()
+      // Each download takes three seconds of the test clock before the gateway answers.
+      const http = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.gen(function* () {
+            const url = new URL(request.url)
+            if (url.pathname === "/api/jollicode/egress/reports")
+              return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
+            fetched.push(url.pathname)
+            yield* Deferred.succeed(started, undefined)
+            yield* Effect.sleep("3 seconds")
+            return HttpClientResponse.fromWeb(request, answers.shift() ?? json({}, 404))
+          }),
+        ),
+      )
+      const request = req("https://egress-device-set-slow.invalid")
+      const store = make({ request: () => Effect.succeed(request), http })
+      const input = { session: deviceSession, revision: deviceRevision, grant: "g" }
+      const download = Effect.fnUntraced(function* () {
+        started = yield* Deferred.make<void>()
+        const fiber = yield* store.deviceSet(org, input, "5 seconds").pipe(Effect.forkChild({ startImmediately: true }))
+        yield* Deferred.await(started)
+        yield* Effect.yieldNow
+        yield* TestClock.adjust("3 seconds")
+        return yield* Fiber.join(fiber)
+      })
+
+      expect(yield* download()).toBe("unavailable")
+      expect(fetched).toHaveLength(1)
+      // The 1 s pause starts when the download failed, not when it began three seconds earlier.
+      yield* TestClock.adjust("900 millis")
+      expect(yield* store.deviceSet(org, input, "5 seconds")).toBe("unavailable")
+      expect(fetched).toHaveLength(1)
+      yield* TestClock.adjust("100 millis")
+      expect(yield* download()).toMatchObject({ revision: deviceRevision })
+      expect(fetched).toHaveLength(2)
+
+      // The set is held for five minutes from the end of its download.
+      yield* TestClock.adjust("4 minutes")
+      yield* TestClock.adjust("59 seconds")
+      expect(yield* store.heldOrg(org)).toBe(deviceRevision)
+      expect(yield* store.deviceSet(org, input, "5 seconds")).toMatchObject({ revision: deviceRevision })
+      expect(fetched).toHaveLength(2)
+      yield* TestClock.adjust("1 second")
+      expect(yield* store.heldOrg(org)).toBe("none")
+    }),
+  )
+
+  test("downloads a device set with a built-in entry in schema 2, and it hashes to the gateway's revision", async () => {
+    const ssn = catalog.entries.find((entry) => entry.id === "us_ssn")!
+    const rules = [
+      deviceRules[0],
+      {
+        id: 12,
+        title: "US Social Security numbers",
+        countsTypedText: false,
+        match: {
+          kind: "built_in",
+          catalogId: ssn.id,
+          patterns: ssn.patterns,
+          validator: ssn.validator,
+          validatorVersion: 1,
+        },
+      },
+    ]
+    // The revision the gateway's compiler gives this set (jolliedu DataRuleSetRevision.test.ts).
+    const revision = "0161a3b541dfbc6c"
+    const http = gateway(() => json({ revision, schemaVersion: 2, rules, institution: "Northfield" }))
+    const request = req("https://egress-device-set-built-in.invalid")
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+    const input = { session: deviceSession, revision, grant: "g" }
+
+    const set = await Effect.runPromise(store.deviceSet(org, input, "1 second"))
+
+    if (typeof set === "string") throw new Error(`device set ${set}`)
+    expect(set.revision).toBe(revision)
+    expect(firstHit(set, ["My SSN is 536-90-4399, please keep it."], [])?.id).toBe(12)
+    expect(firstHit(set, ["My SSN is 000-90-4399, please keep it."], [])).toBeUndefined()
   })
 
   test("does not authorize a command subtask when the mode or credential is unavailable", async () => {
@@ -543,7 +798,10 @@ describe("egress rule store", () => {
     const { expectUnchecked, ...beforeUnchecked } = opaque
     expect(maxEngine).toBe(8)
     expect(expectUnchecked).toBe(true)
-    const table = served(widened, { vectors: [beforeBound, beforeUnchecked, custom] })
+    // A case a later engine than 8 bounded, as a gateway served it to engine 8 before the bound.
+    const { maxEngine: laterBound, ...beforeLaterBound } = vectors.find((vector) => vector.name === BOUNDED_AT_11)!
+    expect(laterBound).toBe(11)
+    const table = served(widened, { vectors: [beforeBound, beforeUnchecked, beforeLaterBound, custom] })
     expect([bundled, revisionOf(rollback.rules)]).not.toContain(table.revision)
     const renewals: string[] = []
     const restart = () =>
@@ -584,11 +842,11 @@ describe("egress rule store", () => {
         !test.expectMatched &&
         !test.expectUnchecked &&
         test.minEngine <= 8 &&
-        (test.maxEngine === undefined || test.maxEngine >= 9),
+        (test.maxEngine === undefined || test.maxEngine >= ENGINE_VERSION),
     )!
     await save({
       ...table,
-      vectors: [{ ...negative, name: "R3 negative with missing unchecked", minEngine: 8, maxEngine: 9 }],
+      vectors: [{ ...negative, name: "R3 negative with missing unchecked", minEngine: 8, maxEngine: ENGINE_VERSION }],
     })
     expect(await restore()).toBe("unavailable")
     // Engine 8 preserved an explicit maxEngine=7. Its absence cannot identify an obsolete case.
@@ -608,6 +866,54 @@ describe("egress rule store", () => {
     const tooWeak = served({ ...widened, prefixedSecrets: [] }, { vectors: [] })
     await save(tooWeak)
     expect(await Effect.runPromise(restart().ensure(org, tooWeak.revision, "1 second"))).toBe("unavailable")
+  })
+
+  test("accepts a table a gateway older than this engine serves without the bounds its cases gained since", async () => {
+    const olderGateway = vectors.map((test) => (test.name === BOUNDED_AT_11 ? { ...test, maxEngine: undefined } : test))
+    expect(olderGateway).not.toEqual(vectors)
+    const http = gateway(() => json(served(widened, { vectors: olderGateway })))
+    const request = req("https://egress-older-gateway.invalid")
+    const store = make({ request: () => Effect.succeed(request), http: http.layer })
+    expect(await Effect.runPromise(store.ensure(org, revisionOf(widened), "5 seconds"))).toMatchObject({
+      revision: revisionOf(widened),
+    })
+    // The file it wrote holds the bound too, so the table still serves after a restart with the gateway unreachable.
+    const offline = make({ localRequest: () => Effect.succeed(request), request: () => Effect.succeed(undefined) })
+    expect((await Effect.runPromise(prepare(offline))).rules.revision).toBe(revisionOf(widened))
+  })
+
+  test("serves a table an earlier engine 9 or later cached, pin and all, once it passes this engine's self-check", async () => {
+    const request = req("https://egress-earlier-engine.invalid")
+    const scoped = { ...request, scope: org }
+    const file = cache.egressRulesCachePath(scoped)
+    const table = served(widened)
+    const restart = () =>
+      make({ localRequest: () => Effect.succeed(request), request: () => Effect.succeed(undefined) })
+    const save = (engine: number, value: object) =>
+      writeFile(file, JSON.stringify({ schema: 1, engine, pinned: true, ...value }))
+
+    for (const engine of [9, ENGINE_VERSION - 1]) {
+      await save(engine, table)
+      expect((await Effect.runPromise(prepare(restart()))).rules.revision).toBe(table.revision)
+    }
+    // Engine 11 saved its cases before one it read gained its upper bound: the bundled case lends the bound.
+    const servedEarlier = vectors.map((test) =>
+      test.name === BOUNDED_AT_11 ? { ...test, maxEngine: undefined } : test,
+    )
+    expect(servedEarlier).not.toEqual(vectors)
+    await save(11, { ...table, vectors: servedEarlier })
+    expect(await Effect.runPromise(restart().ensure(org, table.revision, "1 second"))).toMatchObject({
+      revision: table.revision,
+    })
+    // Only a case that is otherwise the bundled one takes its bound.
+    const unbounded = vectors.find((test) => test.name === BOUNDED_AT_11)!
+    await save(11, {
+      ...table,
+      vectors: [...vectors, { ...unbounded, maxEngine: undefined, askerTexts: ["a note the bundled case lacks"] }],
+    })
+    expect(await Effect.runPromise(restart().ensure(org, table.revision, "1 second"))).toBe("unavailable")
+    await save(ENGINE_VERSION - 1, { ...table, vectors: [...vectors, failing(ENGINE_VERSION - 1)] })
+    expect(await Effect.runPromise(restart().ensure(org, table.revision, "1 second"))).toBe("unavailable")
   })
 
   test("serves a table a newer engine cached, offline and never as the pin, after its own self-check", async () => {

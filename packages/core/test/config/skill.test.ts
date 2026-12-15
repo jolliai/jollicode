@@ -238,6 +238,11 @@ describe("ConfigSkillPlugin.Plugin", () => {
         await write(outside, "escaped", "Outside skill")
         await fs.symlink(path.join(outside, "escaped"), path.join(project, ".jollicode", "skills", "escaped"))
         await fs.symlink(path.join(outside, "escaped"), path.join(project, ".claude", "skills", "compat"))
+        // A whole compatibility `skills` directory that links outside the project.
+        await fs.mkdir(path.join(outside, "skills", "linked"), { recursive: true })
+        await write(path.join(outside, "skills"), "linked", "Linked root skill")
+        await fs.mkdir(path.join(project, ".agents"))
+        await fs.symlink(path.join(outside, "skills"), path.join(project, ".agents", "skills"))
       })
       const names = (isolation: readonly string[]) =>
         Effect.gen(function* () {
@@ -252,12 +257,15 @@ describe("ConfigSkillPlugin.Plugin", () => {
             project,
             project,
             emptyDiscovery,
-            { claude: [AbsolutePath.make(path.join(project, ".claude"))], agents: [] },
+            {
+              claude: [AbsolutePath.make(path.join(project, ".claude"))],
+              agents: [AbsolutePath.make(path.join(project, ".agents"))],
+            },
           )
           return (yield* service.list()).map((skill) => skill.description).toSorted()
         }).pipe(Effect.provide(Isolation.testLayer(isolation)), Effect.scoped)
       expect(yield* names(["managed-launcher"])).toEqual(["Project skill"])
-      expect(yield* names([])).toContain("Outside skill")
+      expect(yield* names([])).toEqual(expect.arrayContaining(["Outside skill", "Linked root skill"]))
     }),
   )
 
