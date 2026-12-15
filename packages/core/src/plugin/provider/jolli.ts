@@ -54,11 +54,12 @@ export const JolliPlugin = define<
   effect: Effect.fn(function* (ctx) {
     yield* JolliSessionGate.register(ctx)
     const flags = yield* Flag.Service
-    if (!(yield* flags.enabled("jolli_login"))) return
+    const host = yield* JolliHost.Service
+    // JOLLI: a release build registers Jolli unconditionally; `jolli_login` only switches local/dev builds.
+    if (!host.options.release && !(yield* flags.enabled("jolli_login"))) return
     const integration = yield* Integration.Service
     const mcp = yield* Mcp.Service
     const auth = yield* JolliAuth.Service
-    const host = yield* JolliHost.Service
     const store = yield* SessionStore.Service
     const database = yield* Database.Service
     const owners = yield* JolliCourseOwner.Service

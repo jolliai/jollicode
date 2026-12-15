@@ -9,6 +9,7 @@ import {
   type SupportedProtocol,
 } from "@opencode/jolli/gateway-config"
 import { ConfigPolicy } from "@opencode/schema/config/policy"
+import { GatewayPin } from "@opencode/util/gateway-pin"
 import { Integration } from "@opencode/schema/integration"
 import { Model } from "../../model.js"
 import { Provider } from "../../provider.js"
@@ -19,12 +20,30 @@ export interface Options {
   /** Product launchers opt in; embedders retain the unmodified library defaults. */
   readonly defaults?: boolean
   /**
-   * A strict build (any original channel other than local/dev) of a `cli` host: the ceiling follows `jolli_login`, but no
-   * user configuration overrides it, and developer overrides in the environment are ignored.
+   * A strict build (any original channel other than local/dev) of a `cli` host: the ceiling is installed whatever
+   * `jolli_login`, user or project configuration say, and developer overrides in the environment are ignored.
    */
   readonly release?: boolean
   /** A host/build pin, never a project or remote-config value. */
   readonly gatewayURL?: string
+}
+
+/**
+ * A product launcher's frozen startup options as host options. A managed service uses only the signed-in tenant's
+ * gateway, and an invalid Desktop pin never becomes one.
+ */
+export function startup(input: {
+  readonly mode: Options["mode"]
+  readonly release?: boolean
+  readonly managed?: boolean
+  readonly gatewayURL?: string
+}): Options {
+  return {
+    mode: input.mode,
+    release: input.release,
+    gatewayURL: input.managed ? undefined : GatewayPin.parse(input.gatewayURL),
+    defaults: true,
+  }
 }
 
 const packages: Record<SupportedProtocol, string> = {
@@ -36,10 +55,8 @@ const packages: Record<SupportedProtocol, string> = {
 
 export function gateway(tenant: string | undefined, pinned?: string) {
   if (pinned) {
-    const url = URL.parse(pinned)
-    if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
-      return undefined
-    return { baseURL: pinned.replace(/\/+$/, ""), tenantSlug: undefined }
+    const baseURL = GatewayPin.parse(pinned)
+    return baseURL ? { baseURL, tenantSlug: undefined } : undefined
   }
   if (!tenant || !isJolliOriginAllowed(tenant)) return undefined
   const url = new URL(tenant)
@@ -54,9 +71,34 @@ export function accepts(value: string, endpoint: NonNullable<ReturnType<typeof g
   return ["v1", "v1beta"].some((suffix) => value.startsWith(`${endpoint.baseURL}/${suffix}/`))
 }
 
-/** CLI defaults remain overridable; only an explicit Desktop host installs a policy ceiling. */
+/**
+ * Library embedders get no policies. A local/dev CLI host gets an overridable provider default; Desktop and release
+ * builds get the strict ceiling, which also refuses connecting any integration other than Jolli (personal keys,
+ * custom login URLs), whichever client asks.
+ */
 export function policies(options: Options): ConfigPolicy.Info[] {
   if (options.mode !== "desktop" && !options.defaults) return []
+  return options.mode === "desktop" || options.release ? strict() : providerCeiling()
+}
+
+/** The product lock for release builds, Desktop and managed services. */
+export function strict(): ConfigPolicy.Info[] {
+  return [
+    ...providerCeiling(),
+    { action: "integration.connect", resource: "*", effect: "deny" },
+    { action: "integration.connect", resource: "jolli", effect: "allow" },
+  ]
+}
+
+/**
+ * The built-in managed policy document a managed service evaluates before every other policy: the product lock, and
+ * no external plugins or plugin tool modules (v1 `JOLLICODE_PURE`).
+ */
+export function managedPolicies(): ConfigPolicy.Info[] {
+  return [...strict(), { action: "plugin.use", resource: "*", effect: "deny" }]
+}
+
+function providerCeiling(): ConfigPolicy.Info[] {
   return [
     { action: "provider.use", resource: "*", effect: "deny" },
     ...JOLLI_PROVIDER_IDS.map((id): ConfigPolicy.Info => ({ action: "provider.use", resource: id, effect: "allow" })),

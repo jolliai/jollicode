@@ -316,3 +316,22 @@ for (const [reasons, source] of [
     }),
   )
 }
+
+// JOLLI: release builds and managed services always offer Jolli sign-in; `jolli_login` stays a local/dev switch.
+for (const reason of ["release-build", "managed-launcher"]) {
+  const locked = testEffect(
+    AppNodeBuilder.build(LayerNode.group([Flag.node, Bus.node]), [
+      Config.node.replace(configLayer),
+      App.node.replace(App.layer({ channel: "latest" })),
+      Isolation.node.replace(Isolation.testLayer([reason])),
+    ]).pipe(Layer.provideMerge(configLayer), Layer.provide(Layer.succeed(Flag.Overrides, "-jolli_login"))),
+  )
+  locked.effect(`keeps jolli_login on for ${reason} whatever the environment and config say`, () =>
+    Effect.gen(function* () {
+      const config = yield* Config.Test
+      yield* config.setEntries([document({ jolli_login: false })])
+      expect(yield* Flag.enabled("jolli_login")).toBe(true)
+      expect((yield* Flag.Service).current().jolli_login.enabled).toBe(true)
+    }),
+  )
+}

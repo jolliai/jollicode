@@ -178,6 +178,7 @@ import type {
   CredentialActivateOutput,
   CredentialRemoveInput,
   CredentialRemoveOutput,
+  ExperimentalJolliPolicyGetOutput,
   ExperimentalJolliCourseListInput,
   ExperimentalJolliCourseListOutput,
   ExperimentalJolliSessionStartInput,
@@ -1520,6 +1521,19 @@ export function make(options: ClientOptions) {
           ),
       },
       jolli: {
+        policy: {
+          get: (requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliPolicyGetOutput>(
+              {
+                method: "GET",
+                path: `/api/experimental/jolli/policy`,
+                successStatus: 200,
+                declaredStatuses: [400, 401],
+                empty: false,
+              },
+              requestOptions,
+            ),
+        },
         course: {
           list: (input?: ExperimentalJolliCourseListInput, requestOptions?: RequestOptions) =>
             request<ExperimentalJolliCourseListOutput>(

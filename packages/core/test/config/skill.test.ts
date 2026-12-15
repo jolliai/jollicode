@@ -24,7 +24,7 @@ import { SkillDiscovery } from "@opencode/core/skill/discovery"
 import { WellKnown } from "@opencode/core/wellknown"
 import { emptyCredentialNode, emptyWellknownNode } from "../fixture/config-nodes"
 import { advance, drain } from "../lib/clock"
-import { tmpdir } from "../fixture/tmpdir"
+import { tmpdir, tmpdirScoped } from "../fixture/tmpdir"
 import { location } from "../fixture/location"
 import { testEffect } from "../lib/effect"
 import { host } from "../plugin/host"
@@ -33,13 +33,15 @@ const emptyDiscovery = SkillDiscovery.Service.of({ pull: () => Effect.succeed([]
 const watcherLayer = Watcher.testLayer
 const it = testEffect(
   Layer.merge(
-    AppNodeBuilder.build(LayerNode.group([Skill.node, Bus.node, FSUtil.node, ProtectedPaths.node]), [
+    AppNodeBuilder.build(LayerNode.group([Skill.node, Bus.node, FSUtil.node, ProtectedPaths.node, Isolation.node]), [
       Isolation.node.replace(Isolation.testLayer()),
     ]),
     watcherLayer,
   ),
 )
 const decode = Schema.decodeUnknownSync(Info)
+// Creating directory symlinks can require elevated privileges on Windows.
+const posix = process.platform === "win32" ? it.live.skip : it.live
 
 function write(directory: string, name: string, description: string) {
   return fs.writeFile(
@@ -72,6 +74,7 @@ const startEntries = Effect.fnUntraced(function* (
   })
   yield* ConfigCompatibilityPlugin.Plugin.effect(pluginHost).pipe(
     Effect.provide(Config.testLayer(entries, compatibility)),
+    Effect.provideService(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(directory) }))),
   )
   yield* ConfigSkillPlugin.Plugin.effect(pluginHost).pipe(
     Effect.provide(Config.testLayer(entries, compatibility)),
@@ -218,6 +221,44 @@ describe("ConfigSkillPlugin.Plugin", () => {
         }),
       ),
     ),
+  )
+
+  // JOLLI: v1 #99 managed skill paths.
+  posix("keeps a managed service's skills inside the project", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const project = path.join(tmp.path, "project")
+      const outside = path.join(tmp.path, "outside")
+      yield* Effect.promise(async () => {
+        for (const root of [path.join(project, ".jollicode", "skills"), path.join(project, ".claude", "skills")])
+          await fs.mkdir(root, { recursive: true })
+        await fs.mkdir(path.join(outside, "escaped"), { recursive: true })
+        await fs.mkdir(path.join(project, ".jollicode", "skills", "own"))
+        await write(path.join(project, ".jollicode", "skills"), "own", "Project skill")
+        await write(outside, "escaped", "Outside skill")
+        await fs.symlink(path.join(outside, "escaped"), path.join(project, ".jollicode", "skills", "escaped"))
+        await fs.symlink(path.join(outside, "escaped"), path.join(project, ".claude", "skills", "compat"))
+      })
+      const names = (isolation: readonly string[]) =>
+        Effect.gen(function* () {
+          const service = yield* startEntries(
+            [
+              new Directory({
+                type: "directory",
+                path: AbsolutePath.make(path.join(project, ".jollicode")),
+                scope: "project",
+              }),
+            ],
+            project,
+            project,
+            emptyDiscovery,
+            { claude: [AbsolutePath.make(path.join(project, ".claude"))], agents: [] },
+          )
+          return (yield* service.list()).map((skill) => skill.description).toSorted()
+        }).pipe(Effect.provide(Isolation.testLayer(isolation)), Effect.scoped)
+      expect(yield* names(["managed-launcher"])).toEqual(["Project skill"])
+      expect(yield* names([])).toContain("Outside skill")
+    }),
   )
 
   it.live("loads directory and individual downloaded skill roots with later-source precedence", () =>
@@ -601,6 +642,10 @@ describe("ConfigSkillPlugin.Plugin", () => {
               claude: [AbsolutePath.make(path.join(tmp.path, ".claude"))],
               agents: [],
             }),
+          ),
+          Effect.provideService(
+            Location.Service,
+            Location.Service.of(location({ directory: AbsolutePath.make(tmp.path) })),
           ),
         ),
       ),

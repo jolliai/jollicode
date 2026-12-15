@@ -184,6 +184,21 @@ it.live("includes managed configuration, inline content, explicit files and proj
   ),
 )
 
+// JOLLI: a release build always offers Jolli sign-in, and a managed launcher's mark is frozen with the decision.
+it.live("isolates release builds and managed services from startup despite negative overrides", () =>
+  clean(
+    Effect.gen(function* () {
+      const negative = Effect.provideService(Flag.Overrides, "-same_user_isolation,-jolli_login")
+      const release = yield* startup({ release: true }).pipe(negative)
+      expect([release.active(), Isolation.locked(release), Isolation.managed(release)]).toEqual([true, true, false])
+      const managed = yield* startup({ managed: true }).pipe(negative)
+      expect([managed.active(), Isolation.locked(managed), Isolation.managed(managed)]).toEqual([true, true, true])
+      const plain = yield* startup().pipe(negative)
+      expect([plain.active(), Isolation.locked(plain), Isolation.managed(plain)]).toEqual([false, false, false])
+    }),
+  ),
+)
+
 it.live("isolates local and dev builds before login despite negative overrides", () =>
   clean(
     Effect.gen(function* () {

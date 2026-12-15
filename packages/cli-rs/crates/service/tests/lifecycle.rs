@@ -80,6 +80,7 @@ impl Fixture {
             env: Vec::new(),
             version: None,
             timing: fast(),
+            managed: false,
         }
     }
 
@@ -310,6 +311,25 @@ async fn replaces_a_service_of_another_version_when_a_version_is_required() {
     assert_eq!(ensured.service.version.as_deref(), Some("2.1.0-next.1"));
     assert_eq!(ensured.service.endpoint.url, fixture.info()["url"]);
     assert_eq!(reasons, [ensure::Reason::VersionMismatch { previous: Some("1.9.0".to_owned()) }]);
+}
+
+// JOLLI: a version mismatch never hands a service to the other side of the managed launcher boundary.
+#[tokio::test(flavor = "multi_thread")]
+async fn neither_side_of_the_managed_launcher_boundary_replaces_the_other_s_service() {
+    needs_bun!();
+    for (mode, managed) in [("managed", false), ("incompatible", true)] {
+        let mut fixture = Fixture::new();
+        let existing = fixture.spawn(mode, &[]);
+        fixture.wait_for_file(&fixture.registration).await;
+        let before = std::fs::read_to_string(&fixture.registration).unwrap();
+        let mut options = fixture.options(fixture.command("delayed-compatible", &["10"]));
+        options.version = Some("2.1.0-next.1".to_owned());
+        options.managed = managed;
+        let error = run(&options).await.unwrap_err();
+        assert!(error.0.contains("managed launcher"), "{mode}: {}", error.0);
+        assert_eq!(std::fs::read_to_string(&fixture.registration).unwrap(), before, "{mode}");
+        assert!(fixture.running(existing), "{mode}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

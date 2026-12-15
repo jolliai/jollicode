@@ -10,6 +10,8 @@ import { Effect, FiberMap, PubSub, Semaphore, Stream } from "effect"
 import { Config } from "../../config.js"
 import { Watcher } from "../../filesystem/watcher.js"
 import { Location } from "../../location.js"
+import { Isolation } from "../../isolation.js"
+import { ConfigManagedLauncher } from "../managed-launcher.js"
 import { AbsolutePath } from "../../schema.js"
 import { Skill } from "../../skill.js"
 import { SkillDiscovery } from "../../skill/discovery.js"
@@ -30,6 +32,10 @@ export const Plugin = define({
     const global = yield* Global.Service
     const location = yield* Location.Service
     const watcher = yield* Watcher.Service
+    // JOLLI: under a managed service a skill file inside the project cannot lead outside it (v1 #99).
+    const managed = Isolation.managed(yield* Isolation.Service)
+      ? yield* ConfigManagedLauncher.root(fs, location)
+      : undefined
     const loaded: { sources: Source[]; skills: Skill.Info[]; complete: boolean } = {
       sources: [],
       skills: [],
@@ -133,6 +139,10 @@ export const Plugin = define({
             Effect.logWarning("skill directory skipped", { directory, cause }).pipe(Effect.as([] as string[])),
           ),
         )) {
+          if (managed && (yield* ConfigManagedLauncher.escapes(fs, managed, filepath))) {
+            yield* Effect.logWarning("skill file outside the project skipped", { filepath })
+            continue
+          }
           const resolved = yield* fs.realPath(filepath).pipe(Effect.orElseSucceed(() => filepath))
           if (!roots.some((root) => FSUtil.contains(root, resolved))) yield* watch(resolved, "file")
           const content = yield* paths.assert(filepath, "read").pipe(

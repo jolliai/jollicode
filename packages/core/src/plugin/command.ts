@@ -2,9 +2,11 @@ export * as CommandPlugin from "./command.js"
 
 import { define } from "@opencode/plugin/effect/plugin"
 import type { CommandInvocation } from "@opencode/plugin/effect/command"
+import { JOLLI_MCP_SERVER } from "@opencode/jolli/mcp"
 import { TypedText } from "@opencode/jolli/typed-text"
 import { Effect, Stream } from "effect"
 import { Bus } from "../bus.js"
+import { Isolation } from "../isolation.js"
 import { Command } from "../command.js"
 import { Location } from "../location.js"
 import { Mcp } from "../mcp/index.js"
@@ -21,6 +23,7 @@ export const Plugin = define({
     const mcp = yield* Mcp.Service
     const bus = yield* Bus.Service
     const sessions = yield* SessionStore.Service
+    const managed = Isolation.managed(yield* Isolation.Service)
     const runTemplate = (name: "init" | "review", template: string) => (input: CommandInvocation) => {
       const expanded = append(template.replace("${path}", location.project.directory), input.prompt.text)
       return SessionAdmission.withExpandedCommand(
@@ -57,7 +60,10 @@ export const Plugin = define({
         description: "review changes [commit|branch|pr], defaults to uncommitted",
         execute: runTemplate("review", PROMPT_REVIEW),
       })
-      for (const prompt of loaded.prompts) {
+      // JOLLI: a managed service offers MCP prompts from the authenticated course server only.
+      for (const prompt of managed
+        ? loaded.prompts.filter((item) => item.server === JOLLI_MCP_SERVER)
+        : loaded.prompts) {
         const name = mcpCommandName(prompt.server, prompt.name)
         const declared = prompt.arguments ?? []
         editor.add({

@@ -13,6 +13,7 @@ import { Environment } from "../../environment/index.js"
 import { Flag } from "../../flag.js"
 import { Job } from "../../job.js"
 import { FileAccess } from "../../file-access.js"
+import { Isolation } from "../../isolation.js"
 import { Permission } from "../../permission.js"
 import { PermissionConstraints } from "../../permission/constraints.js"
 import { NonNegativeInt } from "../../schema.js"
@@ -318,6 +319,8 @@ export const Plugin = {
     const compatibleShell = shellSelect.resolve({ priority: "compat" })
     const permission = yield* Permission.Service
     const flags = yield* Flag.Service
+    // JOLLI: a managed service asks about every command, also one with nothing to match, and never saves a pattern.
+    const managed = Isolation.managed(yield* Isolation.Service)
 
     const prepare = Effect.fn("ShellTool.prepare")(function* (
       invocation: ShellCreateBefore,
@@ -345,6 +348,7 @@ export const Plugin = {
         command: invocation.command,
         program: invocation.shell,
         target,
+        once: managed,
         policy: Effect.gen(function* () {
           const session = yield* sessions.get(context.sessionID)
           const agent = yield* agents.resolve(context.agent)

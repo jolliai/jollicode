@@ -48,6 +48,8 @@ export const Plugin = define({
     const loadEntry = Effect.fnUntraced(function* (entry: Entry) {
       if (entry.type === "document") return [entry]
       if (entry.type !== "directory") return []
+      // JOLLI: a managed service loads no agents from project directories (v1 #99).
+      if (entry.scope === "project" && Isolation.managed(isolation)) return []
       const files = yield* discover(fs, entry.path)
       return yield* Effect.forEach(files, (file) =>
         paths.assert(file.filepath, "read").pipe(

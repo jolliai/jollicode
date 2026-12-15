@@ -12,6 +12,8 @@ import { Watcher } from "../../filesystem/watcher.js"
 import { InstructionDiscovery } from "../../instruction-discovery.js"
 import { Instructions } from "../../instructions/index.js"
 import { Location } from "../../location.js"
+import { Isolation } from "../../isolation.js"
+import { ConfigManagedLauncher } from "../managed-launcher.js"
 import { ProtectedPaths } from "../../isolation/paths.js"
 import { ProtectedFile } from "../../isolation/file.js"
 
@@ -37,10 +39,19 @@ export const Plugin = define({
       const watches = yield* FiberMap.make<string>()
       const lock = Semaphore.makeUnsafe(1)
       const start = yield* fs.resolve(location.directory)
-      const root = yield* fs.resolve(location.project.directory)
+      // JOLLI: a managed service finds instructions only inside the project: the walk stops at its root, and no file
+      // there may lead outside it (v1 #99).
+      const managed = Isolation.managed(yield* Isolation.Service)
+        ? yield* ConfigManagedLauncher.root(fs, location)
+        : undefined
+      const root = managed?.real ?? (yield* fs.resolve(location.project.directory))
       const home = yield* fs.resolve(global.home)
       const project = discovery.project && FSUtil.contains(root, start)
-      const stop = FSUtil.contains(home, start) ? home : root
+      const stop = !managed && FSUtil.contains(home, start) ? home : root
+      const inside = (file: string) =>
+        managed
+          ? ConfigManagedLauncher.escapes(fs, managed, file).pipe(Effect.map((escaped) => !escaped))
+          : Effect.succeed(true)
       const globalFile = yield* fs.resolve(join(global.config, "AGENTS.md"))
       // ~/.claude/CLAUDE.md stands in for the global AGENTS.md when it is missing.
       const claudeGlobalFile = yield* fs.resolve(join(home, ".claude", "CLAUDE.md"))
@@ -102,7 +113,10 @@ export const Plugin = define({
       const projectSource = Effect.fn("ConfigInstructionPlugin.projectSource")(function* () {
         if (!project) return []
         const found = yield* fs.up({ targets: names, start, stop, type: "file" })
-        const walked = yield* Effect.forEach(InstructionDiscovery.preferAgents(found), fs.resolve)
+        const walked = yield* Effect.forEach(
+          yield* Effect.filter(InstructionDiscovery.preferAgents(found), inside),
+          fs.resolve,
+        )
         const discovered = new Set(walked.filter((file) => discovery.global || !globalFiles.includes(file)))
         const files = yield* Effect.forEach(discovered, read, { concurrency: "unbounded" })
         if (files.some((file) => file === undefined)) return Instructions.unavailable
@@ -143,6 +157,7 @@ export const Plugin = define({
             continue
           }
           for (const item of (yield* match(source)).toSorted()) {
+            if (!(yield* inside(item))) continue
             const resolved = yield* fs.resolve(item)
             if (watched.has(resolved)) continue
             watched.add(resolved)

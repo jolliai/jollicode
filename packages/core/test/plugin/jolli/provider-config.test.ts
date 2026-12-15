@@ -153,6 +153,41 @@ describe("Jolli provider config", () => {
     }),
   )
 
+  // JOLLI (D2): a Desktop build's gateway pin reaches the host only through the frozen startup options.
+  it.effect("takes a valid Desktop gateway pin from startup options, never in a managed service", () =>
+    Effect.sync(() => {
+      expect(JolliProviderConfig.startup({ mode: "cli", release: true })).toEqual({
+        mode: "cli",
+        release: true,
+        gatewayURL: undefined,
+        defaults: true,
+      })
+      expect(
+        JolliProviderConfig.startup({ mode: "cli", release: true, gatewayURL: "https://gateway.example/api/" })
+          .gatewayURL,
+      ).toBe("https://gateway.example/api")
+      expect(
+        JolliProviderConfig.startup({ mode: "cli", managed: true, gatewayURL: "https://gateway.example/api" })
+          .gatewayURL,
+      ).toBeUndefined()
+      for (const invalid of [
+        "ftp://gateway.example",
+        "https://user:secret@gateway.example",
+        "https://gateway.example/?tenant=x",
+        "https://gateway.example/#x",
+        "not a url",
+      ])
+        expect(JolliProviderConfig.startup({ mode: "cli", gatewayURL: invalid }).gatewayURL).toBeUndefined()
+      // The release lock still applies: the pin only changes which gateway the Jolli providers use.
+      const pinned = JolliProviderConfig.startup({ mode: "cli", release: true, gatewayURL: "https://gateway.example" })
+      expect(ManagedPolicy.decision(JolliProviderConfig.policies(pinned), "provider.use", "openai")).toBe("deny")
+      expect(JolliProviderConfig.gateway("https://evil.example", pinned.gatewayURL)).toEqual({
+        baseURL: "https://gateway.example",
+        tenantSlug: undefined,
+      })
+    }),
+  )
+
   it.effect("retains CLI defaults while Desktop policy limits providers and managed policy remains authoritative", () =>
     Effect.sync(() => {
       expect(JolliProviderConfig.policies({ mode: "cli" })).toEqual([])

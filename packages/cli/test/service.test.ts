@@ -228,9 +228,25 @@ test("service config manages environment variables", async () => {
       ),
     )
     expect(await Bun.file(path.join(root, "config", "service-local.json")).json()).toEqual({})
+
+    // A variable only the launching process supplies is refused, not saved to be ignored.
+    for (const key of ["JOLLICODE_MANAGED_CLI", "OPENCODE_MANAGED_CLI", "XDG_STATE_HOME"])
+      await expect(
+        Effect.runPromise(
+          ServiceConfig.set("env", key, "1").pipe(Effect.provide(layer), Effect.provide(NodeFileSystem.layer)),
+        ),
+      ).rejects.toThrow("cannot be saved")
+    expect(await Bun.file(path.join(root, "config", "service-local.json")).json()).toEqual({})
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }
+})
+
+// Windows environment names ignore case, so a child would read these as the same variables.
+test.skipIf(process.platform !== "win32")("saved service environment drops launch-only variables in any case", () => {
+  expect(
+    ServiceConfig.processEnv({ jollicode_managed_cli: "1", Opencode_Managed_Cli: "1", xdg_state_home: "/x", A: "1" }),
+  ).toEqual({ A: "1" })
 })
 
 test("saved service environment cannot move the registration's state directory", async () => {
@@ -239,6 +255,8 @@ test("saved service environment cannot move the registration's state directory",
     XDG_DATA_HOME: "/custom/data",
     A: "1",
   })
+  // Nor turn the managed launcher's mark on or off.
+  expect(ServiceConfig.processEnv({ JOLLICODE_MANAGED_CLI: "0", OPENCODE_MANAGED_CLI: "1", A: "1" })).toEqual({ A: "1" })
 
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-service-env-state-"))
   const layer = Global.layerWith({ config: path.join(root, "config"), state: path.join(root, "state") })

@@ -8,7 +8,9 @@ Release notes for OpenCode V2, newest first.
 
 #### Breaking changes
 
-- Release builds (latest, prod and beta) of the CLI and its service now lock the Jolli provider ceiling while `jolli_login` is on: a user policy can no longer allow another provider, and `JOLLICODE_JOLLI_TOKEN`, `JOLLICODE_JOLLI_BASE_URL` and `JOLLI_URL` are ignored. Organization-managed policy still applies, and local and dev builds keep the overridable defaults.
+- Release builds (latest, prod and beta) of the CLI and its service now always lock the Jolli provider ceiling, whatever `jolli_login`, project configuration or the environment say: a user policy can no longer allow another provider, only the Jolli integration can be connected, and `JOLLICODE_JOLLI_TOKEN`, `JOLLICODE_JOLLI_BASE_URL` and `JOLLI_URL` are ignored. Organization-managed policy still applies, and local and dev builds keep the overridable defaults.
+- `auth login` in a release build signs in to Jolli only. A URL or another provider is refused, and a saved well-known login is no longer fetched.
+- Release builds turn on same-user isolation at startup. External TUI plugins are not loaded, file tools cannot write repository `.git` metadata, and the `opencode_api` and `machines` flags are off.
 
 ### CLI and Desktop
 

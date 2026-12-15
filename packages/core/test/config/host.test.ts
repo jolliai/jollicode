@@ -15,6 +15,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { ManagedPolicy } from "@opencode/core/managed-policy"
 import { WellKnown } from "@opencode/core/wellknown"
 import { FlagResolve } from "@opencode/core/flag/resolve"
+import { Isolation } from "@opencode/core/isolation"
 import { emptyWellknownNode } from "../fixture/config-nodes"
 import { location } from "../fixture/location"
 import { tmpdirScoped } from "../fixture/tmpdir"
@@ -26,6 +27,8 @@ const configuration = (
     readonly user?: unknown
     readonly managed?: unknown
     readonly flags?: string
+    readonly isolation?: readonly string[]
+    readonly wellknown?: WellKnown.Interface
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -58,8 +61,11 @@ const configuration = (
               data: `${root.path}/data`,
             }),
           ),
-          WellKnown.node.replace(emptyWellknownNode),
+          WellKnown.node.replace(
+            input.wellknown ? Layer.succeed(WellKnown.Service, input.wellknown) : emptyWellknownNode,
+          ),
           Watcher.node.replace(Watcher.testLayer),
+          ...(input.isolation ? [Isolation.node.replace(Isolation.testLayer(input.isolation))] : []),
         ]),
       ),
       Effect.provideService(FlagResolve.Overrides, input.flags),
@@ -136,15 +142,25 @@ it.live("omits CLI defaults when disabled while the explicit Desktop ceiling sta
   }),
 )
 
-// JOLLI: release builds lock the CLI's ceiling as Desktop's, but it still follows `jolli_login`.
-it.live("locks a release build's ceiling against user policies while it follows jolli_login", () =>
+// JOLLI: release builds lock to Jolli unconditionally (decision Q1 = A): no flag, user or project policy lifts it.
+it.live("locks a release build's ceiling against user policies whatever jolli_login says", () =>
   Effect.gen(function* () {
     const release = { mode: "cli", defaults: true, release: true } as const
-    const user = { policies: [{ action: "provider.use", resource: "openai", effect: "allow" }] }
-    expect(ManagedPolicy.decision(yield* configuration(release, { user }), "provider.use", "openai")).toBe("deny")
-    expect(ManagedPolicy.decision(yield* configuration(release, { user }), "provider.use", "jolli-openai")).toBe(
-      "allow",
-    )
+    const user = {
+      policies: [
+        { action: "provider.use", resource: "openai", effect: "allow" },
+        { action: "integration.connect", resource: "*", effect: "allow" },
+      ],
+    }
+    for (const flags of [undefined, "-jolli_login", "jolli_login"]) {
+      const policies = yield* configuration(release, { user, flags })
+      expect(ManagedPolicy.decision(policies, "provider.use", "openai")).toBe("deny")
+      expect(ManagedPolicy.decision(policies, "provider.use", "jolli-openai")).toBe("allow")
+      // Personal keys and custom login URLs are integrations of their own.
+      expect(ManagedPolicy.decision(policies, "integration.connect", "anthropic")).toBe("deny")
+      expect(ManagedPolicy.decision(policies, "integration.connect", "https://example.com")).toBe("deny")
+      expect(ManagedPolicy.decision(policies, "integration.connect", "jolli")).toBe("allow")
+    }
     expect(
       ManagedPolicy.decision(
         yield* configuration(release, {
@@ -154,9 +170,49 @@ it.live("locks a release build's ceiling against user policies while it follows 
         "jolli-openai",
       ),
     ).toBe("deny")
-    expect(
-      ManagedPolicy.decision(yield* configuration(release, { user, flags: "-jolli_login" }), "provider.use", "openai"),
-    ).toBe("allow")
+  }),
+)
+
+it.live("evaluates a managed service's built-in policy before organization and user policies", () =>
+  Effect.gen(function* () {
+    const user = {
+      policies: [
+        { action: "provider.use", resource: "*", effect: "allow" },
+        { action: "plugin.use", resource: "*", effect: "allow" },
+      ],
+    }
+    const managed = { policies: [{ action: "plugin.use", resource: "trusted-plugin", effect: "allow" }] }
+    // A local/dev build keeps overridable defaults, but a managed launcher locks it as a release build.
+    const policies = yield* configuration(
+      { mode: "cli", defaults: true },
+      { user, managed, isolation: ["development-build", "managed-launcher"] },
+    )
+    expect(ManagedPolicy.decision(policies, "provider.use", "openai")).toBe("deny")
+    expect(ManagedPolicy.decision(policies, "provider.use", "jolli-anthropic")).toBe("allow")
+    expect(ManagedPolicy.decision(policies, "integration.connect", "openai")).toBe("deny")
+    expect(ManagedPolicy.decision(policies, "plugin.use", "trusted-plugin")).toBe("deny")
+    expect(ManagedPolicy.decision(policies, "plugin.use", "/repo/.jollicode/plugins/tool")).toBe("deny")
+    const unmanaged = yield* configuration({ mode: "cli", defaults: true }, { user, isolation: ["development-build"] })
+    expect(ManagedPolicy.decision(unmanaged, "plugin.use", "/repo/.jollicode/plugins/tool")).toBe("allow")
+  }),
+)
+
+it.live("never fetches a saved well-known login in a locked build", () =>
+  Effect.gen(function* () {
+    const wellknown = WellKnown.Service.of({
+      entries: () => Effect.die("a locked build fetched a well-known source"),
+      snapshot: () => [],
+      refresh: () => Effect.die("a locked build refreshed a well-known source"),
+      add: () => Effect.die("unused Wellknown.add"),
+      remove: () => Effect.die("unused Wellknown.remove"),
+      resolve: () => Effect.die("unused Wellknown.resolve"),
+      cached: () => Effect.succeed([]),
+      clearCached: () => Effect.void,
+    })
+    for (const isolation of [["release-build"], ["managed-launcher"]]) {
+      const policies = yield* configuration({ mode: "cli", defaults: true, release: true }, { isolation, wellknown })
+      expect(ManagedPolicy.decision(policies, "provider.use", "openai")).toBe("deny")
+    }
   }),
 )
 

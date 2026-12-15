@@ -15,9 +15,16 @@ export const AppOptions = Schema.Struct({
   ),
   experimental: Schema.optionalKey(
     Schema.Struct({
-      // JOLLI: `release` locks a release build's Jolli provider ceiling (see JolliProviderConfig.Options).
+      // JOLLI: `release` locks a release build's Jolli provider ceiling (see JolliProviderConfig.Options). `managed`
+      // marks a service a managed launcher started; `gatewayURL` is a Desktop build's gateway pin, which a managed
+      // service ignores. All three are frozen for the life of the service.
       jolli: Schema.optionalKey(
-        Schema.Struct({ mode: Schema.Literals(["cli", "desktop"]), release: Schema.optionalKey(Schema.Boolean) }),
+        Schema.Struct({
+          mode: Schema.Literals(["cli", "desktop"]),
+          release: Schema.optionalKey(Schema.Boolean),
+          managed: Schema.optionalKey(Schema.Boolean),
+          gatewayURL: Schema.optionalKey(Schema.String),
+        }),
       ),
     }),
   ),

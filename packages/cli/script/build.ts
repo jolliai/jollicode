@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { Brand } from "@opencode/util/brand"
+import { GatewayPin } from "@opencode/util/gateway-pin"
 import { $ } from "bun"
 import { createHash } from "node:crypto"
 import { mkdir, rm } from "fs/promises"
@@ -17,6 +18,11 @@ import { embedOpencodePty, resolveOpencodePty } from "./opencode-pty"
 import { NativeArch } from "../../../script/native-arch"
 import { verifyOpenTuiNative } from "./opentui-native"
 import { bundledModelsSnapshot, modelsSnapshotPlugin } from "../../core/script/models-snapshot"
+
+// JOLLI: the Desktop gateway pin compiled into this CLI and recorded in its package, normalized. An invalid one would
+// build a CLI that accepts no pin at all.
+const gatewayPin = GatewayPin.strict(process.env.JOLLICODE_GATEWAY_URL || undefined, "JOLLICODE_GATEWAY_URL")
+if (gatewayPin instanceof Error) throw gatewayPin
 
 const dir = path.resolve(import.meta.dirname, "..")
 const binary = Brand.bin
@@ -243,6 +249,8 @@ for (const item of targets) {
       OPENCODE_CLI_NAME: JSON.stringify(Brand.bin),
       OPENCODE_CHANNEL: `'${Script.channel}'`,
       OPENCODE_ARTIFACT: `'cli'`,
+      // JOLLI: a pinned Desktop build compiles its CLI with the same variable; only that pin is accepted at runtime.
+      JOLLICODE_GATEWAY_PIN: JSON.stringify(gatewayPin ?? ""),
       ...(highlights ? { OPENCODE_RELEASE_HIGHLIGHTS: JSON.stringify(highlights) } : {}),
       OPENCODE_LIBC: item.os === "linux" ? `'${item.abi ?? "glibc"}'` : "undefined",
       // FFF_LIBC selects the fff native lib variant: "musl" or "gnu".
@@ -270,6 +278,8 @@ for (const item of targets) {
         repository: { type: "git", url: "git+https://github.com/anomalyco/opencode.git" },
         os: [item.os],
         cpu: [item.arch],
+        // JOLLI: read back by the Desktop build, which refuses a CLI built with another pin than its own.
+        ...(gatewayPin ? { jolliGatewayPin: gatewayPin } : {}),
       },
       null,
       2,

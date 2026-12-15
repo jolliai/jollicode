@@ -69,7 +69,10 @@ export function layer(options: JolliProviderConfig.Options = { mode: "cli" }) {
       const memory = yield* JolliAccountMemory.Service
       const configuration = yield* ConfigHost.Service
       const managed = yield* ManagedCredential.Service
-      if (options.mode === "desktop" || options.defaults)
+      if (options.mode === "desktop" || options.defaults) {
+        // JOLLI: Desktop and release builds lock to Jolli unconditionally; only a local/dev CLI host keeps an
+        // overridable default that its `jolli_login` development switch can turn off.
+        const overridable = options.mode === "cli" && !options.release
         configuration.install(
           "jolli",
           {
@@ -77,11 +80,11 @@ export function layer(options: JolliProviderConfig.Options = { mode: "cli" }) {
               type: "document",
               info: new Info({ policies: JolliProviderConfig.policies(options) }),
             }),
-            ...(options.mode === "cli" ? { flag: "jolli_login" as const } : {}),
+            ...(overridable ? { flag: "jolli_login" as const } : {}),
           },
-          // JOLLI: a release build installs a ceiling, as Desktop does, but one that still follows `jolli_login`.
-          options.mode === "cli" && !options.release,
+          overridable,
         )
+      }
       const outbound = yield* HttpClient.HttpClient
       const http = HttpClient.make((request) =>
         Effect.gen(function* () {

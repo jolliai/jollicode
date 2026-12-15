@@ -37,11 +37,13 @@ import { ConfigIntegration } from "./config/integration.js"
 import { ConfigManaged } from "./config/managed.js"
 import { ConfigHost } from "./config/host.js"
 import { ConfigTrust } from "./config/trust.js"
+import { ConfigManagedLauncher } from "./config/managed-launcher.js"
 import { Isolation } from "./isolation.js"
 import { ProtectedPaths } from "./isolation/paths.js"
 import { ProtectedFile } from "./isolation/file.js"
 import { HostPrograms } from "./host-programs.js"
 import { JolliHost } from "./plugin/jolli/host.js"
+import { JolliProviderConfig } from "./plugin/jolli/provider-config.js"
 import { ManagedPolicy } from "./managed-policy.js"
 import { Connection } from "@opencode/schema/connection"
 import { WellKnown } from "./wellknown.js"
@@ -173,6 +175,8 @@ export const layer = (options?: Options) =>
       const context = yield* Effect.context<
         FSUtil.Service | Global.Service | Location.Service | Isolation.Service | ProtectedPaths.Service
       >()
+      // JOLLI: a managed service keeps project configuration inside this root; frozen with the startup state.
+      const managedRoot = Isolation.managed(isolation) ? yield* ConfigManagedLauncher.root(fs, location) : undefined
       const reloadLock = Semaphore.makeUnsafe(1)
       const updateLock = Semaphore.makeUnsafe(1)
       const decodeOptions = { errors: "all", onExcessProperty: "ignore" } as const
@@ -212,7 +216,12 @@ export const layer = (options?: Options) =>
         })
       })
 
-      const loadFile = Effect.fnUntraced(function* (filepath: string, references: Set<string>, trusted = false) {
+      const loadFile = Effect.fnUntraced(function* (
+        filepath: string,
+        references: Set<string>,
+        trusted = false,
+        project = false,
+      ) {
         const text = yield* paths.active()
           ? ProtectedFile.readString(paths, fs, filepath).pipe(
               Effect.catch((cause) =>
@@ -226,15 +235,25 @@ export const layer = (options?: Options) =>
           : fs.readFileStringSafe(filepath)
         if (text === undefined) return
         references.add(filepath)
-        const substituted = yield* ConfigVariable.substitute({
-          type: "path",
-          path: filepath,
-          text,
-          references,
-          trusted,
-        })
-        const info = yield* parseInfo(substituted, filepath)
-        if (!info) return
+        // JOLLI: a managed service reads project files literally: no {env:} or {file:} substitution (v1 #99).
+        const literal = managedRoot !== undefined && project
+        const substituted = literal
+          ? text
+          : yield* ConfigVariable.substitute({
+              type: "path",
+              path: filepath,
+              text,
+              references,
+              trusted,
+            })
+        const parsed = yield* parseInfo(substituted, filepath)
+        if (!parsed) return
+        const info =
+          managedRoot === undefined || trusted
+            ? parsed
+            : project
+              ? ConfigManagedLauncher.project(parsed, managedRoot)
+              : ConfigManagedLauncher.providers(parsed)
         const document = new Document({ type: "document", path: AbsolutePath.make(filepath), info })
         return trusted ? ConfigTrust.trust(document) : document
       })
@@ -282,6 +301,8 @@ export const layer = (options?: Options) =>
       })
 
       const loadWellknown = Effect.fn("Config.loadWellknown")(function* (references: Set<string>) {
+        // JOLLI: a locked build signs in to Jolli only; a saved well-known login supplies nothing and is never fetched.
+        if (Isolation.locked(isolation)) return []
         const entries = yield* wellknown
           .entries()
           .pipe(
@@ -367,15 +388,27 @@ export const layer = (options?: Options) =>
         const entry = new Directory({ type: "directory", path: directory, scope })
         return [
           ...(yield* Effect.forEach(names, (file) =>
-            loadFile(path.join(directory, file), references, scope === "managed"),
+            loadFile(path.join(directory, file), references, scope === "managed", scope === "project"),
           ).pipe(Effect.map((configs) => configs.filter((config): config is Document => config !== undefined)))),
           scope === "managed" ? ConfigTrust.trust(entry) : entry,
         ]
       })
 
+      // JOLLI: under a managed service, project sources stop at the project root and cannot lead outside it.
+      const inProject = (candidates: readonly AbsolutePath[]) =>
+        managedRoot === undefined
+          ? Effect.succeed([...candidates])
+          : Effect.filter(candidates, (candidate) =>
+              FSUtil.contains(managedRoot.path, candidate) || FSUtil.contains(managedRoot.real, candidate)
+                ? ConfigManagedLauncher.escapes(fs, managedRoot, candidate).pipe(Effect.map((escaped) => !escaped))
+                : Effect.succeed(false),
+            )
+
       const load = Effect.fn("Config.load")(function* (sources: ConfigDiscovery.Sources) {
         const references = new Set<string>()
-        const direct = yield* Effect.forEach(sources.direct, (filepath) => loadFile(filepath, references)).pipe(
+        const direct = yield* Effect.forEach(yield* inProject(sources.direct), (filepath) =>
+          loadFile(filepath, references, false, true),
+        ).pipe(
           Effect.orDie,
           Effect.map((entries) => entries.filter((entry): entry is Document => entry !== undefined)),
         )
@@ -413,6 +446,17 @@ export const layer = (options?: Options) =>
             : []),
           ...(sources.preferences ? yield* loadPreferences(sources.preferences, references).pipe(Effect.orDie) : []),
         ]
+        // JOLLI: a managed service evaluates its built-in policy document before every other policy.
+        const launcher = Isolation.managed(isolation)
+          ? [
+              ConfigTrust.trust(
+                new ConfigManaged.Document({
+                  type: "document",
+                  info: new Info({ policies: JolliProviderConfig.managedPolicies() }),
+                }),
+              ),
+            ]
+          : []
         const managedPolicies = managed
           .flatMap((entry) =>
             entry.type === "document" && entry.info.policies
@@ -428,6 +472,7 @@ export const layer = (options?: Options) =>
               : [],
           )
           .toReversed()
+          .toSpliced(0, 0, ...launcher)
         const managedSettings = managed.map((entry) =>
           entry.type === "document"
             ? ConfigTrust.trust(
@@ -442,8 +487,8 @@ export const layer = (options?: Options) =>
           ? yield* loadDirectory(sources.global, references, "global", ConfigDiscovery.globalNames).pipe(Effect.orDie)
           : []
         const projectSupplementary = yield* Effect.forEach(
-          sources.project.filter((root) => root.present),
-          (root) => loadDirectory(root.path, references, "project"),
+          yield* inProject(sources.project.filter((root) => root.present).map((root) => root.path)),
+          (root) => loadDirectory(root, references, "project"),
         ).pipe(
           Effect.orDie,
           Effect.map((entries) => entries.flat()),
@@ -483,7 +528,11 @@ export const layer = (options?: Options) =>
           ...direct,
           ...projectSupplementary,
         ]
-        const above = [...content, ...managedSettings]
+        // JOLLI: a managed service runs no formatter or language server, whatever any layer says (v1 #99).
+        const launcherSettings = managedRoot
+          ? [ConfigTrust.trust(new Document({ type: "document", info: new Info({ formatter: false, lsp: false }) }))]
+          : []
+        const above = [...content, ...managedSettings, ...launcherSettings]
         // Config can't read the Flag service, which reads Config, so it resolves project_overlay from everything but
         // the overlay itself.
         const overlay = FlagResolve.resolve({ entries: [...below, ...above], channel: app.channel, overrides })
@@ -593,6 +642,7 @@ export const layer = (options?: Options) =>
         Effect.forkScoped({ startImmediately: true }),
       )
       yield* bus.subscribe(Credential.Event.Switched).pipe(
+        Stream.filter(() => !Isolation.locked(isolation)),
         Stream.filterEffect((event) =>
           wellknown.entries().pipe(
             Effect.map((entries) => entries.some((entry) => entry.integrationID === event.data.integrationID)),
@@ -679,14 +729,24 @@ export const layer = (options?: Options) =>
         (effect) => updateLock.withPermit(effect),
       )
 
+      // JOLLI: a managed service keeps the global compatibility roots and only the project's own.
+      const compatibilityRoots = Effect.fnUntraced(function* (roots: readonly AbsolutePath[], name: string) {
+        const own = roots.filter((root) => root === path.join(globalService.home, name))
+        const kept = new Set([...own, ...(yield* inProject(roots.filter((root) => !own.includes(root))))])
+        return yield* Effect.filter(
+          roots.filter((root) => kept.has(root)),
+          fs.isDir,
+        )
+      })
+
       return Service.of({
         entries: Effect.fnUntraced(function* () {
           return configs
         }),
         compatibility: () =>
           Effect.all({
-            claude: Effect.filter(sources.claude, fs.isDir),
-            agents: Effect.filter(sources.agents, fs.isDir),
+            claude: compatibilityRoots(sources.claude, ".claude"),
+            agents: compatibilityRoots(sources.agents, ".agents"),
           }),
         changes: () => Stream.fromPubSub(updates),
         update,

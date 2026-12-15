@@ -5,11 +5,12 @@
   [36mopencode serve [flags][0m
 
 [1mFLAGS[0m
-  [32m--hostname[0m [2mstring[0m    
-  [32m--port[0m [2minteger[0m       
-  [32m--cors[0m [2mstring[0m        Additional allowed CORS origin (repeat for multiple origins)
-  [32m--service[0m            
-  [32m--stdio[0m              
+  [32m--hostname[0m [2mstring[0m         
+  [32m--port[0m [2minteger[0m            
+  [32m--cors[0m [2mstring[0m             Additional allowed CORS origin (repeat for multiple origins)
+  [32m--service[0m                 
+  [32m--stdio[0m                   
+  [32m--jolli-gateway[0m [2mstring[0m    Desktop only: the Jolli gateway this Desktop build is pinned to (with --service)
 
 [1mGLOBAL FLAGS[0m
   [32m--help[0m, [32m-h[0m                                                          Show help information

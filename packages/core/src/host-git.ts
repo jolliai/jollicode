@@ -139,7 +139,8 @@ export const layer = Layer.effect(
             ),
         ),
       )
-      const env = { ...environment, ...options.env, GIT_PAGER: "", GIT_TERMINAL_PROMPT: "0" }
+      // Optional locks let read-only commands such as status rewrite the index of a repository the user is editing.
+      const env = { ...environment, ...options.env, GIT_PAGER: "", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" }
       const base = [
         "-c",
         `core.hooksPath=${hooks}`,
@@ -151,6 +152,9 @@ export const layer = Layer.effect(
         "log.showSignature=false",
         "-c",
         "submodule.recurse=false",
+        // Automatic maintenance starts a detached Git that outlives this command and its configuration overrides.
+        "-c",
+        "maintenance.auto=false",
         "-c",
         "commit.gpgSign=false",
         "-c",

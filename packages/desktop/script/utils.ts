@@ -1,12 +1,15 @@
 import { parseCliVersion, parseReleaseVersion } from "@opencode/util/release-version"
 import { Brand } from "@opencode/util/brand"
+import { GatewayPin } from "@opencode/util/gateway-pin"
 import { allowsDeveloperOverrides } from "@opencode/util/channel"
 import { chmod, copyFile, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { Option, Schema } from "effect"
 
-const Manifest = Schema.fromJsonString(Schema.Struct({ version: Schema.NonEmptyString }))
+const Manifest = Schema.fromJsonString(
+  Schema.Struct({ version: Schema.NonEmptyString, jolliGatewayPin: Schema.optional(Schema.String) }),
+)
 
 export type Channel = "dev" | "beta" | "prod"
 
@@ -143,6 +146,22 @@ async function copyCliToResources(pkg: string, dest: string, expected = cliVersi
 
   if (expected !== undefined && manifest.version !== expected)
     throw new Error(`Bundled CLI version ${manifest.version} does not match JOLLICODE_CLI_VERSION=${expected}`)
+
+  // JOLLI: the service accepts only the gateway pin its CLI was built with, so a pinned Desktop needs a CLI built with
+  // the same one. Checked here, at build time: at run time it is a background service that never starts. An invalid
+  // pin on either side is an error, never the same as none: Desktop would silently use the default gateway.
+  const pin = GatewayPin.strict(process.env.JOLLICODE_GATEWAY_URL || undefined, "JOLLICODE_GATEWAY_URL")
+
+  if (pin instanceof Error) throw pin
+
+  const built = GatewayPin.strict(manifest.jolliGatewayPin, "The bundled CLI's Jolli gateway pin")
+
+  if (built instanceof Error) throw built
+
+  if (built !== pin)
+    throw new Error(
+      `The bundled CLI was built with ${built ? "a different Jolli gateway pin" : "no Jolli gateway pin"}, but this Desktop build ${pin ? "pins one" : "pins none"}`,
+    )
 
   const cli = getCurrentCli()
   await copyFile(join(pkg, "bin", cli.os === "win32" ? `${Brand.bin}.exe` : Brand.bin), dest)

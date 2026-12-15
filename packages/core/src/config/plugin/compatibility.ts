@@ -7,6 +7,9 @@ import { Effect, FiberMap, PubSub, Semaphore, Stream } from "effect"
 import { Config } from "../../config.js"
 import { Watcher } from "../../filesystem/watcher.js"
 import { Skill } from "../../skill.js"
+import { Location } from "../../location.js"
+import { Isolation } from "../../isolation.js"
+import { ConfigManagedLauncher } from "../managed-launcher.js"
 import { SkillFile } from "./skill-file.js"
 import { SkillScan } from "./skill-scan.js"
 import { ProtectedPaths } from "../../isolation/paths.js"
@@ -19,6 +22,11 @@ export const Plugin = define({
     const fs = yield* FSUtil.Service
     const paths = yield* ProtectedPaths.Service
     const watcher = yield* Watcher.Service
+    // JOLLI: under a managed service a skill file inside the project cannot lead outside it (v1 #99).
+    const location = yield* Location.Service
+    const managed = Isolation.managed(yield* Isolation.Service)
+      ? yield* ConfigManagedLauncher.root(fs, location)
+      : undefined
     const watches = yield* FiberMap.make<string>()
     const changes = yield* PubSub.sliding<string>(1)
     const lock = Semaphore.makeUnsafe(1)
@@ -54,6 +62,7 @@ export const Plugin = define({
               Effect.logWarning("skill directory skipped", { directory, cause }).pipe(Effect.as([] as string[])),
             ),
           )) {
+            if (managed && (yield* ConfigManagedLauncher.escapes(fs, managed, filepath))) continue
             const content = yield* paths.assert(filepath, "read").pipe(
               Effect.andThen(ProtectedFile.readStringSafe(paths, fs, filepath)),
               Effect.catch((cause) =>

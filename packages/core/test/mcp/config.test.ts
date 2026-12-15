@@ -329,4 +329,21 @@ describe("MCP startup", () => {
       expect(waiting.pollUnsafe()).toBeDefined()
     }),
   )
+
+  // JOLLI: v1 #99. A managed service never starts a local MCP process; remote servers stay governed by policy.
+  it.live("drops configured and runtime-added local servers in a managed service", () =>
+    Effect.gen(function* () {
+      const server = yield* serve({ era: "modern" })
+      const place = yield* (yield* world).open({
+        servers: { fixture: remote(server.url), tool: local() },
+        isolation: ["managed-launcher"],
+      })
+      yield* place.settled("fixture")
+      yield* place.mcp.add("runtime", local({ command: ["runtime"] }))
+      const names = yield* place.mcp.servers().pipe(Effect.map((servers) => servers.map((item) => String(item.name))))
+      expect(names).toEqual(["fixture"])
+      const ordinary = yield* (yield* world).open({ servers: { tool: local() } })
+      expect((yield* ordinary.mcp.servers()).map((item) => String(item.name))).toEqual(["tool"])
+    }),
+  )
 })

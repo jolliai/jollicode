@@ -20,6 +20,7 @@ import { Global } from "@opencode/util/global"
 import { Location } from "@opencode/core/location"
 import { FileAccess } from "@opencode/core/file-access"
 import { Flag } from "@opencode/core/flag"
+import { Isolation } from "@opencode/core/isolation"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Model } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
@@ -145,6 +146,7 @@ const shellPluginSupervisor = makeLocationNode({
     Environment.node,
     FileAccess.node,
     Flag.node,
+    Isolation.node,
     Permission.node,
     Session.node,
     Job.node,
@@ -1361,6 +1363,7 @@ describe("ShellTool", () => {
             Environment.node,
             FileAccess.node,
             Flag.node,
+            Isolation.node,
             Permission.node,
             Session.node,
             Job.node,

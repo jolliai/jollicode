@@ -47,12 +47,17 @@ Windows 上隔离代码照常运行，但目前没有子进程沙箱，默认允
 2. 托管配置开启隔离、登录或课程功能。位置为 Linux 的 `/etc/jollicode`、macOS 的 `/Library/Application Support/jollicode` 或 MDM 描述文件、Windows 的 `%ProgramData%\jollicode`。
 3. 任意启动配置文档开启 `jolli_login` 或 `jolli_session`，包括显式文件、全局配置、项目和上级目录、overlay、内联配置，以及 `all_flags` 对登录的间接开启。逐份检查，项目空 `experimental` 块不能遮掉另一份文档的正向设置。local/dev 构建默认开启登录，因此在登录前就启用策略。
 4. 本地数据库已有 Jolli 凭据、登录标记或此前被拒绝的 Jolli 操作留下的隔离重启标记，或者 `backups/` 中存在 `jolli-*` 文件；环境中已有 Jolli 开发令牌也会触发。
+5. 正式版构建（启动选项 `experimental.jolli.release`）总是提供 Jolli 登录，与 local/dev 一样在登录前启用策略；受管启动器启动的服务（`experimental.jolli.managed`，原因 `managed-launcher`）同样启用。
 
 负向设置不能关闭已经确定的策略。相关配置不能可靠读取、部分 flag 非法或仍待变量替换时，启动探测保守处理，不能据此先加载未隔离插件。运行中才打开登录或课程功能时，原进程保持原状态，相关操作先在私有数据库中记录下次启动必须隔离，再拒绝并提示重启。重启后即使服务从 home 或其他目录启动、没有再次发现该项目配置，也会采用隔离策略。
 
 冻结只针对当前服务进程。另一个进程后来登录共享数据库，不会让已启动的未隔离进程自动退出或卸载已有插件；阶段 1 也没有扩展其目录和群聊读取门禁。跨进程首次登录窗口仍需后续设计和验证，不能据此声明完整隔离。Desktop 新启动的服务会继承 profile 路径；复用的旧服务无法获知后来新增的任意自定义 profile，当前只覆盖启动环境给出的路径、默认 profile 和固定的开发副本目录。
 
 隔离开启时，`opencode_api` 与 `machines` 被强制关闭，Code Mode 的已认证 API 桥整体不可用。这不等于普通 HTTP 出口已经实现本机地址限制。
+
+隔离开启时，宿主 Git 另设 `GIT_OPTIONAL_LOCKS=0` 与 `maintenance.auto=false`；文件工具不能写入任何路径段为 `.git` 的位置（含经符号链接指向的位置），也不能写入 Location 或项目根目录下 `.git` 文件以 `gitdir:` 指向的独立 Git 目录及其 `commondir`；项目内经符号链接指向项目外的路径按外部目录处理。受管服务还忽略所有 `local` MCP（配置和运行时添加），MCP prompt 只来自 `jolliedu`，配置命令不能覆盖内置 `init`/`review`，命令模板内嵌 shell 直接报错。
+
+受管服务从启动时冻结的状态在宿主中执行以下配置规则（v1 #99）。项目根为包含 Location 的项目目录，否则为 Location 目录。项目配置（向上查找的 `jollicode.json(c)`、项目 `.jollicode` 目录及个人 overlay）只在项目根内查找，经链接指向根外的文件或目录不加载；按字面读取，不做 `{env:}`/`{file:}` 替换；忽略 `permissions`、`shell`、`agents`、`default_agent`、`commands`、`mcp`、`references`，`instructions` 与 `skills` 只保留根内的相对路径或根内绝对路径（去掉 `~`、`..`、URL 和根外绝对路径）；项目目录中的 agent 与 command 文件不加载。所有不受信任文档（含用户全局配置）的 provider 块只保留 `timeout`、`headerTimeout`、`chunkTimeout`，不能设置地址、headers、body、package、canonical 或模型覆盖。formatter 与 `lsp` 恒为关闭。AGENTS.md 等向上查找止于项目根，指令和技能文件位于项目内时必须解析在项目内。每次 shell 命令和外部目录访问都要求本人经可信本机确认（`interactive-required`）：配置和已保存的允许规则不能免除，也不保存“始终允许”；会话自身在项目外的可写根（计划、工具输出、记忆）仍按普通规则；没有可信确认通道的服务直接拒绝。v2 不解析命令模板文本中的文件引用，只使用学生显式附加的文件。
 
 ### 配置可信来源
 

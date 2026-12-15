@@ -118,6 +118,7 @@ await writeFile(
     url: server.url.toString(),
     pid: process.pid,
     password: "private",
+    ...(mode === "managed" ? { managed: true } : {}),
   }),
   { mode: 0o600 },
 )

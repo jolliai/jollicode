@@ -1,5 +1,10 @@
 import { confirm, intro, log, outro, select, spinner, text } from "@clack/prompts"
 import { Effect, Option } from "effect"
+import { JOLLI_PROVIDER_IDS } from "@opencode/jolli/gateway-config"
+import { Brand } from "@opencode/util/brand"
+import { allowsDeveloperOverrides } from "@opencode/util/channel"
+import { OPENCODE_CHANNEL } from "../../../version"
+import { ManagedLauncher } from "../../../services/managed-launcher"
 import type { FormAnswer, IntegrationInfo, OpenCodeClient } from "@opencode/client"
 import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
@@ -41,18 +46,38 @@ export default Runtime.handler(
   ),
 )
 
+export const JOLLI_ONLY_LOGIN_MESSAGE = `Jolli Code uses your school's Jolli account and does not store other provider keys. Run \`${Brand.bin} auth login\` to sign in to Jolli.`
+
+/**
+ * JOLLI: a release build or managed launcher signs in to Jolli only (v1 `lockedLoginTarget`). A login URL and every
+ * other integration are refused before contacting the service; the service's own policy refuses them as well.
+ */
+export function lockedLoginTarget(target: string | undefined, locked: boolean) {
+  if (!locked) return { target }
+  if (target === undefined) return { target: "jolli" }
+  const name = target.toLowerCase()
+  if (URL.canParse(target) || (name !== "jolli" && !JOLLI_PROVIDER_IDS.includes(name)))
+    return { error: JOLLI_ONLY_LOGIN_MESSAGE }
+  return { target: "jolli" }
+}
+
 const login = Effect.fn("cli.auth.login.run")(function* (input: {
   target?: string
   method?: string
   answer?: ReadonlyArray<string>
   confirmMigration?: boolean
 }) {
-  if (!input.target)
+  const resolved = lockedLoginTarget(
+    input.target,
+    !allowsDeveloperOverrides(OPENCODE_CHANNEL) || ManagedLauncher.requested(),
+  )
+  if (resolved.error !== undefined) return yield* Effect.fail(new Error(resolved.error))
+  if (!resolved.target)
     yield* requireInteractive("Pass an integration ID or name when running without an interactive terminal")
   intro("Connect an integration")
   const connection = yield* connect()
   const client = connection.client
-  const integration = yield* findIntegration(client, input.target, input.method)
+  const integration = yield* findIntegration(client, resolved.target, input.method)
   const methods = connectMethods(integration)
   if (methods.length === 0) yield* Effect.fail(new Error(`${integration.name} has no interactive login methods`))
   const method = yield* chooseMethod(methods, input.method)

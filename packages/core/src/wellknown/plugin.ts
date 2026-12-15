@@ -3,6 +3,7 @@ export * as WellKnownPlugin from "./plugin.js"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Effect, Stream } from "effect"
 import { Bus } from "../bus.js"
+import { Isolation } from "../isolation.js"
 import { WellKnown } from "../wellknown.js"
 
 export const Plugin = define({
@@ -10,6 +11,9 @@ export const Plugin = define({
   effect: Effect.fn(function* (ctx) {
     const bus = yield* Bus.Service
     const wellknown = yield* WellKnown.Service
+    const isolation = yield* Isolation.Service
+    // JOLLI: a locked build offers Jolli sign-in only, so saved well-known logins are neither fetched nor listed.
+    if (Isolation.locked(isolation)) return
     yield* wellknown.entries().pipe(Effect.orDie)
     yield* ctx.integration.transform((editor) => {
       wellknown.snapshot().forEach((entry) => {

@@ -527,6 +527,11 @@ pub static ROOT: Spec = Spec::new("opencode", "OpenCode command line interface")
             ),
             Param::Flag(boolean("service", "")),
             Param::Flag(boolean("stdio", "")),
+            // JOLLI: forwarded to the TypeScript service, which accepts only the pin its CLI was built with.
+            Param::Flag(string(
+                "jolli-gateway",
+                "Desktop only: the Jolli gateway this Desktop build is pinned to (with --service)",
+            )),
         ]),
     ]);
 

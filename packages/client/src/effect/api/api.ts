@@ -1955,6 +1955,9 @@ export interface CredentialApi<E = never> {
   readonly remove: CredentialRemoveOperation<E>
 }
 
+export type ExperimentalJolliPolicyGetOutput = Jolli.ServicePolicy
+export type ExperimentalJolliPolicyGetOperation<E = never> = () => Effect.Effect<ExperimentalJolliPolicyGetOutput, E>
+
 export type ExperimentalJolliCourseListInput = { readonly fresh?: boolean | undefined }
 export type ExperimentalJolliCourseListOutput = Jolli.Catalog
 export type ExperimentalJolliCourseListOperation<E = never> = (
@@ -2196,6 +2199,7 @@ export type ExperimentalJolliGroupChatAttachmentStatusOperation<E = never> = (
 ) => Effect.Effect<ExperimentalJolliGroupChatAttachmentStatusOutput, E>
 
 export interface ExperimentalJolliApi<E = never> {
+  readonly policy: { readonly get: ExperimentalJolliPolicyGetOperation<E> }
   readonly course: { readonly list: ExperimentalJolliCourseListOperation<E> }
   readonly session: {
     readonly start: ExperimentalJolliSessionStartOperation<E>

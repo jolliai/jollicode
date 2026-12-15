@@ -101,6 +101,20 @@ pub fn decide(service: &LocalService, required: Requirement<'_>) -> Decision {
     }
 }
 
+/// JOLLI: `ServiceManagedError`. Why a client may not replace or restart a registered service, if the managed launcher
+/// started one of them and not the other: neither side ever takes the other's service.
+pub fn managed_refusal(registered: bool, caller: bool) -> Option<&'static str> {
+    match (registered, caller) {
+        (true, false) => Some(
+            "Background service was started by the managed launcher and cannot be replaced by this client. Use the managed launcher, or finish its sessions and stop the service explicitly.",
+        ),
+        (false, true) => Some(
+            "Background service was not started by the managed launcher, and the launcher does not replace it. Finish its sessions, stop the service explicitly, then start again from the managed launcher.",
+        ),
+        _ => None,
+    }
+}
+
 /// A missing response or a PID or version inconsistent with the registration counts as no service.
 pub async fn probe(transport: &dyn Transport, registration: &Registration, timeout: Duration) -> Probe {
     let endpoint = Endpoint::new(&registration.url, registration.password.clone());
@@ -178,6 +192,7 @@ mod tests {
                 url: "http://127.0.0.1:4096".to_owned(),
                 pid: 4242,
                 password: None,
+                managed: false,
             },
             endpoint: Endpoint::new("http://127.0.0.1:4096", None),
             version: version.map(str::to_owned),
@@ -212,6 +227,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn neither_side_of_the_managed_launcher_boundary_takes_the_other_s_service() {
+        assert!(managed_refusal(true, false).unwrap().starts_with("Background service was started by the managed"));
+        assert!(managed_refusal(false, true).unwrap().starts_with("Background service was not started by the managed"));
+        assert_eq!(managed_refusal(true, true), None);
+        assert_eq!(managed_refusal(false, false), None);
+    }
+
     fn registration(version: Option<&str>) -> Registration {
         Registration {
             id: None,
@@ -219,6 +242,7 @@ mod tests {
             url: "http://127.0.0.1:4096/prefix".to_owned(),
             pid: 7,
             password: Some("secret".to_owned()),
+            managed: false,
         }
     }
 

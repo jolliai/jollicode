@@ -49,7 +49,7 @@ CLI `auth login jolli` 先调用全局受管凭据预检，再启动原生 OAuth
 - `POST /api/experimental/credential/:integrationID/preflight`：自动初始化或返回备份及确认挑战，提交 confirmation 完成迁入。
 - `DELETE /api/experimental/credential/:integrationID`：完成接管后的幂等 integration 登出。
 
-OAuth 通过宿主专有 `Integration.managedOAuth` 注册、受控 ticket 提交。普通插件 transform 不能替换受管账号的授权、refresh 或 transport 实现。宿主私有 HTTP middleware 随解析结果传给 Session 和 Generate，不进入 provider settings、配置、公开 DTO、事件或日志。受管能力始终生效；`jolli_login` flag 只控制新 OAuth/provider 的产品接线。
+OAuth 通过宿主专有 `Integration.managedOAuth` 注册、受控 ticket 提交。普通插件 transform 不能替换受管账号的授权、refresh 或 transport 实现。宿主私有 HTTP middleware 随解析结果传给 Session 和 Generate，不进入 provider settings、配置、公开 DTO、事件或日志。受管能力始终生效；`jolli_login` flag 只在 local/dev 构建控制新 OAuth/provider 的产品接线，发布构建和受管服务始终开启。
 
 ## 请求身份与生命周期
 

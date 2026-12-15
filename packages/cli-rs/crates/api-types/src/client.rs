@@ -1137,6 +1137,11 @@ pub fn credential_remove(input: &CredentialRemoveInput) -> Call<()> {
     call
 }
 
+/// `GET /api/experimental/jolli/policy` (`policy.get`)
+pub fn experimental_jolli_policy_get() -> Call<ExperimentalJolliPolicyGetOutput> {
+    Call::new("GET", "/api/experimental/jolli/policy".to_owned(), Reply::Json, 200, &[400, 401])
+}
+
 /// `GET /api/experimental/jolli/course` (`course.list`)
 pub fn experimental_jolli_course_list(
     input: &ExperimentalJolliCourseListInput,
@@ -3330,6 +3335,7 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
         "credential.remove" => Some((|| {
             Ok(credential_remove(&CredentialRemoveInput { credential_id: field(input, "credentialID")? }).cast())
         })()),
+        "experimental.jolli.policy.get" => Some((|| Ok(experimental_jolli_policy_get().cast()))()),
         "experimental.jolli.course.list" => Some((|| {
             Ok(experimental_jolli_course_list(&ExperimentalJolliCourseListInput { fresh: field(input, "fresh")? })
                 .cast())

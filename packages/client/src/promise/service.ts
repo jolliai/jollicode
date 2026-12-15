@@ -1,12 +1,12 @@
 import { readFile, rm } from "node:fs/promises"
 import type { DiscoverOptions, Endpoint, Info, EnsureOptions, RestartOptions, StopOptions } from "../service.js"
-import { ServiceReconnectEnv, ServiceReplacementEnv, ServiceVersionError } from "../service.js"
+import { ServiceManagedError, ServiceReconnectEnv, ServiceReplacementEnv, ServiceVersionError } from "../service.js"
 import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
 import { ServiceStopIntent } from "../service-stop-intent.js"
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
-import { ServiceDefaults, decide, fallback, headers, probeResult, same } from "../service-probe.js"
+import { ServiceDefaults, decide, fallback, headers, probeResult, replacementRefusal, same } from "../service-probe.js"
 
 export * from "../service.js"
 export { fallback, headers }
@@ -83,7 +83,8 @@ export async function ensure(
           count: timeouts !== undefined && same(timeouts.info, registration.info) ? timeouts.count + 1 : 1,
         }
         if (timeouts.count >= 3) {
-          if (options.allowReplacement?.(registration.info.version) === false) throw new ServiceVersionError()
+          const refusal = replacementRefusal(registration.info, registration.info.version, options)
+          if (refusal) throw refusal
           announce("missing")
           console.warn("Background service is unresponsive; recovery cannot preserve persistent terminals")
           await PtyHandoff.clear(options.file ?? fallback())
@@ -145,6 +146,7 @@ export async function ensure(
 export async function stop(options: StopOptions = {}) {
   const file = options.file ?? fallback()
   const info = await read(options.file)
+  if (info?.managed && options.keepManaged) return
   if (info && options.allowReplacement?.(info.version) === false) throw new ServiceVersionError()
   // Publish before disconnecting any clients so their first reconnect sees the intent.
   if (options.preventAutomaticRestart) await ServiceStopIntent.mark(file)
@@ -164,7 +166,10 @@ async function prepareTerminals(file: string, info?: Info, pty?: StopOptions["pt
 /** Restart only an owner this client can replace; otherwise reuse or reject it through ensure. */
 export async function restart(options: RestartOptions = {}) {
   const info = await read(options.file)
-  if (info && options.allowReplacement?.(info.version) === false) {
+  const refusal = info && replacementRefusal(info, info.version, options)
+  // JOLLI: a restart would hand the service to the other side of the managed launcher boundary.
+  if (refusal instanceof ServiceManagedError) throw refusal
+  if (refusal) {
     const endpoint = await ensure(options)
     const owner = await read(options.file)
     if (owner && same(info, owner) && endpoint.url === info.url) options.onReuse?.(info.version)

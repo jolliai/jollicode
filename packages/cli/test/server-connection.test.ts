@@ -82,6 +82,13 @@ test("service options only require a matching version when requested", async () 
     expect(options.version?.(OPENCODE_VERSION)).toBe(true)
     expect(options.version?.("unrecognized-service")).toBe(false)
     expect(options.allowReplacement(OPENCODE_VERSION)).toBe(true)
+    // A managed launcher and an ordinary client never replace each other's service.
+    const managed = (value: string | undefined) =>
+      runPromise(
+        withEnv({ JOLLICODE_MANAGED_CLI: value, OPENCODE_MANAGED_CLI: undefined }, () => ServiceConfig.options()),
+      )
+    expect((await managed("1")).managed).toBe(true)
+    expect((await managed(undefined)).managed).toBe(false)
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }

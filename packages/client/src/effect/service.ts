@@ -1,12 +1,12 @@
 import { Effect, FileSystem, Option, Schedule, Schema } from "effect"
 import type { DiscoverOptions, EnsureOptions, RestartOptions, StopOptions } from "../service.js"
-import { ServiceReconnectEnv, ServiceVersionError } from "../service.js"
+import { ServiceManagedError, ServiceReconnectEnv, ServiceVersionError } from "../service.js"
 import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
 import { ServiceStopIntent } from "../service-stop-intent.js"
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
-import { ServiceDefaults, decide, fallback, headers, probeResult, same } from "../service-probe.js"
+import { ServiceDefaults, decide, fallback, headers, probeResult, replacementRefusal, same } from "../service-probe.js"
 
 export * from "../service.js"
 export { headers }
@@ -98,7 +98,8 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
         count: timeouts !== undefined && same(timeouts.info, info) ? timeouts.count + 1 : 1,
       }
       if (timeouts.count >= 3) {
-        if (options.allowReplacement?.(info.version) === false) return yield* Effect.fail(new ServiceVersionError())
+        const refusal = replacementRefusal(info, info.version, options)
+        if (refusal) return yield* Effect.fail(refusal)
         yield* announce("missing")
         yield* Effect.logWarning("Background service is unresponsive; recovery cannot preserve persistent terminals")
         yield* Effect.tryPromise(() => PtyHandoff.clear(options.file ?? fallback()))
@@ -157,6 +158,7 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
 export const stop = Effect.fn("service.stop")(function* (options: StopOptions & OwnerCheck = {}) {
   const file = options.file ?? fallback()
   const info = yield* read(options.file)
+  if (info?.managed && options.keepManaged) return
   if (info && options.allowReplacement?.(info.version) === false) return yield* Effect.fail(new ServiceVersionError())
   // Publish before disconnecting any clients so their first reconnect sees the intent.
   if (options.preventAutomaticRestart) yield* Effect.tryPromise(() => ServiceStopIntent.mark(file))
@@ -172,7 +174,10 @@ export const stop = Effect.fn("service.stop")(function* (options: StopOptions & 
 /** Restart only an owner this client can replace; otherwise reuse or reject it through ensure. */
 export const restart = Effect.fn("service.restart")(function* (options: RestartOptions & OwnerCheck = {}) {
   const info = yield* read(options.file)
-  if (info && options.allowReplacement?.(info.version) === false) {
+  const refusal = info && replacementRefusal(info, info.version, options)
+  // JOLLI: a restart would hand the service to the other side of the managed launcher boundary.
+  if (refusal instanceof ServiceManagedError) return yield* Effect.fail(refusal)
+  if (refusal) {
     const endpoint = yield* ensure(options)
     const owner = yield* read(options.file)
     if (owner && same(info, owner) && endpoint.url === info.url) options.onReuse?.(info.version)
@@ -206,6 +211,8 @@ export const Info = Schema.Struct({
     }),
   ),
   password: Schema.optional(Schema.String),
+  // JOLLI: started by a managed launcher. For messages before connecting; the policy endpoint stays authoritative.
+  managed: Schema.optional(Schema.Literal(true)),
 })
 
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Info))

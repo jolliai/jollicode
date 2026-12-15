@@ -13,6 +13,7 @@ import { FileAccess } from "@opencode/core/file-access"
 import { FileMutation } from "@opencode/core/file-mutation"
 import { FileWrite } from "@opencode/core/file-write"
 import { Flag } from "@opencode/core/flag"
+import { Isolation } from "@opencode/core/isolation"
 import { Formatter } from "@opencode/core/formatter"
 import { Image } from "@opencode/core/image"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
@@ -84,6 +85,7 @@ const toolPlugins = makeLocationNode({
     FileMutation.node,
     FileWrite.node,
     Flag.node,
+    Isolation.node,
     Formatter.node,
     FSUtil.node,
     Image.node,
@@ -129,6 +131,7 @@ const graph = (fixture: Fixture, realPermissions = false) =>
       FileAccess.node,
       FileMutation.node,
       Flag.node,
+      Isolation.node,
       Formatter.node,
       Location.node,
       Machines.node,

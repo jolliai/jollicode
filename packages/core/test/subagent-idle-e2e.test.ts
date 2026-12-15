@@ -36,6 +36,7 @@ import { Config } from "@opencode/core/config"
 import { Environment } from "@opencode/core/environment/index"
 import { FileAccess } from "@opencode/core/file-access"
 import { Flag } from "@opencode/core/flag"
+import { Isolation } from "@opencode/core/isolation"
 import { Model } from "@opencode/core/model"
 import { Permission } from "@opencode/core/permission"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -69,6 +70,7 @@ const pluginSupervisor = makeLocationNode({
     Environment.node,
     FileAccess.node,
     Flag.node,
+    Isolation.node,
     Job.node,
     Location.node,
     Model.node,
