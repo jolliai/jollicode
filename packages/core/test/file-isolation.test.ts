@@ -14,6 +14,8 @@ import { ProtectedFile } from "@opencode/core/isolation/file"
 import { Location } from "@opencode/core/location"
 import { Permission } from "@opencode/core/permission"
 import { PermissionConstraints } from "@opencode/core/permission/constraints"
+import { Project } from "@opencode/core/project"
+import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
@@ -72,7 +74,9 @@ const fixture = Effect.fnUntraced(function* (interactive = false, isolation: boo
     }),
   )
   return {
+    db: Context.get(context, Database.Service).db,
     invocation,
+    sessions,
     directory,
     outside: path.join(temporary.path, "outside.txt"),
     global: Context.get(context, Global.Service),
@@ -290,6 +294,175 @@ if (process.platform !== "win32")
     }),
   )
 
+// A file link has an internal lexical parent even when the file itself is external.
+if (process.platform !== "win32") {
+  it.live("requires managed confirmation for a project file link to an outside file", () =>
+    Effect.gen(function* () {
+      const input = yield* fixture(true, ["managed-launcher"])
+      yield* Effect.promise(async () => {
+        await Bun.write(input.outside, "outside")
+        await fs.symlink(input.outside, path.join(input.directory, "linked.txt"))
+      })
+      const target = yield* input.access.resolve({ path: "linked.txt" })
+      const request = FileAccess.externalDirectoryRequest([target])
+      if (!request) throw new Error("Expected an external directory request")
+      const decision = yield* input.permission.ask({ ...Permission.invocation(input.invocation), ...request })
+      expect(decision.effect).toBe("ask")
+      expect((yield* input.permission.get(decision.id))?.experimental?.confirmation).toBe("required")
+      const real = yield* Effect.promise(() => fs.realpath(input.outside))
+      expect(request.resources).toEqual([path.join(path.dirname(real), "*")])
+      expect(target.absolute).toBe(AbsolutePath.make(path.join(input.directory, "linked.txt")))
+    }),
+  )
+
+  it.live("requires managed confirmation for a tool-output file link even alongside an ordinary output", () =>
+    Effect.gen(function* () {
+      const input = yield* fixture(true, ["managed-launcher"])
+      const output = path.join(input.global.data, "tool-output")
+      const link = path.join(output, "linked.txt")
+      yield* Effect.promise(async () => {
+        await Bun.write(path.join(output, "ordinary.txt"), "ordinary")
+        await Bun.write(input.outside, "outside")
+        await fs.symlink(input.outside, link)
+      })
+      const ordinary = yield* input.access.authorizeRead(path.join(output, "ordinary.txt"), input.invocation)
+      const linked = yield* input.access.resolve({ path: link })
+      const request = FileAccess.externalDirectoryRequest([ordinary, linked])
+      if (!request) throw new Error("Expected an external directory request")
+      const decision = yield* input.permission.ask({ ...Permission.invocation(input.invocation), ...request })
+      expect(decision.effect).toBe("ask")
+      expect((yield* input.permission.get(decision.id))?.experimental?.confirmation).toBe("required")
+      expect(request.resources).toEqual([path.join(output, "*"), path.join(path.dirname(input.outside), "*")])
+      expect(linked.absolute).toBe(AbsolutePath.make(link))
+
+      // A link used on its own must still respect an explicit deny on the directory it was written in.
+      yield* input.agents.transform((editor) =>
+        editor.update(input.invocation.agent, (agent) => {
+          agent.permissions = [
+            ...agent.permissions,
+            { action: "external_directory", resource: path.join(output, "*"), effect: "deny" },
+          ]
+        }),
+      )
+      const single = FileAccess.externalDirectoryRequest([linked])
+      if (!single) throw new Error("Expected an external directory request")
+      const denied = yield* input.permission.ask({ ...Permission.invocation(input.invocation), ...single })
+      expect(denied.effect).toBe("deny")
+    }),
+  )
+
+  it.live("keeps a literal POSIX backslash distinct from the managed tool-output root", () =>
+    Effect.gen(function* () {
+      const input = yield* fixture(false, ["managed-launcher"])
+      const output = path.join(input.global.data, "tool-output")
+      const other = path.join(path.dirname(input.global.data), "data\\tool-output")
+      const link = path.join(output, "link.txt")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(output, { recursive: true })
+        await Bun.write(path.join(other, "outside.txt"), "outside")
+        await fs.symlink(path.join(other, "outside.txt"), link)
+      })
+      const result = yield* input.access.authorizeRead(link, input.invocation).pipe(Effect.result)
+      expect(result._tag).toBe("Failure")
+      if (result._tag === "Failure") {
+        expect(result.failure).toBeInstanceOf(Permission.BlockedError)
+        expect(result.failure.message).toContain("local interactive client")
+      }
+      const target = yield* input.access.resolve({ path: link })
+      expect(FileAccess.externalDirectoryRequest([target])?.resources).toEqual([
+        path.join(output, "*"),
+        path.join(other, "*"),
+      ])
+    }),
+  )
+
+  for (const { name, sibling, persistent } of [
+    { name: "reports?", sibling: "reports2", persistent: false },
+    { name: "reports*", sibling: "reports2026", persistent: false },
+    { name: "reports\\new", sibling: "reports/new", persistent: true },
+    { name: "reports", sibling: "reports2", persistent: true },
+  ]) {
+    it.live("keeps external link approval scoped to the literal directory " + name, () =>
+      Effect.gen(function* () {
+        const input = yield* fixture(true)
+        yield* input.db
+          .insert(ProjectTable)
+          .values({ id: Project.ID.global, worktree: input.directory, sandboxes: [] })
+          .onConflictDoNothing()
+          .run()
+        yield* input.agents.transform((editor) =>
+          editor.update(input.invocation.agent, (agent) => {
+            agent.permissions = [...agent.permissions, { action: "external_directory", resource: "*", effect: "ask" }]
+          }),
+        )
+        const root = path.dirname(input.outside)
+        const link = path.join(root, "output", "link.txt")
+        const target = path.join(root, name, "file.txt")
+        const other = path.join(root, sibling, "file.txt")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(path.dirname(link))
+          await Bun.write(target, "linked")
+          await Bun.write(other, "unrelated")
+          await fs.symlink(target, link)
+        })
+        const request = FileAccess.externalDirectoryRequest([yield* input.access.resolve({ path: link })])
+        const separate = FileAccess.externalDirectoryRequest([yield* input.access.resolve({ path: other })])
+        if (!request || !separate) throw new Error("Expected external directory requests")
+        const context = Permission.invocation(input.invocation)
+        expect(yield* input.permission.allows({ ...context, ...separate })).toBe(false)
+        const decision = yield* input.permission.ask({ ...context, ...request })
+        expect(decision.effect).toBe("ask")
+        // Even a client sending "always" when it was not offered must not persist an ambiguous glob.
+        yield* input.permission.reply({ requestID: decision.id, reply: "always" })
+        expect(yield* input.permission.allows({ ...context, ...separate })).toBe(false)
+        expect(yield* input.permission.allows({ ...context, ...request })).toBe(persistent)
+        expect(request.save).toEqual(persistent ? request.resources : [])
+      }),
+    )
+  }
+
+  for (const mode of ["direct read", "filename recovery"]) {
+    it.live(`blocks a tool-output file link without a local confirmation channel during ${mode}`, () =>
+      Effect.gen(function* () {
+        const input = yield* fixture(false, ["managed-launcher"])
+        const output = path.join(input.global.data, "tool-output")
+        const link = path.join(output, "notes\u202ffinal.txt")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(output, { recursive: true })
+          await Bun.write(input.outside, "outside")
+          await fs.symlink(input.outside, link)
+        })
+        const options =
+          mode === "filename recovery"
+            ? { siblingOf: yield* input.access.authorizeRead(path.join(output, "notes final.txt"), input.invocation) }
+            : undefined
+        const result = yield* input.access.authorizeRead(link, input.invocation, options).pipe(Effect.result)
+        expect(result._tag).toBe("Failure")
+        if (result._tag === "Failure") {
+          expect(result.failure).toBeInstanceOf(Permission.BlockedError)
+          expect(result.failure.message).toContain("local interactive client")
+        }
+      }),
+    )
+  }
+
+  it.live("filename recovery cannot reuse an internal sibling's approval for an outside file link", () =>
+    Effect.gen(function* () {
+      const input = yield* fixture(false, ["managed-launcher"])
+      yield* Effect.promise(async () => {
+        await Bun.write(input.outside, "outside")
+        await fs.symlink(input.outside, path.join(input.directory, "notes\u202ffinal.txt"))
+      })
+      const original = yield* input.access.authorizeRead("notes final.txt", input.invocation)
+      const recovered = yield* input.access
+        .authorizeRead("notes\u202ffinal.txt", input.invocation, { siblingOf: original })
+        .pipe(Effect.exit)
+      expect(Exit.isFailure(recovered)).toBe(true)
+      if (Exit.isFailure(recovered)) expect(String(recovered.cause)).toContain("local interactive client")
+    }),
+  )
+}
+
 // JOLLI: v1 #99 reads `gitdir:` and `commondir` too, so a separate Git directory without a `.git` segment is metadata.
 it.live("refuses file-tool writes to a separate Git directory a .git file names", () =>
   Effect.gen(function* () {
@@ -320,6 +493,25 @@ it.live("refuses file-tool writes to a separate Git directory a .git file names"
     const ordinary = path.join(input.directory, "ordinary.txt")
     yield* input.writes.write({ path: ordinary, content: "changed" }, input.invocation)
     expect(yield* Effect.promise(() => Bun.file(ordinary).text())).toBe("changed")
+  }),
+)
+
+it.live("explains that a managed course blocks all shell commands without prompting", () =>
+  Effect.gen(function* () {
+    const managed = yield* fixture(true, ["managed-launcher"])
+    yield* managed.sessions.setMetadata({ sessionID: managed.invocation.sessionID, metadata: { jolli: {} } })
+    const request = Permission.invocation(managed.invocation)
+    const failure = yield* managed.permission
+      .assert({ ...request, action: "shell", resources: ["ls"] })
+      .pipe(Effect.flip)
+    expect(failure._tag).toBe("Permission.BlockedError")
+    expect(failure.message).toContain("课程会话禁止执行所有 shell 命令")
+    expect(failure.message).toContain("与命令能否解析无关")
+    expect(yield* managed.permission.list()).toEqual([])
+    const other = yield* managed.permission
+      .assert({ ...request, action: "webfetch", resources: ["https://example.test"] })
+      .pipe(Effect.flip)
+    expect(other.message).not.toContain("机构数据规则")
   }),
 )
 

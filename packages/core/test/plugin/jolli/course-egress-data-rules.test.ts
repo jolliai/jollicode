@@ -24,7 +24,8 @@ import { Credential } from "@opencode/core/credential"
 import { Tool } from "@opencode/core/tool"
 import { execute } from "@opencode/core/tool/runtime"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Context, Effect, Layer } from "effect"
+import { Context, Deferred, Effect, Fiber, Layer, type Duration } from "effect"
+import { TestClock } from "effect/testing"
 import { outletPayload } from "../../../src/plugin/jolli/course-egress-evidence.js"
 import { compileDeviceSet } from "../../../src/plugin/jolli/egress-data-rules.js"
 import type { DeviceSetOutcome, SessionMode } from "../../../src/plugin/jolli/egress-rule-store.js"
@@ -80,7 +81,10 @@ const key = Buffer.alloc(32, 1).toString("base64url")
 
 interface Fixture {
   readonly deviceSet?: DeviceSetOutcome
+  readonly deviceDelay?: Duration.Input
+  readonly rulesDelay?: Duration.Input
   readonly session?: SessionMode
+  readonly sessionDelay?: Duration.Input
   readonly held?: string
   /** Whether the opt-in `jolli_course_egress` trial is on; every other flag is. */
   readonly trial?: boolean
@@ -114,10 +118,11 @@ const setup = Effect.fnUntraced(function* (fixture: Fixture = {}) {
         Effect.sync(() => {
           calls.rules += 1
           return rules
-        }),
+        }).pipe(Effect.delay(fixture.rulesDelay ?? 0)),
       egressDeviceSet: (_identity, _org, input) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           calls.deviceSets.push(input)
+          yield* Effect.sleep(fixture.deviceDelay ?? 0)
           return fixture.deviceSet ?? deviceSet
         }),
       heldEgressOrg: () => Effect.succeed(fixture.held ?? "none"),
@@ -125,7 +130,7 @@ const setup = Effect.fnUntraced(function* (fixture: Fixture = {}) {
         Effect.sync(() => {
           calls.sessions.push(session)
           return fixture.session
-        }),
+        }).pipe(Effect.delay(fixture.sessionDelay ?? 0)),
       supportsChildReceipts: () => Effect.succeed(true),
       sendChildReceipt: (_identity, _org, receipt) =>
         Effect.sync(() => {
@@ -217,6 +222,49 @@ const scan = (egress: Egress, envelope: SessionRequestEnvelope, input: Permissio
   egress
     .scanForTool({ ...input, executionType: input.execution?.type }, outletPayload(input))
     .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope))
+
+it.effect("shares one gateway wait budget between the step's rules and its device set", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup({ rulesDelay: "7 seconds", deviceDelay: "5 seconds" })
+    const step = yield* acceptStep(fixture.egress, header("off"))
+    const finished = yield* Deferred.make<void>()
+    const checking = yield* scan(fixture.egress, step.envelope, webfetch(step.envelope, "https://example.test")).pipe(
+      Effect.tap(() => Deferred.succeed(finished, undefined)),
+      Effect.forkChild({ startImmediately: true }),
+    )
+    yield* TestClock.adjust("7999 millis")
+    expect(fixture.calls.rules).toBe(1)
+    expect(fixture.calls.deviceSets).toHaveLength(1)
+    expect(yield* Deferred.isDone(finished)).toBe(false)
+    yield* TestClock.adjust("1 millis")
+    expect(yield* Deferred.isDone(finished)).toBe(true)
+    expect(yield* Fiber.join(checking)).toEqual({ type: "unchecked", mode: "off", reason: "data-rule-unavailable" })
+  }),
+)
+
+it.effect("counts the session lookup against the gateway wait budget when the step has no policy header", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup({
+      session: { mode: "off", org: { revision: deviceRevision, grant: "v1.grant" } },
+      sessionDelay: "4 seconds",
+      deviceDelay: "5 seconds",
+    })
+    const step = yield* acceptStep(fixture.egress, undefined)
+    const finished = yield* Deferred.make<void>()
+    const checking = yield* scan(fixture.egress, step.envelope, webfetch(step.envelope, "https://example.test")).pipe(
+      Effect.tap(() => Deferred.succeed(finished, undefined)),
+      Effect.forkChild({ startImmediately: true }),
+    )
+    yield* TestClock.adjust("7999 millis")
+    expect(fixture.calls.sessions).toHaveLength(1)
+    expect(fixture.calls.rules).toBe(0)
+    expect(fixture.calls.deviceSets).toHaveLength(1)
+    expect(yield* Deferred.isDone(finished)).toBe(false)
+    yield* TestClock.adjust("1 millis")
+    expect(yield* Deferred.isDone(finished)).toBe(true)
+    expect(yield* Fiber.join(checking)).toEqual({ type: "unchecked", mode: "off", reason: "data-rule-unavailable" })
+  }),
+)
 
 it.effect("checks the institution's data rules under off and shadow, and a match closes the outlets", () =>
   Effect.gen(function* () {
@@ -355,12 +403,29 @@ it.effect("declares the device set the guard holds, not the bundled table's revi
   }),
 )
 
+it.effect("binds a step whose header carries the longest grant", () =>
+  Effect.gen(function* () {
+    const grant = "g".repeat(256)
+    const fixture = yield* setup()
+    const step = yield* acceptStep(fixture.egress, header("enforce", `; org=${deviceRevision}; org_grant=${grant}`))
+    expect((yield* fixture.egress.forStep(step.envelope))?.binding).toMatchObject({
+      mode: "enforce",
+      org: { revision: deviceRevision, grant },
+    })
+    expect(
+      yield* scan(fixture.egress, step.envelope, webfetch(step.envelope, "https://example.test/?q=N4821930")),
+    ).toEqual({ type: "closure-recorded", mode: "enforce", blocked })
+    expect(fixture.calls.deviceSets.at(-1)?.grant).toBe(grant)
+  }),
+)
+
 it.effect("rechecks a step missing its policy header with the session lookup", () =>
   Effect.gen(function* () {
     const fixture = yield* setup({ session: { mode: "off", org: { revision: deviceRevision, grant: "v1.grant" } } })
     const step = yield* acceptStep(fixture.egress, undefined)
     const bound = yield* fixture.egress.forStep(step.envelope)
     expect(bound?.binding).toMatchObject({ mode: "unknown", rules: "", key: undefined, org: "unknown" })
+    expect((yield* fixture.state.read(step.session.id))?.seen).toBe(step.through)
     expect(fixture.calls.sessions).toEqual([])
     expect(yield* scan(fixture.egress, step.envelope, webfetch(step.envelope, "https://example.test/notes"))).toEqual({
       type: "off",
@@ -387,6 +452,7 @@ it.effect("rechecks a step missing its policy header with the session lookup", (
     })
     const unbound = yield* acceptStep(release.egress, undefined)
     expect(yield* release.egress.forStep(unbound.envelope)).toBeUndefined()
+    expect((yield* release.state.read(unbound.session.id))?.seen ?? 0).toBe(0)
     expect(
       yield* scan(release.egress, unbound.envelope, webfetch(unbound.envelope, "https://example.test/?q=N4821930")),
     ).toEqual({ type: "unchecked" })

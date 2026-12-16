@@ -10,7 +10,7 @@ import { OPENCODE_VERSION } from "../src/version"
 import { it } from "../../core/test/lib/effect"
 import { isolatedEnv } from "./fixture/environment"
 import { tmpdir } from "./fixture/tmpdir"
-import { Service, ServiceContenderEnv } from "@opencode/client/service"
+import { Service, ServiceContenderEnv, ServiceManagedError } from "@opencode/client/service"
 import { stop } from "@opencode/client/effect/service"
 import { catchesSigterm, serviceFixture } from "../../client/test/fixture/service-fixture"
 import { accelerate } from "../../client/test/fixture/service-timing"
@@ -868,6 +868,83 @@ it.live("missing service.json returns an empty config and initializes cleanly on
       const created = yield* ServiceConfig.password()
       yield* ServiceConfig.set("port", "4321")
       expect(yield* ServiceConfig.read()).toEqual({ password: created, port: 4321 })
+    }).pipe(Effect.provideService(Global.Service, Global.make({ config, state })))
+  }).pipe(Effect.provide(NodeServices.layer)),
+)
+
+it.live("an ordinary client refuses every configuration change that would stop a live managed service", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "opencode-service-config-managed-" })
+    const config = path.join(root, "config")
+    const state = path.join(root, "state")
+    const file = path.join(config, ServiceConfig.filename())
+    const registration = path.join(state, ServiceConfig.filename())
+    yield* fs.makeDirectory(config)
+    yield* fs.makeDirectory(state)
+    const saved = JSON.stringify({ port: 4096, hostname: "127.0.0.1" })
+    yield* fs.writeFileString(file, saved)
+    // A live process stands in for the managed owner. It is refused from its registration, never signalled.
+    const owner = yield* Effect.acquireRelease(
+      Effect.sync(() => Bun.spawn(["sleep", "60"], { stdout: "ignore", stderr: "ignore" })),
+      (child) => Effect.promise(() => (child.kill(), child.exited)),
+    )
+    const registered = JSON.stringify({
+      id: "managed",
+      version: OPENCODE_VERSION,
+      url: "http://127.0.0.1:9",
+      pid: owner.pid,
+      processIdentity: yield* Effect.promise(() => processIdentity(owner.pid)),
+      managed: true,
+    })
+    yield* fs.writeFileString(registration, registered)
+
+    yield* Effect.gen(function* () {
+      yield* Effect.forEach(
+        [
+          ServiceConfig.set("port", "5000"),
+          ServiceConfig.set("hostname", "0.0.0.0"),
+          ServiceConfig.set("password", "other"),
+          ServiceConfig.set("cors", "https://app.example.com"),
+          ServiceConfig.set("env", "KEEP", "1"),
+          ServiceConfig.set("disabled", "true"),
+          ServiceConfig.set("remote", "false"),
+          ServiceConfig.unset("port"),
+          ServiceConfig.unset("remote"),
+        ],
+        (change) =>
+          Effect.gen(function* () {
+            expect(yield* change.pipe(Effect.flip)).toBeInstanceOf(ServiceManagedError)
+            expect(yield* fs.readFileString(file)).toBe(saved)
+            expect(yield* fs.readFileString(registration)).toBe(registered)
+          }),
+      )
+      expect(owner.exitCode).toBe(null)
+    }).pipe(Effect.provideService(Global.Service, Global.make({ config, state })))
+  }).pipe(Effect.provide(NodeServices.layer)),
+)
+
+it.live("a crashed managed service's registration does not block an ordinary client's configuration change", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "opencode-service-config-crashed-" })
+    const config = path.join(root, "config")
+    const state = path.join(root, "state")
+    const registration = path.join(state, ServiceConfig.filename())
+    yield* fs.makeDirectory(config)
+    yield* fs.makeDirectory(state)
+    const crashed = { id: "managed", version: OPENCODE_VERSION, url: "http://127.0.0.1:9", managed: true }
+
+    yield* Effect.gen(function* () {
+      yield* fs.writeFileString(registration, JSON.stringify({ ...crashed, pid: 2_147_483_647 }))
+      yield* ServiceConfig.set("port", "5000")
+      expect((yield* ServiceConfig.read()).port).toBe(5000)
+      expect(yield* fs.exists(registration)).toBe(false)
+
+      yield* fs.writeFileString(registration, JSON.stringify({ ...crashed, pid: 2_147_483_646 }))
+      yield* ServiceConfig.set("disabled", "true")
+      expect((yield* ServiceConfig.read()).disabled).toBe(true)
+      expect(yield* fs.exists(registration)).toBe(false)
     }).pipe(Effect.provideService(Global.Service, Global.make({ config, state })))
   }).pipe(Effect.provide(NodeServices.layer)),
 )

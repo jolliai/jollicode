@@ -316,10 +316,18 @@ export const Plugin = {
     const currentWorkingDirectory = yield* Environment.workingDirectoryResolver
     const shell = yield* Shell.Service
     const shellSelect = yield* ShellSelect.Service
-    // Only a shell it can start without its startup files, whose code could replace the command (see `ShellStartup`).
-    const compatibleShell = shellSelect.resolve({ priority: "compat", startable: true })
     const permission = yield* Permission.Service
     const flags = yield* Flag.Service
+    // Only a shell it can start without its startup files, whose code could replace the command (see `ShellStartup`).
+    // An implicit zsh becomes Bash only for the course egress trial, whose check reads bash, sh and dash commands alone;
+    // the tool catalog reloads, renaming the shell, whenever a flag changes.
+    const compatibleShell = Effect.suspend(() =>
+      shellSelect.resolve({
+        priority: "compat",
+        startable: true,
+        preferBash: flags.current().jolli_course_egress.enabled,
+      }),
+    )
     // JOLLI: a managed service asks about every command, also one with nothing to match, and never saves a pattern.
     const managed = Isolation.managed(yield* Isolation.Service)
 

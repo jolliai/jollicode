@@ -105,9 +105,12 @@ async function windowsConnection(channel: WindowsChannel | undefined, target: st
  * still refuses the unsigned request, so this only keeps ordinary Sessions working when the channel is gone, such as
  * after a temporary-directory cleaner removed the socket of a long-running service.
  */
-export function sendOrFallback(input: Parameters<typeof send>[0] & { origin: string }) {
+export function sendOrFallback(
+  input: Parameters<typeof send>[0] & { origin: string; beforeFallback?: () => Promise<void> },
+) {
   return send(input).catch(async (error: unknown) => {
     if (!(error instanceof UnreachableError)) throw error
+    if (input.beforeFallback) await input.beforeFallback()
     const response = await fetch(new URL(input.target, input.origin), {
       method: "POST",
       headers: { authorization: input.authorization, "content-type": "application/json" },

@@ -33,8 +33,8 @@ pub fn run(context: &Context, args: &RootArgs) -> error::Result<()> {
         .build()?;
     let transport = Arc::new(Reqwest::default());
     let env = Env::from_env();
-    let connection = runtime.block_on(connect::resolve(
-        transport.clone(),
+    let (connection, client) = runtime.block_on(super::client::interactive(
+        transport,
         &paths,
         &env,
         &Options {
@@ -58,8 +58,6 @@ pub fn run(context: &Context, args: &RootArgs) -> error::Result<()> {
             }),
         },
     ))?;
-    // A managed service's client follows the service when it restarts on a new port or password.
-    let client = opencode_service::follow::client(transport, &connection, &paths, &env)?;
     // A `--session` ID the server does not know becomes the ID of the session the first prompt creates.
     let session = match &args.session {
         Some(id) => {

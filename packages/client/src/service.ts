@@ -44,6 +44,8 @@ export type EnsureOptions = DiscoverOptions & {
    * state differs from its own, so neither side can replace the other's service.
    */
   readonly managed?: boolean
+  /** Whether the replacement command will start with a Desktop gateway pin. */
+  readonly gatewayPinned?: boolean
   /** Service command and arguments. Defaults to `jollicode serve --service`. */
   readonly command?: ReadonlyArray<string>
   /** Environment variables added to the inherited service process environment. */
@@ -81,6 +83,13 @@ export type StopOptions = {
 export class ServiceVersionError extends Error {
   constructor() {
     super("Background service cannot be replaced by this client. Update this client or stop the service explicitly.")
+  }
+}
+
+/** A client without a gateway pin must leave a pinned service running. */
+export class ServiceGatewayPinError extends Error {
+  constructor() {
+    super("Background service uses a Desktop gateway pin. Restart it from Desktop, or stop it explicitly.")
   }
 }
 
@@ -123,6 +132,8 @@ export type Info = {
   readonly password?: string
   /** JOLLI: started by the managed launcher. */
   readonly managed?: true
+  /** The service uses a Desktop gateway pin. Never records the URL. */
+  readonly gatewayPinned?: true
 }
 
 /** Private launch environment used by the Desktop client and its bundled CLI. */

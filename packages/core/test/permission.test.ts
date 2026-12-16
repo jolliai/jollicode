@@ -367,6 +367,16 @@ describe("Permission", () => {
     expect(Permission.evaluate("external_directory", "C:/Users/x/other/*", rules).effect).toBe("ask")
   })
 
+  if (process.platform !== "win32")
+    test("restricts only the POSIX directory named by a literal backslash rule", () => {
+      const policy = PermissionPolicy.restrict(
+        PermissionPolicy.fromRules([{ action: "*", resource: "*", effect: "allow" }]),
+        [{ action: "external_directory", resource: "/data\\tool-output/*" }],
+      )
+      expect(PermissionPolicy.evaluate(policy, "external_directory", "/data\\tool-output/*").effect).toBe("deny")
+      expect(PermissionPolicy.evaluate(policy, "external_directory", "/data/tool-output/*").effect).toBe("allow")
+    })
+
   test("matches machine paths with the same rules as local paths", () => {
     const allow = (resource: string): Permission.Ruleset => [{ action: "read", resource, effect: "allow" }]
     const files = process.platform === "darwin" || process.platform === "win32"

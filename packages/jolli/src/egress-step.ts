@@ -81,7 +81,11 @@ export function parseEgressHeader(
 function orgOf(revision: string | undefined, grant: string | undefined): EgressOrgRules | "none" | "unknown" {
   if (revision === undefined || revision === "none") return "none"
   if (!/^[0-9a-f]{16}$/.test(revision)) return "unknown"
-  return { revision, grant: grant && /^[!-~]{1,256}$/.test(grant) ? grant : undefined }
+  return { revision, grant: parseEgressGrant(grant) }
+}
+
+export function parseEgressGrant(grant: string | undefined) {
+  return grant && /^[!-~]{1,256}$/.test(grant) ? grant : undefined
 }
 
 /** The binding a successful step response states, by the rules above. */

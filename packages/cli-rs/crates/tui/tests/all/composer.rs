@@ -12,7 +12,7 @@ use opencode_api::client::Auth;
 use opencode_api::client_mcp;
 use opencode_api::memory::{Logged, Memory, Route as MemoryRoute};
 use opencode_api::pty::{self, Incoming};
-use opencode_api::transport::{BoxFuture, Request, Response, Transport};
+use opencode_api::transport::{BoxFuture, ManagedRoute, Request, Response, Transport};
 use opencode_tui::{Deps, Tui};
 use opentui::testing::TestApp;
 use serde_json::{Value, json};
@@ -132,7 +132,7 @@ fn mount() -> Harness {
     mount_with(None)
 }
 
-type Endpoint = Arc<Mutex<(url::Url, Option<Auth>)>>;
+type Endpoint = Arc<Mutex<(url::Url, Option<Auth>, Option<ManagedRoute>)>>;
 
 struct Moving {
     memory: Memory,
@@ -145,7 +145,12 @@ impl Transport for Moving {
     }
 
     fn endpoint(&self, _: url::Url, _: Option<&Auth>) -> (url::Url, Option<Auth>) {
-        self.endpoint.lock().unwrap().clone()
+        let endpoint = self.endpoint.lock().unwrap();
+        (endpoint.0.clone(), endpoint.1.clone())
+    }
+
+    fn managed_route(&self) -> Option<ManagedRoute> {
+        self.endpoint.lock().unwrap().2.clone()
     }
 }
 
@@ -369,9 +374,95 @@ fn the_client_mcp_experiment_serves_the_terminal_tools() {
     assert!(closed, "turning the experiment off closes the socket");
 }
 
+fn mount_managed() -> (Harness, Endpoint, ManagedRoute) {
+    let route = ManagedRoute::default();
+    let endpoint = Arc::new(Mutex::new((
+        opencode_api::js::parse_url("http://127.0.0.1:4096/").unwrap(),
+        None,
+        Some(route.clone()),
+    )));
+    let harness = mount_with(Some(endpoint.clone()));
+    (harness, endpoint, route)
+}
+
+fn open_terminal(harness: &Harness) -> Arc<Mutex<Vec<pty::Remote>>> {
+    let remotes = Arc::new(Mutex::new(Vec::new()));
+    let capture = remotes.clone();
+    harness.tui.terminals.set_connector(Arc::new(move |_| {
+        let (socket, peer) = pty::pair();
+        capture.lock().unwrap().push(peer);
+        Ok(socket)
+    }));
+    harness.settle();
+    opencode_tui::terminal::select(&harness.tui, "ses_a", Some("pty_1"), false);
+    assert!(harness.wait(|_| remotes.lock().unwrap().len() == 1));
+    harness.settle();
+    remotes
+}
+
+#[test]
+fn managed_mcp_reopens_on_the_same_address_only_with_a_new_verification() {
+    let (harness, endpoint, route) = mount_managed();
+    harness.experiment(true);
+    assert!(harness.wait(|harness| harness.opened.lock().unwrap().len() == 1));
+    route.invalidated.cancel();
+    assert!(!harness.tui.client_mcp.connected(), "MCP retained stale credentials");
+    endpoint.lock().unwrap().2 = Some(ManagedRoute::default());
+    harness.memory.emit(&json!({ "id": "evt_back", "type": "server.connected", "data": {} }));
+    assert!(harness.wait(|harness| harness.opened.lock().unwrap().len() == 2), "MCP did not resume");
+}
+
+#[test]
+fn managed_terminal_reattaches_after_recovery_with_the_same_pty_id() {
+    let (harness, endpoint, route) = mount_managed();
+    let remotes = open_terminal(&harness);
+    route.invalidated.cancel();
+    route.terminals.cancel();
+    harness.settle();
+    assert_eq!(remotes.lock().unwrap().len(), 1, "retried the revoked terminal before recovery");
+    endpoint.lock().unwrap().2 = Some(ManagedRoute::default());
+    harness.memory.emit(&json!({ "id": "evt_back", "type": "server.connected", "data": {} }));
+    assert!(harness.wait(|_| remotes.lock().unwrap().len() == 2), "verified terminal did not reattach");
+    let deliver = remotes.lock().unwrap()[1].deliver.clone();
+    for text in [
+        r#"{"type":"attached","inputProtocol":1,"info":{"size":{"cols":80,"rows":24}},"role":"controller"}"#,
+        r#"{"type":"replay_complete"}"#,
+    ] {
+        deliver.try_send(Incoming::Text(text.into())).unwrap();
+    }
+    harness.tui.terminals.write("pty_1", b"after recovery");
+    assert!(
+        harness.wait(|_| {
+            let mut remotes = remotes.lock().unwrap();
+            while let Ok(frame) = remotes[1].sent.try_recv() {
+                if frame.ends_with(b"after recovery") {
+                    return true;
+                }
+            }
+            false
+        }),
+        "terminal input did not reach the verified socket"
+    );
+}
+
+#[test]
+fn a_later_terminal_disconnect_is_not_a_revoked_ticket() {
+    let (harness, endpoint, route) = mount_managed();
+    let remotes = open_terminal(&harness);
+    route.invalidated.cancel();
+    endpoint.lock().unwrap().2 = Some(ManagedRoute { terminals: route.terminals, ..Default::default() });
+    remotes.lock().unwrap()[0].deliver.try_send(Incoming::Closed).unwrap();
+    assert!(harness.wait(|h| h.app.text().contains("Terminal disconnected")));
+    opencode_tui::frame::refresh(&harness.tui);
+    harness.settle();
+    let tickets = harness.requests("POST", "/api/experimental/persistent-pty/pty_1/connect-token");
+    assert_eq!(tickets.len(), 1, "an ordinary close triggered another attachment");
+}
+
 #[test]
 fn the_client_mcp_socket_follows_a_restarted_service() {
-    let at = |url: &str, password: &str| (opencode_api::js::parse_url(url).unwrap(), Some(Auth::password(password)));
+    let at =
+        |url: &str, password: &str| (opencode_api::js::parse_url(url).unwrap(), Some(Auth::password(password)), None);
     let endpoint = Arc::new(Mutex::new(at("http://127.0.0.1:4096/", "old")));
     let harness = mount_with(Some(endpoint.clone()));
     harness.experiment(true);

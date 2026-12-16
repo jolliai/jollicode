@@ -34,6 +34,8 @@ pub struct Missing {
     /// starting, or it did not answer in time. A client waits on it instead of starting a service
     /// beside it. When this is `None`, a `reason` is final: the service failed or is incompatible.
     pub pending: Option<PathBuf>,
+    /// A compatible health reply from this client's own channel while starting or failed.
+    pub own_unready: Option<Box<LocalService>>,
 }
 
 /// Discovers a ready, compatible service. `env_channel` is `OPENCODE_CHANNEL`. Among the scanned
@@ -50,11 +52,11 @@ pub async fn discover_with(
     owner: &Owner,
 ) -> Result<Found, Missing> {
     let preferred = preferred(paths, env_channel);
-    let mut missing = Missing { reason: None, pending: None };
-    for file in &preferred {
+    let mut missing = Missing { reason: None, pending: None, own_unready: None };
+    for (index, file) in preferred.iter().enumerate() {
         match usable(transport, file).await {
             Ok(found) => return Ok(found),
-            Err(unusable) => missing.add(file, unusable),
+            Err(unusable) => missing.add(file, unusable, index == 0),
         }
     }
     let scanned = scan(&paths.state, &preferred);
@@ -64,7 +66,7 @@ pub async fn discover_with(
     for (file, result) in scanned.iter().zip(results) {
         match result {
             Ok(found) => ready.push(found),
-            Err(unusable) => missing.add(file, unusable),
+            Err(unusable) => missing.add(file, unusable, false),
         }
     }
     if ready.len() < 2 {
@@ -171,7 +173,7 @@ fn resolve(program: &std::ffi::OsStr) -> Option<PathBuf> {
 }
 
 impl Missing {
-    fn add(&mut self, file: &Path, unusable: Unusable) {
+    fn add(&mut self, file: &Path, unusable: Unusable, own: bool) {
         let reason = match unusable {
             Unusable::Gone => return,
             Unusable::Pending(reason) => {
@@ -179,6 +181,15 @@ impl Missing {
                 reason
             }
             Unusable::Failed(reason) => reason,
+            Unusable::Unready { reason, service } => {
+                if service.state == probe::State::Waiting {
+                    self.pending.get_or_insert_with(|| file.to_owned());
+                }
+                if own {
+                    self.own_unready = Some(service);
+                }
+                reason
+            }
         };
         self.reason.get_or_insert(reason);
     }
@@ -229,10 +240,12 @@ pub fn channel_of(file: &Path) -> String {
 enum Unusable {
     /// No registration, or no process answers for it.
     Gone,
-    /// Starting, or registered and not answering in time.
+    /// Registered and not answering in time.
     Pending(String),
-    /// Failed to start, or incompatible.
+    /// Incompatible health protocol.
     Failed(String),
+    /// Compatible health reply from a starting or failed owner.
+    Unready { reason: String, service: Box<LocalService> },
 }
 
 // The service registered in `file` when it is ready and compatible.
@@ -245,9 +258,11 @@ async fn usable(transport: &dyn Transport, file: &Path) -> Result<Found, Unusabl
     let service = probe.service.ok_or(Unusable::Gone)?;
     match probe::decide(&service, None) {
         Decision::Reuse => Ok(Found { service, file: file.to_owned(), channel: channel_of(file) }),
-        Decision::Wait => {
-            Err(Unusable::Pending(format!("Background service at {} is still starting", service.endpoint.url)))
-        }
+        Decision::Wait => Err(Unusable::Unready {
+            reason: format!("Background service at {} is still starting", service.endpoint.url),
+            service: Box::new(service),
+        }),
+        Decision::Fail(reason) if service.compatible => Err(Unusable::Unready { reason, service: Box::new(service) }),
         Decision::Fail(reason) => Err(Unusable::Failed(reason)),
         Decision::Replace { .. } => unreachable!("no version requirement"),
     }
@@ -403,16 +418,19 @@ mod tests {
     async fn reports_why_an_answering_service_was_not_used() {
         let dir = opencode_util::temp::tempdir().unwrap();
         let paths = paths(dir.path());
-        assert_eq!(found(&Server::default(), &paths, None).await, Err(Missing { reason: None, pending: None }));
+        assert_eq!(
+            found(&Server::default(), &paths, None).await,
+            Err(Missing { reason: None, pending: None, own_unready: None })
+        );
         register(&paths, "service.json", 1001, 0);
         let failed = server([(
             "http://127.0.0.1:1001/api/info".to_owned(),
             Reply::json(500, r#"{"version":"1.0.0","pid":1001}"#),
         )]);
-        assert_eq!(
-            found(&failed, &paths, None).await,
-            Err(Missing { reason: Some("Background service failed to start".to_owned()), pending: None })
-        );
+        let missing = found(&failed, &paths, None).await.unwrap_err();
+        assert_eq!(missing.reason.as_deref(), Some("Background service failed to start"));
+        assert!(missing.pending.is_none());
+        assert_eq!(missing.own_unready.unwrap().state, probe::State::Failed);
     }
 
     // Paused time: the hanging probe times out without waiting.
@@ -429,7 +447,8 @@ mod tests {
             found(&starting, &paths, None).await,
             Err(Missing {
                 reason: Some("Background service at http://127.0.0.1:1002 is still starting".to_owned()),
-                pending: Some(paths.state.join("service-oc-x.json"))
+                pending: Some(paths.state.join("service-oc-x.json")),
+                own_unready: None,
             })
         );
         let hanging = server([("http://127.0.0.1:1002/api/info".to_owned(), Reply::Hang)]);
@@ -437,7 +456,8 @@ mod tests {
             found(&hanging, &paths, None).await,
             Err(Missing {
                 reason: Some("Background service at http://127.0.0.1:1002 is not responding".to_owned()),
-                pending: Some(paths.state.join("service-oc-x.json"))
+                pending: Some(paths.state.join("service-oc-x.json")),
+                own_unready: None,
             })
         );
         // A starting service anywhere wins over a failed one in a preferred registration.
@@ -448,6 +468,15 @@ mod tests {
         ]);
         let missing = found(&both, &paths, None).await.unwrap_err();
         assert_eq!(missing.pending, Some(paths.state.join("service-oc-x.json")));
+        assert_eq!(missing.own_unready.unwrap().state, probe::State::Failed);
+
+        let local_hangs = server([
+            ("http://127.0.0.1:1001/api/info".to_owned(), Reply::Hang),
+            ("http://127.0.0.1:1002/api/info".to_owned(), Reply::json(503, r#"{"version":"1.0.0","pid":1002}"#)),
+        ]);
+        let missing = found(&local_hangs, &paths, None).await.unwrap_err();
+        assert_eq!(missing.pending, Some(paths.state.join("service.json")));
+        assert!(missing.own_unready.is_none());
     }
 
     #[test]

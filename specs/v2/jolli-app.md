@@ -80,8 +80,8 @@
 
 ## Desktop（8c）
 
-- **宿主模式**：CLI 与 Desktop 共用一个后台服务。CLI 按构建通道向服务传 `experimental.jolli.release`（只有原始 local/dev 为假，其余值均为真）：正式版无条件安装 Jolli provider 上限（不随 `jolli_login`，不可被用户或项目策略覆盖，只允许连接 Jolli integration），并在启动时从环境中去掉 `JOLLICODE_JOLLI_TOKEN`、`JOLLICODE_JOLLI_BASE_URL`、`JOLLI_URL`（记一条警告）；只有原始 local/dev 保留可覆盖的默认层。组织受管策略仍优先；受管启动器启动的服务例外，其内置受管策略先于所有策略求值。上限由运行中服务的构建通道决定，与谁启动服务无关；开发者混用 dev CLI 与正式版 Desktop 时以运行中的服务为准。见 `jolli-login.md` 与 CHANGELOG。
-- **最低兼容服务版本**：初次探测、连接和重连共用 ServiceVersion 兼容矩阵。同 major/minor 且不低于内置 CLI pin 的兼容 patch 服务可复用；可比较且较旧的服务可以升级替换，但受管启动器启动的服务从不被 Desktop 替换、恢复或停止（报错并提示从受管启动器操作，见 [jolli-login.md](./jolli-login.md)）；较新的跨 minor/major、不同预览通道或不可比较版本不允许被旧客户端替换。源码字符串不再由 atLeast 无条件放行。退出停服读取已解析的 CLI 元数据，不再重新哈希暂存二进制；没有元数据时拒绝停止未知 owner。
+- **宿主模式**：CLI 与 Desktop 共用一个后台服务。CLI 按构建通道向服务传 `experimental.jolli.release`（只有原始 local/dev 为假，其余值均为真）：正式版无条件安装 Jolli provider 上限（不随 `jolli_login`，不可被用户或项目策略覆盖，只允许连接 Jolli integration），并在启动时从环境中去掉 `JOLLICODE_JOLLI_TOKEN`、`JOLLICODE_JOLLI_BASE_URL`、`JOLLI_URL`（记一条警告）；只有原始 local/dev 保留可覆盖的默认层。组织受管策略仍优先；受管启动器启动的服务例外，其内置受管策略最后求值、拥有最终决定权。上限由运行中服务的构建通道决定，与谁启动服务无关；开发者混用 dev CLI 与正式版 Desktop 时以运行中的服务为准。见 `jolli-login.md` 与 CHANGELOG。
+- **最低兼容服务版本**：初次探测、连接和重连共用 ServiceVersion 兼容矩阵。同 major/minor 且不低于内置 CLI pin 的兼容 patch 服务可复用；可比较且较旧的服务可以升级替换，但受管启动器启动的服务从不被 Desktop 替换、恢复或停止：替换和超时恢复时报错并提示从受管启动器操作，退出时静默跳过（见 [jolli-login.md](./jolli-login.md)）；较新的跨 minor/major、不同预览通道或不可比较版本不允许被旧客户端替换。源码字符串不再由 atLeast 无条件放行。退出停服读取已解析的 CLI 元数据，不再重新哈希暂存二进制；没有元数据时拒绝停止未知 owner。
 - **v1 状态迁入**：取得单实例锁之后、任何代码读取设置之前，把 userData 中的 `jollicode.*` 文件复制为 `opencode.*`（设置文件及其中的 WSL 服务器列表、全局与窗口存储、草稿、更新器状态），v1 文件保留以便回退 v1；同名 `opencode.*` 已存在时不覆盖并记日志，该 v1 文件此后也不再补入，其中 v1 独有的键随之不迁入（v2 的文件已在冲突中胜出；复测 D04 的第二次启动即按此预期）；全部复制成功后写入标记文件 `jolli-v1-state.copied`，之后不再复制，有文件复制失败时不写标记，下次启动重试，启动不受影响。读取设置的平滑滚动开关因此移到取锁之后。v1 renderer 的主题 id 存在 localStorage，无法迁入；未知主题 id 回落到默认主题，与 v1 的 `jollicode` 主题同一套配色。
 - **自动更新**：`electron-builder` 的 `publish` 改为 GitHub：prod 用 `jolliai/jollicode-releases`，其余通道用 `jollicode-releases-beta`；`script/pack.ts` 写入完整的 `publish`（含 owner、repo）到 `app-update.yml`。当前真实更新源仍关闭；此前 prod/beta 的更新适用范围只是后续发行目标，不表示 9A 已开放更新。更新请求的 User-Agent 用 `Brand.userAgent`。What's New 不再读取 OpenCode 的 changelog，更新后只记下已见版本。
 - **WSL 与 SSH 安装**：安装源为 `${Brand.url}/install`，安装与查找路径为 `~/.jollicode/bin/jollicode`，SSH 的安装分支与查找同步修改；本地下载与 WSL 版本链已接到独立 CLI pin，使用确切版本安装参数；真实源安装与实机验收留待 9B。
@@ -129,7 +129,7 @@
 ## 测试
 
 - `gui-plugins/src/jolli/machines.test.ts`：门禁顺序、登录状态机（预检确认、旧数据变化、粘贴代码、迟到结果）、Start 重试 ID。
-- `core/test/config/host.test.ts`：正式版上限不可被用户策略覆盖，无论 `jolli_login` 开关如何；受管策略仍优先；受管启动器的内置策略先于组织和用户策略；只在正式版去掉开发覆盖。
+- `core/test/config/host.test.ts`：正式版上限不可被用户策略覆盖，无论 `jolli_login` 开关如何；受管策略仍优先；受管启动器的内置策略最后决定，组织和用户的 allow 都放不开它的 deny；只在正式版去掉开发覆盖。
 - `desktop/src/main/service/cli-version.test.ts`、`storage/jolli-state.test.ts`、`electron-builder.config.test.ts`，`gui-plugins/src/updater/load-platform.test.ts`：最低服务版本、v1 状态复制、更新源、只在 prod 与 beta 打包构建启用更新。
 - `gui-plugins/src/jolli/share-rules.test.ts`：可分享的人、搜索、写操作的合并与拒绝、选择器的三种“无人可加”（取自 v1 `session-share.test.ts`）。
 - `gui-plugins/src/jolli/assignments-machine.test.ts`、`task.test.ts`：作业对话框状态、任务头读取（可做、只读、暂不开放、非任务、无法解读的回答）、进度措辞。

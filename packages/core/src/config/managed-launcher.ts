@@ -86,7 +86,10 @@ function local(sources: readonly string[] | undefined, root: Root) {
   if (!sources) return undefined
   return sources.filter((source) => {
     if (source.startsWith("~") || source.split(/[\\/]/).includes("..")) return false
-    if (path.isAbsolute(source)) return FSUtil.contains(root.path, path.resolve(source))
+    if (path.isAbsolute(source)) {
+      const resolved = path.resolve(source)
+      return FSUtil.contains(root.path, resolved) || FSUtil.contains(root.real, resolved)
+    }
     return !/^[a-z][\w+.-]*:/i.test(source)
   })
 }

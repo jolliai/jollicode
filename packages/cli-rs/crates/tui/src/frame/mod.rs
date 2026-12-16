@@ -421,7 +421,7 @@ impl SessionState {
         }
         let terminal = selected.filter(|_| panel.is_none());
         let current = self.terminal.borrow().as_ref().map(|pane| pane.pty().to_owned());
-        if current != terminal {
+        if current != terminal || self.terminal.borrow().as_ref().is_some_and(|pane| pane.needs_reattach(tui)) {
             if let Some(old) = self.terminal.borrow_mut().take() {
                 old.dispose();
                 old.root().detach();

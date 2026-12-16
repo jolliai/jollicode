@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { mkdtemp, rm, stat, utimes, writeFile } from "node:fs/promises"
-import { Deferred, Effect, Exit, Fiber, Layer, Scheduler, Scope } from "effect"
+import { Clock, Deferred, Effect, Exit, Fiber, Layer, Schedule, Scheduler, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import type { GatewayRequest } from "../../../src/plugin/jolli/api.js"
@@ -103,13 +103,15 @@ function failing(minEngine: number): Vector {
 }
 
 /** A gateway that serves `answer` for the rules and records every request; reports answer 204. */
-function gateway(answer: (url: URL) => Response | Promise<Response>) {
+function gateway(
+  answer: (url: URL, grant: string | undefined) => Response | Promise<Response> | Effect.Effect<Response>,
+) {
   const fetched: string[] = []
   const reports: unknown[] = []
   const layer = Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request: HttpClientRequest.HttpClientRequest) =>
-      Effect.promise(async () => {
+      Effect.gen(function* () {
         const url = new URL(request.url)
         if (url.pathname === "/api/jollicode/egress/reports") {
           const body = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : ""
@@ -117,7 +119,11 @@ function gateway(answer: (url: URL) => Response | Promise<Response>) {
           return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))
         }
         fetched.push(`${url.pathname}${url.search} ${request.headers["x-org-slug"] ?? "-"}`)
-        return HttpClientResponse.fromWeb(request, await answer(url))
+        const response = answer(url, request.headers["x-jolli-egress-grant"])
+        return HttpClientResponse.fromWeb(
+          request,
+          Effect.isEffect(response) ? yield* response : yield* Effect.promise(() => Promise.resolve(response)),
+        )
       }),
     ),
   )
@@ -169,6 +175,9 @@ describe("egress rule store", () => {
       { mode: "off", childReceipts: 1, org: deviceRevision, org_grant: "v1.1.grant", engine: 10 },
       { mode: "enforce", childReceipts: 1 },
       { mode: "shadow", org: deviceRevision },
+      { mode: "shadow", org: deviceRevision, org_grant: "invalid grant" },
+      { mode: "shadow", org: deviceRevision, org_grant: "invalid\rgrant" },
+      { mode: "shadow", org: deviceRevision, org_grant: "x".repeat(257) },
       { mode: "enforce", org: "../etc" },
     ]
     const http = gateway(() => json(answers.shift()))
@@ -181,13 +190,122 @@ describe("egress rule store", () => {
     expect(await read()).toEqual({ mode: "enforce", org: "none" })
     // A set named without the grant to download it cannot be checked against.
     expect(await read()).toEqual({ mode: "shadow", org: "unknown" })
+    for (let index = 0; index < 3; index++) expect(await read()).toEqual({ mode: "shadow", org: "unknown" })
     // An answer naming no revision this engine could download does not decode.
     expect(await read()).toBeUndefined()
     expect(http.fetched[0]).toBe("/api/jollicode/egress/mode?session=ses_parent&space=4&agent=9 cs")
     const signedOut = make({ request: () => Effect.succeed(undefined), http: http.layer })
     expect(await Effect.runPromise(signedOut.readSession(org, session))).toBeUndefined()
-    expect(http.fetched).toHaveLength(4)
+    expect(http.fetched).toHaveLength(7)
   })
+
+  it.effect("isolates device set download failures by grant and session and reports distinct outcomes", () =>
+    Effect.gen(function* () {
+      const http = gateway((url, grant) => {
+        const session = url.searchParams.get("session")
+        if (session === "ses_a" && grant === "expired") return json({ code: "grant_expired" }, 403)
+        return json({
+          revision: session === "ses_b" ? "0123456789abcdef" : deviceRevision,
+          schemaVersion: 1,
+          rules: deviceRules,
+          institution: "Northfield",
+        })
+      })
+      const request = req("https://egress-device-set-session-failures.invalid")
+      const store = make({ request: () => Effect.succeed(request), http: http.layer })
+      const get = (session: string, grant: string) =>
+        store.deviceSet(org, { session: { ...deviceSession, session }, revision: deviceRevision, grant }, "1 second")
+
+      expect(yield* get("ses_a", "expired")).toBe("unavailable")
+      expect(yield* get("ses_a", "expired")).toBe("unavailable")
+      expect(yield* get("ses_b", "expired")).toBe("rejected")
+      expect(yield* get("ses_a", "valid")).toMatchObject({ revision: deviceRevision })
+      expect(http.fetched).toHaveLength(3)
+      yield* Effect.promise(() => settle(() => http.reports.length === 2))
+      expect(http.reports).toEqual(
+        Array(2).fill({ kind: "guard_error", engine: ENGINE_VERSION, rules: deviceRevision }),
+      )
+    }),
+  )
+
+  it.effect("starts a new download for another grant while the old grant's request is pending", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const http = gateway((_url, grant) =>
+        grant === "expired"
+          ? Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(json({ code: "grant_expired" }, 403)),
+            )
+          : json({ revision: deviceRevision, schemaVersion: 1, rules: deviceRules, institution: "Northfield" }),
+      )
+      const request = req("https://egress-device-set-concurrent-grants.invalid")
+      const store = make({ request: () => Effect.succeed(request), http: http.layer })
+      const get = (grant: string) =>
+        store.deviceSet(org, { session: deviceSession, revision: deviceRevision, grant }, "5 seconds")
+      const old = yield* get("expired").pipe(Effect.forkChild({ startImmediately: true }))
+      yield* Deferred.await(started)
+      const fresh = yield* get("valid").pipe(Effect.forkChild({ startImmediately: true }))
+      expect(yield* TestClock.withLive(Fiber.join(fresh).pipe(Effect.timeout("5 seconds")))).toMatchObject({
+        revision: deviceRevision,
+      })
+      expect(http.fetched).toHaveLength(2)
+      yield* Deferred.succeed(release, undefined)
+      expect(yield* Fiber.join(old)).toBe("unavailable")
+    }),
+  )
+
+  it.effect("publishes device set successes and failures after the only waiter times out", () =>
+    Effect.gen(function* () {
+      for (const valid of [true, false]) {
+        const started = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const http = gateway(() =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as(
+              valid
+                ? json({ revision: deviceRevision, schemaVersion: 1, rules: deviceRules, institution: "Northfield" })
+                : json({ code: "grant_expired" }, 403),
+            ),
+          ),
+        )
+        const request = req(`https://egress-device-set-detached-${valid}.invalid`)
+        const store = make({ request: () => Effect.succeed(request), http: http.layer })
+        const get = () =>
+          store.deviceSet(org, { session: deviceSession, revision: deviceRevision, grant: "g" }, "5 seconds")
+        const waiting = yield* get().pipe(
+          Effect.timeoutOrElse({ duration: "1 second", orElse: () => Effect.succeed("waiter-timeout" as const) }),
+          Effect.forkChild({ startImmediately: true }),
+        )
+        yield* Deferred.await(started)
+        yield* TestClock.adjust("1 second")
+        expect(yield* Fiber.join(waiting)).toBe("waiter-timeout")
+        yield* Deferred.succeed(release, undefined)
+        const clock = yield* Clock.Clock
+        const published = valid
+          ? Effect.map(store.heldOrg(org), (revision) => revision === deviceRevision)
+          : Effect.sync(() => http.reports.length > 0)
+        yield* TestClock.withLive(
+          published.pipe(
+            Effect.provideService(Clock.Clock, clock),
+            Effect.repeat({ schedule: Schedule.spaced("5 millis"), until: (ready) => ready }),
+            Effect.timeout("5 seconds"),
+          ),
+        )
+
+        if (valid) {
+          expect(yield* store.heldOrg(org)).toBe(deviceRevision)
+          expect(yield* get()).toMatchObject({ revision: deviceRevision })
+        } else {
+          expect(http.reports).toEqual([{ kind: "guard_error", engine: ENGINE_VERSION, rules: deviceRevision }])
+          expect(yield* get()).toBe("unavailable")
+        }
+        expect(http.fetched).toHaveLength(1)
+      }
+    }),
+  )
 
   test("downloads a device set once for parallel calls, holds it, and reports one that is not what it says once", async () => {
     let served: unknown = { revision: deviceRevision, schemaVersion: 1, rules: deviceRules, institution: "Northfield" }

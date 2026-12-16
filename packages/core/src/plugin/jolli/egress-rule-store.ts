@@ -53,7 +53,12 @@ import schema1 from "./egress-rules/schema-1.json"
 import rollback from "./egress-rules/schema-1-rollback.json"
 import vectors from "./egress-rules/vectors.json"
 import { vectorPasses } from "@opencode/jolli/egress-secrets"
-import type { EgressMode, EgressOrgRules, EgressSessionQuery } from "@opencode/jolli/egress-step"
+import {
+  parseEgressGrant,
+  type EgressMode,
+  type EgressOrgRules,
+  type EgressSessionQuery,
+} from "@opencode/jolli/egress-step"
 import { compileDeviceSet, type CompiledDeviceSet } from "./egress-data-rules.js"
 import type { OrgScope } from "@opencode/jolli/org-scoped-id"
 
@@ -140,8 +145,8 @@ const SELF_CHECK_RETRY_DELAY_NANOS = 60_000_000_000n
 const DEVICE_SET_HOLD_NANOS = 300_000_000_000n
 /** Device sets held at once; the oldest goes first. */
 const MAX_DEVICE_SETS = 32
-/** Device set revisions remembered as reported; one forgotten may be reported once more. */
-const MAX_REPORTED_SETS = 256
+/** Bounds each failed-download cooldown and diagnostic deduplication cache. */
+const MAX_DEVICE_FAILURES = 256
 
 /** The table this build ships, which every org starts from. */
 const bundledRules = Result.getOrUndefined(Result.try(() => ({ ...compile(schema1), revision: revisionOf(schema1) })))
@@ -626,12 +631,9 @@ export const make = Effect.fn("JolliEgressRuleStore.make")(function* (options: O
       const answer = yield* fetchEgressSessionMode(request, session)
       // A delayed answer belongs only to the login that asked.
       if (!(yield* stillScoped(snapshot, scope, org))) return undefined
+      const grant = parseEgressGrant(answer.org_grant)
       const orgRules: SessionMode["org"] =
-        answer.org === undefined || answer.org === "none"
-          ? "none"
-          : answer.org_grant
-            ? { revision: answer.org, grant: answer.org_grant }
-            : "unknown"
+        answer.org === undefined || answer.org === "none" ? "none" : grant ? { revision: answer.org, grant } : "unknown"
       return { mode: answer.mode, org: orgRules }
     },
     Effect.provide(http),
@@ -679,52 +681,67 @@ export const make = Effect.fn("JolliEgressRuleStore.make")(function* (options: O
       const now = yield* Clock.currentTimeNanos
       const held = snapshot.deviceSets.get(key)
       if (held && held.until > now) return held.set
-      const failed = snapshot.deviceRetryAfter.get(key)
+      // Downloads and failures belong to the session and grant. A validated set can be held by the machine.
+      const access = JSON.stringify([key, input.session.session, input.session.space, input.session.agent, input.grant])
+      const failed = snapshot.deviceRetryAfter.get(access)
       if (failed && failed.until > now) return failed.outcome
+      snapshot.deviceRetryAfter.delete(access)
+      const publish = Effect.fnUntraced(function* (loaded: DeviceSetOutcome) {
+        if (!(yield* stillScoped(snapshot, scope, org))) return "unavailable" as const
+        const finished = yield* Clock.currentTimeNanos
+        if (typeof loaded === "string") {
+          snapshot.deviceRetryAfter.set(access, { until: finished + FETCH_RETRY_DELAY_NANOS, outcome: loaded })
+          const oldestFailure = snapshot.deviceRetryAfter.keys().next()
+          if (snapshot.deviceRetryAfter.size > MAX_DEVICE_FAILURES && !oldestFailure.done)
+            snapshot.deviceRetryAfter.delete(oldestFailure.value)
+          // Every failure outcome for this revision counts once as a guard error of this machine.
+          const reported = `${key}|${loaded}`
+          if (!snapshot.reportedSets.has(reported)) {
+            snapshot.reportedSets.add(reported)
+            const oldest = snapshot.reportedSets.values().next()
+            if (snapshot.reportedSets.size > MAX_DEVICE_FAILURES && !oldest.done)
+              snapshot.reportedSets.delete(oldest.value)
+            yield* Effect.forkIn(
+              Effect.flatMap(scopedRemote(snapshot, scope, local), (request) =>
+                request ? report(request, input.revision) : Effect.void,
+              ),
+              scopeOwner,
+            )
+          }
+          return loaded
+        }
+        snapshot.deviceRetryAfter.delete(access)
+        snapshot.deviceSets.delete(key)
+        snapshot.deviceSets.set(key, { scope, set: loaded, until: finished + DEVICE_SET_HOLD_NANOS })
+        const oldest = snapshot.deviceSets.keys().next()
+        if (snapshot.deviceSets.size > MAX_DEVICE_SETS && !oldest.done) snapshot.deviceSets.delete(oldest.value)
+        return loaded
+      })
       // Parallel calls of a step share one download.
       const shared = yield* snapshot.withRegistration(
         Effect.gen(function* () {
-          const known = snapshot.deviceLoads.get(key)
+          const known = snapshot.deviceLoads.get(access)
           if (known) return known
           const made: Effect.Effect<DeviceSetOutcome> = yield* Effect.cached(
             loadDeviceSet(snapshot, scope, local, input).pipe(
               Effect.timeoutOption(timeout),
               Effect.map((outcome) => Option.getOrElse(outcome, () => "unavailable" as const)),
               Effect.catchCause(() => Effect.succeed("unavailable" as const)),
+              Effect.flatMap(publish),
               Effect.ensuring(
                 Effect.sync(() => {
-                  if (snapshot.deviceLoads.get(key) === made) snapshot.deviceLoads.delete(key)
+                  if (snapshot.deviceLoads.get(access) === made) snapshot.deviceLoads.delete(access)
                 }),
               ),
             ),
           )
-          snapshot.deviceLoads.set(key, made)
+          snapshot.deviceLoads.set(access, made)
           return made
         }),
       )
-      // A caller may stop waiting without interrupting the download the others share.
+      // The shared task owns publication even if every caller stops waiting.
       const loaded = yield* Effect.flatMap(Effect.forkIn(shared, scopeOwner), Fiber.join)
-      if (!(yield* stillScoped(snapshot, scope, org))) return "unavailable" as const
-      // The retry pause and the hold count from the download's end, not from before it (which took up to `timeout`).
-      const finished = yield* Clock.currentTimeNanos
-      if (typeof loaded === "string") {
-        snapshot.deviceRetryAfter.set(key, { until: finished + FETCH_RETRY_DELAY_NANOS, outcome: loaded })
-        // Every set that could not be used counts once as a guard error of this machine.
-        if (!snapshot.reportedSets.has(key)) {
-          snapshot.reportedSets.add(key)
-          const oldest = snapshot.reportedSets.values().next()
-          if (snapshot.reportedSets.size > MAX_REPORTED_SETS && !oldest.done) snapshot.reportedSets.delete(oldest.value)
-          const request = yield* scopedRemote(snapshot, scope, local)
-          if (request) yield* Effect.forkIn(report(request, input.revision), scopeOwner)
-        }
-        return loaded
-      }
-      snapshot.deviceRetryAfter.delete(key)
-      snapshot.deviceSets.delete(key)
-      snapshot.deviceSets.set(key, { scope, set: loaded, until: finished + DEVICE_SET_HOLD_NANOS })
-      const oldest = snapshot.deviceSets.keys().next()
-      if (snapshot.deviceSets.size > MAX_DEVICE_SETS && !oldest.done) snapshot.deviceSets.delete(oldest.value)
-      return loaded
+      return (yield* stillScoped(snapshot, scope, org)) ? loaded : ("unavailable" as const)
     },
     Effect.catchCause(() => Effect.succeed("unavailable" as const)),
   )

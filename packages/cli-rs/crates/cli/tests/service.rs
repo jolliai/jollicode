@@ -223,6 +223,141 @@ fn start_status_stop_and_restart() {
 }
 
 #[test]
+fn restart_protects_a_live_pinned_service_but_recovers_its_stale_registration() {
+    let Some(sandbox) = Sandbox::new() else { return };
+    let start = sandbox.run(&["service", "start"], &[]);
+    assert!(start.status.success(), "{}", text(&start.stderr));
+    let file = sandbox.path("state/jollicode/service-local.json");
+    let mut pinned = sandbox.registration().unwrap();
+    pinned["gatewayPinned"] = true.into();
+    std::fs::write(&file, pinned.to_string()).unwrap();
+
+    let refused = sandbox.run(&["service", "restart"], &[]);
+    assert!(!refused.status.success());
+    assert!(text(&refused.stderr).contains("Desktop gateway pin"));
+    assert_eq!(sandbox.registration().as_ref(), Some(&pinned));
+    assert!(sandbox.requests(pid(&pinned)).is_empty());
+
+    let stop = sandbox.run(&["service", "stop"], &[]);
+    assert!(stop.status.success(), "{}", text(&stop.stderr));
+    std::fs::write(&file, pinned.to_string()).unwrap();
+    let handoff = opencode_service::handoff::sidecar(&file);
+    std::fs::write(&handoff, "stale").unwrap();
+    let restart = sandbox.run(&["service", "restart"], &[]);
+    assert!(restart.status.success(), "{}", text(&restart.stderr));
+    let next = sandbox.registration().unwrap();
+    assert_ne!(pid(&next), pid(&pinned));
+    assert!(!handoff.exists());
+    assert_eq!(text(&restart.stdout), format!("{}\n", next["url"].as_str().unwrap()));
+    assert!(sandbox.run(&["service", "stop"], &[]).status.success());
+}
+
+#[test]
+fn set_leaves_a_live_managed_service_but_clears_a_crashed_one() {
+    let Some(sandbox) = Sandbox::new() else { return };
+    let start = sandbox.run(&["service", "start"], &[]);
+    assert!(start.status.success(), "{}", text(&start.stderr));
+    let file = sandbox.path("state/jollicode/service-local.json");
+    let mut managed = sandbox.registration().unwrap();
+    managed["managed"] = true.into();
+    std::fs::write(&file, managed.to_string()).unwrap();
+
+    for args in [["service", "set", "port", "5000"], ["service", "set", "disabled", "true"]] {
+        let refused = sandbox.run(&args, &[]);
+        assert!(!refused.status.success(), "{args:?}");
+        assert!(text(&refused.stderr).contains("was started by the managed launcher"), "{}", text(&refused.stderr));
+        assert_eq!(sandbox.registration().as_ref(), Some(&managed));
+        assert!(sandbox.requests(pid(&managed)).is_empty());
+    }
+    assert_eq!(sandbox.config().get("port"), None);
+
+    // An explicit stop may cross the boundary; the registration it leaves behind then names no live owner.
+    assert!(sandbox.run(&["service", "stop"], &[]).status.success());
+    std::fs::write(&file, managed.to_string()).unwrap();
+    let set = sandbox.run(&["service", "set", "port", "5000"], &[]);
+    assert!(set.status.success(), "{}", text(&set.stderr));
+    assert_eq!(sandbox.config()["port"], 5000);
+    assert!(sandbox.registration().is_none());
+}
+
+#[test]
+fn a_managed_launcher_stops_only_an_owner_whose_policy_it_checked() {
+    let Some(sandbox) = Sandbox::new() else { return };
+    let start = sandbox.run(&["service", "start"], &[]);
+    assert!(start.status.success(), "{}", text(&start.stderr));
+    let file = sandbox.path("state/jollicode/service-local.json");
+    let mut managed = sandbox.registration().unwrap();
+    managed["managed"] = true.into();
+    std::fs::write(&file, managed.to_string()).unwrap();
+    let launcher = [("JOLLICODE_MANAGED_CLI", "1")];
+
+    // The fake service reports no policy.
+    let unchecked = sandbox.run(&["service", "set", "port", "5000"], &launcher);
+    assert!(!unchecked.status.success());
+    assert!(text(&unchecked.stderr).contains("too old to report a managed policy"), "{}", text(&unchecked.stderr));
+    assert!(sandbox.requests(pid(&managed)).iter().all(|request| request != "SIGTERM"));
+
+    // Registered at an address it does not answer on, the live owner cannot be checked at all.
+    let mut unreachable = managed.clone();
+    unreachable["url"] = format!("http://127.0.0.1:{}", free_port()).into();
+    std::fs::write(&file, unreachable.to_string()).unwrap();
+    let unverified = sandbox.run(&["service", "restart"], &launcher);
+    assert!(!unverified.status.success());
+    assert!(text(&unverified.stderr).contains("Could not verify the managed service"), "{}", text(&unverified.stderr));
+    assert_eq!(sandbox.registration().as_ref(), Some(&unreachable));
+    assert!(sandbox.requests(pid(&managed)).iter().all(|request| request != "SIGTERM"));
+    assert_eq!(sandbox.config().get("port"), None);
+
+    std::fs::write(&file, managed.to_string()).unwrap();
+    assert!(sandbox.run(&["service", "stop"], &[]).status.success());
+}
+
+#[test]
+fn a_managed_launcher_replaces_a_failed_owner_and_clears_a_crashed_pinned_one() {
+    let Some(sandbox) = Sandbox::new() else { return };
+    let file = sandbox.path("state/jollicode/service-local.json");
+    let launcher = [("JOLLICODE_MANAGED_CLI", "1")];
+
+    // A managed owner whose boot failed answers its health check with 500: it cannot show a policy, and its
+    // registration's mark is what the launcher goes by.
+    std::fs::write(
+        sandbox.path("failed.ts"),
+        r#"
+const [registration] = process.argv.slice(2)
+const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ version: "fake", pid: process.pid }, { status: 500 }) })
+process.on("SIGTERM", () => process.exit(0))
+await Bun.write(registration, JSON.stringify({ id: crypto.randomUUID(), version: "fake", url: server.url.origin, pid: process.pid, password: "private", managed: true }))
+"#,
+    )
+    .unwrap();
+    // Detached, so it is reaped when it exits instead of lingering as this test's zombie.
+    let started = Command::new("sh")
+        .args(["-c", r#"bun "$0" "$1" >/dev/null 2>&1 &"#])
+        .arg(sandbox.path("failed.ts"))
+        .arg(&file)
+        .status()
+        .unwrap();
+    assert!(started.success());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while sandbox.registration().is_none() {
+        assert!(std::time::Instant::now() < deadline, "the failed owner never registered");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let set = sandbox.run(&["service", "set", "port", "5000"], &launcher);
+    assert!(set.status.success(), "{}", text(&set.stderr));
+    assert!(sandbox.registration().is_none());
+    assert_eq!(sandbox.config()["port"], 5000);
+
+    // A Desktop service that crashed leaves a pinned, unmanaged registration; it is no one's to protect.
+    let crashed = serde_json::json!({ "url": "http://127.0.0.1:9", "pid": 2_147_483_646u32, "gatewayPinned": true });
+    std::fs::write(&file, crashed.to_string()).unwrap();
+    let set = sandbox.run(&["service", "set", "port", "5001"], &launcher);
+    assert!(set.status.success(), "{}", text(&set.stderr));
+    assert!(sandbox.registration().is_none());
+    assert_eq!(sandbox.config()["port"], 5001);
+}
+
+#[test]
 fn invalid_service_config_is_not_overwritten_while_status_and_stop_still_work() {
     let Some(sandbox) = Sandbox::new() else { return };
     let start = sandbox.run(&["service", "start"], &[]);

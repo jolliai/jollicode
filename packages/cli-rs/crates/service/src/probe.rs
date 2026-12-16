@@ -9,6 +9,8 @@ use opencode_api::transport::{Request, Transport};
 use opencode_local::registration::Registration;
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
+pub const GATEWAY_PIN_REFUSAL: &str =
+    "Background service uses a Desktop gateway pin. Restart it from Desktop, or stop it explicitly.";
 
 /// A server URL and its credentials. `Debug` hides the password.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,6 +90,10 @@ const INCOMPATIBLE: &str =
     "Background service uses an incompatible health protocol. Update this client or explicitly restart the service.";
 
 pub fn decide(service: &LocalService, required: Requirement<'_>) -> Decision {
+    // A replacement in progress: its version is the new owner's, so it is never replaced for it (TS `decide`).
+    if service.registration.pending && service.state == State::Waiting {
+        return Decision::Wait;
+    }
     if !matches_version(service.version.as_deref(), required) {
         return Decision::Replace { handoff: service.state == State::Ready };
     }
@@ -193,6 +199,9 @@ mod tests {
                 pid: 4242,
                 password: None,
                 managed: false,
+                gateway_pinned: false,
+                pending: false,
+                process_identity: None,
             },
             endpoint: Endpoint::new("http://127.0.0.1:4096", None),
             version: version.map(str::to_owned),
@@ -228,6 +237,18 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_replacement_is_waited_for_rather_than_replaced() {
+        let two = exact("2.0.0");
+        let mut reserving = service(Some("1.0.0"), State::Waiting, true);
+        reserving.registration.pending = true;
+        assert_eq!(decide(&reserving, Some(&two)), Decision::Wait);
+        // Once it answers ready or failed, it is an owner like any other.
+        reserving.state = State::Ready;
+        assert_eq!(decide(&reserving, Some(&two)), Decision::Replace { handoff: true });
+        assert!(Registration::parse(r#"{"url":"http://127.0.0.1:1","pid":1,"pending":true}"#).unwrap().pending);
+    }
+
+    #[test]
     fn neither_side_of_the_managed_launcher_boundary_takes_the_other_s_service() {
         assert!(managed_refusal(true, false).unwrap().starts_with("Background service was started by the managed"));
         assert!(managed_refusal(false, true).unwrap().starts_with("Background service was not started by the managed"));
@@ -243,6 +264,9 @@ mod tests {
             pid: 7,
             password: Some("secret".to_owned()),
             managed: false,
+            gateway_pinned: false,
+            pending: false,
+            process_identity: None,
         }
     }
 

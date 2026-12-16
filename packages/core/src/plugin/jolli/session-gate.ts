@@ -55,7 +55,10 @@ export function outlet(db: Database.Interface["db"], input: PermissionConstraint
       return { effect: "allow" }
     return {
       effect: "mandatory-deny",
-      message: "课程会话的联网和提交功能尚未开放。",
+      message:
+        input.action === "shell"
+          ? "课程会话禁止执行所有 shell 命令，与命令能否解析无关。机构数据规则仅适用于设备可解析的命令。"
+          : "课程会话的联网和提交功能尚未开放。",
       key: "jolli-session-outlets-closed",
     }
   })

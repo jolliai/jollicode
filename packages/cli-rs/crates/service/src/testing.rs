@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use bytes::Bytes;
+use futures_util::StreamExt;
 use opencode_api::transport::{BoxFuture, Request, Response, Transport};
 
 #[derive(Clone)]
@@ -11,6 +12,8 @@ pub enum Reply {
     Status(u16, &'static str),
     Refused,
     Hang,
+    /// A 200 whose body sends `body` and then stays open, like an event stream.
+    Open(&'static str),
 }
 
 impl Reply {
@@ -56,6 +59,14 @@ impl Transport for Server {
             match reply {
                 Reply::Refused => Err("connection refused".to_owned()),
                 Reply::Hang => std::future::pending().await,
+                Reply::Open(body) => Ok(Response {
+                    status: 200,
+                    headers: vec![("content-type".to_owned(), "text/event-stream".to_owned())],
+                    body: Box::pin(
+                        futures_util::stream::iter([Ok(Bytes::from_static(body.as_bytes()))])
+                            .chain(futures_util::stream::pending()),
+                    ),
+                }),
                 Reply::Status(status, body) => Ok(Response {
                     status,
                     headers: vec![("content-type".to_owned(), "application/json".to_owned())],

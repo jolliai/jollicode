@@ -112,7 +112,7 @@ export default Runtime.handler(Commands, (input) =>
     const context = yield* Effect.context<FileSystem.FileSystem>()
     const runFork = Effect.runForkWith(context)
     const runPromise = Effect.runPromiseWith(context)
-    const service = server.service
+    const stream = ServerConnection.stream(server, runServicePromise)
     yield* run({
       app: {
         name: BrandEnv.get("CLIENT") ?? OPENCODE_ARTIFACT,
@@ -129,12 +129,7 @@ export default Runtime.handler(Commands, (input) =>
         interactiveCourseTask: server.interactiveCourseTask,
         // Managed and standalone servers run here; an explicit --server may be on another machine.
         local: requestedServer === undefined,
-        service: service
-          ? {
-              reconnect: (signal) => runServicePromise(service.reconnect(), { signal }),
-              restart: (input) => runServicePromise(service.restart(input)),
-            }
-          : undefined,
+        service: stream,
       },
       args: {
         continue: input.continue,

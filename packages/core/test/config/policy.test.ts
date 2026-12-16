@@ -178,6 +178,17 @@ describe("ConfigPolicyPlugin.Plugin", () => {
     }),
   )
 
+  if (process.platform !== "win32")
+    it.effect("keeps a POSIX directory exception separate from a literal backslash in tool.use", () =>
+      Effect.gen(function* () {
+        yield* addPlugin([
+          document(tool("deny", "external_directory:*"), tool("allow", "external_directory:/data/tool-output/*")),
+        ])
+        expect((yield* evaluate("external_directory", ["/data/tool-output/*"])).effect).toBe("allow")
+        expect((yield* evaluate("external_directory", ["/data\\tool-output/*"])).effect).toBe("deny")
+      }),
+    )
+
   it.effect("turns an ask into a deny but never grants", () =>
     Effect.gen(function* () {
       yield* addPlugin([document(tool("deny", "webfetch:*"), tool("allow", "shell:*"))])

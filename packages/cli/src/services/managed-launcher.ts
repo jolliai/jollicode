@@ -15,6 +15,9 @@ export function requested(source: NodeJS.ProcessEnv = process.env) {
 
 const restart = `Finish or stop its sessions, run \`${Brand.bin} service stop\`, then start Jolli Code again from the managed launcher so it starts a managed service.`
 
+/** A definitive policy refusal, distinct from losing the connection during verification. */
+export class PolicyError extends Error {}
+
 /**
  * Confirms that a managed launcher's target service was started as a managed service with this build's policy
  * version. Runs before any project Location, extension or course request; it never stops or replaces the service.
@@ -24,20 +27,22 @@ export const check = Effect.fn("cli.managed-launcher.check")(function* (endpoint
   const policy = yield* Effect.tryPromise({
     try: () => client.experimental.jolli.policy.get({ signal: AbortSignal.timeout(5_000) }),
     catch: (cause) =>
-      new Error(
-        missing(cause)
-          ? `The Jolli Code service at ${endpoint.url} is too old to report a managed policy. ${restart}`
-          : `Could not confirm that the Jolli Code service at ${endpoint.url} is managed. ${restart}`,
-        { cause },
-      ),
+      missing(cause)
+        ? new PolicyError(
+            `The Jolli Code service at ${endpoint.url} is too old to report a managed policy. ${restart}`,
+            { cause },
+          )
+        : new Error(`Could not confirm that the Jolli Code service at ${endpoint.url} is managed. ${restart}`, {
+            cause,
+          }),
   })
   if (!policy.managed)
     return yield* Effect.fail(
-      new Error(`The Jolli Code service at ${endpoint.url} was not started as a managed service. ${restart}`),
+      new PolicyError(`The Jolli Code service at ${endpoint.url} was not started as a managed service. ${restart}`),
     )
   if (policy.policyVersion !== Jolli.MANAGED_POLICY_VERSION)
     return yield* Effect.fail(
-      new Error(
+      new PolicyError(
         `The managed Jolli Code service at ${endpoint.url} enforces policy version ${policy.policyVersion}; this launcher requires version ${Jolli.MANAGED_POLICY_VERSION}. ${restart}`,
       ),
     )

@@ -26,7 +26,7 @@ impl ClientMcp {
     }
 
     pub fn connected(&self) -> bool {
-        self.connection.borrow().is_some()
+        self.connection.borrow().as_ref().is_some_and(|connection| !connection.invalidated())
     }
 }
 
@@ -91,11 +91,12 @@ pub fn sync(tui: &Tui) {
     let directory = crate::features::location::current(tui)
         .map(|location| location.directory)
         .unwrap_or_else(|| tui.data.read(|state| state.default_location().directory.clone()));
+    let managed = client.transport().managed_route();
     let (base, auth) = client.transport().endpoint(client.base_url().clone(), client.credentials());
     let (url, headers) = endpoint(&base, auth.as_ref());
     let key = tui.settings.experiment(EXPERIMENT).then(|| json!([url.as_str(), headers, directory]).to_string());
     let state = &tui.client_mcp;
-    if *state.key.borrow() == key {
+    if *state.key.borrow() == key && (key.is_none() || state.connected()) {
         return;
     }
     state.connection.borrow_mut().take();
@@ -105,9 +106,10 @@ pub fn sync(tui: &Tui) {
     }
     let connector = state.connector.borrow().clone().unwrap_or_else(|| Arc::new(Tungstenite));
     let _guard = tui.app.runtime().enter();
-    let connection = client_mcp::connect(
+    let connection = client_mcp::connect_until(
         Options { url, name: "tui".to_owned(), directory: Some(directory), headers, tools: tools(tui.app.proxy()) },
         connector,
+        managed.map(|route| route.invalidated).unwrap_or_default(),
     );
     *state.connection.borrow_mut() = Some(connection);
 }

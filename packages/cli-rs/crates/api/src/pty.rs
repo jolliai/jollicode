@@ -2,6 +2,7 @@
 //! control, 1 sends input), big-endian `u16` columns and rows, then input bytes.
 
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::client::Client;
@@ -139,6 +140,10 @@ pub type Remote = ws::Remote<Vec<u8>>;
 /// Opens sockets: [`Tungstenite`] on the network, a closure in tests.
 pub trait Connector: Send + Sync {
     fn open(&self, url: Url) -> BoxFuture<Result<Socket, String>>;
+
+    fn open_until(&self, url: Url, _invalidated: CancellationToken) -> BoxFuture<Result<Socket, String>> {
+        self.open(url)
+    }
 }
 
 impl<F> Connector for F
@@ -155,6 +160,10 @@ impl Connector for Tungstenite {
     fn open(&self, url: Url) -> BoxFuture<Result<Socket, String>> {
         Box::pin(ws::open(url, Vec::new()))
     }
+
+    fn open_until(&self, url: Url, invalidated: CancellationToken) -> BoxFuture<Result<Socket, String>> {
+        Box::pin(ws::open_until(url, Vec::new(), invalidated))
+    }
 }
 
 /// `createPersistentPtyClient(...).connect`'s input.
@@ -169,6 +178,7 @@ pub struct ConnectInput {
 
 /// Asks for a connect ticket, then opens the socket. Returns the URL it opened, too.
 pub async fn connect(client: &Client, connector: &dyn Connector, input: &ConnectInput) -> Result<(Url, Socket), Error> {
+    let managed = client.transport().managed_route();
     let token = client
         .experimental_persistent_pty_connect_token(&ExperimentalPersistentPtyConnectTokenInput {
             pty_id: input.pty_id.clone(),
@@ -176,7 +186,15 @@ pub async fn connect(client: &Client, connector: &dyn Connector, input: &Connect
         })
         .await?;
     let url = client.transport().route(url(client.base_url(), input, &token.ticket)?);
-    let socket = connector.open(url.clone()).await.map_err(Error::Transport)?;
+    let socket = match managed {
+        None => connector.open(url.clone()).await,
+        Some(route) => route
+            .invalidated
+            .run_until_cancelled(async { connector.open_until(url.clone(), route.terminals).await })
+            .await
+            .unwrap_or_else(|| Err("Managed service changed while opening the terminal".into())),
+    }
+    .map_err(Error::Transport)?;
     Ok((url, socket))
 }
 
@@ -418,6 +436,44 @@ mod tests {
         socket.outgoing.send(vec![1, 0, 80, 0, 24, 120]).await.unwrap();
         assert_eq!(server.await.unwrap(), ws::Message::binary(vec![1, 0, 80, 0, 24, 120]));
         assert_eq!(socket.incoming.recv().await, Some(Incoming::Closed));
+    }
+
+    #[tokio::test]
+    async fn revoked_terminal_stops_even_if_the_peer_is_silent() {
+        use crate::memory::{Memory, Route};
+        use crate::transport::{ManagedRoute, Request, Response, Transport};
+
+        struct Managed(Memory, ManagedRoute);
+
+        impl Transport for Managed {
+            fn send(&self, request: Request) -> crate::transport::BoxFuture<'_, Result<Response, String>> {
+                self.0.send(request)
+            }
+
+            fn managed_route(&self) -> Option<ManagedRoute> {
+                Some(self.1.clone())
+            }
+        }
+
+        let (mut url, closed) = crate::ws::silent_peer().await;
+        url.set_scheme("http").unwrap();
+        url.set_path("/");
+        let route = ManagedRoute::default();
+        let memory = Memory::new(vec![Route::json(
+            "POST",
+            "/api/experimental/persistent-pty/pty_1/connect-token",
+            200,
+            &json!({ "data": { "ticket": "tk", "expires_in": 30 } }),
+        )]);
+        let client = Client::with_transport(url.as_str(), std::sync::Arc::new(Managed(memory, route.clone()))).unwrap();
+        let input =
+            ConnectInput { pty_id: PtyID("pty_1".into()), cursor: 0, attachment_id: "att".into(), takeover: false };
+        let (_, socket) = connect(&client, &Tungstenite, &input).await.unwrap();
+        route.terminals.cancel();
+        tokio::time::timeout(std::time::Duration::from_secs(2), socket.outgoing.closed())
+            .await
+            .expect("revoked PTY still accepts input");
+        closed.await.unwrap();
     }
 
     #[tokio::test]

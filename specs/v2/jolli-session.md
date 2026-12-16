@@ -299,11 +299,14 @@ Linux x64 编译版可用 `bun script/jolli-auth-smoke.ts --course-only --binary
 
 ## 4b 机构数据规则
 
-- 主请求的 `x-jolli-egress-guard` 以 `org=` 给出本机为该账号和组织持有的机构设备规则集 revision。设备规则集用 step 的会话 grant 按精确 revision 下载，只在内存中保留 5 分钟，最多 32 套，从不落盘；下载失败的结果保留 1 秒。
+- 主请求的 `x-jolli-egress-guard` 以 `org=` 给出本机为该账号和组织持有的机构设备规则集 revision。设备规则集用 step 的会话 grant 按精确 revision 下载，只在内存中保留 5 分钟，最多 32 套，从不落盘；下载失败的结果保留 1 秒。主响应的 `x-jolli-egress` 头最多读取 1024 字符：`mode`、`rules`、`key`、`org` 与最长 256 字符的 `org_grant` 合计约 375 字符，超长的头与无法解析的头一样处理：step 不绑定，`seen` 不推进，也不做会话查询。
 - 工具出口先查机构数据规则，再做内置核验。数据规则在 `off`、`shadow` 和 `enforce` 下都生效。step 的规则表（取不到时用内置表）只用来判断调用是否为出口并读出待查文本，不参与数据规则匹配。读不出的 shell 命令从不因数据规则被拒。缺少 grant、规则集不可用或被拒时，调用保留为未核验并继续内置核验，受保护的密钥在 `enforce` 下仍会闭锁；Code Mode HTTP 请求因此在任何模式下（包括 `off`）都被拒。
+- 设备端只对能解析为命令词元的 shell 调用执行机构规则。对于被归类为不可读的命令，设备端跳过机构规则匹配，内置秘密核验仍按原有规则处理。课程会话的 shell 调用仍被强制拒绝，拒绝消息会提示这一限制。网关可记录设备端未执行的机构规则命中。
+- 单次工具出口核验为会话模式查询、规则表和设备规则集下载共享 8 秒等待预算。设备规则集下载的失败冷却按会话和 grant 隔离，同一 revision 的不同失败结果分别去重上报。
 - 带已接纳学生输入的 step 中数据规则命中时，在任何模式下都写入同会话闭锁。Code Mode HTTP 请求在到达目标前被拒，拒绝消息带机构名和规则标题。subagent 等委派 step 没有自身的已接纳水位：命中时不写闭锁，调用保留为未核验，Code Mode 请求仍在到达目标前被拒，但只给通用拒绝消息。
-- 机构规则可选用的内置条目（规则集 schema 2 起）包括支付卡号（Luhn 校验）和美国 SSN。`npm test`、`npm run lint` 和 `git status` 不视为不发送内容：它们会运行 `package.json` 脚本和 Git 配置指定的命令。cmd 以 `/d` 启动。cmd、zsh、ksh、pwsh 和 powershell 命令保持未核验，因为证据只读 bash、sh 和 dash。
-- 开启 `jolli_course_egress` 时，没有 `x-jolli-egress` 头的成功主请求按会话形式查询模式和设备规则集，查询推迟到工具核验时进行；未开启时这样的 step 不绑定，不做任何查询。它照常推进 `seen` 水位，但没有 step key，不能为 Code Mode 签发回执。
+- 机构规则可选用的内置条目（规则集 schema 2 起）包括支付卡号（Luhn 校验）和美国 SSN。`npm test`、`npm run lint` 和 `git status` 不视为不发送内容：它们会运行 `package.json` 脚本和 Git 配置指定的命令。cmd 以 `/d` 启动。开启 `jolli_course_egress` 时，模型的 shell 工具遇到未配置的默认 zsh 会优先使用可用的 Bash（`/bin/bash`，否则 `PATH` 上的 `bash`），显式选择的 shell 照常使用；未开启时不改变默认 shell。cmd、zsh、ksh、pwsh 和 powershell 命令保持未核验，因为证据只读 bash、sh 和 dash。
+- 开启 `jolli_course_egress` 时，没有 `x-jolli-egress` 头的成功主请求通过本机准入核验后绑定 step，并按已核验的学生输入推进 `seen` 水位。模式和设备规则集查询推迟到工具核验时进行。这类 step 没有签发 Code Mode 回执所需的 key。关闭试用时，无头 step 跳过绑定、查询和水位更新。
+- 网关用根会话自己的 ID 签发规则集 grant，子代理的 grant 则绑定直接父会话。嵌套委派 `A → B → C` 中，客户端用 `B` 的 ID 下载 `C` 的规则集。两端都用显式 `workdir` 判断 shell 出口并纳入内置秘密匹配。对于机构数据规则，`workdir` 参与分类，可读 shell 的匹配文本由命令词元组成。已对照网关主线 `16401d9e9` 的签发和匹配实现，并用客户端 `fa424b63b` 导出的 Engine 12 快照运行了网关 Bun 契约检查，83 项全部通过。 [Grant 签发](https://github.com/jolliai/jolliedu/blob/16401d9e95d9999bd9eb6e62253a6fd4cd8b7d9a/backend/src/gateway/llm/passthrough/CodingEgressHeaders.ts#L101) · [机构规则匹配](https://github.com/jolliai/jolliedu/blob/16401d9e95d9999bd9eb6e62253a6fd4cd8b7d9a/backend/src/agentsecurity/CodingEgressDetector.ts#L293)
 
 ## 4b 选择作业、任务提交与回执
 

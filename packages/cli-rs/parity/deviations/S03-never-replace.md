@@ -20,8 +20,10 @@ differences remain:
 - A `local` build (no `OPENCODE_VERSION`) restarts only in channel `local`. TS's `local` build registers in
   `service-local.json` and never sees the shared service; this client defaults to channel `latest` and shares
   `service.json`, where no TS binary reports `local`, so it uses that service of any version and logs the mismatch.
-- A service of another version that is still starting is waited for, then restarted; TS replaces it at
-  once.
+- An ordinary launch waits for a service of another version that is still starting, then restarts it. A managed
+  launcher can replace a mismatched starting or failed service in its own channel after a compatible health reply,
+  using the managed registration until the policy endpoint is ready. TypeScript also uses the registration for an
+  unready service.
 
 Every other command uses a service of any version (`ensure` gets no version requirement). A service
 that keeps timing out is left running, and `ensure` fails with "Background service at <url> (pid

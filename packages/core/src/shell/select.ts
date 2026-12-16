@@ -46,6 +46,8 @@ export type ResolveInput = {
   priority: "config" | "compat"
   // For the bash tool: a shell it cannot start without its startup files is replaced (see `startable`).
   startable?: boolean
+  /** Prefer Bash over an implicit zsh for model commands that need outlet inspection. */
+  preferBash?: boolean
 }
 
 export interface Interface extends State.Transformable<Editor> {
@@ -209,6 +211,10 @@ let defaultCompatible: { bin?: string; value: string } | undefined
 
 export function resolve(input: ResolveInput, configShell?: string, options?: Options, bin?: string) {
   const value = preferred(input, configShell, options, bin)
+  if (input.preferBash && !configShell && /^zsh/.test(name(value))) {
+    const bash = executable("/bin/bash", options, bin) ?? findExecutable("bash", bin)
+    if (bash) return bash
+  }
   if (!input.startable || startable(value)) return value
   return select(process.platform === "win32" ? "pwsh" : "bash", options, { compatible: true }, bin)
 }

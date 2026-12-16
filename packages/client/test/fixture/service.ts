@@ -12,6 +12,8 @@ if (mode === "record-start") {
   process.exit(1)
 }
 if (mode === "environment") {
+  // Track every detached contender for cleanup, including one that loses the registration race.
+  await appendFile(registration + ".starts", process.pid + "\n")
   await writeFile(registration + ".contender", process.env.OPENCODE_SERVICE_CONTENDER ?? "")
   await writeFile(registration + ".environment", process.env.OPENCODE_SERVICE_ENV_TEST ?? "")
   await writeFile(registration + ".handoff", process.env.OPENCODE_PTY_HANDOFF ?? "null")
@@ -45,9 +47,12 @@ if (mode === "delayed" || mode === "delayed-failed" || mode === "coordinated" ||
 
 let requests = 0
 let version = "test"
+const managed = ["managed", "managed-starting", "managed-failed", "managed-compatible", "managed-hanging"].includes(
+  mode,
+)
 if (mode === "old" || mode === "handoff") version = "old"
 if (mode === "incompatible") version = "1.9.0"
-if (mode === "compatible" || mode === "delayed-compatible") version = "2.1.0-next.1"
+if (mode === "compatible" || mode === "delayed-compatible" || mode === "managed-compatible") version = "2.1.0-next.1"
 const id = crypto.randomUUID()
 const handoff = {
   directory: registration + ".daemon",
@@ -59,7 +64,16 @@ const server = Bun.serve({
   port: 0,
   async fetch(request): Promise<Response> {
     const pathname = new URL(request.url).pathname
-    if (mode === "protocol" && pathname === "/api/experimental/persistent-pty/handoff") {
+    if (mode === "managed" && delay !== undefined && pathname === "/api/experimental/jolli/policy")
+      return Response.json({ managed: true, policyVersion: Number(delay) })
+    if (mode === "managed-compatible" && pathname === "/api/experimental/jolli/policy")
+      return Response.json({ managed: true, policyVersion: Number(delay ?? 1) })
+    if ((mode === "managed-starting" || mode === "managed-failed") && pathname === "/api/experimental/jolli/policy")
+      return new Response(null, { status: 503 })
+    if (
+      (mode === "protocol" || mode === "managed-compatible" || mode === "hanging") &&
+      pathname === "/api/experimental/persistent-pty/handoff"
+    ) {
       await writeFile(registration + ".handoff-request", "")
       return Response.json({ handoff: null })
     }
@@ -76,7 +90,7 @@ const server = Bun.serve({
       return new Response(null, { status: 404 })
     requests += 1
     if (mode === "starting") await writeFile(registration + ".status-request", "")
-    if (mode === "hanging" || controlled === "hang") {
+    if (mode === "hanging" || mode === "managed-hanging" || controlled === "hang") {
       await appendFile(registration + ".requests", process.pid + "\n")
       return new Promise<Response>(() => {})
     }
@@ -85,12 +99,12 @@ const server = Bun.serve({
       while (!(await Bun.file(registration + ".release").exists())) await Bun.sleep(5)
       return new Response(null, { status: 503 })
     }
-    if (mode === "starting" && !(await Bun.file(registration + ".release").exists()))
+    if (mode === "managed-starting" || (mode === "starting" && !(await Bun.file(registration + ".release").exists())))
       return Response.json(
         { version, pid: process.pid, urls: [server.url.toString()], paths: { tmp: "/tmp/opencode" } },
         { status: 503 },
       )
-    if (mode === "failed-owner")
+    if (mode === "failed-owner" || mode === "managed-failed")
       return Response.json(
         { version, pid: process.pid, urls: [server.url.toString()], paths: { tmp: "/tmp/opencode" } },
         { status: 500 },
@@ -118,7 +132,8 @@ await writeFile(
     url: server.url.toString(),
     pid: process.pid,
     password: "private",
-    ...(mode === "managed" ? { managed: true } : {}),
+    ...(managed ? { managed: true } : {}),
+    ...(mode === "pinned" ? { gatewayPinned: true } : {}),
   }),
   { mode: 0o600 },
 )
@@ -126,6 +141,7 @@ await rename(registration + ".tmp", registration)
 
 async function shutdown(signal?: NodeJS.Signals) {
   if (signal !== undefined) await writeFile(registration + ".signal", signal)
+  if (mode === "hanging" && delay === "ignore-term") return
   // A lingering server unregisters on SIGTERM but keeps running, and holds its port, until killed.
   if (mode === "lingering") {
     await rm(registration, { force: true })

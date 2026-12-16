@@ -20,11 +20,20 @@ pub struct Registration {
     pub version: Option<String>,
     pub url: String,
     pub pid: u32,
+    #[serde(rename = "processIdentity", skip_serializing_if = "Option::is_none")]
+    pub process_identity: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
     /// JOLLI: started by the managed launcher (`managed: true`, the only value the schema accepts).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub managed: bool,
+    /// A Desktop gateway pin is active. The pin itself is never stored here.
+    #[serde(rename = "gatewayPinned", skip_serializing_if = "std::ops::Not::not")]
+    pub gateway_pinned: bool,
+    /// A TypeScript service reserving the registration while it replaces the owner: it answers 503 until it registers,
+    /// and a client waits for it instead of replacing it (`Service.Info.pending`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
 }
 
 // Keeps the password out of logs.
@@ -37,6 +46,8 @@ impl fmt::Debug for Registration {
             .field("pid", &self.pid)
             .field("password", &self.password.as_ref().map(|_| "<redacted>"))
             .field("managed", &self.managed)
+            .field("gateway_pinned", &self.gateway_pinned)
+            .field("pending", &self.pending)
             .finish()
     }
 }
@@ -44,12 +55,17 @@ impl fmt::Debug for Registration {
 impl Registration {
     /// Parses registration text; `None` when it does not match the schema: `url` a string, `pid` a
     /// positive integer (`3.0` counts, as in JavaScript), the optional fields absent or strings
-    /// (`null` fails, as with `Schema.optional`), and `managed` absent or `true` (`Schema.Literal(true)`).
+    /// (`null` fails, as with `Schema.optional`), and the boolean markers absent or `true`.
     pub fn parse(text: &str) -> Option<Self> {
         let value: serde_json::Map<String, serde_json::Value> = serde_json::from_str(text).ok()?;
         let optional = |key: &str| match value.get(key) {
             None => Some(None),
             Some(serde_json::Value::String(text)) => Some(Some(text.clone())),
+            Some(_) => None,
+        };
+        let marker = |key: &str| match value.get(key) {
+            None => Some(false),
+            Some(serde_json::Value::Bool(true)) => Some(true),
             Some(_) => None,
         };
         let pid =
@@ -59,18 +75,26 @@ impl Registration {
             version: optional("version")?,
             url: value.get("url")?.as_str()?.to_string(),
             pid: pid as u32,
+            process_identity: optional("processIdentity")?,
             password: optional("password")?,
-            managed: match value.get("managed") {
-                None => false,
-                Some(serde_json::Value::Bool(true)) => true,
-                Some(_) => return None,
-            },
+            managed: marker("managed")?,
+            gateway_pinned: marker("gatewayPinned")?,
+            pending: marker("pending")?,
         })
     }
 
     /// Compares service identity without comparing passwords.
     pub fn same(&self, other: &Self) -> bool {
-        self.id == other.id && self.version == other.version && self.url == other.url && self.pid == other.pid
+        self.id == other.id
+            && self.version == other.version
+            && self.url == other.url
+            && self.pid == other.pid
+            && self.process_identity == other.process_identity
+    }
+
+    /// A decision to stop an owner also depends on the two replacement policy flags.
+    pub fn matches(&self, other: &Self) -> bool {
+        self.same(other) && self.managed == other.managed && self.gateway_pinned == other.gateway_pinned
     }
 }
 
@@ -78,6 +102,15 @@ impl Registration {
 /// service", and a registering server evicts itself.
 pub fn read(file: &Path) -> Option<Registration> {
     Registration::parse(&crate::read_text(file).ok()?)
+}
+
+/// Whether the file still names the checked service, or is still unregistered.
+pub fn matches(file: &Path, expected: Option<&Registration>) -> bool {
+    match (read(file), expected) {
+        (Some(current), Some(expected)) => current.matches(expected),
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 /// The registration file for a channel and the legacy files migrated into it.
@@ -142,7 +175,6 @@ mod tests {
         .unwrap()
     }
 
-    // The schema is `channel_and_registration_match_typescript`'s (tests/interop.rs).
     #[test]
     fn managed_is_absent_or_true() {
         let parse = |managed: &str| Registration::parse(&format!(r#"{{"url":"http://x","pid":3{managed}}}"#));
@@ -154,6 +186,30 @@ mod tests {
         assert_eq!(serde_json::to_value(parse("").unwrap()).unwrap().get("managed"), None);
     }
 
+    #[test]
+    fn gateway_pin_marker_is_optional_and_serializes_as_camel_case() {
+        let parse = |marker: &str| Registration::parse(&format!(r#"{{"url":"http://x","pid":3{marker}}}"#));
+        let legacy = parse("").unwrap();
+        assert!(!legacy.gateway_pinned);
+        assert_eq!(serde_json::to_value(legacy).unwrap().get("gatewayPinned"), None);
+        let pinned = parse(r#","gatewayPinned":true"#).unwrap();
+        assert!(pinned.gateway_pinned);
+        assert_eq!(serde_json::to_value(pinned).unwrap()["gatewayPinned"], true);
+        assert!(parse(r#","gatewayPinned":false"#).is_none());
+    }
+
+    #[test]
+    fn a_reused_pid_does_not_identify_the_same_registration() {
+        let parse = |start: &str| Registration::parse(&format!(r#"{{"url":"http://x","pid":3{start}}}"#));
+        let old = parse(r#","processIdentity":"first""#).unwrap();
+        let new = parse(r#","processIdentity":"second""#).unwrap();
+        assert!(!old.same(&new));
+        assert!(!old.same(&parse("").unwrap()));
+        assert_eq!(serde_json::to_value(old).unwrap()["processIdentity"], "first");
+        assert!(parse(r#","processIdentity":null"#).is_none());
+    }
+
+    // The schema is `channel_and_registration_match_typescript`'s (tests/interop.rs).
     #[test]
     fn debug_redacts_the_password() {
         let ok = Registration::parse(r#"{"url":"http://x","pid":3,"password":"hunter2"}"#).unwrap();

@@ -1,6 +1,18 @@
+export * as ServiceProbe from "./service-probe.js"
+
+import { execFile } from "node:child_process"
+import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { ServiceManagedError, ServiceVersionError, type EnsureOptions, type Endpoint, type Info } from "./service.js"
+import { promisify } from "node:util"
+import {
+  ServiceGatewayPinError,
+  ServiceManagedError,
+  ServiceVersionError,
+  type EnsureOptions,
+  type Endpoint,
+  type Info,
+} from "./service.js"
 import { defaultEnsureTiming } from "./service-timing.js"
 import { matchesVersion } from "./service-version.js"
 
@@ -45,7 +57,80 @@ export function decide(service: LocalService, options: EnsureOptions) {
 export function replacementRefusal(info: Info, version: string | undefined, options: EnsureOptions) {
   if (options.allowReplacement?.(version) === false) return new ServiceVersionError()
   if ((info.managed === true) !== (options.managed === true)) return new ServiceManagedError(info.managed === true)
+  if (info.gatewayPinned === true && options.gatewayPinned !== true) return new ServiceGatewayPinError()
   return undefined
+}
+
+/** Only a stale pin may be discarded, never a managed or version refusal. */
+export async function recovery(info: Info, options: EnsureOptions) {
+  const refusal = replacementRefusal(info, info.version, options)
+  // Even Desktop, which may replace a live pinned owner, must not signal a process that reused its PID.
+  if (!info.gatewayPinned || (refusal && !(refusal instanceof ServiceGatewayPinError))) return refusal
+  const owner = await pinnedOwner(info)
+  return owner === "exited" ? owner : (refusal ?? owner)
+}
+
+export type PinnedOwner = "exited" | "verified"
+
+// Recheck before each signal, including escalation after the grace period.
+export async function verifyPinnedOwner(info: Info) {
+  const owner = await pinnedOwner(info)
+  if (owner instanceof Error) throw owner
+  return owner === "verified"
+}
+
+// Only a missing PID or a different start identity proves exit. An inconclusive lookup never authorizes a signal.
+async function pinnedOwner(info: Info): Promise<PinnedOwner | Error> {
+  const unknown = () => new Error("Could not verify the pinned background service process. It was not stopped.")
+  if (!Number.isSafeInteger(info.pid) || info.pid <= 0) return unknown()
+  const state = pidState(info.pid)
+  if (state === "exited") return state
+  if (state !== "running" || !info.processIdentity) return unknown()
+  const current = await processIdentity(info.pid)
+  // The process can exit while the OS is looking up its start time.
+  if (!current) return pidState(info.pid) === "exited" ? "exited" : unknown()
+  return current === info.processIdentity ? "verified" : "exited"
+}
+
+function pidState(pid: number) {
+  try {
+    process.kill(pid, 0)
+    return "running"
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "ESRCH" ? "exited" : "unknown"
+  }
+}
+
+// Match the CLI's @opencode/util/flock identities using only Node APIs in the standalone client.
+export async function processIdentity(pid: number) {
+  if (process.platform === "linux") {
+    const data = await Promise.all([
+      readFile("/proc/sys/kernel/random/boot_id", "utf8"),
+      readFile(`/proc/${pid}/stat`, "utf8"),
+    ]).catch(() => undefined)
+    if (!data) return
+    const ticks = data[1]
+      .slice(data[1].lastIndexOf(")") + 1)
+      .trim()
+      .split(/\s+/)[19]
+    return ticks && `${data[0].trim()}:${ticks}`
+  }
+  const windows = process.platform === "win32"
+  const result = await promisify(execFile)(
+    windows
+      ? join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+      : "/bin/ps",
+    windows
+      ? [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`,
+        ]
+      : ["-p", String(pid), "-o", "lstart="],
+    { timeout: 3_000, windowsHide: true, env: { ...process.env, LC_ALL: "C", TZ: "UTC" } },
+  ).catch(() => undefined)
+  return result?.stdout.trim()
 }
 
 function fail(message: string) {
@@ -67,7 +152,19 @@ export function fallback() {
 
 /** Whether two registrations describe the same service instance. */
 export function same(left: Info, right: Info) {
-  return left.id === right.id && left.version === right.version && left.url === right.url && left.pid === right.pid
+  return (
+    left.id === right.id &&
+    left.version === right.version &&
+    left.url === right.url &&
+    left.pid === right.pid &&
+    left.processIdentity === right.processIdentity
+  )
+}
+
+/** A stop or cleanup decision also depends on the registration's replacement policy. */
+export function matchesRegistration(info: Info | undefined, current: Info | undefined) {
+  if (!info || !current) return info === current
+  return same(info, current) && info.managed === current.managed && info.gatewayPinned === current.gatewayPinned
 }
 
 /** Ask a registered owner for its health and classify the answer. */

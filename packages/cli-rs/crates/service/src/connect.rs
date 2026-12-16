@@ -4,7 +4,7 @@
 use opencode_api::error::Error as ApiError;
 use opencode_api::transport::Transport;
 use opencode_local::channel::Channels;
-use opencode_local::paths::Paths;
+use opencode_local::paths::{APP, Paths};
 use opencode_local::registration;
 use opencode_local::service_config::{self, ServiceConfig};
 use std::path::PathBuf;
@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use crate::discover;
 use crate::ensure;
-use crate::probe::Endpoint;
+use crate::probe::{Endpoint, LocalService};
 use crate::standalone;
 use crate::ts_command::TsCommand;
 
@@ -228,7 +228,9 @@ async fn target(
         return start_standalone(env).await;
     }
     let own = registration::Files::new(paths, &channels.channel).file;
-    let found = match discover::discover_with(
+    // A `local` build only replaces services in channel `local`, as the TypeScript build does.
+    let replace = options.replace && (options.client_version != "local" || channels.channel == "local");
+    let (found, replace_unready) = match discover::discover_with(
         transport.as_ref(),
         paths,
         env.channel.as_deref(),
@@ -236,23 +238,31 @@ async fn target(
     )
     .await
     {
-        Ok(found) => found,
+        Ok(found) => (found, false),
         Err(_) if options.standalone_fallback => return start_standalone(env).await,
-        Err(missing) => {
-            ensure_missing(transport.clone(), paths, env, &config, own.clone(), options.on_start, missing).await?
+        // Discovery excludes starting and failed owners. A managed version replacement can still use a health reply
+        // from its own channel. Ensure checks the managed registration and re-probes before stopping that instance.
+        Err(ref missing)
+            if env.managed
+                && replace
+                && let Some(service) = missing.own_unready.as_deref()
+                && restarts(env, service, &options.client_version).await =>
+        {
+            (discover::Found { service: service.clone(), file: own.clone(), channel: discover::channel_of(&own) }, true)
         }
+        Err(missing) => (
+            ensure_missing(transport.clone(), paths, env, &config, own.clone(), options.on_start, missing).await?,
+            false,
+        ),
     };
-    // TS's `local` build registers in channel `local`, so it never restarts the shared service. This client's channel
-    // defaults to `latest`, and no TS binary there reports `local`: a `local` build restarts only in channel `local`.
-    let local = options.client_version == "local" && channels.channel != "local";
-    let found =
-        match options.replace && !local && found.file == own && restarts(env, &found, &options.client_version).await {
-            true => {
-                let version = Some(options.client_version.clone());
-                run_ensure(transport, paths, env, &config, found.file, version, options.on_start).await?
-            }
-            false => found,
-        };
+    let found = if replace_unready
+        || (replace && found.file == own && restarts(env, &found.service, &options.client_version).await)
+    {
+        run_ensure(transport, paths, env, &config, found.file, Some(options.client_version.clone()), options.on_start)
+            .await?
+    } else {
+        found
+    };
     log::info!(
         "service connected channel={} file={} url={}",
         found.channel,
@@ -321,13 +331,13 @@ async fn ensure_missing(
 // A development client and its server binary can have different versions. A restart that cannot fix the mismatch
 // would restart the service on every launch: never restart through the binary the service already runs, or through
 // one that reports the service's version. Try the binary if its version probe times out.
-async fn restarts(env: &Env, found: &discover::Found, client_version: &str) -> bool {
-    let running = found.service.version.as_deref();
+async fn restarts(env: &Env, service: &LocalService, client_version: &str) -> bool {
+    let running = service.version.as_deref();
     if running == Some(client_version) {
         return false;
     }
     let ts = env.ts();
-    if discover::runs(&ts, found.service.registration.pid) {
+    if discover::runs(&ts, service.registration.pid) {
         log::info!(
             "background service version={} differs from this client's {client_version}, but it runs {:?}, which a restart would start again; not restarted",
             running.unwrap_or_default(),
@@ -382,32 +392,34 @@ fn mismatch(endpoint: &Endpoint, version: &str, options: &Options) -> Option<Str
 
 /// JOLLI: the policy version this build's managed launcher requires (`Jolli.MANAGED_POLICY_VERSION`).
 const MANAGED_POLICY_VERSION: i64 = 1;
-const MANAGED_RESTART: &str = "Finish or stop its sessions, run `jollicode service stop`, then start Jolli Code again from the managed launcher so it starts a managed service.";
+
+/// JOLLI: what a managed launcher tells the student when it keeps a service it cannot use or verify.
+pub fn managed_guidance(message: &str) -> String {
+    format!(
+        "{message} Finish or stop its sessions, run `{APP} service stop`, then start Jolli Code again from the managed launcher so it starts a managed service."
+    )
+}
 
 /// JOLLI: `ManagedLauncher.check`. Confirms that the service was started as a managed service with this build's policy
 /// version, before any project Location or request; it never stops or replaces the service.
 pub async fn check_managed(transport: Arc<dyn Transport>, endpoint: &Endpoint) -> Result<(), Error> {
     let url = &endpoint.url;
-    let unconfirmed =
-        || Error::new(format!("Could not confirm that the Jolli Code service at {url} is managed. {MANAGED_RESTART}"));
+    let refusal = |message: String| Error::new(managed_guidance(&message));
+    let unconfirmed = || refusal(format!("Could not confirm that the Jolli Code service at {url} is managed."));
     let client = endpoint.client(transport).map_err(|_| unconfirmed())?;
     let policy = match tokio::time::timeout(Duration::from_secs(5), client.experimental_jolli_policy_get()).await {
         Ok(Ok(policy)) => policy,
         Ok(Err(ApiError::UnexpectedStatus { status: 404 } | ApiError::Status { status: 404, .. })) => {
-            return Err(Error::new(format!(
-                "The Jolli Code service at {url} is too old to report a managed policy. {MANAGED_RESTART}"
-            )));
+            return Err(refusal(format!("The Jolli Code service at {url} is too old to report a managed policy.")));
         }
         _ => return Err(unconfirmed()),
     };
     if !policy.managed {
-        return Err(Error::new(format!(
-            "The Jolli Code service at {url} was not started as a managed service. {MANAGED_RESTART}"
-        )));
+        return Err(refusal(format!("The Jolli Code service at {url} was not started as a managed service.")));
     }
     if policy.policy_version != MANAGED_POLICY_VERSION {
-        return Err(Error::new(format!(
-            "The managed Jolli Code service at {url} enforces policy version {}; this launcher requires version {MANAGED_POLICY_VERSION}. {MANAGED_RESTART}",
+        return Err(refusal(format!(
+            "The managed Jolli Code service at {url} enforces policy version {}; this launcher requires version {MANAGED_POLICY_VERSION}.",
             policy.policy_version
         )));
     }
@@ -602,7 +614,6 @@ mod tests {
         assert_eq!(mismatch(&endpoint, "2.0.0", &same), None);
     }
 
-    // Never the real `opencode`: the child would inherit this process's real state directories.
     #[tokio::test]
     async fn a_managed_launcher_uses_only_a_managed_service_with_its_policy_version() {
         const POLICY: &str = "http://127.0.0.1:4096/api/experimental/jolli/policy";
@@ -634,6 +645,7 @@ mod tests {
         assert!(!managed(&[("JOLLICODE_MANAGED_CLI", "0"), ("OPENCODE_MANAGED_CLI", "1")]));
     }
 
+    // Never the real `opencode`: the child would inherit this process's real state directories.
     fn missing_ts() -> Env {
         Env { ts_bin: Some("/nonexistent/opencode-ts".to_owned()), ..Env::default() }
     }

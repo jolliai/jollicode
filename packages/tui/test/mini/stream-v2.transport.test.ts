@@ -1661,6 +1661,56 @@ describe("V2 mini transport", () => {
     await transport.close()
   })
 
+  test.each([{ valid: true }, { valid: false }])(
+    "only trusts a connected first frame and detaches on disconnect during hydration (valid $valid)",
+    async ({ valid }) => {
+      const events = feed()
+      const client = sdk({ streams: [events] })
+      const ui = footer()
+      const lifecycle: string[] = []
+      const release = defer()
+      spyOn(client.message, "list").mockImplementation(async () => {
+        lifecycle.push("hydrate")
+        events.close()
+        await release.promise
+        return { data: [], cursor: {} }
+      })
+      const task = createSessionTransport({
+        sdk: client,
+        sessionID: "ses_1",
+        thinking: false,
+        footer: ui.api,
+        onStreamChange: (active) => lifecycle.push(active ? "connected" : "disconnected"),
+        reconnect: async () => {
+          lifecycle.push("resolve")
+          return client
+        },
+      })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      const beforeFrame = [...lifecycle]
+      if (!valid) {
+        events.push({
+          id: "evt_unexpected",
+          type: "session.execution.succeeded",
+          created: 1,
+          durable: durable("ses_1", 1),
+          data: { sessionID: "ses_1" },
+        })
+      }
+      // A later connected frame must not rescue a stream with an invalid first frame.
+      events.push(connected())
+      // Drain the in-memory feed while history is blocked. Cleanup must also run
+      // if a regression makes reconnect wait for history.
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      ui.api.close()
+      events.close()
+      release.resolve()
+      await expect(task).rejects.toThrow("Mini closed before the event stream connected")
+      expect(beforeFrame).toEqual([])
+      expect(lifecycle).toEqual(valid ? ["connected", "hydrate", "disconnected", "resolve"] : ["resolve"])
+    },
+  )
+
   test("reconnects and hydrates without completing before session.wait", async () => {
     const first = feed()
     const second = feed()
@@ -1816,6 +1866,7 @@ describe("V2 mini transport", () => {
   })
 
   test("replaces the client for buffered hydration, descendants, turns, and interrupts", async () => {
+    const lifecycle: string[] = []
     const firstEvents = feed()
     const secondEvents = feed()
     firstEvents.push(connected("evt_connected_1"))
@@ -1855,6 +1906,7 @@ describe("V2 mini transport", () => {
     })
     spyOn(second.message, "list").mockImplementation(async (request) => {
       if (request.sessionID !== "ses_1") return ok({ data: [], cursor: {} })
+      if (!replacementHydrating) lifecycle.push("hydrate")
       replacementHydrating = true
       await hydration
       return ok({
@@ -1875,7 +1927,11 @@ describe("V2 mini transport", () => {
     const ui = footer()
     const transport = await createSessionTransport({
       sdk: first,
-      reconnect: async () => second,
+      onStreamChange: (active) => lifecycle.push(active ? "connected" : "disconnected"),
+      reconnect: async () => {
+        lifecycle.push("resolve")
+        return second
+      },
       onClient: (client) => current.push(client),
       sessionID: "ses_1",
       thinking: false,
@@ -1960,6 +2016,7 @@ describe("V2 mini transport", () => {
     expect(firstPrompt).not.toHaveBeenCalled()
     expect(firstInterrupt).not.toHaveBeenCalled()
     await transport.close()
+    expect(lifecycle).toEqual(["connected", "disconnected", "resolve", "connected", "hydrate", "disconnected"])
   })
 
   test("sends a prompt after the event stream reconnects", async () => {

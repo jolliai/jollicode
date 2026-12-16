@@ -36,9 +36,11 @@ export type ResolveInput = typeof ResolveInput.Type
 
 export interface ExternalDirectoryAuthorization {
   readonly action: "external_directory"
-  /** Lexical directory used as the external approval boundary. */
+  /** Approval directory, resolved for project links that lead outside the project. */
   readonly directory: AbsolutePath
   readonly resource: string
+  /** An external file link can require approval for both its own directory and its target's. */
+  readonly linkedResource?: string
   readonly save: string
 }
 
@@ -55,14 +57,22 @@ export interface Target {
 
 export function externalDirectoryRequest(targets: readonly Target[]) {
   const external = Array.dedupeWith(
-    targets.flatMap((target) => (target.externalDirectory ? [target.externalDirectory] : [])),
+    targets.flatMap((target) => {
+      const directory = target.externalDirectory
+      if (!directory) return []
+      const linked = directory.linkedResource
+      return linked ? [directory, { resource: linked, save: linked }] : [directory]
+    }),
     (left, right) => left.resource === right.resource,
   )
   if (external.length === 0) return
+  // Only the final directory glob is intentional. A literal * or ? in the path cannot be saved
+  // without granting other paths, so offer one-time approval for the whole batch.
+  const save = external.map((item) => item.save)
   return {
     action: "external_directory",
     resources: external.map((item) => item.resource),
-    save: external.map((item) => item.save),
+    save: save.some((pattern) => /[*?]/.test(pattern.replace(/\/\*$/, ""))) ? [] : save,
   }
 }
 
@@ -123,6 +133,9 @@ export const resolvePath = (directory: string, input: string, home = Global.Path
 }
 
 const slash = (value: string) => value.replaceAll("\\", "/")
+
+// Backslashes in POSIX directory names must remain distinct through approval and deduplication.
+const directoryResource = (directory: string) => path.join(directory, "*").replaceAll(path.sep, "/")
 
 const layer = Layer.effect(
   Service,
@@ -231,7 +244,7 @@ const layer = Layer.effect(
       return yield* place(text, base, enabled, yield* currentWorkingDirectory)
     })
 
-    const resolve = Effect.fn("FileAccess.resolve")(function* (input: ResolveInput) {
+    const resolve: Interface["resolve"] = Effect.fn("FileAccess.resolve")(function* (input: ResolveInput) {
       const enabled = yield* flags.enabled("machines")
       const workingDirectory = yield* currentWorkingDirectory
       const located = yield* place(input.path, input.base, enabled, workingDirectory)
@@ -262,20 +275,19 @@ const layer = Layer.effect(
       ]
       // JOLLI: under isolation a link inside the project that leads outside it is external too. Links resolve
       // segment by segment before `..`, so `link/../x` is judged where it really points.
-      const physical =
-        roots.some((root) => FSUtil.contains(root, absolute)) && paths.active()
-          ? yield* paths.canonical(absolute).pipe(Effect.option)
-          : undefined
-      const escaped =
-        physical !== undefined &&
-        (physical._tag === "None" ||
-          !(yield* Effect.forEach(roots, (root) =>
+      const inside = roots.some((root) => FSUtil.contains(root, absolute))
+      const canonical = (file: string) =>
+        paths.canonical(file).pipe(Effect.mapError((cause) => new Environment.Failed({ path: file, cause })))
+      const physical = inside && paths.active() ? yield* canonical(absolute) : undefined
+      const internal =
+        inside &&
+        (physical === undefined ||
+          (yield* Effect.forEach(roots, (root) =>
             paths.canonical(root).pipe(
-              Effect.map((real) => FSUtil.contains(real, physical.value)),
+              Effect.map((real) => FSUtil.contains(real, physical)),
               Effect.orElseSucceed(() => false),
             ),
           )).some(Boolean))
-      const internal = !escaped && roots.some((root) => FSUtil.contains(root, absolute))
       if (internal) {
         // The resource stays relative to the directory the path was written in; a cwd on another machine cannot name one.
         const base =
@@ -293,15 +305,24 @@ const layer = Layer.effect(
         (yield* Environment.typeFollowing(environment.files, absolute).pipe(
           Effect.catchTag("Environment.NotFound", () => Effect.undefined),
         ))
-      const directory = AbsolutePath.make(type === "directory" ? absolute : path.dirname(absolute))
+      // A file symlink's lexical parent can be the project itself, which needs no external approval.
+      const boundary = physical ?? absolute
+      const directory = AbsolutePath.make(type === "directory" ? boundary : path.dirname(boundary))
+      // Keep rules on the external parent, but never let its built-in exemption cover a link to another directory.
+      const linked =
+        !inside && environment.local && paths.active() && type !== "directory"
+          ? path.dirname(yield* canonical(absolute))
+          : undefined
+      const redirected = linked !== undefined && linked !== directory && linked !== (yield* canonical(directory))
       return {
         absolute,
         resource: slash(absolute),
         externalDirectory: {
           action: "external_directory",
           directory,
-          resource: slash(path.join(directory, "*")),
-          save: slash(path.join((yield* Project.root({ exists }, directory)) ?? directory, "*")),
+          resource: directoryResource(directory),
+          ...(redirected ? { linkedResource: directoryResource(linked) } : {}),
+          save: directoryResource((yield* Project.root({ exists }, directory)) ?? directory),
         },
         environment,
       } satisfies Target
@@ -381,6 +402,8 @@ const layer = Layer.effect(
       const sibling =
         options !== undefined &&
         target.environment.id === options.siblingOf.environment.id &&
+        target.externalDirectory?.resource === options.siblingOf.externalDirectory?.resource &&
+        target.externalDirectory?.linkedResource === options.siblingOf.externalDirectory?.linkedResource &&
         target.environment.path.dirname(target.absolute) ===
           options.siblingOf.environment.path.dirname(options.siblingOf.absolute)
 

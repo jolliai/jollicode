@@ -5,13 +5,17 @@ import { noTimeoutFetch } from "@opencode/util/no-timeout-fetch"
 import { setTimeout } from "node:timers/promises"
 import { readStdin } from "./util/io"
 import { createMiniHost, INTERACTIVE_INPUT_ERROR, usingInteractiveStdin } from "./mini-host"
+import { ManagedLauncher } from "./services/managed-launcher"
 import { parseSessionTargetModel, resolveSessionTarget, type SessionTargetPreparation } from "./session-target"
-import { Env } from "./env"
 
 export type MiniCommandInput = {
   server: {
     endpoint: Endpoint
+    fetch?: typeof fetch
+    onStreamChange?: (active: boolean) => void
+    environment?: Readonly<Record<string, string>>
     reconnect?: (signal: AbortSignal) => Promise<Endpoint>
+    reconnectTarget?: (signal: AbortSignal) => Promise<Endpoint>
   }
   continue?: boolean
   session?: string
@@ -27,8 +31,6 @@ export type MiniCommandInput = {
   paths: { home: string; state: string; log: string }
 }
 
-type Model = MiniFrontendInput["model"]
-
 class MiniInputError extends Error {}
 
 export async function runMini(input: MiniCommandInput) {
@@ -38,16 +40,14 @@ export async function runMini(input: MiniCommandInput) {
       const initialInput = mergeInput(process.stdin.isTTY ? undefined : await readStdin(), input.prompt)
       const frontendTask = import("@opencode/tui/mini")
       const directory = process.cwd()
-      const connection = createMiniConnection(input.server)
-      const sdk = connection.sdk
-      const environment = input.server.reconnect ? Env.session() : undefined
+      const { reconnectTarget, ...connection } = createMiniConnection(input.server, input.agent)
       const requested = parseModel(input.model)
       const model = requested ? { providerID: requested.providerID, modelID: requested.id } : undefined
       const prepare = prepareTarget(input.agent)
       const resolveTarget = async (initial: OpenCodeClient, signal: AbortSignal) => {
         const resolved = await resolveMiniTarget({
           sdk: initial,
-          reconnect: connection.reconnect,
+          reconnect: reconnectTarget,
           signal,
           resolve: (client) =>
             resolveSessionTarget({
@@ -58,7 +58,7 @@ export async function runMini(input: MiniCommandInput) {
               fork: input.fork,
               model: requested,
               agent: input.agent,
-              environment,
+              environment: input.server.environment,
               prepare,
               signal,
             }).catch((error) => {
@@ -79,43 +79,12 @@ export async function runMini(input: MiniCommandInput) {
           resume: target.resume,
         }
       }
-      const create = (
-        client: OpenCodeClient,
-        next: {
-          location: { directory: string }
-          agent: string | undefined
-          model: Model
-          variant: string | undefined
-        },
-        signal?: AbortSignal,
-      ) =>
-        resolveSessionTarget({
-          client,
-          location: { directory: next.location.directory },
-          agent: next.agent,
-          environment,
-          model: next.model
-            ? { providerID: next.model.providerID, id: next.model.modelID, variant: next.variant }
-            : undefined,
-          prepare,
-          signal,
-        }).then((target) => ({
-          sessionID: target.session.id,
-          sessionTitle: target.session.title,
-          location: target.location,
-          model: target.model ? { providerID: target.model.providerID, modelID: target.model.id } : undefined,
-          variant: target.model?.variant,
-          agent: target.agent,
-          resume: false,
-        }))
       const frontend = await frontendTask
       return frontend.runMiniFrontend({
         host: createMiniHost({ terminal, directory, paths: input.paths }),
-        sdk,
+        ...connection,
         directory,
         target: resolveTarget,
-        reconnect: connection.reconnect,
-        createSession: create,
         agent: input.agent,
         model,
         variant: requested?.variant,
@@ -136,23 +105,47 @@ export async function runMini(input: MiniCommandInput) {
 }
 
 /** @internal Exported for CLI boundary tests. */
-export function createMiniConnection(input: MiniCommandInput["server"]) {
+export function createMiniConnection(input: MiniCommandInput["server"], agent?: string) {
+  // Service resolution can predate an arbitrarily long wait for piped input.
+  input.onStreamChange?.(false)
   const make = (endpoint: Endpoint) =>
     OpenCode.make({
       baseUrl: endpoint.url,
       headers: Service.headers(endpoint),
       // Session waits can remain idle until background work finishes.
-      fetch: noTimeoutFetch,
+      fetch: input.fetch ?? noTimeoutFetch,
     })
-  const reconnect = input.reconnect
+  const reconnect = (resolve: MiniCommandInput["server"]["reconnect"]) =>
+    resolve ? async (signal: AbortSignal) => make(await resolve(signal)) : undefined
   return {
     sdk: make(input.endpoint),
-    reconnect: reconnect
-      ? async (signal: AbortSignal) => {
-          const endpoint = await reconnect(signal)
-          return make(endpoint)
-        }
-      : undefined,
+    onStreamChange: input.onStreamChange,
+    createSession: async (client, next, signal) => {
+      const target = await resolveSessionTarget({
+        client,
+        location: { directory: next.location.directory },
+        agent: next.agent,
+        environment: input.environment,
+        model: next.model
+          ? { providerID: next.model.providerID, id: next.model.modelID, variant: next.variant }
+          : undefined,
+        prepare: prepareTarget(agent),
+        signal,
+      })
+      return {
+        sessionID: target.session.id,
+        sessionTitle: target.session.title,
+        location: target.location,
+        model: target.model ? { providerID: target.model.providerID, modelID: target.model.id } : undefined,
+        variant: target.model?.variant,
+        agent: target.agent,
+        resume: false,
+      }
+    },
+    reconnect: reconnect(input.reconnect),
+    reconnectTarget: reconnect(input.reconnectTarget),
+  } satisfies Pick<MiniFrontendInput, "sdk" | "createSession" | "onStreamChange" | "reconnect"> & {
+    reconnectTarget?: MiniFrontendInput["reconnect"]
   }
 }
 
@@ -163,21 +156,27 @@ export async function resolveMiniTarget<A>(input: {
   signal: AbortSignal
   resolve: (sdk: OpenCodeClient) => Promise<A>
 }) {
+  // Share the retry limit across service discovery and the subsequent read. A
+  // successful discovery doesn't imply that the Location request will succeed.
+  const retries = 2
   let sdk = input.sdk
-  while (true) {
+  for (let attempt = 0; ; attempt++) {
+    if (attempt > 0 && input.reconnect) {
+      await setTimeout(250, undefined, { signal: input.signal })
+      try {
+        sdk = await input.reconnect(input.signal)
+      } catch (error) {
+        if (error instanceof ManagedLauncher.PolicyError || input.signal.aborted || attempt >= retries) throw error
+        continue
+      }
+    }
     try {
       return { sdk, value: await input.resolve(sdk) }
     } catch (error) {
-      if (!input.reconnect || !(error instanceof ClientError) || error.reason !== "Transport") throw error
-      while (true) {
-        try {
-          sdk = await input.reconnect(input.signal)
-          break
-        } catch (resolveError) {
-          if (input.signal.aborted) throw resolveError
-          await setTimeout(250, undefined, { signal: input.signal })
-        }
-      }
+      if (!(error instanceof ClientError) || error.reason !== "Transport") throw error
+      // The SDK wraps a refusal from the guarded fetch as a transport failure.
+      if (error.cause instanceof ManagedLauncher.PolicyError) throw error.cause
+      if (!input.reconnect || input.signal.aborted || attempt >= retries) throw error
     }
   }
 }
