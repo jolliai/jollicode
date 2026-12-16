@@ -213,12 +213,18 @@ import type {
   ExperimentalJolliGroupChatGetOutput,
   ExperimentalJolliGroupChatCreateInput,
   ExperimentalJolliGroupChatCreateOutput,
+  ExperimentalJolliGroupChatOpenTaskInput,
+  ExperimentalJolliGroupChatOpenTaskOutput,
   ExperimentalJolliGroupChatPeopleInput,
   ExperimentalJolliGroupChatPeopleOutput,
   ExperimentalJolliGroupChatMaterialsInput,
   ExperimentalJolliGroupChatMaterialsOutput,
   ExperimentalJolliGroupChatPostInput,
   ExperimentalJolliGroupChatPostOutput,
+  ExperimentalJolliGroupChatSharedSessionGetInput,
+  ExperimentalJolliGroupChatSharedSessionGetOutput,
+  ExperimentalJolliGroupChatCardWithdrawInput,
+  ExperimentalJolliGroupChatCardWithdrawOutput,
   ExperimentalJolliGroupChatSubscribeInput,
   ExperimentalJolliGroupChatSubscribeOutput,
   ExperimentalJolliGroupChatUnsubscribeInput,
@@ -1537,6 +1543,14 @@ const EndpointExperimentalJolliGroupChatCreate =
       }).pipe(Effect.mapError(mapClientError)),
     )
 
+const EndpointExperimentalJolliGroupChatOpenTask =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatOpenTaskInput) =>
+    preserveEffect<ExperimentalJolliGroupChatOpenTaskOutput>()(
+      raw["groupChat.openTask"]({
+        params: { courseId: input["courseId"], assignmentId: input["assignmentId"], partId: input["partId"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
 const EndpointExperimentalJolliGroupChatPeople =
   (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatPeopleInput) =>
     preserveEffect<ExperimentalJolliGroupChatPeopleOutput>()(
@@ -1563,8 +1577,25 @@ const EndpointExperimentalJolliGroupChatPost =
           attachmentIds: input["attachmentIds"],
           pinnedMaterialIds: input["pinnedMaterialIds"],
           modelId: input["modelId"],
+          sharedSessionId: input["sharedSessionId"],
         },
       }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliGroupChatSharedSessionGet =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatSharedSessionGetInput) =>
+    preserveEffect<ExperimentalJolliGroupChatSharedSessionGetOutput>()(
+      raw["groupChat.sharedSession.get"]({
+        params: { chatID: input["chatID"], sharedSessionID: input["sharedSessionID"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalJolliGroupChatCardWithdraw =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliGroupChatCardWithdrawInput) =>
+    preserveEffect<ExperimentalJolliGroupChatCardWithdrawOutput>()(
+      raw["groupChat.card.withdraw"]({ params: { chatID: input["chatID"], messageId: input["messageId"] } }).pipe(
+        Effect.mapError(mapClientError),
+      ),
     )
 
 const EndpointExperimentalJolliGroupChatSubscribe =
@@ -1704,9 +1735,12 @@ const adaptGroupExperimentalJolli = (raw: RawClient["server.jolli"]) => ({
     list: EndpointExperimentalJolliGroupChatList(raw),
     get: EndpointExperimentalJolliGroupChatGet(raw),
     create: EndpointExperimentalJolliGroupChatCreate(raw),
+    openTask: EndpointExperimentalJolliGroupChatOpenTask(raw),
     people: EndpointExperimentalJolliGroupChatPeople(raw),
     materials: EndpointExperimentalJolliGroupChatMaterials(raw),
     post: EndpointExperimentalJolliGroupChatPost(raw),
+    sharedSession: { get: EndpointExperimentalJolliGroupChatSharedSessionGet(raw) },
+    card: { withdraw: EndpointExperimentalJolliGroupChatCardWithdraw(raw) },
     subscribe: EndpointExperimentalJolliGroupChatSubscribe(raw),
     unsubscribe: EndpointExperimentalJolliGroupChatUnsubscribe(raw),
     watch: EndpointExperimentalJolliGroupChatWatch(raw),

@@ -381,6 +381,18 @@ export type JolliShareRefusal =
 
 export type JolliGroupChatID = string
 
+export type JolliAssignmentChat = {
+  kind?: string
+  courseId?: number
+  assignmentId?: number
+  assignmentTitle?: string | null
+  partId?: number
+  taskName?: string | null
+  groupName?: string | null
+  writeRefusal?: { code: string; error?: string | null } | null
+  writeRefreshAfterMs?: number | null
+}
+
 export type JolliChatPerson = {
   userId: number
   name: string
@@ -413,6 +425,8 @@ export type JolliChatMessage = {
   timestamp: string
   incomplete?: boolean
 }
+
+export type JolliSharedSessionMessage = { id: number; role: "user" | "assistant"; content: string; timestamp: string }
 
 export type ProjectVcs = string
 
@@ -1045,6 +1059,7 @@ export type JolliGroupChatSummary = {
 
 export type JolliGroupChatInfo = {
   assignmentGroupId?: number
+  assignmentChat?: JolliAssignmentChat
   ownerId?: number
   participants: Array<JolliChatPerson>
   formerPeople: Array<JolliChatPerson>
@@ -1053,6 +1068,14 @@ export type JolliGroupChatInfo = {
   turns?: Array<JolliChatTurn>
   composerTargetAssistantId?: number | null
   lastReadSeq?: number | null
+}
+
+export type JolliSharedSessionRead = {
+  title: string
+  ownerName?: string
+  assistantName?: string
+  frozenAt?: string
+  messages: Array<JolliSharedSessionMessage>
 }
 
 export type Project = {
@@ -3208,6 +3231,8 @@ export type JolliGroupChatResult = {
   chats?: Array<JolliGroupChatSummary>
   people?: Array<JolliChatPerson>
   createdId?: JolliGroupChatID
+  createdUrl?: string
+  sharedSession?: JolliSharedSessionRead
   owner?: string
 }
 
@@ -5014,6 +5039,14 @@ export type ExperimentalJolliGroupChatCreateInput = {
 
 export type ExperimentalJolliGroupChatCreateOutput = JolliGroupChatResult
 
+export type ExperimentalJolliGroupChatOpenTaskInput = {
+  readonly courseId: string
+  readonly assignmentId: string
+  readonly partId: string
+}
+
+export type ExperimentalJolliGroupChatOpenTaskOutput = JolliGroupChatResult
+
 export type ExperimentalJolliGroupChatPeopleInput = { readonly courseId: string }
 
 export type ExperimentalJolliGroupChatPeopleOutput = JolliGroupChatResult
@@ -5032,9 +5065,21 @@ export type ExperimentalJolliGroupChatPostInput = {
   readonly attachmentIds?: ReadonlyArray<number> | undefined
   readonly pinnedMaterialIds?: ReadonlyArray<number> | undefined
   readonly modelId?: string | undefined
+  readonly sharedSessionId?: string | undefined
 }
 
 export type ExperimentalJolliGroupChatPostOutput = JolliGroupChatResult
+
+export type ExperimentalJolliGroupChatSharedSessionGetInput = {
+  readonly chatID: string
+  readonly sharedSessionID: string
+}
+
+export type ExperimentalJolliGroupChatSharedSessionGetOutput = JolliGroupChatResult
+
+export type ExperimentalJolliGroupChatCardWithdrawInput = { readonly chatID: string; readonly messageId: string }
+
+export type ExperimentalJolliGroupChatCardWithdrawOutput = JolliGroupChatResult
 
 export type ExperimentalJolliGroupChatSubscribeInput = { readonly stream: string }
 

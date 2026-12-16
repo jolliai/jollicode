@@ -4,6 +4,7 @@ import { Jolli } from "@opencode/schema/jolli"
 import { JolliApiError, scopedRequest, type GatewayRequest } from "./api.js"
 import {
   groupChatID,
+  groupChatWebBaseUrl,
   parseGroupChatID,
   orgScopedId,
   orgScopeHeaders,
@@ -102,15 +103,52 @@ export function groupChatFailure(error: unknown, opened?: Jolli.GroupChatID): Jo
   }
 }
 
+/**
+ * What a failed shared-session read means: {@link groupChatFailure}, except that nothing it answers says the chat is
+ * gone. A card's session the reader can't read (withdrawn, frozen out, or never theirs to read) leaves the chat open.
+ */
+export function sharedSessionFailure(error: unknown): Jolli.GroupChatAnswer {
+  const answer = groupChatFailure(error)
+  return answer.status === "revoked" ? { ...answer, status: "refused" } : answer
+}
+
 const Org = Schema.Struct({ tenantSlug: Schema.String, orgSlug: Schema.String })
 
 const MessageItem = Schema.Struct({ kind: Schema.Literal("message") })
+
+// The gateway can send incomplete task metadata. Keep the rest of the chat and any write refusal.
+function omitInvalidAssignmentField<S extends Schema.Top>(field: S) {
+  return field.pipe(Schema.catchDecoding<S>(() => Effect.succeed(Option.none())))
+}
+const OpenedAssignmentChat = Jolli.AssignmentChat.mapFields((fields) => ({
+  kind: fields.kind.pipe(omitInvalidAssignmentField),
+  courseId: fields.courseId.pipe(omitInvalidAssignmentField),
+  assignmentId: fields.assignmentId.pipe(omitInvalidAssignmentField),
+  assignmentTitle: fields.assignmentTitle.pipe(omitInvalidAssignmentField),
+  partId: fields.partId.pipe(omitInvalidAssignmentField),
+  taskName: fields.taskName.pipe(omitInvalidAssignmentField),
+  groupName: fields.groupName.pipe(omitInvalidAssignmentField),
+  writeRefreshAfterMs: fields.writeRefreshAfterMs.pipe(omitInvalidAssignmentField),
+  // A refusal the gateway sent still refuses, however little of it decodes: an empty code is a write refusal too.
+  writeRefusal: Schema.NullOr(
+    Schema.Struct({
+      code: Schema.String.pipe(
+        Schema.withDecodingDefault(Effect.succeed("")),
+        Schema.catchDecoding(() => Effect.succeed(Option.some(""))),
+      ),
+      error: Schema.NullOr(Schema.String).pipe(Schema.optional, omitInvalidAssignmentField),
+    }),
+  ).pipe(
+    Schema.optional,
+    Schema.catchDecoding(() => Effect.succeed(Option.some({ code: "" }))),
+  ),
+})).pipe(Schema.optional, omitInvalidAssignmentField)
 
 const Detail = Schema.Struct({
   title: Schema.String.pipe(Schema.optional),
   spaceId: Schema.NullOr(Schema.Number).pipe(Schema.optional),
   kind: Schema.String.pipe(Schema.optional),
-  group: Jolli.GroupChatInfo,
+  group: Jolli.GroupChatInfo.mapFields((fields) => ({ ...fields, assignmentChat: OpenedAssignmentChat })),
   /** Only messages are read. Other items, including kinds added later, are skipped. */
   timeline: Schema.Array(Schema.Unknown),
   runtime: Schema.Struct({ isProcessing: Schema.Boolean }).pipe(Schema.optional),
@@ -133,6 +171,38 @@ const Summary = Schema.Struct({
   participantCount: Schema.Number.pipe(Schema.optional),
   unreadCount: Schema.Number.pipe(Schema.optional),
   isProcessing: Schema.Boolean.pipe(Schema.optional),
+})
+
+const SharedTranscript = Schema.Struct({
+  title: Schema.NullOr(Schema.String).pipe(Schema.optional),
+  owner: Schema.Struct({ name: Schema.String }).pipe(Schema.optional),
+  courseAssistantName: Schema.String.pipe(Schema.optional),
+  /** What the agent said first, outside the timeline: without it a reader sees a reply to nothing. */
+  opener: Schema.NullOr(Schema.String).pipe(Schema.optional),
+  createdAt: Schema.String.pipe(Schema.optional),
+  frozenAt: Schema.String.pipe(Schema.optional),
+  /** Only the owner's messages and the agent's answers are read. Tool calls and other items are skipped. */
+  timeline: Schema.Array(Schema.Unknown),
+})
+
+/** The owner's own read is their session's detail: the whole timeline, with the opener in its config. */
+const SharedDetail = Schema.Struct({
+  ...SharedTranscript.fields,
+  config: Schema.Struct({ opener: Schema.NullOr(Schema.String).pipe(Schema.optional) }).pipe(Schema.optional),
+})
+
+const SharedOpened = Schema.Union([
+  Schema.Struct({ access: Schema.Literal("reader"), transcript: SharedTranscript }),
+  // The card's own owner opening it reads their own session.
+  Schema.Struct({ access: Schema.Literals(["owner", "participant"]), detail: SharedDetail }),
+])
+
+const SharedItem = Schema.Struct({
+  kind: Schema.Literal("message"),
+  id: Schema.Int,
+  role: Schema.Literals(["user", "assistant"]),
+  content: Schema.String,
+  timestamp: Schema.String,
 })
 
 /** The messages of an open read's timeline. Other items, including kinds added later, are skipped. */
@@ -544,7 +614,7 @@ export function make(input: {
         return {
           id,
           viewerId,
-          webBaseUrl: `${request.origin}/t/${encodeURIComponent(scope.tenantSlug)}/o/${encodeURIComponent(scope.orgSlug)}`,
+          webBaseUrl: groupChatWebBaseUrl(request.origin, scope),
           title: opened.detail.title ?? "",
           // Without a known home a home course comes out scoped ("t:o:42") where the catalogue and the
           // chat list name it "42". The scoped form still names the course exactly to the server, so
@@ -765,7 +835,10 @@ export function make(input: {
               ? { method: "PATCH", suffix: "", body: { title: action.title } }
               : action.type === "add"
                 ? { method: "POST", suffix: "/participants", body: { userIds: action.userIds } }
-                : { method: "DELETE", suffix: `/participants/${action.userId}`, body: undefined }
+                : action.type === "remove"
+                  ? { method: "DELETE", suffix: `/participants/${action.userId}`, body: undefined }
+                  : // Whose card it is, and whether the chat still takes a withdrawal, is the gateway's to decide.
+                    { method: "POST", suffix: `/cards/${action.messageId}/withdraw`, body: undefined }
     yield* Effect.tryPromise({
       try: (signal) =>
         fetchGroupResource(
@@ -803,6 +876,88 @@ export function make(input: {
           ),
         )
         return groupChatID(org, result.publicSessionId)
+      },
+      catch: asError,
+    })
+  })
+
+  /**
+   * Opens the caller's group's task chat at a Jolli Code task of a group assignment, the gateway making it the first
+   * time a member opens it; answers its id. Anyone who is no member of a group in the assignment's set is answered 404.
+   */
+  const openTaskChat = Effect.fn("Jolli.groupChat.openTaskChat")(function* (
+    request: GatewayRequest,
+    courseId: string,
+    assignmentId: number,
+    partId: number,
+  ) {
+    const course = parseOrgScopedId(courseId)
+    if (!course) return yield* new JolliApiError({ path: "group-chat", status: 400, message: "Invalid course ID" })
+    return yield* Effect.tryPromise({
+      try: async (signal) => {
+        // Learned before the write, so a chat that was made is never answered as a failure.
+        const org = course.org ?? (await groupHome(request, signal))
+        const path = `/api/courses/${course.id}/group-chats/task-chat`
+        const result = Schema.decodeUnknownSync(Schema.Struct({ publicSessionId: Schema.String }))(
+          await groupJson(
+            await fetchGroupResource(
+              scopedRequest(request, course.org),
+              path,
+              "POST",
+              { assignmentId, partId },
+              signal,
+            ),
+            path,
+          ),
+        )
+        return groupChatID(org, result.publicSessionId)
+      },
+      catch: asError,
+    })
+  })
+
+  /**
+   * A classmate's Jolli Code session, read through a card in the task chat `chatID`: read only, and only what the
+   * gateway admits through the card, up to its cut on a frozen one. The chat only places the read in its org; the
+   * gateway decides who may read the session. Nothing is kept: every read asks the gateway again.
+   *
+   * ⚠ A refusal here speaks for the card, never for the chat: callers map it with {@link sharedSessionFailure}.
+   */
+  const readSharedSession = Effect.fn("Jolli.groupChat.readSharedSession")(function* (
+    request: GatewayRequest,
+    chatID: Jolli.GroupChatID,
+    sharedSessionID: Jolli.SharedSessionID,
+  ) {
+    const scoped = chatRequest(request, chatID).request
+    const path = `/api/agent/convos/${encodeURIComponent(sharedSessionID)}/open`
+    return yield* Effect.tryPromise({
+      try: async (signal): Promise<Jolli.SharedSessionRead> => {
+        const opened = Schema.decodeUnknownSync(SharedOpened)(
+          await groupJson(await fetchGroupResource(scoped, path, "GET", undefined, signal), path),
+        )
+        const read = "transcript" in opened ? opened.transcript : opened.detail
+        const openerText = "transcript" in opened ? opened.transcript.opener : opened.detail.config?.opener
+        const opener: Jolli.SharedSessionMessage[] = openerText?.trim()
+          ? [{ id: 0, role: "assistant", content: openerText, timestamp: read.createdAt ?? "" }]
+          : []
+        const messages = read.timeline.flatMap((item) =>
+          Option.toArray(Schema.decodeUnknownOption(SharedItem)(item))
+            // A round that only called tools leaves an answer with no words; there is nothing in it to read.
+            .filter((message) => message.content.trim() !== "")
+            .map((message) => ({
+              id: message.id,
+              role: message.role,
+              content: message.content,
+              timestamp: message.timestamp,
+            })),
+        )
+        return {
+          title: read.title ?? "",
+          ...(read.owner ? { ownerName: read.owner.name } : {}),
+          ...(read.courseAssistantName ? { assistantName: read.courseAssistantName } : {}),
+          ...(read.frozenAt ? { frozenAt: read.frozenAt } : {}),
+          messages: [...opener, ...messages],
+        }
       },
       catch: asError,
     })
@@ -856,6 +1011,8 @@ export function make(input: {
     listChats,
     performAction,
     createChat,
+    openTaskChat,
+    readSharedSession,
     people,
     postMessage,
     /** The credential owner calls this on sign-out or account replacement before serving the new account. */

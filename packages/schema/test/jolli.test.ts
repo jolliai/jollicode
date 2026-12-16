@@ -197,6 +197,10 @@ describe("Jolli contracts", () => {
       Jolli.Reference,
       Jolli.GroupChatAction,
       Jolli.GroupChatAnswer,
+      Jolli.SharedSessionID,
+      Jolli.SharedSessionRead,
+      Jolli.AssignmentChat,
+      Jolli.AssignmentSharedCard,
     ].map((schema) => schema.ast.annotations?.identifier ?? schema.ast.checks?.at(-1)?.annotations?.identifier)
     expect(identifiers.every((identifier) => typeof identifier === "string")).toBe(true)
     expect(new Set(identifiers).size).toBe(identifiers.length)

@@ -439,6 +439,18 @@ export const StudentAssignmentSubmission = Schema.Struct({
   othersSession: Schema.optionalKey(Schema.Boolean),
 })
 
+/**
+ * One of the student's own sessions shared into their group's task chat. jolliedu `StudentSharedSessionCard`.
+ *
+ * ⚠ `state` IS OPEN: a state this client has not heard of reads as frozen, so a new one never makes the assignment
+ * unreadable.
+ */
+const StudentSharedSessionCard = Schema.Struct({
+  publicSessionId: Schema.String,
+  state: Schema.String,
+  frozenAt: Schema.optional(Schema.String),
+})
+
 /** One agent part, from the student's side. jolliedu `StudentAgentTask`, trimmed. */
 export const StudentAssignmentAgentPart = Schema.Struct({
   id: Schema.Number,
@@ -460,6 +472,16 @@ export const StudentAssignmentAgentPart = Schema.Struct({
   optional: Schema.optional(Schema.Boolean),
   /** Null reads as no wait, so a defensive gateway default does not make the assignment unreadable. */
   orderWait: Schema.optional(Schema.NullOr(Jolli.TaskOrderWait)),
+  /**
+   * At group work, a Jolli Code task's group chat by its public id; null until a member opens it. Absent on any other
+   * task, and from a gateway that predates task chats.
+   */
+  groupChatId: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * At group work, the student's own cards standing in the task's group chat, oldest first. Absent on any other task,
+   * and from a gateway that predates hand-in snapshots.
+   */
+  myCards: Schema.optional(Schema.Array(StudentSharedSessionCard)),
 }).annotate({ identifier: "JolliApi.StudentAssignmentAgentPart" })
 
 export interface StudentAssignmentAgentPart extends Schema.Schema.Type<typeof StudentAssignmentAgentPart> {}

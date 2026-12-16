@@ -233,9 +233,19 @@ export const JolliHandler = HttpApiBuilder.group(Api, "server.jolli", (handlers)
       .handle("groupChat.list", (ctx) => group(groups.list(ctx.query.courseId)))
       .handle("groupChat.get", (ctx) => group(groups.get(ctx.params.chatID)))
       .handle("groupChat.create", (ctx) => group(groups.create({ ...ctx.payload, courseId: ctx.params.courseId })))
+      .handle("groupChat.openTask", (ctx) =>
+        group(groups.openTask(ctx.params.courseId, ctx.params.assignmentId, ctx.params.partId)),
+      )
       .handle("groupChat.people", (ctx) => group(groups.people(ctx.params.courseId)))
       .handle("groupChat.materials", (ctx) => group(groups.materials(ctx.params.courseId)))
       .handle("groupChat.post", (ctx) => group(groups.post(ctx.params.chatID, ctx.payload)))
+      // Read fresh on every call, and mapped on its own: a card the reader can't read never loses them the chat.
+      .handle("groupChat.sharedSession.get", (ctx) =>
+        group(groups.sharedSession(ctx.params.chatID, ctx.params.sharedSessionID)),
+      )
+      .handle("groupChat.card.withdraw", (ctx) =>
+        group(groups.action(ctx.params.chatID, { type: "withdraw", messageId: ctx.params.messageId })),
+      )
       .handle("groupChat.subscribe", (ctx) =>
         group(
           streams
