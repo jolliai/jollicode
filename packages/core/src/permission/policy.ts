@@ -75,11 +75,25 @@ export function fallback(base: Policy, secondary: Policy): Policy {
   return { _tag: "fallback", base, secondary }
 }
 
-function matchLast(rules: Permission.Ruleset, action: string, resource: string): Permission.Rule | undefined {
-  const ignoreCase = ignoresCase(action, resource)
-  return rules.findLast(
-    (rule) => Wildcard.match(action, rule.action) && Wildcard.match(resource, rule.resource, ignoreCase),
+export function matchResource(
+  action: string,
+  resource: string,
+  pattern: string,
+  format: "resource" | "action:resource" = "resource",
+) {
+  const match =
+    action === "external_directory" && process.platform !== "win32" && resource.startsWith("/")
+      ? Wildcard.matchRaw
+      : Wildcard.match
+  return match(
+    format === "action:resource" ? `${action}:${resource}` : resource,
+    pattern,
+    ignoresCase(action, resource),
   )
+}
+
+function matchLast(rules: Permission.Ruleset, action: string, resource: string): Permission.Rule | undefined {
+  return rules.findLast((rule) => Wildcard.match(action, rule.action) && matchResource(action, resource, rule.resource))
 }
 
 function evaluateRule(policy: Policy, action: string, resource: string): Permission.Rule | undefined {
@@ -89,9 +103,8 @@ function evaluateRule(policy: Policy, action: string, resource: string): Permiss
     case "override":
       return matchLast(policy.next, action, resource) ?? evaluateRule(policy.base, action, resource)
     case "restrict": {
-      const ignoreCase = ignoresCase(action, resource)
       const denied = policy.denies.findLast(
-        (rule) => Wildcard.match(action, rule.action) && Wildcard.match(resource, rule.resource, ignoreCase),
+        (rule) => Wildcard.match(action, rule.action) && matchResource(action, resource, rule.resource),
       )
       if (denied) return { action: denied.action, resource: denied.resource, effect: "deny" }
       return evaluateRule(policy.base, action, resource)

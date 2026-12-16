@@ -201,8 +201,11 @@ export type TuiInput = {
     interactiveCourseTask?: InteractiveCourseTask
     local?: boolean
     service?: {
+      fetch?: typeof fetch
       reconnect: (signal: AbortSignal) => Promise<Endpoint>
-      restart: (options?: { onReuse?: (version: string | undefined) => void }) => Promise<void>
+      restart?: (options?: { onReuse?: (version: string | undefined) => void }) => Promise<void>
+      /** A managed client verifies each request while its event stream is down. */
+      onStreamChange?: (active: boolean) => void
     }
   }
   args: Args
@@ -231,7 +234,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
   const options = {
     baseUrl: input.server.endpoint.url,
     headers,
-    fetch: noTimeoutFetch,
+    fetch: input.server.service?.fetch ?? noTimeoutFetch,
   }
   const api = OpenCode.make(options)
   // External plugins need an explicit opt-out; an unknown startup policy stays isolated.
@@ -250,10 +253,11 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
     ? {
         reconnect: async (signal: AbortSignal) => {
           const endpoint = await managed.reconnect(signal)
-          const next = { baseUrl: endpoint.url, headers: Service.headers(endpoint), fetch: noTimeoutFetch }
+          const next = { baseUrl: endpoint.url, headers: Service.headers(endpoint), fetch: options.fetch }
           return { api: OpenCode.make(next), url: endpoint.url, headers: next.headers }
         },
         restart: managed.restart,
+        onStreamChange: managed.onStreamChange,
       }
     : undefined
   const exit = {

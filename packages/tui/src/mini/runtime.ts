@@ -56,6 +56,7 @@ type RunRuntimeInput = {
   resolveSession: (sdk: RunInput["sdk"], signal: AbortSignal) => Promise<ResolvedSession>
   createSession?: CreateSession
   reconnect?: Reconnect
+  onStreamChange?: (active: boolean) => void
   files: RunInput["files"]
   initialInput?: string
   replay?: boolean
@@ -69,6 +70,7 @@ export type RunDeferredInput = {
   host: MiniHost
   sdk: RunInput["sdk"]
   reconnect?: Reconnect
+  onStreamChange?: (active: boolean) => void
   directory: string
   target: (sdk: RunInput["sdk"], signal: AbortSignal) => Promise<ResolvedSession>
   createSession?: CreateSession
@@ -275,7 +277,10 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
     onFormReply: async (next) => {
       if (state.demo?.formReply(next)) return
       try {
-        await state.sdk.session.form.reply(next, formRequestOptions(next.sessionID === "global" ? next.location : undefined))
+        await state.sdk.session.form.reply(
+          next,
+          formRequestOptions(next.sessionID === "global" ? next.location : undefined),
+        )
       } catch (error) {
         if (!formAlreadySettled(error)) throw error
       }
@@ -284,7 +289,10 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
     onFormCancel: async (next) => {
       if (state.demo?.formCancel(next)) return
       try {
-        await state.sdk.session.form.cancel(next, formRequestOptions(next.sessionID === "global" ? next.location : undefined))
+        await state.sdk.session.form.cancel(
+          next,
+          formRequestOptions(next.sessionID === "global" ? next.location : undefined),
+        )
       } catch (error) {
         if (!formAlreadySettled(error)) throw error
       }
@@ -547,6 +555,8 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
     modelLoadStarted = true
     return requestModelLoad()
   })
+  // A failed target is reported by ensureSession before the queue can await this parallel task.
+  void modelTask.catch(() => {})
   const rememberLocal = (commit: StreamCommit) => {
     const last = state.localRows.at(-1)
     if (
@@ -751,14 +761,6 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
     })
   }
 
-  if (input.demo) {
-    await firstPaint
-    if (!footer.isClosed) {
-      await ensureSession()
-      state.demo = await createDemo()
-    }
-  }
-
   let streamTask = deps.streamTransport
   const loadStreamTransport = () => {
     if (streamTask) return streamTask
@@ -786,6 +788,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
       const handle = await mod.createSessionTransport({
         sdk: state.sdk,
         reconnect: input.reconnect,
+        onStreamChange: input.onStreamChange,
         onClient: updateClient,
         readTextFile: input.host.files.readText,
         location: state.location,
@@ -1045,23 +1048,17 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
   }
 
   try {
-    if (input.demo) {
-      await firstPaint
-      if (footer.isClosed) return
-      await ensureStream()
-    } else {
-      void firstPaint
-        .then(() => {
-          if (footer.isClosed) {
-            return
-          }
-
-          return ensureStream()
-        })
-        .catch(() => {})
-    }
-
     try {
+      if (input.demo) {
+        await firstPaint
+        if (footer.isClosed) return
+        await ensureSession()
+        state.demo = await createDemo()
+        if (footer.isClosed) return
+        await ensureStream()
+      } else {
+        void firstPaint.then(() => (footer.isClosed ? undefined : ensureStream())).catch(() => {})
+      }
       await runQueue()
     } finally {
       if (resizeTimer) {
@@ -1100,6 +1097,7 @@ export async function runInteractiveDeferredMode(input: RunDeferredInput, deps?:
       tuiConfig: input.tuiConfig,
       config: input.config,
       reconnect: input.reconnect,
+      onStreamChange: input.onStreamChange,
       resolveSession: input.target,
       createSession: input.createSession,
       boot: async () => {

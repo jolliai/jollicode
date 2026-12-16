@@ -13,6 +13,7 @@ use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use tokio_tungstenite::tungstenite::error::ProtocolError;
@@ -84,6 +85,14 @@ pub struct Tungstenite;
 
 /// Opens the socket; two tasks move frames between it and the queues.
 pub async fn open<T: Frame>(url: Url, headers: Vec<(String, String)>) -> Result<Socket<T>, String> {
+    open_until(url, headers, CancellationToken::new()).await
+}
+
+pub(crate) async fn open_until<T: Frame>(
+    url: Url,
+    headers: Vec<(String, String)>,
+    invalidated: CancellationToken,
+) -> Result<Socket<T>, String> {
     let socket = connect(&url, &headers).await.map_err(|error| error.to_string())?;
     let (mut sink, mut stream) = socket.split();
     let (socket, remote) = pair::<T>();
@@ -108,13 +117,20 @@ pub async fn open<T: Frame>(url: Url, headers: Vec<(String, String)>) -> Result<
         }
         let _ = deliver.send(Incoming::Closed).await;
     };
-    tokio::spawn(read_until_closed(reader, writer));
+    tokio::spawn(invalidated.clone().run_until_cancelled_owned(read_until_closed(reader, writer)));
     tokio::spawn(async move {
         let _written = written;
-        while let Some(frame) = sent.recv().await {
-            if sink.send(frame.message()).await.is_err() {
-                return;
+        // Dropping the writer also stops the reader, even when the peer is silent.
+        let write = async {
+            while let Some(frame) = sent.recv().await {
+                sink.send(frame.message()).await?;
             }
+            Ok::<_, Error>(())
+        };
+        tokio::select! {
+            biased;
+            _ = invalidated.cancelled() => return,
+            result = write => if result.is_err() { return },
         }
         let closing = async {
             if let Some(close) = T::close() {

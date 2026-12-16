@@ -441,6 +441,17 @@ it.effect("replacing a managed service registration stops its owner and preserve
   }),
 )
 
+it.effect("a registration that loses the launcher's managed mark stops its managed owner", () =>
+  Effect.gen(function* () {
+    const service = yield* registered(true)
+    const { managed: _managed, ...unmarked } = JSON.parse(yield* service.fileSystem.readFileString(service.file))
+    expect(_managed).toBe(true)
+    yield* service.fileSystem.writeFileString(service.file, JSON.stringify(unmarked))
+    yield* service.stops
+    yield* service.cleanup
+  }),
+)
+
 // Real process: a server whose boot failed must still be watching its registration.
 test("deleting a failed service registration stops its owner", async () => {
   const service = await startManagedService("opencode-service-failed-delete-", true)
@@ -911,7 +922,7 @@ async function availablePort() {
 }
 
 /** A registration watched in-process. `stops` advances the test clock until the watch shuts the server down. */
-const registered = Effect.fnUntraced(function* () {
+const registered = Effect.fnUntraced(function* (managed = false) {
   const fileSystem = yield* FileSystem.FileSystem
   const file = path.join(yield* fileSystem.makeTempDirectoryScoped(), "service-local.json")
   const stopped = yield* Deferred.make<void>()
@@ -920,6 +931,7 @@ const registered = Effect.fnUntraced(function* () {
     password: "secret",
     id: "owner",
     file,
+    managed,
     shutdown: Deferred.succeed(stopped, undefined).pipe(Effect.asVoid),
   })
   // Let the watch's immediate first check read the intact file, so the damage is found by a scheduled check.

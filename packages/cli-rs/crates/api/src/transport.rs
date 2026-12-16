@@ -61,10 +61,28 @@ impl std::fmt::Debug for Response {
     }
 }
 
+/// Lifetimes shared by a managed client's HTTP requests and its independently opened sockets.
+#[derive(Clone, Default)]
+pub struct ManagedRoute {
+    /// Cancelled before rechecking the policy. Covers new requests, streams and socket retries.
+    pub invalidated: tokio_util::sync::CancellationToken,
+    /// An already attached terminal survives a successful recheck of the same endpoint.
+    pub terminals: tokio_util::sync::CancellationToken,
+    /// Likewise a request already sent, and its response body: the server may still be acting on it, so
+    /// failing it would invite a retry that runs it twice.
+    pub requests: tokio_util::sync::CancellationToken,
+}
+
 /// Sends requests. The `reqwest` implementation talks to a server; tests and P-APP use in-memory ones.
 pub trait Transport: Send + Sync {
     /// Sends `request`. An error is a transport failure (no response), described as text.
     fn send(&self, request: Request) -> BoxFuture<'_, Result<Response, String>>;
+
+    /// A managed connection invalidates its requests and side channels when verification restarts.
+    /// A cancelled token means no new traffic can use this route until reconnected.
+    fn managed_route(&self) -> Option<ManagedRoute> {
+        None
+    }
 
     /// Where a request to `url` would go now. A transport that follows a restarted service maps it to the
     /// service's current address; sockets opened beside the transport use this.

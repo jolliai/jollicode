@@ -10,6 +10,7 @@ use futures_util::future::join_all;
 use opencode_api::transport::Transport;
 use opencode_local::registration::{self, Registration};
 
+use crate::connect::check_managed;
 use crate::contender::{Delays, Pool};
 use crate::discover;
 use crate::handoff;
@@ -150,7 +151,14 @@ impl Run<'_> {
             None => Probe { service: None, timed_out: false },
         };
         match (&info, probe.timed_out) {
-            (Some(info), true) => self.unresponsive(info).await?,
+            (Some(info), true) => {
+                self.unresponsive(info).await?;
+                // A pinned owner must be confirmed gone before recruiting. After cleanup, rediscover
+                // first so a successor is respected and an empty channel incurs no spawn delay.
+                if info.gateway_pinned {
+                    return Ok(None);
+                }
+            }
             _ => self.timeouts = None,
         }
         // Only a service registered in `file` before this call started one is held to the version (TS checks its own
@@ -176,6 +184,16 @@ impl Run<'_> {
                 Decision::Replace { handoff } => {
                     if let Some(refusal) = probe::managed_refusal(service.registration.managed, self.options.managed) {
                         return Err(Error(refusal.to_owned()));
+                    }
+                    if service.registration.gateway_pinned {
+                        return Err(Error(probe::GATEWAY_PIN_REFUSAL.to_owned()));
+                    }
+                    // A ready service must confirm this launcher's policy version. A starting or failed service
+                    // cannot serve its policy, so the managed registration determines whether it may be replaced.
+                    if self.options.managed && handoff {
+                        check_managed(self.transport.clone(), &service.endpoint)
+                            .await
+                            .map_err(|error| Error(error.message))?;
                     }
                     self.replace(&service, handoff).await;
                     Ok(None)
@@ -209,6 +227,14 @@ impl Run<'_> {
         if count < UNRESPONSIVE {
             return Ok(());
         }
+        if info.gateway_pinned {
+            stop::discard_exited(&self.options.file, info, self.options.managed)
+                .await
+                .map_err(|error| Error(error.to_string()))?;
+            self.pool.evict(info.pid);
+            self.timeouts = None;
+            return Ok(());
+        }
         if !self.pool.owns(info.pid) && stop::running(info.pid) {
             return Err(Error(format!(
                 "Background service at {} (pid {}) is not responding. Stop it with `opencode service stop`, or pass --server.",
@@ -233,7 +259,14 @@ impl Run<'_> {
             log::warn!("Background service is not ready; replacement cannot preserve persistent terminals");
         }
         let pty = if handoff { stop::Pty::Handoff } else { stop::Pty::Clear };
-        if let Err(error) = stop::stop(self.transport.clone(), &self.options.file, pty, self.options.timing.stop).await
+        if let Err(error) = stop::stop_registered(
+            self.transport.clone(),
+            &self.options.file,
+            Some(&service.registration),
+            pty,
+            self.options.timing.stop,
+        )
+        .await
         {
             log::warn!("failed to stop the background service of another version: {error}");
         }

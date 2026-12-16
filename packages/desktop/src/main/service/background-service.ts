@@ -79,6 +79,7 @@ const probe = Effect.fn("BackgroundService.probe")(function* () {
 const ensure = Effect.fn("BackgroundService.ensure")(function* (mode: BackgroundServiceMachine.ConnectMode) {
   const runFork = Effect.runForkWith(yield* Effect.context<FileSystem.FileSystem | Path.Path>())
   const setup = yield* prepare()
+  const gatewayArguments = DesktopGatewayPin.serviceArguments()
 
   const service = yield* Effect.tryPromise(() =>
     setup.client.Service.ensure({
@@ -87,6 +88,7 @@ const ensure = Effect.fn("BackgroundService.ensure")(function* (mode: Background
       allowReplacement: setup.allowReplacement,
       reconnect: mode === "reconnect",
       coordinatedReplacement: true,
+      gatewayPinned: gatewayArguments.length !== 0,
       // A fixed port makes a second contender fail to bind and back off; port 0 never collides, so two
       // services could boot against the same database.
       command: [
@@ -94,7 +96,7 @@ const ensure = Effect.fn("BackgroundService.ensure")(function* (mode: Background
         "serve",
         "--service",
         ...(setup.isolated ? ["--hostname", "0.0.0.0", "--port", String(0x0c0c)] : []),
-        ...DesktopGatewayPin.serviceArguments(),
+        ...gatewayArguments,
       ],
       onStart: (reason, previousVersion) =>
         runFork(Effect.logInfo("v2 CLI background service starting", { reason, previousVersion })),

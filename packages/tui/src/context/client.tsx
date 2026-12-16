@@ -3,7 +3,7 @@ import type { Jolli } from "@opencode/schema/jolli"
 import { createHostExtension, emptyHostExtension } from "./host-extension"
 import { createClientConnection, createPersistentPtyClient } from "@opencode/client/solid"
 import { createGlobalEmitter } from "@solid-primitives/event-bus"
-import { onCleanup, useContext } from "solid-js"
+import { createEffect, onCleanup, useContext } from "solid-js"
 import { createSimpleContext } from "./helper"
 import { createMediaCache } from "../util/media"
 import { useLog } from "./log"
@@ -11,7 +11,8 @@ import { readIsolation } from "../isolation"
 
 type ManagedService = {
   reconnect: (signal: AbortSignal) => Promise<{ api: OpenCodeClient; url?: string; headers?: Record<string, string> }>
-  restart: (options?: { onReuse?: (version: string | undefined) => void }) => Promise<void>
+  restart?: (options?: { onReuse?: (version: string | undefined) => void }) => Promise<void>
+  onStreamChange?: (active: boolean) => void
 }
 
 type ClientEventMap = { [Type in OpenCodeEvent["type"]]: Extract<OpenCodeEvent, { type: Type }> }
@@ -76,6 +77,12 @@ export const {
       },
       log,
     })
+
+    // While no event stream is up, nothing reports an owner change, so the managed transport verifies each request.
+    // The effect first runs after mount; requests made before then are verified too.
+    const onStreamChange = service?.onStreamChange
+    onStreamChange?.(false)
+    if (onStreamChange) createEffect(() => onStreamChange(connection.status() === "connected"))
 
     onCleanup(() => {
       events.clear()

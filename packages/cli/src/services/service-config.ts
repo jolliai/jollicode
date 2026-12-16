@@ -532,6 +532,8 @@ export const discoverOneOff = Effect.fnUntraced(function* (checkVersion: boolean
       )
     }
     if (version && (found.version === undefined || !version(found.version))) continue
+    if (ManagedLauncher.requested())
+      yield* Service.verifyReady(candidate, { info: owner, endpoint: found.endpoint }, ManagedLauncher.check)
     // The managed client may reserve a replacement while the legacy health request is in flight.
     const latest = current ? undefined : yield* readRegistration(file)
     if (latest?.pending && (yield* ownerStillRunning(latest))) return yield* onReplacement()
@@ -593,12 +595,16 @@ export const options = Effect.fnUntraced(function* (
   input: { readonly checkVersion?: boolean; readonly file?: string } = {},
 ) {
   const requirements = ServiceVersion.requirements(OPENCODE_VERSION)
+  const managed = ManagedLauncher.requested()
   return {
     file: input.file ?? (yield* registrationFile()),
     version: input.checkVersion ? requirements.version : undefined,
     allowReplacement: requirements.allowReplacement,
     // JOLLI: a managed launcher and an ordinary client never replace each other's service.
-    managed: ManagedLauncher.requested(),
+    managed,
+    // Verify both the owner we replace and the final service, including same-version reuse.
+    verifyReady: managed ? ManagedLauncher.check : undefined,
+    verifyReadyReplacement: managed ? ManagedLauncher.check : undefined,
     ...ownerChecks,
     env: processEnv((yield* read()).env),
     command: [...selfCommand(), "serve", "--service"],
@@ -714,7 +720,8 @@ export const set = Effect.fn("cli.service-config.set")(function* (key: string, v
   switch (selected) {
     case "disabled": {
       if (value !== "true" && value !== "false") throw new Error("Disabled must be true or false")
-      if (value === "true") yield* Service.stop(yield* options())
+      // A deliberate stop: no successor is started, so only the managed launcher boundary applies.
+      if (value === "true") yield* Service.stopOwn(yield* options())
       yield* write({ ...(yield* read()), disabled: value === "true" })
       return
     }
@@ -722,29 +729,31 @@ export const set = Effect.fn("cli.service-config.set")(function* (key: string, v
       if (value !== "true" && value !== "false") throw new Error("Remote must be true or false")
       const stopOptions = yield* options()
       // A tunnel that cannot be created leaves remote access off instead of a service that keeps retrying.
-      if (value === "true") yield* RemoteTunnel.ensure()
-      yield* Service.stop(stopOptions)
       if (value === "true") {
+        yield* RemoteTunnel.ensure()
+        // pair --remote immediately ensures a new service after enabling the route.
+        yield* Service.stopForReplacement(stopOptions)
         yield* remote()
         return
       }
+      yield* Service.stopForReplacement(stopOptions)
       yield* disableRemote()
       return
     }
     case "hostname": {
-      yield* Service.stop(yield* options())
+      yield* Service.stopForReplacement(yield* options())
       yield* write({ ...(yield* read()), hostname: value })
       return
     }
     case "port": {
       const port = Number(value)
       if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("Port must be between 1 and 65535")
-      yield* Service.stop(yield* options())
+      yield* Service.stopForReplacement(yield* options())
       yield* write({ ...(yield* read()), port })
       return
     }
     case "password": {
-      yield* Service.stop(yield* options())
+      yield* Service.stopForReplacement(yield* options())
       yield* password(value)
       return
     }
@@ -753,7 +762,7 @@ export const set = Effect.fn("cli.service-config.set")(function* (key: string, v
       // Refused before stopping anything: the service would never read it.
       if (launchOnly(value))
         throw new Error(`${value} comes from the process that starts the service and cannot be saved for it`)
-      yield* Service.stop(yield* options())
+      yield* Service.stopForReplacement(yield* options())
       const existing = yield* read()
       yield* write({ ...existing, env: { ...existing.env, [value]: nestedValue } })
       return
@@ -767,7 +776,7 @@ export const set = Effect.fn("cli.service-config.set")(function* (key: string, v
         })
       )
         throw new Error("CORS must be a comma-separated list of HTTP(S) origins without paths or trailing slashes")
-      yield* Service.stop(yield* options())
+      yield* Service.stopForReplacement(yield* options())
       yield* write({ ...(yield* read()), cors })
       return
     }
@@ -784,31 +793,31 @@ export const unset = Effect.fn("cli.service-config.unset")(function* (key: strin
       return
     }
     case "remote": {
-      yield* Service.stop(yield* options())
+      yield* Service.stopForReplacement(yield* options())
       yield* disableRemote()
       return
     }
     case "hostname": {
-      yield* Service.stop(yield* options())
+      yield* Service.stopForReplacement(yield* options())
       const { hostname: _hostname, ...next } = yield* read()
       yield* write(next)
       return
     }
     case "port": {
-      yield* Service.stop(yield* options())
+      yield* Service.stopForReplacement(yield* options())
       const { port: _port, ...next } = yield* read()
       yield* write(next)
       return
     }
     case "password": {
-      yield* Service.stop(yield* options())
+      yield* Service.stopForReplacement(yield* options())
       const { password: _password, ...next } = yield* read()
       yield* write(next)
       return
     }
     case "env": {
       if (name === undefined) throw new Error("Usage: jollicode service unset env <key>")
-      yield* Service.stop(yield* options())
+      yield* Service.stopForReplacement(yield* options())
       const existing = yield* read()
       const { [name]: _removed, ...env } = existing.env ?? {}
       const { env: _existingEnv, ...rest } = existing
@@ -816,7 +825,7 @@ export const unset = Effect.fn("cli.service-config.unset")(function* (key: strin
       return
     }
     case "cors": {
-      yield* Service.stop(yield* options())
+      yield* Service.stopForReplacement(yield* options())
       const { cors: _cors, ...next } = yield* read()
       yield* write(next)
       return

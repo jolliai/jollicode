@@ -6,6 +6,7 @@ import { Effect, Schema } from "effect"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { serviceFixture } from "../../client/test/fixture/service-fixture"
 import { isolatedEnv } from "./fixture/environment"
 
 // JOLLI (decision Q3): real `serve --service` processes and CLI commands. A managed launcher never adopts or replaces
@@ -58,6 +59,31 @@ serviceTest(
   120_000,
 )
 
+serviceTest(
+  "managed service start and pair check the ready owner's policy before automatic replacement",
+  async () => {
+    await using home = await serviceHome()
+    await using fixture = await serviceFixture()
+    const old = fixture.spawn("managed-compatible", "2")
+    await fixture.waitForFile()
+    const before = await Bun.file(fixture.registration).text()
+    await Bun.write(home.registration, before)
+    for (const args of [["service", "start"], ["pair"]]) {
+      const result = await Bun.$`${process.execPath} ${'--define=OPENCODE_VERSION="2.2.0"'} ${home.entry} ${args}`
+        .env({ ...home.env, JOLLICODE_MANAGED_CLI: "1" })
+        .quiet()
+        .nothrow()
+      expect(result.stderr.toString()).toContain("enforces policy version 2")
+      expect(result.exitCode).not.toBe(0)
+      expect(await Bun.file(home.registration).text()).toBe(before)
+      expect(await Bun.file(fixture.registration + ".handoff-request").exists()).toBe(false)
+      expect(old.exitCode).toBeNull()
+      expect(old.signalCode).toBeNull()
+    }
+  },
+  120_000,
+)
+
 serviceTest("a service takes the gateway pin its CLI was built with, and no other", async () => {
   await using home = await serviceHome()
   const serve = (pin: string | undefined) =>
@@ -86,7 +112,10 @@ serviceTest("a service takes the gateway pin its CLI was built with, and no othe
     while (!(await Bun.file(home.registration).exists()) && child.exitCode === null && Date.now() < deadline)
       await Bun.sleep(100)
     expect(child.exitCode).toBeNull()
-    expect((await registered(home)).pid).toBe(child.pid)
+    const info = await registered(home)
+    expect(info.pid).toBe(child.pid)
+    expect(info.gatewayPinned).toBe(true)
+    expect(await Bun.file(home.registration).text()).not.toContain("https://gw.example")
     await stop(home)
   } finally {
     child.kill()

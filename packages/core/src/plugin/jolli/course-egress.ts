@@ -8,7 +8,7 @@ import { parseCourseBinding } from "@opencode/jolli/org-scoped-id"
 import type { SessionRequestEnvelope } from "@opencode/plugin/effect/session"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { Cause, Context, Effect, FiberSet, Layer, Result } from "effect"
+import { Cause, Clock, Context, Duration, Effect, FiberSet, Layer, Result } from "effect"
 import { Database } from "../../database/database.js"
 import { Flag } from "../../flag.js"
 import { Location } from "../../location.js"
@@ -37,6 +37,8 @@ import type { AccountIdentity } from "./gateway-auth.js"
 import { JolliHost } from "./host.js"
 import { JolliSessionBinding } from "./session-binding.js"
 import { childReceiptTag, type ChildReceipt } from "./egress-child-receipt.js"
+
+type GatewayWait = <A>(effect: Effect.Effect<A>, unavailable: NoInfer<A>) => Effect.Effect<A>
 
 interface AcceptedResponse {
   readonly envelope: SessionRequestEnvelope
@@ -181,6 +183,12 @@ export const registerOutletChecks = Effect.fn("JolliCourseEgress.registerOutletC
   )
 })
 
+/**
+ * Bounds the `x-jolli-egress` header parsed. Its fields together reach about 375 characters (mode, a 16 hex rules
+ * revision, a 32 byte key, a 16 hex `org` and an `org_grant` of up to 256), so a cap at 256 dropped valid headers.
+ */
+const MAX_EGRESS_HEADER = 1024
+
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -279,8 +287,9 @@ export const layer = Layer.effect(
       payload: Payload | undefined,
       stepMode: EgressMode,
       ensureRules: JolliEgressSteps.Receipt["ensureRules"],
+      wait: GatewayWait,
     ): Effect.fn.Return<ScanResult | undefined> {
-      const org = yield* egressOrg(receipt.binding)
+      const org = yield* wait(egressOrg(receipt.binding), "unknown")
       if (org === "none") return
       const mode = stepMode === "unknown" ? undefined : stepMode
       // The table is no part of a data rule's match: the bundled one says what a call is if the step's is not at hand.
@@ -292,11 +301,13 @@ export const layer = Layer.effect(
       if (!rules) return { type: "unchecked", mode }
       const texts = Result.try(() => dataRuleTexts(payload, rules))
       if (Result.isFailure(texts)) return { type: "unchecked", mode }
+      // A shell command the engine cannot read is never refused for a data rule, as at the gateway, which records it.
+      // That leaves nothing out: the session gate refuses every shell command in a course session, readable or not.
       if (texts.success === "not-outlet" || texts.success === "unreadable") return
       if (yield* isClosed(envelope, receipt)) return { type: "closed", mode }
       if (texts.success === "unchecked" || org === "unknown") return { type: "unchecked", mode }
       if (org.grant === undefined || !receipt.deviceSet) return { type: "unchecked", mode, reason: "data-rule-grant" }
-      const set = yield* receipt.deviceSet(org.revision, org.grant)
+      const set = yield* wait(receipt.deviceSet(org.revision, org.grant), "unavailable")
       if (set === "unavailable") return { type: "unchecked", mode, reason: "data-rule-unavailable" }
       if (set === "rejected") return { type: "unchecked", mode, reason: "data-rule-rejected" }
       const matched = texts.success
@@ -415,7 +426,9 @@ export const layer = Layer.effect(
           agent: target.assistantId,
         }
         const parsed =
-          input.header !== undefined && input.header.length <= 256 ? parseEgressHeader(input.header) : undefined
+          input.header !== undefined && input.header.length <= MAX_EGRESS_HEADER
+            ? parseEgressHeader(input.header)
+            : undefined
         // Without the header only the session form of the mode lookup can say which mode and device set it was
         // admitted with. The step has no key, so no Code Mode receipt can be signed for it.
         const recheck =
@@ -597,12 +610,30 @@ export const layer = Layer.effect(
         if (!envelope) return
         const receipt = yield* currentReceipt(envelope)
         if (!receipt) return { type: "unchecked" }
+        // The session lookup and both rule downloads share the longest existing single lookup budget. Sharing it never
+        // starves the built-in check of its table, so it keeps no floor of its own: a step with the header reads its
+        // mode from the header, and its table resolves before any device set download; a step without the header has
+        // no table at all (`rules` is ""), so the built-in check is unchecked whatever the budget. An unchecked call
+        // still sends nothing: Code Mode HTTP is denied without a signed child receipt, and every other course outlet
+        // (shell, webfetch, websearch) is refused by the session gate whatever this check says.
+        const deadline = (yield* Clock.currentTimeNanos) + Duration.toNanosUnsafe(Duration.seconds(8))
+        const wait: GatewayWait = (lookup, unavailable) =>
+          Effect.flatMap(Clock.currentTimeNanos, (now) =>
+            now >= deadline
+              ? Effect.succeed(unavailable)
+              : lookup.pipe(
+                  Effect.timeoutOrElse({
+                    duration: Duration.nanos(deadline - now),
+                    orElse: () => Effect.succeed(unavailable),
+                  }),
+                ),
+          )
         // A headerless step's mode is the session lookup's; it has no table to authorize a call by.
-        const mode = yield* egressMode(receipt.binding)
+        const mode = yield* wait(egressMode(receipt.binding), "unknown")
         // Both checks read the step's table: one lookup, and its wait, serves them both.
-        const ensureRules = receipt.ensureRules && (yield* Effect.cached(receipt.ensureRules))
+        const ensureRules = receipt.ensureRules && (yield* Effect.cached(wait(receipt.ensureRules, "unavailable")))
         // The institution's data rules apply under every mode, before the built-in check.
-        const ruled = yield* dataRules(envelope, receipt, payload, mode, ensureRules)
+        const ruled = yield* dataRules(envelope, receipt, payload, mode, ensureRules, wait)
         if (ruled && ruled.type !== "unchecked") return ruled
         const checked = yield* builtIn(envelope, receipt, payload, mode, ensureRules)
         if (!ruled) return checked

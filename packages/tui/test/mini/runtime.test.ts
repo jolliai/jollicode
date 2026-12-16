@@ -256,6 +256,59 @@ describe("run interactive runtime", () => {
     await task
   })
 
+  test.each([{ demo: false }, { demo: true }])(
+    "waits for terminal cleanup before reporting initial target failure once (demo $demo)",
+    async ({ demo }) => {
+      const refusal = new Error("Managed service policy refused")
+      const target = mock(async () => {
+        throw refusal
+      })
+      const closing = defer<void>()
+      const release = defer<void>()
+      const close = mock(async () => {
+        closing.resolve()
+        await release.promise
+      })
+      const task = runInteractiveDeferredMode(
+        {
+          host: host(),
+          sdk: OpenCode.make({ baseUrl: "https://opencode.test" }),
+          directory: "/tmp",
+          target,
+          demo,
+          agent: "build",
+          model: undefined,
+          variant: undefined,
+          files: [],
+        },
+        {
+          createRuntimeLifecycle: async () => ({
+            footer: footer(),
+            onResize: () => () => {},
+            refreshTheme() {},
+            setTitle() {},
+            resetForReplay: async () => {},
+            close,
+          }),
+        },
+      )
+      const settled = task.then(
+        () => "fulfilled",
+        () => "rejected",
+      )
+      await Promise.race([closing.promise, settled])
+      const beforeRelease = await Promise.race([
+        settled,
+        new Promise((resolve) => setImmediate(() => resolve("pending"))),
+      ])
+      release.resolve()
+      await expect(task).rejects.toBe(refusal)
+      expect(target).toHaveBeenCalledTimes(1)
+      expect(close).toHaveBeenCalledTimes(1)
+      expect(beforeRelease).toBe("pending")
+    },
+  )
+
   test("resolves the deferred session only after first paint", async () => {
     const sdk = OpenCode.make({ baseUrl: "https://opencode.test" })
     const lifecycleStarted = defer<void>()

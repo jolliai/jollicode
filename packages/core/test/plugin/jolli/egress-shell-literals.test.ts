@@ -331,7 +331,7 @@ describe("shell outlet classification", () => {
     },
   )
 
-  it("resolves a working directory near the literal limit in linear time", () => {
+  it("classifies local paths and paths with parent segments near the literal limit", () => {
     const depth = Math.floor((MAX_LITERAL_SHELL_CHARS - 16) / 2)
     const local = `/${"a/".repeat(depth)}.`
     expect(outletOf("bash", { command: "pwd", workdir: local }, rules)?.shell?.opaque).toBe(false)

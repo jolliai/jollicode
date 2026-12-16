@@ -1,8 +1,8 @@
 //! Service lifecycle tests share the TypeScript client's fake service and accelerated clock.
 #![cfg(unix)]
 
-use opencode_api::transport::{Reqwest, Transport};
-use opencode_local::paths::Paths;
+use opencode_api::transport::{BoxFuture, Request, Reqwest, Response, Transport};
+use opencode_local::{paths::Paths, registration};
 use opencode_service::connect::{self, Connection, Env};
 use opencode_service::contender::Delays;
 use opencode_service::ensure::{self, Ensured, Options, Timing};
@@ -463,6 +463,165 @@ async fn leaves_an_unresponsive_service_it_did_not_start_running() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn timeout_recovery_discards_a_pinned_registration_without_signalling_a_reused_pid() {
+    needs_bun!();
+    let mut fixture = Fixture::new();
+    let other = fixture.spawn("hanging", &[]);
+    fixture.wait_for_file(&fixture.registration).await;
+    let mut info = fixture.info();
+    info["gatewayPinned"] = true.into();
+    let mut options = fixture.options(fixture.command("environment", &[]));
+    // The first two timeouts must not start a contender even when the spawn delay has elapsed.
+    options.timing.delays = Delays { spawn: Duration::ZERO, max_spawn: Duration::ZERO };
+    std::fs::write(&fixture.registration, info.to_string()).unwrap();
+    let (result, starts) = run_counting(&options).await;
+    assert_eq!(starts, 0);
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("Desktop gateway pin"), "{error}");
+    assert_eq!(fixture.info(), info);
+
+    info["processIdentity"] = "previous start".into();
+    std::fs::write(&fixture.registration, info.to_string()).unwrap();
+    let handoff = handoff::sidecar(&fixture.registration);
+    std::fs::write(&handoff, "stale").unwrap();
+    options.managed = true;
+    let (result, starts) = run_counting(&options).await;
+    assert_eq!(starts, 0);
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("was not started by the managed"), "{error}");
+    assert_eq!(fixture.info(), info);
+    assert_eq!(std::fs::read_to_string(&handoff).unwrap(), "stale");
+    assert!(fixture.starts().is_empty());
+
+    options.managed = false;
+    // A discarded registration must not make the next round wait for the incumbent's spawn delay.
+    options.timing.delays = Delays { spawn: options.timing.deadline, max_spawn: options.timing.deadline };
+    let ensured = run(&options).await.unwrap();
+    assert_ne!(ensured.service.registration.pid, other);
+    assert!(fixture.running(other));
+    assert!(!fixture.file(".signal").exists());
+    assert!(!handoff.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn discarding_an_exited_pin_owner_preserves_the_successors_ticket_and_registration() {
+    needs_bun!();
+    let mut fixture = Fixture::new();
+    let successor = fixture.spawn("pinned", &[]);
+    fixture.wait_for_file(&fixture.registration).await;
+    let current = fixture.info();
+    // Even if every other field matches, the old start identity belongs to a previous owner of the PID.
+    let mut old = registration::read(&fixture.registration).unwrap();
+    old.process_identity = Some("previous start".to_owned());
+    let handoff = handoff::sidecar(&fixture.registration);
+    std::fs::write(&handoff, "successor ticket").unwrap();
+
+    stop::discard_exited(&fixture.registration, &old, false).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&handoff).unwrap(), "successor ticket");
+    assert_eq!(fixture.info(), current);
+    assert!(fixture.running(successor));
+    assert!(!fixture.file(".signal").exists());
+}
+
+#[tokio::test]
+async fn an_unverified_pinned_owner_blocks_recovery_only_until_a_successor_is_registered() {
+    let dir = opencode_util::temp::tempdir().unwrap();
+    let file = dir.path().join("service.json");
+    let text = format!(r#"{{"url":"http://localhost","pid":{},"gatewayPinned":true}}"#, std::process::id());
+    let old = registration::Registration::parse(&text).unwrap();
+    let ticket = handoff::sidecar(&file);
+    std::fs::write(&ticket, "keep").unwrap();
+    assert!(matches!(stop::discard_exited(&file, &old, false).await, Err(stop::Error::Refused(_))));
+    std::fs::write(&file, &text).unwrap();
+    assert!(matches!(stop::discard_exited(&file, &old, false).await, Err(stop::Error::Refused(_))));
+
+    for (managed, pinned) in [(true, true), (false, false)] {
+        let mut next = old.clone();
+        next.managed = managed;
+        next.gateway_pinned = pinned;
+        std::fs::write(&file, serde_json::to_vec(&next).unwrap()).unwrap();
+        stop::discard_exited(&file, &old, false).await.unwrap();
+        assert_eq!(registration::read(&file), Some(next));
+        assert_eq!(std::fs::read_to_string(&ticket).unwrap(), "keep");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pinned_timeout_recovery_reports_a_registration_removal_failure_without_retrying() {
+    use std::os::unix::fs::PermissionsExt;
+
+    needs_bun!();
+    // Root bypasses directory permissions. The unit test also exercises the error without chmod.
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let mut fixture = Fixture::new();
+    let other = fixture.spawn("hanging", &[]);
+    fixture.wait_for_file(&fixture.registration).await;
+    let mut info = fixture.info();
+    info["gatewayPinned"] = true.into();
+    info["processIdentity"] = "previous start".into();
+    std::fs::write(&fixture.registration, info.to_string()).unwrap();
+    let requests = fixture.file(".requests");
+    std::fs::write(&requests, "").unwrap();
+    let options = fixture.options(fixture.command("environment", &[]));
+    let dir = fixture.dir.path();
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let (result, starts) = run_counting(&options).await;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("remove the previous service registration"), "{error}");
+    let count = || std::fs::read_to_string(&requests).unwrap().lines().count();
+    until(|| count() >= 3, "three requests").await;
+    assert_eq!(count(), 3);
+    assert_eq!(starts, 0);
+    assert_eq!(fixture.info(), info);
+    assert!(fixture.running(other));
+}
+
+#[tokio::test]
+async fn a_directory_or_missing_ticket_does_not_block_pinned_recovery() {
+    let dir = opencode_util::temp::tempdir().unwrap();
+    let file = dir.path().join("service.json");
+    let text = format!(
+        r#"{{"url":"http://localhost","pid":{},"gatewayPinned":true,"processIdentity":"previous"}}"#,
+        std::process::id()
+    );
+    let old = registration::Registration::parse(&text).unwrap();
+    std::fs::write(&file, &text).unwrap();
+    let ticket = handoff::sidecar(&file);
+    std::fs::create_dir(&ticket).unwrap();
+    stop::discard_exited(&file, &old, false).await.unwrap();
+    assert!(!file.exists());
+    assert!(ticket.is_dir());
+
+    std::fs::remove_dir(&ticket).unwrap();
+    std::fs::write(&file, &text).unwrap();
+    stop::discard_exited(&file, &old, false).await.unwrap();
+    assert!(!file.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_refuses_a_fresh_registration_with_a_different_start_identity() {
+    needs_bun!();
+    let mut fixture = Fixture::new();
+    let other = fixture.spawn("compatible", &[]);
+    fixture.wait_for_file(&fixture.registration).await;
+    let mut info = fixture.info();
+    info["processIdentity"] = "previous start".into();
+    std::fs::write(&fixture.registration, info.to_string()).unwrap();
+    let handoff = handoff::sidecar(&fixture.registration);
+    std::fs::write(&handoff, "keep").unwrap();
+
+    let result = stop::stop(transport(), &fixture.registration, Pty::Clear, fast().stop).await;
+    assert!(matches!(result, Err(stop::Error::NotTheServer { pid, .. }) if pid == other));
+    assert!(fixture.running(other));
+    assert!(!fixture.file(".signal").exists());
+    assert_eq!(fixture.info(), info);
+    assert_eq!(std::fs::read_to_string(handoff).unwrap(), "keep");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn stop_signals_an_unresponsive_registered_service() {
     needs_bun!();
     let mut fixture = Fixture::new();
@@ -795,6 +954,79 @@ async fn a_restart_hands_persistent_terminals_to_the_next_service() {
     assert!(!handoff::sidecar(&fixture.registration).exists());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_preserves_the_successors_terminals_when_registration_changes_hands() {
+    needs_bun!();
+    const HANDOFF: &str = "/api/experimental/persistent-pty/handoff";
+    const SHUTDOWN: &str = "/api/experimental/persistent-pty/shutdown";
+    const SUCCESSOR_HANDOFF: &str = "successor's handoff record";
+
+    struct ReplaceRegistration {
+        transport: Arc<dyn Transport>,
+        file: PathBuf,
+        successor: registration::Registration,
+        after_response: Option<&'static str>,
+        requests: Mutex<Vec<String>>,
+    }
+
+    impl ReplaceRegistration {
+        fn replace(&self) {
+            std::fs::write(&self.file, serde_json::to_vec(&self.successor).unwrap()).unwrap();
+            std::fs::write(handoff::sidecar(&self.file), SUCCESSOR_HANDOFF).unwrap();
+        }
+    }
+
+    impl Transport for ReplaceRegistration {
+        fn send(&self, request: Request) -> BoxFuture<'_, Result<Response, String>> {
+            Box::pin(async move {
+                let path = request.url.path().to_owned();
+                if path == HANDOFF || path == SHUTDOWN {
+                    self.requests.lock().unwrap().push(path.clone());
+                }
+                let response = self.transport.send(request).await;
+                if self.after_response == Some(path.as_str()) {
+                    self.replace();
+                }
+                response
+            })
+        }
+    }
+
+    for (mode, pty, after_response, expected) in [
+        ("handoff", Pty::Handoff, None, &[][..]),
+        ("handoff", Pty::Clear, None, &[][..]),
+        ("handoff", Pty::Handoff, Some(HANDOFF), &[HANDOFF][..]),
+        ("handoff-broken", Pty::Handoff, Some(HANDOFF), &[HANDOFF][..]),
+        ("handoff-broken", Pty::Handoff, Some(SHUTDOWN), &[HANDOFF, SHUTDOWN][..]),
+    ] {
+        let mut fixture = Fixture::new();
+        let old = fixture.spawn(mode, &[]);
+        fixture.wait_for_file(&fixture.registration).await;
+        let original = registration::read(&fixture.registration).unwrap();
+        let mut successor = Fixture::new();
+        let next = successor.spawn("compatible", &[]);
+        successor.wait_for_file(&successor.registration).await;
+        let transport = Arc::new(ReplaceRegistration {
+            transport: transport(),
+            file: fixture.registration.clone(),
+            successor: registration::read(&successor.registration).unwrap(),
+            after_response,
+            requests: Mutex::new(Vec::new()),
+        });
+        if after_response.is_none() {
+            transport.replace();
+        }
+        stop::stop_registered(transport.clone(), &fixture.registration, Some(&original), pty, fast().stop)
+            .await
+            .unwrap();
+        assert_eq!(*transport.requests.lock().unwrap(), expected, "{mode} {pty:?} {after_response:?}");
+        assert_eq!(std::fs::read_to_string(handoff::sidecar(&fixture.registration)).unwrap(), SUCCESSOR_HANDOFF);
+        assert_eq!(registration::read(&fixture.registration).as_ref(), Some(&transport.successor));
+        assert!(fixture.running(old));
+        assert!(successor.running(next));
+    }
+}
+
 const STANDALONE: &str = r#"
 const server = Bun.serve({ port: 0, fetch: () => new Response("ok") })
 await Bun.write(process.argv[1], process.env.OPENCODE_PASSWORD ?? "")
@@ -893,6 +1125,118 @@ async fn connect_restarts_a_service_of_another_version_and_attaches_to_the_new_o
     assert_eq!(connection.endpoint.url, channel.fixture.info()["url"]);
     assert_eq!(status(&connection.endpoint.url).await["pid"], channel.fixture.pid());
     assert_eq!(spawned(&spawns), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_managed_launcher_leaves_a_service_running_when_its_policy_does_not_match() {
+    needs_bun!();
+    for (args, expected) in [(&[][..], "too old to report a managed policy"), (&["2"][..], "enforces policy version 2")]
+    {
+        let mut channel = Channel::new();
+        let old = channel.fixture.spawn("managed", args);
+        channel.fixture.wait_for_file(&channel.fixture.registration).await;
+        let registered = channel.fixture.info();
+        let (mut env, spawns) = restarting(&channel, "2.1.0-next.1", "failed");
+        env.managed = true;
+        let error = resolve_replacing(&channel, &env).await.unwrap_err().to_string();
+        assert!(error.contains(expected), "{error}");
+        assert_eq!(channel.fixture.info(), registered);
+        assert!(channel.fixture.running(old));
+        assert_eq!(spawned(&spawns), 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_managed_launcher_replaces_an_unready_managed_service_of_another_version() {
+    needs_bun!();
+    for mode in ["managed-failed", "managed-starting"] {
+        let mut channel = Channel::new();
+        let old = channel.fixture.spawn(mode, &[]);
+        channel.fixture.wait_for_file(&channel.fixture.registration).await;
+        let (mut env, spawns) = restarting(&channel, "2.1.0-next.1", "managed-compatible");
+        env.managed = true;
+        let connection = resolve_replacing(&channel, &env).await.unwrap();
+        channel.fixture.pids.push(channel.fixture.pid());
+        channel.fixture.exited(old).await;
+        assert_eq!(connection.version, "2.1.0-next.1");
+        assert_ne!(channel.fixture.pid(), old);
+        assert_eq!(spawned(&spawns), 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_managed_launcher_leaves_an_unready_unmanaged_service_running() {
+    needs_bun!();
+    for mode in ["starting", "failed-owner"] {
+        let mut channel = Channel::new();
+        let old = channel.fixture.spawn(mode, &[]);
+        channel.fixture.wait_for_file(&channel.fixture.registration).await;
+        let before = channel.fixture.info();
+        let (mut env, spawns) = restarting(&channel, "2.1.0-next.1", "managed-compatible");
+        env.managed = true;
+        let error = resolve_replacing(&channel, &env).await.unwrap_err().to_string();
+        assert!(error.contains("was not started by the managed launcher"), "{mode}: {error}");
+        assert_eq!(channel.fixture.info(), before, "{mode}");
+        assert!(channel.fixture.running(old), "{mode}");
+        assert_eq!(spawned(&spawns), 0, "{mode}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_leaves_a_desktop_gateway_pinned_service_running() {
+    needs_bun!();
+    let mut channel = Channel::new();
+    let old = channel.fixture.spawn("pinned", &[]);
+    channel.fixture.wait_for_file(&channel.fixture.registration).await;
+    let before = channel.fixture.info();
+    let (env, spawns) = restarting(&channel, "2.1.0-next.1", "compatible");
+    let error = resolve_replacing(&channel, &env).await.unwrap_err().to_string();
+    assert!(error.contains("uses a Desktop gateway pin"), "{error}");
+    assert_eq!(channel.fixture.info(), before);
+    assert!(channel.fixture.running(old));
+    assert_eq!(spawned(&spawns), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_replaces_an_ordinary_service_after_waiting_for_it_to_be_ready() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct ReleaseAfterWaiting {
+        transport: Arc<dyn Transport>,
+        release: PathBuf,
+        starting: AtomicUsize,
+    }
+
+    impl Transport for ReleaseAfterWaiting {
+        fn send(&self, request: Request) -> BoxFuture<'_, Result<Response, String>> {
+            Box::pin(async move {
+                let health = request.url.path() == "/api/info";
+                let response = self.transport.send(request).await?;
+                // Discovery and the first ensure probe both see the incumbent starting.
+                if health && response.status == 503 && self.starting.fetch_add(1, Ordering::SeqCst) == 1 {
+                    std::fs::write(&self.release, "").unwrap();
+                }
+                Ok(response)
+            })
+        }
+    }
+
+    needs_bun!();
+    let mut channel = Channel::new();
+    let old = channel.fixture.spawn("starting", &[]);
+    channel.fixture.wait_for_file(&channel.fixture.registration).await;
+    let (env, spawns) = restarting(&channel, "2.1.0-next.1", "compatible");
+    let transport = Arc::new(ReleaseAfterWaiting {
+        transport: transport(),
+        release: channel.fixture.file(".release"),
+        starting: AtomicUsize::new(0),
+    });
+    let options =
+        connect::Options { client_version: "2.1.0-next.1".to_owned(), replace: true, ..connect::Options::default() };
+    let connection = connect::resolve(transport, &channel.paths, &env, &options).await.unwrap();
+    assert_eq!(connection.version, "2.1.0-next.1");
+    assert_eq!(spawned(&spawns), 1);
+    channel.fixture.exited(old).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

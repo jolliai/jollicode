@@ -6,8 +6,9 @@ import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { App } from "@opencode/core/app"
 import { Config } from "@opencode/core/config"
-import type { Info } from "@opencode/schema/config"
+import { Info } from "@opencode/schema/config"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { ConfigManagedLauncher } from "@opencode/core/config/managed-launcher"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { Isolation } from "@opencode/core/isolation"
 import { Location } from "@opencode/core/location"
@@ -117,6 +118,20 @@ const load = (isolation: readonly string[]) =>
 
 // Creating file symlinks can require elevated privileges on Windows.
 const posix = process.platform === "win32" ? it.live.skip : it.live
+
+it.effect("keeps absolute project instructions and skills written under the canonical project path", () =>
+  Effect.sync(() => {
+    const root = { path: path.resolve("linked-project"), real: path.resolve("canonical-project") }
+    const rules = path.join(root.real, "RULES.md")
+    const skills = path.join(root.real, "skills")
+    const project = ConfigManagedLauncher.project(
+      new Info({ instructions: [rules, path.resolve("outside.md")], skills: [skills, path.resolve("outside-skills")] }),
+      root,
+    )
+    expect(project.instructions).toEqual([rules])
+    expect(project.skills).toEqual([skills])
+  }),
+)
 
 posix("drops project settings, limits project paths and provider options, and disables formatters when managed", () =>
   Effect.gen(function* () {

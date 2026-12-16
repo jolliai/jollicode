@@ -54,6 +54,19 @@ pub fn process_alive(pid: u32) -> bool {
     ok == 0 || code == STILL_ACTIVE as u32
 }
 
+/// Creation time as UTC DateTime ticks, matching the service registration written by the CLI.
+pub fn process_identity(pid: u32) -> Option<String> {
+    let process = open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?;
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: the process has query access, and the out-parameters outlive the call.
+    let ok = unsafe { GetProcessTimes(process.as_raw_handle(), &mut created, &mut exited, &mut kernel, &mut user) };
+    if ok == 0 {
+        return None;
+    }
+    let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+    Some((ticks + 504_911_232_000_000_000).to_string())
+}
+
 /// Ends process `pid` with exit code 1 (`TerminateProcess`, what libuv does for every signal but 0).
 pub fn terminate(pid: u32) -> io::Result<()> {
     let process = open(pid, PROCESS_TERMINATE)?;

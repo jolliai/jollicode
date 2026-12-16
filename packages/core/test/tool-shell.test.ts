@@ -2310,6 +2310,44 @@ describe("ShellTool", () => {
   )
 })
 
+describe("ShellTool implicit zsh", () => {
+  // A zsh the environment names, never one configured: only that default may turn into Bash, and only for the local
+  // course egress trial (ShellSelect's own tests cover the switch itself).
+  const implicitZsh = (dir: string) =>
+    Effect.acquireRelease(
+      Effect.promise(async () => {
+        const zsh = path.join(dir, "shells", "zsh")
+        await fs.mkdir(path.dirname(zsh), { recursive: true })
+        await fs.symlink("/bin/sh", zsh)
+        const previous = process.env.SHELL
+        process.env.SHELL = zsh
+        ShellSelect.resolve.reset()
+        return previous
+      }),
+      (previous) =>
+        Effect.sync(() => {
+          if (previous === undefined) delete process.env.SHELL
+          else process.env.SHELL = previous
+          ShellSelect.resolve.reset()
+        }),
+    )
+  ;(isWindows || !Bun.which("bash") ? it.live.skip : it.live)(
+    "keeps an implicit zsh outside the course egress trial",
+    () =>
+      withTempDir((tmp) => {
+        reset()
+        return withSession(tmp.path, (registry) =>
+          Effect.gen(function* () {
+            yield* implicitZsh(tmp.path)
+            yield* registry.reload()
+            const definition = (yield* toolDefinitions(registry)).find((tool) => tool.name === "shell")
+            expect(definition?.description).toContain("using zsh.")
+          }),
+        )
+      }),
+  )
+})
+
 describe("ShellTool startup code", () => {
   // Stand-ins for shells this machine may lack, as an absolute path the configuration names: the tcsh one prints what
   // `~/.tcshrc` would, and the zsh one does so unless started with `-f`, then runs the command under sh.

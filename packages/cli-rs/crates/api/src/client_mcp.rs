@@ -8,6 +8,7 @@ use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::ws::{self, BoxFuture, Incoming};
@@ -98,6 +99,15 @@ pub type Remote = ws::Remote<String>;
 /// Opens sockets with handshake headers: [`Tungstenite`] on the network, a closure in tests.
 pub trait Connector: Send + Sync {
     fn open(&self, url: Url, headers: Vec<(String, String)>) -> BoxFuture<Result<Socket, String>>;
+
+    fn open_until(
+        &self,
+        url: Url,
+        headers: Vec<(String, String)>,
+        _invalidated: CancellationToken,
+    ) -> BoxFuture<Result<Socket, String>> {
+        self.open(url, headers)
+    }
 }
 
 impl<F> Connector for F
@@ -114,6 +124,15 @@ impl Connector for Tungstenite {
     fn open(&self, url: Url, headers: Vec<(String, String)>) -> BoxFuture<Result<Socket, String>> {
         Box::pin(ws::open(url, headers))
     }
+
+    fn open_until(
+        &self,
+        url: Url,
+        headers: Vec<(String, String)>,
+        invalidated: CancellationToken,
+    ) -> BoxFuture<Result<Socket, String>> {
+        Box::pin(ws::open_until(url, headers, invalidated))
+    }
 }
 
 /// The socket URL: `location[directory]` and `name` set on the base URL's query.
@@ -129,9 +148,14 @@ pub fn endpoint(options: &Options) -> Url {
 /// A running connection. [`Connection::close`] or dropping it closes the socket and cancels a pending reconnect.
 pub struct Connection {
     stop: Option<oneshot::Sender<()>>,
+    invalidated: CancellationToken,
 }
 
 impl Connection {
+    pub fn invalidated(&self) -> bool {
+        self.invalidated.is_cancelled()
+    }
+
     pub fn close(mut self) {
         self.stop.take();
     }
@@ -145,14 +169,20 @@ impl Drop for Connection {
 
 /// `connectClientMcp`: opens the socket on the current tokio runtime and answers the server until closed.
 pub fn connect(options: Options, connector: Arc<dyn Connector>) -> Connection {
+    connect_until(options, connector, CancellationToken::new())
+}
+
+/// Stop the socket and its retries when the route supplying its credentials expires.
+pub fn connect_until(options: Options, connector: Arc<dyn Connector>, invalidated: CancellationToken) -> Connection {
     let (stop, mut stopped) = oneshot::channel::<()>();
-    tokio::spawn(async move {
+    let sockets = invalidated.clone();
+    let run = async move {
         let url = endpoint(&options);
         let mut delay = RECONNECT_MIN;
         loop {
             let opened = tokio::select! {
                 _ = &mut stopped => return,
-                opened = connector.open(url.clone(), options.headers.clone()) => opened,
+                opened = connector.open_until(url.clone(), options.headers.clone(), sockets.clone()) => opened,
             };
             match opened {
                 Ok(socket) => {
@@ -168,8 +198,16 @@ pub fn connect(options: Options, connector: Arc<dyn Connector>) -> Connection {
             }
             delay = (delay * 2).min(RECONNECT_MAX);
         }
+    };
+    let token = invalidated.clone();
+    tokio::spawn(async move {
+        tokio::select! {
+            biased;
+            _ = token.cancelled() => {}
+            _ = run => {}
+        }
     });
-    Connection { stop: Some(stop) }
+    Connection { stop: Some(stop), invalidated }
 }
 
 /// Answers requests on one socket until it ends (false) or the connection stops (true). Replies go out in the order
@@ -531,6 +569,59 @@ mod tests {
         for _ in 0..10 {
             tokio::task::yield_now().await;
         }
+    }
+
+    #[tokio::test]
+    async fn revocation_stops_the_mcp_writer_before_queued_replies_go_out() {
+        // Hold the actual writer queue so dropping the MCP task alone cannot pass this test.
+        struct Capture(mpsc::UnboundedSender<mpsc::Sender<String>>);
+
+        impl Connector for Capture {
+            fn open(&self, url: Url, headers: Vec<(String, String)>) -> BoxFuture<Result<Socket, String>> {
+                self.open_until(url, headers, CancellationToken::new())
+            }
+
+            fn open_until(
+                &self,
+                url: Url,
+                headers: Vec<(String, String)>,
+                invalidated: CancellationToken,
+            ) -> BoxFuture<Result<Socket, String>> {
+                let capture = self.0.clone();
+                Box::pin(async move {
+                    let socket = Tungstenite.open_until(url, headers, invalidated).await?;
+                    capture.send(socket.outgoing.clone()).unwrap();
+                    Ok(socket)
+                })
+            }
+        }
+
+        let (listener, url) = listen().await;
+        let (capture, mut writer) = mpsc::unbounded_channel();
+        let token = CancellationToken::new();
+        let _connection = connect_until(Options { url, ..quiet() }, Arc::new(Capture(capture)), token.clone());
+        let mut peer = Peer::accept(&listener).await;
+        let outgoing = writer.recv().await.unwrap();
+        outgoing.try_send("queued".into()).unwrap();
+        token.cancel();
+        let frame = tokio::time::timeout(Duration::from_secs(2), peer.socket.next()).await.unwrap();
+        assert!(!matches!(frame, Some(Ok(ws::Message::Text(_)))), "revoked MCP sent a queued reply");
+        assert!(outgoing.is_closed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn invalidating_a_managed_route_closes_mcp_and_stops_retries() {
+        let (connector, opened, mut remotes) = tracked();
+        let token = CancellationToken::new();
+        let connection = connect_until(quiet(), connector, token.clone());
+        let mut remote = remotes.recv().await.unwrap();
+        token.cancel();
+        settle().await;
+        assert!(connection.invalidated());
+        assert!(matches!(remote.sent.try_recv(), Err(mpsc::error::TryRecvError::Disconnected)));
+        tokio::time::advance(Duration::from_secs(10)).await;
+        settle().await;
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test(start_paused = true)]

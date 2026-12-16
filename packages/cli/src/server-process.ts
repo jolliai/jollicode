@@ -125,7 +125,13 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       const instanceID = randomUUID()
       const pending =
         registrationFile && replacement
-          ? yield* ServiceRegistration.reserve(registrationFile, instanceID, replacement)
+          ? yield* ServiceRegistration.reserve(
+              registrationFile,
+              instanceID,
+              replacement,
+              jolli.gatewayURL !== undefined,
+              jolli.managed === true,
+            )
           : undefined
       if (registrationFile && replacement && !pending) return
       // JOLLI: a migrated prod owner may use its old hashed port; do not open its DB merely because the port differs.
@@ -256,6 +262,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                         ? { port: interactionPort, sealedKey: interactionWindows.sealedKey }
                         : undefined,
                     managed: jolli.managed,
+                    gatewayPinned: jolli.gatewayURL !== undefined,
                     shutdown,
                   })
                   if (pending) yield* pending.close

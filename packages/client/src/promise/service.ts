@@ -1,12 +1,23 @@
 import { readFile, rm } from "node:fs/promises"
 import type { DiscoverOptions, Endpoint, Info, EnsureOptions, RestartOptions, StopOptions } from "../service.js"
-import { ServiceManagedError, ServiceReconnectEnv, ServiceReplacementEnv, ServiceVersionError } from "../service.js"
+import { ServiceReconnectEnv, ServiceReplacementEnv, ServiceVersionError } from "../service.js"
 import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
 import { ServiceStopIntent } from "../service-stop-intent.js"
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
-import { ServiceDefaults, decide, fallback, headers, probeResult, replacementRefusal, same } from "../service-probe.js"
+import {
+  type PinnedOwner,
+  ServiceDefaults,
+  decide,
+  fallback,
+  headers,
+  matchesRegistration,
+  probeResult,
+  recovery,
+  same,
+  verifyPinnedOwner,
+} from "../service-probe.js"
 
 export * from "../service.js"
 export { fallback, headers }
@@ -83,22 +94,34 @@ export async function ensure(
           count: timeouts !== undefined && same(timeouts.info, registration.info) ? timeouts.count + 1 : 1,
         }
         if (timeouts.count >= 3) {
-          const refusal = replacementRefusal(registration.info, registration.info.version, options)
-          if (refusal) throw refusal
-          announce("missing")
-          console.warn("Background service is unresponsive; recovery cannot preserve persistent terminals")
-          await PtyHandoff.clear(options.file ?? fallback())
-          await terminate(registration.info, options, timing)
-          pool.evict(registration.info.pid)
-          pool.recruitNow()
+          const decision = await recovery(registration.info, options)
           timeouts = undefined
+          if (decision === "exited") {
+            await stopRegistered(registration.info, { ...options, file, pty: "clear" }, timing, decision)
+            pool.evict(registration.info.pid)
+            continue
+          }
+          // An identity lookup can outlive the registration it checked, even when the lookup failed.
+          const current = await read(file)
+          if (current && !matchesRegistration(registration.info, current)) continue
+          if (decision instanceof Error) throw decision
+          if (!current) continue
+          console.warn("Background service is unresponsive; recovery cannot preserve persistent terminals")
+          await PtyHandoff.clear(file)
+          await terminate(registration.info, options, timing, decision)
+          pool.evict(registration.info.pid)
+          if (decision === "verified") continue
+          pool.recruitNow()
         }
       }
 
       if (registration.service === undefined) {
         const failed = pool.reap()
         if (failed !== undefined) throw failed
-        if (pool.shouldRecruit(registration.info !== undefined)) {
+        if (
+          !(registration.timedOut && registration.info?.gatewayPinned) &&
+          pool.shouldRecruit(registration.info !== undefined)
+        ) {
           announce("missing")
           pool.add(await spawnContender())
         }
@@ -126,7 +149,7 @@ export async function ensure(
             }
           }
           if (!options.coordinatedReplacement) {
-            await stop({ file: options.file, pty: decision.pty, allowReplacement: options.allowReplacement }).catch(
+            await stopRegistered(service.info, { ...options, file, pty: decision.pty }, timing).catch(
               (error: unknown) => {
                 if (error instanceof ServiceVersionError) throw error
               },
@@ -147,11 +170,23 @@ export async function stop(options: StopOptions = {}) {
   const file = options.file ?? fallback()
   const info = await read(options.file)
   if (info?.managed && options.keepManaged) return
+  await stopRegistered(info, { ...options, file }, ensureTiming(options))
+}
+
+async function stopRegistered(
+  info: Info | undefined,
+  options: StopOptions & { readonly file: string },
+  timing: EnsureTiming,
+  owner?: PinnedOwner,
+) {
   if (info && options.allowReplacement?.(info.version) === false) throw new ServiceVersionError()
-  // Publish before disconnecting any clients so their first reconnect sees the intent.
-  if (options.preventAutomaticRestart) await ServiceStopIntent.mark(file)
-  await prepareTerminals(file, info, options.pty)
-  if (info !== undefined) await terminate(info, options, ensureTiming(options))
+  // A deliberate stop applies to the channel even if the selected process has already exited.
+  if (options.preventAutomaticRestart) await ServiceStopIntent.mark(options.file)
+  const current = await read(options.file)
+  if (!matchesRegistration(info, current)) return
+  if (owner === "exited") await PtyHandoff.discard(options.file)
+  else await prepareTerminals(options.file, info, options.pty)
+  if (info !== undefined) await terminate(info, options, timing, owner)
 }
 
 async function prepareTerminals(file: string, info?: Info, pty?: StopOptions["pty"]) {
@@ -166,16 +201,23 @@ async function prepareTerminals(file: string, info?: Info, pty?: StopOptions["pt
 /** Restart only an owner this client can replace; otherwise reuse or reject it through ensure. */
 export async function restart(options: RestartOptions = {}) {
   const info = await read(options.file)
-  const refusal = info && replacementRefusal(info, info.version, options)
-  // JOLLI: a restart would hand the service to the other side of the managed launcher boundary.
-  if (refusal instanceof ServiceManagedError) throw refusal
-  if (refusal) {
+  const decision = info && (await recovery(info, options))
+  if (decision instanceof Error) {
+    const current = await read(options.file)
+    if (info && current && !matchesRegistration(info, current)) return ensure(options)
+    if (!(decision instanceof ServiceVersionError)) throw decision
     const endpoint = await ensure(options)
     const owner = await read(options.file)
-    if (owner && same(info, owner) && endpoint.url === info.url) options.onReuse?.(info.version)
+    if (info && owner && same(info, owner) && endpoint.url === info.url) options.onReuse?.(info.version)
     return endpoint
   }
-  await stop({ ...options, pty: options.pty ?? "clear" }).catch((error: unknown) => {
+  const pty = decision === "exited" ? "clear" : (options.pty ?? "clear")
+  await stopRegistered(
+    info,
+    { ...options, file: options.file ?? fallback(), pty },
+    ensureTiming(options),
+    decision,
+  ).catch((error: unknown) => {
     if (!(error instanceof ServiceVersionError)) throw error
   })
   return ensure(options)
@@ -220,18 +262,29 @@ async function waitUntilStopped(pid: number, timing: EnsureTiming) {
   return false
 }
 
-async function terminate(info: Info, options: { readonly file?: string }, timing: EnsureTiming) {
+async function terminate(info: Info, options: { readonly file?: string }, timing: EnsureTiming, owner?: PinnedOwner) {
   const current = await read(options.file)
-  if (current === undefined || !same(current, info)) return
-  signal(info.pid, "SIGTERM")
-  // The registration can disappear or change hands before this process exits. Only the PID we
-  // signalled can tell us whether it has stopped, so escalate based on that process.
-  if (!(await waitUntilStopped(info.pid, timing))) {
-    signal(info.pid, "SIGKILL")
-    if (!(await waitUntilStopped(info.pid, timing))) throw new Error(`Server process ${info.pid} is still running`)
+  if (!matchesRegistration(info, current)) return
+  const checked =
+    owner === "verified" ? await verifyPinnedOwner(info).catch((cause: unknown) => ({ cause })) : owner !== "exited"
+  // The OS lookup can outlive the registration. Only a confirmed successor supersedes a refusal.
+  if (owner === "verified") {
+    const after = await read(options.file)
+    if (after && !matchesRegistration(info, after)) return
+    if (typeof checked !== "boolean") throw checked.cause
+    if (!after) return
+  }
+  if (checked) {
+    signal(info.pid, "SIGTERM")
+    // The registration can disappear or change hands before this process exits. Only the PID we
+    // signalled can tell us whether it has stopped, so escalate based on that process.
+    if (!(await waitUntilStopped(info.pid, timing)) && (owner !== "verified" || (await verifyPinnedOwner(info)))) {
+      signal(info.pid, "SIGKILL")
+      if (!(await waitUntilStopped(info.pid, timing))) throw new Error(`Server process ${info.pid} is still running`)
+    }
   }
   const latest = await read(options.file)
-  if (latest === undefined || !same(latest, info)) return
+  if (!matchesRegistration(info, latest)) return
   await rm(options.file ?? fallback(), { force: true })
 }
 

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { ClientError, OpenCode } from "@opencode/client/promise"
 import { Brand } from "@opencode/util/brand"
 import { Model } from "@opencode/schema/model"
@@ -8,6 +8,7 @@ import path from "node:path"
 import { createMiniConnection, mergeInput as mergeInteractiveInput, resolveMiniTarget } from "../src/mini"
 import { mergeInput as mergeNonInteractiveInput, parseRunModel } from "../src/run/run"
 import { parseSessionTargetModel } from "../src/session-target"
+import { ManagedLauncher } from "../src/services/managed-launcher"
 
 async function cli(args: string[]) {
   const child = Bun.spawn([process.execPath, "run", "src/index.ts", ...args], {
@@ -83,6 +84,8 @@ describe("mini command", () => {
   })
 
   test("re-resolves a managed target when the endpoint moves before transport construction", async () => {
+    const timers = await import("node:timers/promises")
+    using delay = spyOn(timers, "setTimeout").mockResolvedValue(undefined)
     const initial = OpenCode.make({ baseUrl: "https://initial.opencode.test" })
     const replacement = OpenCode.make({ baseUrl: "https://replacement.opencode.test" })
     const controller = new AbortController()
@@ -107,7 +110,73 @@ describe("mini command", () => {
 
     expect(seen).toEqual([initial, replacement])
     expect(reconnects).toBe(2)
+    expect(delay).toHaveBeenCalledTimes(2)
     expect(result).toEqual({ sdk: replacement, value: "ses-replacement" })
+  })
+
+  test.each([
+    { stage: "discovery", discoveryFailures: 2, reads: 1 },
+    { stage: "location", discoveryFailures: 0, reads: 3 },
+    { stage: "mixed discovery and location", discoveryFailures: 1, reads: 2 },
+  ])("bounds local Mini startup retries on $stage failure", async (scenario) => {
+    const timers = await import("node:timers/promises")
+    const waiting = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    using delay = spyOn(timers, "setTimeout")
+      .mockResolvedValue(undefined)
+      .mockImplementationOnce(async (_ms, value) => {
+        waiting.resolve()
+        await resume.promise
+        return value!
+      })
+    const sdk = OpenCode.make({ baseUrl: "https://initial.opencode.test" })
+    const controller = new AbortController()
+    const failure = new ClientError("Transport")
+    let reconnects = 0
+    let reads = 0
+    const task = resolveMiniTarget({
+      sdk,
+      signal: controller.signal,
+      reconnect: async () => {
+        // Bound the negative control too, even if the retry limit is removed.
+        if (++reconnects > 2) controller.abort()
+        if (reconnects <= scenario.discoveryFailures) throw failure
+        return OpenCode.make({ baseUrl: "https://replacement.opencode.test" })
+      },
+      resolve: async () => {
+        reads++
+        throw failure
+      },
+    })
+    await Promise.race([waiting.promise, task.catch(() => {})])
+    const beforeDelay = reconnects
+    resume.resolve()
+    await expect(task).rejects.toBe(failure)
+    expect(beforeDelay).toBe(0)
+    expect(reconnects).toBe(2)
+    expect(reads).toBe(scenario.reads)
+    expect(delay.mock.calls).toEqual([
+      [250, undefined, { signal: controller.signal }],
+      [250, undefined, { signal: controller.signal }],
+    ])
+  })
+
+  test("a policy refusal during local Mini rediscovery stops startup immediately", async () => {
+    const timers = await import("node:timers/promises")
+    using delay = spyOn(timers, "setTimeout").mockResolvedValue(undefined)
+    const refusal = new ManagedLauncher.PolicyError("incompatible policy")
+    const task = resolveMiniTarget({
+      sdk: OpenCode.make({ baseUrl: "https://initial.opencode.test" }),
+      signal: new AbortController().signal,
+      resolve: async () => {
+        throw new ClientError("Transport")
+      },
+      reconnect: async () => {
+        throw refusal
+      },
+    })
+    await expect(task).rejects.toBe(refusal)
+    expect(delay).toHaveBeenCalledTimes(1)
   })
 
   test("merges non-interactive argument and stdin input", () => {

@@ -1,6 +1,6 @@
 export * as ServiceRegistration from "./service-registration"
 
-import { Service, type Info } from "@opencode/client/effect/service"
+import { Service, ServiceGatewayPinError, ServiceManagedError, type Info } from "@opencode/client/effect/service"
 import { Brand } from "@opencode/util/brand"
 import { processIdentity } from "@opencode/util/flock"
 import { randomBytes } from "node:crypto"
@@ -16,7 +16,13 @@ const infoJson = Schema.fromJsonString(Service.Info)
 const encodeInfo = Schema.encodeEffect(infoJson)
 const decodeInfo = Schema.decodeUnknownEffect(infoJson)
 
-export const reserve = Effect.fnUntraced(function* (file: string, id: string, source: string) {
+export const reserve = Effect.fnUntraced(function* (
+  file: string,
+  id: string,
+  source: string,
+  gatewayPinned: boolean,
+  managed: boolean,
+) {
   const expected = yield* decodeInfo(source)
   const fs = yield* FileSystem.FileSystem
   const current = fs.readFileString(file).pipe(Effect.flatMap(decodeInfo), Effect.option)
@@ -31,6 +37,10 @@ export const reserve = Effect.fnUntraced(function* (file: string, id: string, so
     url: listener.url,
     password,
     pending: true,
+    // A pending registration already carries the launcher boundary, so a client that times out on it cannot treat a
+    // managed contender as replaceable.
+    ...(managed ? { managed: true } : {}),
+    ...(gatewayPinned ? { gatewayPinned: true } : {}),
     processIdentity: yield* Effect.promise(() => processIdentity(process.pid)),
   } satisfies Info
   yield* Effect.addFinalizer(() =>
@@ -48,6 +58,9 @@ export const reserve = Effect.fnUntraced(function* (file: string, id: string, so
     Effect.gen(function* () {
       const old = yield* current
       if (Option.isNone(old) || old.value.pending || !sameOwner(old.value, expected)) return
+      if ((old.value.managed === true) !== managed)
+        return yield* Effect.fail(new ServiceManagedError(old.value.managed === true))
+      if (old.value.gatewayPinned && !gatewayPinned) return yield* Effect.fail(new ServiceGatewayPinError())
       const verify = ServiceConfig.verifyServiceOwner(file, old.value)
       const live = yield* verify
       yield* write(file, pending)
@@ -68,6 +81,7 @@ export const register = Effect.fnUntraced(function* (options: {
   readonly interactionSocket?: string
   readonly interactionWindows?: Info["interactionWindows"]
   readonly managed?: boolean
+  readonly gatewayPinned?: boolean
   readonly shutdown: Effect.Effect<void>
 }) {
   const fs = yield* FileSystem.FileSystem
@@ -82,12 +96,15 @@ export const register = Effect.fnUntraced(function* (options: {
     ...(options.interactionSocket === undefined ? {} : { interactionSocket: options.interactionSocket }),
     ...(options.interactionWindows === undefined ? {} : { interactionWindows: options.interactionWindows }),
     ...(options.managed ? { managed: true as const } : {}),
+    ...(options.gatewayPinned ? { gatewayPinned: true as const } : {}),
   }
   const current = fs.readFileString(options.file).pipe(Effect.flatMap(decodeInfo))
   const owns = (found: Info) =>
     sameOwner(found, info) &&
     found.databasePath === info.databasePath &&
     found.password === info.password &&
+    found.gatewayPinned === info.gatewayPinned &&
+    (found.managed === true) === (info.managed === true) &&
     found.interactionSocket === info.interactionSocket &&
     found.interactionWindows?.port === info.interactionWindows?.port &&
     found.interactionWindows?.sealedKey === info.interactionWindows?.sealedKey

@@ -208,7 +208,8 @@ export function scan(evidence: Evidence | undefined, payload: Payload | undefine
  * The texts a call's data rules match, as the gateway reads them: a readable shell command's words joined by spaces, or
  * a fetch's parts, each with the decoded forms of its addresses. Otherwise why there are none: the call is no outlet,
  * it is a shell command the engine cannot read (never refused for a data rule; the gateway records it), or not all of
- * its text is known.
+ * its text is known. Matching an unreadable command's raw text instead would let a data rule refuse what the gateway
+ * allows; the session gate already refuses every shell command in a course session, so nothing leaves unchecked.
  */
 export function dataRuleTexts(
   payload: Payload | undefined,

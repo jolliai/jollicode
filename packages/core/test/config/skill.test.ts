@@ -33,9 +33,10 @@ const emptyDiscovery = SkillDiscovery.Service.of({ pull: () => Effect.succeed([]
 const watcherLayer = Watcher.testLayer
 const it = testEffect(
   Layer.merge(
-    AppNodeBuilder.build(LayerNode.group([Skill.node, Bus.node, FSUtil.node, ProtectedPaths.node, Isolation.node]), [
-      Isolation.node.replace(Isolation.testLayer()),
-    ]),
+    AppNodeBuilder.build(
+      LayerNode.group([Skill.node, Bus.node, FSUtil.node, Global.node, ProtectedPaths.node, Isolation.node]),
+      [Isolation.node.replace(Isolation.testLayer())],
+    ),
     watcherLayer,
   ),
 )
@@ -255,7 +256,7 @@ describe("ConfigSkillPlugin.Plugin", () => {
               }),
             ],
             project,
-            project,
+            tmp.path,
             emptyDiscovery,
             {
               claude: [AbsolutePath.make(path.join(project, ".claude"))],
@@ -266,6 +267,42 @@ describe("ConfigSkillPlugin.Plugin", () => {
         }).pipe(Effect.provide(Isolation.testLayer(isolation)), Effect.scoped)
       expect(yield* names(["managed-launcher"])).toEqual(["Project skill"])
       expect(yield* names([])).toEqual(expect.arrayContaining(["Outside skill", "Linked root skill"]))
+    }),
+  )
+
+  posix("applies the managed project boundary to global skill roots inside it", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const home = path.join(tmp.path, "home")
+      const claude = path.join(home, ".claude")
+      const config = path.join(home, ".jollicode")
+      yield* Effect.promise(async () => {
+        for (const directory of [claude, config]) await fs.mkdir(directory, { recursive: true })
+        for (const [name, directory, description] of [
+          ["claude-skill", claude, "Global Claude skill"],
+          ["native-skill", config, "Global native skill"],
+        ]) {
+          const linked = path.join(tmp.path, name)
+          await fs.mkdir(path.join(linked, name), { recursive: true })
+          await write(linked, name, description)
+          await fs.symlink(linked, path.join(directory, "skills"))
+        }
+      })
+      const project = path.join(home, "project")
+      yield* Effect.promise(() => fs.mkdir(project))
+      const names = (directory: string) =>
+        Effect.gen(function* () {
+          const skills = yield* startEntries(
+            [new Directory({ type: "directory", path: AbsolutePath.make(config), scope: "global" })],
+            directory,
+            home,
+            emptyDiscovery,
+            { claude: [AbsolutePath.make(claude)], agents: [] },
+          )
+          return (yield* skills.list()).map((skill) => skill.description).toSorted()
+        }).pipe(Effect.provide(Isolation.testLayer(["managed-launcher"])), Effect.scoped)
+      expect(yield* names(home)).toEqual([])
+      expect(yield* names(project)).toEqual(["Global Claude skill", "Global native skill"])
     }),
   )
 

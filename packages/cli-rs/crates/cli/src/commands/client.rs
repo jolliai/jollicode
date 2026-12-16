@@ -73,27 +73,34 @@ async fn connect_in(
     follow: bool,
     transport: Arc<dyn Transport>,
 ) -> error::Result<Connected> {
-    let connection = connect::resolve(
-        transport.clone(),
-        paths,
-        env,
-        &Options {
-            server: context.server.server.clone(),
-            standalone: context.server.standalone,
-            client_version: crate::help::VERSION.to_owned(),
-            // Without it, `ServerConnection.resolve()` with no arguments: start the service quietly when none runs.
-            standalone_fallback,
-            replace: follow,
-            on_start: None,
-        },
-    )
-    .await?;
-    let client = if follow {
-        opencode_service::follow::client(transport, &connection, paths, env)?
+    let options = Options {
+        server: context.server.server.clone(),
+        standalone: context.server.standalone,
+        client_version: crate::help::VERSION.to_owned(),
+        standalone_fallback,
+        replace: follow,
+        on_start: None,
+    };
+    let (connection, client) = if follow {
+        interactive(transport, paths, env, &options).await?
     } else {
-        connection.endpoint.client(transport)?
+        let connection = connect::resolve(transport.clone(), paths, env, &options).await?;
+        let client = connection.endpoint.client(transport)?;
+        (connection, client)
     };
     Ok(Connected { client, _connection: connection })
+}
+
+/// Both interactive clients need the same verification boundary, including for an explicit server.
+pub(super) async fn interactive(
+    transport: Arc<dyn Transport>,
+    paths: &Paths,
+    env: &Env,
+    options: &Options,
+) -> error::Result<(Connection, Client)> {
+    let connection = connect::resolve(transport.clone(), paths, env, options).await?;
+    let client = opencode_service::follow::client(transport, &connection, paths, env)?;
+    Ok((connection, client))
 }
 
 /// `{ location: { directory: process.cwd() } }`, the location every read command sends.
@@ -187,6 +194,100 @@ process.exit(0)
         assert!(server.client.server_info().await.is_err());
         assert_eq!(server.client.server_info().await.unwrap().version, "2.0.0");
         assert!(transport.0.lock().unwrap().last().unwrap().starts_with("http://127.0.0.1:5000/"));
+    }
+
+    /// The same address answers throughout. The first reconnect fails policy verification,
+    /// the next succeeds. Record the policy check preceding each actual stream request.
+    #[derive(Default)]
+    struct PolicyChange {
+        checks: std::sync::atomic::AtomicUsize,
+        streams: std::sync::Mutex<Vec<usize>>,
+        reopened: tokio::sync::Notify,
+    }
+
+    impl Transport for PolicyChange {
+        fn send(
+            &self,
+            request: opencode_api::transport::Request,
+        ) -> opencode_api::transport::BoxFuture<'_, Result<opencode_api::transport::Response, String>> {
+            use std::sync::atomic::Ordering::SeqCst;
+            Box::pin(async move {
+                let body = match request.url.path() {
+                    "/api/info" => r#"{"version":"2.0.0","pid":9,"urls":[],"paths":{"tmp":"/tmp"}}"#,
+                    "/api/experimental/jolli/policy" => match self.checks.fetch_add(1, SeqCst) {
+                        1 => r#"{"managed":false,"policyVersion":1}"#,
+                        _ => r#"{"managed":true,"policyVersion":1}"#,
+                    },
+                    "/api/event" => {
+                        let mut streams = self.streams.lock().unwrap();
+                        streams.push(self.checks.load(SeqCst));
+                        if streams.len() == 2 {
+                            self.reopened.notify_one();
+                        }
+                        return Err("stream disconnected".into());
+                    }
+                    path => panic!("unexpected request to {path}"),
+                };
+                Ok(opencode_api::transport::Response {
+                    status: 200,
+                    headers: vec![("content-type".into(), "application/json".into())],
+                    body: Box::pin(futures_util::stream::iter([Ok(body.as_bytes().into())])),
+                })
+            })
+        }
+    }
+
+    async fn managed_stream(server: Option<String>) -> (opencode_util::temp::TempDir, Connected, Arc<PolicyChange>) {
+        let dir = opencode_util::temp::tempdir().unwrap();
+        let paths = Paths::from_vars(|name| match name {
+            "HOME" => Some(dir.path().into()),
+            "XDG_STATE_HOME" => Some(dir.path().join("state").into()),
+            _ => None,
+        })
+        .unwrap();
+        std::fs::create_dir_all(&paths.state).unwrap();
+        std::fs::write(
+            paths.state.join("service-oc-x.json"),
+            r#"{"url":"http://127.0.0.1:4096","pid":9,"managed":true,"password":"pw"}"#,
+        )
+        .unwrap();
+        let env = Env { managed: true, ts_bin: Some("/nonexistent/opencode-ts".to_owned()), ..Env::default() };
+        let context = Context { server: ServerFlags { standalone: false, server }, args: Vec::new() };
+        let transport = Arc::new(PolicyChange::default());
+        let connected = connect_in(&context, &paths, &env, false, true, transport.clone()).await.unwrap();
+        (dir, connected, transport)
+    }
+
+    #[tokio::test]
+    async fn managed_tui_resubscribes_only_after_policy_recovers() {
+        use opencode_api::events;
+        use opencode_store::connection::Events;
+        let (_dir, server, transport) = managed_stream(None).await;
+        let (_connection, _batches) = events::connect(
+            Events { client: server.client.clone(), wanted: Default::default() },
+            events::Options { reconnect_delay: std::time::Duration::from_millis(5), ..Default::default() },
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(5), transport.reopened.notified()).await.unwrap();
+        assert_eq!(*transport.streams.lock().unwrap(), [1, 3], "TUI subscribed without a verified policy");
+    }
+
+    #[tokio::test]
+    async fn managed_mini_resubscribes_only_after_policy_recovers() {
+        let (_dir, server, transport) = managed_stream(Some("http://127.0.0.1:5000".into())).await;
+        let app = opentui::testing::TestApp::new(10, 2);
+        let replay = opencode_mini::replay::connect(
+            server.client.clone(),
+            "ses_1".into(),
+            "/".into(),
+            10,
+            app.app().proxy(),
+            tokio::sync::watch::channel(false).0,
+        );
+        tokio::select! {
+            _ = replay => panic!("Mini stopped reconnecting"),
+            result = tokio::time::timeout(std::time::Duration::from_secs(5), transport.reopened.notified()) => result.unwrap(),
+        }
+        assert_eq!(*transport.streams.lock().unwrap(), [1, 3], "Mini subscribed without a verified policy");
     }
 
     /// A cold location: the plugin list is empty for the first two reads, then lists the built-in plugin.

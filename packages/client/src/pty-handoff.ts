@@ -1,7 +1,7 @@
 export * as PtyHandoff from "./pty-handoff.js"
 
 import type { PersistentPty } from "@opencode/schema/persistent-pty"
-import { readFile, rename, rm, writeFile } from "node:fs/promises"
+import { lstat, readFile, rename, rm, writeFile } from "node:fs/promises"
 import type { Info } from "./service.js"
 import { ServiceDefaults, headers } from "./service-probe.js"
 
@@ -91,6 +91,20 @@ export async function complete(file: string, info: Info) {
 
 export async function clear(file: string) {
   await rm(file + ".pty-handoff", { force: true })
+}
+
+// Without a registration, environment() would pass any unexpired ticket to a new service.
+// Only a directory is known to be unusable as a ticket even if removal fails.
+export async function discard(file: string) {
+  await clear(file).catch(async (cause: unknown) => {
+    // A ticket another process removed in the meantime is as good as discarded; any other lookup failure leaves the
+    // removal's own error to report.
+    const ticket = await lstat(file + ".pty-handoff").catch((error: { code?: string } | undefined) => {
+      if (error?.code === "ENOENT") return undefined
+      throw cause
+    })
+    if (ticket && !ticket.isDirectory()) throw cause
+  })
 }
 
 async function read(file: string): Promise<Sidecar | undefined> {

@@ -43,6 +43,7 @@ type Trace = {
 type StreamInput = {
   sdk: OpenCodeClient
   reconnect?: (signal: AbortSignal) => Promise<OpenCodeClient>
+  onStreamChange?: (active: boolean) => void
   onClient?: (sdk: OpenCodeClient) => void
   readTextFile?: (url: string) => Promise<string>
   location?: LocationRef
@@ -1518,7 +1519,8 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
         activeAttempt = attempt
         try {
           const first = await nextEvent(stream, connection.signal)
-          if (first.done || first.value.type !== "server.connected") throw new Error("Event stream disconnected")
+          if (first.done || first.value.type !== "server.connected" || !current(attempt))
+            throw new Error("Event stream disconnected")
           const buffered: RunV2Event[] = []
           let booting = true
           const consume = (async () => {
@@ -1529,6 +1531,10 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
               else receive(attempt, next.value)
             }
           })()
+          // We can detect a disconnect as soon as consumption starts, before history and
+          // subagents load. Aborting this attempt also covers close() during hydration.
+          connection.signal.addEventListener("abort", () => input.onStreamChange?.(false), { once: true })
+          input.onStreamChange?.(true)
           await Promise.race([
             serializeHydration(attempt, () =>
               hydrate(attempt, {

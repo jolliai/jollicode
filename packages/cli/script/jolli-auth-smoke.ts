@@ -991,7 +991,10 @@ async function verifyCourseSession(environment: Record<string, string | undefine
         { signal: AbortSignal.timeout(30_000) },
       )
       assert.equal(courseOutlet.sent, true)
-      assert.match(JSON.stringify(courseOutlet.result ?? null), /课程会话的联网和提交功能尚未开放/)
+      assert.match(
+        JSON.stringify(courseOutlet.result ?? null),
+        name === "shell" ? /课程会话禁止执行所有 shell 命令/ : /课程会话的联网和提交功能尚未开放/,
+      )
       assert.equal(outletHits, 0)
     }
   } finally {
@@ -1362,6 +1365,8 @@ async function handleFixture(request: Request) {
     networkErrors.push(`Unauthenticated or incorrectly scoped fixture request: ${url.pathname}`)
     return Response.json({ error: "invalid fixture authorization" }, { status: 401 })
   }
+  // Course startup discovers MCP servers even when this scenario does not provide one.
+  if (request.method === "GET" && url.pathname === "/api/jollicode/mcp-config") return Response.json({ mcp: {} })
   if (url.pathname === "/api/agent/models") {
     directory.requested = true
     await releaseCatalog.promise

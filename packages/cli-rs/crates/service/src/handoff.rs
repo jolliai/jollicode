@@ -2,7 +2,7 @@
 //! `OPENCODE_PTY_HANDOFF`. A failed handoff does not prevent shutdown.
 
 use opencode_api::transport::Transport;
-use opencode_local::registration::Registration;
+use opencode_local::registration::{self, Registration};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,6 +26,9 @@ pub async fn prepare(transport: Arc<dyn Transport>, file: &Path, info: &Registra
         return;
     }
     let Ok(client) = Endpoint::new(&info.url, info.password.clone()).client(transport) else { return };
+    if !registration::matches(file, Some(info)) {
+        return;
+    }
     let handoff = match tokio::time::timeout(timeout, client.experimental_persistent_pty_handoff()).await {
         Ok(Ok(output)) => match output.handoff {
             None => Ok(Value::Null),
@@ -43,8 +46,10 @@ pub async fn prepare(transport: Arc<dyn Transport>, file: &Path, info: &Registra
     let handoff = match handoff {
         Ok(handoff) => handoff,
         Err(cause) => {
-            // Another caller may already have prepared and stopped this server.
-            if read(file).is_some_and(|concurrent| concurrent.current() && concurrent.from(info)) {
+            // Another caller may have finished this handoff, or the same URL may now address a successor.
+            if read(file).is_some_and(|concurrent| concurrent.current() && concurrent.from(info))
+                || !registration::matches(file, Some(info))
+            {
                 return;
             }
             eprintln!(
@@ -149,6 +154,9 @@ fn publish(file: &Path, info: &Registration, handoff: Value) -> std::io::Result<
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    if !registration::matches(file, Some(info)) {
+        return Ok(());
+    }
     opencode_util::busy::replace(&sidecar(file), &temporary, &options, text.as_bytes())
 }
 
@@ -177,6 +185,9 @@ mod tests {
             pid,
             password: Some("private".to_owned()),
             managed: false,
+            gateway_pinned: false,
+            pending: false,
+            process_identity: None,
         }
     }
 
@@ -189,6 +200,17 @@ mod tests {
             now_ms() + 60_000.0
         );
         Box::leak(body.into_boxed_str())
+    }
+
+    #[tokio::test]
+    async fn a_stale_registration_sends_no_pty_requests() {
+        let dir = opencode_util::temp::tempdir().unwrap();
+        let file = dir.path().join("service.json");
+        let original = info(9);
+        std::fs::write(&file, serde_json::to_string(&info(10)).unwrap()).unwrap();
+        let server = Arc::new(Server::default().reply(HANDOFF_URL, Reply::json(200, r#"{"handoff":null}"#)));
+        prepare(server.clone(), &file, &original, Duration::from_secs(1)).await;
+        assert_eq!(server.requests().len(), 0);
     }
 
     #[tokio::test]
@@ -221,6 +243,7 @@ mod tests {
     async fn a_failed_handoff_shuts_terminals_down_and_publishes_none() {
         let dir = opencode_util::temp::tempdir().unwrap();
         let file = dir.path().join("service.json");
+        std::fs::write(&file, serde_json::to_string(&info(9)).unwrap()).unwrap();
         let server = Arc::new(
             Server::default().reply(HANDOFF_URL, Reply::json(500, "{}")).reply(SHUTDOWN_URL, Reply::json(200, "{}")),
         );

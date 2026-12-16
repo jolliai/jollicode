@@ -115,22 +115,83 @@ impl Local {
     }
 
     async fn restart(&self) -> error::Result<String> {
-        // JOLLI: a restart would hand the service to the other side of the managed launcher boundary.
-        if let Some(registered) = registration::read(&self.stopped().await)
-            && let Some(refusal) = probe::managed_refusal(registered.managed, self.env.managed)
-        {
-            return Err(error::Error::msg(refusal));
-        }
-        self.stop().await?;
+        self.stop_for_replacement().await?;
         Ok(self.ensure().await?.service.endpoint.url)
     }
 
+    /// `Service.stopForReplacement`: stops the owner a restart or configuration change replaces. It never crosses
+    /// the managed-launcher boundary to a live owner, discards a pinned owner only once it has exited, and lets a
+    /// managed launcher stop a live owner only after its policy checks out, since the registration's marks can
+    /// disagree with it.
+    async fn stop_for_replacement(&self) -> error::Result<()> {
+        let found = discover::discover(self.transport.as_ref(), &self.paths, self.env.channel.as_deref()).await;
+        let file = match found {
+            Ok(found) => found.file,
+            Err(missing) => missing.pending.unwrap_or_else(|| self.file()),
+        };
+        let registered = registration::read(&file);
+        if let Some(owner) = &registered {
+            self.refuse_across_boundary(owner).await?;
+            if owner.gateway_pinned {
+                // The boundary is settled above, so an owner across it that has exited is discarded like any other.
+                stop::discard_exited(&file, owner, owner.managed).await?;
+                return Ok(());
+            }
+            if self.env.managed && owner.managed {
+                self.verify_replacement(owner).await?;
+            }
+        }
+        stop::stop_registered(self.transport.clone(), &file, registered.as_ref(), Pty::Clear, Poll::default()).await?;
+        Ok(())
+    }
+
+    /// TS `verifyReplacement`: a ready owner's policy is checked; a positive starting or failed answer permits
+    /// replacing it by its registration's mark; an owner that does not answer but still runs is kept.
+    async fn verify_replacement(&self, owner: &registration::Registration) -> error::Result<()> {
+        match probe::probe(self.transport.as_ref(), owner, probe::REQUEST_TIMEOUT).await.service {
+            Some(service) if service.state == probe::State::Ready => {
+                connect::check_managed(self.transport.clone(), &service.endpoint).await?;
+            }
+            Some(_) => {}
+            None if !stop::owner_exited(owner).await => {
+                return Err(error::Error::msg(connect::managed_guidance(
+                    "Could not verify the managed service before replacement.",
+                )));
+            }
+            None => {}
+        }
+        Ok(())
+    }
+
+    /// `Service.stopOwn`: disabling the service is a deliberate stop, but not across the managed-launcher boundary.
+    async fn stop_own(&self) -> error::Result<()> {
+        // One read for the check and the stop: an owner registered after the check is not stopped (TS passes the same
+        // `info` to `stopRegistered`).
+        let file = self.stopped().await;
+        let registered = registration::read(&file);
+        if let Some(owner) = &registered {
+            self.refuse_across_boundary(owner).await?;
+        }
+        stop::stop_registered(self.transport.clone(), &file, registered.as_ref(), Pty::Clear, Poll::default()).await?;
+        Ok(())
+    }
+
+    /// The managed-launcher boundary protects a live owner; one whose process has exited is no one's to protect.
+    async fn refuse_across_boundary(&self, owner: &registration::Registration) -> error::Result<()> {
+        match probe::managed_refusal(owner.managed, self.env.managed) {
+            Some(refusal) if !stop::owner_exited(owner).await => Err(error::Error::msg(refusal)),
+            _ => Ok(()),
+        }
+    }
+
     /// `ServiceConfig.set` or `unset` for every key but `remote true`: validates the existing config first,
-    /// stops the service when TS does, then writes the file.
+    /// stops the service as TS does (only an owner this client may replace), then writes the file.
     pub fn edit(&self, edit: &Edit) -> error::Result<()> {
         self.config().read()?;
-        if edit.stops_service() {
-            block_on(self.stop())??;
+        if matches!(edit, Edit::Disabled(true)) {
+            block_on(self.stop_own())??;
+        } else if edit.stops_service() {
+            block_on(self.stop_for_replacement())??;
         }
         self.config().apply(edit)?;
         Ok(())

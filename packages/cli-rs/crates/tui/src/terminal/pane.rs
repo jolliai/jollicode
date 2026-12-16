@@ -36,6 +36,7 @@ struct State {
 
 pub struct Pane {
     pty: String,
+    route: Option<opencode_api::transport::ManagedRoute>,
     root: View,
     failure: Text,
     /// The embedded terminal until the connection fails or closes.
@@ -75,6 +76,7 @@ impl Pane {
             .child(&failure);
         let pane = Rc::new(Self {
             pty: pty.to_owned(),
+            route: tui.data.client().transport().managed_route(),
             root,
             failure,
             view: RefCell::new(Some(view.clone())),
@@ -109,6 +111,16 @@ impl Pane {
 
     pub fn pty(&self) -> &str {
         &self.pty
+    }
+
+    /// A verified service may still list the same terminal after its socket or ticket was revoked.
+    pub(crate) fn needs_reattach(&self, tui: &Tui) -> bool {
+        let Some(route) = &self.route else { return false };
+        // An attached socket can outlive a successful check. Its later close is unrelated
+        // to the original request token, which only guarded the snapshot and ticket.
+        let pending = self.view.borrow().is_some() && self.socket.borrow().is_none();
+        let revoked = route.terminals.is_cancelled() || (route.invalidated.is_cancelled() && pending);
+        revoked && tui.data.client().transport().managed_route().is_some_and(|next| !next.invalidated.is_cancelled())
     }
 
     /// The embedded terminal while it is connected and has focus.
