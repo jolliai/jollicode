@@ -1,3 +1,5 @@
+import { TOOL_ACTIVITY_ACCOUNT_NOTE, TOOL_ACTIVITY_NOTICE } from "@opencode/jolli/tool-activity-event"
+
 export default {
   "coaching.notes": "Coaching notes",
   "groupChat.title": "Group chats",
@@ -82,6 +84,13 @@ export default {
   "account.signOut.cancel": "Stay signed in",
   "account.settings": "Settings",
   "account.help": "Help",
+
+  // The English is Core's, byte for byte, so every client says the same. A change to it raises the notice version and
+  // needs every translation again: until then the dialog shows the server's English (`activity-notice.tsx`).
+  "toolActivity.title": "Course activity report",
+  "toolActivity.notice": TOOL_ACTIVITY_NOTICE,
+  "toolActivity.accountNote": TOOL_ACTIVITY_ACCOUNT_NOTE,
+  "toolActivity.continue": "Continue",
 
   "command.signIn": "Sign in to Jolli",
   "command.signOut": "Sign out of Jolli",

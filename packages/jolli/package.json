@@ -58,6 +58,7 @@
     "./sources": "./src/sources.ts",
     "./task-mode": "./src/task-mode.ts",
     "./tool-activity-event": "./src/tool-activity-event.ts",
+    "./tool-activity-notice": "./src/tool-activity-notice.ts",
     "./typed-text": "./src/typed-text.ts"
   },
   "scripts": {

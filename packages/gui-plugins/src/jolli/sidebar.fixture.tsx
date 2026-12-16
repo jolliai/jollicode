@@ -146,6 +146,7 @@ export function mountJolliSidebar(
             addProject={() => setCalls("addProject", (count) => count + 1)}
             settings={() => {}}
             help={() => {}}
+            activity={() => {}}
             signOut={() => {}}
           />
         </div>
