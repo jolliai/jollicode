@@ -3270,6 +3270,17 @@ export type JolliStartResult = ({
     status: "unreachable",
 })
 
+export type JolliToolActivityNotice = {
+    pending: boolean,
+    version: number,
+    text: string,
+    signIn: string?,
+}
+
+export type JolliToolActivityNoticeAcknowledged = {
+    acknowledged: boolean,
+}
+
 export type JolliViewer = {
     name: string?,
     email: string?,
@@ -5896,6 +5907,18 @@ export type Client = {
                     sessionID: string,
                     subject: string,
                 }) -> (JolliSessionShare?, string?),
+            },
+            toolActivity: {
+                notice: {
+                    acknowledge: (input: {
+                        courseId: string?,
+                        version: number,
+                        signIn: string,
+                    }) -> (JolliToolActivityNoticeAcknowledged?, string?),
+                    get: (input: {
+                        courseId: string?,
+                    }?) -> (JolliToolActivityNotice?, string?),
+                },
             },
         },
         machine: {

@@ -132,6 +132,8 @@ impl Client {
         json,
         ExperimentalJolliPolicyGetOutput
     );
+    endpoint!(" `GET /api/experimental/jolli/tool-activity/notice` (`toolActivity.notice.get`)", experimental_jolli_tool_activity_notice_get, experimental_jolli_tool_activity_notice_get_call, json, ExperimentalJolliToolActivityNoticeGetOutput, input: ExperimentalJolliToolActivityNoticeGetInput);
+    endpoint!(" `POST /api/experimental/jolli/tool-activity/notice` (`toolActivity.notice.acknowledge`)", experimental_jolli_tool_activity_notice_acknowledge, experimental_jolli_tool_activity_notice_acknowledge_call, json, ExperimentalJolliToolActivityNoticeAcknowledgeOutput, input: ExperimentalJolliToolActivityNoticeAcknowledgeInput);
     endpoint!(" `GET /api/experimental/jolli/course` (`course.list`)", experimental_jolli_course_list, experimental_jolli_course_list_call, json, ExperimentalJolliCourseListOutput, input: ExperimentalJolliCourseListInput);
     endpoint!(" `POST /api/experimental/jolli/session` (`session.start`)", experimental_jolli_session_start, experimental_jolli_session_start_call, json, ExperimentalJolliSessionStartOutput, input: ExperimentalJolliSessionStartInput);
     endpoint!(" `GET /api/experimental/jolli/session` (`session.list`)", experimental_jolli_session_list, experimental_jolli_session_list_call, json, ExperimentalJolliSessionListOutput, input: ExperimentalJolliSessionListInput);

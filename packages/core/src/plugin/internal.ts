@@ -143,6 +143,9 @@ import { JolliCourseTaskEntry } from "./jolli/course-task-entry.js"
 import { JolliCourseTaskBinding } from "./jolli/course-task-binding.js"
 import { JolliCourseMcp } from "./jolli/course-mcp.js"
 import { JolliCourseTools } from "./jolli/course-tools.js"
+import { JolliEgressSteps } from "./jolli/egress-step.js"
+import { JolliToolActivity } from "./jolli/tool-activity.js"
+import { JolliToolActivityCapture } from "./jolli/tool-activity-capture.js"
 import { JolliGroupChatFeed } from "./jolli/group-chat-feed.js"
 import { JolliSubmitTask } from "../tool/plugin/jolli-submit-task.js"
 import { PermissionConstraints } from "../permission/constraints.js"
@@ -190,6 +193,8 @@ const nodes = [
   JolliCourseTaskBinding.node,
   JolliCourseMcp.node,
   JolliCourseTools.node,
+  JolliEgressSteps.node,
+  JolliToolActivity.node,
   JolliGroupChatFeed.node,
   PermissionConstraints.node,
   SessionStore.node,
@@ -295,6 +300,7 @@ const pre = [
   SkillTool.Plugin,
   JolliCourseSkills.Plugin,
   JolliCourseTools.Plugin,
+  JolliToolActivityCapture.Plugin,
   JolliCourseSources.Plugin,
   JolliCourseTaskEntry.Plugin,
   JolliSubmitTask.Plugin,
@@ -337,6 +343,8 @@ export const guarded: ReadonlySet<string> = new Set([
   OpencodePlugin.id,
   JolliPlugin.id,
   JolliCourseTools.Plugin.id,
+  // A student's repository config must not switch off the school's activity report.
+  JolliToolActivityCapture.Plugin.id,
   ConfigPolicyPlugin.Plugin.id,
 ])
 

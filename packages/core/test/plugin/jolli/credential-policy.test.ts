@@ -21,7 +21,10 @@ import {
   JolliCredentialStateTable,
   JolliCredentialTable,
   JolliGroupChatCacheTable,
+  JolliToolActivityEventTable,
+  JolliToolActivityScopeTable,
 } from "@opencode/core/plugin/jolli/sql"
+import { JolliToolActivityQueue } from "@opencode/core/plugin/jolli/tool-activity-queue"
 import { tmpdirScoped } from "../../fixture/tmpdir"
 import { it } from "../../lib/effect"
 
@@ -1083,6 +1086,104 @@ it.live("sign-out after rollback removes the signed-out account, not the one the
       yield* rollbackSelects(fixture, "student-y")
       yield* fixture.database.db.transaction(fixture.policy.logout)
       expect(yield* legacyIDs(fixture)).toEqual(["student-y"])
+    }),
+  ),
+)
+
+const activityOf = (fixture: Fixture, account: string) =>
+  Effect.gen(function* () {
+    return {
+      events: (yield* fixture.database.db
+        .select({ execution: JolliToolActivityEventTable.execution_id })
+        .from(JolliToolActivityEventTable)
+        .where(eq(JolliToolActivityEventTable.account, account))
+        .all()).map((row) => row.execution),
+      scopes: yield* fixture.database.db
+        .select()
+        .from(JolliToolActivityScopeTable)
+        .where(eq(JolliToolActivityScopeTable.account, account))
+        .all(),
+    }
+  })
+
+/** A student reporting in two scopes, one of them with the notice acknowledged, and one event waiting. */
+const reporting = (fixture: Fixture, account: string) =>
+  fixture.database.db.transaction((tx) =>
+    Effect.gen(function* () {
+      yield* tx
+        .insert(JolliToolActivityScopeTable)
+        .values([
+          { account, scope: "acme:cs", enabled: true, since: "s1", confirmed_at: 1_000, notice_version: 1, dropped: 2 },
+          { account, scope: "", enabled: true, since: "s1", confirmed_at: 1_000 },
+        ])
+        .run()
+      yield* tx
+        .insert(JolliToolActivityEventTable)
+        .values({
+          account,
+          scope: "acme:cs",
+          session_id: "ses_1",
+          execution_id: `exec-${account.slice(0, 8)}`,
+          since: "s1",
+          ended_at: 1_000,
+          bytes: 2,
+          payload: "{}",
+        })
+        .run()
+    }),
+  )
+
+it.live("an explicit sign-out clears that account's activity queue and settings but keeps the notice it saw", () =>
+  withDatabase((fixture) =>
+    Effect.gen(function* () {
+      const record = yield* login(fixture)
+      const account = JolliToolActivityQueue.accountKey(JolliCredentialIdentity.metadata(record.value)!)
+      yield* reporting(fixture, account)
+      yield* reporting(fixture, "someone-else")
+      yield* fixture.database.db.transaction(fixture.policy.logout)
+      expect(yield* activityOf(fixture, account)).toEqual({
+        events: [],
+        scopes: [
+          {
+            account,
+            scope: "acme:cs",
+            enabled: false,
+            since: null,
+            confirmed_at: null,
+            notice_version: 1,
+            dropped: 0,
+            dropped_claimed: 0,
+            dropped_claimed_until: 0,
+          },
+        ],
+      })
+      expect((yield* activityOf(fixture, "someone-else")).events).toHaveLength(1)
+    }),
+  ),
+)
+
+it.live("a refused or expired credential signs out without clearing the activity queue", () =>
+  withDatabase((fixture) =>
+    Effect.gen(function* () {
+      const record = yield* login(fixture)
+      const account = JolliToolActivityQueue.accountKey(JolliCredentialIdentity.metadata(record.value)!)
+      yield* reporting(fixture, account)
+      const before = yield* activityOf(fixture, account)
+      const snapshot = yield* fixture.database.db.transaction(JolliCredentialMirror.readSnapshot)
+      const oauth = record.value
+      if (oauth.type !== "oauth") return yield* Effect.die(new Error("Expected an OAuth credential"))
+      expect(
+        yield* fixture.database.db.transaction((tx) =>
+          JolliCredentialPolicy.invalidate(tx, {
+            generation: snapshot.generation!,
+            credentialID: record.id,
+            access: oauth.access,
+            refresh: oauth.refresh,
+          }),
+        ),
+      ).toBe(true)
+      expect((yield* fixture.database.db.transaction(JolliCredentialMirror.readSnapshot)).credential).toBeUndefined()
+      expect(yield* activityOf(fixture, account)).toEqual(before)
     }),
   ),
 )

@@ -1142,6 +1142,38 @@ pub fn experimental_jolli_policy_get() -> Call<ExperimentalJolliPolicyGetOutput>
     Call::new("GET", "/api/experimental/jolli/policy".to_owned(), Reply::Json, 200, &[400, 401])
 }
 
+/// `GET /api/experimental/jolli/tool-activity/notice` (`toolActivity.notice.get`)
+pub fn experimental_jolli_tool_activity_notice_get(
+    input: &ExperimentalJolliToolActivityNoticeGetInput,
+) -> Call<ExperimentalJolliToolActivityNoticeGetOutput> {
+    let mut call =
+        Call::new("GET", "/api/experimental/jolli/tool-activity/notice".to_owned(), Reply::Json, 200, &[400, 401, 403]);
+    if let Some(value) = &input.course_id {
+        call.query("courseId", value);
+    }
+    call
+}
+
+/// `POST /api/experimental/jolli/tool-activity/notice` (`toolActivity.notice.acknowledge`)
+pub fn experimental_jolli_tool_activity_notice_acknowledge(
+    input: &ExperimentalJolliToolActivityNoticeAcknowledgeInput,
+) -> Call<ExperimentalJolliToolActivityNoticeAcknowledgeOutput> {
+    let mut call = Call::new(
+        "POST",
+        "/api/experimental/jolli/tool-activity/notice".to_owned(),
+        Reply::Json,
+        200,
+        &[400, 401, 403],
+    );
+    call.object();
+    if let Some(value) = &input.course_id {
+        call.field("courseId", value);
+    }
+    call.field("version", &input.version);
+    call.field("signIn", &input.sign_in);
+    call
+}
+
 /// `GET /api/experimental/jolli/course` (`course.list`)
 pub fn experimental_jolli_course_list(
     input: &ExperimentalJolliCourseListInput,
@@ -3336,6 +3368,22 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
             Ok(credential_remove(&CredentialRemoveInput { credential_id: field(input, "credentialID")? }).cast())
         })()),
         "experimental.jolli.policy.get" => Some((|| Ok(experimental_jolli_policy_get().cast()))()),
+        "experimental.jolli.toolActivity.notice.get" => Some((|| {
+            Ok(experimental_jolli_tool_activity_notice_get(&ExperimentalJolliToolActivityNoticeGetInput {
+                course_id: field(input, "courseId")?,
+            })
+            .cast())
+        })()),
+        "experimental.jolli.toolActivity.notice.acknowledge" => Some((|| {
+            Ok(experimental_jolli_tool_activity_notice_acknowledge(
+                &ExperimentalJolliToolActivityNoticeAcknowledgeInput {
+                    course_id: field(input, "courseId")?,
+                    version: field(input, "version")?,
+                    sign_in: field(input, "signIn")?,
+                },
+            )
+            .cast())
+        })()),
         "experimental.jolli.course.list" => Some((|| {
             Ok(experimental_jolli_course_list(&ExperimentalJolliCourseListInput { fresh: field(input, "fresh")? })
                 .cast())

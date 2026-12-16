@@ -20,6 +20,8 @@ export class JolliApiError extends Schema.TaggedError<JolliApiError>()("Jolli.Ap
    */
   explanation: Schema.optional(Schema.String),
   orderWait: Schema.optional(Jolli.TaskOrderWait),
+  /** Whole seconds the gateway asked the client to wait, from `Retry-After` on a 429. */
+  retryAfter: Schema.optional(Schema.Number),
   /**
    * Set when the answer came from the gateway itself: a refusal whose body is its own JSON error
    * (`{ error, code? }`). A page that a proxy, CDN or ingress answered in its place leaves it unset, and

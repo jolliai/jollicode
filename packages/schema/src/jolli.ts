@@ -20,6 +20,36 @@ export const ServicePolicy = Schema.Struct({
 }).annotate({ identifier: "Jolli.ServicePolicy" })
 export interface ServicePolicy extends Schema.Schema.Type<typeof ServicePolicy> {}
 
+/** Which org's school activity notice to read or acknowledge: a course id's own org, or the home org without one. */
+export const ToolActivityNoticeQuery = Schema.Struct({ courseId: Schema.String.pipe(optional) })
+
+/**
+ * Whether the student still has to be shown the school activity notice for an org, and what it says. `signIn` names,
+ * opaquely, the sign-in it was read for (`null` signed out); acknowledging hands it back.
+ */
+export const ToolActivityNotice = Schema.Struct({
+  pending: Schema.Boolean,
+  version: Schema.Int,
+  text: Schema.String,
+  signIn: Schema.NullOr(Schema.String),
+}).annotate({ identifier: "Jolli.ToolActivityNotice" })
+export interface ToolActivityNotice extends Schema.Schema.Type<typeof ToolActivityNotice> {}
+
+/** The student saw `version` of the notice the sign-in `signIn` read. */
+export const ToolActivityNoticeAcknowledgement = Schema.Struct({
+  courseId: Schema.String.pipe(optional),
+  version: Schema.Int,
+  signIn: Schema.String,
+}).annotate({ identifier: "Jolli.ToolActivityNoticeAcknowledgement" })
+export interface ToolActivityNoticeAcknowledgement
+  extends Schema.Schema.Type<typeof ToolActivityNoticeAcknowledgement> {}
+
+/** Whether the acknowledgement was recorded: a stale version, another sign-in or a failed write records nothing. */
+export const ToolActivityNoticeAcknowledged = Schema.Struct({ acknowledged: Schema.Boolean }).annotate({
+  identifier: "Jolli.ToolActivityNoticeAcknowledged",
+})
+export interface ToolActivityNoticeAcknowledged extends Schema.Schema.Type<typeof ToolActivityNoticeAcknowledged> {}
+
 /** Public identity of a private server snapshot; instruction bodies never cross this contract. */
 export const CourseSkillReference = Schema.Struct({
   type: Schema.Literal("course_skill_ref"),

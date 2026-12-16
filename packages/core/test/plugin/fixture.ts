@@ -13,6 +13,7 @@ import { JolliCourseOwner } from "@opencode/core/plugin/jolli/course-owner"
 import { JolliCourseEgress } from "@opencode/core/plugin/jolli/course-egress"
 import { JolliCourseTitle } from "@opencode/core/plugin/jolli/course-title"
 import { JolliCodingAttempts } from "@opencode/core/plugin/jolli/coding-attempt-stop"
+import { JolliToolActivity } from "@opencode/core/plugin/jolli/tool-activity"
 import { ManagedCredential } from "@opencode/core/managed-credential"
 import { Database } from "@opencode/core/database/database"
 import { Environment } from "@opencode/core/environment/index"
@@ -144,6 +145,7 @@ export const makePluginTestLayer = (
       JolliCourseEgress.node,
       JolliCourseTitle.node,
       JolliCodingAttempts.node,
+      JolliToolActivity.node,
       ManagedCredential.node,
       Config.node,
       Isolation.node,
