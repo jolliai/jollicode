@@ -194,6 +194,30 @@ export const makeJolliGroup = <I extends HttpApiMiddleware.AnyId, S>(sessionLoca
       }).annotateMerge(documentation("groupChat.create", "Create a Jolli group chat")),
     )
     .add(
+      HttpApiEndpoint.post(
+        "groupChat.openTask",
+        `${root}/course/:courseId/assignment/:assignmentId/task/:partId/group-chat`,
+        {
+          params: {
+            courseId: Schema.String,
+            assignmentId: Schema.String.annotate({
+              description: "The assignment, as the course-task picker names it: in the course's org.",
+            }),
+            partId: Schema.String.annotate({
+              description: "The task, as the course-task picker names it: in the course's org.",
+            }),
+          },
+          success: Jolli.GroupChatAnswer,
+          error: ForbiddenError,
+        },
+      ).annotateMerge(
+        documentation(
+          "groupChat.openTask",
+          "Open the group's Jolli task chat at a Jolli Code task, creating it the first time",
+        ),
+      ),
+    )
+    .add(
       HttpApiEndpoint.get("groupChat.people", `${root}/course/:courseId/group-chat/people`, {
         params: { courseId: Schema.String },
         success: Jolli.GroupChatAnswer,
@@ -214,6 +238,30 @@ export const makeJolliGroup = <I extends HttpApiMiddleware.AnyId, S>(sessionLoca
         success: Jolli.GroupChatAnswer,
         error: ForbiddenError,
       }).annotateMerge(documentation("groupChat.post", "Post a Jolli group chat message")),
+    )
+    .add(
+      HttpApiEndpoint.get("groupChat.sharedSession.get", `${root}/group-chat/:chatID/shared-session/:sharedSessionID`, {
+        params: { ...chatParams, sharedSessionID: Jolli.SharedSessionID },
+        success: Jolli.GroupChatAnswer,
+        error: ForbiddenError,
+      }).annotateMerge(
+        documentation(
+          "groupChat.sharedSession.get",
+          "Read a classmate's session through a card in a Jolli group chat, read only",
+        ),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.post("groupChat.card.withdraw", `${root}/group-chat/:chatID/cards/:messageId/withdraw`, {
+        params: { ...chatParams, messageId: integer },
+        success: Jolli.GroupChatAnswer,
+        error: ForbiddenError,
+      }).annotateMerge(
+        documentation(
+          "groupChat.card.withdraw",
+          "Withdraw the reader's own shared-session card from a Jolli group chat",
+        ),
+      ),
     )
     .add(
       HttpApiEndpoint.post("groupChat.subscribe", `${root}/group-chat/subscribe`, {

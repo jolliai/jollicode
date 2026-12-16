@@ -13,8 +13,8 @@
  * checked on the gateway every time; a list here that is a minute old offers something the gateway
  * then refuses, in words it chooses.
  */
-import type { Jolli } from "@opencode/schema/jolli"
-import { Effect } from "effect"
+import { Jolli } from "@opencode/schema/jolli"
+import { Effect, Option, Schema } from "effect"
 import type {
   HandInPreview,
   StudentAssignment,
@@ -23,7 +23,7 @@ import type {
   StudentAssignmentPart,
 } from "./gateway-wire.js"
 import { isOptional, isParticipation, needsFirstHandIn, taskMention } from "./assignment-actions.js"
-import { orgScopedId, parseOrgScopedId } from "./org-scoped-id.js"
+import { groupChatWebUrl, orgScopedId, parseOrgScopedId } from "./org-scoped-id.js"
 
 // ── A task's session ─────────────────────────────────────────────────────────────────────────────
 
@@ -236,6 +236,7 @@ export function projectAssignment(
   locals: ReadonlyMap<string, LocalSession>,
   now: number,
   viewerId?: number,
+  webOrigin?: string,
 ): Jolli.Assignment {
   // A task's assistant lives in its course's org, so its id names that org as the course's does.
   const org = parseOrgScopedId(course.id)?.org
@@ -287,6 +288,10 @@ export function projectAssignment(
         return found ? [{ sessionID, ...found }] : []
       })
       .toSorted((a, b) => b.updated - a.updated)[0]
+    const chatID =
+      part.groupChatId != null && org
+        ? Option.getOrNull(Schema.decodeUnknownOption(Jolli.GroupChatID)(orgScopedId(org, part.groupChatId)))
+        : null
     return {
       partId: String(part.id),
       title: `Task ${index + 1}`,
@@ -307,6 +312,24 @@ export function projectAssignment(
       handedInAt: part.submission?.submittedAt ?? null,
       handedInSessionID: place === "jolli_code" ? (handedIn?.conversationId ?? null) : null,
       ...classmateFields(classmateHandIn(assignment.group, part.submission, viewerId)),
+      // The group's task chat, named in the course's org as every chat is. One whose org can't be named reads as not
+      // opened yet: opening it asks the gateway, which answers the chat that is there.
+      ...(part.groupChatId === undefined ? {} : { groupChatID: chatID }),
+      ...(chatID && webOrigin ? { groupChatUrl: groupChatWebUrl(webOrigin, chatID) } : {}),
+      // A card's session is its own conversation on the gateway, whose public id is the id this client gave it.
+      ...(part.myCards === undefined
+        ? {}
+        : {
+            sharedCards: part.myCards.map((card) =>
+              card.state === "live"
+                ? { sessionID: card.publicSessionId, state: "live" as const }
+                : {
+                    sessionID: card.publicSessionId,
+                    state: "frozen" as const,
+                    ...(card.frozenAt === undefined ? {} : { frozenAt: card.frozenAt }),
+                  },
+            ),
+          }),
       owed: part.owed,
       ...(part.optional && { optional: true }),
       ...orderWaitOf(part.orderWait),

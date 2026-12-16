@@ -10,7 +10,13 @@ import { Jolli } from "@opencode/schema/jolli"
 import { Session } from "@opencode/schema/session"
 type SessionID = Session.ID
 import { groupChatID, parseGroupChatID } from "@opencode/jolli/org-scoped-id"
-import { accessRevoked, groupChatFailure, groupJson, readFrames } from "../../../src/plugin/jolli/group-chat.js"
+import {
+  accessRevoked,
+  groupChatFailure,
+  groupJson,
+  readFrames,
+  sharedSessionFailure,
+} from "../../../src/plugin/jolli/group-chat.js"
 import { composerTargetFallback, isAttemptChat, memberActions, replaceAliases } from "@opencode/jolli/group-chat-rules"
 import { safeChatFilename, executableChatFile } from "@opencode/jolli/group-chat-rules"
 import { waitUntil } from "../../lib/eventually.js"
@@ -58,6 +64,8 @@ if (false) {
   const localSessionOnly = (value: SessionID) => value
   // @ts-expect-error GroupChatID is intentionally incompatible with SessionID.
   localSessionOnly(id)
+  // @ts-expect-error A classmate's shared session is never a local session.
+  localSessionOnly(Jolli.SharedSessionID.make("ses_1"))
 }
 
 describe("server-owned group chats", () => {
@@ -139,6 +147,265 @@ describe("server-owned group chats", () => {
     const error = await Effect.runPromise(groupClient.performAction(request, id, { type: "cancel" }).pipe(Effect.flip))
     expect(groupChatFailure(error)).toMatchObject({ status: "refused", httpStatus: 403, code: "not_allowed" })
     expect(calls).toBe(1)
+  })
+
+  test("opens the group's task chat at a task through the course's scoped route, answering its id", async () => {
+    const seen: unknown[] = []
+    const request = start(async (request) => {
+      expect(new URL(request.url).pathname).toBe("/api/courses/7/group-chats/task-chat")
+      expect(request.method).toBe("POST")
+      expect(request.headers.get("x-tenant-slug")).toBe(org.tenantSlug)
+      expect(request.headers.get("x-org-slug")).toBe(org.orgSlug)
+      seen.push(await request.json())
+      return json({ publicSessionId: "task-chat-1" })
+    })
+    const opened = await Effect.runPromise(
+      groupClient.openTaskChat(request, `${org.tenantSlug}:${org.orgSlug}:7`, 40, 42),
+    )
+    expect(opened).toBe(groupChatID(org, "task-chat-1"))
+    expect(seen).toEqual([{ assignmentId: 40, partId: 42 }])
+  })
+
+  test("refuses to open a task chat in a course it cannot name, asking nothing", async () => {
+    let calls = 0
+    const request = start(() => {
+      calls++
+      return json({})
+    })
+    const error = await Effect.runPromise(groupClient.openTaskChat(request, "not a course", 40, 42).pipe(Effect.flip))
+    expect(error).toMatchObject({ status: 400 })
+    expect(calls).toBe(0)
+  })
+
+  test("reads a task chat's assignment, and a chat from a server that predates them", () => {
+    const assignmentChat = {
+      kind: "task",
+      courseId: 7,
+      assignmentId: 40,
+      assignmentTitle: "Lab 4",
+      partId: 42,
+      taskName: "Tutor",
+      groupName: "Team 3",
+      writeRefusal: { code: "assignment_closed", error: "This assignment is closed." },
+    }
+    expect(
+      Schema.decodeUnknownSync(Jolli.GroupChatInfo)({ ...group, assignmentGroupId: 3, assignmentChat }),
+    ).toMatchObject({ assignmentChat })
+    const writable = { ...assignmentChat, writeRefusal: null, writeRefreshAfterMs: 1_000 }
+    expect(
+      Schema.decodeUnknownSync(Jolli.GroupChatInfo)({ ...group, assignmentGroupId: 3, assignmentChat: writable }),
+    ).toMatchObject({ assignmentChat: writable })
+    expect(Schema.decodeUnknownSync(Jolli.GroupChatInfo)(group)).not.toHaveProperty("assignmentChat")
+    // A task chat follows its group: nobody manages its people from here.
+    expect(isAttemptChat({ ...group, assignmentGroupId: 3, assignmentChat })).toBe(true)
+  })
+
+  test.each([
+    [{}, {}],
+    [
+      { assignmentTitle: null, taskName: null, groupName: null, writeRefreshAfterMs: null },
+      { assignmentTitle: null, taskName: null, groupName: null, writeRefreshAfterMs: null },
+    ],
+    [
+      { taskName: null, writeRefusal: { code: "assignment_closed" } },
+      { taskName: null, writeRefusal: { code: "assignment_closed" } },
+    ],
+    [
+      { writeRefusal: { code: "assignment_closed", error: null } },
+      { writeRefusal: { code: "assignment_closed", error: null } },
+    ],
+    [
+      {
+        courseId: "7",
+        assignmentId: 40.5,
+        partId: null,
+        taskName: "Tutor",
+        writeRefreshAfterMs: 1.5,
+        writeRefusal: null,
+      },
+      { taskName: "Tutor", writeRefusal: null },
+    ],
+    [
+      { groupName: 3, writeRefusal: { code: "assignment_closed", error: "Closed" } },
+      { writeRefusal: { code: "assignment_closed", error: "Closed" } },
+    ],
+    [
+      { writeRefusal: { error: "The assignment is closed." }, writeRefreshAfterMs: 1_000 },
+      { writeRefusal: { code: "", error: "The assignment is closed." }, writeRefreshAfterMs: 1_000 },
+    ],
+    [{ writeRefusal: { code: 9, error: true } }, { writeRefusal: { code: "" } }],
+    [{ writeRefusal: true }, { writeRefusal: { code: "" } }],
+    ["invalid metadata", undefined],
+  ] as const)("opens a task chat with partial or invalid assignment metadata: %j", async (assignmentChat, expected) => {
+    const request = start((request) => {
+      const path = new URL(request.url).pathname
+      if (path === "/api/me/courses") return json(environment)
+      if (path === "/api/profile") return json({ userId: 1 })
+      expect(path).toBe("/api/agent/convos/chat-1/open")
+      return json({
+        access: "participant",
+        detail: {
+          publicSessionId: "chat-1",
+          kind: "group",
+          title: "Lab",
+          spaceId: 7,
+          group: { ...group, assignmentGroupId: 3, assignmentChat },
+          timeline: [
+            {
+              kind: "message",
+              id: 1,
+              seq: 1,
+              turnId: 1,
+              role: "user",
+              content: "Ready",
+              timestamp: "2026-11-20T10:00:00Z",
+            },
+          ],
+        },
+      })
+    })
+    const chat = await Effect.runPromise(groupClient.openChat(request, id))
+    expect(chat.title).toBe("Lab")
+    expect(chat.messages[0]?.content).toBe("Ready")
+    expect(chat.group.assignmentChat).toEqual(expected)
+  })
+
+  test("withdraws the reader's own card through its scoped route, sending no body", async () => {
+    const request = start(async (request) => {
+      expect(new URL(request.url).pathname).toBe("/api/agent/convos/chat-1/cards/55/withdraw")
+      expect(request.method).toBe("POST")
+      expect(request.headers.get("x-org-slug")).toBe(org.orgSlug)
+      expect(await request.text()).toBe("")
+      return new Response(null, { status: 204 })
+    })
+    await Effect.runPromise(groupClient.performAction(request, id, { type: "withdraw", messageId: 55 }))
+  })
+
+  test("a card the gateway won't let go is refused for that card, never the chat's loss", async () => {
+    const request = start(() => json({ code: "card_not_withdrawable", error: "This card can't be withdrawn." }, 409))
+    const error = await Effect.runPromise(
+      groupClient.performAction(request, id, { type: "withdraw", messageId: 55 }).pipe(Effect.flip),
+    )
+    expect(groupChatFailure(error)).toEqual({
+      status: "refused",
+      code: "card_not_withdrawable",
+      httpStatus: 409,
+      message: "This card can't be withdrawn.",
+    })
+  })
+
+  test("posts a card as an empty message naming the shared session", async () => {
+    const seen: unknown[] = []
+    const request = start(async (request) => {
+      seen.push(await request.json())
+      return json({ messageId: 1 })
+    })
+    await groupClient
+      .postMessage(request, id, {
+        message: "",
+        clientRequestId: "card-1",
+        sharedSessionId: Jolli.SharedSessionID.make("ses_abc"),
+      })
+      .then((response) => response.body?.cancel())
+    expect(seen).toEqual([
+      { message: "", clientRequestId: "card-1", sharedSessionId: "ses_abc", sentFrom: "jolli_code" },
+    ])
+    expect(() =>
+      groupClient.postMessage(request, id, {
+        message: "",
+        clientRequestId: "card-2",
+        // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion -- a malformed id from outside the schema.
+        sharedSessionId: "../ses" as Jolli.SharedSessionID,
+      }),
+    ).toThrow()
+  })
+
+  test("reads a shared session through its card in the chat's org: the owner's words and the agent's, read only", async () => {
+    const request = start((request) => {
+      expect(new URL(request.url).pathname).toBe("/api/agent/convos/ses_abc/open")
+      expect(request.headers.get("x-org-slug")).toBe(org.orgSlug)
+      return json({
+        access: "reader",
+        transcript: {
+          publicSessionId: "ses_abc",
+          title: "Linked list",
+          owner: { userId: 7, name: "Ana" },
+          courseAssistantName: "Tutor",
+          opener: "What are you working on?",
+          frozenAt: "2026-12-07T15:00:00.000Z",
+          visibility: {},
+          timeline: [
+            { kind: "message", id: 1, seq: 1, role: "user", content: "How do I reverse it?", timestamp: "t1" },
+            { kind: "tool_call", id: 2, seq: 2, name: "bash" },
+            { kind: "message", id: 3, seq: 3, role: "assistant", content: "  ", timestamp: "t2" },
+            {
+              kind: "message",
+              id: 4,
+              seq: 4,
+              role: "assistant",
+              content: "Walk it with three pointers.",
+              timestamp: "t3",
+            },
+            { kind: "message", id: 5, seq: 5, role: "system", content: "notice", timestamp: "t4" },
+          ],
+          createdAt: "t0",
+          updatedAt: "t4",
+        },
+      })
+    })
+    expect(
+      await Effect.runPromise(groupClient.readSharedSession(request, id, Jolli.SharedSessionID.make("ses_abc"))),
+    ).toEqual({
+      title: "Linked list",
+      ownerName: "Ana",
+      assistantName: "Tutor",
+      frozenAt: "2026-12-07T15:00:00.000Z",
+      messages: [
+        { id: 0, role: "assistant", content: "What are you working on?", timestamp: "t0" },
+        { id: 1, role: "user", content: "How do I reverse it?", timestamp: "t1" },
+        { id: 4, role: "assistant", content: "Walk it with three pointers.", timestamp: "t3" },
+      ],
+    })
+  })
+
+  test("the card's owner opening it reads their own session, the agent's opener from its config first", async () => {
+    const request = start(() =>
+      json({
+        access: "owner",
+        detail: {
+          title: null,
+          config: { opener: "What are you working on?" },
+          timeline: [{ kind: "message", id: 1, seq: 1, role: "user", content: "Reverse it", timestamp: "t1" }],
+          runtime: { isProcessing: false },
+          createdAt: "t0",
+        },
+      }),
+    )
+    expect(
+      await Effect.runPromise(groupClient.readSharedSession(request, id, Jolli.SharedSessionID.make("ses_abc"))),
+    ).toEqual({
+      title: "",
+      messages: [
+        { id: 0, role: "assistant", content: "What are you working on?", timestamp: "t0" },
+        { id: 1, role: "user", content: "Reverse it", timestamp: "t1" },
+      ],
+    })
+  })
+
+  test("a shared session the reader can't read is refused for the card, never the chat's loss", async () => {
+    for (const [status, body] of [
+      [404, { error: "Conversation not found" }],
+      [404, { code: "conversation_access_revoked", error: "conversation_access_revoked" }],
+      [403, { error: "Forbidden" }],
+    ] as const) {
+      const request = start(() => json(body, status))
+      const error = await Effect.runPromise(
+        groupClient.readSharedSession(request, id, Jolli.SharedSessionID.make("ses_abc")).pipe(Effect.flip),
+      )
+      // Even a refusal labelled revoked: the session behind one card is not the chat.
+      expect(sharedSessionFailure(error)).toMatchObject({ status: "refused", httpStatus: status })
+      void server?.stop(true)
+    }
   })
 
   test("opens participants and shared readers, accepts extra fields and keeps home course IDs bare", async () => {

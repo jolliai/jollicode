@@ -2071,6 +2071,16 @@ export type ExperimentalJolliGroupChatCreateOperation<E = never> = (
   input: ExperimentalJolliGroupChatCreateInput,
 ) => Effect.Effect<ExperimentalJolliGroupChatCreateOutput, E>
 
+export type ExperimentalJolliGroupChatOpenTaskInput = {
+  readonly courseId: string
+  readonly assignmentId: string
+  readonly partId: string
+}
+export type ExperimentalJolliGroupChatOpenTaskOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatOpenTaskOperation<E = never> = (
+  input: ExperimentalJolliGroupChatOpenTaskInput,
+) => Effect.Effect<ExperimentalJolliGroupChatOpenTaskOutput, E>
+
 export type ExperimentalJolliGroupChatPeopleInput = { readonly courseId: string }
 export type ExperimentalJolliGroupChatPeopleOutput = Jolli.GroupChatAnswer
 export type ExperimentalJolliGroupChatPeopleOperation<E = never> = (
@@ -2093,11 +2103,30 @@ export type ExperimentalJolliGroupChatPostInput = {
   readonly attachmentIds?: ReadonlyArray<number> | undefined
   readonly pinnedMaterialIds?: ReadonlyArray<number> | undefined
   readonly modelId?: string | undefined
+  readonly sharedSessionId?: Jolli.SharedSessionID | undefined
 }
 export type ExperimentalJolliGroupChatPostOutput = Jolli.GroupChatAnswer
 export type ExperimentalJolliGroupChatPostOperation<E = never> = (
   input: ExperimentalJolliGroupChatPostInput,
 ) => Effect.Effect<ExperimentalJolliGroupChatPostOutput, E>
+
+export type ExperimentalJolliGroupChatSharedSessionGetInput = {
+  readonly chatID: Jolli.GroupChatID
+  readonly sharedSessionID: Jolli.SharedSessionID
+}
+export type ExperimentalJolliGroupChatSharedSessionGetOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatSharedSessionGetOperation<E = never> = (
+  input: ExperimentalJolliGroupChatSharedSessionGetInput,
+) => Effect.Effect<ExperimentalJolliGroupChatSharedSessionGetOutput, E>
+
+export type ExperimentalJolliGroupChatCardWithdrawInput = {
+  readonly chatID: Jolli.GroupChatID
+  readonly messageId: number
+}
+export type ExperimentalJolliGroupChatCardWithdrawOutput = Jolli.GroupChatAnswer
+export type ExperimentalJolliGroupChatCardWithdrawOperation<E = never> = (
+  input: ExperimentalJolliGroupChatCardWithdrawInput,
+) => Effect.Effect<ExperimentalJolliGroupChatCardWithdrawOutput, E>
 
 export type ExperimentalJolliGroupChatSubscribeInput = { readonly stream: string }
 export type ExperimentalJolliGroupChatSubscribeOutput = Jolli.GroupChatAnswer
@@ -2239,9 +2268,12 @@ export interface ExperimentalJolliApi<E = never> {
     readonly list: ExperimentalJolliGroupChatListOperation<E>
     readonly get: ExperimentalJolliGroupChatGetOperation<E>
     readonly create: ExperimentalJolliGroupChatCreateOperation<E>
+    readonly openTask: ExperimentalJolliGroupChatOpenTaskOperation<E>
     readonly people: ExperimentalJolliGroupChatPeopleOperation<E>
     readonly materials: ExperimentalJolliGroupChatMaterialsOperation<E>
     readonly post: ExperimentalJolliGroupChatPostOperation<E>
+    readonly sharedSession: { readonly get: ExperimentalJolliGroupChatSharedSessionGetOperation<E> }
+    readonly card: { readonly withdraw: ExperimentalJolliGroupChatCardWithdrawOperation<E> }
     readonly subscribe: ExperimentalJolliGroupChatSubscribeOperation<E>
     readonly unsubscribe: ExperimentalJolliGroupChatUnsubscribeOperation<E>
     readonly watch: ExperimentalJolliGroupChatWatchOperation<E>

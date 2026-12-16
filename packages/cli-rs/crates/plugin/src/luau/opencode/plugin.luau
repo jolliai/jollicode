@@ -2953,6 +2953,21 @@ export type JobVideo = {
 
 export type JolliAccent = number
 
+export type JolliAssignmentChat = {
+    kind: string?,
+    courseId: number?,
+    assignmentId: number?,
+    assignmentTitle: string?,
+    partId: number?,
+    taskName: string?,
+    groupName: string?,
+    writeRefusal: {
+        code: string,
+        error: string?,
+    }?,
+    writeRefreshAfterMs: number?,
+}
+
 export type JolliAssistant = {
     id: string,
     courseId: string,
@@ -3106,6 +3121,7 @@ export type JolliGroupChatID = string
 
 export type JolliGroupChatInfo = {
     assignmentGroupId: number?,
+    assignmentChat: JolliAssignmentChat?,
     ownerId: number?,
     participants: { JolliChatPerson },
     formerPeople: { JolliChatPerson },
@@ -3143,6 +3159,8 @@ export type JolliGroupChatResult = {
     chats: { JolliGroupChatSummary }?,
     people: { JolliChatPerson }?,
     createdId: JolliGroupChatID?,
+    createdUrl: string?,
+    sharedSession: JolliSharedSessionRead?,
     owner: string?,
 }
 
@@ -3258,6 +3276,23 @@ export type JolliShareRefusal = ("access_not_writable" | "subject_not_in_course"
 export type JolliShareStatus = ("ok" | "unsynced" | "unreachable" | "refused")
 
 export type JolliShareSubject = (number | "everyone")
+
+export type JolliSharedSessionID = string
+
+export type JolliSharedSessionMessage = {
+    id: number,
+    role: ("user" | "assistant"),
+    content: string,
+    timestamp: string,
+}
+
+export type JolliSharedSessionRead = {
+    title: string,
+    ownerName: string?,
+    assistantName: string?,
+    frozenAt: string?,
+    messages: { JolliSharedSessionMessage },
+}
 
 export type JolliStartResult = ({
     status: "started",
@@ -5760,6 +5795,12 @@ export type Client = {
                 cancel: (input: {
                     chatID: string,
                 }) -> (JolliGroupChatResult?, string?),
+                card: {
+                    withdraw: (input: {
+                        chatID: string,
+                        messageId: string,
+                    }) -> (JolliGroupChatResult?, string?),
+                },
                 create: (input: {
                     courseId: string,
                     participantIds: { number },
@@ -5777,6 +5818,11 @@ export type Client = {
                 materials: (input: {
                     courseId: string,
                 }) -> (JolliGroupChatResult?, string?),
+                openTask: (input: {
+                    courseId: string,
+                    assignmentId: string,
+                    partId: string,
+                }) -> (JolliGroupChatResult?, string?),
                 people: (input: {
                     courseId: string,
                 }) -> (JolliGroupChatResult?, string?),
@@ -5790,6 +5836,7 @@ export type Client = {
                     attachmentIds: { number }?,
                     pinnedMaterialIds: { number }?,
                     modelId: string?,
+                    sharedSessionId: JolliSharedSessionID?,
                 }) -> (JolliGroupChatResult?, string?),
                 read: (input: {
                     chatID: string,
@@ -5820,6 +5867,12 @@ export type Client = {
                     removeGroup: (input: {
                         chatID: string,
                         groupId: string,
+                    }) -> (JolliGroupChatResult?, string?),
+                },
+                sharedSession: {
+                    get: (input: {
+                        chatID: string,
+                        sharedSessionID: string,
                     }) -> (JolliGroupChatResult?, string?),
                 },
                 subscribe: (input: {

@@ -207,12 +207,18 @@ import type {
   ExperimentalJolliGroupChatGetOutput,
   ExperimentalJolliGroupChatCreateInput,
   ExperimentalJolliGroupChatCreateOutput,
+  ExperimentalJolliGroupChatOpenTaskInput,
+  ExperimentalJolliGroupChatOpenTaskOutput,
   ExperimentalJolliGroupChatPeopleInput,
   ExperimentalJolliGroupChatPeopleOutput,
   ExperimentalJolliGroupChatMaterialsInput,
   ExperimentalJolliGroupChatMaterialsOutput,
   ExperimentalJolliGroupChatPostInput,
   ExperimentalJolliGroupChatPostOutput,
+  ExperimentalJolliGroupChatSharedSessionGetInput,
+  ExperimentalJolliGroupChatSharedSessionGetOutput,
+  ExperimentalJolliGroupChatCardWithdrawInput,
+  ExperimentalJolliGroupChatCardWithdrawOutput,
   ExperimentalJolliGroupChatSubscribeInput,
   ExperimentalJolliGroupChatSubscribeOutput,
   ExperimentalJolliGroupChatUnsubscribeInput,
@@ -1731,6 +1737,17 @@ export function make(options: ClientOptions) {
               },
               requestOptions,
             ),
+          openTask: (input: ExperimentalJolliGroupChatOpenTaskInput, requestOptions?: RequestOptions) =>
+            request<ExperimentalJolliGroupChatOpenTaskOutput>(
+              {
+                method: "POST",
+                path: `/api/experimental/jolli/course/${encodeURIComponent(input.courseId)}/assignment/${encodeURIComponent(input.assignmentId)}/task/${encodeURIComponent(input.partId)}/group-chat`,
+                successStatus: 200,
+                declaredStatuses: [400, 401, 403],
+                empty: false,
+              },
+              requestOptions,
+            ),
           people: (input: ExperimentalJolliGroupChatPeopleInput, requestOptions?: RequestOptions) =>
             request<ExperimentalJolliGroupChatPeopleOutput>(
               {
@@ -1767,6 +1784,7 @@ export function make(options: ClientOptions) {
                   attachmentIds: input["attachmentIds"],
                   pinnedMaterialIds: input["pinnedMaterialIds"],
                   modelId: input["modelId"],
+                  sharedSessionId: input["sharedSessionId"],
                 },
                 successStatus: 200,
                 declaredStatuses: [400, 401, 403],
@@ -1774,6 +1792,32 @@ export function make(options: ClientOptions) {
               },
               requestOptions,
             ),
+          sharedSession: {
+            get: (input: ExperimentalJolliGroupChatSharedSessionGetInput, requestOptions?: RequestOptions) =>
+              request<ExperimentalJolliGroupChatSharedSessionGetOutput>(
+                {
+                  method: "GET",
+                  path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/shared-session/${encodeURIComponent(input.sharedSessionID)}`,
+                  successStatus: 200,
+                  declaredStatuses: [400, 401, 403],
+                  empty: false,
+                },
+                requestOptions,
+              ),
+          },
+          card: {
+            withdraw: (input: ExperimentalJolliGroupChatCardWithdrawInput, requestOptions?: RequestOptions) =>
+              request<ExperimentalJolliGroupChatCardWithdrawOutput>(
+                {
+                  method: "POST",
+                  path: `/api/experimental/jolli/group-chat/${encodeURIComponent(input.chatID)}/cards/${encodeURIComponent(input.messageId)}/withdraw`,
+                  successStatus: 200,
+                  declaredStatuses: [400, 401, 403],
+                  empty: false,
+                },
+                requestOptions,
+              ),
+          },
           subscribe: (input: ExperimentalJolliGroupChatSubscribeInput, requestOptions?: RequestOptions) =>
             request<ExperimentalJolliGroupChatSubscribeOutput>(
               {

@@ -16,6 +16,7 @@ export const assignmentFromGateway = Effect.fnUntraced(function* (
   now: number,
   verified: (id: Session.ID) => Effect.Effect<VerifiedTask | undefined>,
   viewerId?: number,
+  webOrigin?: string,
 ) {
   const reads = yield* Effect.forEach(
     taskSessionIDs(assignment, viewerId).filter(Schema.is(Session.ID)),
@@ -43,7 +44,14 @@ export const assignmentFromGateway = Effect.fnUntraced(function* (
       ),
     { concurrency: 4 },
   )
-  return projectAssignment(course, assignment, new Map(reads.filter((row) => row !== undefined)), now, viewerId)
+  return projectAssignment(
+    course,
+    assignment,
+    new Map(reads.filter((row) => row !== undefined)),
+    now,
+    viewerId,
+    webOrigin,
+  )
 })
 
 export function courseTaskChoices(
@@ -85,6 +93,7 @@ export function courseTaskChoices(
         ...(part.local ? { sessionID: part.local.sessionID } : {}),
         standing: courseTaskStanding(part),
         ...(taskActionsOf(assignment, part).canRestart ? { restartable: true } : {}),
+        ...taskChat(part),
       },
     ]
   })
@@ -129,9 +138,19 @@ export function courseTaskListings(
         standing: courseTaskStanding(part),
         readOnly,
         ...(reason && { reason }),
+        ...taskChat(part),
       },
     ]
   })
+}
+
+/** The task's group chat and the viewer's cards in it, as the projection carries them; a read-only task keeps them. */
+function taskChat(part: Jolli.AssignmentTask) {
+  return {
+    ...(part.groupChatID === undefined ? {} : { groupChatID: part.groupChatID }),
+    ...(part.groupChatUrl === undefined ? {} : { groupChatUrl: part.groupChatUrl }),
+    ...(part.sharedCards === undefined ? {} : { sharedCards: part.sharedCards }),
+  }
 }
 
 function courseTaskStanding(part: Jolli.AssignmentTask) {

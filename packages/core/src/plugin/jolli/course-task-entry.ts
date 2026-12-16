@@ -188,7 +188,14 @@ export const layer = Layer.effect(
       // Read only at group work, where each member's sessions are their own, in the assignment's organization.
       const viewerId = assignment.group ? yield* viewerOf(account) : undefined
       yield* auth.assertCurrent(data.identity)
-      const projected = yield* assignmentFromGateway(assignment, course, data.now, verified, viewerId)
+      const projected = yield* assignmentFromGateway(
+        assignment,
+        course,
+        data.now,
+        verified,
+        viewerId,
+        account.request.origin,
+      )
       return {
         ...data,
         course,
