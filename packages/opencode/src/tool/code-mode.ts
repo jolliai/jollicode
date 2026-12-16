@@ -1,8 +1,7 @@
 import { courseBindingOf } from "@opencode-ai/core/jolli/binding"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
 import { JolliCourseGuardrails } from "@opencode-ai/core/jolli/course-guardrails"
-import { bindingOrg, type OrgScope } from "@opencode-ai/core/jolli/org-scoped-id"
-import { JolliMcpCall } from "@/mcp/jolli-call"
+import { JolliMcpCall, type McpCall } from "@/mcp/jolli-call"
 import { courseToolRules, inStoredTaskSession, listMcpTools } from "@/plugin/jolli-mcp-tools"
 import * as Tool from "./tool"
 import { CallToolResultSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js"
@@ -101,12 +100,18 @@ export const defineTools = Effect.fn("CodeMode.defineTools")(function* (
    */
   sessionID: string | undefined,
   turnID?: string,
+  stepID?: string,
 ) {
   const defined = yield* Effect.forEach(Object.entries(mcpTools), ([key, tool]) =>
     plugin
       .trigger(
         "tool.definition",
-        { toolID: key, ...(sessionID === undefined ? {} : { sessionID }), ...(turnID === undefined ? {} : { turnID }) },
+        {
+          toolID: key,
+          ...(sessionID === undefined ? {} : { sessionID }),
+          ...(turnID === undefined ? {} : { turnID }),
+          ...(stepID === undefined ? {} : { stepID }),
+        },
         { description: tool.def.description ?? "", parameters: structuredClone(tool.def.inputSchema) as unknown },
       )
       .pipe(Effect.map((definition): [string, ToolDefinition] => [key, definition])),
@@ -192,8 +197,8 @@ const invokeChildTool = Effect.fn("CodeMode.invokeChildTool")(function* (input: 
   args: Record<string, unknown>
   callID: string
   ctx: Tool.Context
-  /** The org the session's course lives in, which the call is made in. */
-  org: OrgScope | undefined
+  /** The org and course binding for this child call. */
+  scope: McpCall
   /** The child's activity record, if its parent's is open. */
   execution: ToolActivity.Execution | undefined
 }) {
@@ -219,7 +224,7 @@ const invokeChildTool = Effect.fn("CodeMode.invokeChildTool")(function* (input: 
     input.execution?.executedNow()
     // Deliberately mirrors McpCatalog.convertTool's transport call so the MCP service stays free of tool-loop concerns.
     return yield* Effect.promise(async () => {
-      const raw = await JolliMcpCall.run({ org: input.org }, () =>
+      const raw = await JolliMcpCall.run(input.scope, () =>
         input.entry.tool.client.callTool(
           { name: input.entry.tool.def.name, arguments: input.args },
           CallToolResultSchema,
@@ -291,8 +296,12 @@ export const CodeModeTool = Tool.define(
         const taskSession = binding ? yield* inStoredTaskSession(sessions, session) : false
         const courseRules = courseToolRules(session, includeAssignments, taskSession)
         const ruleset = Permission.merge(agent.permission, session.permission ?? [], courseRules)
+        const mcpCall = JolliMcpCall.forSession(session, ctx.sessionID)
         const mcpTools = Permission.visibleTools(
-          yield* listMcpTools(mcp, new Set(courseRules.map((rule) => rule.permission))),
+          yield* listMcpTools(mcp, new Set(courseRules.map((rule) => rule.permission)), {
+            ...mcpCall,
+            stepID: ctx.messageID,
+          }),
           ruleset,
         )
         const servers = Object.keys(yield* mcp.clients()).map(McpCatalog.sanitize)
@@ -332,7 +341,7 @@ export const CodeModeTool = Tool.define(
                         args: (input ?? {}) as Record<string, unknown>,
                         callID: `${ctx.callID ?? entry.key}/${childCalls}`,
                         ctx,
-                        org: bindingOrg(session),
+                        scope: mcpCall,
                         execution,
                       })
                       return projectMcpResult(result, (attachment: Attachment) => void attachments.push(attachment))
@@ -361,6 +370,7 @@ export const CodeModeTool = Tool.define(
               mcpTools,
               ctx.sessionID,
               ctx.messages.findLast((m) => m.info.role === "user")?.info.id,
+              ctx.messageID,
             ),
           ),
           onToolCallStart: ({ index, name, input }) =>

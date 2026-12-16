@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
@@ -20,7 +20,15 @@ const BETA: OrgScope = { tenantSlug: "beta", orgSlug: "north" }
  * leave: which JSON-RPC method it carried and which org it named.
  */
 async function connect() {
-  const seen: Array<{ method: string; tenant: string | null; org: string | null; scope: string | null }> = []
+  const seen: Array<{
+    session?: string | null
+    course?: string | null
+    assistant?: string | null
+    method: string
+    tenant: string | null
+    org: string | null
+    scope: string | null
+  }> = []
   const protocol = new Server({ name: "jolliedu", version: "1.0.0" }, { capabilities: { tools: {} } })
   protocol.setRequestHandler(ListToolsRequestSchema, () =>
     Promise.resolve({
@@ -42,6 +50,11 @@ async function connect() {
     if (request.method !== "POST") return new Response(null, { status: 405 })
     const headers = new Headers(init?.headers)
     seen.push({
+      ...(headers.has("x-jolli-conversation-id") && {
+        session: headers.get("x-jolli-conversation-id"),
+        course: headers.get("x-jolli-space-id"),
+        assistant: headers.get("x-jolli-assistant-id"),
+      }),
       method: JSON.parse(String(init?.body)).method,
       tenant: headers.get("x-tenant-slug"),
       org: headers.get("x-org-slug"),
@@ -58,7 +71,7 @@ async function connect() {
       fetch: jolliMcpFetch(
         { token: () => Promise.resolve("live-jwt"), refused: () => Promise.resolve("live-jwt") },
         // As the MCP layer wires it.
-        () => JolliMcpCall.current()?.org,
+        () => JolliMcpCall.current(),
         send,
       ),
     }),
@@ -78,6 +91,50 @@ async function connect() {
 const options = { toolCallId: "call_course", messages: [], abortSignal: new AbortController().signal }
 
 describe("course calls on the shared jolliedu connection", () => {
+  test("concurrent course listings and executions share a transport without sharing a binding", async () => {
+    const mcp = await connect()
+    try {
+      const sharedList = spyOn(mcp.client, "listTools")
+      const scopes = [
+        { org: ACME, binding: { sessionID: "one", courseId: 7, assistantId: 12 } },
+        { org: BETA, binding: { sessionID: "two", courseId: 8, assistantId: 13 } },
+      ]
+      await Promise.all(
+        scopes.map(async (call) => {
+          const defs = await Effect.runPromise(McpCatalog.defs(mcp.client, 5000, call))
+          expect(defs).toHaveLength(1)
+          await JolliMcpCall.run(call, () => mcp.tool.execute!({}, options))
+        }),
+      )
+      // SDK listTools mutates connection-wide output validators. Scoped requests must leave them alone.
+      expect(sharedList).not.toHaveBeenCalled()
+      sharedList.mockRestore()
+      for (const method of ["tools/list", "tools/call"]) {
+        expect(mcp.seen).toContainEqual({
+          method,
+          tenant: "acme",
+          org: "main",
+          scope: "1",
+          session: "one",
+          course: "7",
+          assistant: "12",
+        })
+        expect(mcp.seen).toContainEqual({
+          method,
+          tenant: "beta",
+          org: "north",
+          scope: "1",
+          session: "two",
+          course: "8",
+          assistant: "13",
+        })
+      }
+      await mcp.client.listTools()
+      expect(mcp.seen.at(-1)).toEqual({ method: "tools/list", tenant: "home", org: null, scope: null })
+    } finally {
+      await mcp.close()
+    }
+  })
   test("a call started in an org reaches the server naming it; the handshake names none", async () => {
     const mcp = await connect()
 

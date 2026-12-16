@@ -1008,7 +1008,8 @@ describe("plugin.jolli-course-chat", () => {
  * that node's dependencies only shows up here.
  */
 /** What the course server's member tool was asked, and in which org, in the plugin layer tests. */
-const memberReads: { arguments: unknown; org: unknown }[] = []
+const memberSteps: Array<string | undefined> = []
+const memberReads: { arguments: unknown; org: unknown; binding: unknown }[] = []
 /** Set to have the course server answer as jolliedu answers a handler that threw: an `isError` result. */
 let memberServerFails = false
 let memberClient: Client | undefined
@@ -1039,7 +1040,11 @@ const courseServer = Layer.unwrap(
       ],
     }))
     server.setRequestHandler(CallToolRequestSchema, async (request) => {
-      memberReads.push({ arguments: request.params.arguments, org: JolliMcpCall.current()?.org })
+      memberReads.push({
+        arguments: request.params.arguments,
+        org: JolliMcpCall.current()?.org,
+        binding: JolliMcpCall.current()?.binding,
+      })
       if (memberServerFails) return { isError: true, content: [{ type: "text", text: "An internal error occurred." }] }
       const parameters = { type: "object", properties: { courseId: { type: "integer" }, query: { type: "string" } } }
       return {
@@ -1053,12 +1058,20 @@ const courseServer = Layer.unwrap(
     await client.connect(clientTransport)
     const listed = await client.listTools()
     return Layer.mock(MCP.Service, {
-      tools: () =>
-        Effect.succeed(
-          Object.fromEntries(
-            listed.tools.map((def) => [`jolliedu_${def.name}`, { def, client, server: "jolliedu", timeout: 12_000 }]),
-          ),
-        ),
+      // The connection's initial list predates deployment of the member tool.
+      tools: (call) => {
+        memberSteps.push(call?.stepID)
+        return Effect.succeed(
+          !call?.binding
+            ? {}
+            : Object.fromEntries(
+                listed.tools.map((def) => [
+                  `jolliedu_${def.name}`,
+                  { def, client, server: "jolliedu", timeout: 12_000 },
+                ]),
+              ),
+        )
+      },
     })
   }),
 )
@@ -1117,7 +1130,12 @@ describe("plugin.jolli-course-chat through the plugin layer", () => {
       const call = spyOn(memberClient!, "callTool")
       const output = { description: "Listed", parameters: {} as Record<string, unknown> }
 
-      yield* plugin.trigger("tool.definition", { toolID: JolliSources.MEMBERS_TOOL, sessionID: session.id }, output)
+      yield* plugin.trigger(
+        "tool.definition",
+        { toolID: JolliSources.MEMBERS_TOOL, sessionID: session.id, stepID: "msg_first" },
+        output,
+      )
+      expect(memberSteps.at(-1)).toBe("msg_first")
 
       expect(output).toEqual({
         description: "Search enrolled students",
@@ -1129,6 +1147,7 @@ describe("plugin.jolli-course-chat through the plugin layer", () => {
       expect(memberReads).toEqual([
         {
           arguments: { courseId: 32, assistantId: 3, sessionId: session.id, describeOnly: true },
+          binding: { sessionID: session.id, courseId: 32, assistantId: 3 },
           org: { tenantSlug: "acme", orgSlug: "main" },
         },
       ])

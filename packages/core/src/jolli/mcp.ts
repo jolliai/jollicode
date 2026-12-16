@@ -18,6 +18,11 @@ import { isJolliOriginAllowed } from "./origin"
 /** The server key the tenant's discovery answer uses, and so the prefix of every tool it contributes. */
 export const JOLLI_MCP_SERVER = "jolliedu"
 
+export type JolliMcpScope = {
+  readonly org: OrgScope | undefined
+  readonly binding?: { readonly sessionID: string; readonly courseId: number; readonly assistantId: number }
+}
+
 /** The session calls the fetch needs, as promises so this module does not depend on the runtime. */
 export interface JolliMcpCredential {
   /** A usable access token, renewed first when it is close to expiry. */
@@ -35,8 +40,8 @@ export interface JolliMcpCredential {
  *
  * A request made in another org names that org, read through `scope` when the request goes out.
  * Its headers are set, not added, so a tenant header the entry was configured with is replaced
- * rather than sent alongside the target. A request made for no session — the handshake, the tool
- * listing — or for one with no org names none and reaches the home org as before. The lookup is
+ * rather than sent alongside the target. A request made for no session — the handshake, the initial
+ * discovery — or for one with no org names none and reaches the home org as before. The lookup is
  * required, not defaulted: a caller that left it out would still type-check and quietly send every
  * course call to the home org.
  *
@@ -54,13 +59,20 @@ export interface JolliMcpCredential {
  */
 export function jolliMcpFetch(
   credential: JolliMcpCredential,
-  scope: () => OrgScope | undefined,
+  scope: () => JolliMcpScope | undefined,
   send: (input: string | URL, init?: RequestInit) => Promise<Response> = fetch,
 ) {
   return async function jolliMcpRequest(input: string | URL, init?: RequestInit): Promise<Response> {
     if (!isJolliOriginAllowed(input.toString())) return send(input, init)
-    const org = scope()
+    const { org, binding } = scope() ?? {}
     const headers = new Headers(init?.headers)
+    // A configured header cannot stand in for a session binding.
+    for (const name of ["x-jolli-conversation-id", "x-jolli-space-id", "x-jolli-assistant-id"]) headers.delete(name)
+    if (binding) {
+      headers.set("x-jolli-conversation-id", binding.sessionID)
+      headers.set("x-jolli-space-id", String(binding.courseId))
+      headers.set("x-jolli-assistant-id", String(binding.assistantId))
+    }
     const token = await untilAborted(credential.token(), init?.signal)
     headers.set("authorization", `Bearer ${token}`)
     for (const [name, value] of Object.entries(orgScopeHeaders(org))) headers.set(name, value)

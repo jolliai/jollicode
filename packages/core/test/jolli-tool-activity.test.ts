@@ -38,6 +38,16 @@ const ORG = { tenantSlug: "acme", orgSlug: "cs" }
 const OTHER_ORG = { tenantSlug: "acme", orgSlug: "math" }
 const S1 = "2026-12-01T00:00:00.000Z"
 const S2 = "2026-12-05T00:00:00.000Z"
+// Keep delivery fixtures inside the queue's retention window even after the clock moves back.
+const HOUR = 60 * 60 * 1000
+const capturedAt = Date.now() - 4 * HOUR
+function eventTimes(offset = 0) {
+  return {
+    startedAt: new Date(capturedAt + offset).toISOString(),
+    endedAt: new Date(capturedAt + offset + 2500).toISOString(),
+  }
+}
+
 const SETTINGS = "GET /api/jollicode/tool-events/settings"
 const POST = "POST /api/jollicode/tool-events"
 
@@ -1480,7 +1490,7 @@ describe("JolliToolActivity delivery", () => {
         Effect.gen(function* () {
           h.gateway.state.postAnswers.push(503)
           yield* ready(h, ORG)
-          const times = { startedAt: "2026-12-07T10:00:00.000Z", endedAt: "2026-12-07T10:00:02.500Z" }
+          const times = eventTimes()
           yield* call(h, ORG, "e1", times)
           yield* h.activity.flush()
           yield* TestClock.adjust("2 seconds")
@@ -1587,8 +1597,7 @@ describe("JolliToolActivity delivery", () => {
 })
 
 describe("JolliToolActivity device clock changed while events wait", () => {
-  const HOUR = 60 * 60 * 1000
-  const CAPTURED = { startedAt: "2026-12-07T10:00:00.000Z", endedAt: "2026-12-07T10:00:02.500Z" }
+  const CAPTURED = eventTimes()
 
   /** A device clock the test sets forward or back, sleeps, or reboots. */
   function deviceClock(boot: string | undefined) {
@@ -1620,7 +1629,7 @@ describe("JolliToolActivity device clock changed while events wait", () => {
     const event = await sentAfter(device, () => {
       device.state.base += 3 * HOUR
     })
-    expect(event).toMatchObject({ startedAt: "2026-12-07T13:00:00.000Z", endedAt: "2026-12-07T13:00:02.500Z" })
+    expect(event).toMatchObject(eventTimes(3 * HOUR))
   })
 
   test("a clock set 3 hours back while the event waits moves it 3 hours back", async () => {
@@ -1628,7 +1637,7 @@ describe("JolliToolActivity device clock changed while events wait", () => {
     const event = await sentAfter(device, () => {
       device.state.base -= 3 * HOUR
     })
-    expect(event).toMatchObject({ startedAt: "2026-12-07T07:00:00.000Z", endedAt: "2026-12-07T07:00:02.500Z" })
+    expect(event).toMatchObject(eventTimes(-3 * HOUR))
   })
 
   test("a base that has not moved, as after a sleep, moves nothing", async () => {
@@ -1747,10 +1756,7 @@ describe("JolliToolActivity device clock changed while events wait", () => {
           expect(h.gateway.state.posts).toEqual([])
           boot.release()
           yield* Fiber.join(flushing)
-          expect(h.gateway.state.posts[0].events[0]).toMatchObject({
-            startedAt: "2026-12-07T13:00:00.000Z",
-            endedAt: "2026-12-07T13:00:02.500Z",
-          })
+          expect(h.gateway.state.posts[0].events[0]).toMatchObject(eventTimes(3 * HOUR))
         }),
       { device: boot.device },
     )
@@ -1798,8 +1804,8 @@ describe("JolliToolActivity device clock changed while events wait", () => {
           yield* h.activity.flush()
           const [failed, resent] = h.gateway.state.posts
           expect([failed.status, resent.status]).toEqual([503, 200])
-          expect(failed.events[0]).toMatchObject({ startedAt: "2026-12-07T11:00:00.000Z" })
-          expect(resent.events[0]).toMatchObject({ startedAt: "2026-12-07T12:00:00.000Z" })
+          expect(failed.events[0]).toMatchObject(eventTimes(HOUR))
+          expect(resent.events[0]).toMatchObject(eventTimes(2 * HOUR))
         }),
       { testClock: true, deviceClock: device.read },
     )

@@ -26,7 +26,6 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { courseToolRules, inStoredTaskSession, listMcpTools } from "@/plugin/jolli-mcp-tools"
 import { HAND_IN_PERMISSIONS, SUBMIT_TASK_PERMISSION, taskBindingOf } from "@opencode-ai/core/jolli/assignment"
 import { JolliTaskMode } from "@opencode-ai/core/jolli/task-mode"
-import { bindingOrg } from "@opencode-ai/core/jolli/org-scoped-id"
 import { JolliMcpCall } from "@/mcp/jolli-call"
 import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
 import type { IndexedToolOptions } from "./llm/tool-call-ordinals"
@@ -94,7 +93,9 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   const egressRules = yield* JolliEgressRuleStore.Service
   // The org this session's course lives in: every MCP call it makes — tools and resources alike —
   // is made there, so a course server answers about this course and not the home org's namesake.
-  const org = bindingOrg(input.session)
+  const mcpCall = JolliMcpCall.forSession(input.session, input.session.id)
+  const listing = { ...mcpCall, stepID: input.processor.message.id }
+  const { org } = mcpCall
   const turnID = input.messages.findLast((m) => m.info.role === "user")?.info.id
   // Only a Jolli step is checked or admitted, so another provider skips the admission reads.
   const studentAdmission = isJolliProviderId(input.model.providerID)
@@ -261,6 +262,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     agent: input.agent,
     permission: [...(input.session.permission ?? []), ...withheldCourseTools],
     sessionID: input.session.id,
+    mcpCall: listing,
     turnID,
   })) {
     if (HAND_IN_PERMISSIONS.has(item.id) && !handsIn) continue
@@ -361,7 +363,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               // After the read prompt, as an MCP tool's call: a refused prompt ran nothing.
               execution?.executedNow()
 
-              const resources = Object.values(yield* mcp.resources(parsed.server, org))
+              const resources = Object.values(yield* mcp.resources(parsed.server, mcpCall))
               const filtered = resources
                 .filter((resource) => !parsed.server || resource.client === parsed.server)
                 .toSorted((a, b) =>
@@ -447,7 +449,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               })
               execution?.executedNow()
 
-              const templates = Object.values(yield* mcp.resourceTemplates(parsed.server, org))
+              const templates = Object.values(yield* mcp.resourceTemplates(parsed.server, mcpCall))
               const filtered = templates
                 .filter((template) => !parsed.server || template.client === parsed.server)
                 .toSorted((a, b) =>
@@ -530,7 +532,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               })
               execution?.executedNow()
 
-              const content = yield* mcp.readResource(parsed.server, parsed.uri, org)
+              const content = yield* mcp.readResource(parsed.server, parsed.uri, mcpCall)
               if (!content) throw new Error(`Failed to read MCP resource: ${parsed.server}/${parsed.uri}`)
 
               const formatted = formatMcpResourceContent(parsed.server, parsed.uri, content)
@@ -569,15 +571,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     })
   }
 
-  /**
-   * Through the Jolli read, which lists the course server's tools again when the cached manifest lacks a
-   * course tool this session is offered — the code-mode catalog reads them the same way.
-   *
-   * ⚠ READ BEFORE THE CODE-MODE RETURN. The catalog `registry.tools` described above comes from the manifest
-   * as it stands, and only this read asks for it to be listed again; skipped in code mode, a session whose
-   * model never runs a script would describe a stale catalog for as long as the connection lives.
-   */
-  const mcpTools = yield* listMcpTools(mcp, withheld)
+  // Bound code mode already read this step's course list when describing the catalog.
+  // Unbound sessions still check whether the shared manifest needs a background refresh.
+  if (flags.experimentalCodeMode && mcpCall.binding) return { tools, mcpToolServers, onEgressAdmitted, tracked }
+  const mcpTools = yield* listMcpTools(mcp, withheld, listing)
   if (flags.experimentalCodeMode) return { tools, mcpToolServers, onEgressAdmitted, tracked }
 
   const visible = Permission.visibleTools(
@@ -596,7 +593,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     }
     yield* plugin.trigger(
       "tool.definition",
-      { toolID: key, sessionID: input.session.id, ...(turnID === undefined ? {} : { turnID }) },
+      { toolID: key, sessionID: input.session.id, stepID: listing.stepID, ...(turnID === undefined ? {} : { turnID }) },
       definition,
     )
     item.description = definition.description
@@ -618,7 +615,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             const result: Awaited<ReturnType<NonNullable<typeof execute>>> = yield* Effect.gen(function* () {
               yield* ctx.ask({ permission: key, metadata: {}, patterns: ["*"], always: ["*"] })
               execution?.executedNow()
-              return yield* Effect.promise(() => JolliMcpCall.run({ org }, () => execute(args, opts)))
+              return yield* Effect.promise(() => JolliMcpCall.run(mcpCall, () => execute(args, opts)))
             }).pipe(
               Effect.withSpan("Tool.execute", {
                 attributes: {

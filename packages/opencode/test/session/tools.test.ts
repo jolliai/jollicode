@@ -18,7 +18,7 @@ import { ToolRegistry } from "@/tool/registry"
 import { Truncate } from "@/tool/truncate"
 import { Plugin } from "@/plugin"
 import { RuntimeFlags } from "@/effect/runtime-flags"
-import { JolliMcpCall } from "@/mcp/jolli-call"
+import { JolliMcpCall, type McpCall } from "@/mcp/jolli-call"
 import { NotFoundError } from "@/storage/storage"
 import type { OrgScope } from "@opencode-ai/core/jolli/org-scoped-id"
 import { Effect, Layer, Schema } from "effect"
@@ -89,6 +89,7 @@ function createLayer(
   mcp: MCP.Interface = fakeMcp(),
   sessions: Partial<Session.Interface> = {},
   flags: Partial<RuntimeFlags.Info> = {},
+  observeCatalog?: (call: ReturnType<typeof JolliMcpCall.forSession> | undefined) => void,
 ) {
   return Layer.mergeAll(
     Layer.succeed(Plugin.Service, plugin),
@@ -108,8 +109,9 @@ function createLayer(
         ids: () => Effect.succeed(["timing"]),
         all: () => Effect.succeed([]),
         named: () => Effect.die("unused"),
-        tools: () =>
-          Effect.succeed([
+        tools: (input) => {
+          observeCatalog?.(input.mcpCall)
+          return Effect.succeed([
             {
               id: "timing",
               description: "updates metadata more than once",
@@ -122,7 +124,8 @@ function createLayer(
                   return { title: "timing", metadata: { sourceIndex: ctx.extra?.codingToolIndex }, output: "done" }
                 }),
             } satisfies Tool.Def,
-          ]),
+          ])
+        },
       }),
     ),
   )
@@ -560,12 +563,9 @@ it.effect("offers a bound child whose parent is gone the course tools, but not a
   }),
 )
 
-/**
- * Code mode describes its catalog from the manifest as it stands, and never reaches the MCP tools below; the
- * read that lists the course server again still runs, so a later step describes what that listing brought.
- */
-it.effect("asks for the course server's tools again in code mode when the manifest lacks one offered", () =>
+it.effect("passes the course binding to the code-mode catalog without refreshing the shared manifest", () =>
   Effect.gen(function* () {
+    const catalogs: unknown[] = []
     const relisted: string[] = []
     const mcp = MCP.Service.of({
       tools: () => Effect.succeed({}),
@@ -592,9 +592,14 @@ it.effect("asks for the course server's tools again in code mode when the manife
       bypassAgentCheck: false,
       messages: [],
       promptOps: {} as never,
-    }).pipe(Effect.provide(createLayer(fakePlugin, mcp, {}, { experimentalCodeMode: true })))
+    }).pipe(
+      Effect.provide(createLayer(fakePlugin, mcp, {}, { experimentalCodeMode: true }, (call) => catalogs.push(call))),
+    )
 
-    expect(relisted).toEqual(["jolliedu"])
+    expect(catalogs).toEqual([
+      { org: undefined, stepID: messageID, binding: { sessionID, courseId: 7, assistantId: 12 } },
+    ])
+    expect(relisted).toEqual([])
   }),
 )
 
@@ -668,30 +673,33 @@ describe("the org a session's MCP calls are made in", () => {
       ] as const) {
         const result = yield* resolveFor(session, mcp)
         yield* Effect.promise(() => result.tools.jolliedu_list_user_attachments!.execute!({}, options))
-        expect(madeIn.pop()).toEqual({ org })
+        expect(madeIn.pop()).toEqual({
+          org,
+          ...(org && { binding: { sessionID: session.id, courseId: 7, assistantId: 12 } }),
+        })
       }
       expect(JolliMcpCall.current()).toBeUndefined()
     }),
   )
 
-  it.effect("a resource read and the resource listings are made in the same org", () =>
+  it.effect("a resource read and the resource listings are made with the same course binding", () =>
     Effect.gen(function* () {
-      const asked: Array<[string, OrgScope | undefined]> = []
+      const asked: Array<[string, McpCall | undefined]> = []
       const client = { getServerCapabilities: () => ({ resources: {} }) }
       const mcp = MCP.Service.of({
         tools: () => Effect.succeed({}),
         relist: () => Effect.void,
         clients: () => Effect.succeed({ jolliedu: client }),
-        resources: (_server?: string, org?: OrgScope) => {
-          asked.push(["resources", org])
+        resources: (_server?: string, call?: McpCall) => {
+          asked.push(["resources", call])
           return Effect.succeed({})
         },
-        resourceTemplates: (_server?: string, org?: OrgScope) => {
-          asked.push(["templates", org])
+        resourceTemplates: (_server?: string, call?: McpCall) => {
+          asked.push(["templates", call])
           return Effect.succeed({})
         },
-        readResource: (_server: string, _uri: string, org?: OrgScope) => {
-          asked.push(["read", org])
+        readResource: (_server: string, _uri: string, call?: McpCall) => {
+          asked.push(["read", call])
           return Effect.succeed({ contents: [{ uri: "course://7", text: "notes" }] })
         },
       } as unknown as Partial<MCP.Interface> as MCP.Interface)
@@ -702,10 +710,11 @@ describe("the org a session's MCP calls are made in", () => {
       yield* Effect.promise(() =>
         result.tools.read_mcp_resource!.execute!({ server: "jolliedu", uri: "course://7" }, options),
       )
+      const expected = { org: ACME, binding: { sessionID, courseId: 7, assistantId: 12 } }
       expect(asked).toEqual([
-        ["resources", ACME],
-        ["templates", ACME],
-        ["read", ACME],
+        ["resources", expected],
+        ["templates", expected],
+        ["read", expected],
       ])
     }),
   )
