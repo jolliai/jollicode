@@ -7,6 +7,7 @@ import { JolliApi } from "@opencode/core/plugin/jolli/http-api"
 import { JolliApiError } from "@opencode/core/plugin/jolli/api"
 import { groupChatFailure } from "@opencode/core/plugin/jolli/group-chat"
 import { JolliGroupChatApi } from "@opencode/core/plugin/jolli/group-chat-api"
+import { JolliToolActivity } from "@opencode/core/plugin/jolli/tool-activity"
 import { ForbiddenError, InvalidCursorError, InvalidRequestError } from "@opencode/protocol/errors"
 import { GroupChatSignedOutError, GroupChatUpstreamError } from "@opencode/protocol/groups/jolli"
 import { Jolli } from "@opencode/schema/jolli"
@@ -124,6 +125,7 @@ export const JolliHandler = HttpApiBuilder.group(Api, "server.jolli", (handlers)
   Effect.gen(function* () {
     const api = yield* JolliApi.Service
     const groups = yield* JolliGroupChatApi.Service
+    const activity = yield* JolliToolActivity.Service
     const streams = yield* JolliGroupChatExtension.Service
     const global = yield* Global.Service
     const locations = yield* LocationServiceMap.Service
@@ -164,6 +166,25 @@ export const JolliHandler = HttpApiBuilder.group(Api, "server.jolli", (handlers)
     }
     return handlers
       .handle("policy.get", () => Effect.succeed(policy))
+      // Answered from the global reporter, which never waits for plugins and never fails; the settings read behind a
+      // stale notice is capped at two seconds there. Sign-in follows the account, as the course list does.
+      .handle("toolActivity.notice.get", (ctx) =>
+        globalFlags("jolli_login").pipe(
+          Effect.andThen(activity.notice(JolliToolActivity.orgOfCourse(ctx.query.courseId))),
+        ),
+      )
+      .handle("toolActivity.notice.acknowledge", (ctx) =>
+        globalFlags("jolli_login").pipe(
+          Effect.andThen(
+            activity.acknowledge(
+              JolliToolActivity.orgOfCourse(ctx.payload.courseId),
+              ctx.payload.version,
+              ctx.payload.signIn,
+            ),
+          ),
+          Effect.map((acknowledged) => ({ acknowledged })),
+        ),
+      )
       .handle("course.list", (ctx) => globalFlags("jolli_login").pipe(Effect.andThen(api.catalog(ctx.query))))
       // Sessions of every directory, as the catalogue is: the course list reads sign-in in the global configuration.
       .handle("session.list", (ctx) =>

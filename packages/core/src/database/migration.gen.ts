@@ -74,6 +74,7 @@ import m71 from "./migration/20261203090812_session_subagent_report.js"
 import m72 from "./migration/20261203113052_session_feedback_command_completion.js"
 import m73 from "./migration/20261207084059_jolli_session_course_idx.js"
 import m74 from "./migration/20261215021659_jolli_revert_sync.js"
+import m75 from "./migration/20261216020003_jolli_tool_activity.js"
 
 export const migrations = [
   m00,
@@ -151,4 +152,5 @@ export const migrations = [
   m72,
   m73,
   m74,
+  m75,
 ] satisfies DatabaseMigration.Migration[]

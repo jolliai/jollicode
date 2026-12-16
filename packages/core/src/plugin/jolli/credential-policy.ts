@@ -13,6 +13,7 @@ import { JolliGroupChatCacheTable } from "./sql.js"
 import { JolliCredentialIdentity } from "./credential-identity.js"
 import { JolliCredentialMigration } from "./credential-migration.js"
 import { JolliCredentialMirror } from "./credential-mirror.js"
+import { JolliToolActivityQueue } from "./tool-activity-queue.js"
 
 const storage = <A, E>(effect: Effect.Effect<A, E>) =>
   effect.pipe(
@@ -147,9 +148,32 @@ export function make(database: Database.Interface, global: Global.Interface): Cr
       )
       return value
     }, storage),
-    logout,
+    logout: signOut,
   }
 }
+
+/**
+ * AN EXPLICIT SIGN-OUT, WHICH ALSO DROPS WHAT THE SCHOOL ACTIVITY QUEUE HELD FOR THE ACCOUNT.
+ *
+ * ⚠ ONLY HERE. A refused or expired credential ({@link invalidate}) signs the student out too, but keeps their queue
+ * and settings for when they sign back in, as v1 did; only the student choosing to sign out clears them. The notice
+ * version they acknowledged stays either way, so signing back in does not show it again. A queue that cannot be
+ * cleared does not stop the sign-out: it is logged by its category and its rows age out.
+ */
+const signOut = Effect.fn("JolliCredentialPolicy.signOut")(function* (tx: CredentialPolicy.Transaction) {
+  const state = yield* JolliCredentialMirror.read(tx).pipe(storage)
+  const metadata = JolliCredentialIdentity.metadata(state.credential?.value)
+  yield* logout(tx)
+  if (!metadata) return
+  yield* JolliToolActivityQueue.clearAccount(tx, JolliToolActivityQueue.accountKey(metadata)).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning(
+        "Jolli: tool activity could not be cleared at sign-out",
+        JolliToolActivityQueue.errorCategory(cause),
+      ),
+    ),
+  )
+})
 
 const logout = Effect.fn("JolliCredentialPolicy.logout")(function* (tx: CredentialPolicy.Transaction) {
   const state = yield* JolliCredentialMirror.read(tx).pipe(storage)

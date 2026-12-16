@@ -66,6 +66,27 @@ export const makeJolliGroup = <I extends HttpApiMiddleware.AnyId, S>(sessionLoca
       ),
     )
     .add(
+      HttpApiEndpoint.get("toolActivity.notice.get", `${root}/tool-activity/notice`, {
+        query: Jolli.ToolActivityNoticeQuery,
+        success: Jolli.ToolActivityNotice,
+        error: ForbiddenError,
+      }).annotateMerge(
+        documentation(
+          "toolActivity.notice.get",
+          "Read whether the school activity notice for a course's org still has to be shown",
+        ),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.post("toolActivity.notice.acknowledge", `${root}/tool-activity/notice`, {
+        payload: Jolli.ToolActivityNoticeAcknowledgement,
+        success: Jolli.ToolActivityNoticeAcknowledged,
+        error: ForbiddenError,
+      }).annotateMerge(
+        documentation("toolActivity.notice.acknowledge", "Record that the student saw the school activity notice"),
+      ),
+    )
+    .add(
       HttpApiEndpoint.get("course.list", `${root}/course`, {
         query: Schema.Struct({ fresh: BooleanFromString.pipe(Schema.optional) }),
         success: Jolli.Catalog,

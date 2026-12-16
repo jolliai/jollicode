@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "6133a417-e682-4113-980b-b1cccfdc5810",
-  "prevIds": ["aeea4ecc-a092-48bd-ab66-a9084e6d2009"],
+  "id": "9fae0964-43b5-4d69-b421-29a951ffb763",
+  "prevIds": ["6133a417-e682-4113-980b-b1cccfdc5810"],
   "ddl": [
     {
       "name": "account_state",
@@ -74,6 +74,18 @@
     },
     {
       "name": "jolli_session_egress",
+      "entityType": "tables"
+    },
+    {
+      "name": "jolli_tool_activity_event",
+      "entityType": "tables"
+    },
+    {
+      "name": "jolli_tool_activity_scope",
+      "entityType": "tables"
+    },
+    {
+      "name": "jolli_tool_activity_session",
       "entityType": "tables"
     },
     {
@@ -1313,6 +1325,256 @@
       "name": "closed",
       "entityType": "columns",
       "table": "jolli_session_egress"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": true,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_event"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "account",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_event"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "scope",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_event"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "org_tenant",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_event"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "org_slug",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_event"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_event"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "execution_id",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_event"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "since",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_event"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "ended_at",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_event"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "bytes",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_event"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "payload",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_event"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "claimed_until",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_event"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "clock_boot",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_event"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "clock_base",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_event"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "account",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_scope"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "scope",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_scope"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "name": "enabled",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_scope"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "since",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_scope"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "confirmed_at",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_scope"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "notice_version",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_scope"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "dropped",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_scope"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "dropped_claimed",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_scope"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "dropped_claimed_until",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_scope"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_session"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "known_at",
+      "entityType": "columns",
+      "table": "jolli_tool_activity_session"
     },
     {
       "type": "text",
@@ -2978,6 +3240,13 @@
       "table": "jolli_revert_pending"
     },
     {
+      "columns": ["account", "scope"],
+      "nameExplicit": false,
+      "name": "jolli_tool_activity_scope_pk",
+      "entityType": "pks",
+      "table": "jolli_tool_activity_scope"
+    },
+    {
       "columns": ["project_id", "directory"],
       "nameExplicit": false,
       "name": "project_directory_pk",
@@ -3122,6 +3391,20 @@
       "nameExplicit": false,
       "name": "jolli_session_egress_pk",
       "table": "jolli_session_egress",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["id"],
+      "nameExplicit": false,
+      "name": "jolli_tool_activity_event_pk",
+      "table": "jolli_tool_activity_event",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["session_id"],
+      "nameExplicit": false,
+      "name": "jolli_tool_activity_session_pk",
+      "table": "jolli_tool_activity_session",
       "entityType": "pks"
     },
     {
@@ -3353,6 +3636,28 @@
       "name": "permission_project_action_resource_idx",
       "entityType": "indexes",
       "table": "permission"
+    },
+    {
+      "columns": [
+        {
+          "value": "account",
+          "isExpression": false
+        },
+        {
+          "value": "scope",
+          "isExpression": false
+        },
+        {
+          "value": "id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "jolli_tool_activity_event_account_scope_idx",
+      "entityType": "indexes",
+      "table": "jolli_tool_activity_event"
     },
     {
       "columns": [
@@ -3705,6 +4010,13 @@
       "name": "space_tombstone_idx",
       "entityType": "indexes",
       "table": "space"
+    },
+    {
+      "columns": ["execution_id"],
+      "nameExplicit": false,
+      "name": "jolli_tool_activity_event_execution_id_unique",
+      "entityType": "uniques",
+      "table": "jolli_tool_activity_event"
     }
   ],
   "renames": []

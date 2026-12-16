@@ -206,6 +206,44 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`jolli_tool_activity_event\` (
+          \`id\` integer PRIMARY KEY AUTOINCREMENT,
+          \`account\` text NOT NULL,
+          \`scope\` text NOT NULL,
+          \`org_tenant\` text,
+          \`org_slug\` text,
+          \`session_id\` text NOT NULL,
+          \`execution_id\` text NOT NULL UNIQUE,
+          \`since\` text NOT NULL,
+          \`ended_at\` integer NOT NULL,
+          \`bytes\` integer NOT NULL,
+          \`payload\` text NOT NULL,
+          \`claimed_until\` integer DEFAULT 0 NOT NULL,
+          \`clock_boot\` text,
+          \`clock_base\` integer
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`jolli_tool_activity_scope\` (
+          \`account\` text NOT NULL,
+          \`scope\` text NOT NULL,
+          \`enabled\` integer DEFAULT false NOT NULL,
+          \`since\` text,
+          \`confirmed_at\` integer,
+          \`notice_version\` integer,
+          \`dropped\` integer DEFAULT 0 NOT NULL,
+          \`dropped_claimed\` integer DEFAULT 0 NOT NULL,
+          \`dropped_claimed_until\` integer DEFAULT 0 NOT NULL,
+          CONSTRAINT \`jolli_tool_activity_scope_pk\` PRIMARY KEY(\`account\`, \`scope\`)
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`jolli_tool_activity_session\` (
+          \`session_id\` text PRIMARY KEY,
+          \`known_at\` integer NOT NULL
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`project_directory\` (
           \`project_id\` text NOT NULL,
           \`directory\` text NOT NULL,
@@ -446,6 +484,9 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
       yield* tx.run(`CREATE UNIQUE INDEX \`machine_key_idx\` ON \`machine\` (\`key\`);`)
       yield* tx.run(
         `CREATE UNIQUE INDEX \`permission_project_action_resource_idx\` ON \`permission\` (\`project_id\`,\`action\`,\`resource\`);`,
+      )
+      yield* tx.run(
+        `CREATE INDEX \`jolli_tool_activity_event_account_scope_idx\` ON \`jolli_tool_activity_event\` (\`account\`,\`scope\`,\`id\`);`,
       )
       yield* tx.run(`CREATE INDEX \`blob_ref_hash_idx\` ON \`blob_ref\` (\`hash\`);`)
       yield* tx.run(`CREATE INDEX \`blob_ref_session_seq_idx\` ON \`blob_ref\` (\`session_id\`,\`seq\`);`)

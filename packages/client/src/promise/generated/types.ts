@@ -312,6 +312,10 @@ export type CredentialKey = { type: "key"; key: string; metadata?: { [x: string]
 
 export type JolliServicePolicy = { managed: boolean; policyVersion: number }
 
+export type JolliToolActivityNotice = { pending: boolean; version: number; text: string; signIn: string | null }
+
+export type JolliToolActivityNoticeAcknowledged = { acknowledged: boolean }
+
 export type JolliCatalogStatus = "ok" | "unreachable"
 
 export type JolliCourseKind = "standard" | "code"
@@ -4900,6 +4904,18 @@ export type CredentialRemoveInput = { readonly credentialID: string }
 export type CredentialRemoveOutput = void
 
 export type ExperimentalJolliPolicyGetOutput = JolliServicePolicy
+
+export type ExperimentalJolliToolActivityNoticeGetInput = { readonly courseId?: string | undefined }
+
+export type ExperimentalJolliToolActivityNoticeGetOutput = JolliToolActivityNotice
+
+export type ExperimentalJolliToolActivityNoticeAcknowledgeInput = {
+  readonly courseId?: string | undefined
+  readonly version: number
+  readonly signIn: string
+}
+
+export type ExperimentalJolliToolActivityNoticeAcknowledgeOutput = JolliToolActivityNoticeAcknowledged
 
 export type ExperimentalJolliCourseListInput = { readonly fresh?: boolean | undefined }
 

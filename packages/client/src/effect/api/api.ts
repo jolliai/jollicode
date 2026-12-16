@@ -1958,6 +1958,22 @@ export interface CredentialApi<E = never> {
 export type ExperimentalJolliPolicyGetOutput = Jolli.ServicePolicy
 export type ExperimentalJolliPolicyGetOperation<E = never> = () => Effect.Effect<ExperimentalJolliPolicyGetOutput, E>
 
+export type ExperimentalJolliToolActivityNoticeGetInput = { readonly courseId?: string | undefined }
+export type ExperimentalJolliToolActivityNoticeGetOutput = Jolli.ToolActivityNotice
+export type ExperimentalJolliToolActivityNoticeGetOperation<E = never> = (
+  input?: ExperimentalJolliToolActivityNoticeGetInput,
+) => Effect.Effect<ExperimentalJolliToolActivityNoticeGetOutput, E>
+
+export type ExperimentalJolliToolActivityNoticeAcknowledgeInput = {
+  readonly courseId?: string | undefined
+  readonly version: number
+  readonly signIn: string
+}
+export type ExperimentalJolliToolActivityNoticeAcknowledgeOutput = Jolli.ToolActivityNoticeAcknowledged
+export type ExperimentalJolliToolActivityNoticeAcknowledgeOperation<E = never> = (
+  input: ExperimentalJolliToolActivityNoticeAcknowledgeInput,
+) => Effect.Effect<ExperimentalJolliToolActivityNoticeAcknowledgeOutput, E>
+
 export type ExperimentalJolliCourseListInput = { readonly fresh?: boolean | undefined }
 export type ExperimentalJolliCourseListOutput = Jolli.Catalog
 export type ExperimentalJolliCourseListOperation<E = never> = (
@@ -2200,6 +2216,12 @@ export type ExperimentalJolliGroupChatAttachmentStatusOperation<E = never> = (
 
 export interface ExperimentalJolliApi<E = never> {
   readonly policy: { readonly get: ExperimentalJolliPolicyGetOperation<E> }
+  readonly toolActivity: {
+    readonly notice: {
+      readonly get: ExperimentalJolliToolActivityNoticeGetOperation<E>
+      readonly acknowledge: ExperimentalJolliToolActivityNoticeAcknowledgeOperation<E>
+    }
+  }
   readonly course: { readonly list: ExperimentalJolliCourseListOperation<E> }
   readonly session: {
     readonly start: ExperimentalJolliSessionStartOperation<E>

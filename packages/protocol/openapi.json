@@ -8755,6 +8755,127 @@
         "summary": "Read whether this service was started as a managed Jolli service, and its policy version"
       }
     },
+    "/api/experimental/jolli/tool-activity/notice": {
+      "get": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.toolActivity.notice.get",
+        "parameters": [
+          {
+            "name": "courseId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.ToolActivityNotice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.ToolActivityNotice"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read whether the school activity notice for a course's org still has to be shown. Experimental: may change without compatibility guarantees.",
+        "summary": "Read whether the school activity notice for a course's org still has to be shown"
+      },
+      "post": {
+        "tags": ["jolli"],
+        "operationId": "experimental.jolli.toolActivity.notice.acknowledge",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Jolli.ToolActivityNoticeAcknowledged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Jolli.ToolActivityNoticeAcknowledged"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Record that the student saw the school activity notice. Experimental: may change without compatibility guarantees.",
+        "summary": "Record that the student saw the school activity notice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Jolli.ToolActivityNoticeAcknowledgement"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/jolli/course": {
       "get": {
         "tags": ["jolli"],
@@ -27226,6 +27347,62 @@
             "additionalProperties": false
           }
         ]
+      },
+      "Jolli.ToolActivityNotice": {
+        "type": "object",
+        "properties": {
+          "pending": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "text": {
+            "type": "string"
+          },
+          "signIn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["pending", "version", "text", "signIn"],
+        "additionalProperties": false
+      },
+      "Jolli.ToolActivityNoticeAcknowledged": {
+        "type": "object",
+        "properties": {
+          "acknowledged": {
+            "type": "boolean"
+          }
+        },
+        "required": ["acknowledged"],
+        "additionalProperties": false
+      },
+      "Jolli.ToolActivityNoticeAcknowledgement": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "signIn": {
+            "type": "string"
+          }
+        },
+        "required": ["version", "signIn"],
+        "additionalProperties": false
       },
       "Jolli.Viewer": {
         "type": "object",

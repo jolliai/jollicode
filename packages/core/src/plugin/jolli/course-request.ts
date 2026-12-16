@@ -34,6 +34,7 @@ import { hashedJolliInputTextHeader, jolliInputTextHash } from "./coding-hash.js
 import { delegatedInputs } from "./course-delegation.js"
 import { requestEvidence } from "./course-egress-evidence.js"
 import { reportInputs } from "./course-egress-return.js"
+import type { JolliToolActivity } from "./tool-activity.js"
 import type { AccountIdentity } from "./gateway-auth.js"
 import type { JolliHost } from "./host.js"
 import type { JolliCourseOwner } from "./course-owner.js"
@@ -381,6 +382,8 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
     readonly mcp?: Pick<Mcp.Interface, "tools">
     /** Keeps the attempt a course step runs as, so an explicit Stop can report it. */
     readonly recordAttempt?: (attempt: JolliCodingAttempts.Attempt) => Effect.Effect<void>
+    /** Told when the gateway admits a primary step, so the school activity queue may send that session's events. */
+    readonly activity?: Pick<JolliToolActivity.Interface, "gatewayKnown">
     readonly egress?: {
       readonly service: Pick<JolliCourseEgress.Service["Service"], "accepted"> &
         Partial<Pick<JolliCourseEgress.Service["Service"], "declaration">>
@@ -727,6 +730,9 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
           identity: options.identity,
           sources: granted.showCitations ? sourceTurn : undefined,
         })
+        // In the background: the model's answer never waits for the activity queue's write.
+        if (options.activity)
+          yield* options.activity.gatewayKnown(envelope.session.id).pipe(Effect.forkDetach({ startImmediately: true }))
         yield* confirm
         if (scheduleTitle && title && !envelope.session.parentID && first?.messageID && firstText)
           yield* scheduleTitle({

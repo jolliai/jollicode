@@ -185,6 +185,10 @@ import type {
   CredentialRemoveInput,
   CredentialRemoveOutput,
   ExperimentalJolliPolicyGetOutput,
+  ExperimentalJolliToolActivityNoticeGetInput,
+  ExperimentalJolliToolActivityNoticeGetOutput,
+  ExperimentalJolliToolActivityNoticeAcknowledgeInput,
+  ExperimentalJolliToolActivityNoticeAcknowledgeOutput,
   ExperimentalJolliCourseListInput,
   ExperimentalJolliCourseListOutput,
   ExperimentalJolliSessionStartInput,
@@ -1420,6 +1424,22 @@ const adaptGroupCredential = (raw: RawClient["server.credential"]) => ({
 const EndpointExperimentalJolliPolicyGet = (raw: RawClient["server.jolli"]) => () =>
   preserveEffect<ExperimentalJolliPolicyGetOutput>()(raw["policy.get"]({}).pipe(Effect.mapError(mapClientError)))
 
+const EndpointExperimentalJolliToolActivityNoticeGet =
+  (raw: RawClient["server.jolli"]) => (input?: ExperimentalJolliToolActivityNoticeGetInput) =>
+    preserveEffect<ExperimentalJolliToolActivityNoticeGetOutput>()(
+      raw["toolActivity.notice.get"]({ query: { courseId: input?.["courseId"] } }).pipe(
+        Effect.mapError(mapClientError),
+      ),
+    )
+
+const EndpointExperimentalJolliToolActivityNoticeAcknowledge =
+  (raw: RawClient["server.jolli"]) => (input: ExperimentalJolliToolActivityNoticeAcknowledgeInput) =>
+    preserveEffect<ExperimentalJolliToolActivityNoticeAcknowledgeOutput>()(
+      raw["toolActivity.notice.acknowledge"]({
+        payload: { courseId: input["courseId"], version: input["version"], signIn: input["signIn"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
 const EndpointExperimentalJolliCourseList =
   (raw: RawClient["server.jolli"]) => (input?: ExperimentalJolliCourseListInput) =>
     preserveEffect<ExperimentalJolliCourseListOutput>()(
@@ -1661,6 +1681,12 @@ const EndpointExperimentalJolliGroupChatAttachmentStatus =
 
 const adaptGroupExperimentalJolli = (raw: RawClient["server.jolli"]) => ({
   policy: { get: EndpointExperimentalJolliPolicyGet(raw) },
+  toolActivity: {
+    notice: {
+      get: EndpointExperimentalJolliToolActivityNoticeGet(raw),
+      acknowledge: EndpointExperimentalJolliToolActivityNoticeAcknowledge(raw),
+    },
+  },
   course: { list: EndpointExperimentalJolliCourseList(raw) },
   session: {
     start: EndpointExperimentalJolliSessionStart(raw),

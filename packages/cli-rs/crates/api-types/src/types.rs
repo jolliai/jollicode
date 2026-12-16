@@ -7486,6 +7486,40 @@ pub struct JolliServicePolicy {
 /// Output of `Client::experimental_jolli_policy_get`.
 pub type ExperimentalJolliPolicyGetOutput = JolliServicePolicy;
 
+/// Input of `Client::experimental_jolli_tool_activity_notice_get`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliToolActivityNoticeGetInput {
+    pub course_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliToolActivityNotice {
+    pub pending: bool,
+    pub version: i64,
+    pub text: String,
+    #[serde(rename = "signIn", default)]
+    pub sign_in: Option<String>,
+}
+
+/// Output of `Client::experimental_jolli_tool_activity_notice_get`.
+pub type ExperimentalJolliToolActivityNoticeGetOutput = JolliToolActivityNotice;
+
+/// Input of `Client::experimental_jolli_tool_activity_notice_acknowledge`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliToolActivityNoticeAcknowledgeInput {
+    pub course_id: Option<String>,
+    pub version: i64,
+    pub sign_in: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliToolActivityNoticeAcknowledged {
+    pub acknowledged: bool,
+}
+
+/// Output of `Client::experimental_jolli_tool_activity_notice_acknowledge`.
+pub type ExperimentalJolliToolActivityNoticeAcknowledgeOutput = JolliToolActivityNoticeAcknowledged;
+
 /// Input of `Client::experimental_jolli_course_list`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExperimentalJolliCourseListInput {

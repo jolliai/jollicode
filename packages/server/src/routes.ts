@@ -18,6 +18,7 @@ import { JolliHost } from "@opencode/core/plugin/jolli/host"
 import { JolliApi } from "@opencode/core/plugin/jolli/http-api"
 import { JolliProviderConfig } from "@opencode/core/plugin/jolli/provider-config"
 import { JolliGroupChatApi } from "@opencode/core/plugin/jolli/group-chat-api"
+import { JolliToolActivity } from "@opencode/core/plugin/jolli/tool-activity"
 import { JolliGroupChatExtension } from "./jolli-group-chat-extension"
 import { Config } from "@opencode/core/config"
 import { PermissionSaved } from "@opencode/core/permission/saved"
@@ -132,6 +133,7 @@ const applicationServiceNodes = [
   // JOLLI: acquire after native Session services so the daemon keeps its native shutdown order.
   JolliApi.node,
   JolliGroupChatApi.node,
+  JolliToolActivity.node,
   JolliGroupChatExtension.node,
 ] as const
 const applicationServices = LayerNode.group(applicationServiceNodes)

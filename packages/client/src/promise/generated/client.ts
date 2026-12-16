@@ -179,6 +179,10 @@ import type {
   CredentialRemoveInput,
   CredentialRemoveOutput,
   ExperimentalJolliPolicyGetOutput,
+  ExperimentalJolliToolActivityNoticeGetInput,
+  ExperimentalJolliToolActivityNoticeGetOutput,
+  ExperimentalJolliToolActivityNoticeAcknowledgeInput,
+  ExperimentalJolliToolActivityNoticeAcknowledgeOutput,
   ExperimentalJolliCourseListInput,
   ExperimentalJolliCourseListOutput,
   ExperimentalJolliSessionStartInput,
@@ -1533,6 +1537,37 @@ export function make(options: ClientOptions) {
               },
               requestOptions,
             ),
+        },
+        toolActivity: {
+          notice: {
+            get: (input?: ExperimentalJolliToolActivityNoticeGetInput, requestOptions?: RequestOptions) =>
+              request<ExperimentalJolliToolActivityNoticeGetOutput>(
+                {
+                  method: "GET",
+                  path: `/api/experimental/jolli/tool-activity/notice`,
+                  query: { courseId: input?.["courseId"] },
+                  successStatus: 200,
+                  declaredStatuses: [400, 401, 403],
+                  empty: false,
+                },
+                requestOptions,
+              ),
+            acknowledge: (
+              input: ExperimentalJolliToolActivityNoticeAcknowledgeInput,
+              requestOptions?: RequestOptions,
+            ) =>
+              request<ExperimentalJolliToolActivityNoticeAcknowledgeOutput>(
+                {
+                  method: "POST",
+                  path: `/api/experimental/jolli/tool-activity/notice`,
+                  body: { courseId: input["courseId"], version: input["version"], signIn: input["signIn"] },
+                  successStatus: 200,
+                  declaredStatuses: [400, 401, 403],
+                  empty: false,
+                },
+                requestOptions,
+              ),
+          },
         },
         course: {
           list: (input?: ExperimentalJolliCourseListInput, requestOptions?: RequestOptions) =>
