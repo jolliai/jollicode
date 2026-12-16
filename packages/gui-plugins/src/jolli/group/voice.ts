@@ -1,4 +1,5 @@
 import { Option, Schema } from "effect"
+import { createKeyed } from "@opencode/plugin/gui"
 import { createSignal, onCleanup } from "solid-js"
 import { uuid } from "@opencode/util/uuid"
 import { wait } from "./files"
@@ -11,6 +12,8 @@ type Mode = "idle" | "requesting" | "recording" | "transcribing" | "playing"
 export function createGroupVoice(input: {
   readonly request: (suffix: string, init: RequestInit) => Promise<Response>
   readonly locale: () => string
+  /** Whether the chat takes messages now. Capture stops when it does not; a clip already recorded still transcribes. */
+  readonly canDictate: () => boolean
   readonly append: (text: string) => void
   readonly onFailure: () => void
 }) {
@@ -56,6 +59,8 @@ export function createGroupVoice(input: {
   }
 
   onCleanup(stop)
+  // The server checks access again for a recording already waiting for its transcript.
+  createKeyed(() => !input.canDictate() && (mode() === "requesting" || mode() === "recording"), stop)
 
   const begin = (next: Mode) => {
     if (activity) stop()
@@ -76,6 +81,7 @@ export function createGroupVoice(input: {
   }
 
   const record = async () => {
+    if (!input.canDictate()) return
     const run = begin("requesting")
     const media = await navigator.mediaDevices?.getUserMedia({ audio: true, video: false }).catch(() => undefined)
 
@@ -130,6 +136,8 @@ export function createGroupVoice(input: {
     const current = recorder
 
     if (mode() !== "recording" || !current) return
+
+    if (!input.canDictate()) return stop()
     clearTimeout(timer)
     setMode("transcribing")
     await closeRecorder()

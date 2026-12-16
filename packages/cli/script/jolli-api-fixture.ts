@@ -466,7 +466,7 @@ export async function verifyApi(input: {
       body: new Uint8Array([1, 2, 3]),
     })
     assert.equal(mismatch.status, 400)
-    assert.equal((await mismatch.json()).code, "size_mismatch")
+    assert.equal((await mismatch.json()).kind, "size_mismatch")
     const transcript = await raw(`/group-chat/${chatID}/voice/transcription`, {
       method: "POST",
       body: "voice-fixture",

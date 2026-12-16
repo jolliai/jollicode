@@ -8,14 +8,22 @@ import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from
 import { Icon } from "@opencode/ui/icon"
 import { Loader } from "@opencode/ui/loader"
 import { retry } from "@opencode/util/retry"
-import { Schema } from "effect"
-import { For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
+import { Option, Schema } from "effect"
+import { createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import type definition from "./index"
 import { assignmentDescription, standingLabel, taskAccessLabel } from "./task-copy"
 import { transitionAssignments, type AssignmentsState } from "./assignments-machine"
 import type { CourseTaskInput, CourseTaskOutput } from "./task"
 import type { AssignmentStarts } from "./assignment-starts"
+import type { GroupChats } from "./group/chats"
+import {
+  TASK_CHAT_IDLE,
+  taskChatFailure,
+  transitionTaskChat,
+  type TaskChatEvent,
+  type TaskChatNotice,
+} from "./group/task-chat"
 
 type Assignment = typeof Jolli.CourseAssignmentChoice.Type
 
@@ -46,6 +54,11 @@ const answer = Schema.decodeUnknownSync(Jolli.CourseTurnInAnswer)
 
 const opened = Schema.decodeUnknownSync(Schema.Union([Schema.Struct({ sessionID: Session.ID }), error]))
 
+const groupChatID = Schema.decodeUnknownOption(Jolli.GroupChatID)
+
+/** A task row that names a group's task chat: a chat id, or null until a member opens it. */
+type ChatTask = { readonly partId: string; readonly groupChatID?: string | null }
+
 export default function AssignmentsDialog(props: {
   readonly dialog: DialogHandle
   /** Calls the course-task RPC over the local interactive channel; resolves to the method's output. */
@@ -63,11 +76,21 @@ export default function AssignmentsDialog(props: {
   /** The plugin's starts, shared by every dialog at this account, server and location. */
   readonly starts: AssignmentStarts
   readonly startScope: string
+  /** The group chats while group chat is on. A group's task rows then open the group's task chat. */
+  readonly groups?: () => GroupChats | undefined
+  /** Shows a group chat on its page. */
+  readonly openGroup?: (id: string) => void
 }) {
   const ctx = usePlugin<typeof definition>()
   const abort = new AbortController()
   const [state, setState] = createStore<{ value: AssignmentsState }>({ value: { type: "loading" } })
+  const [taskChat, setTaskChat] = createSignal(TASK_CHAT_IDLE)
   onCleanup(() => abort.abort())
+
+  function dispatchChat(event: TaskChatEvent) {
+    if (abort.signal.aborted) return
+    setTaskChat((state) => transitionTaskChat(state, event))
+  }
 
   function dispatch(event: Parameters<typeof transitionAssignments>[1]) {
     if (abort.signal.aborted) return
@@ -195,6 +218,50 @@ export default function AssignmentsDialog(props: {
       })
       .catch((cause: unknown) => failure(cause, true))
   }
+
+  /**
+   * Goes to the group's task chat at a task. The first member to open it makes it, so until then the task names no
+   * chat and the gateway is asked for one; asked again, it answers the chat that is there. A failure stays on the row.
+   */
+  function openChat(item: Assignment, task: ChatTask) {
+    const chats = props.groups?.()
+
+    if (!chats || taskChat().type === "opening") return
+    const existing = Option.getOrUndefined(groupChatID(task.groupChatID))
+
+    if (existing) return showChat(chats, existing)
+    dispatchChat({ type: "open", partId: task.partId })
+
+    return chats
+      .openTask({ courseId: item.courseId, assignmentId: item.id, partId: task.partId }, abort.signal)
+      .catch(() => undefined)
+      .then((answer) => {
+        if (abort.signal.aborted) return
+
+        // A chat made for another account or server is not this student's to open.
+        if (answer?.status === "ok" && answer.createdId && props.groups?.() === chats) {
+          dispatchChat({ type: "opened", partId: task.partId })
+
+          return showChat(chats, answer.createdId)
+        }
+
+        dispatchChat({ type: "failed", partId: task.partId, notice: taskChatFailure(answer) })
+      })
+  }
+
+  function showChat(chats: GroupChats, id: string) {
+    chats.update()
+    props.dialog.close()
+    props.openGroup?.(id)
+  }
+
+  const chatNotice = (task: ChatTask) => {
+    const state = taskChat()
+
+    return state.type === "failed" && state.partId === task.partId ? state.notice : undefined
+  }
+
+  const noticeText = (notice: TaskChatNotice) => ("key" in notice ? ctx.t(notice.key) : notice.message)
 
   function taskKey(item: Assignment, task: Task, groupID: number | undefined, restart = false) {
     return JSON.stringify([
@@ -343,7 +410,24 @@ export default function AssignmentsDialog(props: {
                                 </span>
                               )}
                             </Show>
+                            <Show when={chatNotice(task)}>
+                              {(notice) => (
+                                <span role="alert" class="break-words text-12 text-v2-text-text-secondary">
+                                  {noticeText(notice())}
+                                </span>
+                              )}
+                            </Show>
                           </span>
+                          <Show when={props.groups?.() && task.groupChatID !== undefined}>
+                            <Button
+                              size="small"
+                              variant="ghost"
+                              disabled={taskChat().type === "opening"}
+                              onClick={() => void openChat(value.item, task)}
+                            >
+                              {ctx.t("assignments.groupChat")}
+                            </Button>
+                          </Show>
                           <Show when={task.restartable}>
                             <Button
                               size="small"
@@ -377,19 +461,39 @@ export default function AssignmentsDialog(props: {
                       )}
                     >
                       {(listing) => (
-                        <div class="flex min-h-12 flex-col justify-center gap-0.5 px-3 py-2 text-v2-text-text-tertiary">
-                          <span class="truncate">{listing.title}</span>
-                          <Show
-                            when={
-                              listing.reason ||
-                              listing.standing.kind === "in-progress" ||
-                              listing.standing.kind === "not-started" ||
-                              listing.standing.kind === "elsewhere"
-                            }
-                          >
-                            <span class="text-12">{taskAccessLabel(ctx.t, listing.readOnly, listing.reason)}</span>
+                        <div class="flex min-h-12 items-center gap-3 px-3 py-2 text-v2-text-text-tertiary">
+                          <span class="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
+                            <span class="truncate">{listing.title}</span>
+                            <Show
+                              when={
+                                listing.reason ||
+                                listing.standing.kind === "in-progress" ||
+                                listing.standing.kind === "not-started" ||
+                                listing.standing.kind === "elsewhere"
+                              }
+                            >
+                              <span class="text-12">{taskAccessLabel(ctx.t, listing.readOnly, listing.reason)}</span>
+                            </Show>
+                            <span class="truncate text-12">{standingLabel(ctx.t, listing.standing)}</span>
+                            <Show when={chatNotice(listing)}>
+                              {(notice) => (
+                                <span role="alert" class="break-words text-12 text-v2-text-text-secondary">
+                                  {noticeText(notice())}
+                                </span>
+                              )}
+                            </Show>
+                          </span>
+                          {/* A task done or read only is still the group's to talk over. */}
+                          <Show when={props.groups?.() && listing.groupChatID !== undefined}>
+                            <Button
+                              size="small"
+                              variant="ghost"
+                              disabled={taskChat().type === "opening"}
+                              onClick={() => void openChat(value.item, listing)}
+                            >
+                              {ctx.t("assignments.groupChat")}
+                            </Button>
                           </Show>
-                          <span class="truncate text-12">{standingLabel(ctx.t, listing.standing)}</span>
                         </div>
                       )}
                     </For>

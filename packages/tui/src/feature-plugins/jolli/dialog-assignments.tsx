@@ -1,8 +1,11 @@
-import type { LocationRef } from "@opencode/client"
+import type { LocationRef, OpenCodeClient } from "@opencode/client"
+import { parseGroupChatID } from "@opencode/jolli/org-scoped-id"
+import { isJolliOriginAllowed } from "@opencode/jolli/origin"
 import { Jolli } from "@opencode/schema/jolli"
 import { Session } from "@opencode/schema/session"
+import { openUrl } from "@opencode/util/open"
 import { retry } from "@opencode/util/retry"
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 import { useTerminalDimensions } from "@opentui/solid"
 import { createResource, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
 import type { InteractiveCourseTask } from "../../context/client"
@@ -31,6 +34,14 @@ const choices = Schema.decodeUnknownSync(
 const started = Schema.decodeUnknownSync(Schema.Union([Schema.Struct({ sessionID: Session.ID }), error]))
 const turnInAnswer = Schema.decodeUnknownSync(Jolli.CourseTurnInAnswer)
 type Assignment = typeof Jolli.CourseAssignmentChoice.Type
+/** A task row that names its group's task chat, or null until a member opens it; absent at any other task. */
+type ChatTask = {
+  readonly partId: string
+  readonly title: string
+  readonly groupChatID?: string | null
+  readonly groupChatUrl?: string
+}
+const groupChatID = Schema.decodeUnknownOption(Jolli.GroupChatID)
 type Confirmation = Extract<typeof Jolli.CourseTurnInStatus.Type, { status: "ready" }>
 
 function receiptLabel(turnedInAt: string) {
@@ -41,6 +52,8 @@ export function DialogCourseAssignments(props: {
   readonly request: InteractiveCourseTask
   readonly location: LocationRef
   readonly open: (sessionID: string) => void
+  /** Opens a group's task chat in the browser while group chat is on: the terminal has no group chat of its own. */
+  readonly groupChat?: OpenCodeClient["experimental"]["jolli"]["groupChat"]
 }) {
   const dialog = useDialog()
   const theme = useTheme().surface("dialog")
@@ -53,6 +66,7 @@ export function DialogCourseAssignments(props: {
   const [sending, setSending] = createSignal(false)
   const [turnInFeedback, setTurnInFeedback] = createSignal<string>()
   const [turnInReceipt, setTurnInReceipt] = createSignal<typeof Jolli.CourseTurnInReceipt.Type>()
+  const [openingChat, setOpeningChat] = createSignal(false)
   const retryIDs = new Map<string, Session.ID>()
   let active = true
   onCleanup(() => {
@@ -119,6 +133,50 @@ export function DialogCourseAssignments(props: {
       return
     }
     open(result.sessionID)
+  }
+
+  /**
+   * Opens the group's task chat on the web. The first member to open it makes it, so until then the task names no chat
+   * and the gateway is asked for one. The server provides its browser destination from the authenticated gateway
+   * origin; only a Jolli origin is ever opened.
+   */
+  async function openGroupChat(selection: Assignment, task: ChatTask) {
+    const api = props.groupChat
+    if (!api || openingChat() || starting() || sending()) return
+    setOpeningChat(true)
+    const existing = Option.getOrUndefined(groupChatID(task.groupChatID))
+    const answer =
+      task.groupChatUrl || existing
+        ? undefined
+        : await api
+            .openTask({ courseId: selection.courseId, assignmentId: selection.id, partId: task.partId })
+            .catch(() => undefined)
+    if (!active) return
+    const destination = task.groupChatUrl ?? (answer?.status === "ok" ? answer.createdUrl : undefined)
+    const chatID =
+      existing ?? Option.getOrUndefined(groupChatID(answer?.status === "ok" ? answer.createdId : undefined))
+    // An older server provides only the chat's id: its web base names the page, as v1's did.
+    const legacy = !destination && chatID ? await api.get({ chatID }).catch(() => undefined) : undefined
+    if (!active) return
+    const base = legacy?.chat?.webBaseUrl
+    const url =
+      destination ??
+      (chatID && base ? `${base}/chat/${encodeURIComponent(parseGroupChatID(chatID).publicId)}` : undefined)
+    if (!url || !isJolliOriginAllowed(url)) {
+      setOpeningChat(false)
+      toast.show({ message: groupChatFailure(legacy ?? answer), variant: "warning", duration: 8000 })
+      return
+    }
+    await openUrl(url).then(
+      () => {
+        if (active) dialog.clear()
+      },
+      () => {
+        if (!active) return
+        setOpeningChat(false)
+        toast.show({ message: "Couldn't open the browser. Try again.", variant: "warning", duration: 8000 })
+      },
+    )
   }
 
   async function answer(selection: Assignment, preview: Confirmation, decision: "confirm" | "reject") {
@@ -194,6 +252,7 @@ export function DialogCourseAssignments(props: {
           }
           const footer = () => {
             if (starting()) return { text: "Opening task…", fg: theme.text.muted }
+            if (openingChat()) return { text: "Opening group chat…", fg: theme.text.muted }
             if (sending()) return { text: "Checking turn-in…", fg: theme.text.muted }
             const feedback = turnInFeedback()
             if (feedback) return { text: feedback, fg: theme.text.feedback.warning.base }
@@ -206,13 +265,13 @@ export function DialogCourseAssignments(props: {
             <DialogSelect
               title={selection.title}
               onCancel={() => {
-                if (starting() || sending()) return
+                if (starting() || sending() || openingChat()) return
                 selectAssignment(undefined)
                 setTurnInFeedback(undefined)
                 setTurnInReceipt(undefined)
                 setStartError(undefined)
               }}
-              locked={starting() || sending()}
+              locked={starting() || sending() || openingChat()}
               renderFilter={status()?.status !== "submitted"}
               options={(() => {
                 const turnIn = status()
@@ -247,6 +306,20 @@ export function DialogCourseAssignments(props: {
                         ]
                       : []),
                   ]),
+                  // A task done or read only is still the group's to talk over.
+                  ...(props.groupChat
+                    ? [...value.tasks, ...(value.unavailable ?? [])]
+                        .filter((task) => task.groupChatID !== undefined)
+                        .map((task) => ({
+                          value: `${task.partId}:group-chat`,
+                          title: `Open group chat · ${task.title}`,
+                          description: "Talk it over with your group in the browser",
+                          disabled: openingChat(),
+                          onSelect: () => {
+                            void openGroupChat(selection, task)
+                          },
+                        }))
+                    : []),
 
                   ...(turnIn?.status === "ready"
                     ? [
@@ -341,4 +414,20 @@ export function DialogCourseAssignments(props: {
       </Match>
     </Switch>
   )
+}
+
+/** Why a task chat did not open, in v1's words. */
+function groupChatFailure(
+  answer:
+    | { readonly status: string; readonly code?: string; readonly httpStatus?: number; readonly message?: string }
+    | undefined,
+) {
+  if (answer?.status === "signed-out") return "Signed out. Press /login to sign in again."
+  if (answer?.status === "refused" && answer.code === "assistant_instructors_only")
+    return "The agent for this task is only available to instructors. Please contact your teacher."
+  if (answer?.status === "revoked") return answer.message || "You no longer have access to this group chat."
+  if (answer?.status === "refused" && answer.httpStatus === 404 && !answer.code)
+    return "The group chat for this task isn't available."
+  if (answer?.status === "refused" && answer.message) return answer.message
+  return "Couldn't open the group chat. Try again."
 }

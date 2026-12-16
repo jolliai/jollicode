@@ -4,6 +4,7 @@ import { Option, Schema } from "effect"
 import { batch, createMemo, createSignal, onCleanup } from "solid-js"
 import { READ_TIMEOUT_MS, type CourseStore } from "../course-store"
 import type { createGroupFeedQueue } from "./feed"
+import { createGroupFollow, followRead } from "./follow-machine"
 import type { GroupResult } from "./types"
 
 const chatID = Schema.decodeUnknownOption(Jolli.GroupChatID)
@@ -37,6 +38,20 @@ export function createGroupChats(props: {
   let chatTimer: ReturnType<typeof setTimeout> | undefined
 
   const signalOf = (signal: AbortSignal) => AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)])
+
+  // The open chat is read and watched again on its own when either did not get through, and at its write boundary.
+  const follow = createGroupFollow({
+    read: () => setChatTick((value) => value + 1),
+    watch: () => (live() ? watch()?.() : setStreamTick((value) => value + 1)),
+    visible: () => document.visibilityState === "visible",
+  })
+
+  const shown = () => {
+    if (document.visibilityState === "visible") follow.dispatch({ type: "shown" })
+  }
+
+  document.addEventListener("visibilitychange", shown)
+  onCleanup(() => document.removeEventListener("visibilitychange", shown))
 
   const reset = () =>
     batch(() => {
@@ -75,11 +90,18 @@ export function createGroupChats(props: {
         ? { id, revision: revision(), tick: chatTick(), client: props.server.client }
         : undefined
     },
-    async (key, signal) => ({
-      id: key.id,
-      revision: key.revision,
-      result: await key.client.experimental.jolli.groupChat.get({ chatID: key.id }, { signal: signalOf(signal) }),
-    }),
+    async (key, signal) => {
+      const result = await key.client.experimental.jolli.groupChat
+        .get({ chatID: key.id }, { signal: signalOf(signal) })
+        .catch((cause: unknown) => {
+          if (!signal.aborted) follow.dispatch(followRead(key.id, undefined))
+          throw cause
+        })
+
+      if (!signal.aborted) follow.dispatch(followRead(key.id, result))
+
+      return { id: key.id, revision: key.revision, result }
+    },
   )
 
   const listing = createMemo(() => (list.latest?.revision === revision() ? list.latest.result : undefined))
@@ -126,6 +148,18 @@ export function createGroupChats(props: {
       return entry.id
   }, revoke)
   createKeyed(
+    () => {
+      const chat = activeChat()
+
+      if (chat) return { chat, revision: revision() }
+    },
+    (key) => {
+      follow.dispatch({ type: "start", chat: key.chat })
+      onCleanup(() => follow.dispatch({ type: "stop" }))
+    },
+    { equals: (previous, next) => previous.chat === next.chat && previous.revision === next.revision },
+  )
+  createKeyed(
     () => ({ id: activeChat(), watch: watch() }),
     (active) => {
       setPartial("")
@@ -146,6 +180,8 @@ export function createGroupChats(props: {
         reset,
         revoked: revoke,
         connection: setLive,
+        watching: (chat) => follow.dispatch({ type: "watching", chat }),
+        watched: (chat, ok) => follow.dispatch({ type: "watched", chat, ok }),
         answer: (event) => {
           if (event.reset) setPartial("")
 
@@ -188,6 +224,18 @@ export function createGroupChats(props: {
     refreshChat()
   }
 
+  /** Opens the group's task chat at a task, which the gateway makes the first time; an opened chat joins the list. */
+  const openTask = async (
+    input: { readonly courseId: string; readonly assignmentId: string; readonly partId: string },
+    signal: AbortSignal,
+  ) => {
+    const response = await api().openTask(input, { signal: signalOf(signal) })
+
+    if (!signal.aborted && accept(response) && response.createdId) refreshList()
+
+    return response
+  }
+
   return {
     server: props.server,
     api,
@@ -203,6 +251,7 @@ export function createGroupChats(props: {
     accept,
     retry,
     update,
+    openTask,
   }
 }
 

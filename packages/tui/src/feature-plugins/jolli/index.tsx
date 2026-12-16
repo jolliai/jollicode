@@ -73,6 +73,7 @@ export default Plugin.define({
         // Memoized: a location or flag refresh that leaves the answer unchanged must not reload the catalogue.
         const login = createMemo(() => data.location.flag("jolli_login", location()))
         const sessions = createMemo(() => login() && data.location.flag("jolli_session", location()))
+        const groupChat = createMemo(() => login() && data.location.flag("jolli_group_chat", location()))
         createEffect(
           on(location, (ref) => {
             if (!data.location.flags.list(ref)) void data.location.flags.sync(ref).catch(() => undefined)
@@ -427,6 +428,7 @@ export default Plugin.define({
                     request={request}
                     location={location()}
                     open={(sessionID) => route.navigate({ type: "session", sessionID })}
+                    groupChat={groupChat() ? client.api.experimental.jolli.groupChat : undefined}
                   />
                 ))
               },

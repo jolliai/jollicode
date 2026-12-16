@@ -59,9 +59,15 @@ export default function GroupWorkspace(props: {
           when={groups.room()?.chat?.id}
           keyed
           fallback={
-            <p role="status" class="p-4">
-              {t(groups.opened.loading ? "groupChat.loading" : "groupChat.unavailable")}
-            </p>
+            <div class="flex flex-wrap items-center gap-2 p-4">
+              <p role="status">{t(groups.opened.loading ? "groupChat.loading" : "groupChat.unavailable")}</p>
+              {/* The follow reads again on its own; this tries at once. */}
+              <Show when={!groups.opened.loading}>
+                <props.ctx.ui.Button size="small" variant="ghost-muted" onClick={groups.retry}>
+                  {t("groupChat.refresh")}
+                </props.ctx.ui.Button>
+              </Show>
+            </div>
           }
         >
           {(_id) => (
