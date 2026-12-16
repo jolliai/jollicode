@@ -572,6 +572,35 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
     footer.append({ kind: "assistant", text: "", phase: "final", source: "assistant", ...ids })
   }
 
+  // JOLLI: the school's activity report notice, as v1's `run` showed it: the server's words, printed to this terminal
+  // and then acknowledged, since mini always draws to one. Checked in the background when a course session opens and
+  // at each prompt; nothing waits for it, and an unconfirmed notice only means nothing is captured. A failed read or
+  // acknowledgement is dropped and the next check asks again. One check at a time.
+  let noticeCheck: Promise<void> | undefined
+  const checkActivityNotice = () => {
+    const courseId = state.course?.binding?.courseId
+    if (!courseId || noticeCheck || footer.isClosed) return
+    const attempt = clientAttempt()
+    const notices = attempt.sdk.experimental.jolli.toolActivity.notice
+    noticeCheck = notices
+      .get({ courseId }, { signal: attempt.signal })
+      .then(async (notice) => {
+        if (!notice.pending || !notice.signIn || !currentClient(attempt)) return
+        const commit: StreamCommit = { kind: "system", text: notice.text, phase: "final", source: "system" }
+        rememberLocal(commit)
+        footer.append(commit)
+        // The sign-in it was read for: the server refuses the acknowledgement for anybody who signed in since.
+        await notices.acknowledge(
+          { courseId, version: notice.version, signIn: notice.signIn },
+          { signal: attempt.signal },
+        )
+      })
+      .catch(() => {})
+      .finally(() => {
+        noticeCheck = undefined
+      })
+  }
+
   const ensureSession = () => {
     if (state.sessionID) {
       return Promise.resolve()
@@ -596,6 +625,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
         footer.event({ type: "agent", agent: state.agent })
         if (!next.resume) {
           applyCourse(next.course)
+          checkActivityNotice()
           return
         }
         const resumed = await resolveSessionInfo(state.sdk, next.sessionID, next.model, runtimeController.signal)
@@ -615,6 +645,9 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
         if (footer.isClosed || runtimeController.signal.aborted) return
         applyCourse(next.course)
         await shell.resetForReplay()
+        // After the reset: it clears the screen and the terminal's scrollback, and a notice printed before it would be
+        // acknowledged without ever having been seen.
+        checkActivityNotice()
       })
       .catch((error) => {
         if (footer.isClosed || runtimeController.signal.aborted) return
@@ -1168,6 +1201,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
         }
 
         await state.switching?.catch(() => {})
+        checkActivityNotice()
 
         try {
           const next = await ensureStream()

@@ -23,6 +23,11 @@ export function JolliSidebarFooter(props: {
   readonly addProject: () => void
   readonly settings: () => void
   readonly help: () => void
+  /**
+   * Shows the school activity notice again, or what is reported where a school turns it on. Absent where course
+   * sessions are off, as the TUI's command is.
+   */
+  readonly activity?: () => void
   readonly signOut: () => void
 }) {
   const ctx = props.ctx
@@ -91,6 +96,15 @@ export function JolliSidebarFooter(props: {
                 </Show>
               </div>
               <Menu.Separator />
+            </Show>
+            {/* What Jolli Code may report to the school, always findable beside the account it is reported for. */}
+            <Show when={props.activity}>
+              {(activity) => (
+                <>
+                  <Menu.Item onSelect={activity()}>{ctx.t("toolActivity.title")}</Menu.Item>
+                  <Menu.Separator />
+                </>
+              )}
             </Show>
             <Menu.Item onSelect={props.settings}>{ctx.t("account.settings")}</Menu.Item>
             <Menu.Item onSelect={props.help}>{ctx.t("account.help")}</Menu.Item>

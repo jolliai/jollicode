@@ -72,6 +72,9 @@ function jolliServer(options: { flags: Record<string, boolean>; signedIn: boolea
     reads,
     fetch(url: URL) {
       if (url.pathname === "/api/experimental/flag") return json({ location, data: options.flags })
+      // A course session checks the school activity notice; here the school has nothing to tell.
+      if (url.pathname === "/api/experimental/jolli/tool-activity/notice")
+        return json({ pending: false, version: 1, text: "", signIn: "sign-in-a" })
       if (url.pathname === "/api/integration")
         return json({
           location,
@@ -838,4 +841,177 @@ test("an assistant that opens the conversation starts on Enter under the command
   setup.mockInput.pressEnter()
   await eventually(() => starts.length === 1, "the course chat start")
   expect(starts[0]?.id).toBe("ses_from_cli")
+})
+
+const NOTICE =
+  "Jolli Code sends your school an activity report for your course sessions. The report includes tool names, times and outcomes. It excludes code, command text, file contents and messages."
+
+/**
+ * A course session the student opens from the command line, a Jolli model to send with, and the notice routes: each
+ * read answers with `read()` (a pending notice by default), each acknowledgement with `acknowledge()`.
+ */
+async function openNoticeSession(
+  options: {
+    read?: () => Response | Promise<Response>
+    acknowledge?: () => Response
+  } = {},
+) {
+  const server = jolliServer({ flags: { jolli_login: true, jolli_session: true }, signedIn: true })
+  const session = sessionInfo("ses_course", {
+    agent: "build",
+    model: { providerID: "jolli-anthropic", id: "opus" },
+    metadata: { jolli: { courseId: "101", assistantId: "1" } },
+  })
+  const reads: string[] = []
+  const acknowledgements: unknown[] = []
+  const signed: string[] = []
+  const setup = await createAppFixture({
+    width: 100,
+    height: 30,
+    args: { sessionID: session.id },
+    interactivePrompt: async (input) => {
+      signed.push(input.text)
+      return {
+        id: input.id ?? "msg_test",
+        sessionID: input.sessionID,
+        type: "user",
+        time: { created: 0 },
+        delivery: input.delivery ?? "steer",
+        payload: { text: input.text },
+      }
+    },
+    fetch: async (url, request) => {
+      if (url.pathname === "/api/experimental/jolli/tool-activity/notice" && request.method === "GET") {
+        reads.push(url.searchParams.get("courseId") ?? "")
+        return options.read?.() ?? json({ pending: true, version: 1, text: NOTICE, signIn: "sign-in-a" })
+      }
+      if (url.pathname === "/api/experimental/jolli/tool-activity/notice") {
+        acknowledgements.push(await request.json())
+        return options.acknowledge?.() ?? json({ acknowledged: true })
+      }
+      if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
+      if (/^\/api\/session\/[^/]+\/(message|inbox|permission)$/.test(url.pathname))
+        return json({ data: [], cursor: {} })
+      if (/^\/api\/session\/[^/]+\/(agent|model)$/.test(url.pathname)) return new Response(null, { status: 204 })
+      if (/^\/api\/session\/[^/]+\/synthetic$/.test(url.pathname)) return json({ data: {} })
+      if (url.pathname === `/api/experimental/jolli/session/${session.id}`) return json({ opened: true })
+      if (url.pathname === "/api/agent")
+        return json({ location, data: [{ id: "build", mode: "primary", hidden: false, permissions: [] }] })
+      if (url.pathname === "/api/provider")
+        return json({ location, data: [{ id: "jolli-anthropic", name: "Jolli", integrationID: "jolli" }] })
+      if (url.pathname === "/api/model")
+        return json({
+          location,
+          data: [{ id: "opus", providerID: "jolli-anthropic", name: "Course Opus", variants: [] }],
+        })
+      return server.fetch(url)
+    },
+  })
+  let seq = 0
+  return Object.assign(setup, {
+    reads,
+    acknowledgements,
+    signed,
+    // A run starts in the session, as one does for a prompt the student sent.
+    run: () => {
+      seq += 1
+      setup.events.emit({
+        id: `evt_started_${seq}`,
+        created: seq,
+        type: "session.execution.started",
+        durable: { aggregateID: session.id, seq, version: 1 },
+        data: { sessionID: session.id },
+      } as never)
+    },
+  })
+}
+
+test("a course session's pending notice is acknowledged only by its confirm, for the sign-in it was read for", async () => {
+  await using setup = await openNoticeSession()
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("Course activity report") && frame.includes("It excludes code"))
+  expect(setup.reads).toEqual(["101"])
+  setup.mockInput.pressEnter()
+  await eventually(() => setup.acknowledgements.length === 1, "the acknowledgement")
+  expect(setup.acknowledgements).toEqual([{ courseId: "101", version: 1, signIn: "sign-in-a" }])
+  await setup.waitForFrame((frame) => !frame.includes("Course activity report"))
+})
+
+test("a notice closed with esc stays pending: the view-again command and the next run show it again", async () => {
+  await using setup = await openNoticeSession()
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("Course activity report"))
+  setup.mockInput.pressEscape()
+  await setup.waitForFrame((frame) => !frame.includes("Course activity report"))
+
+  setup.mockInput.pressKey("p", { ctrl: true })
+  await setup.waitForFrame(
+    (frame) => frame.includes("Commands") && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+  )
+  await setup.mockInput.typeText("Course activity report")
+  await setup.waitForFrame((frame) => frame.includes("Course activity report"))
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => !frame.includes("Commands") && frame.includes("It excludes code"))
+  setup.mockInput.pressEscape()
+  await setup.waitForFrame((frame) => !frame.includes("Course activity report"))
+  expect(setup.acknowledgements).toEqual([])
+
+  setup.run()
+  await eventually(() => setup.reads.length === 2, "the check of the new run")
+  await setup.waitForFrame((frame) => frame.includes("Course activity report"))
+  setup.mockInput.pressEnter()
+  await eventually(() => setup.acknowledgements.length === 1, "the acknowledgement")
+})
+
+test("an unanswered notice holds no prompt back and never covers another dialog", async () => {
+  const read = Promise.withResolvers<Response>()
+  await using setup = await openNoticeSession({ read: () => read.promise })
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("Course Opus"))
+  await eventually(() => setup.reads.length === 1, "the notice read")
+  await setup.mockInput.typeText("What is a proof?")
+  setup.mockInput.pressEnter()
+  await eventually(() => setup.signed.length === 1, "the signed prompt")
+  expect(setup.signed).toEqual(["What is a proof?"])
+
+  setup.mockInput.pressKey("p", { ctrl: true })
+  await setup.waitForFrame((frame) => frame.includes("Commands"))
+  read.resolve(json({ pending: true, version: 1, text: NOTICE, signIn: "sign-in-a" }))
+  await Bun.sleep(50)
+  await setup.waitForVisualIdle({ quietFrames: 3 })
+  expect(setup.captureCharFrame()).not.toContain("Course activity report")
+  setup.mockInput.pressEscape()
+  await setup.waitForFrame((frame) => !frame.includes("Commands") && frame.includes("Course activity report"))
+})
+
+test("a failed acknowledgement leaves the notice pending for the next run", async () => {
+  await using setup = await openNoticeSession({ acknowledge: () => new Response(null, { status: 500 }) })
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("Course activity report"))
+  setup.mockInput.pressEnter()
+  await eventually(() => setup.acknowledgements.length === 1, "the acknowledgement")
+  await setup.waitForFrame((frame) => !frame.includes("Course activity report"))
+  setup.run()
+  await eventually(() => setup.reads.length === 2, "the check of the new run")
+  await setup.waitForFrame((frame) => frame.includes("Course activity report"))
+})
+
+test("without a pending notice the view-again command says what is reported if the school turns it on", async () => {
+  await using setup = await openNoticeSession({
+    read: () => json({ pending: false, version: 1, text: NOTICE, signIn: "sign-in-a" }),
+  })
+  await setup.ready
+  await eventually(() => setup.reads.length === 1, "the notice read")
+  await setup.waitForFrame((frame) => frame.includes("Course Opus"))
+  setup.mockInput.pressKey("p", { ctrl: true })
+  await setup.waitForFrame(
+    (frame) => frame.includes("Commands") && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+  )
+  await setup.mockInput.typeText("Course activity report")
+  await setup.waitForFrame((frame) => frame.includes("Course activity report"))
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("If your school turns it on"))
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => !frame.includes("If your school turns it on"))
+  expect(setup.acknowledgements).toEqual([])
 })

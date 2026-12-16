@@ -12,12 +12,14 @@ import { useClient, useHostExtension, type InteractiveCourseTask } from "../../c
 import { useData } from "../../context/data"
 import { useLocal } from "../../context/local"
 import { useLocation } from "../../context/location"
+import { useLog } from "../../context/log"
 import { usePromptRef } from "../../context/prompt"
 import { useRoute } from "../../context/route"
 import { usePlugin } from "../../plugin/context"
 import { DialogConfirm } from "../../ui/dialog-confirm"
 import { useDialog } from "../../ui/dialog"
 import { useToast } from "../../ui/toast"
+import { createActivityNotice } from "./activity-notice"
 import { CourseStatus, HomeBrief } from "./course-status"
 import { createCourseStore, type CourseStore, type RememberedCourses } from "./course-store"
 import { SessionTop } from "./session-top"
@@ -107,6 +109,44 @@ export default Plugin.define({
         })
         // The event carries no payload: read the catalogue again and let its account decide.
         onCleanup(client.event.on("integration.updated", () => courses.refresh(false)))
+
+        // The school activity notice, checked beside a course session when it opens and whenever a run starts in it (a
+        // prompt the student sent starts one). It never holds up a send: unconfirmed, it only means nothing is captured.
+        const activityNotice = createActivityNotice({
+          api: () => client.api,
+          dialog,
+          log: useLog({ component: "jolli.activity-notice" }),
+        })
+        const sameCourse = (
+          previous: { sessionID: string; courseId: string } | undefined,
+          next: { sessionID: string; courseId: string } | undefined,
+        ) => previous?.sessionID === next?.sessionID && previous?.courseId === next?.courseId
+        const noticeCourse = createMemo(
+          () => {
+            if (route.data.type !== "session" || !sessions() || !signedIn()) return undefined
+            const sessionID = route.data.sessionID
+            const courseId = bindingOf(sessionID)?.courseId
+            return courseId ? { sessionID, courseId } : undefined
+          },
+          undefined,
+          { equals: sameCourse },
+        )
+        const noticeRun = createMemo(
+          () => {
+            const current = noticeCourse()
+            return current && data.session.status(current.sessionID) === "running" ? current : undefined
+          },
+          undefined,
+          { equals: sameCourse },
+        )
+        createEffect(on(noticeCourse, (current) => current && activityNotice.check(current.courseId)))
+        createEffect(on(noticeRun, (current) => current && activityNotice.check(current.courseId)))
+        // A sign-out or another account: a notice read or shown for the account signed in before is dropped. The first
+        // sign-in, or the integration list arriving, drops nothing: no check runs while signed out.
+        const connection = createMemo(() => JSON.stringify(integration()?.connections ?? []))
+        createEffect(
+          on(connection, (next, previous) => previous && previous !== "[]" && activityNotice.reset(), { defer: true }),
+        )
 
         // Indexed: the model filter asks for every model in a catalogue.
         const providerIntegrations = createMemo(
@@ -390,6 +430,14 @@ export default Plugin.define({
                   />
                 ))
               },
+            },
+            {
+              id: "jolli.activity",
+              title: "Course activity report",
+              group: "Integration",
+              palette: true,
+              enabled: () => sessions() && signedIn(),
+              run: activityNotice.view,
             },
             {
               id: "jolli.logout",

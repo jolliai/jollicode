@@ -1,5 +1,6 @@
 // Course, assistant, gate and sign-out dialogs, ported from v1 `component/dialog-*.tsx`.
 import { Lookup } from "@opencode/jolli/lookup"
+import { TOOL_ACTIVITY_ACCOUNT_NOTE } from "@opencode/jolli/tool-activity-event"
 import { Brand } from "@opencode/util/brand"
 import { createEffect, createMemo, on } from "solid-js"
 import { useTheme } from "../../context/theme"
@@ -181,11 +182,12 @@ export function DialogCourseGate(props: {
   )
 }
 
+// The TUI has no account menu: as in v1, the sign-out dialog is where the account says what its courses may report.
 export function DialogLogout(props: { readonly signOut: () => Promise<unknown> }) {
   return (
     <DialogConfirm
       title={`Sign out of ${Brand.platform}`}
-      message="This removes your credential and your cached course list from this machine."
+      message={`This removes your credential and your cached course list from this machine.\n\n${TOOL_ACTIVITY_ACCOUNT_NOTE}`}
       initial="cancel"
       label={{ confirm: "Sign out", cancel: "Stay signed in" }}
       onConfirm={() => void props.signOut()}
