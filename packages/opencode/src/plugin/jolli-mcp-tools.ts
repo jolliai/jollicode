@@ -5,6 +5,7 @@ import { parseCourseBinding } from "@opencode-ai/core/jolli/org-scoped-id"
 import { JolliSources } from "@opencode-ai/core/jolli/sources"
 import type { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { Effect } from "effect"
+import type { McpCall } from "@/mcp/jolli-call"
 import type { MCP } from "@/mcp"
 import { SessionID } from "@/session/schema"
 import type { Session } from "@/session/session"
@@ -81,18 +82,16 @@ export function courseToolRules(
  * The connected MCP servers' tools, for a session withheld the given course tools. The one read of them
  * both the ordinary tool list and the code-mode catalog take.
  *
- * ⚠ LISTED AGAIN WHEN THE MANIFEST LACKS A COURSE TOOL THE SESSION IS OFFERED. An institution can turn
- * assignments on, or a deployment add a tool, after the Jolli connection cached its manifest, and the
- * server does not announce the change, so that manifest would hide the tool for as long as the
- * connection lives. The MCP layer lists it again at most once a minute and in the background, so a
- * server that never comes to offer the tool neither is asked on every step nor holds a step up; the
- * step that asks goes on with the manifest it has, and a later one reads the new manifest.
+ * Bound sessions refresh their own catalog on expiry. Only callers using the shared
+ * manifest ask for a background relist when an expected course tool is missing.
  */
 export const listMcpTools = Effect.fn("JolliMcpTools.listMcpTools")(function* (
   mcp: MCP.Interface,
   withheld: ReadonlySet<string>,
+  call?: McpCall,
 ) {
-  const listed = yield* mcp.tools()
+  const listed = yield* mcp.tools(call)
+  if (call?.binding || call?.invalidBinding) return listed
   if (JolliSources.COURSE_TOOLS.every((tool) => withheld.has(tool) || tool in listed)) return listed
   yield* mcp.relist(JOLLI_MCP_SERVER)
   return listed

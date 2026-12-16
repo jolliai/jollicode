@@ -42,7 +42,6 @@ import { courseBindingOf } from "@opencode-ai/core/jolli/binding"
 import { JolliClosedAssistants } from "@opencode-ai/core/jolli/closed-assistants"
 import { JolliCourseGuardrails } from "@opencode-ai/core/jolli/course-guardrails"
 import { refusalCodeOf } from "@opencode-ai/core/jolli/refusal"
-import { bindingOrg } from "@opencode-ai/core/jolli/org-scoped-id"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
 import { JolliSources } from "@opencode-ai/core/jolli/sources"
 import { Effect, Option, Schema } from "effect"
@@ -136,14 +135,14 @@ export async function JolliCourseChatPlugin(
   }
 
   /** Account isolation also applies to in-flight reads and failure cooldowns. */
-  async function memberDefinition(sessionID: string, turnID?: string) {
+  async function memberDefinition(sessionID: string, turnID?: string, stepID?: string) {
     const account = await accountOf()
     if (!account.ok) {
       members.forget(sessionID)
       return undefined
     }
     const definition = await members.read(sessionID, account.id, turnID, () =>
-      (options.memberDefinition ?? ((id: string) => courseMemberDefinitionFor(options.bridge, id)))(sessionID),
+      (options.memberDefinition ?? ((id: string) => courseMemberDefinitionFor(options.bridge, id, stepID)))(sessionID),
     )
     // Signing out or changing accounts while the request runs invalidates its answer too.
     const current = await accountOf()
@@ -211,7 +210,8 @@ export async function JolliCourseChatPlugin(
        */
       if (input.toolID === JolliSources.MEMBERS_TOOL) {
         const definition =
-          (input.sessionID && (await memberDefinition(input.sessionID, input.turnID))) || SUMMARY_MEMBER_DEFINITION
+          (input.sessionID && (await memberDefinition(input.sessionID, input.turnID, input.stepID))) ||
+          SUMMARY_MEMBER_DEFINITION
         output.description = definition.description
         output.parameters = structuredClone(definition.parameters)
       }
@@ -382,6 +382,7 @@ function citationsShownFor(bridge: EffectBridge.Shape, sessionID: string): Promi
 export function courseMemberDefinitionFor(
   bridge: EffectBridge.Shape,
   sessionID: string,
+  stepID?: string,
 ): Promise<MemberDefinition | undefined> {
   return bridge.promise(
     Effect.gen(function* () {
@@ -390,7 +391,8 @@ export function courseMemberDefinitionFor(
       const session = yield* sessions.get(SessionID.make(sessionID))
       const binding = courseToolBindingOf(session)
       if (!binding) return undefined
-      const entry = (yield* mcp.tools())[JolliSources.MEMBERS_TOOL]
+      const call = JolliMcpCall.forSession(session, sessionID)
+      const entry = (yield* mcp.tools(stepID ? { ...call, stepID } : call))[JolliSources.MEMBERS_TOOL]
       // Asked only once the tool is listed, so a list without it is a connection that dropped since, not an answer.
       if (!entry) return yield* Effect.fail(new Error("The course server lists no member tool just now"))
       const properties = entry.def.inputSchema.properties ?? {}
@@ -408,7 +410,7 @@ export function courseMemberDefinitionFor(
       // The server publishes no outputSchema for this tool. Keep callTool's protocol validation;
       // if a server adds an output schema, describeOnly must be part of that server's output contract.
       const response = yield* Effect.tryPromise(() =>
-        JolliMcpCall.run({ org: bindingOrg(session) }, () =>
+        JolliMcpCall.run(call, () =>
           entry.client.callTool(
             {
               name: entry.def.name,

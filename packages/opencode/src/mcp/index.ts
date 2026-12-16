@@ -26,7 +26,7 @@ import { McpOAuthCallback } from "./oauth-callback"
 import { McpAuth } from "./auth"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { TuiEvent } from "@/server/tui-event"
-import { Cause, Effect, Exit, Layer, Context, Schema, Scope, Stream } from "effect"
+import { Cause, Deferred, Effect, Exit, Layer, Option, Context, Schema, Scope, Stream } from "effect"
 import { EffectBridge } from "@/effect/bridge"
 import { InstanceState } from "@/effect/instance-state"
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
@@ -39,8 +39,7 @@ import { Flag } from "@opencode-ai/core/flag/flag"
 import { JOLLI_MCP_SERVER, jolliMcpFetch } from "@opencode-ai/core/jolli/mcp"
 import { isJolliOriginAllowed } from "@opencode-ai/core/jolli/origin"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
-import type { OrgScope } from "@opencode-ai/core/jolli/org-scoped-id"
-import { JolliMcpCall } from "./jolli-call"
+import { JolliMcpCall, type McpCall } from "./jolli-call"
 
 const DEFAULT_TIMEOUT = 30_000
 // SDK 1.30+ caps a single stdio message at 10 MB and closes the transport past it, which rejects
@@ -87,6 +86,88 @@ const RELIST_INTERVAL_MS = 60_000
 
 /** When each connection last listed its tools again on request; a new connection starts unlisted. */
 const relistedAt = new WeakMap<MCPClient, number>()
+
+// A server can add a tool without notifying the connection. Refresh on the next read
+// after 30s, retaining only the same session's last good list for a bounded outage.
+// The server still checks the current policy on every tool execution.
+type CourseCatalog = {
+  tools?: MCPToolDef[]
+  step?: { id: string; tools: MCPToolDef[]; expiresAt: number }
+  refreshAt: number
+  expiresAt: number
+  pending?: { done: Deferred.Deferred<void>; timeout: number }
+}
+const courseCatalogs = new WeakMap<MCPClient, Map<string, CourseCatalog>>()
+
+const courseTools = Effect.fn("MCP.courseTools")(function* (
+  scope: Scope.Scope,
+  client: MCPClient,
+  call: McpCall,
+  timeout?: number,
+) {
+  const { org, binding, stepID } = call
+  if (!binding) return undefined
+  const key = JSON.stringify([org?.tenantSlug, org?.orgSlug, binding.sessionID, binding.courseId, binding.assistantId])
+  const cache = courseCatalogs.get(client) ?? new Map<string, CourseCatalog>()
+  courseCatalogs.set(client, cache)
+  const now = Date.now()
+  const entry: CourseCatalog = cache.get(key) ?? { refreshAt: 0, expiresAt: 0 }
+  if (stepID && entry.step?.id === stepID && now < entry.step.expiresAt) return entry.step.tools
+  const previous = now < entry.expiresAt ? entry.tools : undefined
+  const expiresAt = entry.expiresAt
+  // Publish the latch before yielding. The service owns the request, so stopping a
+  // model step only cancels that waiter, never the refresh or another cold reader.
+  if (!entry.pending && now >= entry.refreshAt) {
+    const done = Deferred.makeUnsafe<void>()
+    // A cold reader needs the configured discovery budget. Only an optional
+    // background refresh is capped when the caller has a usable list already.
+    const budget = previous ? Math.min(timeout ?? 5000, 5000) : (timeout ?? 5000)
+    entry.pending = { done, timeout: budget }
+    cache.delete(key)
+    if (cache.size >= 128) cache.delete(cache.keys().next().value!)
+    cache.set(key, entry)
+    yield* Effect.gen(function* () {
+      const listed = yield* McpCatalog.defs(client, budget, call)
+      if (entry.pending?.done !== done) return
+      const at = Date.now()
+      if (listed) {
+        entry.tools = listed
+        entry.refreshAt = at + 30_000
+        entry.expiresAt = at + 120_000
+      } else {
+        entry.refreshAt = Math.min(at + 3000, entry.expiresAt > at ? entry.expiresAt : Infinity)
+        yield* Effect.logWarning("course-scoped tool listing failed", {
+          org,
+          courseId: binding.courseId,
+          usingPrevious: entry.expiresAt > at,
+        })
+      }
+    }).pipe(
+      Effect.ensuring(
+        Effect.gen(function* () {
+          if (entry.pending?.done === done) delete entry.pending
+          yield* Deferred.succeed(done, undefined)
+        }),
+      ),
+      Effect.forkIn(scope, { startImmediately: true }),
+    )
+  }
+  if (!previous && entry.pending) {
+    const pending = entry.pending
+    // Disposal can interrupt a fork before its finalizer is installed. Leave
+    // one second for SDK timeout handling and never strand a future reader.
+    const finished = yield* Deferred.await(pending.done).pipe(Effect.timeoutOption(pending.timeout + 1000))
+    if (Option.isNone(finished) && entry.pending === pending) {
+      delete entry.pending
+      yield* Deferred.succeed(pending.done, undefined)
+      yield* Effect.logWarning("course tool discovery did not finish", { org, courseId: binding.courseId })
+    }
+  }
+  const tools = previous ?? (Date.now() < entry.expiresAt ? entry.tools : undefined)
+  // A background refresh must not change a catalog between description and execution.
+  if (stepID && tools) entry.step = { id: stepID, tools, expiresAt: previous ? expiresAt : entry.expiresAt }
+  return tools
+})
 
 function createClient(directory: string) {
   const client = new Client({ name: Brand.bin, version: InstallationVersion }, CLIENT_OPTIONS)
@@ -183,7 +264,9 @@ export interface Interface {
   readonly status: () => Effect.Effect<Record<string, Status>>
   readonly clients: () => Effect.Effect<Record<string, MCPClient>>
   readonly instructions: () => Effect.Effect<ServerInstructions[]>
-  readonly tools: () => Effect.Effect<Record<string, McpTool>>
+  /** Status and unbound reads reflect the shared manifest only. A course refresh
+   * never publishes ToolsChanged or exposes a session's offer to the instance. */
+  readonly tools: (call?: McpCall) => Effect.Effect<Record<string, McpTool>>
   /**
    * Lists one connected server's tools again, replacing the manifest this connection cached, for a
    * caller that knows the server's tools may have changed without the server saying so.
@@ -196,17 +279,14 @@ export interface Interface {
    */
   readonly relist: (server: string) => Effect.Effect<void>
   readonly prompts: (clientName?: string) => Effect.Effect<Record<string, PromptInfo & { client: string }>>
-  /**
-   * `org` on the resource calls is the org of the session asking, when one is: a course server
-   * answers in it (see `JolliMcpCall`). None for a call made for no session, or one with no org.
-   */
+  /** Session resource calls carry the same course scope as tools. Instance reads have no session. */
   readonly resources: (
     clientName?: string,
-    org?: OrgScope,
+    call?: McpCall,
   ) => Effect.Effect<Record<string, ResourceInfo & { client: string }>>
   readonly resourceTemplates: (
     clientName?: string,
-    org?: OrgScope,
+    call?: McpCall,
   ) => Effect.Effect<Record<string, ResourceTemplateInfo & { client: string }>>
   readonly add: (name: string, mcp: ConfigMCPV1.Info) => Effect.Effect<{ status: Record<string, Status> | Status }>
   readonly connect: (name: string) => Effect.Effect<void, NotFoundError>
@@ -219,7 +299,7 @@ export interface Interface {
   readonly readResource: (
     clientName: string,
     resourceUri: string,
-    org?: OrgScope,
+    call?: McpCall,
   ) => Effect.Effect<Awaited<ReturnType<MCPClient["readResource"]>> | undefined>
   readonly startAuth: (
     mcpName: string,
@@ -334,7 +414,7 @@ const layer = Layer.effect(
                     token: () => bridge.promise(jolli.token()),
                     refused: (token) => bridge.promise(jolli.refused(token)),
                   },
-                  () => JolliMcpCall.current()?.org,
+                  () => JolliMcpCall.current(),
                   managedCourse
                     ? (target, init) => {
                         if (new URL(target).origin !== url.origin)
@@ -557,6 +637,7 @@ const layer = Layer.effect(
       client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
         if (s.clients[name] !== client || s.status[name]?.status !== "connected") return
 
+        courseCatalogs.delete(client)
         const listed = await bridge.promise(McpCatalog.defs(client, timeout))
         if (!listed) return
         if (s.clients[name] !== client || s.status[name]?.status !== "connected") return
@@ -761,7 +842,7 @@ const layer = Layer.effect(
       return s.config[name]?.timeout ?? staticTimeout ?? fallback
     }
 
-    const tools = Effect.fn("MCP.tools")(function* () {
+    const tools = Effect.fn("MCP.tools")(function* (call?: McpCall) {
       const result: Record<string, McpTool> = {}
       const s = yield* InstanceState.get(state)
 
@@ -772,12 +853,17 @@ const layer = Layer.effect(
       for (const [clientName, client] of Object.entries(s.clients)) {
         if (s.status[clientName]?.status !== "connected") continue
         const mcpConfig = config[clientName]
-        const listed = s.defs[clientName]
-        if (!listed) {
-          yield* Effect.logWarning("missing cached tools for connected server", { clientName })
+        const timeout = requestTimeout(s, clientName, mcpConfig, defaultTimeout)
+        if (call?.invalidBinding && clientName === JOLLI_MCP_SERVER) {
+          yield* Effect.logWarning("skipping course tools for an invalid session binding")
           continue
         }
-        const timeout = requestTimeout(s, clientName, mcpConfig, defaultTimeout)
+        const scoped = call?.binding && clientName === JOLLI_MCP_SERVER
+        const listed = scoped ? yield* courseTools(scope, client, call, timeout) : s.defs[clientName]
+        if (!listed) {
+          if (!scoped) yield* Effect.logWarning("missing cached tools for connected server", { clientName })
+          continue
+        }
         for (const def of listed) {
           result[McpCatalog.toolName(clientName, def.name)] = { def, client, server: clientName, timeout }
         }
@@ -808,20 +894,23 @@ const layer = Layer.effect(
       label: string,
       key?: (item: T) => string,
       targetClientName?: string,
-      org?: OrgScope,
+      call?: McpCall,
     ) {
       return Effect.gen(function* () {
         const cfg = yield* cfgSvc.get()
         return yield* Effect.forEach(
           Object.entries(s.clients).filter(
-            ([name]) => s.status[name]?.status === "connected" && (!targetClientName || name === targetClientName),
+            ([name]) =>
+              s.status[name]?.status === "connected" &&
+              (!targetClientName || name === targetClientName) &&
+              !(name === JOLLI_MCP_SERVER && call?.invalidBinding),
           ),
           ([clientName, client]) =>
             McpCatalog.fetch(
               clientName,
               client,
               (c) =>
-                JolliMcpCall.run({ org }, () =>
+                JolliMcpCall.run(clientName === JOLLI_MCP_SERVER && call ? call : { org: undefined }, () =>
                   listFn(c, requestTimeout(s, clientName, cfg.mcp?.[clientName], cfg.experimental?.mcp_timeout)),
                 ),
               label,
@@ -842,25 +931,25 @@ const layer = Layer.effect(
       )
     })
 
-    const resources = Effect.fn("MCP.resources")(function* (clientName?: string, org?: OrgScope) {
+    const resources = Effect.fn("MCP.resources")(function* (clientName?: string, call?: McpCall) {
       return yield* collectFromConnected(
         yield* InstanceState.get(state),
         McpCatalog.resources,
         "resources",
         (resource) => resource.uri,
         clientName,
-        org,
+        call,
       )
     })
 
-    const resourceTemplates = Effect.fn("MCP.resourceTemplates")(function* (clientName?: string, org?: OrgScope) {
+    const resourceTemplates = Effect.fn("MCP.resourceTemplates")(function* (clientName?: string, call?: McpCall) {
       return yield* collectFromConnected(
         yield* InstanceState.get(state),
         McpCatalog.resourceTemplates,
         "resource templates",
         (template) => template.uriTemplate,
         clientName,
-        org,
+        call,
       )
     })
 
@@ -869,7 +958,7 @@ const layer = Layer.effect(
       fn: (client: MCPClient, timeout?: number) => Promise<A>,
       label: string,
       meta?: Record<string, unknown>,
-      org?: OrgScope,
+      call?: McpCall,
     ) {
       const s = yield* InstanceState.get(state)
       const client = s.clients[clientName]
@@ -880,7 +969,7 @@ const layer = Layer.effect(
       const cfg = yield* cfgSvc.get()
       return yield* Effect.tryPromise({
         try: () =>
-          JolliMcpCall.run({ org }, () =>
+          JolliMcpCall.run(clientName === JOLLI_MCP_SERVER && call ? call : { org: undefined }, () =>
             fn(client, requestTimeout(s, clientName, cfg.mcp?.[clientName], cfg.experimental?.mcp_timeout)),
           ),
         catch: (error) => error,
@@ -912,14 +1001,15 @@ const layer = Layer.effect(
     const readResource = Effect.fn("MCP.readResource")(function* (
       clientName: string,
       resourceUri: string,
-      org?: OrgScope,
+      call?: McpCall,
     ) {
+      if (clientName === JOLLI_MCP_SERVER && call?.invalidBinding) return undefined
       return yield* withClient(
         clientName,
         (client, timeout) => client.readResource({ uri: resourceUri }, { timeout }),
         "readResource",
         { resourceUri },
-        org,
+        call,
       )
     })
 

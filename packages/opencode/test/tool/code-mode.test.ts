@@ -532,7 +532,13 @@ describe("code mode execute", () => {
     const unbound = await build(tools)
     await Effect.runPromise(unbound.execute(code, ctx))
 
-    expect(madeIn).toEqual([{ org: { tenantSlug: "acme", orgSlug: "main" } }, { org: undefined }])
+    expect(madeIn).toEqual([
+      {
+        binding: { sessionID: ctx.sessionID, courseId: 7, assistantId: 12 },
+        org: { tenantSlug: "acme", orgSlug: "main" },
+      },
+      { org: undefined },
+    ])
   })
 
   test("exposes structured content as native data and composes multiple calls", async () => {

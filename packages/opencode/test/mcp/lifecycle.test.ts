@@ -1,6 +1,6 @@
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import { expect } from "bun:test"
+import { expect, setSystemTime, spyOn } from "bun:test"
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
 import {
@@ -15,8 +15,9 @@ import {
 } from "@modelcontextprotocol/sdk/types.js"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { JOLLI_MCP_SERVER } from "@opencode-ai/core/jolli/mcp"
-import { Cause, Effect, Exit } from "effect"
+import { Cause, Effect, Exit, Fiber } from "effect"
 import type { MCP as MCPNS } from "../../src/mcp/index"
+import { JolliMcpCall } from "../../src/mcp/jolli-call"
 import { MCP } from "../../src/mcp/index"
 import { McpOAuthCallback } from "../../src/mcp/oauth-callback"
 import { TestInstance } from "../fixture/fixture"
@@ -37,6 +38,8 @@ interface LifecycleServerState {
   promptPages?: Record<string, Page<{ name: string; description?: string }>>
   resourcePages?: Record<string, Page<{ name: string; uri: string; description?: string }>>
   resourceTemplatePages?: Record<string, Page<{ name: string; uriTemplate: string; description?: string }>>
+  lists?: number
+  beforeList?: () => Promise<void>
   listToolsError?: string
   requestDelay?: number
   roots?: Array<{ uri: string; name?: string }>
@@ -68,7 +71,10 @@ function lifecycleServer(input?: { capabilities?: ServerCapabilities; instructio
         })
 
         if (capabilities.tools) {
-          protocol.setRequestHandler(ListToolsRequestSchema, (request) => {
+          protocol.setRequestHandler(ListToolsRequestSchema, async (request) => {
+            state.lists = (state.lists ?? 0) + 1
+            await state.beforeList?.()
+            if (state.requestDelay) await Bun.sleep(state.requestDelay)
             if (state.listToolsError) throw new Error(state.listToolsError)
             const page = state.toolPages?.[request.params?.cursor ?? "initial"]
             return Promise.resolve({ tools: page?.items ?? state.tools, nextCursor: page?.nextCursor })
@@ -254,6 +260,212 @@ it.instance(
       )
     }),
   { init: (directory) => Effect.promise(() => Bun.$`mkdir -p ${path.join(directory, "plugins/sub")}`.quiet()) },
+)
+
+const bound = {
+  org: { tenantSlug: "acme", orgSlug: "main" },
+  binding: { sessionID: "ses_one", courseId: 7, assistantId: 12 },
+}
+
+it.instance("blocks invalid bindings for Jolliedu resources without hiding other servers", () =>
+  Effect.gen(function* () {
+    const server = yield* lifecycleServer()
+    const other = yield* lifecycleServer()
+    const mcp = yield* MCP.Service
+    yield* mcp.add(JOLLI_MCP_SERVER, remote(server.url))
+    yield* mcp.add("other", remote(other.url))
+    for (const state of [server.state, other.state]) {
+      state.resources = [{ name: "notes", uri: "course://7" }]
+      state.resourceTemplates = [{ name: "course", uriTemplate: "course://{id}" }]
+    }
+    const invalid = JolliMcpCall.forSession(
+      { metadata: { jolli: { courseId: "acme:cs:7", assistantId: "acme:math:12" } } },
+      "ses_invalid",
+    )
+    const before = server.state.requests.length
+    expect(Object.keys(yield* mcp.resources(undefined, invalid))).toEqual(["other:course://7"])
+    expect(Object.keys(yield* mcp.resourceTemplates(undefined, invalid))).toEqual(["other:course://{id}"])
+    expect(yield* mcp.readResource(JOLLI_MCP_SERVER, "course://7", invalid)).toBeUndefined()
+    expect(server.state.requests).toHaveLength(before)
+    expect(yield* mcp.readResource("other", "course://7", invalid)).toBeDefined()
+    const run = spyOn(JolliMcpCall, "run")
+    try {
+      yield* mcp.resources(JOLLI_MCP_SERVER, bound)
+      yield* mcp.resourceTemplates(JOLLI_MCP_SERVER, bound)
+      yield* mcp.readResource(JOLLI_MCP_SERVER, "course://7", bound)
+      expect(run.mock.calls.map(([call]) => call)).toEqual([bound, bound, bound])
+    } finally {
+      run.mockRestore()
+    }
+  }),
+)
+
+it.instance("releases cold readers and accepts a retry when discovery never settles", () =>
+  Effect.gen(function* () {
+    const server = yield* lifecycleServer()
+    const mcp = yield* MCP.Service
+    yield* mcp.add(JOLLI_MCP_SERVER, remote(server.url, 250))
+    const client = (yield* mcp.clients())[JOLLI_MCP_SERVER]
+    const stuck = Promise.withResolvers<never>()
+    const request = spyOn(client, "request").mockImplementationOnce(() => stuck.promise)
+    try {
+      expect(yield* mcp.tools(bound).pipe(Effect.timeout("3 seconds"))).toEqual({})
+      expect((yield* mcp.tools(bound)).jolliedu_test_tool).toBeDefined()
+    } finally {
+      stuck.reject(new Error("late response"))
+      request.mockRestore()
+    }
+  }),
+)
+
+it.instance("uses the configured cold timeout and caps only a background refresh", () =>
+  Effect.gen(function* () {
+    const server = yield* lifecycleServer()
+    const mcp = yield* MCP.Service
+    yield* mcp.add(JOLLI_MCP_SERVER, remote(server.url, 30_000))
+    const client = (yield* mcp.clients())[JOLLI_MCP_SERVER]
+    const request = spyOn(client, "request")
+    try {
+      expect((yield* mcp.tools(bound)).jolliedu_test_tool).toBeDefined()
+      setSystemTime(new Date(Date.now() + 31_000))
+      expect((yield* mcp.tools(bound)).jolliedu_test_tool).toBeDefined()
+      expect(
+        request.mock.calls.filter(([input]) => input.method === "tools/list").map((args) => args[2]?.timeout),
+      ).toEqual([30_000, 5000])
+    } finally {
+      request.mockRestore()
+    }
+  }).pipe(Effect.ensuring(Effect.sync(() => setSystemTime()))),
+)
+
+it.instance("never substitutes the shared manifest for an invalid binding", () =>
+  Effect.gen(function* () {
+    const server = yield* lifecycleServer()
+    const mcp = yield* MCP.Service
+    yield* mcp.add(JOLLI_MCP_SERVER, remote(server.url))
+    for (const jolli of [
+      { courseId: "acme:cs:7", assistantId: "acme:math:12" },
+      { courseId: "bad", assistantId: "12" },
+      { courseId: "7" },
+    ]) {
+      const call = JolliMcpCall.forSession({ metadata: { jolli } }, "ses_invalid")
+      expect(yield* mcp.tools(call)).toEqual({})
+    }
+    expect((yield* mcp.tools(JolliMcpCall.forSession({}, "ses_home"))).jolliedu_test_tool).toBeDefined()
+    expect(server.state.lists).toBe(1)
+  }),
+)
+
+it.instance("interrupting the first cold reader leaves the shared request alive for a second reader", () =>
+  Effect.gen(function* () {
+    const server = yield* lifecycleServer()
+    const mcp = yield* MCP.Service
+    yield* mcp.add(JOLLI_MCP_SERVER, remote(server.url))
+    const started = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    server.state.beforeList = () => {
+      started.resolve()
+      return resume.promise
+    }
+    const first = yield* mcp.tools(bound).pipe(Effect.forkChild)
+    yield* Effect.promise(() => started.promise)
+    const second = yield* mcp.tools(bound).pipe(Effect.forkChild)
+    yield* Fiber.interrupt(first)
+    resume.resolve()
+    const result = yield* Fiber.join(second)
+    expect(result.jolliedu_test_tool).toBeDefined()
+    expect(server.state.lists).toBe(2)
+  }),
+)
+
+it.instance("shares a course listing within a step, isolates the shared cache and refreshes missing tools", () =>
+  Effect.gen(function* () {
+    const server = yield* lifecycleServer()
+    const mcp = yield* MCP.Service
+    yield* mcp.add(JOLLI_MCP_SERVER, remote(server.url))
+    const other = yield* lifecycleServer()
+    yield* mcp.add("other", remote(other.url))
+    other.state.tools = []
+    const initial = server.state.lists!
+    server.state.tools = [{ name: "first", inputSchema: { type: "object" } }]
+    const call = { ...bound, stepID: "step1" }
+    const [one, two] = yield* Effect.all([mcp.tools(call), mcp.tools(call)], { concurrency: "unbounded" })
+    expect(Object.keys(one).sort()).toEqual(["jolliedu_first", "other_test_tool"])
+    expect(Object.keys(two)).toEqual(Object.keys(one))
+    expect(server.state.lists).toBe(initial + 1)
+    expect((yield* mcp.tools()).jolliedu_test_tool).toBeDefined()
+    server.state.tools = [{ name: "get_course_members", inputSchema: { type: "object" } }]
+    const now = Date.now()
+    setSystemTime(new Date(now + 31_000))
+    expect((yield* mcp.tools(call)).jolliedu_first).toBeDefined()
+    const next = { ...bound, stepID: "step2" }
+    const resume = Promise.withResolvers<void>()
+    server.state.beforeList = () => resume.promise
+    expect((yield* mcp.tools(next)).jolliedu_first).toBeDefined()
+    expect((yield* mcp.tools(bound)).jolliedu_first).toBeDefined()
+    resume.resolve()
+    yield* pollWithTimeout(
+      mcp.tools(bound).pipe(Effect.map((tools) => tools.jolliedu_get_course_members)),
+      "the refreshed member tool did not appear",
+      "2 seconds",
+    )
+    expect((yield* mcp.tools(next)).jolliedu_first).toBeDefined()
+    expect(server.state.lists).toBe(initial + 2)
+    expect(other.state.lists).toBe(1)
+    server.state.tools = []
+    setSystemTime(new Date(now + 62_000))
+    const refreshed = yield* pollWithTimeout(
+      mcp.tools(bound).pipe(Effect.map((tools) => (tools.jolliedu_get_course_members ? undefined : tools))),
+      "a successful empty listing did not remove the previous course tools",
+      "2 seconds",
+    )
+    expect(Object.keys(refreshed)).toEqual(["other_test_tool"])
+  }).pipe(Effect.ensuring(Effect.sync(() => setSystemTime()))),
+)
+
+it.instance("falls back only to a recent list for the same binding and never to the home list", () =>
+  Effect.gen(function* () {
+    const server = yield* lifecycleServer()
+    const mcp = yield* MCP.Service
+    yield* mcp.add(JOLLI_MCP_SERVER, remote(server.url))
+    server.state.tools = [{ name: "scoped", inputSchema: { type: "object" } }]
+    expect((yield* mcp.tools(bound)).jolliedu_scoped).toBeDefined()
+    const now = Date.now()
+    server.state.listToolsError = "unavailable"
+    setSystemTime(new Date(now + 31_000))
+    expect((yield* mcp.tools(bound)).jolliedu_scoped).toBeDefined()
+    for (const other of [
+      { ...bound, org: undefined },
+      ...[{ courseId: 8 }, { assistantId: 9 }, { sessionID: "ses_two" }].map((diff) => ({
+        ...bound,
+        binding: { ...bound.binding, ...diff },
+      })),
+    ]) {
+      expect(yield* mcp.tools(other)).toEqual({})
+    }
+    setSystemTime(new Date(now + 121_000))
+    expect(yield* mcp.tools(bound)).toEqual({})
+    server.state.listToolsError = undefined
+    server.state.tools = []
+    setSystemTime(new Date(now + 126_000))
+    expect(yield* mcp.tools(bound)).toEqual({})
+  }).pipe(Effect.ensuring(Effect.sync(() => setSystemTime()))),
+)
+
+it.instance("uses the configured timeout for the first scoped list and retries after a short cooldown", () =>
+  Effect.gen(function* () {
+    const server = yield* lifecycleServer()
+    const mcp = yield* MCP.Service
+    yield* mcp.add(JOLLI_MCP_SERVER, remote(server.url, 100))
+    server.state.requestDelay = 350
+    expect(yield* mcp.tools(bound)).toEqual({})
+    const count = server.state.lists
+    server.state.requestDelay = undefined
+    expect(yield* mcp.tools(bound)).toEqual({})
+    expect(server.state.lists).toBe(count)
+    setSystemTime(new Date(Date.now() + 4000))
+    expect((yield* mcp.tools(bound)).jolliedu_test_tool).toBeDefined()
+  }).pipe(Effect.ensuring(Effect.sync(() => setSystemTime()))),
 )
 
 it.instance("tools() reuses cached definitions until a protocol notification", () =>

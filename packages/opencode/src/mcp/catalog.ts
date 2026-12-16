@@ -1,3 +1,4 @@
+import { JolliMcpCall, type McpCall } from "./jolli-call"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import {
   CallToolResultSchema,
@@ -35,8 +36,8 @@ export async function paginate<T, R extends { nextCursor?: string }>(
   throw new Error(`MCP list exceeded ${MAX_LIST_PAGES} pages`)
 }
 
-export function defs(client: Client, timeout?: number) {
-  return listTools(client, timeout ?? DEFAULT_TIMEOUT).pipe(Effect.catch(() => Effect.void))
+export function defs(client: Client, timeout?: number, call?: McpCall) {
+  return listTools(client, timeout ?? DEFAULT_TIMEOUT, call).pipe(Effect.catch(() => Effect.void))
 }
 
 export function convertTool(mcpTool: MCPToolDef, client: Client, timeout?: number): Tool {
@@ -142,21 +143,26 @@ export function resourceTemplates(client: Client, timeout?: number) {
   )
 }
 
-function listTools(client: Client, timeout: number) {
+function listTools(client: Client, timeout: number, call?: McpCall) {
+  function read() {
+    return paginate(
+      async (cursor) => {
+        const params = cursor === undefined ? undefined : { cursor }
+        try {
+          // SDK listTools rewrites the connection's validators, even for a single course.
+          if (call?.binding)
+            return await client.request({ method: "tools/list", params }, ListToolsResultSchema, { timeout })
+          return await client.listTools(params, { timeout })
+        } catch (error) {
+          if (!(error instanceof Error) || !isOutputSchemaValidationError(error)) throw error
+          return client.request({ method: "tools/list", params }, TolerantListToolsResultSchema, { timeout })
+        }
+      },
+      (result) => result.tools,
+    )
+  }
   return Effect.tryPromise({
-    try: () =>
-      paginate(
-        async (cursor) => {
-          const params = cursor === undefined ? undefined : { cursor }
-          try {
-            return await client.listTools(params, { timeout })
-          } catch (error) {
-            if (!(error instanceof Error) || !isOutputSchemaValidationError(error)) throw error
-            return client.request({ method: "tools/list", params }, TolerantListToolsResultSchema, { timeout })
-          }
-        },
-        (result) => result.tools,
-      ),
+    try: () => (call ? JolliMcpCall.run(call, read) : read()),
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),
   })
 }

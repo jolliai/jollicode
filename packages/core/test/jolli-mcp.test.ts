@@ -181,7 +181,7 @@ describe("jolliMcpFetch", () => {
         asked: 0,
         scope: () => {
           lookup.asked += 1
-          return org
+          return { org }
         },
       }
       return lookup
@@ -213,6 +213,21 @@ describe("jolliMcpFetch", () => {
       await fetch(SERVER, { method: "POST", headers: { "x-tenant-slug": "home" }, body: "{}" })
 
       expect(transport.sent.map(scopeHeaders)).toEqual([{ scope: null, tenant: "home", org: null }])
+    })
+
+    test("strips configured bindings on discovery and preserves the first session binding through renewal", async () => {
+      const transport = recorder([200, 401, 200])
+      const headers = { "X-Jolli-Conversation-ID": "fake", "X-JOLLI-SPACE-ID": "88", "x-jolli-assistant-id": "99" }
+      await jolliMcpFetch(credential(), unscoped, transport.send)(SERVER, { headers })
+      const binding = { sessionID: "ses_new", courseId: 7, assistantId: 12 }
+      const fetch = jolliMcpFetch(credential(), () => ({ org: ACME, binding }), transport.send)
+      await fetch(SERVER, { method: "POST", headers, body: JSON.stringify({ method: "tools/list" }) })
+      expect(transport.sent.map((sent) => Object.keys(headers).map((key) => sent.get(key)))).toEqual([
+        [null, null, null],
+        ["ses_new", "7", "12"],
+        ["ses_new", "7", "12"],
+      ])
+      expect(transport.seen[2]?.authorization).toBe("Bearer renewed-jwt")
     })
 
     test("the renewed retry keeps the scope", async () => {

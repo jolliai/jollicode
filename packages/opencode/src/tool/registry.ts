@@ -53,6 +53,7 @@ import { BackgroundJob } from "@/background/job"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
+import type { McpCall } from "@/mcp/jolli-call"
 import { MCP } from "@/mcp"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { McpCatalog } from "@/mcp/catalog"
@@ -87,6 +88,7 @@ export interface Interface {
     permission?: PermissionV1.Ruleset
     /** The session the tools are described for, which a definition hook may shape them by. */
     sessionID?: string
+    mcpCall?: McpCall
     turnID?: string
   }) => Effect.Effect<Tool.Def[]>
 }
@@ -286,18 +288,19 @@ const layer = Layer.effect(
       agent: Agent.Info
       permission?: PermissionV1.Ruleset
       sessionID?: string
+      mcpCall?: McpCall
       turnID?: string
     }) {
       if (!codeMode) return
       const ruleset = Permission.merge(input.agent.permission, input.permission ?? [])
-      const tools = Permission.visibleTools(yield* mcp.tools(), ruleset)
+      const tools = Permission.visibleTools(yield* mcp.tools(input.mcpCall), ruleset)
       if (Object.keys(tools).length === 0) return
       return codeMode.describeCatalog(
         tools,
         Object.keys(yield* mcp.clients()).map(McpCatalog.sanitize),
         // Execution repeats the hooks with this turn ID. Hooks that read remote authorization can
         // share a turn's answer, keeping the displayed catalog and the executable schema consistent.
-        yield* codeMode.defineTools(plugin, tools, input.sessionID, input.turnID),
+        yield* codeMode.defineTools(plugin, tools, input.sessionID, input.turnID, input.mcpCall?.stepID),
       )
     })
 

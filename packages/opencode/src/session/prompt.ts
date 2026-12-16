@@ -21,6 +21,7 @@ import { Plugin } from "../plugin"
 import { MAX_STEPS_PROMPT } from "@opencode-ai/core/session/runner/max-steps"
 import { ToolRegistry } from "@/tool/registry"
 import { MCP } from "../mcp"
+import { JolliMcpCall } from "../mcp/jolli-call"
 import { LSP } from "@/lsp/lsp"
 import { ulid } from "ulid"
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
@@ -1111,8 +1112,10 @@ const layer = Layer.effect(
                 text: `Reading MCP resource: ${part.filename} (${uri})`,
               },
             ]
-            // Read in the org the session's course lives in, as the model's own resource reads are.
-            const exit = yield* mcp.readResource(clientName, uri, bindingOrg(current)).pipe(Effect.exit)
+            // Use the same binding for attachments and the model's own resource reads.
+            const exit = yield* mcp
+              .readResource(clientName, uri, JolliMcpCall.forSession(current, input.sessionID))
+              .pipe(Effect.exit)
             if (Exit.isSuccess(exit)) {
               const content = exit.value
               if (!content) throw new Error(`Resource not found: ${clientName}/${uri}`)

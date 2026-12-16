@@ -374,6 +374,8 @@ export interface Hooks {
       sessionID?: string
       /** The user message whose model steps share this turn. */
       turnID?: string
+      /** The assistant message whose MCP catalog is being described or executed. */
+      stepID?: string
     },
     output: { description: string; parameters: any },
   ) => Promise<void>
