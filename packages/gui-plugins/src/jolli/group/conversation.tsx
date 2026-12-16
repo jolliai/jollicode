@@ -1,4 +1,4 @@
-import { Match, Option, Schema } from "effect"
+import { Option, Schema } from "effect"
 import { isForbiddenError, isUnauthorizedError } from "@opencode/client"
 import { createKeyed, createLatest, type ServerRef } from "@opencode/plugin/gui"
 import { builtinContext } from "@opencode/plugin/gui/builtin"
@@ -16,6 +16,7 @@ import { closeReferenceTab, openReferenceTab, type ReferenceTab, type ReferenceT
 import { GroupMarkdown } from "./markdown"
 import { answerSources, confirmExternal, externalReference, messageResources, referenceSource } from "./references"
 import GroupSharing from "./sharing"
+import { readOnlyNotice } from "./task-chat"
 import type { GroupChat, GroupContext, GroupResult } from "./types"
 import { createGroupVoice } from "./voice"
 
@@ -76,7 +77,22 @@ export default function Conversation(props: {
   onCleanup(() => scope.abort())
 
   const bounded = () => AbortSignal.any([scope.signal, AbortSignal.timeout(30_000)])
-  const writable = () => props.online() && props.room()?.access !== "reader" && !props.room()?.locked
+
+  const notice = createMemo(() => {
+    const room = props.room()
+
+    return room && readOnlyNotice(room)
+  })
+
+  const writable = () => props.online() && !!props.room() && !notice()
+
+  const noticeText = () => {
+    const value = notice()
+
+    if (!value) return t("groupChat.readOnly")
+
+    return "key" in value ? t(value.key) : value.message
+  }
 
   const staff = () =>
     props
@@ -120,6 +136,7 @@ export default function Conversation(props: {
   const voice = createGroupVoice({
     request: (suffix, init) => request(`/voice${suffix}`, init),
     locale: ctx.locale.locale,
+    canDictate: writable,
     append: (text) => setDraft((value) => (value ? `${value} ${text}` : text)),
     onFailure: () => setFailed("voice"),
   })
@@ -394,7 +411,7 @@ export default function Conversation(props: {
             </Show>
             <h1 class="break-words text-16-medium">{props.room()?.title}</h1>
             <Show when={!writable()}>
-              <p class="text-12-regular text-v2-text-text-muted">{t("groupChat.readOnly")}</p>
+              <p class="break-words text-12-regular text-v2-text-text-muted">{noticeText()}</p>
             </Show>
           </div>
           <div class="flex flex-wrap items-center gap-1">
@@ -615,6 +632,25 @@ export default function Conversation(props: {
             </p>
           )}
         </Show>
+        {/* Outside the composer, so a transcript still on its way shows, and can be cancelled, once the chat is read only. */}
+        <Show when={voice.mode() === "recording" || voice.mode() === "transcribing"}>
+          <div
+            role="status"
+            class="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-2 px-4 pb-2 text-13-regular"
+          >
+            <span class="min-w-0 flex-1 break-words">
+              {t(voice.mode() === "recording" ? "groupChat.recording" : "groupChat.transcribing")}
+            </span>
+            <ctx.ui.Button
+              type="button"
+              size="small"
+              variant="ghost-muted"
+              onClick={() => (voice.mode() === "recording" ? void voice.finish() : voice.stop())}
+            >
+              {t(voice.mode() === "recording" ? "groupChat.transcribe" : "dialog.cancel")}
+            </ctx.ui.Button>
+          </div>
+        </Show>
         <Show when={writable()}>
           <form
             class="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2 px-4 pb-4"
@@ -736,21 +772,18 @@ export default function Conversation(props: {
                   type="button"
                   size="small"
                   variant="ghost-muted"
-                  disabled={busy() || voice.mode() === "requesting" || voice.mode() === "transcribing"}
+                  disabled={
+                    busy() ||
+                    voice.mode() === "requesting" ||
+                    voice.mode() === "recording" ||
+                    voice.mode() === "transcribing"
+                  }
                   onClick={() => {
                     setFailed(undefined)
-
-                    if (voice.mode() === "recording") return voice.finish()
                     void voice.record()
                   }}
                 >
-                  {t(
-                    Match.value(voice.mode()).pipe(
-                      Match.when("recording", () => "groupChat.transcribe" as const),
-                      Match.when("transcribing", () => "groupChat.transcribing" as const),
-                      Match.orElse(() => "groupChat.record" as const),
-                    ),
-                  )}
+                  {t("groupChat.record")}
                 </ctx.ui.Button>
               </Show>
               <ctx.ui.Button

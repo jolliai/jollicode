@@ -320,6 +320,8 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
           startScope={JSON.stringify([local.id, courses.catalog.account, location ?? local.data.location.default()])}
           open={(sessionID) => ctx.tabs.open({ server: local.id, id: sessionID }, { focus: true })}
           changed={() => setAssignmentsVersion((value) => value + 1)}
+          groups={groups}
+          openGroup={openGroups}
         />
       </Suspense>
     ))

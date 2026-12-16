@@ -23,6 +23,9 @@ type Input = {
   readonly reset: () => void
   readonly revoked: (id: string) => void
   readonly connection: (live: boolean) => void
+  /** A watch of this chat went out, and how it answered: `ok` when the chat's live updates are followed. */
+  readonly watching: (id: string) => void
+  readonly watched: (id: string, ok: boolean) => void
   readonly answer: (part: { readonly chatID: string; readonly content?: string; readonly reset?: boolean }) => void
 }
 
@@ -86,9 +89,16 @@ export function createGroupFeedQueue() {
               if (input.signal.aborted) return
 
               if (id) {
-                const reply = await api.watch({ chatID: id, stream, active: true }, { signal: input.signal })
+                input.watching(id)
 
-                if (reply.status === "ok") watching = id
+                const reply = await api
+                  .watch({ chatID: id, stream, active: true }, { signal: input.signal })
+                  .catch(() => undefined)
+
+                if (input.signal.aborted) return
+
+                if (reply?.status === "ok") watching = id
+                input.watched(id, reply?.status === "ok")
               }
 
               if (!input.signal.aborted && id === input.current()) input.refresh()
@@ -99,10 +109,20 @@ export function createGroupFeedQueue() {
             if (input.signal.aborted) return
             // Let subscription settle before cleanup even if the page closes in flight.
             attempted = true
-            const reply = await api.subscribe({ stream }, { signal: AbortSignal.timeout(5000) })
-            subscribed = reply.status === "ok"
+            const reply = await api.subscribe({ stream }, { signal: AbortSignal.timeout(5000) }).catch(() => undefined)
+            subscribed = reply?.status === "ok"
 
-            if (!subscribed || input.signal.aborted) return
+            if (input.signal.aborted) return
+
+            // Nothing is watched on a stream the server did not subscribe: the follow subscribes again.
+            if (!subscribed) {
+              const id = input.current()
+
+              if (id) input.watched(id, false)
+
+              return
+            }
+
             input.selectWatch(watch)
             input.connection(true)
             input.list()
