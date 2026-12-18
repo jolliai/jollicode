@@ -45,7 +45,7 @@ primary 准备时，可见成员工具通过带 Session 身份和窄化私有许
 
 证据工具执行前并行预取课程引用开关，成功缓存 60 秒，未知或失败冷却 10 秒。结果返回时不等预取，已知 false 不写证据，未知仍写，与 v1 一致；最终引用选择仍复核开关。
 
-primary 最终 gateway 请求携带 `x-jolli-mcp-servers`、必要时的 `x-jolli-mcp-tool-overrides` 和 `x-jolli-tool-errors`。来源映射读取完整的当前 MCP 工具目录，只统计本次实际提供的工具；工具 ID 与 server 名使用原生规范化规则，最长前缀冲突及原生工具重名通过 overrides 修正，与 v1 一致。上一条 assistant 消息含工具调用时才上报工具错误；排除中止和拒绝，最多 32 个，没有计入失败的调用时为 `none`，没有工具调用时省略该 header。辅助请求省略这三项。
+primary 最终 gateway 请求携带 `x-jolli-mcp-servers`、必要时的 `x-jolli-mcp-tool-overrides` 和 `x-jolli-tool-errors`。来源映射读取完整的当前 MCP 工具目录，只统计本次实际提供的工具；工具 ID 与 server 名使用原生规范化规则，最长前缀冲突及原生工具重名通过 overrides 修正，与 v1 一致。上一条 assistant 消息含工具调用时才上报工具执行统计（v1 #99）：按本请求编码器实际写出的 provider call ID 命名（与序列化共用 `@opencode/ai/protocols/tool-call-id` 的变换，OpenAI/Azure Chat 截到 40 字符、Anthropic 替换非法字符），统计完整时发 `x-jolli-tool-errors`（失败 ID 或 `none`）和 `x-jolli-tool-errors-complete: 1`；有中止、拒绝、provider 执行、ID 不可报告或变换后重复的调用，或超出 32 条/2048 字节上限时，只发 `x-jolli-tool-errors-partial` 与 `x-jolli-tool-successes-partial`；`x-jolli-tool-durations` 为 `ID=毫秒`（`time.ran` 至 `time.completed`，含等待授权）。没有工具调用时省略这些 header。辅助请求省略 MCP 与工具统计各项。
 
 primary 重试收到 `assistant_closed` 时，将当前账号下的助手关闭事实写入既有 account memory。阶段 6 的目录与开聊入口消费该事实；本阶段不增加界面行为。
 
@@ -170,7 +170,7 @@ bun script/jolli-mcp-smoke.ts
 
 ### 遥测与发现重试补充核实
 
-与 v1 再次对照后，补上上一条 assistant 消息没有工具调用时的 `tool-errors` 省略条件。四协议实际请求验证首步与无工具历史不发该 header；有成功或拒绝的工具结果且没有计入失败时发 `none`；真实工具失败仍报告工具名。
+与 v1 再次对照后，补上上一条 assistant 消息没有工具调用时的 `tool-errors` 省略条件。四协议实际请求验证首步与无工具历史不发该 header；有成功或拒绝的工具结果且没有计入失败时发 `none`；真实工具失败仍报告工具名。（V2-07 起改为按线上 call ID 的完整/partial 统计，见上文。）
 
 首次 401 的鉴权恢复不会污染最终状态，但外层 `get.retryTransient` 先收到 429、之后重试断网时会残留旧响应状态。发现流程在每次外层尝试开始时清空该状态，使最终网络错误能使用过期缓存；最终 4xx 的拒绝和 404 清缓存规则保留。
 

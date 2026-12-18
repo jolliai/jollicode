@@ -50,6 +50,7 @@ export function permissionInfo(request: MiniPermissionRequest, directory?: strin
   const info = permissionPresentation(
     {
       action: request.action,
+      confirmation: request.experimental?.confirmation === "required",
       resources: request.resources,
       metadata: request.metadata,
       input: state?.status === "streaming" ? undefined : state?.input,

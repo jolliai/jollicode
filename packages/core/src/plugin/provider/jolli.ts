@@ -25,6 +25,7 @@ import { JolliCourseRequest } from "../jolli/course-request.js"
 import { JolliCourseOwner } from "../jolli/course-owner.js"
 import { JolliCourseEgress } from "../jolli/course-egress.js"
 import { JolliCourseTitle } from "../jolli/course-title.js"
+import { JolliCodingAttempts } from "../jolli/coding-attempt-stop.js"
 import { SessionStore } from "../../session/store.js"
 import { ProviderRefresh } from "./refresh.js"
 
@@ -48,6 +49,7 @@ export const JolliPlugin = define<
   | JolliCourseOwner.Service
   | JolliCourseEgress.Service
   | JolliCourseTitle.Service
+  | JolliCodingAttempts.Service
   | PermissionConstraints.Service
 >({
   id: "jolli.provider.jolli",
@@ -66,6 +68,8 @@ export const JolliPlugin = define<
     const egress = yield* JolliCourseEgress.Service
     yield* JolliCourseEgress.registerOutletChecks(egress)
     const titles = yield* JolliCourseTitle.Service
+    const attempts = yield* JolliCodingAttempts.Service
+    yield* ctx.session.hook("experimental.interrupt", JolliCodingAttempts.stopped(attempts))
     const http = yield* HttpClient.HttpClient
     const config = yield* Config.Service
     const loading = yield* FiberHandle.make<void, never>()
@@ -114,6 +118,8 @@ export const JolliPlugin = define<
                     store,
                     owners,
                     mcp,
+                    recordAttempt: (attempt) =>
+                      attempts.record(attempt, JolliCodingAttempts.cancellation(host, identity, attempt)),
                     egress: { service: egress, current },
                     title: {
                       current,

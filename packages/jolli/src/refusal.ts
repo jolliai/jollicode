@@ -16,6 +16,20 @@
  */
 
 import { Option, Schema } from "effect"
+import type { Lookup } from "./lookup.js"
+
+/**
+ * Why a course cannot start a new session, as words for a terminal. Each sentence leads to a different next step,
+ * so the codes are not collapsed into one "unavailable". The desktop words these through its own dictionary.
+ */
+export const BLOCKED_REASON: Record<Lookup.CourseBlockedReason, string> = {
+  draft: "not published yet",
+  "not-yet": "not started yet",
+  ended: "ended",
+  archived: "archived",
+  "no-assistants": "no assistants yet",
+  "no-open-assistants": "no assistants open right now",
+}
 
 /** A turn refused in a chat that already exists — what the provider error says. */
 export const TURN_REFUSAL = {

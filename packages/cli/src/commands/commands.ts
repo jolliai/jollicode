@@ -405,6 +405,14 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
           Flag.withDescription("Fork the session when continuing"),
           Flag.withDefault(false),
         ),
+        course: Flag.String("course").pipe(
+          Flag.withDescription(`${Brand.platform} course (id or code) for a new session`),
+          Flag.optional,
+        ),
+        assistant: Flag.String("assistant").pipe(
+          Flag.withDescription("Assistant (id or name) in that course; defaults to the course's default"),
+          Flag.optional,
+        ),
         replay: Flag.Boolean("replay").pipe(
           Flag.withDescription("Restore session history on resume and resize (disable with --no-replay)"),
           Flag.optional,
@@ -444,6 +452,17 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
         fork: Flag.Boolean("fork").pipe(
           Flag.withDescription("Fork the session before continuing"),
           Flag.withDefault(false),
+        ),
+        // JOLLI: accepted only to refuse with a reason; course sessions open in the TUI, mini or the desktop app.
+        course: Flag.String("course").pipe(
+          Flag.withDescription("Not supported: use mini"),
+          Flag.withHidden,
+          Flag.optional,
+        ),
+        assistant: Flag.String("assistant").pipe(
+          Flag.withDescription("Not supported: use mini"),
+          Flag.withHidden,
+          Flag.optional,
         ),
         worktree: CliFlag.optionalValue("worktree", "name").pipe(
           Flag.withAlias("w"),

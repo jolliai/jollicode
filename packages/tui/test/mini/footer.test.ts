@@ -7,7 +7,15 @@ import { coalesceProgressCommit, resolveRunAgent, RunFooter } from "../../src/mi
 import { createRunDemo } from "../../src/mini/demo"
 import { resolveMiniSettings } from "../../src/mini/runtime.boot"
 import { RUN_THEME_FALLBACK, RUN_THEME_FALLBACK_LIGHT, RUN_THEME_MONO } from "../../src/mini/theme"
-import type { MiniSettingChange, MiniSettings, RunAgent, RunTuiConfig, StreamCommit } from "../../src/mini/types"
+import type {
+  MiniCourseChoice,
+  MiniSettingChange,
+  MiniSettings,
+  RunAgent,
+  RunPrompt,
+  RunTuiConfig,
+  StreamCommit,
+} from "../../src/mini/types"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
 import { tmpdir } from "../fixture/fixture"
 import { createFooterApiFixture } from "./fixture/footer-api"
@@ -103,6 +111,7 @@ async function setup(
     cursorRow?: number
     update?: (change: MiniSettingChange) => Promise<MiniSettings>
     markdown?: "source" | "rendered"
+    onCourseSelect?: (choice: MiniCourseChoice) => boolean
   } = {},
 ) {
   const mono = input.mono ?? true
@@ -150,6 +159,7 @@ async function setup(
     onFormReply: () => {},
     onFormCancel: () => {},
     onEditorOpen: async () => undefined,
+    onCourseSelect: input.onCourseSelect,
     subscribeThemeSignal: () => () => {},
   })
   return { ...app, footer, output }
@@ -439,6 +449,54 @@ test("system fallback follows physical mode changes when palette queries remain 
         .find((span) => span.text.includes("draft"))
         ?.fg.toInts(),
     ).toEqual((RUN_THEME_FALLBACK_LIGHT.footer.text as RGBA).toInts())
+  } finally {
+    app.footer.destroy()
+    app.renderer.destroy()
+  }
+})
+
+test("keeps the draft editable when the queue declines input during a course switch", async () => {
+  const app = await setup()
+  const blocked = app.footer.onPrompt(() => false)
+  try {
+    await app.renderOnce()
+    await app.mockInput.typeText("Studio draft")
+    app.mockInput.pressEnter()
+    await app.renderOnce()
+    expect(app.renderer.currentFocusedEditor?.plainText).toBe("Studio draft")
+    expect(app.captureCharFrame()).toContain("Switching course")
+    blocked()
+    const prompts: RunPrompt[] = []
+    app.footer.onPrompt((prompt) => void prompts.push(prompt))
+    app.mockInput.pressEnter()
+    await app.renderOnce()
+    expect(prompts.map((prompt) => prompt.text)).toEqual(["Studio draft"])
+  } finally {
+    app.footer.destroy()
+    app.renderer.destroy()
+  }
+})
+
+test("a course picked while no session waits on the picker is sent as /new for that course", async () => {
+  const offered: MiniCourseChoice[] = []
+  const app = await setup({
+    onCourseSelect: (choice) => {
+      offered.push(choice)
+      return false
+    },
+  })
+  const prompts: RunPrompt[] = []
+  app.footer.onPrompt((prompt) => void prompts.push(prompt))
+  const studio = { courseId: "303", assistantId: "3", course: "ART 303 — Studio", assistant: "Critic", default: true }
+  try {
+    app.footer.event({ type: "courses", choices: [studio], open: true })
+    await app.renderOnce()
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("Select course")
+    app.mockInput.pressEnter()
+    await app.renderOnce()
+    expect(offered).toEqual([studio])
+    expect(prompts).toEqual([{ text: "/new", parts: [], course: { courseId: "303", assistantId: "3" } }])
   } finally {
     app.footer.destroy()
     app.renderer.destroy()

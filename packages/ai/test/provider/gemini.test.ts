@@ -16,6 +16,7 @@ import { Auth, LLMClient } from "../../src/route.js"
 import { compileRequest } from "../../src/route/client.js"
 import * as Gemini from "../../src/protocols/gemini.js"
 import { Google } from "../../src/providers.js"
+import { ToolCallID } from "../../src/protocols/utils/tool-call-id.js"
 import { it } from "../lib/effect.js"
 import { dynamicResponse, fixedResponse } from "../lib/http.js"
 import { sseEvents, sseRaw } from "../lib/sse.js"
@@ -330,6 +331,11 @@ describe("Gemini route", () => {
       ])
       expect(JSON.stringify(legacy.body.contents)).not.toContain('"id"')
       expect(JSON.stringify(older.body.contents)).not.toContain('"id"')
+      // The shared transform names no ID for these models, so a report keyed by it never names a call the request lacks.
+      expect(ToolCallID.gemini({ id: "gemini-2.5-flash", provider: "google" })("call_1")).toBeUndefined()
+      expect(ToolCallID.gemini({ id: "gemini-1.5-flash", provider: "google" })("call_1")).toBeUndefined()
+      expect(ToolCallID.gemini({ id: "gemini-3-pro-preview", provider: "google" })("call_1")).toBe("call_1")
+      expect(ToolCallID.gemini({ id: "gemma-3-27b-it", provider: "google" })("call_1")).toBe("call_1")
     }),
   )
 

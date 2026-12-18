@@ -10,7 +10,7 @@
 /** @jsxImportSource @opentui/solid */
 import { useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { RGBA, TextBuffer, TextBufferView } from "@opentui/core"
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
 import { OneCellSpinner } from "../component/one-cell-spinner"
 import { WORK_SPINNERS, SEED_LAUNCH, SEED_MONO } from "../ui/one-cell-motion"
 import { entrySplashLayout } from "./splash"
@@ -18,6 +18,7 @@ import {
   RUN_SUBAGENT_PANEL_ROWS,
   RunAgentSelectBody,
   RunCommandMenuBody,
+  RunCourseSelectBody,
   RunModelSelectBody,
   RunQueuedPromptSelectBody,
   RunSettingsBody,
@@ -42,6 +43,7 @@ import { errorMessage } from "../util/error"
 import { createSingleFlight } from "../util/single-flight"
 
 import type {
+  FooterCourses,
   FooterPromptRoute,
   FooterQueuedPrompt,
   FooterState,
@@ -49,6 +51,7 @@ import type {
   FooterView,
   FormCancel,
   FormReply,
+  MiniCourseChoice,
   MiniSettingChange,
   MiniSettings,
   PermissionReply,
@@ -123,6 +126,12 @@ type RunFooterViewProps = {
   onMiniSettingChange: (change: MiniSettingChange) => void | Promise<void>
   onSubagentSelect?: (sessionID: string | undefined) => void
   onSubagentInterrupt?: (sessionID: string) => void
+  // JOLLI: the course picker. `courses` is undefined where course sessions are off.
+  courses?: () => FooterCourses | undefined
+  courseRequest?: () => number
+  onCourseOpen?: () => void
+  onCourseSelect?: (choice: MiniCourseChoice) => void
+  onCourseClose?: () => void
 }
 
 export function RunFooterView(props: RunFooterViewProps) {
@@ -157,6 +166,7 @@ export function RunFooterView(props: RunFooterViewProps) {
   const modeling = createMemo(() => active().type === "prompt" && route().type === "model")
   const varianting = createMemo(() => active().type === "prompt" && route().type === "variant")
   const setting = createMemo(() => active().type === "prompt" && route().type === "settings")
+  const coursing = createMemo(() => active().type === "prompt" && route().type === "course")
   const panel = createMemo(
     () =>
       active().type === "permission" ||
@@ -167,7 +177,8 @@ export function RunFooterView(props: RunFooterViewProps) {
       agenting() ||
       modeling() ||
       varianting() ||
-      setting(),
+      setting() ||
+      coursing(),
   )
   const selected = createMemo(() => {
     const current = route()
@@ -300,6 +311,25 @@ export function RunFooterView(props: RunFooterViewProps) {
     openRoute({ type: "settings" })
   }
 
+  const courses = createMemo(() => props.courses?.())
+  const openCourse = () => {
+    const current = courses()
+    if (!current) return
+    if (current.unavailable) {
+      setRoute({ type: "composer" })
+      props.onStatus(current.unavailable)
+      return
+    }
+    openRoute({ type: "course" })
+    props.onCourseOpen?.()
+  }
+  createEffect(
+    on(
+      () => props.courseRequest?.() ?? 0,
+      (request) => request > 0 && openRoute({ type: "course" }),
+    ),
+  )
+
   const openSubagentMenu = () => {
     if (tabs().length === 0) {
       return
@@ -387,6 +417,8 @@ export function RunFooterView(props: RunFooterViewProps) {
     onExitRequest: props.onExitRequest,
     onExit: props.onExit,
     onSettings: openSettings,
+    course: () => !!courses(),
+    onCourse: openCourse,
     onRows: setPromptRows,
     onStatus: props.onStatus,
   })
@@ -658,6 +690,7 @@ export function RunFooterView(props: RunFooterViewProps) {
       current.type !== "model" &&
       current.type !== "variant" &&
       current.type !== "settings" &&
+      current.type !== "course" &&
       current.type !== "queued-menu" &&
       current.type !== "subagent-menu"
     ) {
@@ -816,6 +849,7 @@ export function RunFooterView(props: RunFooterViewProps) {
                             onQueued={openQueuedMenu}
                             onVariant={openVariant}
                             onSettings={openSettings}
+                            onCourse={courses() ? openCourse : undefined}
                             onVariantCycle={() => {
                               props.onCycle()
                               closePanel()
@@ -876,6 +910,22 @@ export function RunFooterView(props: RunFooterViewProps) {
                             onSelect={(variant) => {
                               props.onVariantSelect(variant)
                               closePanel()
+                            }}
+                            mono={props.mono}
+                          />
+                        </Match>
+                        <Match when={coursing()}>
+                          <RunCourseSelectBody
+                            theme={theme}
+                            choices={() => courses()?.choices}
+                            current={() => courses()?.current}
+                            onClose={() => {
+                              closePanel()
+                              props.onCourseClose?.()
+                            }}
+                            onSelect={(choice) => {
+                              closePanel()
+                              props.onCourseSelect?.(choice)
                             }}
                             mono={props.mono}
                           />

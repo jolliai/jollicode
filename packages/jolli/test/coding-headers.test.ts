@@ -199,3 +199,93 @@ test("omits x-jolli-egress-guard when the guard is not ready", () => {
   expect(jolliCodingAgentHeaders(turn)).not.toHaveProperty(JOLLI_EGRESS_GUARD_HEADER)
   expect(jolliCodingAgentHeaders({ ...turn, providerID: "anthropic", egressGuard })).toEqual({})
 })
+
+test("reports failed call IDs and measured durations for tool results", () => {
+  expect(jolliCodingAgentHeaders({ ...turn, toolErrors: ["call-1", "call-2", "a,b"] })).toMatchObject({
+    "x-jolli-tool-errors": "call-1,call-2,a%2Cb",
+    "x-jolli-tool-errors-complete": "1",
+  })
+  expect(jolliCodingAgentHeaders({ ...turn, toolDurations: [["a,b=c", 15]] })["x-jolli-tool-durations"]).toBe(
+    "a%2Cb%3Dc=15",
+  )
+  expect(jolliCodingAgentHeaders(turn)["x-jolli-tool-durations"]).toBeUndefined()
+  expect(jolliCodingAgentHeaders({ ...turn, toolErrors: [] })["x-jolli-tool-errors"]).toBe("none")
+  expect(jolliCodingAgentHeaders(turn)["x-jolli-tool-errors"]).toBeUndefined()
+  expect(jolliCodingAgentHeaders(turn)["x-jolli-tool-errors-complete"]).toBeUndefined()
+})
+
+test("bounds encoded tool error bytes and marks omitted entries incomplete", () => {
+  const recent = "近".repeat(80)
+  const headers = jolliCodingAgentHeaders({ ...turn, toolErrors: ["旧".repeat(200), recent, "recent"] })
+  expect(headers["x-jolli-tool-errors-partial"]).toBe(`${encodeURIComponent(recent)},recent`)
+  expect(headers["x-jolli-tool-errors"]).toBeUndefined()
+  expect(headers["x-jolli-tool-errors-complete"]).toBeUndefined()
+  expect(jolliCodingAgentHeaders({ ...turn, toolErrors: ["none"] })["x-jolli-tool-errors"]).toBe("%6Eone")
+  const boundary = jolliCodingAgentHeaders({ ...turn, toolErrors: ["字".repeat(200), "字".repeat(27) + "1234"] })
+  expect(Buffer.byteLength(boundary["x-jolli-tool-errors"])).toBe(2_048)
+  expect(boundary["x-jolli-tool-errors-complete"]).toBe("1")
+  const malformed = jolliCodingAgentHeaders({ ...turn, toolErrors: ["a".repeat(201), "\t", "valid"] })
+  expect(malformed["x-jolli-tool-errors-partial"]).toBe("valid")
+  expect(malformed["x-jolli-tool-errors"]).toBeUndefined()
+})
+
+test("marks exactly 32 complete errors differently from a truncated report", () => {
+  const ids = Array.from({ length: 33 }, (_, index) => `call-${index}`)
+  const exact = jolliCodingAgentHeaders({ ...turn, toolErrors: ids.slice(1) })
+  const truncated = jolliCodingAgentHeaders({ ...turn, toolErrors: ids })
+  expect(exact["x-jolli-tool-errors-complete"]).toBe("1")
+  expect(truncated["x-jolli-tool-errors-partial"]).toBe(ids.slice(1).join(","))
+  expect(truncated["x-jolli-tool-errors"]).toBeUndefined()
+  expect(truncated["x-jolli-tool-errors-complete"]).toBeUndefined()
+})
+
+test("a partial report sends known successes and never the original header", () => {
+  const headers = jolliCodingAgentHeaders({
+    ...turn,
+    toolErrors: ["failed"],
+    toolSuccesses: ["read", "none"],
+    toolErrorsComplete: false,
+  })
+  expect(headers).toMatchObject({
+    "x-jolli-tool-errors-partial": "failed",
+    "x-jolli-tool-successes-partial": "read,%6Eone",
+  })
+  expect(headers["x-jolli-tool-errors"]).toBeUndefined()
+  expect(headers["x-jolli-tool-errors-complete"]).toBeUndefined()
+  const unknown = jolliCodingAgentHeaders({ ...turn, toolErrors: [], toolErrorsComplete: false })
+  expect(Object.keys(unknown).filter((name) => name.startsWith("x-jolli-tool-"))).toEqual([])
+})
+
+test("keeps whole elapsed-time entries under the encoded byte limit", () => {
+  const headers = jolliCodingAgentHeaders({
+    ...turn,
+    toolDurations: [
+      ["慢".repeat(200), 25],
+      ["fast", 0],
+      ["近".repeat(100), 4],
+    ],
+  })
+  expect(headers["x-jolli-tool-durations"]).toBe(`fast=0,${encodeURIComponent("近".repeat(100))}=4`)
+})
+
+test("keeps the newest 32 elapsed-time entries", () => {
+  const toolDurations = Array.from({ length: 33 }, (_, index) => [`call-${index}`, index] as const)
+  expect(jolliCodingAgentHeaders({ ...turn, toolDurations })["x-jolli-tool-durations"]).toBe(
+    toolDurations
+      .slice(1)
+      .map((entry) => entry.join("="))
+      .join(","),
+  )
+})
+
+test("tool reports never reach a helper request", () => {
+  expect(
+    // @ts-expect-error A request that names a kind is no step of a turn and reports no tool results.
+    jolliCodingAgentHeaders({
+      providerID: turn.providerID,
+      sessionID: "ses_test",
+      requestKind: "title",
+      toolErrors: [],
+    }),
+  ).not.toHaveProperty("x-jolli-tool-errors")
+})

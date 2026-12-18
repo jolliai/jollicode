@@ -55,10 +55,12 @@ test.each([
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])
       if (disconnect) {
         const failure = new ClientError("Transport")
-        using location = spyOn(input.sdk.location, "get").mockRejectedValueOnce(failure)
+        // Mini's first request reads the folder's flags, to know whether course sessions are on.
+        using first = spyOn(input.sdk.experimental.flag, "get").mockRejectedValueOnce(failure)
         // Only local discovery may retry. A policy refusal during that retry must reach the caller.
         refuse = local
-        const result = input.target(input.sdk, signal)
+        // Course sessions are off here, so the course picker is never asked.
+        const result = input.target(input.sdk, signal, async () => undefined)
         const settled = result.then(
           () => "fulfilled",
           () => "rejected",
@@ -78,11 +80,11 @@ test.each([
         } finally {
           release.resolve()
           await settled
-          expect(location).toHaveBeenCalledTimes(1)
+          expect(first).toHaveBeenCalledTimes(1)
         }
         return
       }
-      const session = await input.target(input.sdk, signal)
+      const session = await input.target(input.sdk, signal, async () => undefined)
       expect(session.sessionID).toBe("ses_initial")
     })
     const handler = (await import("../src/commands/handlers/mini")).default
@@ -102,6 +104,8 @@ test.each([
           refuse = false
           return Response.json(policy)
         }
+        // Course sessions stay off: mini asks the server's flags before it resolves a target.
+        if (pathname === "/api/experimental/flag") return Response.json({ data: {} })
         if (pathname === "/api/location") return Response.json({ directory: root.path })
         if (pathname === "/api/session") return Response.json({ data: { id: "ses_initial" } })
         if (pathname.endsWith("/environment")) return new Response(null, { status: 204 })
@@ -127,6 +131,8 @@ test.each([
           continue: false,
           session: Option.none(),
           fork: false,
+          course: Option.none(),
+          assistant: Option.none(),
           replay: true as never,
           replayLimit: Option.none(),
           model: Option.none(),
@@ -162,3 +168,52 @@ test.each([
     expect(config?.keybinds.get("composer.subagent.interrupt")).toMatchObject([{ key: "ctrl+i" }])
   },
 )
+
+test("mini handler forwards course options and gives --server no private channel", async () => {
+  await using root = await tmpdir()
+  const configDirectory = path.join(root.path, "config")
+  const stateDirectory = path.join(root.path, "state")
+  await mkdir(configDirectory, { recursive: true })
+  const mini = await import("../src/mini")
+  using resources = new DisposableStack()
+  resources.use(spyOn(mini, "validateMiniTerminal").mockImplementation(() => {}))
+  using run = spyOn(mini, "runMini").mockResolvedValue(undefined)
+  const handler = (await import("../src/commands/handlers/mini")).default
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => Response.json({ version: OPENCODE_VERSION, pid: process.pid, urls: [] }),
+  })
+
+  await Effect.runPromise(
+    withEnv({ JOLLICODE_MANAGED_CLI: "0" }, () =>
+      handler({
+        continue: false,
+        session: Option.none(),
+        fork: false,
+        course: Option.some("CS 101"),
+        assistant: Option.some("Tutor"),
+        replay: true as never,
+        replayLimit: Option.none(),
+        model: Option.none(),
+        agent: Option.none(),
+        prompt: Option.none(),
+        demo: false,
+      }).pipe(
+        Effect.provideService(Server, Option.some(server.url.toString())),
+        Effect.provide(Config.layer),
+        Effect.provide(
+          Global.layerWith({ config: configDirectory, state: stateDirectory, log: path.join(root.path, "log") }),
+        ),
+        Effect.provide(NodeFileSystem.layer),
+        Effect.scoped,
+      ),
+    ),
+  )
+
+  const received = run.mock.calls[0][0]
+  expect(received.course).toBe("CS 101")
+  expect(received.assistant).toBe("Tutor")
+  // An explicit --server has no private channel, so mini gets nothing that could vouch for course input.
+  expect(received.server.interactive).toBeUndefined()
+})

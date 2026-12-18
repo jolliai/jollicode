@@ -378,6 +378,37 @@ describe("SessionRunCoordinator", () => {
     }),
   )
 
+  it.effect("claims only the original execution while a Stop hook is pending", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>()
+      const finish = yield* Deferred.make<void>()
+      const notifying = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const exits: string[] = []
+      const coordinator = yield* SessionRunCoordinator.make<string, never, "user">({
+        drain: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(finish))),
+        settled: (_key, exit) => Effect.sync(() => void exits.push(exit._tag)),
+      })
+      yield* coordinator.wake("session")
+      yield* Deferred.await(started)
+      const hook = Deferred.succeed(notifying, undefined).pipe(Effect.andThen(Deferred.await(release)))
+      const stop = yield* coordinator.interrupt("session", "user", hook).pipe(Effect.forkChild)
+      yield* Deferred.await(notifying)
+      expect(yield* coordinator.interrupt("session", "user", Effect.die("duplicate hook"))).toBe(false)
+
+      // The first drain finishes on its own. New work belongs to a successor after its notification.
+      yield* Deferred.succeed(finish, undefined)
+      yield* coordinator.wake("session")
+      yield* Effect.yieldNow
+      expect(exits).toEqual([])
+      yield* Deferred.succeed(release, undefined)
+      expect(yield* Fiber.join(stop)).toBe(true)
+      yield* coordinator.awaitIdle("session")
+      expect(exits).toEqual(["Success", "Success"])
+      expect(yield* coordinator.interrupt("session", "user", Effect.die("idle hook"))).toBe(false)
+    }),
+  )
+
   it.effect("coalesces drain scopes with input taking precedence", () =>
     Effect.gen(function* () {
       const firstStarted = yield* Deferred.make<void>()

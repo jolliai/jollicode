@@ -15,6 +15,8 @@ Release notes for OpenCode V2, newest first.
 ### CLI and Desktop
 
 - Stop the background service before switching between this build and an earlier CLI or Desktop build that uses the same profile. Older builds use a different registration lock. If the service cannot verify an older registration, the CLI reports the PID and registration path so you can inspect the process before retrying.
+- With course sessions on (`jolli_login` and `jolli_session`), `jollicode mini` opens course chats: `--course` (id or code) and `--assistant` (id or name) choose a new session's course, `/course` picks another one, `--continue` resumes the latest session that has a course, and a session without one is not resumed. Course input is sent only through the terminal's private channel, so `mini --server` cannot open or continue a course chat.
+- `jollicode run`, ACP clients and the GitHub Action no longer open or continue course sessions; they refuse before creating or forking anything. Use `jollicode`, `jollicode mini` or the desktop app for course chats.
 
 ## v2.4.3 — 2026-11-29
 

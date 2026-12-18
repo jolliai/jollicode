@@ -773,8 +773,15 @@ export const AssignmentTask = Schema.Struct({
   orderWait: optional(TaskOrderWait),
   /** When the student completed it; null while it is not. */
   handedInAt: Schema.NullOr(Schema.String),
-  /** The session handed in for it, when that was a Jolli Code session. */
+  /** The session handed in for it, when that was one of the viewer's own Jolli Code sessions. */
   handedInSessionID: Schema.NullOr(Schema.String),
+  /**
+   * At group work, a classmate handed it in, as told by user id or the gateway's mark, never by name. Absent for the
+   * viewer's own hand-in and whenever whose it was can't be told.
+   */
+  handedInByClassmate: optional(Schema.Literal(true)),
+  /** That classmate's name, when one is known; a classmate without one is still a classmate. */
+  handedInByName: optional(Schema.String),
   /** Whether the student owes it: a task whose agent was deleted, never handed in, is owed by nobody. */
   owed: Schema.Boolean,
   /** Students may skip it: not needed to turn in. Absent for a required task. */
@@ -823,6 +830,9 @@ export const CourseTaskStanding = Schema.Struct({
   ]),
   optional: Schema.Boolean,
   handedInAt: Schema.optionalKey(Schema.String),
+  /** As `AssignmentTask.handedInByClassmate`: absent for the viewer's own hand-in. */
+  handedInByClassmate: optional(Schema.Literal(true)),
+  handedInByName: optional(Schema.String),
   orderWait: Schema.optionalKey(TaskOrderWait),
 })
 export const CourseTaskChoice = Schema.Struct({

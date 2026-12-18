@@ -8,6 +8,7 @@
 //   3. starts the stream transport (SDK event subscription), lazily for fresh
 //      local sessions,
 //   4. runs the prompt queue until the footer closes.
+import { Lookup } from "@opencode/jolli/lookup"
 import { SessionMessage } from "@opencode/schema/session-message"
 import type { LocationRef } from "@opencode/client/promise"
 import type { Config } from "../config"
@@ -26,7 +27,11 @@ import { cycleVariant, formatModelLabel, resolveVariant } from "./variant.shared
 import { verbosityPreset } from "./verbosity"
 import type {
   LocalReplayRow,
+  MiniCourseBinding,
+  MiniCourseChoice,
+  MiniCourseSession,
   MiniHost,
+  MiniInteractive,
   MiniSettings,
   RunInput,
   RunPrompt,
@@ -44,19 +49,26 @@ type CreateSessionInput = {
   agent: string | undefined
   model: RunInput["model"]
   variant: string | undefined
+  // JOLLI: the session `/new` leaves, and the course and assistant the picker chose for the next one.
+  from?: string
+  course?: MiniCourseBinding
 }
 
 type CreateSession = (sdk: RunInput["sdk"], input: CreateSessionInput, signal?: AbortSignal) => Promise<ResolvedSession>
 type Reconnect = (signal: AbortSignal) => Promise<RunInput["sdk"]>
+// JOLLI: opens the course picker for a session that cannot start without a course; undefined when the student closes it.
+type MiniCoursePick = (choices: MiniCourseChoice[]) => Promise<MiniCourseChoice | undefined>
+type ResolveSession = (sdk: RunInput["sdk"], signal: AbortSignal, pick: MiniCoursePick) => Promise<ResolvedSession>
 
 type RunRuntimeInput = {
   host: MiniHost
   directory: string
   boot: () => Promise<BootContext>
-  resolveSession: (sdk: RunInput["sdk"], signal: AbortSignal) => Promise<ResolvedSession>
+  resolveSession: ResolveSession
   createSession?: CreateSession
   reconnect?: Reconnect
   onStreamChange?: (active: boolean) => void
+  interactive?: MiniInteractive
   files: RunInput["files"]
   initialInput?: string
   replay?: boolean
@@ -72,8 +84,10 @@ export type RunDeferredInput = {
   reconnect?: Reconnect
   onStreamChange?: (active: boolean) => void
   directory: string
-  target: (sdk: RunInput["sdk"], signal: AbortSignal) => Promise<ResolvedSession>
+  target: ResolveSession
   createSession?: CreateSession
+  // JOLLI: the private interactive channel; keyboard submissions use it, startup and piped prompts never do.
+  interactive?: MiniInteractive
   agent: RunInput["agent"]
   model: RunInput["model"]
   variant: RunInput["variant"]
@@ -112,6 +126,7 @@ type ResolvedSession = {
   variant: string | undefined
   agent?: string | undefined
   resume?: boolean
+  course?: MiniCourseSession
 }
 
 type RuntimeState = {
@@ -119,6 +134,11 @@ type RuntimeState = {
   shown: boolean
   model: RunInput["model"]
   defaultModel: RunInput["model"]
+  // JOLLI: every model the server lists, once read; `providers` is this narrowed to the course assistant's grant.
+  allProviders?: RunProvider[]
+  course?: MiniCourseSession
+  // A speaking-first assistant's opener, not yet shown.
+  opener?: string
   providers: RunProvider[]
   variants: string[]
   activeVariant: string | undefined
@@ -147,6 +167,31 @@ function variantsFor(providers: RunProvider[], model: RunInput["model"]) {
   }
 
   return Object.keys(providers.find((item) => item.id === model.providerID)?.models?.[model.modelID]?.variants ?? {})
+}
+
+/**
+ * JOLLI: the models a course assistant grants, for the picker.
+ *
+ * ⚠ A DISPLAY FILTER, NOT ENFORCEMENT — the gateway refuses a model the assistant does not grant. An empty grant
+ * restricts nothing (`Lookup.isModelAllowed`).
+ *
+ * ⚠ A GRANT NOBODY COULD READ (`null`) IS NOT AN EMPTY ONE. The session keeps the model it is on, and the picker offers
+ * nothing else until the grant is known.
+ */
+function grantedProviders(
+  providers: RunProvider[],
+  grant: MiniCourseSession["grant"],
+  model: RunInput["model"],
+): RunProvider[] {
+  if (grant === undefined || (grant !== null && grant.length === 0)) return providers
+  const allowed = (providerID: string, modelID: string) =>
+    grant === null
+      ? model?.providerID === providerID && model.modelID === modelID
+      : Lookup.isModelAllowed(grant, providerID, modelID)
+  return providers.flatMap((provider) => {
+    const models = Object.fromEntries(Object.entries(provider.models).filter(([id]) => allowed(provider.id, id)))
+    return Object.keys(models).length === 0 ? [] : [{ ...provider, models }]
+  })
 }
 
 function formRequestOptions(location: LocationRef | undefined) {
@@ -224,6 +269,14 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
     agent: ctx.agent,
     location: ctx.location,
   }
+  // JOLLI: a session that cannot start until the student picks a course waits here.
+  let picking: PromiseWithResolvers<MiniCourseChoice | undefined> | undefined
+  const settlePick = (choice: MiniCourseChoice | undefined) => {
+    const pending = picking
+    picking = undefined
+    pending?.resolve(choice)
+    return pending !== undefined
+  }
   const settleForm = async (sessionID: string, formID: string) => {
     if (!state.stream) return
     const stream = await state.stream
@@ -272,15 +325,23 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
       }
 
       log?.write("send.permission.reply", next)
-      await state.sdk.permission.reply(next)
+      const { confirmation, ...reply } = next
+      const signed = input.interactive?.permissionReply
+      if (
+        signed &&
+        ((confirmation === "required" && reply.decision === "once") || (reply.decision === "reject" && reply.message))
+      )
+        return signed(reply)
+      await state.sdk.permission.reply(reply)
     },
     onFormReply: async (next) => {
       if (state.demo?.formReply(next)) return
       try {
-        await state.sdk.session.form.reply(
-          next,
-          formRequestOptions(next.sessionID === "global" ? next.location : undefined),
-        )
+        const global = next.sessionID === "global"
+        const reply = global
+          ? state.sdk.session.form.reply
+          : (input.interactive?.formReply ?? state.sdk.session.form.reply)
+        await reply(next, formRequestOptions(global ? next.location : undefined))
       } catch (error) {
         if (!formAlreadySettled(error)) throw error
       }
@@ -410,6 +471,9 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
         sessionID,
       })
     },
+    onCourseOpen: () => loadCourseChoices(),
+    onCourseSelect: settlePick,
+    onCourseClose: () => void settlePick(undefined),
   })
   await tuiConfigTask
   const thinking = () => configState.current.thinking === "show"
@@ -417,6 +481,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
   const firstPaint = footer.idle().catch(() => {})
   const offRuntimeClose = footer.onClose(() => {
     state.demo?.interrupt()
+    settlePick(undefined)
     runtimeController.abort()
   })
   let clientGeneration = 0
@@ -449,6 +514,64 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
   const currentClient = (attempt: ClientAttempt) =>
     !footer.isClosed && !attempt.signal.aborted && attempt.generation === clientGeneration && attempt.sdk === state.sdk
 
+  const pickCourse: MiniCoursePick = (choices) => {
+    settlePick(undefined)
+    const pending = Promise.withResolvers<MiniCourseChoice | undefined>()
+    picking = pending
+    if (footer.isClosed) settlePick(undefined)
+    else footer.event({ type: "courses", choices, open: true })
+    return pending.promise
+  }
+
+  // JOLLI: a course session brings its opener and its assistant's grant; the picker narrows to the grant.
+  const applyCourse = (course: MiniCourseSession | undefined) => {
+    if (state.course && !course) footer.event({ type: "courses.clear" })
+    state.course = course
+    state.opener = course?.opener
+    if (course?.choices || course?.unavailable)
+      footer.event({ type: "courses", choices: undefined, current: course.binding, unavailable: course.unavailable })
+    const loaded = state.allProviders
+    if (!loaded || footer.isClosed) return
+    const model = state.model ?? state.defaultModel
+    state.providers = grantedProviders(loaded, course?.grant, model)
+    state.variants = variantsFor(state.providers, model)
+    if (state.activeVariant && !state.variants.includes(state.activeVariant)) state.activeVariant = undefined
+    footer.event({ type: "models", providers: state.providers })
+    footer.event({ type: "variants", variants: state.variants, current: state.activeVariant })
+  }
+
+  function loadCourseChoices() {
+    const course = state.course
+    if (!course?.choices) return
+    const attempt = clientAttempt()
+    const current = course.binding
+    footer.event({ type: "courses", choices: undefined, current })
+    void course.choices(attempt.sdk, attempt.signal).then(
+      (choices) => {
+        if (currentClient(attempt) && state.course === course) footer.event({ type: "courses", choices, current })
+      },
+      (error) => {
+        if (!currentClient(attempt) || state.course !== course) return
+        footer.event({ type: "courses", choices: [], current })
+        footer.event({ type: "stream.patch", patch: { status: errorMessage(error) } })
+      },
+    )
+  }
+
+  // JOLLI: an opener is shown as the assistant's first words; Start keeps it on the session, so replay never draws it.
+  const showOpener = () => {
+    const text = state.opener
+    state.opener = undefined
+    if (!text || footer.isClosed) return
+    // Scrollback draws assistant text from a progress commit and closes the entry on a final one. Only the text is kept
+    // for a resize replay: remembering the empty final as well would replace it there.
+    const ids = { messageID: SessionMessage.ID.create(), partID: "jolli:opener" }
+    const opener: StreamCommit = { kind: "assistant", text, phase: "progress", source: "assistant", ...ids }
+    rememberLocal(opener)
+    footer.append(opener)
+    footer.append({ kind: "assistant", text: "", phase: "final", source: "assistant", ...ids })
+  }
+
   const ensureSession = () => {
     if (state.sessionID) {
       return Promise.resolve()
@@ -459,7 +582,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
     }
 
     const task = input
-      .resolveSession(state.sdk, runtimeController.signal)
+      .resolveSession(state.sdk, runtimeController.signal, pickCourse)
       .then(async (next) => {
         if (next.sdk) updateClient(next.sdk)
         if (footer.isClosed || runtimeController.signal.aborted) return
@@ -471,7 +594,10 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
         state.model = next.model
         state.activeVariant = next.variant
         footer.event({ type: "agent", agent: state.agent })
-        if (!next.resume) return
+        if (!next.resume) {
+          applyCourse(next.course)
+          return
+        }
         const resumed = await resolveSessionInfo(state.sdk, next.sessionID, next.model, runtimeController.signal)
         if (footer.isClosed || runtimeController.signal.aborted) return
         session.first = resumed.first
@@ -487,6 +613,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
         footer.event({ type: "history", history: resumed.history })
         footer.event({ type: "first", first: resumed.first })
         if (footer.isClosed || runtimeController.signal.aborted) return
+        applyCourse(next.course)
         await shell.resetForReplay()
       })
       .catch((error) => {
@@ -620,8 +747,9 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
     saved = savedVariant,
   ) {
     if (!currentClient(attempt)) return
-    state.providers = info.providers
     const model = state.model ?? state.defaultModel
+    state.allProviders = info.providers
+    state.providers = grantedProviders(info.providers, state.course?.grant, model)
     state.variants = variantsFor(state.providers, model)
     state.activeVariant = boot
       ? resolveVariant(ctx.variant, current, saved, state.variants)
@@ -629,7 +757,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
         ? undefined
         : current
     if (footer.isClosed) return
-    footer.event({ type: "models", providers: info.providers })
+    footer.event({ type: "models", providers: state.providers })
     footer.event({ type: "variants", variants: state.variants, current: state.activeVariant })
     if (model)
       footer.event({
@@ -799,12 +927,24 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
         replayLimit: input.replayLimit,
         footer,
         onCommit: rememberLocal,
+        onSessionModel: (data) => {
+          // A confirmed course fallback changes the session model. Do not switch it back on the next prompt
+          // or replace a newer selection the student has already made locally.
+          if (!state.course?.binding) return
+          const current = state.model
+          const previous = data.previous
+          if (current && previous && (current.providerID !== previous.providerID || current.modelID !== previous.id))
+            return
+          state.model = { providerID: data.model.providerID, modelID: data.model.id }
+          applyModelInfo({ providers: state.allProviders ?? [] }, data.model.variant, clientAttempt())
+        },
         onSessionTitle: (title) => {
           state.sessionTitle = title
           shell.setTitle(title)
         },
         trace: log,
         onCatalogRefresh: requestCatalogRefresh,
+        interactive: input.interactive,
         contextLimit: (model) =>
           state.providers.find((provider) => provider.id === model.providerID)?.models[model.modelID]?.limit?.context,
       })
@@ -876,6 +1016,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
     if (footer.isClosed) return
     await modelTask
     if (footer.isClosed) return
+    showOpener()
     let includeFiles = true
     if (state.demo) {
       await state.demo.start()
@@ -926,7 +1067,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
         await next.handle.waitForIdle()
       },
       onNewSession: createSession
-        ? async () => {
+        ? async (course) => {
             try {
               await state.switching?.catch(() => {})
               const created = await createSession(
@@ -940,6 +1081,8 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
                   agent: state.agent,
                   model: state.model,
                   variant: state.activeVariant,
+                  from: state.sessionID || undefined,
+                  course,
                 },
                 runtimeController.signal,
               )
@@ -958,6 +1101,13 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
               state.model = created.model
               state.activeVariant = created.variant
               footer.event({ type: "agent", agent: state.agent })
+              applyCourse(created.course)
+              if (state.model)
+                footer.event({
+                  type: "model",
+                  model: formatModelLabel(state.model, state.activeVariant, state.providers),
+                  selection: state.model,
+                })
               state.history = []
               state.localRows = []
               includeFiles = true
@@ -990,6 +1140,7 @@ async function runInteractiveRuntime(input: RunRuntimeInput, deps: RunRuntimeDep
                 phase: "final",
                 source: "system",
               })
+              showOpener()
               await state.demo?.start()
             } catch (error) {
               footer.event({
@@ -1100,6 +1251,7 @@ export async function runInteractiveDeferredMode(input: RunDeferredInput, deps?:
       onStreamChange: input.onStreamChange,
       resolveSession: input.target,
       createSession: input.createSession,
+      interactive: input.interactive,
       boot: async () => {
         return {
           sdk,

@@ -117,6 +117,11 @@ test("words standings and progress as the TUI does", () => {
       orderWait: { taskName: "Task 1", taskId: 1 },
     }),
   ).toBe("Submit Task 1 first")
+  // At group work a classmate's hand-in says who, or that a classmate did; the viewer's own reads plainly.
+  const handedIn = { kind: "handed-in", optional: false } as const
+  expect(standingLabel(t, { ...handedIn, handedInByClassmate: true, handedInByName: "Ben" })).toBe("Handed in by Ben")
+  expect(standingLabel(t, { ...handedIn, handedInByClassmate: true })).toBe("Handed in by a group member")
+  expect(standingLabel(t, handedIn)).toBe("Handed in")
 
   const summary = {
     id: "a1",

@@ -24,6 +24,8 @@ export default Runtime.handler(Commands.commands.run, (input) =>
           message: [...input.message],
           continue: input.continue,
           session: Option.getOrUndefined(input.session),
+          course: Option.getOrUndefined(input.course),
+          assistant: Option.getOrUndefined(input.assistant),
           fork: input.fork,
           worktree: Option.getOrUndefined(input.worktree),
           model: Option.getOrUndefined(input.model),

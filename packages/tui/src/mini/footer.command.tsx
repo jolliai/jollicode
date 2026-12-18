@@ -20,6 +20,8 @@ import type { RunFooterTheme } from "./theme"
 import type {
   FooterQueuedPrompt,
   FooterSubagentTab,
+  MiniCourseBinding,
+  MiniCourseChoice,
   MiniSettingChange,
   MiniSettings,
   RunAgent,
@@ -44,6 +46,7 @@ type CommandEntry =
   | (PanelEntry & { action: "variant.cycle" })
   | (PanelEntry & { action: "variant.list" })
   | (PanelEntry & { action: "settings" })
+  | (PanelEntry & { action: "course" })
   | (PanelEntry & { action: "slash"; name: string })
   | (PanelEntry & { action: "clear" })
   | (PanelEntry & { action: "exit" })
@@ -71,6 +74,11 @@ type QueuedPromptEntry = PanelEntry & {
 
 type SubagentEntry = PanelEntry & {
   sessionID: string
+  current: boolean
+}
+
+type CourseEntry = PanelEntry & {
+  choice: MiniCourseChoice
   current: boolean
 }
 
@@ -405,6 +413,8 @@ export function RunCommandMenuBody(props: {
   onVariantCycle: () => void
   onStatus: () => void
   onSettings: () => void
+  // JOLLI: present where /course does something in this terminal.
+  onCourse?: () => void
   onCommand: (name: string) => void
   onNew: () => void
   onClear?: () => void
@@ -471,6 +481,17 @@ export function RunCommandMenuBody(props: {
         category: "Agent",
         display: "Switch model",
       },
+      ...(props.onCourse
+        ? [
+            {
+              action: "course" as const,
+              category: "Agent",
+              display: "Switch course",
+              footer: "/course",
+              keywords: "/course /assistant course assistant class",
+            },
+          ]
+        : []),
       ...(props.queued().length > 0
         ? [
             {
@@ -566,6 +587,11 @@ export function RunCommandMenuBody(props: {
 
     if (item.action === "settings") {
       props.onSettings()
+      return
+    }
+
+    if (item.action === "course") {
+      props.onCourse?.()
       return
     }
 
@@ -1193,6 +1219,73 @@ export function RunModelSelectBody(props: {
         limit={controller.menu.limit()}
         compact={controller.layout().compact}
         empty={props.providers() ? "No results found" : "Models loading"}
+        border={false}
+        paddingLeft={panelPad(props.mono)}
+        paddingRight={panelPad(props.mono)}
+        grouped={!controller.query().trim()}
+        headerColor={props.theme().muted}
+        mono={props.mono}
+      />
+    </PanelShell>
+  )
+}
+
+/** JOLLI: the course picker; each row is one assistant open for a new session, grouped by its course. */
+export function RunCourseSelectBody(props: {
+  theme: Accessor<RunFooterTheme>
+  choices: Accessor<MiniCourseChoice[] | undefined>
+  current: Accessor<MiniCourseBinding | undefined>
+  onClose: () => void
+  onSelect: (choice: MiniCourseChoice) => void
+  mono?: boolean
+}) {
+  const entries = createMemo<CourseEntry[]>(() =>
+    (props.choices() ?? []).map((choice) => {
+      const current =
+        props.current()?.courseId === choice.courseId && props.current()?.assistantId === choice.assistantId
+      return {
+        category: choice.course,
+        display: choice.assistant,
+        description: choice.description,
+        footer: current ? "current" : choice.default ? "default" : undefined,
+        footerTone: current ? ("selection" as const) : undefined,
+        keywords: `${choice.course} ${choice.assistant} ${choice.description ?? ""}`,
+        choice,
+        current,
+      }
+    }),
+  )
+  const controller = createSearchablePanelController({
+    entries,
+    limit: PANEL_LIST_ROWS,
+    onClose: props.onClose,
+    onSelect: (item) => props.onSelect(item.choice),
+    isCurrent: (item) => item.current,
+  })
+
+  return (
+    <PanelShell
+      title="Select course"
+      layout={controller.layout()}
+      query={controller.query()}
+      count={controller.items().length}
+      total={entries().length}
+      placeholder="Search"
+      theme={props.theme}
+      inputRef={controller.inputRef}
+      onQuery={controller.setQuery}
+      mono={props.mono}
+      background={false}
+    >
+      <RunFooterMenu
+        theme={props.theme}
+        items={controller.items}
+        selected={controller.menu.selected}
+        offset={controller.menu.offset}
+        rows={controller.menu.limit}
+        limit={controller.menu.limit()}
+        compact={controller.layout().compact}
+        empty={props.choices() ? "No course can start a new session now" : "Courses loading"}
         border={false}
         paddingLeft={panelPad(props.mono)}
         paddingRight={panelPad(props.mono)}

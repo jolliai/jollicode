@@ -19,7 +19,13 @@ import { Rpc } from "../../rpc.js"
 import { Session } from "../../session.js"
 import { SessionSchema } from "../../session/schema.js"
 import { SessionStore } from "../../session/store.js"
-import { fetchStudentAssignment, fetchStudentAssignments, startTaskSession, turnInAssignment } from "./api.js"
+import {
+  fetchProfile,
+  fetchStudentAssignment,
+  fetchStudentAssignments,
+  startTaskSession,
+  turnInAssignment,
+} from "./api.js"
 import { assignmentGroupLines, assignmentSummary, todoAssignments } from "@opencode/jolli/assignment"
 import { projectCatalog, today } from "@opencode/jolli/catalog"
 import { Brand } from "@opencode/util/brand"
@@ -32,6 +38,7 @@ import { JolliHost } from "./host.js"
 import { JolliSessionBinding } from "./session-binding.js"
 import { JolliSessionOpen } from "./session-open.js"
 import { JolliCourseAssignmentTurnIn } from "./course-assignment-turn-in.js"
+import type { AuthenticatedRequest } from "./gateway-auth.js"
 
 const gatewayError = Schema.Struct({ error: Schema.String })
 const whichAssignment = Schema.Struct({ courseId: Schema.String, assignmentId: Schema.String })
@@ -127,6 +134,40 @@ export const layer = Layer.effect(
       const catalog = projectCatalog(snapshot.catalog, today(new Date(now)))
       return { now, catalog, raw: snapshot.catalog, identity: snapshot.identity }
     })
+    const viewers = new Map<string, number>()
+    const viewerMisses = new Map<string, number>()
+    /**
+     * The signed-in member in the organization `account` is scoped to, for telling their own group work from a
+     * classmate's. Every organization has its own schema whose ids start at 1, so the same member has another id in
+     * each: the profile is read in the request's own scope and kept per sign-in and organization. The credential's
+     * subject stands in only in the home organization, the one the sign-in itself belongs to. The dialog works without
+     * a viewer, so the read is bounded and one that failed is not tried again in that organization for a minute: a slow
+     * gateway never holds every open of the dialog.
+     */
+    const viewerOf = Effect.fn("JolliCourseTaskEntry.viewer")(function* (account: AuthenticatedRequest) {
+      const scope = account.request.scope
+      const subject = account.identity.subject
+      if (!scope && subject && /^[1-9]\d*$/.test(subject) && Number.isSafeInteger(Number(subject)))
+        return Number(subject)
+      const key = JSON.stringify([account.request.identity, scope?.tenantSlug, scope?.orgSlug])
+      const known = viewers.get(key)
+      if (known !== undefined) return known
+      const now = yield* Clock.currentTimeMillis
+      if ((viewerMisses.get(key) ?? 0) > now) return undefined
+      return yield* gateway(fetchProfile(account.request)).pipe(
+        Effect.timeout("3 seconds"),
+        Effect.map((profile) => {
+          viewers.set(key, profile.userId)
+          return profile.userId
+        }),
+        Effect.catch((cause) => {
+          viewerMisses.set(key, now + 60_000)
+          return Effect.logWarning("Jolli: the signed-in member could not be read for a group assignment", {
+            cause,
+          }).pipe(Effect.as(undefined))
+        }),
+      )
+    })
     const details = Effect.fn("JolliCourseTaskEntry.details")(function* (input: typeof whichAssignment.Type) {
       const target = JolliCourseAssignmentTurnIn.target(input)
       if (!target) return
@@ -144,7 +185,10 @@ export const layer = Layer.effect(
       const assignment = yield* gateway(fetchStudentAssignment(account.request, target.courseId, target.assignmentId))
       yield* auth.assertCurrent(data.identity)
       if (assignment.courseId !== target.courseId || assignment.id !== target.assignmentId) return
-      const projected = yield* assignmentFromGateway(assignment, course, data.now, verified)
+      // Read only at group work, where each member's sessions are their own, in the assignment's organization.
+      const viewerId = assignment.group ? yield* viewerOf(account) : undefined
+      yield* auth.assertCurrent(data.identity)
+      const projected = yield* assignmentFromGateway(assignment, course, data.now, verified, viewerId)
       return {
         ...data,
         course,
@@ -265,9 +309,14 @@ export const layer = Layer.effect(
                   group: {
                     id: group.id,
                     lines: assignmentGroupLines(group),
-                    submitted: data.assignment.parts.flatMap((part, index) =>
-                      part.submission
-                        ? [`Task ${index + 1} · Handed in by ${part.submission.submittedByName ?? "a group member"}`]
+                    // The viewer's own hand-in reads "Handed in"; only one told apart by id names a classmate.
+                    submitted: data.projected.tasks.flatMap((task) =>
+                      task.handedInAt
+                        ? [
+                            task.handedInByClassmate
+                              ? `${task.title} · Handed in by ${task.handedInByName ?? "a group member"}`
+                              : `${task.title} · Handed in`,
+                          ]
                         : [],
                     ),
                   },

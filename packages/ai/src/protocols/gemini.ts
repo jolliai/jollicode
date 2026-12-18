@@ -29,6 +29,7 @@ import { Media } from "../media.js"
 import { JsonObject, knownString, lenient, optionalArray, optionalNull, ProviderShared } from "./shared.js"
 import { GeminiGenerateContent } from "./utils/gemini-generate-content.js"
 import { Lifecycle } from "./utils/lifecycle.js"
+import { ToolCallID } from "./utils/tool-call-id.js"
 
 const ADAPTER = "gemini"
 const CONTINUATION = "CONTINUATION"
@@ -41,13 +42,6 @@ export const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1bet
 // Gemini 3 accepts media nested inside function responses; matched Gemini 2.5 variants reject it,
 // so their tool-result attachments lower as a separate user turn instead.
 const routesLegacyToolMedia = (modelID: string) => /gemini-2[.-]5(?:[.-]|$)/i.test(modelID)
-
-// Blacklist: Gemini 1.x/2.x ignore or reject explicit function call ids.
-// Every other model id (Gemini 3+, gemma, anything unrecognized) gets them.
-const omitsFunctionCallIds = (modelID: string) => {
-  const match = /^gemini(?:-live)?-(\d+)/i.exec(modelID)
-  return match !== null && Number(match[1]) < 3
-}
 
 /** Caller-facing provider options; unknown keys are accepted and ignored. */
 export type OptionsInput = ProviderOptions & typeof Options.Encoded
@@ -297,7 +291,7 @@ const lowerToolCall = (part: ToolCallPart, omitIds: boolean, metadataKey: string
 const lowerMessages = Effect.fnUntraced(function* (request: LLMRequest) {
   const contents: GeminiContent[] = []
   const metadataKey = request.model.route.providerMetadataKey ?? request.model.provider
-  const omitCallIds = omitsFunctionCallIds(request.model.id)
+  const omitCallIds = ToolCallID.omitsGeminiCallIDs(request.model.id)
   const legacyToolMedia = routesLegacyToolMedia(request.model.id)
   let pendingMedia: Array<GeminiInlineDataPart | typeof GeminiFileDataPart.Type> | undefined
   const flushMedia = () => {

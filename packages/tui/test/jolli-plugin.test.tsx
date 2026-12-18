@@ -58,6 +58,14 @@ async function eventually(check: () => boolean, label: string) {
   }
 }
 
+async function until(check: () => boolean) {
+  const deadline = Date.now() + 5_000
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("condition not met")
+    await Bun.sleep(10)
+  }
+}
+
 function jolliServer(options: { flags: Record<string, boolean>; signedIn: boolean }) {
   const reads: string[] = []
   return {
@@ -146,12 +154,38 @@ test("a terminal without the private signing channel is told why course chats ca
   const server = jolliServer({ flags: { jolli_login: true, jolli_session: true }, signedIn: true })
   await using setup = await createAppFixture({ width: 100, height: 30, fetch: (url) => server.fetch(url) })
   await setup.ready
-  await setup.waitForFrame((frame) => frame.includes("Select course"))
-  setup.mockInput.pressEscape()
-  await setup.waitForFrame((frame) => !frame.includes("Select course"))
+  // Two startable courses would open the picker in a trusted terminal; here nothing can start, so it stays closed.
+  await until(() => server.reads.length > 0)
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).not.toContain("Select course")
+  setup.mockInput.pressKey("p", { ctrl: true })
+  await setup.waitForFrame(
+    (frame) => frame.includes("Commands") && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+  )
+  await setup.mockInput.typeText("Switch course")
+  await setup.waitForFrame((frame) => frame.includes("Switch course"))
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("Course chats need the Jolli Code terminal"))
+  expect(setup.captureCharFrame()).not.toContain("Select course")
+})
+
+test("a terminal without the private signing channel refuses a typed course chat before Start", async () => {
+  const server = jolliServer({ flags: { jolli_login: true, jolli_session: true }, signedIn: true })
+  const starts: string[] = []
+  await using setup = await createAppFixture({
+    width: 100,
+    height: 30,
+    fetch: (url, request) => {
+      if (url.pathname === "/api/experimental/jolli/session" && request.method === "POST") starts.push(url.pathname)
+      return server.fetch(url)
+    },
+  })
+  await setup.ready
+  await until(() => server.reads.length > 0)
   await setup.mockInput.typeText("hello")
   setup.mockInput.pressEnter()
   await setup.waitForFrame((frame) => frame.includes("Course chats need the Jolli Code terminal"))
+  expect(starts).toEqual([])
 })
 
 test("a course chat opens on the gateway first, then sends the student's text through the signed channel", async () => {

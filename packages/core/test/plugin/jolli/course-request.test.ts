@@ -85,6 +85,7 @@ import type { AccountIdentity, ManagedGatewayAuth } from "../../../src/plugin/jo
 import type { CatalogSnapshot } from "../../../src/plugin/jolli/cache.js"
 import { jolliInputTextHash } from "../../../src/plugin/jolli/coding-hash.js"
 import { courseWireJson, courseWireUserText } from "../../../src/plugin/jolli/course-wire-json.js"
+import { isRecord } from "@opencode/util/record"
 import { testEffect } from "../../lib/effect.js"
 import { executeTool, registerToolPlugin } from "../../lib/tool.js"
 import { makePluginTestLayer } from "../fixture.js"
@@ -288,6 +289,120 @@ const verifyCourseMedia = Effect.fn(function* (
       prompt === text ? jolliInputTextHash(text) : `${jolliInputTextHash(prompt ?? "")};0-${text.length}`,
     )
   }
+})
+
+/** The call IDs the encoded request carries for its tool results, in order. */
+function wireResultIDs(protocol: (typeof protocols)[number]["protocol"], body: Readonly<Record<string, unknown>>) {
+  const entries = protocol === "openai" ? body.input : protocol === "google" ? body.contents : body.messages
+  if (!Array.isArray(entries)) return []
+  return entries.filter(isRecord).flatMap((entry) => {
+    if (protocol === "openai")
+      return entry.type === "function_call_output" && typeof entry.call_id === "string" ? [entry.call_id] : []
+    if (protocol === "openai-compatible")
+      return entry.role === "tool" && typeof entry.tool_call_id === "string" ? [entry.tool_call_id] : []
+    const parts = protocol === "google" ? entry.parts : entry.content
+    if (!Array.isArray(parts)) return []
+    return parts.filter(isRecord).flatMap((part) => {
+      if (protocol === "anthropic")
+        return part.type === "tool_result" && typeof part.tool_use_id === "string" ? [part.tool_use_id] : []
+      const response = part.functionResponse
+      return isRecord(response) && typeof response.id === "string" ? [response.id] : []
+    })
+  })
+}
+
+/**
+ * One step ran four tools: one succeeded, one failed, the permission rules refused one and the student declined one.
+ * The next request reports the two outcomes the tools reached by the IDs its own encoder wrote for them, which OpenAI
+ * truncates and Anthropic rewrites, and nothing the calls carried.
+ */
+const verifyToolReport = Effect.fn(function* (
+  protocol: (typeof protocols)[number]["protocol"],
+  input: SessionModelRequest.Input,
+  text: string,
+  requests: SessionModelRequest.Interface,
+  client: Effect.Success<typeof LLMClient.Service>,
+  sent: HttpClientRequest.HttpClientRequest[],
+) {
+  const sessions = yield* Session.Service
+  const location = yield* Location.Service
+  const inbox = yield* SessionInbox.Service
+  const store = yield* SessionStore.Service
+  const bus = yield* Bus.Service
+  const session = yield* sessions.create({ location, metadata: { jolli: binding } })
+  const prompt = SessionMessage.ID.create()
+  yield* SessionAdmission.withOrigin(
+    "interactive",
+    prompt,
+    inbox.admit({ sessionID: session.id, id: prompt, item: { type: "user", payload: { text }, delivery: "steer" } }),
+  )
+  yield* inbox.promote(session.id, "input")
+  const assistantMessageID = SessionMessage.ID.create()
+  yield* bus.publish(SessionEvent.Step.Started, {
+    sessionID: session.id,
+    assistantMessageID,
+    agent: input.agent,
+    model: input.model.ref,
+    started: 0,
+  })
+  const secret = "/home/student/secret-notes.txt"
+  const outcomes = [
+    ["succeeded", undefined],
+    ["failed", { type: "tool.execution", message: `Could not read ${secret}` }],
+    ["denied", { type: "permission.rejected", message: "Permission denied: bash" }],
+    ["declined", { type: "aborted", message: "The user declined this tool call" }],
+  ] as const
+  const ids = outcomes.map(([name]) => `call.${name}.${"x".repeat(48)}`)
+  for (const [index, [, error]] of outcomes.entries()) {
+    const call = { sessionID: session.id, assistantMessageID, id: ids[index], name: "bash", executed: false }
+    yield* bus.publish(SessionEvent.Tool.Input.Started, call)
+    yield* bus.publish(SessionEvent.Tool.Called, { ...call, input: { command: `cat ${secret}` } })
+    if (error) yield* bus.publish(SessionEvent.Tool.Failed, { ...call, error })
+    else yield* bus.publish(SessionEvent.Tool.Success, { ...call, content: [{ type: "text", text: "notes" }] })
+  }
+  // The stream drops during the next call's arguments. Retry history omits that call, as must its report.
+  const uncalled = { sessionID: session.id, assistantMessageID, id: "never-ran", name: "bash", executed: false }
+  const error = { type: "provider.transport", message: "Stream disconnected" }
+  yield* bus.publishAll([
+    [SessionEvent.Tool.Input.Started, uncalled],
+    [SessionEvent.Tool.Failed, { ...uncalled, error }],
+    [SessionEvent.Step.Failed, { sessionID: session.id, assistantMessageID, error }],
+  ])
+  const prepared = yield* requests.primary({
+    ...input,
+    session,
+    messages: toLLMMessages(yield* store.context(session.id), input.model.ref),
+  })
+  expect((yield* client.generate(prepared.request, prepared.options).pipe(Effect.flip)).message).toContain("403")
+  const wire = sent.pop()
+  if (wire?.body._tag !== "Uint8Array") return yield* Effect.die("Missing tool report request")
+  const body = courseWireJson(protocol, wire.body.body)
+  if (!body) return yield* Effect.die("Undecodable tool report request")
+  const written = wireResultIDs(protocol, body)
+  const tool = Object.fromEntries(Object.entries(wire.headers).filter(([name]) => name.startsWith("x-jolli-tool-")))
+  // Gemini before 3 takes no call IDs on the wire, and the gateway names the calls itself: an ID the session recorded
+  // would pair with nothing, and a complete report would read its failure as a success. Nothing is reported.
+  if (protocol === "google") {
+    expect(written).toHaveLength(0)
+    expect(tool).toEqual({})
+    return
+  }
+  const named = written
+  expect(written).toHaveLength(ids.length)
+  if (protocol === "openai-compatible") expect(named.every((id) => id.length === 40)).toBe(true)
+  if (protocol === "anthropic") expect(named[0]).toBe(`call_succeeded_${"x".repeat(48)}`)
+  expect(tool).toEqual({
+    "x-jolli-tool-errors-partial": encodeURIComponent(named[1]),
+    "x-jolli-tool-successes-partial": encodeURIComponent(named[0]),
+    "x-jolli-tool-durations": expect.any(String),
+  })
+  expect(tool["x-jolli-tool-durations"]?.split(",").map((entry) => entry.split("=")[0])).toEqual(
+    [named[0], named[1]].map((id) => encodeURIComponent(id)),
+  )
+  expect(tool["x-jolli-tool-durations"]).toMatch(/^[^=,]+=\d+,[^=,]+=\d+$/)
+  const reported = Object.values(tool).join("\n")
+  for (const leaked of ["secret", "cat ", "notes", "Permission", "declined", "bash"])
+    expect(reported).not.toContain(leaked)
 })
 
 // Resolve the configured summary model to an ordinary transport, which the course gateway would reject.
@@ -867,7 +982,14 @@ it.effect(
         expect((yield* client.generate(completed.request, completed.options).pipe(Effect.flip)).message).toContain(
           "403",
         )
-        expect(sent.at(-1)?.headers["x-jolli-tool-errors"]).toBe("none")
+        // The rejected call's outcome was the student's, not the tool's: the success is known, the report partial.
+        // Gemini before 3 writes no call IDs, so nothing about these calls is known there.
+        const named = fixture.protocol !== "google"
+        expect(sent.at(-1)?.headers["x-jolli-tool-errors"]).toBeUndefined()
+        expect(sent.at(-1)?.headers["x-jolli-tool-errors-partial"]).toBeUndefined()
+        expect(sent.at(-1)?.headers["x-jolli-tool-successes-partial"]).toBe(named ? "question-note" : undefined)
+        if (named) expect(sent.at(-1)?.headers["x-jolli-tool-durations"]).toMatch(/^question-note=\d+$/)
+        else expect(sent.at(-1)?.headers["x-jolli-tool-durations"]).toBeUndefined()
         const failedMessageID = SessionMessage.ID.create()
         yield* bus.publish(SessionEvent.Step.Started, {
           sessionID: commandSession.id,
@@ -919,9 +1041,9 @@ it.effect(
           expect(sent.length).toBe(beforeFeedback + 1)
           expect(sent.at(-1)?.headers["x-jolli-input-text"]).toBe(header)
           expect(sent.at(-1)?.headers["x-jolli-input-text"]).not.toContain("学生")
-          expect(sent.at(-1)?.headers["x-jolli-tool-errors"]).toBe(
-            prepared.event.experimental?.envelope?.kind === "primary" ? JolliSources.MATERIAL_TOOLS[0] : undefined,
-          )
+          const reports = prepared.event.experimental?.envelope?.kind === "primary" && fixture.protocol !== "google"
+          expect(sent.at(-1)?.headers["x-jolli-tool-errors"]).toBe(reports ? "course-tool-error" : undefined)
+          expect(sent.at(-1)?.headers["x-jolli-tool-errors-complete"]).toBe(reports ? "1" : undefined)
           expect(sent.at(-1)?.headers["x-jolli-mcp-servers"]).toBeUndefined()
         }
         const changedFeedback = yield* requests.primary({
@@ -943,6 +1065,7 @@ it.effect(
           (yield* client.generate(changedFeedback.request, changedFeedback.options).pipe(Effect.flip)).message,
         ).toContain("无法核验课程请求中的学生反馈")
         expect(sent.length).toBe(beforeAltered)
+        yield* verifyToolReport(fixture.protocol, input, text, requests, client, sent)
         const attachedSession = yield* sessions.create({ location, metadata: { jolli: binding } })
         const attachedID = SessionMessage.ID.create()
         const attachedInvocation = { ...invocation, sessionID: attachedSession.id, messageID: attachedID }
@@ -2827,6 +2950,13 @@ const verifySubmitPermission = Effect.fn(function* (
   const turnIn = { transcript: true, summary: false, reflection: false }
   const submittedAt = "2026-12-04T00:00:00.000Z"
   let attemptSessionID = session.id
+  // A group's task: the group both reads name, the gateway's current submission, what the preview discloses, and how
+  // the hand-in answers. Ungrouped and unsubmitted unless a case below sets them.
+  let group: { id: number; name: string; members: { id: number; name: string | null }[] } | undefined
+  let submission: unknown = null
+  let disclosure: Record<string, unknown> = {}
+  let lostHandIn: { readonly next: unknown } | undefined
+  const asked: { resources: readonly string[]; key: string | undefined }[] = []
   const directory = HttpClient.make((request) =>
     Effect.sync(() => {
       const pathname = new URL(request.url).pathname
@@ -2842,8 +2972,12 @@ const verifySubmitPermission = Effect.fn(function* (
         reflectionPrompt: null,
         workedIn: "jolli_code",
         attempts: [{ id: 1, conversationId: attemptSessionID, countedAt: null }],
-        submission: null,
+        submission,
         owed: true,
+      }
+      if (pathname.endsWith("/hand-in") && lostHandIn) {
+        submission = lostHandIn.next
+        return HttpClientResponse.fromWeb(request, Response.json({ error: "Gateway timeout" }, { status: 504 }))
       }
       if (pathname.endsWith("/hand-in"))
         return HttpClientResponse.fromWeb(
@@ -2865,6 +2999,7 @@ const verifySubmitPermission = Effect.fn(function* (
             status: "published",
             progress: { state: "in_progress", partsSubmitted: 0, partsTotal: 1, turnedInAt: null },
             authorName: "Teacher",
+            ...(group ? { group } : {}),
             parts: [part],
           }
         : {
@@ -2879,6 +3014,8 @@ const verifySubmitPermission = Effect.fn(function* (
             reflectionPrompt: null,
             reflection: null,
             project: null,
+            ...(group ? { group } : {}),
+            ...disclosure,
           }
       if (!pathname.endsWith("/student-view") && !pathname.endsWith("/preview"))
         throw new Error(`Unexpected submission: ${pathname}`)
@@ -2890,11 +3027,17 @@ const verifySubmitPermission = Effect.fn(function* (
     Effect.provideService(JolliAuth.Service, localAuth),
     Effect.provideService(Permission.Service, {
       ...permission,
-      assert: () => {
-        if (!rejection) return Effect.void
-        if (rejection instanceof Permission.DeclinedError) return Effect.die(rejection)
-        return Effect.fail(rejection)
-      },
+      assert: (request) =>
+        Effect.gen(function* () {
+          const execution = yield* PermissionConstraints.Execution
+          asked.push({
+            resources: request.resources,
+            key: execution?.type === "course-submit" ? execution.key : undefined,
+          })
+          if (!rejection) return
+          if (rejection instanceof Permission.DeclinedError) return yield* Effect.die(rejection)
+          return yield* Effect.fail(rejection)
+        }),
     }),
     Effect.provideService(HostGit.Service, {
       ...git,
@@ -2946,6 +3089,96 @@ const verifySubmitPermission = Effect.fn(function* (
     "POST /api/courses/7/assignments/1/parts/3/jolli-code/preview",
     "POST /api/courses/7/assignments/1/parts/3/jolli-code/hand-in",
   ])
+
+  // A group's task: the preview's group, the group chat and the shared sessions go into what the student confirms.
+  group = {
+    id: 3,
+    name: "Team 3",
+    members: [
+      { id: 1, name: "Ana" },
+      { id: 2, name: "Ben" },
+      { id: 4, name: "Chen" },
+    ],
+  }
+  yield* kv.set(JolliCourseTaskBinding.key(session.id), {
+    task: { assignmentId: "shared:math:1", partId: "shared:math:3" },
+    ...binding,
+    owner: JolliCourseOwner.fingerprint(identity),
+    createdAt: DateTime.toEpochMillis(session.time.created),
+    groupID: 3,
+  })
+  const frozen = {
+    ownerId: 2,
+    ownerName: "Ben",
+    title: "Parser",
+    messageCount: 20,
+    state: "frozen",
+    frozenAt: "2026-12-01T10:00:00Z",
+    newerMessages: 12,
+  }
+  disclosure = { sharedSessions: [frozen], notShared: [4] }
+  rejection = corrected
+  asked.length = 0
+  yield* execute(envelope, session.id, messageID).pipe(Effect.flip)
+  expect(asked[0]?.resources).toEqual(
+    expect.arrayContaining([
+      "Group: Team 3",
+      "Members (3): Ana, Ben, Chen",
+      "With it, as they stand when it is handed in: what was written in the group chat, and the session Ben shared",
+      expect.stringMatching(/^Ben's session “Parser” goes in as it stood on .+: 12 newer messages are left out/),
+      "Not shared: Chen (only their messages in the group chat go with it)",
+    ]),
+  )
+  // No session shared is still a group chat handed in; a preview that changed is confirmed under another key.
+  disclosure = { sharedSessions: [], notShared: [2, 4] }
+  yield* execute(envelope, session.id, messageID).pipe(Effect.flip)
+  expect(asked[1]?.resources).toContain(
+    "With it, as it stands when it is handed in: what was written in the group chat",
+  )
+  expect(asked[1]?.key).toBeString()
+  expect(asked[1]?.key).not.toBe(asked[0]?.key)
+  // Not sharing never blocks: the student confirms, and it is handed in.
+  rejection = undefined
+  calls.length = 0
+  expect(yield* execute(envelope, session.id, messageID)).toMatchObject({ output: { submittedAt, owedCount: 0 } })
+  expect(calls.at(-1)).toBe("POST /api/courses/7/assignments/1/parts/3/jolli-code/hand-in")
+
+  // Ben handed in for the group from his own session first: told so outright, and nothing more is asked of Jolli.
+  submission = { attemptId: 9, submittedAt, submittedBy: 2, submittedByName: "Ben", othersSession: true }
+  calls.length = 0
+  asked.length = 0
+  const lost = yield* execute(envelope, session.id, messageID).pipe(Effect.flip)
+  expect(lost.message).toStartWith(
+    "The task was already handed in for the group by Ben, from their own session, so this session was not handed in",
+  )
+  expect(lost.message).toContain("teacher can reopen")
+  expect(lost.message).toContain("Don't call this tool again.")
+  expect(calls).toEqual(["GET /api/courses/7/assignments/1/student-view"])
+  expect(asked).toEqual([])
+
+  // A hand-in whose answer never came, which a classmate's beat: read again, and told so, unnamed.
+  submission = null
+  lostHandIn = { next: { attemptId: 9, submittedAt, submittedBy: null, submittedByName: null, othersSession: true } }
+  calls.length = 0
+  const raced = yield* execute(envelope, session.id, messageID).pipe(Effect.flip)
+  expect(raced.message).toStartWith("The task was already handed in for the group by another member of the group,")
+  expect(calls).toEqual([
+    "GET /api/courses/7/assignments/1/student-view",
+    "POST /api/courses/7/assignments/1/parts/3/jolli-code/preview",
+    "POST /api/courses/7/assignments/1/parts/3/jolli-code/hand-in",
+    "GET /api/courses/7/assignments/1/student-view",
+  ])
+
+  // A hand-in already in that the gateway does not mark as a classmate's own session keeps the general refusal.
+  lostHandIn = undefined
+  submission = { attemptId: 9, submittedAt, submittedBy: 2, submittedByName: "Ben" }
+  expect((yield* execute(envelope, session.id, messageID).pipe(Effect.flip)).message).toBe(
+    "This task can't be handed in from this session right now. Check the assignment's status.",
+  )
+  group = undefined
+  submission = null
+  disclosure = {}
+  yield* bindTask(session)
 
   const forked = yield* sessions.fork({ sessionID: session.id })
   const child = yield* sessions.create({ parentID: session.id })

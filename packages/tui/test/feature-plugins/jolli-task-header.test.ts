@@ -121,6 +121,22 @@ describe("task copy", () => {
     expect(taskOrderCopy("Proof 1", "en").refusal).toBe("Tasks in this assignment go in order. Submit Proof 1 first.")
   })
 
+  test("at group work, says which classmate handed a task in, and the viewer's own reads plainly", () => {
+    const at = () => "Oct 12"
+    const handedIn = { kind: "handed-in", optional: false, handedInAt: "x" } as const
+    expect(standingLabel({ ...handedIn, handedInByClassmate: true, handedInByName: "Ben" }, "en", at)).toBe(
+      "Handed in by Ben Oct 12",
+    )
+    // A classmate the gateway can't name (deactivated, purged) is still never read as the viewer.
+    expect(standingLabel({ ...handedIn, handedInByClassmate: true }, "en", at)).toBe(
+      "Handed in by a group member Oct 12",
+    )
+    expect(standingLabel({ ...handedIn, kind: "submitted", handedInByClassmate: true }, "en", at)).toBe(
+      "Handed in by a group member Oct 12",
+    )
+    expect(standingLabel(handedIn, "en", at)).toBe("Handed in Oct 12")
+  })
+
   test("describes an assignment by course, due date and progress", () => {
     const summary = {
       id: "3",

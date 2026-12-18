@@ -259,6 +259,10 @@ const send = Effect.fn("Jolli.send")(function* <A, I>(
  */
 export const fetchMyCourses = (request: GatewayRequest) => get(request, "/api/me/courses", MyCourses)
 
+/** Who is signed in, by user id: what tells a member's own group work from a classmate's. */
+export const fetchProfile = (request: GatewayRequest) =>
+  get(request, "/api/profile", Schema.Struct({ userId: Schema.Int }))
+
 /** The home org's courses alone, untagged: the list a server without {@link fetchMyCourses}'s `home` still answers. */
 export const fetchCourses = (request: GatewayRequest) => get(request, "/api/courses", Schema.Array(CourseListItem))
 
@@ -369,6 +373,24 @@ export const sendEgressReport = (
 
 export const sendChildEgressReceipt = (request: GatewayRequest, body: ChildReceipt & { readonly tag: string }) =>
   send(request, "POST", "/api/jollicode/egress/receipts", Schema.Unknown, body, "5 seconds").pipe(Effect.asVoid)
+
+/**
+ * Tells the gateway the student stopped one coding attempt, named by the turn and attempt ids its steps sent. The
+ * gateway answers 204, with no body, which `Unknown` takes as JSON null.
+ */
+export const cancelCodingAttempt = (
+  request: GatewayRequest,
+  sessionID: string,
+  attempt: { readonly turnId: string; readonly clientAttemptId: string },
+) =>
+  send(
+    request,
+    "POST",
+    `/api/agent/convos/${encodeURIComponent(sessionID)}/coding-attempts/cancel`,
+    Schema.Unknown,
+    attempt,
+    "5 seconds",
+  ).pipe(Effect.asVoid)
 
 /** The `live` assistants of one course, default first. 404 means "no permission" OR "no course". */
 export const fetchAssistantChoices = (request: GatewayRequest, courseId: number) =>

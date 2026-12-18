@@ -19,6 +19,7 @@ import { Plugin } from "./plugin/service.js"
 import { PluginHooks } from "./plugin/hooks.js"
 import { JolliCourseTitle } from "./plugin/jolli/course-title.js"
 import { JolliSessionBinding } from "./plugin/jolli/session-binding.js"
+import { JolliRevertQueue } from "./plugin/jolli/revert-queue.js"
 import { Flag } from "./flag.js"
 import { Database } from "./database/database.js"
 import { KeyedMutex } from "./effect/keyed-mutex.js"
@@ -710,6 +711,7 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
     SessionInbox.node,
     SessionMove.node,
     SessionProjector.node,
+    JolliRevertQueue.node,
     LocationServiceMap.node,
     FSUtil.node,
     ProtectedPaths.node,

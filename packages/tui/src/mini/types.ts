@@ -88,6 +88,55 @@ export type RunPrompt = {
     arguments: string
     source?: string
   }
+  // JOLLI: typed and submitted at the keyboard, so it may go through the private interactive channel. A startup or
+  // piped prompt never carries it.
+  interactive?: true
+  // JOLLI: a `/new` the course picker sent, for this course and assistant.
+  course?: MiniCourseBinding
+}
+
+// JOLLI: the course and assistant a course session belongs to.
+export type MiniCourseBinding = {
+  courseId: string
+  assistantId: string
+}
+
+// JOLLI: one row of the in-mini course picker: a course and one of its assistants open for a new session now.
+export type MiniCourseChoice = MiniCourseBinding & {
+  course: string
+  assistant: string
+  description?: string
+  default: boolean
+}
+
+// JOLLI: what the footer knows about /course in this terminal.
+export type FooterCourses = {
+  choices?: MiniCourseChoice[]
+  current?: MiniCourseBinding
+  unavailable?: string
+}
+
+// JOLLI: what a course session brings with it, and what /course does in this terminal.
+export type MiniCourseSession = {
+  // The course and assistant this session belongs to, marked in the picker.
+  binding?: MiniCourseBinding
+  // A speaking-first assistant's opener, shown before the first prompt; Start keeps it on the session, not as a message.
+  opener?: string
+  // The models the assistant grants; the picker lists only these. Empty grants all; `null` is a grant nobody could
+  // read, which leaves the picker with the current model only.
+  grant?: readonly string[] | null
+  // Reads the rows /course offers. Present only where a course session can be started.
+  choices?: (sdk: OpenCodeClient, signal: AbortSignal) => Promise<MiniCourseChoice[]>
+  // Why /course does nothing in this terminal.
+  unavailable?: string
+}
+
+// JOLLI: the private interactive channel; only keyboard submissions use it.
+export type MiniInteractive = {
+  prompt: OpenCodeClient["session"]["prompt"]
+  command: OpenCodeClient["session"]["command"]
+  permissionReply?: OpenCodeClient["permission"]["reply"]
+  formReply?: OpenCodeClient["session"]["form"]["reply"]
 }
 
 export type FooterQueuedPrompt = {
@@ -312,6 +361,7 @@ export type FooterPromptRoute =
   | { type: "model" }
   | { type: "variant" }
   | { type: "settings" }
+  | { type: "course" }
 
 export type FooterSubagentTab = {
   sessionID: string
@@ -372,6 +422,7 @@ export type FooterEvent =
       model: string
       selection: NonNullable<RunInput["model"]>
     }
+  | { type: "courses.clear" }
   | { type: "turn.send" }
   | { type: "turn.idle" }
   | {
@@ -390,8 +441,20 @@ export type FooterEvent =
       type: "stream.subagent"
       state: FooterSubagentState
     }
+  | {
+      // JOLLI: what /course offers; `undefined` while loading. `unavailable` is shown instead of the picker.
+      type: "courses"
+      choices: MiniCourseChoice[] | undefined
+      current?: MiniCourseBinding
+      unavailable?: string
+      // Opens the picker now, for a session that cannot start until a course is chosen.
+      open?: true
+    }
 
-export type PermissionReply = Parameters<OpenCodeClient["permission"]["reply"]>[0]
+export type PermissionReply = Parameters<OpenCodeClient["permission"]["reply"]>[0] & {
+  // Local routing information from the request, removed before calling the SDK.
+  confirmation?: "required"
+}
 
 export type FormReply = {
   sessionID: string
@@ -472,7 +535,8 @@ export type LocalReplayRow = {
 // touch the renderer directly -- they go through this interface.
 export type FooterApi = {
   readonly isClosed: boolean
-  onPrompt(fn: (input: RunPrompt) => void): () => void
+  // Returning false keeps the current draft in the composer.
+  onPrompt(fn: (input: RunPrompt) => void | false): () => void
   onClose(fn: () => void): () => void
   event(next: FooterEvent): void
   append(commit: StreamCommit): void

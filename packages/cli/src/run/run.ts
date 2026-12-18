@@ -18,12 +18,16 @@ import { runNonInteractivePrompt } from "./noninteractive"
 import { UI } from "./ui"
 import { Env } from "../env"
 import { errorMessage } from "../util/error"
+import { bindingOf, RUN_COURSE_MESSAGE } from "../course-entry"
 
 export type RunCommandInput = {
   server: ServerConnection.Resolved
   message: string[]
   continue?: boolean
   session?: string
+  // JOLLI: accepted only to refuse; see RUN_COURSE_MESSAGE.
+  course?: string
+  assistant?: string
   fork?: boolean
   worktree?: string | true
   model?: string
@@ -62,6 +66,9 @@ export function runNonInteractive(input: RunCommandInput, signal: AbortSignal, p
 }
 
 async function run(input: RunCommandInput, signal: AbortSignal, prepare: SessionTargetPreparation) {
+  // JOLLI (D1 = A): nothing on this path can tell the student's typing from another program's, so a course session is
+  // neither opened nor continued here, whatever supplies the message.
+  if (input.course !== undefined || input.assistant !== undefined) fail(RUN_COURSE_MESSAGE)
   if (input.fork && !input.continue && !input.session) fail("--fork requires --continue or --session")
   if (input.worktree !== undefined && (input.continue || input.session))
     fail("--worktree starts a new session and cannot be combined with --continue or --session")
@@ -117,6 +124,9 @@ async function execute(
     signal,
     environment: input.server.forwardSessionEnvironment ? Env.session() : undefined,
     prepare: async (next) => {
+      // Checked before the session is forked or anything is sent, so a refused run leaves no trace on the server.
+      if (next.session && (await bindingOf(client, next.session)))
+        throw new RunTargetError(RUN_COURSE_MESSAGE, next.session.id)
       if (explicit?.variant && !next.model)
         throw new RunTargetError("Cannot select a variant before selecting a model", next.session?.id)
       return prepare(next)

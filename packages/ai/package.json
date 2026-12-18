@@ -164,6 +164,7 @@
     "./protocols/openai-transcription": "./src/protocols/openai-transcription.ts",
     "./protocols/seedance-video": "./src/protocols/seedance-video.ts",
     "./protocols/system-one": "./src/protocols/system-one.ts",
+    "./protocols/tool-call-id": "./src/protocols/utils/tool-call-id.ts",
     "./protocols/xai-images": "./src/protocols/xai-images.ts",
     "./protocols/xai-video": "./src/protocols/xai-video.ts",
     "./protocols/zai-images": "./src/protocols/zai-images.ts"

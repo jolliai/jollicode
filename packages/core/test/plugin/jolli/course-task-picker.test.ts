@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import type { CatalogModel } from "@opencode/jolli/gateway-wire"
+import type { CatalogModel, StudentAssignment } from "@opencode/jolli/gateway-wire"
 import type { Jolli } from "@opencode/schema/jolli"
-import { courseTaskChoices, courseTaskListings } from "../../../src/plugin/jolli/course-task-picker"
+import { Effect } from "effect"
+import {
+  assignmentFromGateway,
+  courseTaskChoices,
+  courseTaskListings,
+} from "../../../src/plugin/jolli/course-task-picker"
 
 const NOW = Date.parse("2026-10-13T12:00:00.000Z")
 
@@ -68,6 +73,67 @@ const catalog: Jolli.Catalog = {
 const models = [{ id: "m1", protocol: "anthropic" }] as unknown as CatalogModel[]
 
 describe("course task picker", () => {
+  // A gateway that lists a classmate's session at a group's task never has it offered as the viewer's to continue.
+  test("looks up only the viewer's own sessions of a group's task, and every listed one when the viewer is unknown", async () => {
+    const read: StudentAssignment = {
+      id: 3,
+      courseId: 42,
+      title: "Practice",
+      description: "",
+      opensAt: null,
+      dueAt: null,
+      stopAtDue: false,
+      status: "published",
+      progress: { state: "in_progress", partsSubmitted: 0, partsTotal: 1, turnedInAt: null },
+      authorName: null,
+      group: {
+        id: 9,
+        name: "Team 9",
+        members: [
+          { id: 1, name: "Ana" },
+          { id: 2, name: "Ben" },
+        ],
+      },
+      parts: [
+        {
+          id: 5,
+          assistantId: 7,
+          assistantName: "Tutor",
+          assistantBlurb: "",
+          assistantStatus: "live",
+          turnIn: { transcript: true, summary: false, reflection: false },
+          reflectionPrompt: null,
+          workedIn: "jolli_code",
+          attempts: [
+            { id: 1, conversationId: "ses_ana", countedAt: null, startedBy: 1 },
+            { id: 2, conversationId: "ses_ben", countedAt: null, startedBy: 2 },
+          ],
+          submission: null,
+          owed: true,
+        },
+      ],
+    }
+    const course: Jolli.Course = {
+      id: "42",
+      code: "CS",
+      title: "Practice",
+      kind: "code",
+      accent: 1,
+      assistantIds: ["7"],
+      status: "published",
+      entryState: "open",
+      endsOn: null,
+    }
+    const asked = async (viewerId?: number) => {
+      const ids: string[] = []
+      const verified = (id: string) => Effect.sync(() => void ids.push(id))
+      await Effect.runPromise(assignmentFromGateway(read, course, NOW, verified, viewerId))
+      return ids
+    }
+    expect(await asked(1)).toEqual(["ses_ana"])
+    expect(await asked()).toEqual(["ses_ana", "ses_ben"])
+  })
+
   test("each startable task says where it stands, and a practice task with a session may restart", () => {
     const choices = courseTaskChoices(
       assignment([

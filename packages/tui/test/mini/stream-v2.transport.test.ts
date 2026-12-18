@@ -16,7 +16,7 @@ import {
 import { createSessionTransport } from "../../src/mini/stream-v2.transport"
 import { runPromptQueue } from "../../src/mini/runtime.queue"
 import { entryBody } from "../../src/mini/entry.body"
-import type { StreamCommit } from "../../src/mini/types"
+import type { MiniInteractive, StreamCommit } from "../../src/mini/types"
 import { createFooterApiFixture } from "./fixture/footer-api"
 import { canonicalToolPart } from "./fixture/tool-part"
 import { tmpdir } from "../fixture/fixture"
@@ -548,6 +548,40 @@ describe("V2 mini transport", () => {
       { text: "", phase: "final", messageID: "msg_compaction" },
     ])
     await transport.close()
+  })
+
+  test("reports only the active session's model selection", async () => {
+    const events = feed()
+    events.push(connected())
+    const models: string[] = []
+    const renamed = Promise.withResolvers<void>()
+    const transport = await createSessionTransport({
+      sdk: sdk({ streams: [events] }),
+      sessionID: "ses_1",
+      thinking: false,
+      footer: footer().api,
+      onSessionModel: (data) => models.push(data.model.id),
+      onSessionTitle: () => renamed.resolve(),
+    })
+    for (const sessionID of ["ses_2", "ses_1"]) {
+      events.push({
+        id: `evt_model_${sessionID}`,
+        created: 1,
+        type: "session.model.selected",
+        durable: durable(sessionID, 1),
+        data: { sessionID, model: { providerID: "test", id: `backup_${sessionID}` } },
+      })
+    }
+    events.push({
+      id: "evt_renamed",
+      created: 2,
+      type: "session.renamed",
+      durable: durable("ses_1", 2),
+      data: { sessionID: "ses_1", title: "Greeting" },
+    })
+    await renamed.promise
+    await transport.close()
+    expect(models).toEqual(["backup_ses_1"])
   })
 
   test("reports session title changes", async () => {
@@ -4803,6 +4837,65 @@ describe("V2 mini transport", () => {
       { sessionID: "ses_1", limit: 1, cursor: "2" },
       { sessionID: "ses_1", limit: 1, cursor: "3" },
     ])
+    await transport.close()
+  })
+})
+
+describe("V2 mini transport private channel", () => {
+  test("sends only typed prompts and commands through the private channel", async () => {
+    const events = feed()
+    events.push(connected())
+    const client = sdk({ streams: [events], messages: { ses_1: [] } })
+    const open: string[] = []
+    const signed: Array<{ kind: "prompt" | "command"; id?: string; text: string }> = []
+    spyOn(client.session, "prompt").mockImplementation((input) => {
+      open.push(input.text)
+      return ok(promptAdmission(input)) as never
+    })
+    spyOn(client.session, "command").mockImplementation((input) => {
+      open.push(`/${input.name}`)
+      return ok(undefined) as never
+    })
+    const interactive: MiniInteractive = {
+      prompt: async (input) => {
+        signed.push({ kind: "prompt", id: input.id ?? undefined, text: input.text })
+        return promptAdmission(input) as never
+      },
+      command: async (input) => {
+        signed.push({ kind: "command", id: input.experimental?.messageID ?? undefined, text: `/${input.name}` })
+        return undefined as never
+      },
+    }
+    const transport = await createSessionTransport({
+      sdk: client,
+      sessionID: "ses_1",
+      thinking: false,
+      footer: footer().api,
+      interactive,
+    })
+    const turn = (prompt: Parameters<typeof transport.admitPromptTurn>[0]["prompt"]) =>
+      transport.admitPromptTurn(
+        { agent: undefined, model: undefined, variant: undefined, prompt, files: [], includeFiles: false },
+        "queue",
+      )
+
+    await turn({ messageID: "msg_typed", text: "typed", parts: [], interactive: true })
+    await turn({ messageID: "msg_piped", text: "piped", parts: [] })
+    await turn({
+      messageID: "msg_command",
+      text: "/review",
+      parts: [],
+      interactive: true,
+      command: { name: "review", arguments: "" },
+    })
+
+    // The signed request carries the message ID the server binds the typed text to.
+    expect(signed).toEqual([
+      { kind: "prompt", id: "msg_typed", text: "typed" },
+      { kind: "command", id: "msg_command", text: "/review" },
+    ])
+    expect(open).toEqual(["piped"])
+    events.close()
     await transport.close()
   })
 })

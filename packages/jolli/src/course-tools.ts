@@ -2,7 +2,8 @@
 export * as JolliCourseToolRules from "./course-tools.js"
 
 import type { SessionMessage } from "@opencode/schema/session-message"
-import { Option, Schema, type JsonSchema } from "effect"
+import { DateTime, Option, Schema, type JsonSchema } from "effect"
+import { isReportableToolCallID, type JolliTurnRequest } from "./coding-headers.js"
 import { JolliSources } from "./sources.js"
 
 export const COURSE_TOOL_IDS = new Set<string>(JolliSources.COURSE_TOOLS)
@@ -158,22 +159,62 @@ export function mcpReport(names: readonly string[], servers: ReadonlyMap<string,
   return { mcpServers, mcpToolOverrides }
 }
 
-/** Aborts and denied permissions are not failures of the MCP server. */
-export function toolErrors(message: Pick<SessionMessage.Assistant, "content"> | undefined) {
+/**
+ * Outcomes that no tool reached: the user declined or cancelled the call, a rule or the user denied its permission, or
+ * the step was cut off (or the call was still open when v1 history was imported).
+ */
+const unreported = new Set(["aborted", "permission.rejected", "permission.denied", "tool.interrupted"])
+
+/**
+ * The outcomes and elapsed times of the latest reply's tool calls, by the call IDs the request writes for them:
+ * `wireID` is the encoder's own transform, so the gateway pairs each entry with a call it received. Only the latest
+ * assistant message's calls are new — every earlier result already went out with the step that followed it — so each
+ * result is reported once. A call whose outcome is not the tool's own, that the provider ran, whose serialized ID
+ * another call shares, or that its request names by no ID at all, stays unknown and makes the report partial. Empty
+ * when the reply ran no tools.
+ */
+export function toolReport(
+  message: Pick<SessionMessage.Assistant, "content"> | undefined,
+  wireID: (id: string) => string | undefined,
+): Pick<JolliTurnRequest, "toolErrors" | "toolSuccesses" | "toolErrorsComplete" | "toolDurations"> {
   const calls = message?.content.filter((part) => part.type === "tool") ?? []
-  if (calls.length === 0) return undefined
-  return calls
-    .filter(
-      (part) =>
-        part.state.status === "error" &&
-        part.state.error.type !== "aborted" &&
-        part.state.error.type !== "permission.rejected" &&
-        part.state.error.type !== "permission.denied" &&
-        part.state.metadata?.interrupted !== true &&
-        part.state.metadata?.rejected !== true,
+  if (calls.length === 0) return {}
+  const known = Array.from(Map.groupBy(calls, (part) => wireID(part.id))).flatMap(([id, parts]) => {
+    const part = parts[0]
+    const state = part.state
+    // No ID in the request (Gemini before 3): the gateway names the call itself, so its outcome stays unknown.
+    if (
+      id === undefined ||
+      parts.length !== 1 ||
+      !isReportableToolCallID(id) ||
+      part.executed === true ||
+      (state.status !== "completed" && state.status !== "error") ||
+      (state.status === "error" && unreported.has(state.error.type)) ||
+      state.metadata?.interrupted === true ||
+      state.metadata?.rejected === true
     )
-    .map((part) => part.name)
-    .slice(-32)
+      return []
+    // Runs from the call to its result, so it includes any wait for permission or the student's answer.
+    const duration =
+      part.time.completed &&
+      DateTime.toEpochMillis(part.time.completed) - DateTime.toEpochMillis(part.time.ran ?? part.time.created)
+    return [{ id, failed: state.status === "error", duration }]
+  })
+  const toolSuccesses = known.filter((result) => !result.failed).map((result) => result.id)
+  return {
+    toolErrors: known.filter((result) => result.failed).map((result) => result.id),
+    ...(toolSuccesses.length ? { toolSuccesses } : {}),
+    toolErrorsComplete: known.length === calls.length,
+    // Only elapsed times the gateway can store.
+    toolDurations: known.flatMap((result) =>
+      result.duration !== undefined &&
+      Number.isSafeInteger(result.duration) &&
+      result.duration >= 0 &&
+      result.duration <= 2_147_483_647
+        ? [[result.id, result.duration] as const]
+        : [],
+    ),
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

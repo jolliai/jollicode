@@ -10,6 +10,7 @@ import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { Instance } from "../instance/service.js"
 import { ProtectedPaths } from "../isolation/paths.js"
+import { PluginHooks } from "../plugin/hooks.js"
 import { JolliSessionBinding } from "../plugin/jolli/session-binding.js"
 import { JolliSessionGate } from "../plugin/jolli/session-gate.js"
 import { ShellResult } from "../shell/result.js"
@@ -40,6 +41,9 @@ type PromptRequest = SessionPrompt.Input & {
   id?: SessionMessage.ID
   resume?: boolean
 }
+
+/** How long an explicit Stop waits for `experimental.interrupt` hooks, which should fork any slow work. */
+export const INTERRUPT_HOOK_TIMEOUT = "1 second"
 
 /**
  * Build once in the host Scope: `const sessions = yield* Session.make()`.
@@ -345,9 +349,24 @@ export const make = Effect.fn("Session.make")(function* (
   const admitSynthetic = SessionSynthetic.make(database.db, store, admission, execution.wake)
   const synthetic = (sessionID: SessionSchema.ID, input: Omit<Parameters<typeof admitSynthetic>[0], "sessionID">) =>
     admitSynthetic({ ...input, sessionID })
+  // Plugins hear an explicit stop before the execution is interrupted, while what it was running is still known.
+  // Only a running execution is announced, so stopping an idle Session never starts its Location; only hooks already
+  // registered there run, each on its own. A hook that fails or hangs never holds the interruption back: the Stop
+  // waits for them at most INTERRUPT_HOOK_TIMEOUT, interruptibly although the Stop itself is not.
+  const notifyInterrupt = (sessionID: SessionSchema.ID) =>
+    Effect.gen(function* () {
+      const session = yield* store.get(sessionID)
+      if (!session || (instances.live && !(yield* instances.live(session)))) return
+      yield* Effect.gen(function* () {
+        const hooks = yield* PluginHooks.Service
+        yield* hooks
+          .notify("session", "experimental.interrupt", { sessionID })
+          .pipe(Effect.interruptible, Effect.timeoutOption(INTERRUPT_HOOK_TIMEOUT))
+      }).pipe(instances.provide(session))
+    }).pipe(Effect.catchCause((cause) => Effect.logWarning("interrupt hook failed", { sessionID, cause })))
   const interrupt = Effect.fn("Session.interrupt")(
     (sessionID: SessionSchema.ID, options?: { readonly resume?: boolean }) =>
-      Effect.uninterruptible(execution.interrupt(sessionID, options)),
+      Effect.uninterruptible(execution.interrupt(sessionID, options, notifyInterrupt(sessionID))),
   )
   const stage = Effect.fn("Session.revert.stage")(function* (
     sessionID: SessionSchema.ID,

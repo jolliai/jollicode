@@ -53,7 +53,11 @@ export function standingLabel(standing: Standing, locale?: string, at = shortTim
     const copy = taskOrderCopy(standing.orderWait.taskName, locale)
     return standing.optional ? copy.optionalSubmitFirst : copy.submitFirst
   }
-  const words = standing.handedInAt ? `${STANDING[standing.kind]} ${at(standing.handedInAt)}` : STANDING[standing.kind]
+  // At group work, any member may hand a task in for the group: a classmate's says who, or that a classmate did.
+  const label = standing.handedInByClassmate
+    ? `Handed in by ${standing.handedInByName ?? "a group member"}`
+    : STANDING[standing.kind]
+  const words = standing.handedInAt ? `${label} ${at(standing.handedInAt)}` : label
   return standing.optional ? `Optional · ${words}` : words
 }
 

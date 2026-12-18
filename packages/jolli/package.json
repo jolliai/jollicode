@@ -49,6 +49,7 @@
     "./origin": "./src/origin.ts",
     "./project-report": "./src/project-report.ts",
     "./refusal": "./src/refusal.ts",
+    "./reverted-from": "./src/reverted-from.ts",
     "./reply-json": "./src/reply-json.ts",
     "./share": "./src/share.ts",
     "./skill-history": "./src/skill-history.ts",
@@ -56,6 +57,7 @@
     "./source-candidates": "./src/source-candidates.ts",
     "./sources": "./src/sources.ts",
     "./task-mode": "./src/task-mode.ts",
+    "./tool-activity-event": "./src/tool-activity-event.ts",
     "./typed-text": "./src/typed-text.ts"
   },
   "scripts": {

@@ -42,6 +42,7 @@ import { entrySplash } from "./splash"
 import { SEED_LAUNCH } from "../ui/one-cell-motion"
 import type {
   FooterApi,
+  FooterCourses,
   FooterEvent,
   FooterPatch,
   FooterPromptRoute,
@@ -51,6 +52,7 @@ import type {
   FooterView,
   FormCancel,
   FormReply,
+  MiniCourseChoice,
   MiniSettingChange,
   MiniSettings,
   PermissionReply,
@@ -104,6 +106,10 @@ type RunFooterOptions = {
   onEditorOpen: (input: { value: string }) => Promise<string | undefined>
   onSubagentSelect?: (sessionID: string | undefined) => void
   onSubagentInterrupt?: (sessionID: string) => void
+  // JOLLI: the course picker asks for its rows, a pick, or gives up; a pick the runtime does not take is a `/new`.
+  onCourseOpen?: () => void
+  onCourseSelect?: (choice: MiniCourseChoice) => boolean
+  onCourseClose?: () => void
   subscribeThemeSignal: (listener: () => void) => () => void
 }
 
@@ -163,7 +169,7 @@ function eventPatch(next: FooterEvent): FooterPatch | undefined {
 export class RunFooter implements FooterApi {
   private closed = false
   private destroyed = false
-  private prompts = new Set<(input: RunPrompt) => void>()
+  private prompts = new Set<(input: RunPrompt) => void | false>()
   private closes = new Set<() => void>()
   // Microtask-coalesced commit queue. Flushed on next microtask or on close/destroy.
   private queue: StreamCommit[] = []
@@ -204,6 +210,10 @@ export class RunFooter implements FooterApi {
   private setHistory: Setter<RunPrompt[]>
   private miniSettings: Accessor<MiniSettings>
   private setMiniSettings: Setter<MiniSettings>
+  private courses: Accessor<FooterCourses | undefined>
+  private setCourses: Setter<FooterCourses | undefined>
+  private courseRequest: Accessor<number>
+  private setCourseRequest: Setter<number>
   private promptRoute: FooterPromptRoute = { type: "composer" }
   private subagentMenuRows = SUBAGENT_ROWS
   private interruptTimeout: NodeJS.Timeout | undefined
@@ -308,6 +318,12 @@ export class RunFooter implements FooterApi {
     const [miniSettings, setMiniSettings] = createSignal(options.miniSettings.current)
     this.miniSettings = miniSettings
     this.setMiniSettings = setMiniSettings
+    const [courses, setCourses] = createSignal<FooterCourses | undefined>()
+    this.courses = courses
+    this.setCourses = setCourses
+    const [courseRequest, setCourseRequest] = createSignal(0)
+    this.courseRequest = courseRequest
+    this.setCourseRequest = setCourseRequest
     const [startup, setStartup] = createSignal(options.startup)
     this.startup = startup
     this.setStartup = setStartup
@@ -376,6 +392,11 @@ export class RunFooter implements FooterApi {
               onMiniSettingChange: footer.handleMiniSettingChange,
               onSubagentSelect: options.onSubagentSelect,
               onSubagentInterrupt: options.onSubagentInterrupt,
+              courses: footer.courses,
+              courseRequest: footer.courseRequest,
+              onCourseOpen: options.onCourseOpen,
+              onCourseSelect: footer.handleCourseSelect,
+              onCourseClose: options.onCourseClose,
             })
           },
         }),
@@ -415,7 +436,7 @@ export class RunFooter implements FooterApi {
     return this.destroyed || this.renderer.isDestroyed
   }
 
-  public onPrompt(fn: (input: RunPrompt) => void): () => void {
+  public onPrompt(fn: (input: RunPrompt) => void | false): () => void {
     this.prompts.add(fn)
     return () => {
       this.prompts.delete(fn)
@@ -442,6 +463,17 @@ export class RunFooter implements FooterApi {
 
     if (next.type === "agent") {
       this.setCurrentAgentID(next.agent)
+      return
+    }
+
+    if (next.type === "courses.clear") {
+      this.setCourses(undefined)
+      return
+    }
+
+    if (next.type === "courses") {
+      this.setCourses({ choices: next.choices, current: next.current, unavailable: next.unavailable })
+      if (next.open) this.setCourseRequest((value) => value + 1)
       return
     }
 
@@ -748,7 +780,7 @@ export class RunFooter implements FooterApi {
         ? this.base + PERMISSION_ROWS
         : type === "form"
           ? this.base + FORM_ROWS
-          : ["command", "skill", "agent", "model", "variant", "settings"].includes(route)
+          : ["command", "skill", "agent", "model", "variant", "settings", "course"].includes(route)
             ? 1 + panel.frame + panel.limit
             : route === "queued-menu" || route === "subagent-menu"
               ? 1 + this.subagentMenuRows
@@ -808,10 +840,22 @@ export class RunFooter implements FooterApi {
     }
 
     for (const fn of [...this.prompts]) {
-      fn(input)
+      if (fn(input) === false) {
+        this.setNotice("Switching course. Send again when the switch finishes.")
+        return false
+      }
     }
 
     return true
+  }
+
+  private handleCourseSelect = (choice: MiniCourseChoice): void => {
+    if (this.isClosed || this.options.onCourseSelect?.(choice)) return
+    this.handlePrompt({
+      text: "/new",
+      parts: [],
+      course: { courseId: choice.courseId, assistantId: choice.assistantId },
+    })
   }
 
   private handlePermissionReply = async (input: PermissionReply): Promise<void> => {

@@ -96,6 +96,24 @@ Core 的 `jolli.course-task.tasks` 为此新增可选字段：每个可选任务
 | `--standalone`                      | 完整可用                                                   |
 | 显式 `--server`、attach、`dev:live` | 课程开聊与门禁提示不可用原因；作业命令不出现；任务头不显示 |
 | `--prompt` 启动提交                 | 走普通 API，课程模型只接受键盘发送的可信学生输入           |
+| `jollicode mini`（本机 TTY）        | 完整可用，见下节                                           |
+| `mini --server`                     | 不能开课或续接课程会话，在 Start 前说明原因                |
+| `run`、ACP、GitHub Action           | 不支持课程会话，在 Start 或创建会话前拒绝（D1 方案 A）     |
+
+没有签名通道时，`/course`、`/assistant` 只提示原因，不打开选课框；选课框与门禁对话框也不自动弹出。
+
+## mini 课程入口
+
+v2 mini 前端没有 TUI 插件，课程入口分两半：CLI（`packages/cli/src/course-entry.ts`、`mini.ts` 的 `createMiniTargets`）决定打开或续接哪个会话，移植 v1 `run/course-session.ts`；mini 前端（`packages/tui/src/mini`）负责选课框、开场白、模型授权过滤和可信提交。两个开关都打开（与 Start 路由相同）才进入课程模式；关闭时 mini 行为不变，`--course`/`--assistant` 只说明课程会话未开启，不读目录。
+
+- **可信提交：** mini 在 stdin 与 stdout 都是终端时向 `ServerConnection.resolve` 请求交互通道，只有页脚键盘提交（`RunPrompt.interactive`）经 `interactivePrompt`/`interactiveCommand` 发送，命令带 `experimental.messageID`；`--prompt`、管道输入等启动提交始终走普通 API。没有通道（`--server`、非终端 stdin）时：`--course` 与续接课程会话拒绝，新会话为普通会话，`/course` 只提示原因。
+- **新会话：** 一律经 `experimental.jolli.session.start` 开聊（与 TUI、Desktop 一致），会话 ID 由客户端生成，未获应答（传输失败、5xx、`unreachable`）时用同一 ID 重试一次；4xx 与 `refused` 是应答，`refused` 按 `startRefusalMessage` 说明。`--course` 按 id 或代码（不区分大小写）匹配，`--assistant` 按 id 或名称；未给 `--course` 时，只有一门可开课程直接用其默认助手，有真实选择时打开选课框，关闭选课框则不开会话。
+- **模型：** `--model` 必须属于 Jolli provider 且在助手授权内，否则在 Start 前拒绝；未给时依次取当前模型（`/new`）、助手默认、授权首个，均须通过同一判定。首个提示使用 Start 返回的会话实际模型。模型选择器按授权过滤：授权为空不限制，读不到授权（`null`）只列当前模型；这只是显示过滤，网关仍强制。
+- **续接：** `--continue` 选最新的**带课程**根会话，没有时拒绝；`--session` 续接的会话（或其祖先）没有课程时拒绝。续接只用新目录校验 `--model`，不因课程已关闭而拒绝；读不到目录且没有 `--model` 时授权记为 `null`。`--course`/`--assistant` 不能与 `--continue`/`--session` 同用，`--assistant` 需要 `--course`。
+- **`/new` 与 `/course`：** `/new` 每次用新目录从离开的会话重新解析课程，`prefer` 为当前模型。`/course`（别名 `/assistant`、命令面板 “Switch course”）打开页脚选课框，行按课程分组，每行一个当前可开的助手；选中后以该课程与助手开新会话。
+- **开场白：** Start 记录在会话上，不是消息；mini 在首个提示前以助手文本显示一次，重放不会画出。
+
+v1 `open` 的“`session.create` 带绑定返回 400 时用新目录重选并改走 Start”不迁移：v2 没有带绑定的普通创建，Start 是唯一的开课路径，且开课前刚读过新目录。
 
 ## 上游接缝登记
 
@@ -117,6 +135,11 @@ Core 的 `jolli.course-task.tasks` 为此新增可选字段：每个可选任务
 | tui/src/component/error-component.tsx                     | 复制堆栈                                                                        |
 | tui/src/ui/dialog-prompt.tsx                              | 描述区限高可滚动，矮终端上输入框与提交按钮始终可见（Jolli 登录链接约 265 字符） |
 | cli/script/build.ts（调用新增的 opentui-native.ts）        | 编译产物必须嵌入目标平台的 OpenTUI 原生库，否则构建失败                         |
+| tui/src/mini/runtime.ts、runtime.queue.ts                 | 选课、开场白、授权过滤；键盘提交标记为可信                                      |
+| tui/src/mini/footer.ts、footer.view.tsx 等                | 页脚选课框与 `/course`、`/assistant`                                            |
+| tui/src/mini/stream-v2.transport.ts                       | 可信提交走交互通道                                                              |
+| cli/src/mini.ts、session-target.ts                        | mini 课程选项、交互通道、`--continue` 只选课程会话                              |
+| cli/src/run/run.ts、acp/service.ts                        | 拒绝课程会话                                                                    |
 
 不要对上游 TUI 文件运行 Prettier：这些文件本身不符合本地配置，格式化会重排大量无关行。
 

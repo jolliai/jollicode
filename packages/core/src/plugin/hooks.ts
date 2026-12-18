@@ -65,6 +65,15 @@ export interface Interface {
     name: Name,
     event: Domains[Domain][Name],
   ) => Effect.Effect<Domains[Domain][Name], Failures[Domain][Name]>
+  /**
+   * Runs every matching callback of a notification hook at once, each on its own: one that fails or is still running
+   * never holds back another. Failures are logged, never returned; the caller bounds how long it waits.
+   */
+  readonly notify: <Domain extends keyof Domains, Name extends keyof Domains[Domain] & keyof Failures[Domain]>(
+    domain: Domain,
+    name: Name,
+    event: Domains[Domain][Name],
+  ) => Effect.Effect<void>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PluginHooks") {}
@@ -144,6 +153,18 @@ const layer = Layer.effect(
       return event
     })
 
+    const notify: Interface["notify"] = (domain, name, event) =>
+      Effect.forEach(
+        (callbacks.get(key(domain, name)) ?? []).filter((entry) => matches(entry, eventProviderID(event))),
+        (entry) => {
+          const result: Effect.Effect<void, Failures[typeof domain][typeof name]> = entry.callback(event)
+          return result.pipe(
+            Effect.catchCause((cause) => Effect.logWarning("plugin hook failed", { hook: key(domain, name), cause })),
+          )
+        },
+        { concurrency: "unbounded", discard: true },
+      )
+
     const matches = (entry: Entry, providerID: string | undefined) =>
       entry.options?.providerID === undefined || entry.options.providerID === providerID
     const has: Interface["has"] = (domain, name, providerID) =>
@@ -157,7 +178,7 @@ const layer = Layer.effect(
         ),
       )
 
-    return Service.of({ has, needsSessionEnvelope, register, trigger })
+    return Service.of({ has, needsSessionEnvelope, register, trigger, notify })
   }),
 )
 

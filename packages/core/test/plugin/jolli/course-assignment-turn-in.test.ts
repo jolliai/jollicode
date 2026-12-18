@@ -125,6 +125,57 @@ test("a changed assignment gets a new confirmation, and the old one is refused w
   expect(setup.gateway.sent).toBe(0)
 })
 
+// The whole assignment's turn-in confirms its own snapshot, apart from any task's hand-in preview: who handed a task in
+// for the group is part of it, and what a task's hand-in shared into the group chat is not.
+test("a group's task handed in again by a classmate refuses the turn-in confirmed before it", async () => {
+  const group = {
+    id: 3,
+    name: "Team 3",
+    members: [
+      { id: 1, name: "Ana" },
+      { id: 2, name: "Ben" },
+    ],
+    checksTurnInMembers: true as const,
+  }
+  const handedInBy = (submittedBy: number, othersSession?: true): StudentAssignment => {
+    const base = assignment("2026-10-21T10:00:00Z")
+    return {
+      ...base,
+      group,
+      parts: base.parts.map((part) =>
+        "assistantId" in part
+          ? {
+              ...part,
+              submission: {
+                attemptId: 1,
+                submittedAt: "2026-10-21T10:00:00Z",
+                submittedBy,
+                ...(othersSession ? { othersSession } : {}),
+              },
+            }
+          : part,
+      ),
+    }
+  }
+  const setup = fixture()
+  setup.gateway.current = handedInBy(1)
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const turnIn = yield* setup.make
+      const shown = yield* turnIn.status(selection, read(setup.gateway.current))
+      setup.gateway.current = handedInBy(2, true)
+      const stale = yield* turnIn.reply({ ...selection, confirmationID: confirmationOf(shown), decision: "confirm" })
+
+      return { shown, stale }
+    }),
+  )
+
+  expect(result.shown).toMatchObject({ status: "ready", lines: expect.arrayContaining(["Group: Team 3"]) })
+  expect(result.stale).toMatchObject({ status: "blocked" })
+  expect(setup.gateway.sent).toBe(0)
+})
+
 test("polling keeps a preview's confirmation, but not past ten minutes from when it was first handed out", async () => {
   const setup = fixture()
 
