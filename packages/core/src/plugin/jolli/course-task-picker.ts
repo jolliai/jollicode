@@ -15,9 +15,10 @@ export const assignmentFromGateway = Effect.fnUntraced(function* (
   course: Jolli.Course,
   now: number,
   verified: (id: Session.ID) => Effect.Effect<VerifiedTask | undefined>,
+  viewerId?: number,
 ) {
   const reads = yield* Effect.forEach(
-    taskSessionIDs(assignment).filter(Schema.is(Session.ID)),
+    taskSessionIDs(assignment, viewerId).filter(Schema.is(Session.ID)),
     (sessionID) =>
       verified(sessionID).pipe(
         Effect.map((value) => {
@@ -42,7 +43,7 @@ export const assignmentFromGateway = Effect.fnUntraced(function* (
       ),
     { concurrency: 4 },
   )
-  return projectAssignment(course, assignment, new Map(reads.filter((row) => row !== undefined)), now)
+  return projectAssignment(course, assignment, new Map(reads.filter((row) => row !== undefined)), now, viewerId)
 })
 
 export function courseTaskChoices(
@@ -139,6 +140,9 @@ function courseTaskStanding(part: Jolli.AssignmentTask) {
     kind: standing.kind,
     optional: standing.optional,
     ...(part.handedInAt ? { handedInAt: part.handedInAt } : {}),
+    ...(part.handedInAt && part.handedInByClassmate
+      ? { handedInByClassmate: true as const, ...(part.handedInByName ? { handedInByName: part.handedInByName } : {}) }
+      : {}),
     ...(part.orderWait ? { orderWait: part.orderWait } : {}),
   }
 }

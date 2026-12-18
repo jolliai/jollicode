@@ -19,9 +19,10 @@ export interface Coordinator<Key, E, Reason = never> {
    * Stops the active execution and clears its doorbell. No-op when idle. Resolves once the
    * interruption is accepted, not when cleanup settles: the execution fiber finishes its
    * finalizers and settled hook on its own time. Returns whether an active execution was
-   * interrupted.
+   * interrupted. The optional notification runs after claiming the owner and before
+   * interrupting it. No successor can start until the notification completes.
    */
-  readonly interrupt: (key: Key, reason?: Reason) => Effect.Effect<boolean>
+  readonly interrupt: (key: Key, reason?: Reason, notify?: Effect.Effect<void>) => Effect.Effect<boolean>
   /** Why the key's execution is being stopped, once `interrupt` stopped it; undefined for teardown or when running. */
   readonly interruption: (key: Key) => Reason | undefined
   /** Resolves once no execution is active for the key. Returns immediately when already idle and never starts work. */
@@ -42,6 +43,7 @@ type Execution<E, Reason> = {
   scope: Promotable
   pendingWake?: Promotable
   stopping: boolean
+  notifying?: Deferred.Deferred<void>
   interruptionReason?: Reason
 }
 
@@ -98,9 +100,13 @@ export const make = <Key, E, Reason = never>(options: {
           Effect.andThen(Effect.uninterruptible(options.started?.(key) ?? Effect.void)),
           Effect.andThen(loop(key, execution, force)),
           Effect.onExit((exit) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
               execution.owner = undefined
-            }).pipe(Effect.andThen(options.settled?.(key, exit, execution.interruptionReason) ?? Effect.void)),
+              // A drain may end naturally during a Stop hook. Keep its attempt and ownership
+              // until the hook finishes, so a late callback cannot observe its successor.
+              if (execution.notifying) yield* Deferred.await(execution.notifying)
+              if (options.settled) yield* options.settled(key, exit, execution.interruptionReason)
+            }),
           ),
           Effect.onExit((exit) => Effect.sync(() => settle(key, execution, exit))),
           Effect.exit,
@@ -143,8 +149,8 @@ export const make = <Key, E, Reason = never>(options: {
         start(key, false, scope)
       })
 
-    const interrupt = (key: Key, reason?: Reason): Effect.Effect<boolean> =>
-      Effect.sync(() => {
+    const interrupt: Coordinator<Key, E, Reason>["interrupt"] = (key, reason, notify) =>
+      Effect.gen(function* () {
         const execution = executions.get(key)
         if (execution === undefined || execution.stopping) return false
         if (execution.owner === undefined) {
@@ -159,9 +165,14 @@ export const make = <Key, E, Reason = never>(options: {
         // Wakes arriving during cleanup are new admissions and restart normally at settle.
         execution.pendingWake = undefined
         execution.interruptionReason = reason
-        // Fire and forget: nobody benefits from waiting out cleanup here, and callers like
-        // the interrupt endpoint must acknowledge immediately even when finalizers are slow.
-        fork(Fiber.interrupt(execution.owner))
+        // Interrupt only the claimed owner. Wakes during notification belong to the next execution.
+        if (notify) {
+          const done = Deferred.makeUnsafe<void>()
+          execution.notifying = done
+          yield* notify.pipe(Effect.ensuring(Deferred.succeed(done, undefined)))
+        }
+        // Acknowledge without waiting for cleanup, even when finalizers are slow.
+        if (execution.owner) fork(Fiber.interrupt(execution.owner))
         return true
       })
 

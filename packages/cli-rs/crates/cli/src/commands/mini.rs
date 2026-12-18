@@ -19,6 +19,10 @@ pub fn run(context: &Context, args: &MiniArgs) -> error::Result<()> {
     if !std::io::stdout().is_terminal() {
         return fail("opencode mini requires a TTY stdout");
     }
+    // JOLLI: course sessions need the TypeScript mini's private interactive channel, which this client lacks.
+    if args.course.is_some() || args.assistant.is_some() {
+        return fail(MINI_COURSE_MESSAGE);
+    }
     if let Some(limit) = args.replay_limit
         && limit <= 0
     {
@@ -85,6 +89,8 @@ pub fn run(context: &Context, args: &MiniArgs) -> error::Result<()> {
 }
 
 /// `fail`: the error in TS's colors on stderr, then exit 1.
+const MINI_COURSE_MESSAGE: &str = "This client does not open course sessions. Run `jollicode mini --course <id>`, `jollicode` or the Jolli Code desktop app instead.";
+
 fn fail(message: &str) -> error::Result<()> {
     eprintln!("\x1b[91m\x1b[1mError: \x1b[0m{}", opencode_ui::terminal_text(message));
     Err(Exit(1).into())

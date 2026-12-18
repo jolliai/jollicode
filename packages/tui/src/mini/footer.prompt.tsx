@@ -105,7 +105,7 @@ type Auto = RunFooterMenuItem & {
 type SlashOption = RunFooterMenuItem & {
   kind: "slash"
   name: string
-  action?: "editor" | "settings"
+  action?: "editor" | "settings" | "course"
 }
 
 type PromptOption = Auto | SlashOption
@@ -138,6 +138,9 @@ type PromptInput = {
   onExitRequest?: () => boolean
   onExit: () => void
   onSettings: () => void
+  // JOLLI: whether /course and /assistant open the course picker here, and the call that opens it.
+  course?: Accessor<boolean>
+  onCourse?: () => void
   onRows: (rows: number) => void
   onStatus: (text: string) => void
 }
@@ -339,6 +342,9 @@ export function RunPromptBody(props: {
 
 export function createPromptState(input: PromptInput): PromptState {
   const renderer = useRenderer()
+  // JOLLI: only where the course picker exists; elsewhere `/course` stays an ordinary command name.
+  const isCourseCommand = (text: string) =>
+    input.course?.() === true && ["/course", "/assistant"].includes(text.trim().toLowerCase())
   const term = useTerminalDimensions()
   const [lines, setLines] = createSignal(TEXTAREA_MIN_ROWS)
   const [statusRows, setStatusRows] = createSignal(1)
@@ -523,6 +529,17 @@ export function createPromptState(input: PromptInput): PromptState {
         description: "configure Mini transcript output",
       } satisfies SlashOption,
       { kind: "slash", name: "new", display: "/new", description: "start a new session" } satisfies SlashOption,
+      ...(input.course?.()
+        ? [
+            {
+              kind: "slash",
+              action: "course" as const,
+              name: "course",
+              display: "/course",
+              description: "start a new session in another course or with another assistant",
+            } satisfies SlashOption,
+          ]
+        : []),
       {
         kind: "slash",
         name: "compact",
@@ -1048,6 +1065,12 @@ export function createPromptState(input: PromptInput): PromptState {
         return
       }
 
+      if (next.action === "course" && !shell()) {
+        cancelAutocomplete()
+        input.onCourse?.()
+        return
+      }
+
       const cursor = area.cursorOffset
       const head = parseSlashHead(area.plainText)
       const local = !shell() && (next.name === "new" || isExitCommand(`/${next.name}`))
@@ -1378,7 +1401,8 @@ export function createPromptState(input: PromptInput): PromptState {
         isNewCommand(next.text) ||
         isCompactCommand(next.text) ||
         isExitCommand(next.text) ||
-        next.text.trim().toLowerCase() === "/settings")
+        next.text.trim().toLowerCase() === "/settings" ||
+        isCourseCommand(next.text))
     ) {
       input.onStatus("this prompt cannot be queued")
       return
@@ -1391,6 +1415,12 @@ export function createPromptState(input: PromptInput): PromptState {
     if (!command && next.mode !== "shell" && next.text.trim().toLowerCase() === "/settings") {
       resetDraft()
       input.onSettings()
+      return
+    }
+
+    if (!command && next.mode !== "shell" && isCourseCommand(next.text)) {
+      resetDraft()
+      input.onCourse?.()
       return
     }
 

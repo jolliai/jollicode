@@ -24,6 +24,11 @@ const PIPED_INPUT_GRACE: std::time::Duration = std::time::Duration::from_secs(1)
 pub fn run(context: &Context, args: &RunArgs) -> error::Result<()> {
     let json = args.format == OutputFormat::Json;
     let exit = Rc::new(Cell::new(0u8));
+    // JOLLI: refused before any server is asked, as the TypeScript `run` does (D1).
+    if args.course.is_some() || args.assistant.is_some() {
+        report(json, &exit, RUN_COURSE_MESSAGE, None);
+        return Err(crate::output::Exit(exit.get()).into());
+    }
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     tokio::task::LocalSet::new().block_on(&runtime, async {
         // A one-off run uses the background service when it is already up, but never leaves a new one running.
@@ -52,6 +57,8 @@ pub fn run(context: &Context, args: &RunArgs) -> error::Result<()> {
         code => Err(crate::output::Exit(code).into()),
     }
 }
+
+const RUN_COURSE_MESSAGE: &str = "`jollicode run` does not open or continue course sessions: it cannot tell your own typing from another program's. Open course chats in `jollicode`, `jollicode mini` or the Jolli Code desktop app.";
 
 struct Failure {
     message: String,

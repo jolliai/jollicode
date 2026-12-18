@@ -197,6 +197,44 @@ test("advancing fields reveals the new choice without a second Enter", async () 
   }
 })
 
+test("a required course confirmation shows the hand-in preview and offers only one-time approval", async () => {
+  const replies: PermissionReply[] = []
+  const app = await testRender(
+    () => (
+      <RunPermissionBody
+        request={{
+          ...permission,
+          action: "jolli_submit_task",
+          resources: ["Group: Studio", "Not shared: Ben"],
+          experimental: { confirmation: "required" },
+        }}
+        theme={RUN_THEME_FALLBACK.footer}
+        block={RUN_THEME_FALLBACK.block}
+        onReply={(reply) => void replies.push(reply)}
+      />
+    ),
+    { width: 100, height: 18, kittyKeyboard: true },
+  )
+  try {
+    await app.renderOnce()
+    const frame = app.captureCharFrame()
+    expect(frame).toContain("Submit course task")
+    expect(frame).toContain("Not shared: Ben")
+    expect(frame).not.toContain("Always allow")
+    app.mockInput.pressEnter()
+    expect(replies).toEqual([
+      {
+        sessionID: permission.sessionID,
+        requestID: permission.id,
+        decision: "once",
+        confirmation: "required",
+      },
+    ])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
 test("roomy permission prompts retain their header and padded action bar", async () => {
   const app = await testRender(
     () => (

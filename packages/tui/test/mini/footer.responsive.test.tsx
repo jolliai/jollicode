@@ -45,7 +45,7 @@ async function setup(mono = false) {
     onEditorOpen: async () => undefined,
     subscribeThemeSignal: () => () => {},
   })
-  footer.onPrompt((prompt) => prompts.push(prompt))
+  footer.onPrompt((prompt) => void prompts.push(prompt))
   footer.event({ type: "catalog", agents: [], references: [], commands: [] })
   return {
     ...app,

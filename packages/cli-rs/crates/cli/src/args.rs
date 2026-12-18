@@ -424,6 +424,9 @@ pub static ROOT: Spec = Spec::new("opencode", "OpenCode command line interface")
             CONTINUE,
             SESSION,
             Param::Flag(boolean("fork", "Fork the session when continuing")),
+            // JOLLI: course sessions open only in the TypeScript mini; this client refuses them (`commands::mini`).
+            Param::Flag(string("course", "Jolli course (id or code) for a new session")),
+            Param::Flag(string("assistant", "Assistant (id or name) in that course; defaults to the course's default")),
             Param::Flag(
                 boolean("replay", "Restore session history on resume and resize (disable with --no-replay)")
                     .count(Count::Optional),
@@ -439,6 +442,9 @@ pub static ROOT: Spec = Spec::new("opencode", "OpenCode command line interface")
             CONTINUE,
             SESSION,
             Param::Flag(boolean("fork", "Fork the session before continuing")),
+            // JOLLI: accepted only to refuse with a reason, as the TypeScript `run` does.
+            Param::Flag(string("course", "Not supported: use mini").hidden()),
+            Param::Flag(string("assistant", "Not supported: use mini").hidden()),
             Param::Flag(Flag {
                 metavar: Some("name"),
                 optional_value: Some(""),
@@ -816,6 +822,8 @@ pub struct MiniArgs {
     pub continue_: bool,
     pub session: Option<String>,
     pub fork: bool,
+    pub course: Option<String>,
+    pub assistant: Option<String>,
     pub replay: bool,
     pub no_replay: bool,
     pub replay_limit: Option<i64>,
@@ -840,6 +848,8 @@ pub struct RunArgs {
     pub continue_: bool,
     pub session: Option<String>,
     pub fork: bool,
+    pub course: Option<String>,
+    pub assistant: Option<String>,
     /// `Some("")` for `-w` without a name.
     pub worktree: Option<String>,
     pub model: Option<String>,
@@ -1085,6 +1095,8 @@ fn command(path: &[&str], v: &mut Values) -> Option<Command> {
                 continue_: v.flag("continue"),
                 session: v.string("session"),
                 fork: v.flag("fork"),
+                course: v.string("course"),
+                assistant: v.string("assistant"),
                 replay: replay == Some(true),
                 no_replay: replay == Some(false),
                 replay_limit: v.int("replay-limit"),
@@ -1098,6 +1110,8 @@ fn command(path: &[&str], v: &mut Values) -> Option<Command> {
             continue_: v.flag("continue"),
             session: v.string("session"),
             fork: v.flag("fork"),
+            course: v.string("course"),
+            assistant: v.string("assistant"),
             worktree: v.string("worktree"),
             model: v.string("model"),
             agent: v.string("agent"),

@@ -7,6 +7,7 @@ import type {
   SessionMessageAssistantTool,
   SessionMessageInfo,
   SessionMessageUser,
+  SessionModelSelected,
   SessionInboxInfo,
 } from "@opencode/client/promise"
 import { ClientError } from "@opencode/client/promise"
@@ -28,6 +29,7 @@ import type {
   MiniPermissionRequest,
   MiniFormRequest,
   FooterQueuedPrompt,
+  MiniInteractive,
   RunFilePart,
   RunInput,
   RunDelivery,
@@ -55,10 +57,13 @@ type StreamInput = {
   footer: FooterApi
   onCommit?: (commit: StreamCommit) => void
   onSessionTitle?: (title: string) => void
+  onSessionModel?: (data: SessionModelSelected["data"]) => void
   trace?: Trace
   signal?: AbortSignal
   onCatalogRefresh?: (signal?: AbortSignal) => unknown | Promise<unknown>
   contextLimit?: (model: NonNullable<RunInput["model"]>) => number | undefined
+  // JOLLI: the private interactive channel, for prompts typed at the keyboard.
+  interactive?: MiniInteractive
 }
 
 export type SessionTurnInput = {
@@ -1040,8 +1045,7 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
     if (!current(attempt)) return
     const client = attempt.client
     if (catalogEvents.has(event.type)) {
-      if (input.location && event.location && event.location.directory !== input.location.directory)
-        return
+      if (input.location && event.location && event.location.directory !== input.location.directory) return
       void refreshCatalog(attempt)
       return
     }
@@ -1066,6 +1070,10 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
     }
     input.trace?.write("recv.event", event)
     subagents.main(client, event, attempt.signal)
+    if (event.type === "session.model.selected") {
+      input.onSessionModel?.(event.data)
+      return
+    }
     if (event.type === "session.renamed") {
       input.onSessionTitle?.(event.data.title)
       return
@@ -1771,9 +1779,12 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
     const attachments = await prepareAttachments(next, command ? "command" : "prompt", input.readTextFile)
     const agents = promptAgents(next)
     const skills = promptSkills(next)
+    // JOLLI: a keyboard submission goes through the private channel, which vouches for the student's typing; a startup
+    // or piped prompt never does.
+    const signed = next.prompt.interactive ? input.interactive : undefined
     if (!command) {
-      input.trace?.write("send.prompt", { sessionID: input.sessionID, messageID, delivery })
-      return client.session.prompt(
+      input.trace?.write("send.prompt", { sessionID: input.sessionID, messageID, delivery, interactive: !!signed })
+      return (signed?.prompt ?? client.session.prompt)(
         {
           sessionID: input.sessionID,
           id: messageID,
@@ -1787,8 +1798,14 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
       )
     }
 
-    input.trace?.write("send.command", { sessionID: input.sessionID, messageID, command: command.name, delivery })
-    return client.session.command(
+    input.trace?.write("send.command", {
+      sessionID: input.sessionID,
+      messageID,
+      command: command.name,
+      delivery,
+      interactive: !!signed,
+    })
+    return (signed?.command ?? client.session.command)(
       {
         sessionID: input.sessionID,
         name: command.name,
@@ -1797,6 +1814,7 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
         agents: agents.length ? agents : undefined,
         skills: skills.length ? skills : undefined,
         delivery,
+        experimental: signed ? { messageID } : undefined,
       },
       { signal: next.signal },
     )

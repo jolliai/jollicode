@@ -165,8 +165,11 @@ export function RunPermissionBody(props: {
       foregroundColor: props.theme.line,
     },
   }))
+  const required = () => props.request.experimental?.confirmation === "required"
   const opts = createMemo(() =>
-    permissionOptions(stage()).filter((option) => option !== "always" || (props.request.save?.length ?? 0) > 0),
+    permissionOptions(stage()).filter(
+      (option) => option !== "always" || (!required() && (props.request.save?.length ?? 0) > 0),
+    ),
   )
   const busy = createMemo(() => state().submitting)
   const controlsWidth = () => opts().reduce((total, option) => total + stringWidth(permissionLabel(option)) + 3, -1)
@@ -213,7 +216,7 @@ export function RunPermissionBody(props: {
     }))
 
     try {
-      await props.onReply(next)
+      await props.onReply(required() ? { ...next, confirmation: "required" } : next)
     } catch {
       setState((prev) => ({
         ...prev,

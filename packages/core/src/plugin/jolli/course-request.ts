@@ -6,6 +6,7 @@ import {
   jolliCodingAgentHeaders,
 } from "@opencode/jolli/coding-headers"
 import { isSupportedProtocol, providerIdFor, type SupportedProtocol } from "@opencode/jolli/gateway-config"
+import { revertBatch, settledRevisions } from "@opencode/jolli/reverted-from"
 import { today, projectCatalog, runnableModels } from "@opencode/jolli/catalog"
 import { courseById, isModelAllowed, windowPhase } from "@opencode/jolli/lookup"
 import { CourseSkillHistory } from "@opencode/jolli/skill-history"
@@ -18,7 +19,8 @@ import type { Session } from "@opencode/schema/session"
 import type { CourseBinding } from "@opencode/jolli/binding"
 import type { SessionRequestEnvelope } from "@opencode/plugin/effect/session"
 import { SessionMessage } from "@opencode/schema/session-message"
-import { AIError, InvalidRequestError } from "@opencode/ai/effect"
+import { AIError, InvalidRequestError, type LLMRequest } from "@opencode/ai/effect"
+import { ToolCallID } from "@opencode/ai/protocols/tool-call-id"
 import { Cause, Clock, Effect } from "effect"
 import type { HttpClientRequest } from "effect/http"
 import type { Database } from "../../database/database.js"
@@ -48,6 +50,8 @@ import {
 } from "./course-model-switch.js"
 import { hiddenTurn, overflowReplay, remember } from "./course-turn.js"
 import { JolliSourceRequest } from "./source-request.js"
+import { JolliRevertQueue } from "./revert-queue.js"
+import type { JolliCodingAttempts } from "./coding-attempt-stop.js"
 import { courseWireJson, courseWireUserText } from "./course-wire-json.js"
 import { JolliCourseRequestError } from "./transport.js"
 
@@ -87,6 +91,17 @@ function feedbackBlocks(protocol: SupportedProtocol, body: Readonly<Record<strin
         : []
     })
   })
+}
+
+/**
+ * The call IDs this protocol's encoder writes: the gateway pairs each tool report entry by one of them. `undefined`
+ * when the request carries none for the call, which then stays unknown.
+ */
+function wireCallID(protocol: SupportedProtocol, model: LLMRequest["model"]): (id: string) => string | undefined {
+  if (protocol === "anthropic") return ToolCallID.anthropic
+  if (protocol === "openai-compatible") return ToolCallID.openAIChat(model)
+  if (protocol === "google") return ToolCallID.gemini(model)
+  return (id) => id
 }
 
 function pathMatches(url: string, baseURL: string, protocol: SupportedProtocol, model: string, kind: string) {
@@ -364,6 +379,8 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
     readonly identity: AccountIdentity
     readonly owners: JolliCourseOwner.Service["Service"]
     readonly mcp?: Pick<Mcp.Interface, "tools">
+    /** Keeps the attempt a course step runs as, so an explicit Stop can report it. */
+    readonly recordAttempt?: (attempt: JolliCodingAttempts.Attempt) => Effect.Effect<void>
     readonly egress?: {
       readonly service: Pick<JolliCourseEgress.Service["Service"], "accepted"> &
         Partial<Pick<JolliCourseEgress.Service["Service"], "declaration">>
@@ -579,12 +596,22 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
     new Map(catalog.map((tool) => [McpTool.name(tool.server, tool.name), McpTool.namespace(tool.server)])),
   )
   const lastAssistant = current.request.messages.findLast((message) => message.role === "assistant" && message.id)
-  const previous = lastAssistant?.id
-    ? yield* options.store.messageWithRefs(SessionMessage.ID.make(lastAssistant.id))
-    : undefined
+  // Retries trim unfinished tool inputs. Only report calls retained in the prepared request.
+  const calls = new Set(lastAssistant?.content.flatMap((part) => (part.type === "tool-call" ? [part.id] : [])))
+  const previous =
+    lastAssistant?.id && calls.size
+      ? yield* options.store.messageWithRefs(SessionMessage.ID.make(lastAssistant.id))
+      : undefined
+  // The batch is captured once: the reply may settle only what this request carried, never a later cut.
+  const revert = revertBatch(yield* JolliRevertQueue.pending(options.database, envelope.session.id))
   const headers = jolliCodingAgentHeaders({
     ...mcp,
-    toolErrors: JolliCourseToolRules.toolErrors(previous?.message.type === "assistant" ? previous.message : undefined),
+    ...JolliCourseToolRules.toolReport(
+      previous?.message.type === "assistant"
+        ? { content: previous.message.content.filter((part) => part.type === "tool" && calls.has(part.id)) }
+        : undefined,
+      wireCallID(model.protocol, current.request.model),
+    ),
     ...target,
     parentSessionID: envelope.session.parentID,
     turnID,
@@ -595,6 +622,7 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
     modelID: current.model.id,
     egressGuard,
     command: command && command.length <= 160 ? command : undefined,
+    revert,
   })
   const evidence = egress && requestEvidence(model.protocol, wire.body, declared, !!(fork || envelope.session.parentID))
   const reports = egress && envelope.session.parentID ? reportInputs(envelope, declared.agent) : undefined
@@ -615,8 +643,24 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
           command,
         }
       : undefined
+  if (options.recordAttempt)
+    yield* options.recordAttempt({
+      sessionID: envelope.session.id,
+      executionID: execution.id,
+      org: binding.target.org,
+      turnId: turnID,
+      clientAttemptId: clientAttemptID,
+    })
   return {
     scope: binding.target.org,
+    receipt: revert
+      ? (status: number, headers: Readonly<Record<string, string>>) =>
+          JolliRevertQueue.acknowledge(
+            options.database,
+            envelope.session.id,
+            settledRevisions(revert, headers, status >= 200 && status < 300),
+          )
+      : undefined,
     observe: (status: number, headers: Readonly<Record<string, string>>, currentAccount: Effect.Effect<boolean>) =>
       Effect.gen(function* () {
         const validates = (model: Model.Ref) =>

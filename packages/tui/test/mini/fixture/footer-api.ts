@@ -1,7 +1,7 @@
 import type { FooterApi, FooterEvent, RunPrompt, StreamCommit } from "../../../src/mini/types"
 
 export function createFooterApiFixture(input: { events?: FooterEvent[]; commits?: StreamCommit[] } = {}) {
-  const prompts = new Set<(input: RunPrompt) => void>()
+  const prompts = new Set<(input: RunPrompt) => void | false>()
   const closes = new Set<() => void>()
   let ready!: () => void
   const promptReady = new Promise<void>((resolve) => {
@@ -62,7 +62,7 @@ export function createFooterApiFixture(input: { events?: FooterEvent[]; commits?
         typeof text === "string"
           ? { text, parts: [], ...(mode ? { mode } : {}), ...(delivery ? { delivery } : {}) }
           : text
-      for (const fn of [...prompts]) fn(prompt)
+      for (const fn of [...prompts]) if (fn(prompt) === false) return false
       return true
     },
   }

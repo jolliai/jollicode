@@ -34,6 +34,7 @@ import * as Cache from "./utils/cache.js"
 import { claudeVersion, supportsThinkingBlockBinding, THINKING_BINDING_BETA } from "./utils/claude-model.js"
 import { Lifecycle } from "./utils/lifecycle.js"
 import { ToolStream } from "./utils/tool-stream.js"
+import { ToolCallID } from "./utils/tool-call-id.js"
 
 const ADAPTER = "anthropic-messages"
 export const DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
@@ -595,18 +596,16 @@ const lowerToolChoice = (toolChoice: NonNullable<LLMRequest["toolChoice"]>) =>
     }),
   })
 
-const scrubToolCallID = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, "_")
-
 const lowerToolCall = (part: ToolCallPart): AnthropicToolUseBlock => ({
   type: "tool_use",
-  id: scrubToolCallID(part.id),
+  id: ToolCallID.anthropic(part.id),
   name: part.name,
   input: part.input,
 })
 
 const lowerServerToolCall = (part: ToolCallPart): AnthropicServerToolUseBlock => ({
   type: "server_tool_use",
-  id: scrubToolCallID(part.id),
+  id: ToolCallID.anthropic(part.id),
   name: part.name,
   input: part.input,
 })
@@ -630,7 +629,7 @@ const lowerServerToolResult = Effect.fnUntraced(function* (part: ToolResultPart,
   const payload = part.providerMetadata?.[providerMetadataKey]?.["result"] ?? part.result.value
   return {
     type: wireType,
-    tool_use_id: scrubToolCallID(part.id),
+    tool_use_id: ToolCallID.anthropic(part.id),
     content: payload,
   } satisfies AnthropicServerToolResultBlock
 })
@@ -945,7 +944,7 @@ const lowerMessages = Effect.fnUntraced(function* (request: LLMRequest, breakpoi
     for (const part of message.content) {
       content.push({
         type: "tool_result",
-        tool_use_id: scrubToolCallID(part.id),
+        tool_use_id: ToolCallID.anthropic(part.id),
         content: yield* lowerToolResultContent(part, request),
         is_error: part.result.type === "error" ? true : undefined,
         cache_control: cacheControl(breakpoints, part.cache),

@@ -685,3 +685,230 @@ it.live("passes force-refresh through the directory boundary and rejects ordinar
     expect(data.requests).toHaveLength(0)
   }),
 )
+
+/** Team 3's assignment as the gateway answers Ana (1): Task 1 hers, Task 2 Ben's own session, Task 3 by Ben (2). */
+const groupAssignment = (() => {
+  const part = (id: number, attempts: unknown[], submission: unknown) => ({
+    id,
+    kind: "agent",
+    assistantId: 8,
+    assistantName: "Tutor",
+    assistantBlurb: "",
+    assistantStatus: "live",
+    turnIn: { transcript: true, summary: false, reflection: false },
+    reflectionPrompt: null,
+    workedIn: "jolli_code",
+    attempts,
+    submission,
+    owed: true,
+  })
+  const at = "2026-10-22T10:00:00Z"
+  return {
+    id: 1,
+    courseId: 7,
+    title: "Group lab",
+    description: "",
+    opensAt: null,
+    dueAt: null,
+    stopAtDue: false,
+    status: "published",
+    progress: { state: "in_progress", partsSubmitted: 3, partsTotal: 3, turnedInAt: null },
+    authorName: "Teacher",
+    group: {
+      id: 3,
+      name: "Team 3",
+      members: [
+        { id: 1, name: "Ana" },
+        { id: 2, name: "Ben" },
+      ],
+    },
+    parts: [
+      part(2, [{ id: 1, conversationId: "ses_ana", countedAt: null, startedBy: 1 }], {
+        attemptId: 1,
+        submittedAt: at,
+        submittedBy: 1,
+        submittedByName: "Ana",
+      }),
+      part(3, [], { attemptId: 9, submittedAt: at, submittedBy: 2, submittedByName: "Ben", othersSession: true }),
+      part(4, [], { attemptId: 8, submittedAt: at, submittedBy: 2, submittedByName: "Ben" }),
+    ],
+  }
+})()
+
+const groupTasks = Effect.fn(function* (
+  data: Effect.Success<typeof fixture>,
+  profile: (request: HttpClientRequest.HttpClientRequest) => Response,
+  reads: string[],
+) {
+  const flags = yield* Flag.Service
+  const host = yield* JolliHost.Service
+  return yield* JolliCourseTaskEntry.Service.pipe(
+    Effect.provide(JolliCourseTaskEntry.layer, { local: true }),
+    Effect.provide(LayerNode.compile(Git.node)),
+    Effect.provideService(JolliCourseTaskBinding.Service, () => Effect.succeed(undefined)),
+    Effect.provideService(PermissionConstraints.ConfirmationChannel, true),
+    Effect.provideService(Flag.Service, { ...flags, enabled: () => Effect.succeed(true) }),
+    Effect.provideService(JolliAuth.Service, data.auth),
+    Effect.provideService(JolliHost.Service, {
+      ...host,
+      load: () =>
+        Effect.succeed({
+          identity: data.state.identity ?? identity,
+          generation: "fixture",
+          catalog: data.state.catalog ?? catalog,
+        }),
+    }),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make((request) =>
+        Effect.sync(() => {
+          const pathname = new URL(request.url).pathname
+          reads.push(pathname)
+          return HttpClientResponse.fromWeb(
+            request,
+            pathname === "/api/profile" ? profile(request) : Response.json(groupAssignment),
+          )
+        }),
+      ),
+    ),
+  )
+})
+
+const whichGroupAssignment = { courseId: binding.courseId, assignmentId: "shared:math:1" }
+
+it.live("tells the viewer's own group hand-in from a classmate's by id, reading the profile once", () =>
+  Effect.gen(function* () {
+    const data = yield* fixture
+    const reads: string[] = []
+    const tasks = yield* groupTasks(data, () => Response.json({ userId: 1 }), reads)
+    const answer = yield* tasks.tasks(whichGroupAssignment).pipe(Effect.provideService(Rpc.Interactive, true))
+    if (!("tasks" in answer)) return yield* Effect.die(answer.error)
+    expect(answer.group).toEqual({
+      id: 3,
+      lines: ["Group: Team 3", "Members (2): Ana, Ben"],
+      submitted: ["Task 1 · Handed in", "Task 2 · Handed in by Ben", "Task 3 · Handed in by Ben"],
+    })
+    expect(answer.unavailable?.map((listing) => listing.standing)).toEqual([
+      { kind: "handed-in", optional: false, handedInAt: "2026-10-22T10:00:00Z" },
+      {
+        kind: "handed-in",
+        optional: false,
+        handedInAt: "2026-10-22T10:00:00Z",
+        handedInByClassmate: true,
+        handedInByName: "Ben",
+      },
+      {
+        kind: "handed-in",
+        optional: false,
+        handedInAt: "2026-10-22T10:00:00Z",
+        handedInByClassmate: true,
+        handedInByName: "Ben",
+      },
+    ])
+    yield* tasks.tasks(whichGroupAssignment).pipe(Effect.provideService(Rpc.Interactive, true))
+    expect(reads.filter((path) => path === "/api/profile")).toHaveLength(1)
+  }),
+)
+
+it.live("with the viewer unknown, names a classmate only from the gateway's mark, and waits before asking again", () =>
+  Effect.gen(function* () {
+    const data = yield* fixture
+    const reads: string[] = []
+    const tasks = yield* groupTasks(data, () => Response.json({ error: "missing" }, { status: 404 }), reads)
+    const answer = yield* tasks.tasks(whichGroupAssignment).pipe(Effect.provideService(Rpc.Interactive, true))
+    if (!("tasks" in answer)) return yield* Effect.die(answer.error)
+    expect(answer.group?.submitted).toEqual(["Task 1 · Handed in", "Task 2 · Handed in by Ben", "Task 3 · Handed in"])
+    yield* tasks.tasks(whichGroupAssignment).pipe(Effect.provideService(Rpc.Interactive, true))
+    expect(reads.filter((path) => path === "/api/profile")).toHaveLength(1)
+  }),
+)
+
+// The same Math course 7, once in the home organization (bare ids) and once in another one.
+const homeCatalog: CatalogSnapshot = {
+  ...catalog,
+  courses: [...catalog.courses, { ...catalog.courses[0], org: undefined }],
+}
+const whichHomeGroupAssignment = { courseId: "7", assignmentId: "1" }
+// Ana is member 1 at home and member 2 in shared:math, where Ben is member 1: each organization numbers from 1.
+const profileByOrg = (request: HttpClientRequest.HttpClientRequest) =>
+  Response.json({ userId: request.headers["x-org-slug"] === "math" ? 2 : 1 })
+
+it.live("takes a numeric credential subject as the home viewer without reading the profile", () =>
+  Effect.gen(function* () {
+    const data = yield* fixture
+    data.state.identity = { ...identity, subject: "2" }
+    data.state.catalog = homeCatalog
+    const reads: string[] = []
+    const tasks = yield* groupTasks(data, () => Response.json({ userId: 1 }), reads)
+    const answer = yield* tasks.tasks(whichHomeGroupAssignment).pipe(Effect.provideService(Rpc.Interactive, true))
+    if (!("tasks" in answer)) return yield* Effect.die(answer.error)
+    // Read as Ben: Ana's hand-in is a classmate's and his own reads plainly. (Task 2's mark is the answer to Ana.)
+    expect([answer.group?.submitted[0], answer.group?.submitted[2]]).toEqual([
+      "Task 1 · Handed in by Ana",
+      "Task 3 · Handed in",
+    ])
+    expect(reads).not.toContain("/api/profile")
+  }),
+)
+
+it.live("reads the viewer in another organization from that organization's profile, kept per organization", () =>
+  Effect.gen(function* () {
+    const data = yield* fixture
+    // The subject is the home id; in shared:math it would name someone else.
+    data.state.identity = { ...identity, subject: "1" }
+    data.state.catalog = homeCatalog
+    const reads: string[] = []
+    const scopes: (string | undefined)[] = []
+    const tasks = yield* groupTasks(
+      data,
+      (request) => {
+        scopes.push(request.headers["x-org-slug"])
+        return profileByOrg(request)
+      },
+      reads,
+    )
+    const read = (which: typeof whichGroupAssignment) =>
+      tasks.tasks(which).pipe(
+        Effect.provideService(Rpc.Interactive, true),
+        Effect.flatMap((answer) => ("tasks" in answer ? Effect.succeed(answer) : Effect.die(answer.error))),
+      )
+    // In shared:math the viewer is member 2 (Ben there), not the home subject 1.
+    expect((yield* read(whichGroupAssignment)).group?.submitted).toEqual([
+      "Task 1 · Handed in by Ana",
+      "Task 2 · Handed in by Ben",
+      "Task 3 · Handed in",
+    ])
+    expect(scopes).toEqual(["math"])
+    // At home the subject is the viewer, so no profile is read; shared:math's profile stays cached.
+    expect((yield* read(whichHomeGroupAssignment)).group?.submitted[0]).toBe("Task 1 · Handed in")
+    yield* read(whichGroupAssignment)
+    expect(scopes).toEqual(["math"])
+  }),
+)
+
+it.live("keeps a profile-read viewer per organization, never reusing one organization's id in another", () =>
+  Effect.gen(function* () {
+    const data = yield* fixture
+    data.state.catalog = homeCatalog
+    const reads: string[] = []
+    const scopes: (string | undefined)[] = []
+    const tasks = yield* groupTasks(
+      data,
+      (request) => {
+        scopes.push(request.headers["x-org-slug"])
+        return profileByOrg(request)
+      },
+      reads,
+    )
+    const read = (which: typeof whichGroupAssignment) =>
+      tasks.tasks(which).pipe(
+        Effect.provideService(Rpc.Interactive, true),
+        Effect.flatMap((answer) => ("tasks" in answer ? Effect.succeed(answer) : Effect.die(answer.error))),
+      )
+    expect((yield* read(whichHomeGroupAssignment)).group?.submitted[0]).toBe("Task 1 · Handed in")
+    expect((yield* read(whichGroupAssignment)).group?.submitted[0]).toBe("Task 1 · Handed in by Ana")
+    yield* read(whichHomeGroupAssignment)
+    yield* read(whichGroupAssignment)
+    expect(scopes).toEqual([undefined, "math"])
+  }),
+)

@@ -3,6 +3,7 @@
 // per-account memory that only a client has.
 import { sameBinding, type CourseBinding } from "@opencode/jolli/binding"
 import { Lookup } from "@opencode/jolli/lookup"
+import { BLOCKED_REASON } from "@opencode/jolli/refusal"
 import type { Jolli } from "@opencode/schema/jolli"
 import { Brand } from "@opencode/util/brand"
 import { createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js"
@@ -36,16 +37,6 @@ export type CourseStoreInput = {
   readonly session: () => { readonly id: string; readonly binding?: CourseBinding } | undefined
   readonly remembered: readonly [Store<RememberedCourses>, (mutation: (draft: RememberedCourses) => void) => unknown]
   readonly clock?: Clock
-}
-
-// Each sentence leads to a different next step, so the codes are not collapsed into one "unavailable".
-const BLOCKED_REASON: Record<Lookup.CourseBlockedReason, string> = {
-  draft: "not published yet",
-  "not-yet": "not started yet",
-  ended: "ended",
-  archived: "archived",
-  "no-assistants": "no assistants yet",
-  "no-open-assistants": "no assistants open right now",
 }
 
 // A shared lab machine sees a new student every hour; the cap keeps the file small.

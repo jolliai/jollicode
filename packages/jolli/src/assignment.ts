@@ -223,12 +223,19 @@ export type LocalSession = { readonly directory: string; readonly updated: numbe
  *
  * ⚠ THE HANDED-IN SESSION IS NAMED BY ID, so a session's header can say "Handed in" by comparing its
  * own id rather than asking anything else.
+ *
+ * ⚠ AT GROUP WORK, ONLY THE VIEWER'S OWN SESSIONS ARE THEIRS TO CONTINUE. The gateway lists only the viewer's own
+ * sessions at a group's task, and the handed-in one only when it is theirs, so `handedInSessionID` is null when a
+ * classmate handed in: `handedInByClassmate` says so, and `handedInByName` who. The viewer filter here is a second
+ * guard, for a gateway that lists more. `viewerId` is the signed-in user's id; without it every listed session counts,
+ * and a hand-in is a classmate's only when the gateway marks it as another member's session.
  */
 export function projectAssignment(
   course: StudentCourse,
   assignment: StudentAssignment,
   locals: ReadonlyMap<string, LocalSession>,
   now: number,
+  viewerId?: number,
 ): Jolli.Assignment {
   // A task's assistant lives in its course's org, so its id names that org as the course's does.
   const org = parseOrgScopedId(course.id)?.org
@@ -255,6 +262,7 @@ export function projectAssignment(
         ...(stopped && { workBlocked: true }),
         handedInAt: part.submission?.submittedAt ?? null,
         handedInSessionID: null,
+        ...classmateFields(classmateHandIn(assignment.group, part.submission, viewerId)),
         owed: part.owed,
         ...(part.optional && { optional: true }),
         ...orderWaitOf(part.orderWait),
@@ -267,9 +275,12 @@ export function projectAssignment(
     const completionKind = part.submission?.completionKind ?? "hand_in"
     const handedIn =
       completionKind === "hand_in" && part.submission
-        ? part.attempts.find((attempt) => attempt.id === part.submission?.attemptId)
+        ? part.attempts.find((attempt) => attempt.id === part.submission?.attemptId && isOwnAttempt(attempt, viewerId))
         : undefined
-    const sessions = place === "jolli_code" ? part.attempts.map((attempt) => attempt.conversationId) : []
+    const sessions =
+      place === "jolli_code"
+        ? part.attempts.filter((attempt) => isOwnAttempt(attempt, viewerId)).map((attempt) => attempt.conversationId)
+        : []
     const here = sessions
       .flatMap((sessionID) => {
         const found = locals.get(sessionID)
@@ -295,6 +306,7 @@ export function projectAssignment(
         : {}),
       handedInAt: part.submission?.submittedAt ?? null,
       handedInSessionID: place === "jolli_code" ? (handedIn?.conversationId ?? null) : null,
+      ...classmateFields(classmateHandIn(assignment.group, part.submission, viewerId)),
       owed: part.owed,
       ...(part.optional && { optional: true }),
       ...orderWaitOf(part.orderWait),
@@ -333,12 +345,68 @@ function isRequired(task: Pick<Jolli.AssignmentTask, "owed" | "optional">) {
   return task.owed && task.optional !== true
 }
 
-/** Every session id the assignment's Jolli Code tasks were started under, for the local lookup. */
-export function taskSessionIDs(assignment: StudentAssignment) {
+/**
+ * Every session id the assignment's Jolli Code tasks were started under, for the local lookup: at group work only the
+ * viewer's own, since another member's session is on their machine.
+ */
+export function taskSessionIDs(assignment: StudentAssignment, viewerId?: number) {
   return assignment.parts
     .filter(isAgentPart)
     .filter((part) => part.workedIn === "jolli_code")
-    .flatMap((part) => part.attempts.map((attempt) => attempt.conversationId))
+    .flatMap((part) =>
+      part.attempts.filter((attempt) => isOwnAttempt(attempt, viewerId)).map((attempt) => attempt.conversationId),
+    )
+}
+
+/**
+ * Whether an attempt is the viewer's: any at an individual's task, only those they started at a group's. A missing
+ * viewer or a missing `startedBy` (an older gateway, an individual's task) cannot tell, so the session counts.
+ */
+function isOwnAttempt(attempt: { readonly startedBy?: number | null }, viewerId: number | undefined) {
+  return (
+    viewerId === undefined ||
+    attempt.startedBy === undefined ||
+    attempt.startedBy === null ||
+    attempt.startedBy === viewerId
+  )
+}
+
+type Submission = {
+  readonly submittedBy?: number | null
+  readonly submittedByName?: string | null
+  readonly othersSession?: boolean
+}
+
+/**
+ * WHETHER A CLASSMATE HANDED A PART IN, AND WHO: undefined for the viewer's own and for one whose owner can't be told.
+ *
+ * ⚠ BY ID, NEVER BY NAME. The gateway's `othersSession` says so outright for a member's own Jolli Code session;
+ * otherwise the viewer's id decides, and an unknown viewer (their profile could not be read) is told of no classmate
+ * rather than shown their own hand-in as one. The gateway names the member, who may have left the group since; the
+ * group's list is the fallback for an older gateway. Its null — a nameless or deactivated account — is its word, not
+ * a gap the list fills, and a classmate without a name is still a classmate.
+ */
+export function classmateHandIn(
+  group: StudentAssignment["group"],
+  submission: Submission | null | undefined,
+  viewerId: number | undefined,
+) {
+  if (!submission) return undefined
+  const submittedBy = group ? submission.submittedBy : undefined
+  const byClassmate =
+    submission.othersSession === true ||
+    (viewerId !== undefined && submittedBy !== undefined && submittedBy !== null && submittedBy !== viewerId)
+  if (!byClassmate) return undefined
+  const name =
+    submission.submittedByName !== undefined
+      ? submission.submittedByName
+      : group?.members.find((member) => member.id === submittedBy)?.name
+  return { name: name || undefined }
+}
+
+function classmateFields(classmate: ReturnType<typeof classmateHandIn>) {
+  if (!classmate) return {}
+  return { handedInByClassmate: true as const, ...(classmate.name ? { handedInByName: classmate.name } : {}) }
 }
 
 /** The current task mode comes from its delivery settings, independently of a prior receipt. */
@@ -548,4 +616,67 @@ export function turnInLines(assignment: Jolli.Assignment, locale?: string): stri
 export function assignmentGroupLines(group: NonNullable<StudentAssignment["group"]>): string[] {
   const names = group.members.flatMap((member) => (member.name ? [member.name] : []))
   return [`Group: ${group.name}`, `Members (${group.members.length}): ${names.join(", ") || "Names unavailable"}`]
+}
+
+/**
+ * AT A GROUP'S TASK, WHAT A HAND-IN TAKES BEYOND THIS SESSION: whom it is handed in for, what was written in the group
+ * chat and the sessions shared into it, each session that goes in as it stood rather than as it stands, and who shared
+ * none. Nothing for an individual's task, or from a gateway that names no group; only whom it is for from one that names
+ * the group but not what it shares (`sharedSessions` absent), which hands in nothing beside the session.
+ *
+ * ⚠ NEVER A REFUSAL. A member who shared nothing, or wrote on after their session was frozen, is told, not waited for:
+ * the group decides who hands in and when.
+ */
+export function handInGroupLines(preview: HandInPreview): string[] {
+  const group = preview.group
+  if (!group) return []
+  const shared = preview.sharedSessions
+  if (shared === undefined) return assignmentGroupLines(group)
+  // One name per person, by id: two members of the same name, or two without one, are still two.
+  const owners = [
+    ...new Map(
+      shared.map((session) => [
+        session.ownerId,
+        session.yours === true ? "you" : session.ownerName || "a group member",
+      ]),
+    ).values(),
+  ]
+  const nameOf = (id: number) => group.members.find((member) => member.id === id)?.name || "a group member"
+  const sharing = [
+    owners.length > 0
+      ? `With it, as they stand when it is handed in: what was written in the group chat, and ${shared.length === 1 ? "the session" : "the sessions"} ${listed(owners)} shared`
+      : "With it, as it stands when it is handed in: what was written in the group chat",
+    // Every frozen one, with nothing written since too: its owner may write while this request is open, and that goes
+    // no further than the freeze either.
+    ...shared
+      .filter((session) => session.state !== "live")
+      .map((session) => {
+        const count = session.newerMessages ?? 0
+        const whose = session.yours === true ? "Your" : `${session.ownerName || "A group member"}'s`
+        const title = session.title ? ` “${session.title}”` : ""
+        const at = session.frozenAt ? ` on ${shownInstant(session.frozenAt)}` : ""
+        const sharer = session.yours === true ? "you share" : `${session.ownerName || "its owner"} shares`
+        const left =
+          count > 0
+            ? `${count} newer ${count === 1 ? "message is" : "messages are"} left out`
+            : "anything written in it after that is left out"
+        return `${whose} session${title} goes in as it stood${at}: ${left} unless ${sharer} it again`
+      }),
+    ...(preview.notShared && preview.notShared.length > 0
+      ? [`Not shared: ${listed(preview.notShared.map(nameOf))} (only their messages in the group chat go with it)`]
+      : []),
+  ]
+  return [...assignmentGroupLines(group), ...sharing.map(clip)]
+}
+
+/** "Ana", "Ana and Ben", "Ana, Ben and Chen". */
+function listed(names: readonly string[]) {
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
+}
+
+/** "Dec 8, 2:00 PM", on this machine's clock; an instant that does not parse is shown as it came. */
+function shownInstant(iso: string) {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return date.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
 }

@@ -304,3 +304,42 @@ it.live("does not join its own refresh when a pre-publication check discovers an
     true,
   ),
 )
+
+it.live("reports a stopped attempt in its org, renews a refused token once and never fails the caller", () => {
+  const seen: string[] = []
+  const state = { refused: 0, status: 204 }
+  return withHost(
+    Effect.gen(function* () {
+      const auth = yield* JolliAuth.Service
+      yield* login
+      const host = Context.get(
+        yield* Layer.build(JolliHost.layer()).pipe(
+          Effect.provideService(JolliAuth.Service, {
+            ...auth,
+            refused: () =>
+              Effect.sync(() => {
+                state.refused++
+                return undefined
+              }),
+          }),
+        ),
+        JolliHost.Service,
+      )
+      const account = yield* auth.request()
+      if (!account || !host.cancelAttempt) return yield* Effect.die("Expected fixture account and cancel support")
+      const attempt = { turnId: "msg_turn", clientAttemptId: "attempt" }
+      yield* host.cancelAttempt(account.identity, { tenantSlug: "shared", orgSlug: "math" }, "ses_stop", attempt)
+      expect(seen).toEqual(["/api/agent/convos/ses_stop/coding-attempts/cancel"])
+      state.status = 401
+      yield* host.cancelAttempt(account.identity, undefined, "ses_stop", attempt)
+      expect(state.refused).toBe(1)
+      state.status = 500
+      yield* host.cancelAttempt(account.identity, undefined, "ses_stop", attempt)
+      yield* host.cancelAttempt({ ...account.identity, generation: "another-login" }, undefined, "ses_stop", attempt)
+      expect(seen).toHaveLength(3)
+    }),
+    false,
+    seen,
+    (path) => (path.endsWith("/coding-attempts/cancel") ? new Response(null, { status: state.status }) : undefined),
+  )
+})

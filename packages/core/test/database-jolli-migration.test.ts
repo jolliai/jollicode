@@ -125,6 +125,9 @@ test("a fresh database initializes Jolli storage for the global read and cache s
         { name: "jolli_credential" },
         { name: "jolli_credential_state" },
         { name: "jolli_group_chat_cache" },
+        { name: "jolli_revert_ack" },
+        { name: "jolli_revert_pending" },
+        { name: "jolli_revert_staged" },
         { name: "jolli_session_egress" },
       ])
     }).pipe(

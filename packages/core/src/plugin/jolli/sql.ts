@@ -1,3 +1,4 @@
+import type { RevertAnchor } from "@opencode/jolli/reverted-from"
 import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { Timestamps } from "../../database/schema.sql.js"
 import { SessionTable } from "../../session/sql.js"
@@ -89,3 +90,52 @@ export const JolliSessionEgressTable = sqliteTable("jolli_session_egress", {
   seen: integer().notNull().default(0),
   closed: integer().notNull().default(0),
 })
+
+/**
+ * The undo a Session has staged, with the gateway anchors it would remove, computed while those messages still
+ * exist. One per Session: staging again replaces it, and the commit or clear projection removes it.
+ */
+export const JolliRevertStagedTable = sqliteTable("jolli_revert_staged", {
+  session_id: text()
+    .$type<typeof SessionTable.$inferSelect.id>()
+    .primaryKey()
+    .references(() => SessionTable.id, { onDelete: "cascade" }),
+  boundary: text().notNull(),
+  anchors: text({ mode: "json" }).notNull().$type<ReadonlyArray<RevertAnchor>>(),
+})
+
+/**
+ * Committed undos in commit order, projected from `session.revert.committed` with the durable event id as the
+ * revision. A projection: replaying the same event cannot add a second marker, and settlement is recorded apart in
+ * {@link JolliRevertAckTable} so a replay cannot resurrect a settled one. Settling deletes the marker; only one queued
+ * again by a replay outlives its acknowledgement. A fork copies neither table.
+ */
+export const JolliRevertPendingTable = sqliteTable(
+  "jolli_revert_pending",
+  {
+    session_id: text()
+      .$type<typeof SessionTable.$inferSelect.id>()
+      .notNull()
+      .references(() => SessionTable.id, { onDelete: "cascade" }),
+    revision: text().notNull(),
+    seq: integer().notNull(),
+    anchors: text({ mode: "json" }).notNull().$type<ReadonlyArray<RevertAnchor>>(),
+  },
+  (table) => [primaryKey({ columns: [table.session_id, table.revision] })],
+)
+
+/**
+ * Revisions the gateway settled (applied or missing), written directly by the reply that carried them. Kept after the
+ * settled marker is deleted, as the tombstone that keeps a replayed one settled.
+ */
+export const JolliRevertAckTable = sqliteTable(
+  "jolli_revert_ack",
+  {
+    session_id: text()
+      .$type<typeof SessionTable.$inferSelect.id>()
+      .notNull()
+      .references(() => SessionTable.id, { onDelete: "cascade" }),
+    revision: text().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.session_id, table.revision] })],
+)

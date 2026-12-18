@@ -19,6 +19,7 @@ import * as OpenAICompatible from "../../src/providers/openai-compatible.js"
 import * as XAI from "../../src/providers/xai.js"
 import * as OpenAIChat from "../../src/protocols/openai-chat.js"
 import { ProviderShared } from "../../src/protocols/shared.js"
+import { ToolCallID } from "../../src/protocols/utils/tool-call-id.js"
 import { Auth, LLMClient } from "../../src/route.js"
 import { compileRequest } from "../../src/route/client.js"
 import { it } from "../lib/effect.js"
@@ -682,8 +683,46 @@ describe("OpenAI Chat route", () => {
             { role: "assistant", tool_calls: [{ id: id.slice(0, 40) }] },
             { role: "tool", tool_call_id: id.slice(0, 40) },
           ])
+          // Jolli's tool report names results by the shared transform, so it must be the one the encoder applied.
+          expect(ToolCallID.openAIChat(selected)(id)).toBe(id.slice(0, 40))
         }),
       )
+    }),
+  )
+
+  it.effect("writes the shared transform's call IDs for every model family", () =>
+    Effect.gen(function* () {
+      const id = `call.${"a".repeat(48)}`
+      const compatible = OpenAICompatible.configure({
+        provider: "school",
+        baseURL: "https://gateway.test/v1",
+        apiKey: "test",
+      })
+      const models = ["upstream", "openai/gpt-5", "claude-sonnet", "codestral-latest"].map((name) =>
+        compatible.model(name),
+      )
+      for (const selected of models) {
+        const prepared = yield* compileRequest(
+          ai.request({
+            model: selected,
+            messages: [
+              Message.assistant([ToolCallPart.make({ id, name: "lookup", input: {} })]),
+              Message.tool({ id, name: "lookup", result: "Sunny" }),
+            ],
+          }),
+        )
+        const wire = ToolCallID.openAIChat(selected)(id)
+        expect(prepared.body.messages).toMatchObject([
+          { role: "assistant", tool_calls: [{ id: wire }] },
+          { role: "tool", tool_call_id: wire },
+        ])
+      }
+      expect(models.map((selected) => ToolCallID.openAIChat(selected)(id))).toEqual([
+        id,
+        id.slice(0, 40),
+        `call_${"a".repeat(48)}`,
+        "callaaaaa",
+      ])
     }),
   )
 

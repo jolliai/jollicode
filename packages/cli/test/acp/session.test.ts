@@ -319,6 +319,30 @@ describe("acp session lifecycle over the wire", () => {
   })
 })
 
+describe("acp course sessions", () => {
+  test("refuses to load, resume or fork a course session or its child, before anything is attached", async () => {
+    await using acp = await startWire()
+    acp.server.sessions.set("ses_course", {
+      ...makeSession("ses_course"),
+      metadata: { jolli: { courseId: "101", assistantId: "1" } },
+    })
+    acp.server.sessions.set("ses_child", makeSession("ses_child", { parentID: "ses_course" }))
+    await acp.initialize()
+    const sessions = new Set(acp.server.sessions.keys())
+
+    for (const method of ["session/load", "session/resume", "session/fork"] as const)
+      for (const sessionId of ["ses_course", "ses_child"])
+        expect(await rpcError(acp.request(method, { cwd: "/workspace", sessionId, mcpServers: [] }))).toMatchObject({
+          code: -32602,
+          message: expect.stringContaining("Course sessions are not available to editor (ACP) clients"),
+        })
+
+    expect(new Set(acp.server.sessions.keys())).toEqual(sessions)
+    expect(acp.server.requests.filter((request) => request.method !== "GET")).toEqual([])
+    expect(acp.server.prompts).toEqual([])
+  })
+})
+
 const isSessionUpdate = Schema.is(
   Schema.Struct({
     method: Schema.Literal("session/update"),

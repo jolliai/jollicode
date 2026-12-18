@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "aeea4ecc-a092-48bd-ab66-a9084e6d2009",
-  "prevIds": ["8118ceb2-5ecd-4c92-bbb8-7ee3f8a77113"],
+  "id": "6133a417-e682-4113-980b-b1cccfdc5810",
+  "prevIds": ["aeea4ecc-a092-48bd-ab66-a9084e6d2009"],
   "ddl": [
     {
       "name": "account_state",
@@ -58,6 +58,18 @@
     },
     {
       "name": "jolli_group_chat_cache",
+      "entityType": "tables"
+    },
+    {
+      "name": "jolli_revert_ack",
+      "entityType": "tables"
+    },
+    {
+      "name": "jolli_revert_pending",
+      "entityType": "tables"
+    },
+    {
+      "name": "jolli_revert_staged",
       "entityType": "tables"
     },
     {
@@ -1171,6 +1183,96 @@
       "name": "truncated",
       "entityType": "columns",
       "table": "jolli_group_chat_cache"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "jolli_revert_ack"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "revision",
+      "entityType": "columns",
+      "table": "jolli_revert_ack"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "jolli_revert_pending"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "revision",
+      "entityType": "columns",
+      "table": "jolli_revert_pending"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "seq",
+      "entityType": "columns",
+      "table": "jolli_revert_pending"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "anchors",
+      "entityType": "columns",
+      "table": "jolli_revert_pending"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "jolli_revert_staged"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "boundary",
+      "entityType": "columns",
+      "table": "jolli_revert_staged"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "anchors",
+      "entityType": "columns",
+      "table": "jolli_revert_staged"
     },
     {
       "type": "text",
@@ -2623,6 +2725,39 @@
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
+      "name": "fk_jolli_revert_ack_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "jolli_revert_ack"
+    },
+    {
+      "columns": ["session_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_jolli_revert_pending_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "jolli_revert_pending"
+    },
+    {
+      "columns": ["session_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_jolli_revert_staged_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "jolli_revert_staged"
+    },
+    {
+      "columns": ["session_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
       "name": "fk_jolli_session_egress_session_id_session_v2_id_fk",
       "entityType": "fks",
       "table": "jolli_session_egress"
@@ -2829,6 +2964,20 @@
       "table": "jolli_group_chat_cache"
     },
     {
+      "columns": ["session_id", "revision"],
+      "nameExplicit": false,
+      "name": "jolli_revert_ack_pk",
+      "entityType": "pks",
+      "table": "jolli_revert_ack"
+    },
+    {
+      "columns": ["session_id", "revision"],
+      "nameExplicit": false,
+      "name": "jolli_revert_pending_pk",
+      "entityType": "pks",
+      "table": "jolli_revert_pending"
+    },
+    {
       "columns": ["project_id", "directory"],
       "nameExplicit": false,
       "name": "project_directory_pk",
@@ -2959,6 +3108,13 @@
       "nameExplicit": false,
       "name": "jolli_credential_pk",
       "table": "jolli_credential",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["session_id"],
+      "nameExplicit": false,
+      "name": "jolli_revert_staged_pk",
+      "table": "jolli_revert_staged",
       "entityType": "pks"
     },
     {

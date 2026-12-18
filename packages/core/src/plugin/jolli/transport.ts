@@ -4,7 +4,7 @@ import type { HttpMiddleware } from "@opencode/ai/route"
 import { AIError, AuthenticationError, InvalidRequestError } from "@opencode/ai/effect"
 import { EGRESS_HEADER } from "@opencode/jolli/egress-step"
 import { orgScopeHeaders, type OrgScope } from "@opencode/jolli/org-scoped-id"
-import { Effect, Option, Stream } from "effect"
+import { Cause, Effect, Option, Stream } from "effect"
 import { FetchHttpClient, Headers, HttpClientRequest, HttpClientResponse } from "effect/http"
 import type { AccountIdentity, ManagedGatewayAuth } from "./gateway-auth.js"
 import { JolliProviderConfig } from "./provider-config.js"
@@ -14,6 +14,8 @@ type CourseRequest = {
   readonly scope?: OrgScope
   readonly headers: Record<string, string>
   readonly accepted?: (egressHeader: string | undefined) => Effect.Effect<void>
+  /** Reads the reply's undo receipt on every status. A failure here is logged; it never costs the model response. */
+  readonly receipt?: (status: number, headers: Headers.Headers) => Effect.Effect<void>
   readonly observe?: (
     status: number,
     headers: Headers.Headers,
@@ -114,6 +116,13 @@ export function middleware(
           Effect.flatMap((response) =>
             Effect.gen(function* () {
               const egress = response.headers[EGRESS_HEADER]
+              if (course?.receipt)
+                yield* course.receipt(response.status, response.headers).pipe(
+                  Effect.catchCauseIf(
+                    (cause) => !Cause.hasInterruptsOnly(cause),
+                    (cause) => Effect.logWarning("Could not save the Jolli revert receipt", { cause }),
+                  ),
+                )
               if (course?.observe && (response.status === 409 || (response.status >= 200 && response.status < 300))) {
                 yield* verify()
                 yield* course.observe(

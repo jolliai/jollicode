@@ -135,6 +135,7 @@ import { JolliAuth } from "./jolli/auth.js"
 import { JolliHost } from "./jolli/host.js"
 import { JolliCourseOwner } from "./jolli/course-owner.js"
 import { JolliCourseTitle } from "./jolli/course-title.js"
+import { JolliCodingAttempts } from "./jolli/coding-attempt-stop.js"
 import { JolliCourseSkills } from "./jolli/course-skills.js"
 import { JolliCourseSources } from "./jolli/course-sources.js"
 import { JolliCourseEgress } from "./jolli/course-egress.js"
@@ -181,6 +182,7 @@ const nodes = [
   JolliHost.node,
   JolliCourseOwner.node,
   JolliCourseTitle.node,
+  JolliCodingAttempts.node,
   JolliCourseSkills.node,
   JolliCourseSources.node,
   JolliCourseEgress.node,

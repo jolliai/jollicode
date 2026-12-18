@@ -196,6 +196,8 @@ export default {
   "task.standing.in-progress": "In progress",
   "task.standing.elsewhere": "Started on another computer",
   "task.standing.not-started": "Not started",
+  "task.standing.handedInBy": "Handed in by {{name}}",
+  "task.standing.handedInByMember": "Handed in by a group member",
   "task.access.readOnly": "Read-only",
   "task.access.unavailable": "Unavailable",
   "task.access.assignmentClosed": "Assignment closed",

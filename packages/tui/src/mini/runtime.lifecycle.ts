@@ -26,6 +26,7 @@ import type {
   FooterApi,
   FormCancel,
   FormReply,
+  MiniCourseChoice,
   MiniSettingChange,
   MiniSettings,
   MiniHost,
@@ -81,6 +82,9 @@ export type LifecycleInput = {
   onQueuedPromptAction?: (action: QueuedPromptAction, inboxID: string) => Promise<void>
   onSubagentSelect?: (sessionID: string | undefined) => void
   onSubagentInterrupt?: (sessionID: string) => void
+  onCourseOpen?: () => void
+  onCourseSelect?: (choice: MiniCourseChoice) => boolean
+  onCourseClose?: () => void
 }
 
 export type Lifecycle = {
@@ -250,6 +254,9 @@ export async function createRuntimeLifecycle(input: LifecycleInput): Promise<Lif
     onVariantSelect: input.onVariantSelect,
     onInterrupt: input.onInterrupt,
     onQueuedPromptAction: input.onQueuedPromptAction,
+    onCourseOpen: input.onCourseOpen,
+    onCourseSelect: input.onCourseSelect,
+    onCourseClose: input.onCourseClose,
     onEditorOpen: async ({ value }) => {
       if (closed || renderer.isDestroyed) {
         return

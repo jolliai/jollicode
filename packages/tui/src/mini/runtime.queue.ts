@@ -23,7 +23,7 @@ export type QueueInput = {
   trace?: Trace
   onSend?: (prompt: RunPrompt, emittedUser: boolean) => void
   onAdmissionError?: (prompt: RunPrompt, error: unknown) => void | Promise<void>
-  onNewSession?: () => void | Promise<void>
+  onNewSession?: (course?: RunPrompt["course"]) => void | Promise<void>
   onCompact?: () => void | Promise<void>
   admit: (prompt: RunPrompt, delivery: RunDelivery, signal: AbortSignal) => Promise<void>
   settle: () => Promise<void>
@@ -35,6 +35,7 @@ type State = {
   active?: RunPrompt
   admission?: Promise<void>
   ctrl?: AbortController
+  switchingCourse?: boolean
   closed: boolean
 }
 
@@ -121,7 +122,8 @@ export async function runPromptQueue(input: QueueInput): Promise<void> {
                 status: "starting new session",
               },
             )
-            await input.onNewSession()
+            await input.onNewSession(prompt.course)
+            if (prompt.course) state.switchingCourse = false
             continue
           }
 
@@ -293,8 +295,12 @@ export async function runPromptQueue(input: QueueInput): Promise<void> {
     drain()
   }
 
+  // JOLLI: footer prompts were submitted at the keyboard; only they may use the private interactive channel.
   const offPrompt = input.footer.onPrompt((prompt) => {
-    submit(prompt)
+    // Keep the draft editable until the destination is known, even if the switch is queued behind a step.
+    if (state.switchingCourse) return false
+    if (prompt.course && input.onNewSession) state.switchingCourse = true
+    submit({ ...prompt, interactive: true })
   })
   const offClose = input.footer.onClose(() => {
     close()

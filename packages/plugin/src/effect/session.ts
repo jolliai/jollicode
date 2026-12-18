@@ -249,6 +249,17 @@ export interface SessionIdle {
   readonly background: ReadonlyArray<SessionIdleBackground>
 }
 
+/**
+ * Runs when a client or plugin explicitly stops a running Session, before its execution is interrupted. Only hooks
+ * already registered run, all at once and each on its own: the stop never waits for plugins to load, waits for the
+ * hooks at most one second, and neither a failed nor a slow hook prevents it or another hook. A callback should return
+ * promptly and fork any slow work. It does not run for a stop of an idle Session, when execution ends for
+ * another reason, such as a provider failure or server shutdown, or when the Session is deleted. Experimental.
+ */
+export interface SessionInterrupt {
+  readonly sessionID: Session.ID
+}
+
 /** Final structured preflight; a failure stops execution before any provider request. Experimental. */
 export interface SessionRequestAdmit {
   readonly sessionID: Session.ID
@@ -277,6 +288,7 @@ export interface SessionHooks {
   readonly "experimental.ws.receive": SessionWebSocketReceive
   readonly retry: SessionRetry
   readonly "experimental.idle": SessionIdle
+  readonly "experimental.interrupt": SessionInterrupt
 }
 
 export type SessionFailures = {

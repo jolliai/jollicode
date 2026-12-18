@@ -170,6 +170,45 @@ describe("Jolli transport", () => {
     }),
   )
 
+  it.effect("reads the undo receipt on every status, and a receipt it cannot save never costs the response", () =>
+    Effect.gen(function* () {
+      const input = fixture()
+      const receipts: Array<[number, string | undefined]> = []
+      const replies = (receipt: (status: number, headers: Record<string, string>) => Effect.Effect<void>) =>
+        JolliTransport.middleware(input.auth, identity, {
+          course: () => Effect.succeed({ headers: { "x-jolli-turn-id": "turn" }, receipt }),
+        })
+      const record = (status: number, headers: Record<string, string>) =>
+        Effect.sync(() => void receipts.push([status, headers["x-jolli-revert-results"]]))
+      for (const status of [200, 409, 503]) {
+        const response = yield* replies(record)(
+          HttpClientRequest.post("https://school.jolli.ai/api/v1/responses"),
+          (request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response("", { status, headers: { "x-jolli-revert-results": `receipt-${status}` } }),
+              ),
+            ),
+        )
+        expect(response.status).toBe(status)
+      }
+      expect(receipts).toEqual([
+        [200, "receipt-200"],
+        [409, "receipt-409"],
+        [503, "receipt-503"],
+      ])
+      for (const broken of [Effect.die(new Error("disk full")), Effect.fail(new Error("locked")).pipe(Effect.orDie)]) {
+        const response = yield* replies(() => broken)(
+          HttpClientRequest.post("https://school.jolli.ai/api/v1/responses"),
+          (request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response("model reply"))),
+        )
+        expect(response.status).toBe(200)
+        expect(yield* response.text).toBe("model reply")
+      }
+    }),
+  )
+
   it.effect("rejects endpoint overrides before resolving or sending a token", () =>
     Effect.gen(function* () {
       const input = fixture()

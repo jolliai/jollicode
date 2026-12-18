@@ -1,4 +1,5 @@
 import type { OpenCodeClient } from "@opencode/client/effect"
+import { courseBindingOf } from "@opencode/jolli/binding"
 import { Project } from "@opencode/schema/project"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Session } from "@opencode/schema/session"
@@ -36,6 +37,7 @@ import type {
   SetSessionModeResponse,
 } from "@agentclientprotocol/sdk"
 import { OPENCODE_VERSION } from "../version"
+import { ACP_COURSE_MESSAGE } from "../course-entry"
 import { ACPCapabilities, type Capabilities } from "./capabilities"
 import type { ACPCatalog } from "./catalog"
 import { ACPChild } from "./child"
@@ -103,6 +105,9 @@ export function make(input: {
   const getSession = Effect.fnUntraced(function* (sessionId: string, cwd: string) {
     const sessionID = yield* ACPClient.decodeSessionID(sessionId)
     const session = yield* input.client.session.get({ sessionID }).pipe(Effect.catch(ACPClient.classify))
+    // JOLLI: an editor client cannot vouch for the student's typing, so a course session (or a child of one) is refused
+    // before it is attached, forked or prompted.
+    if (yield* courseBound(session)) return yield* new ACPError.InvalidRequestError({ message: ACP_COURSE_MESSAGE })
     if (FSUtil.resolve(cwd) === FSUtil.resolve(session.location.directory)) return session
     // A session moved into a worktree keeps the client's original cwd, which names the same project.
     const location = yield* input.client.location
@@ -115,6 +120,15 @@ export function make(input: {
       directory: session.location.directory,
     })
   })
+
+  const courseBound = (session: Session.Info): Effect.Effect<boolean, ACPError.Failure> =>
+    courseBindingOf(session)
+      ? Effect.succeed(true)
+      : session.parentID
+        ? input.client.session
+            .get({ sessionID: session.parentID })
+            .pipe(Effect.catch(ACPClient.classify), Effect.flatMap(courseBound))
+        : Effect.succeed(false)
 
   // Clients often open a session and close it without prompting; closing removes those instead of keeping an empty session.
   const unprompted = new Set<string>()

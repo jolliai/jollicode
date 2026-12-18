@@ -10,7 +10,9 @@ import {
   type StudentAssignmentPart,
 } from "../src/gateway-wire.js"
 import {
+  classmateHandIn,
   handedInBy,
+  handInGroupLines,
   handInLines,
   isNeverAutoApproved,
   projectAssignment,
@@ -297,6 +299,225 @@ describe("todoAssignments", () => {
 })
 
 describe("projectAssignment", () => {
+  const TEAM_3 = {
+    id: 3,
+    name: "Team 3",
+    members: [
+      { id: 1, name: "Ana" },
+      { id: 2, name: "Ben" },
+      { id: 3, name: null },
+    ],
+  }
+
+  /**
+   * Team 3's task as the gateway answers Ana (1): her own session only, though Ben (2) handed in his, which is on his
+   * machine and never listed to her.
+   */
+  function groupRead(
+    submission: Partial<{ submittedBy: number | null; submittedByName: string | null; othersSession: boolean }> = {},
+  ) {
+    return assignment(
+      [
+        part({
+          attempts: [{ id: 1, conversationId: "ses_ana", countedAt: null, startedBy: 1 }],
+          submission: {
+            attemptId: 2,
+            submittedAt: "2026-10-22T10:00:00Z",
+            submittedBy: 2,
+            submittedByName: "Ben",
+            ...submission,
+          },
+        }),
+      ],
+      { group: TEAM_3 },
+    )
+  }
+
+  /** Team 3's task handed in from Ana's own session. */
+  const ownRead = assignment(
+    [
+      part({
+        attempts: [{ id: 1, conversationId: "ses_ana", countedAt: null, startedBy: 1 }],
+        submission: { attemptId: 1, submittedAt: "2026-10-22T10:00:00Z", submittedBy: 1, submittedByName: "Ana" },
+      }),
+    ],
+    { group: TEAM_3 },
+  )
+
+  test("at group work, names the classmate who handed the task in, by the gateway's name", () => {
+    const locals = new Map([["ses_ana", { directory: "/work/lab", updated: 1 }]])
+    const projected = projectAssignment(CS310, groupRead(), locals, NOW, 1)
+    expect(projected.tasks[0]).toMatchObject({
+      local: { sessionID: "ses_ana", directory: "/work/lab" },
+      elsewhere: false,
+      handedInSessionID: null,
+      handedInByClassmate: true,
+      handedInByName: "Ben",
+    })
+    expect(taskSessionIDs(groupRead(), 1)).toEqual(["ses_ana"])
+    expect(Schema.decodeUnknownSync(Jolli.Assignment)(projected).tasks[0]?.handedInByName).toBe("Ben")
+  })
+
+  // Ben handed in, then moved to another group: the gateway still names him; an older one leaves the group's list.
+  test("names a submitter who left the group, and falls back to the group's list for an older gateway", () => {
+    const left = projectAssignment(CS310, groupRead({ submittedBy: 9, submittedByName: "Chen" }), new Map(), NOW, 1)
+    expect(left.tasks[0]).toMatchObject({ handedInByClassmate: true, handedInByName: "Chen" })
+    const older = assignment(
+      [part({ submission: { attemptId: 2, submittedAt: "2026-10-22T10:00:00Z", submittedBy: 2 } })],
+      { group: TEAM_3 },
+    )
+    expect(projectAssignment(CS310, older, new Map(), NOW, 1).tasks[0]?.handedInByName).toBe("Ben")
+    const nameless = projectAssignment(CS310, groupRead({ submittedBy: 3, submittedByName: null }), new Map(), NOW, 1)
+    expect(nameless.tasks[0]).toMatchObject({ handedInByClassmate: true })
+    // The gateway's null — a nameless or deactivated account — is its word, not a gap the group's list fills.
+    expect(nameless.tasks[0]).not.toHaveProperty("handedInByName")
+    const deactivated = projectAssignment(CS310, groupRead({ submittedByName: null }), new Map(), NOW, 1)
+    expect(deactivated.tasks[0]).toMatchObject({ handedInByClassmate: true })
+    expect(deactivated.tasks[0]).not.toHaveProperty("handedInByName")
+  })
+
+  // Ben was purged after handing in his own session: nobody is recorded, but it is still never read as Ana's.
+  test("reads a purged classmate's hand-in as a classmate's, unnamed", () => {
+    const purged = projectAssignment(
+      CS310,
+      groupRead({ submittedBy: null, submittedByName: null, othersSession: true }),
+      new Map(),
+      NOW,
+      1,
+    )
+    expect(purged.tasks[0]).toMatchObject({ handedInByClassmate: true, handedInSessionID: null })
+    expect(purged.tasks[0]).not.toHaveProperty("handedInByName")
+  })
+
+  test("names nobody for the viewer's own hand-in", () => {
+    const projected = projectAssignment(CS310, ownRead, new Map(), NOW, 1)
+    expect(projected.tasks[0]).toMatchObject({ handedInSessionID: "ses_ana" })
+    expect(projected.tasks[0]).not.toHaveProperty("handedInByName")
+    expect(projected.tasks[0]).not.toHaveProperty("handedInByClassmate")
+  })
+
+  // Ana's profile could not be read, so the viewer is unknown: only the gateway's othersSession names a classmate.
+  test("with the viewer unknown, names the submitter only when the gateway says the session is another's", () => {
+    expect(projectAssignment(CS310, ownRead, new Map(), NOW).tasks[0]).not.toHaveProperty("handedInByClassmate")
+    expect(projectAssignment(CS310, groupRead(), new Map(), NOW).tasks[0]).not.toHaveProperty("handedInByClassmate")
+    // `false` is read as the gateway saying nothing, never as a mark.
+    const unmarked = projectAssignment(CS310, groupRead({ othersSession: false }), new Map(), NOW)
+    expect(unmarked.tasks[0]).not.toHaveProperty("handedInByClassmate")
+    const others = projectAssignment(CS310, groupRead({ othersSession: true }), new Map(), NOW)
+    expect(others.tasks[0]).toMatchObject({ handedInByClassmate: true, handedInByName: "Ben" })
+  })
+
+  // Two members called Sam: only the id says which handed in.
+  test("tells two members of the same name apart by id", () => {
+    const sams = {
+      id: 3,
+      name: "Team 3",
+      members: [
+        { id: 2, name: "Sam" },
+        { id: 4, name: "Sam" },
+      ],
+    }
+    const read = (submittedBy: number) =>
+      assignment(
+        [
+          part({
+            attempts: [{ id: 1, conversationId: "ses_sam", countedAt: null, startedBy: 2 }],
+            submission: { attemptId: 1, submittedAt: "2026-10-22T10:00:00Z", submittedBy, submittedByName: "Sam" },
+          }),
+        ],
+        { group: sams },
+      )
+    expect(projectAssignment(CS310, read(2), new Map(), NOW, 2).tasks[0]).toMatchObject({
+      handedInSessionID: "ses_sam",
+    })
+    expect(projectAssignment(CS310, read(2), new Map(), NOW, 2).tasks[0]).not.toHaveProperty("handedInByClassmate")
+    expect(projectAssignment(CS310, read(4), new Map(), NOW, 2).tasks[0]).toMatchObject({
+      handedInByClassmate: true,
+      handedInByName: "Sam",
+    })
+  })
+
+  test("never names a classmate's listed session as the one handed in", () => {
+    const listed = assignment(
+      [
+        part({
+          attempts: [
+            { id: 1, conversationId: "ses_ana", countedAt: null, startedBy: 1 },
+            { id: 2, conversationId: "ses_ben", countedAt: null, startedBy: 2 },
+          ],
+          submission: { attemptId: 2, submittedAt: "2026-10-22T10:00:00Z", submittedBy: 2, submittedByName: "Ben" },
+        }),
+      ],
+      { group: TEAM_3 },
+    )
+    expect(projectAssignment(CS310, listed, new Map(), NOW, 1).tasks[0]).toMatchObject({
+      handedInSessionID: null,
+      handedInByName: "Ben",
+    })
+  })
+
+  // A second guard: a gateway that lists a classmate's session never has it counted as the viewer's.
+  test("counts only the viewer's own sessions, and every one when the viewer is unknown", () => {
+    const listed = assignment(
+      [
+        part({
+          attempts: [
+            { id: 1, conversationId: "ses_ana", countedAt: null, startedBy: 1 },
+            { id: 2, conversationId: "ses_ben", countedAt: null, startedBy: 2 },
+          ],
+        }),
+      ],
+      { group: TEAM_3 },
+    )
+    expect(taskSessionIDs(listed, 1)).toEqual(["ses_ana"])
+    expect(
+      projectAssignment(CS310, listed, new Map([["ses_ana", { directory: "/w", updated: 1 }]]), NOW, 1).tasks[0],
+    ).toMatchObject({ elsewhere: false })
+    expect(taskSessionIDs(listed)).toEqual(["ses_ana", "ses_ben"])
+    expect(projectAssignment(CS310, listed, new Map(), NOW).tasks[0]?.elsewhere).toBe(true)
+    const individual = projectAssignment(CS310, assignment([part()]), new Map(), NOW, 1)
+    expect(individual.tasks[0]).not.toHaveProperty("handedInByName")
+    expect(individual.tasks[0]).not.toHaveProperty("handedInByClassmate")
+  })
+
+  // Ana deleted her session here: it is still hers, started elsewhere, and Ben's never becomes hers to continue.
+  test("a deleted own session reads as started elsewhere, never as a classmate's to continue", () => {
+    const listed = assignment(
+      [
+        part({
+          attempts: [
+            { id: 1, conversationId: "ses_ana", countedAt: null, startedBy: 1 },
+            { id: 2, conversationId: "ses_ben", countedAt: null, startedBy: 2 },
+          ],
+        }),
+      ],
+      { group: TEAM_3 },
+    )
+    const projected = projectAssignment(CS310, listed, new Map([["ses_ben", { directory: "/w", updated: 1 }]]), NOW, 1)
+    expect(projected.tasks[0]).toMatchObject({ local: null, elsewhere: true })
+  })
+
+  test("a web task's hand-in is a classmate's only by id", () => {
+    const web = (submittedBy: number) =>
+      assignment(
+        [filePart({ submission: { submittedAt: "2026-10-22T10:00:00Z", submittedBy, submittedByName: "Ben" } })],
+        {
+          group: TEAM_3,
+        },
+      )
+    expect(projectAssignment(CS310, web(2), new Map(), NOW, 1).tasks[0]).toMatchObject({
+      handedInByClassmate: true,
+      handedInByName: "Ben",
+    })
+    expect(projectAssignment(CS310, web(1), new Map(), NOW, 1).tasks[0]).not.toHaveProperty("handedInByClassmate")
+    expect(projectAssignment(CS310, web(2), new Map(), NOW).tasks[0]).not.toHaveProperty("handedInByClassmate")
+  })
+
+  test("reads an individual's submission as nobody else's", () => {
+    expect(classmateHandIn(undefined, { submittedBy: 2, submittedByName: "Ben" }, 1)).toBeUndefined()
+    expect(classmateHandIn(undefined, null, 1)).toBeUndefined()
+  })
+
   test("retains ordered waits for Code and every web task kind through both schema layers", async () => {
     const orderWait = { taskId: 41, taskName: "Review materials" }
     const read = assignment([
@@ -646,6 +867,123 @@ describe("the hand-in permission", () => {
       "Lab 4: Linked lists · Task 2 · Prof. Okafor and CS 310 staff",
       "This chat up to now: 38 messages, without an AI summary (it could not be written)",
     ])
+  })
+
+  test("at a group's task, names the group, what goes with the session, what is left out, and who shared none", () => {
+    const lines = handInGroupLines({
+      ...preview,
+      group: {
+        id: 3,
+        name: "Team 3",
+        members: [
+          { id: 1, name: "Ana" },
+          { id: 2, name: "Ben" },
+          { id: 4, name: "Chen" },
+        ],
+      },
+      sharedSessions: [
+        {
+          ownerId: 2,
+          ownerName: "Ben",
+          title: "Parser",
+          messageCount: 20,
+          state: "frozen",
+          frozenAt: "2026-12-01T10:00:00Z",
+          newerMessages: 12,
+        },
+        { ownerId: 2, ownerName: "Ben", title: "Lexer", messageCount: 4, state: "live" },
+        // Nothing written since its freeze yet: still told as it stood, since its owner may write before this is approved.
+        {
+          ownerId: 2,
+          ownerName: "Ben",
+          title: "Tests",
+          messageCount: 6,
+          state: "frozen",
+          frozenAt: "2026-12-01T10:00:00Z",
+          newerMessages: 0,
+        },
+        // A state this client has not heard of reads as frozen.
+        { ownerId: 2, ownerName: "Ben", title: "Notes", messageCount: 2, state: "paused" },
+      ],
+      notShared: [4],
+    })
+    expect(lines).toEqual([
+      "Group: Team 3",
+      "Members (3): Ana, Ben, Chen",
+      "With it, as they stand when it is handed in: what was written in the group chat, and the sessions Ben shared",
+      expect.stringMatching(
+        /^Ben's session “Parser” goes in as it stood on .+: 12 newer messages are left out unless Ben shares it again$/,
+      ),
+      expect.stringMatching(
+        /^Ben's session “Tests” goes in as it stood on .+: anything written in it after that is left out unless Ben shares it again$/,
+      ),
+      "Ben's session “Notes” goes in as it stood: anything written in it after that is left out unless Ben shares it again",
+      "Not shared: Chen (only their messages in the group chat go with it)",
+    ])
+  })
+
+  const team = {
+    id: 3,
+    name: "Team 3",
+    members: [
+      { id: 1, name: "Ana" },
+      { id: 2, name: "Sam" },
+      { id: 4, name: "Sam" },
+    ],
+  }
+
+  test("names one session as one, two people of the same name as two, and the student's own as theirs", () => {
+    const lines = handInGroupLines({
+      ...preview,
+      group: team,
+      sharedSessions: [
+        { ownerId: 2, ownerName: "Sam", title: "", messageCount: 3, state: "live" },
+        { ownerId: 4, ownerName: "Sam", title: "", messageCount: 3, state: "live" },
+        {
+          ownerId: 1,
+          ownerName: "Ana",
+          title: "",
+          messageCount: 5,
+          state: "frozen",
+          frozenAt: "2026-12-01T10:00:00Z",
+          newerMessages: 1,
+          yours: true,
+        },
+      ],
+      notShared: [],
+    })
+    expect(lines.slice(2)).toEqual([
+      "With it, as they stand when it is handed in: what was written in the group chat, and the sessions Sam, Sam and you shared",
+      expect.stringMatching(
+        /^Your session goes in as it stood on .+: 1 newer message is left out unless you share it again$/,
+      ),
+    ])
+    expect(
+      handInGroupLines({
+        ...preview,
+        group: team,
+        sharedSessions: [{ ownerId: 2, ownerName: "Sam", title: "", messageCount: 3, state: "live" }],
+        notShared: [],
+      }),
+    ).toContain(
+      "With it, as they stand when it is handed in: what was written in the group chat, and the session Sam shared",
+    )
+  })
+
+  // An empty list is a group whose chat goes in with no session shared into it; an absent one is an older gateway.
+  test("tells of the group chat with no session shared, and only whom it is for when the gateway names no sharing", () => {
+    expect(handInGroupLines({ ...preview, group: team, sharedSessions: [], notShared: [2, 4] })).toEqual([
+      "Group: Team 3",
+      "Members (3): Ana, Sam, Sam",
+      "With it, as it stands when it is handed in: what was written in the group chat",
+      "Not shared: Sam and Sam (only their messages in the group chat go with it)",
+    ])
+    expect(handInGroupLines({ ...preview, group: team })).toEqual(["Group: Team 3", "Members (3): Ana, Sam, Sam"])
+  })
+
+  test("adds nothing at an individual's task, or from a gateway that names no group", () => {
+    expect(handInGroupLines({ ...preview, sharedSessions: [], notShared: [] })).toEqual([])
+    expect(handInLines({ ...preview, sharedSessions: [], notShared: [] })).toEqual(handInLines(preview))
   })
 
   /** ⚠ "ALLOW ALWAYS" REMEMBERS THE KEY, AND NO LINE OF A LATER REQUEST MAY EQUAL IT. */

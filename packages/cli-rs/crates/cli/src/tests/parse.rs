@@ -204,6 +204,14 @@ fn short_flags_cluster() {
 }
 
 #[test]
+fn course_options_parse_for_mini_and_the_hidden_run_refusal() {
+    let mini = command!(&["mini", "--course", "CS101", "--assistant", "Tutor"], Command::Mini(args) => args);
+    assert_eq!((mini.course.as_deref(), mini.assistant.as_deref()), (Some("CS101"), Some("Tutor")));
+    let run = command!(&["run", "--course=CS101", "hi"], Command::Run(args) => args);
+    assert_eq!((run.course.as_deref(), run.assistant, run.message), (Some("CS101"), None, vec!["hi".to_string()]));
+}
+
+#[test]
 fn negative_numbers_are_values() {
     assert_eq!(command!(&["mini", "--replay-limit", "-5"], Command::Mini(args) => args.replay_limit), Some(-5));
     assert_eq!(command!(&["run", "-1.5e3"], Command::Run(args) => args.message), ["-1.5e3"]);

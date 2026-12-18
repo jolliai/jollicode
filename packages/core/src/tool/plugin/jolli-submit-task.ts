@@ -2,7 +2,8 @@ export * as JolliSubmitTask from "./jolli-submit-task.js"
 
 import { ToolFailure } from "@opencode/ai/effect"
 import {
-  assignmentGroupLines,
+  classmateHandIn,
+  handInGroupLines,
   handInLines,
   isAgentPart,
   requiresExplicitSubmit,
@@ -57,10 +58,19 @@ function showReceipt(output: typeof outputSchema.Type, alreadySubmitted: boolean
   }
 }
 
+/**
+ * A group's task already handed in from a classmate's own session. Not a failure to reach Jolli, and trying again would
+ * be refused as handed in. Silent on what of this session went with it: shared into the group's task chat, it went in
+ * at that hand-in's cut.
+ */
+function classmateMessage(name: string | undefined) {
+  return `The task was already handed in for the group by ${name ?? "another member of the group"}, from their own session, so this session was not handed in as the group's work. Tell the student, and that their teacher can reopen the task if this session should be handed in instead. Don't call this tool again.`
+}
+
 function confirmationLines(preview: HandInPreview) {
   return [
     ...handInLines(preview),
-    ...(preview.group ? assignmentGroupLines(preview.group) : []),
+    ...handInGroupLines(preview),
     ...(preview.includes.transcript ? ["The teacher will receive this chat through the previewed cutoff."] : []),
     ...(preview.summary?.kind === "ready" ? [`Summary: ${preview.summary.summary}`] : []),
     ...(preview.project?.commits.map((commit) => `${commit.shortSha}  ${commit.subject}`) ?? []),
@@ -155,15 +165,17 @@ export const Plugin = define<
                       !part.attempts.some((attempt) => attempt.conversationId === call.sessionID)
                     )
                       return
-                    return {
-                      details,
+                    const existing = receipt(
                       part,
-                      existing: receipt(
-                        part,
-                        call.sessionID,
-                        details.progress.partsTotal - details.progress.partsSubmitted,
-                      ),
-                    }
+                      call.sessionID,
+                      details.progress.partsTotal - details.progress.partsSubmitted,
+                    )
+                    // The viewer is not read here, so only the gateway's own mark names a classmate's hand-in.
+                    const classmate =
+                      existing || part.submission?.completionKind === "participation"
+                        ? undefined
+                        : classmateHandIn(details.group, part.submission, undefined)
+                    return { details, part, existing, classmate }
                   }),
                   Effect.orElseSucceed(() => undefined),
                 )
@@ -171,6 +183,7 @@ export const Plugin = define<
               if (!before || !(yield* valid))
                 return yield* new ToolFailure({ message: "Couldn't verify this task and the session it belongs to." })
               if (before.existing) return showReceipt(before.existing, true)
+              if (before.classmate) return yield* new ToolFailure({ message: classmateMessage(before.classmate.name) })
               if (
                 before.details.status !== "published" ||
                 before.details.progress.turnedInAt ||
@@ -264,8 +277,12 @@ export const Plugin = define<
                 result._tag === "Success" && result.success.part.id === task.target.partId
                   ? receipt(result.success.part, call.sessionID, result.success.owedCount)
                   : undefined
-              const checked = confirmed ?? (yield* read(commit.request))?.existing
+              const after = confirmed ? undefined : yield* read(commit.request)
+              const checked = confirmed ?? after?.existing
               if (checked && (yield* valid)) return showReceipt(checked, false)
+              // A hand-in with no answer, or refused as already handed in, may have lost to a classmate's.
+              if (after?.classmate && (yield* valid))
+                return yield* new ToolFailure({ message: classmateMessage(after.classmate.name) })
               return yield* new ToolFailure({
                 message:
                   result._tag === "Failure" && result.failure.code === "field_invalid"

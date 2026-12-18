@@ -19,7 +19,13 @@ export function shortTime(instant: string) {
 
 /** Where a task stands, as its row says it: "Optional · Not started" for an optional task not begun. */
 export function standingLabel(t: Translate, standing: Standing) {
-  const kind = t(`task.standing.${standing.kind}`)
+  // At group work, any member may hand a task in for the group: a classmate's says who, or that a classmate did.
+  const kind = !standing.handedInByClassmate
+    ? t(`task.standing.${standing.kind}`)
+    : standing.handedInByName
+      ? t("task.standing.handedInBy", { name: standing.handedInByName })
+      : t("task.standing.handedInByMember")
+
   const at = standing.handedInAt ? `${kind} ${shortTime(standing.handedInAt)}` : kind
 
   const words =

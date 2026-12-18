@@ -13,7 +13,7 @@ import path from "node:path"
 import { JolliAccountMemory } from "./account-memory.js"
 import { JolliAuth } from "./auth.js"
 import { JolliCatalog, type CatalogSnapshot } from "./cache.js"
-import { fetchEgressMode, JolliApiError, sendChildEgressReceipt } from "./api.js"
+import { cancelCodingAttempt, fetchEgressMode, JolliApiError, sendChildEgressReceipt } from "./api.js"
 import type { ChildReceipt } from "./egress-child-receipt.js"
 import {
   JolliEgressRuleStore,
@@ -76,6 +76,13 @@ export class Service extends Context.Service<
       org: OrgScope | undefined,
       receipt: ChildReceipt & { readonly tag: string },
     ) => Effect.Effect<boolean>
+    /** Reports a stopped attempt for the account that ran it; a different or signed-out account sends nothing. */
+    readonly cancelAttempt?: (
+      identity: AccountIdentity,
+      org: OrgScope | undefined,
+      sessionID: string,
+      attempt: { readonly turnId: string; readonly clientAttemptId: string },
+    ) => Effect.Effect<void>
   }
 >()("@opencode/JolliHost") {}
 
@@ -214,6 +221,12 @@ export function layer(options: JolliProviderConfig.Options = { mode: "cli" }) {
         withAccount(identity, org, (request) => sendChildEgressReceipt(request, receipt).pipe(Effect.as(true))).pipe(
           Effect.map((sent) => sent === true),
         )
+      const cancelAttempt = (
+        identity: AccountIdentity,
+        org: OrgScope | undefined,
+        sessionID: string,
+        attempt: { readonly turnId: string; readonly clientAttemptId: string },
+      ) => withAccount(identity, org, (request) => cancelCodingAttempt(request, sessionID, attempt)).pipe(Effect.asVoid)
       const cached = Effect.fn("JolliHost.cached")(function* () {
         const snapshot = yield* auth.localRequest()
         if (!snapshot) return undefined
@@ -269,6 +282,7 @@ export function layer(options: JolliProviderConfig.Options = { mode: "cli" }) {
         readEgressSession,
         supportsChildReceipts,
         sendChildReceipt,
+        cancelAttempt,
       }
     }),
   )

@@ -34,13 +34,15 @@ export async function resolveSessionTarget(input: {
   client: OpenCodeClient
   location?: { directory?: string; workspace?: string }
   continue?: boolean
-  session?: string
+  session?: string | SessionInfo
   fork?: boolean
   model?: ModelRef
   agent?: string
   environment?: Readonly<Record<string, string>>
   prepare: SessionTargetPreparation
   signal?: AbortSignal
+  /** Which root sessions `continue` may resume; the latest of them is chosen. */
+  match?: (session: SessionInfo) => boolean
 }): Promise<SessionTarget> {
   const selection = await selectSession(input)
   const selected = selection.session
@@ -68,7 +70,7 @@ export async function resolveSessionTarget(input: {
         (await input.client.session
           .create(
             {
-              id: input.session,
+              id: typeof input.session === "string" ? input.session : undefined,
               agent: prepared.agent,
               model: prepared.model,
               location: { directory: location.directory },
@@ -103,10 +105,12 @@ async function selectSession(input: {
   client: OpenCodeClient
   location?: { directory?: string }
   continue?: boolean
-  session?: string
+  session?: string | SessionInfo
   fork?: boolean
   signal?: AbortSignal
+  match?: (session: SessionInfo) => boolean
 }) {
+  if (typeof input.session === "object") return { session: input.session }
   const explicit = input.session ? await findSession(input.client, input.session, input.signal) : undefined
   if (input.session && !explicit) {
     if (input.fork) throw new Error("Session not found")
@@ -116,7 +120,7 @@ async function selectSession(input: {
   if (!input.continue) return { session: undefined }
 
   const location = await resolveLocation(input.client, input.location, input.signal)
-  const selected = await latestSession(input.client, location, undefined, input.signal)
+  const selected = await latestSession(input.client, location, input.match, undefined, input.signal)
   if (!selected) return { session: undefined, location }
   return { session: selected }
 }
@@ -157,6 +161,7 @@ export function findSession(client: OpenCodeClient, sessionID: string, signal?: 
 async function latestSession(
   client: OpenCodeClient,
   location: LocationGetOutput,
+  match: ((session: SessionInfo) => boolean) | undefined,
   cursor?: string,
   signal?: AbortSignal,
 ): Promise<SessionInfo | undefined> {
@@ -171,10 +176,12 @@ async function latestSession(
     },
     ...requestOptions(signal),
   )
-  const selected = page.data.find((session) => session.location.directory === location.directory)
+  const selected = page.data.find(
+    (session) => session.location.directory === location.directory && (match?.(session) ?? true),
+  )
   if (selected) return selected
   if (!page.cursor.next || page.data.length === 0) return
-  return latestSession(client, location, page.cursor.next, signal)
+  return latestSession(client, location, match, page.cursor.next, signal)
 }
 
 function resolveLocation(client: OpenCodeClient, location?: { directory?: string }, signal?: AbortSignal) {

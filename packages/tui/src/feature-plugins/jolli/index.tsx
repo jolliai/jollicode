@@ -28,6 +28,9 @@ import { DialogCourseAssignments } from "./dialog-assignments"
 import { DialogAssistant, DialogCourse, DialogCourseGate, DialogLogout } from "./dialogs"
 import { JOLLI_INTEGRATION } from "./integration"
 
+// A terminal without the private interactive channel (`--server`) cannot vouch for the student's typing.
+const UNTRUSTED = `Course chats need the ${Brand.name} terminal on this computer. Run ${Brand.bin} without --server.`
+
 export default Plugin.define({
   id: "jolli.tui",
   setup(context) {
@@ -199,6 +202,8 @@ export default Plugin.define({
           dialog.replace(() => <DialogLogout signOut={() => signOut().then((done) => done && setSwitching(true))} />)
         }
         const openCourse = () => {
+          // Refused before a course is drafted, so no Start is attempted from this terminal.
+          if (!trusted()) return toast.show({ message: UNTRUSTED, variant: "info", duration: 5000 })
           if (!signedIn())
             return toast.show({ message: `Sign in to ${Brand.platform} with /login first.`, variant: "info" })
           dialog.replace(() => <DialogCourse courses={courses} signedIn={signedIn} />)
@@ -210,8 +215,7 @@ export default Plugin.define({
               if (!sessions() || input.mode === "shell") return undefined
               // A model the student picked from another integration is outside the course gate.
               if (input.model && providerIntegration(input.model.providerID) !== JOLLI_INTEGRATION) return undefined
-              if (!trusted() && signedIn())
-                return `Course chats need the ${Brand.name} terminal on this computer. Run ${Brand.bin} without --server.`
+              if (!trusted() && signedIn()) return UNTRUSTED
               if (courseStart.starting()) return "Starting the chat — one moment."
               if (!input.sessionID && courses.assistant()?.opensConversation)
                 return "This assistant opens the conversation — clear the prompt and press Enter to start."
@@ -317,7 +321,7 @@ export default Plugin.define({
         )
         // Nothing to start: say why and offer the two ways out. Memoized like the picker below: a catalogue reload or a
         // window boundary that leaves the student stuck must not reopen a gate they closed.
-        const stuck = createMemo(() => courses.noCourses() || courses.unreachable())
+        const stuck = createMemo(() => trusted() && (courses.noCourses() || courses.unreachable()))
         createEffect(
           on(
             stuck,
@@ -334,7 +338,7 @@ export default Plugin.define({
         // A real choice between courses opens the picker by itself, once the remembered course was read. Memoized so
         // a catalogue reload that leaves the choice open does not remount the picker, and only into an idle home
         // screen so it never replaces another dialog; sending without a course still says to press /course.
-        const needsChoice = createMemo(courses.needsChoice)
+        const needsChoice = createMemo(() => trusted() && courses.needsChoice())
         createEffect(
           on(
             needsChoice,
@@ -362,7 +366,10 @@ export default Plugin.define({
               palette: true,
               slash: { name: "assistant" },
               enabled: sessions,
-              run: () => dialog.replace(() => <DialogAssistant courses={courses} />),
+              run: () =>
+                trusted()
+                  ? dialog.replace(() => <DialogAssistant courses={courses} />)
+                  : toast.show({ message: UNTRUSTED, variant: "info", duration: 5000 }),
             },
             {
               id: "jolli.assignments",

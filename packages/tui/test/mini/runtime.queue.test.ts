@@ -175,7 +175,7 @@ describe("run runtime queue", () => {
     ui.submit("/exit", "shell")
     await task
 
-    expect(seen).toEqual([{ text: "/exit", parts: [], mode: "shell" }])
+    expect(seen).toEqual([{ text: "/exit", parts: [], mode: "shell", interactive: true }])
     expect(ui.commits).toEqual([])
   })
 
@@ -199,7 +199,7 @@ describe("run runtime queue", () => {
     await task
 
     expect(created).toBe(0)
-    expect(seen).toEqual([{ text: "/new", parts: [], mode: "shell" }])
+    expect(seen).toEqual([{ text: "/new", parts: [], mode: "shell", interactive: true }])
     expect(ui.commits).toEqual([])
   })
 

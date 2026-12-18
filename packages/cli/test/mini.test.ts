@@ -203,6 +203,17 @@ describe("mini command", () => {
     expect(result.stdout.match(/^  run[ \t]+(.+)\r?$/m)?.[1]).toBe(`Run ${Brand.name} with a message`)
   })
 
+  test("offers course and assistant options on mini only", async () => {
+    const [mini, run] = await Promise.all([cli(["mini", "--help"]), cli(["run", "--help"])])
+
+    expect(mini.exitCode).toBe(0)
+    expect(mini.stdout).toContain("--course string")
+    expect(mini.stdout).toContain("--assistant string")
+    // `run` accepts them only to refuse them with a reason, so its help does not offer them.
+    expect(run.stdout).not.toContain("--course")
+    expect(run.stdout).not.toContain("--assistant")
+  })
+
   test("exposes run without legacy interactive, attach, or command modes", async () => {
     const result = await cli(["run", "--help"])
 
