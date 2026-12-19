@@ -53,6 +53,27 @@ const execute = (request: HttpClientRequest.HttpClientRequest, middleware: HttpM
   )
 
 describe("Jolli transport", () => {
+  it.effect("fails a course request refused for good at once, and retries only one waiting on something to load", () =>
+    Effect.gen(function* () {
+      const input = fixture()
+      const request = HttpClientRequest.post("https://school.jolli.ai/api/v1/responses")
+      const refused = (error: JolliTransport.JolliCourseRequestError) =>
+        execute(request, JolliTransport.middleware(input.auth, identity, { course: () => Effect.fail(error) })).pipe(
+          Effect.flip,
+        )
+      const final = yield* refused(
+        new JolliTransport.JolliCourseRequestError("此课程会话属于其他账号或缺少可信的来源会话。"),
+      )
+      expect(final.reason).toMatchObject({
+        _tag: "InvalidRequest",
+        message: "此课程会话属于其他账号或缺少可信的来源会话。",
+      })
+      expect(isRetryable(final)).toBe(false)
+      const waiting = yield* refused(new JolliTransport.JolliCourseRequestError("无法确认当前账号的课程目录。", true))
+      expect(waiting.reason._tag).toBe("Transport")
+      expect(isRetryable(waiting)).toBe(true)
+    }),
+  )
   it.effect("keeps a temporarily unavailable refresh retryable without asking the student to sign out", () =>
     Effect.gen(function* () {
       const input = fixture()

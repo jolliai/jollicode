@@ -172,7 +172,7 @@ export const layer = Layer.effect(
         const binding = yield* JolliSessionBinding.read(store, session.id)
         if (binding.type !== "course") return
         const identity = yield* auth.current().pipe(Effect.orElseSucceed(() => undefined))
-        const unavailable = () => new JolliCourseRequestError("无法授权此分叉同步课程技能快照。")
+        const unavailable = () => new JolliCourseRequestError("无法授权此分叉同步课程技能快照。", true)
         if (!identity || !(yield* owners.allows(session.id, identity))) return yield* Effect.fail(unavailable())
         yield* JolliCourseRequest.grant(binding, model, { host, identity })
         const admissions = yield* SessionAdmission.snapshot(session.id).pipe(

@@ -146,14 +146,15 @@ test("no share starts before the kept ids load, and one then reuses the id anoth
   expect(Object.keys(kept.stored())).toEqual(["server:chat:s1"])
 })
 
-test("a store whose read failed lets shares go after the load deadline, with a new id each", () => {
+test("a store whose read failed lets shares go after the load deadline, and a retry in the window reuses its id", () => {
   jest.useFakeTimers()
 
   try {
-    // A failed read never loads: `ready()` stays false and the writes go nowhere.
+    // A failed read never loads: `ready()` stays false.
     const kept = loadingStorage({})
     const shares = createGroupShares(kept.storage)
     const same = shares.requests({ server: "server", chatID: "chat", sessionID: "s1" })
+    const other = shares.requests({ server: "server", chatID: "chat", sessionID: "s2" })
 
     jest.advanceTimersByTime(SHARE_REQUESTS_LOAD_MS - 1)
     expect(shares.ready()).toBe(false)
@@ -161,10 +162,49 @@ test("a store whose read failed lets shares go after the load deadline, with a n
     jest.advanceTimersByTime(1)
     expect(shares.ready()).toBe(true)
 
-    // Without the kept ids a retry can't find the first one: it goes with another.
+    // A retry after no answer goes with the first id, so the gateway answers with the card it wrote.
     const first = same.take()
 
+    expect(same.take()).toBe(first)
+    expect(other.take()).not.toBe(first)
+
+    // Once posted, the id is let go: a later share goes with a new one.
+    same.settle()
+
     expect(same.take()).not.toBe(first)
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test("ids taken past the load deadline stay in the window and leave the id another window keeps", () => {
+  jest.useFakeTimers()
+
+  try {
+    // Window A posted a card with no answer yet; this window's read of its id is slow.
+    const stored = { "server:chat:s1": { id: "request-a", at: Date.now() } }
+    const kept = loadingStorage(stored)
+    const shares = createGroupShares(kept.storage)
+    const same = shares.requests({ server: "server", chatID: "chat", sessionID: "s1" })
+
+    jest.advanceTimersByTime(SHARE_REQUESTS_LOAD_MS)
+    const first = same.take()
+
+    same.settle()
+    const second = same.take()
+
+    kept.load()
+
+    // Nothing this window took or let go waited for the load to land over window A's id.
+    expect(kept.stored()).toEqual(stored)
+    // This window's retry still goes with the id its post went with.
+    expect(same.take()).toBe(second)
+    expect(second).not.toBe(first)
+
+    // Letting it go leaves window A's id, which this window never wrote.
+    same.settle()
+
+    expect(kept.stored()).toEqual(stored)
   } finally {
     jest.useRealTimers()
   }

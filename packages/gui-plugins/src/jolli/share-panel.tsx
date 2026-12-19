@@ -475,13 +475,27 @@ function GroupShareBand(props: {
   }
 
   /** Opens the task chat the session is shared in, where its card can be withdrawn. */
-  const openChat = () => {
+  const openChat = async () => {
     const value = target()
+    const chats = props.group.chats()
 
-    if (!value) return
-    const chatID = Option.getOrUndefined(groupChatID(value.groupChatID)) ?? shares.postedChatID(value.sessionID)
+    if (!value || !chats) return
+    const known = Option.getOrUndefined(groupChatID(value.groupChatID)) ?? shares.postedChatID(value.sessionID)
 
-    if (chatID) props.group.open(chatID)
+    // A course in the student's own org names no chat in its task read (its id carries no org to name the chat in),
+    // so the gateway is asked which chat the task has, as sharing does.
+    const opened = known
+      ? undefined
+      : await chats
+          .openTask({ courseId: value.courseId, assignmentId: value.assignmentId, partId: value.partId }, ctx.signal)
+          .catch(() => undefined)
+
+    const chatID = known ?? (opened?.status === "ok" ? Option.getOrUndefined(groupChatID(opened.createdId)) : undefined)
+
+    if (chatID) return props.group.open(chatID)
+    const notice = taskChatFailure(opened)
+
+    ctx.toast.show({ variant: "error", title: "key" in notice ? ctx.t(notice.key) : notice.message })
   }
 
   // Where the session stands in the chat already, said in place of the members: they are the ones reading it.

@@ -14,6 +14,7 @@ import { cp, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { stripVTControlCharacters } from "node:util"
+import { groupChatOwner } from "../../core/src/plugin/jolli/group-chat-cache"
 import { createLegacyJolliDatabase } from "../../core/test/fixture/jolli-legacy"
 import { isolatedEnv } from "../test/fixture/environment"
 
@@ -37,6 +38,10 @@ const completed: string[] = []
 const requests: string[] = []
 const networkErrors: string[] = []
 const codes = new Set<string>()
+// The school activity window v1 captured under, which the gateway still answers after the upgrade.
+const legacySince = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
+/** Every activity upload the gateway took, as sent. */
+const activityPosts: string[] = []
 const fixture = { server: undefined as ReturnType<typeof Bun.serve> | undefined }
 
 try {
@@ -95,7 +100,15 @@ try {
           baseUrl: `${url.origin}/school`,
         })
       }
-      if (["/api/agent/models", "/api/courses", "/api/me/courses"].includes(url.pathname)) {
+      if (
+        [
+          "/api/agent/models",
+          "/api/courses",
+          "/api/me/courses",
+          "/api/jollicode/tool-events/settings",
+          "/api/jollicode/tool-events",
+        ].includes(url.pathname)
+      ) {
         if (
           request.headers.get("authorization") !== "Bearer migration-access" ||
           request.headers.get("x-tenant-slug") !== "school"
@@ -103,6 +116,16 @@ try {
           networkErrors.push(`Invalid authenticated fixture request: ${url.pathname}`)
           return Response.json({ error: "Invalid scope" }, { status: 401 })
         }
+      }
+      if (url.pathname === "/api/jollicode/tool-events/settings")
+        return Response.json({ enabled: true, since: legacySince })
+      if (url.pathname === "/api/jollicode/tool-events" && request.method === "POST") {
+        const body = await request.text()
+        activityPosts.push(body)
+        const events = Schema.decodeUnknownSync(
+          Schema.fromJsonString(Schema.Struct({ events: Schema.Array(Schema.Unknown) })),
+        )(body).events
+        return Response.json({ accepted: events.length, duplicates: 0, rejected: {}, since: legacySince })
       }
       if (url.pathname === "/api/agent/models" || url.pathname === "/api/courses") return Response.json([])
       if (url.pathname === "/api/me/courses")
@@ -386,6 +409,96 @@ try {
     await running.stop()
     record(`${checkpoint}: post-takeover whole-database restore retains the snapshot's completed identity`)
   }
+  // The last v1 schemas, before and after the activity clock columns: the takeover keeps the school activity queue,
+  // the acknowledged notice and the session the gateway knew, under the same account key v1 filed them under.
+  for (const checkpoint of ["activity", "clock"] as const) {
+    const directory = path.join(root, `v1-${checkpoint}`)
+    const baseUrl = `${origin}/school`
+    // v1 files the queue under its credential row's owner key; the takeover keeps that identity.
+    const account = groupChatOwner({ base_url: baseUrl, subject: "student", cache_key: "cache-student" })
+    const executionId = `legacy-${checkpoint}-execution`
+    const sent = () => activityPosts.filter((body) => body.includes(executionId)).length
+    await mkdir(directory)
+    await createLegacyJolliDatabase(path.join(directory, "jollicode.db"), checkpoint)
+    {
+      using db = database(directory)
+      const now = Date.now()
+      const payload = JSON.stringify({
+        sessionId: "ses_jolli_legacy",
+        executionId,
+        parentExecutionId: null,
+        requestId: null,
+        toolIndex: null,
+        tool: "read",
+        kind: "builtin",
+        ref: null,
+        mcpServer: null,
+        initiator: "agent",
+        status: "completed",
+        executed: true,
+        permission: "none",
+        deniedBy: null,
+        guard: "not_outlet",
+        guardRefusal: null,
+        startedAt: new Date(now - 61_000).toISOString(),
+        endedAt: new Date(now - 60_000).toISOString(),
+        providerId: "jolli",
+        modelId: "test-model",
+        surface: "cli",
+        clientVersion: "0.0.0-v1",
+        since: legacySince,
+      })
+      db.query(
+        "UPDATE jolli_credential SET access_token = ?, refresh_token = NULL, token_expiry = ?, base_url = ?",
+      ).run("migration-access", now + 3_600_000, baseUrl)
+      db.query(
+        "INSERT INTO jolli_tool_activity_scope (account, scope, enabled, since, confirmed_at, notice_version) VALUES (?, 'school:math', 1, ?, ?, 1)",
+      ).run(account, legacySince, now - 60_000)
+      db.query("INSERT INTO jolli_tool_activity_session (session_id, known_at) VALUES ('ses_jolli_legacy', ?)").run(
+        now - 60_000,
+      )
+      db.query(
+        "INSERT INTO jolli_tool_activity_event (account, scope, org_tenant, org_slug, session_id, execution_id, since, ended_at, bytes, payload) VALUES (?, 'school:math', 'school', 'math', 'ses_jolli_legacy', ?, ?, ?, ?, ?)",
+      ).run(account, executionId, legacySince, now - 60_000, Buffer.byteLength(payload), payload)
+    }
+    let running = await start(directory, environment(directory))
+    assert((await authenticate(running, certificate, true)).includes("Credential database backup:"))
+    {
+      using db = database(directory)
+      const columns = db
+        .query<{ name: string }, []>("PRAGMA table_info(jolli_tool_activity_event)")
+        .all()
+        .map((column) => column.name)
+      assert(
+        columns.includes("clock_boot") && columns.includes("clock_base"),
+        "the v1 activity table kept its old layout",
+      )
+      assert.equal(
+        db.query<{ count: number }, []>("SELECT count(*) AS count FROM jolli_tool_activity_event").get()?.count,
+        sent() === 0 ? 1 : 0,
+        "the v1 activity queue lost its event",
+      )
+    }
+    const notice = await running.client.experimental.jolli.toolActivity.notice.get({ courseId: "school:math:1" })
+    assert.equal(notice.pending, false, "the notice the student acknowledged in v1 is asked again")
+    await until(() => sent() > 0, `${checkpoint}: the v1 queued event sent after the upgrade`)
+    await until(() => {
+      using db = database(directory)
+      return (
+        db.query<{ count: number }, []>("SELECT count(*) AS count FROM jolli_tool_activity_event").get()?.count === 0
+      )
+    }, `${checkpoint}: the v1 queue emptied once the gateway confirmed it`)
+    record(`${checkpoint}: v1 activity queue, acknowledged notice and known session survive the takeover and send once`)
+    await running.stop()
+    running = await start(directory, environment(directory))
+    await running.client.experimental.jolli.toolActivity.notice.get({ courseId: "school:math:1" })
+    // A flush runs every ten seconds; past one, a restart has sent nothing again.
+    await Bun.sleep(12_000)
+    assert.equal(sent(), 1, "a restart sent the upgraded event again")
+    await command(running, ["auth", "logout", "jolli"])
+    await running.stop()
+    record(`${checkpoint}: a restart after the upgrade neither imports nor sends the v1 event again`)
+  }
   if (process.platform !== "win32") {
     const directory = path.join(root, "interactive-credential")
     await mkdir(directory)
@@ -401,10 +514,10 @@ try {
     await command(running, ["auth", "logout", "jolli"])
     await running.stop()
   }
-  assert.equal(requests.filter((value) => value === "/login").length, process.platform === "win32" ? 4 : 5)
+  assert.equal(requests.filter((value) => value === "/login").length, process.platform === "win32" ? 6 : 7)
   assert.equal(
     requests.filter((value) => value === "/api/auth/cli-exchange").length,
-    process.platform === "win32" ? 4 : 5,
+    process.platform === "win32" ? 6 : 7,
   )
   assert.deepEqual(networkErrors, [])
   diagnostics.forEach(assertNoSecrets)

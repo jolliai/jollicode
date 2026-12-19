@@ -186,8 +186,16 @@ test("a terminal without the private signing channel refuses a typed course chat
   await setup.ready
   await until(() => server.reads.length > 0)
   await setup.mockInput.typeText("hello")
-  setup.mockInput.pressEnter()
-  await setup.waitForFrame((frame) => frame.includes("Course chats need the Jolli Code terminal"))
+  // The course read can start before the integration list says the student is signed in, and until then Enter is
+  // refused as signed out. Press it again until the refusal names the terminal; the text stays in the composer.
+  // Each press renders before the frame is read again.
+  const deadline = Date.now() + 5_000
+  while (!setup.captureCharFrame().includes("Course chats need the Jolli Code terminal")) {
+    if (Date.now() > deadline) throw new Error("Timed out waiting for the terminal refusal")
+    setup.mockInput.pressEnter()
+    await setup.renderOnce()
+    await Bun.sleep(50)
+  }
   expect(starts).toEqual([])
 })
 

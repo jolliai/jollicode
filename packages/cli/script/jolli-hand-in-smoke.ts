@@ -90,6 +90,8 @@ export function makeHandInFixture() {
   return {
     assignments,
     async route(request: Request, pathname: string) {
+      // At group work Core reads who the viewer is, to tell their own attempts and hand-ins from a classmate's (V2-05).
+      if (pathname === "/api/profile") return Response.json({ userId: 201 })
       const base = "/api/courses/1/assignments"
       if (!pathname.startsWith(base)) return
       assert.equal(request.headers.get("x-org-slug"), "math")
@@ -350,13 +352,13 @@ export async function verifyHandIn(input: {
   await signed.permission.reply({ ...first, decision: "once" })
   await wait(approved.sessionID)
   assert.equal(approved.state.writes, 1)
-  assert.match(JSON.stringify(approved.state.result), /收到课程回执/)
+  assert.match(JSON.stringify(approved.state.result), /the course sent a receipt/)
   await assert.rejects(() => signed.permission.reply({ ...first, decision: "once" }))
   await offer(approved.state, approved.sessionID)
   await wait(approved.sessionID)
   assert.equal(approved.state.previewCount, 1)
   assert.equal(approved.state.posts, 1)
-  assert.match(JSON.stringify(approved.state.result), /已核对课程回执/)
+  assert.match(JSON.stringify(approved.state.result), /receipt is confirmed/)
   record("compiled task picker, signed approval, receipt and duplicate submission")
 
   const rejected = await start(2)
@@ -376,7 +378,7 @@ export async function verifyHandIn(input: {
   await wait(stale.sessionID)
   assert.equal(stale.state.posts, 1)
   assert.equal(stale.state.writes, 0)
-  assert.match(JSON.stringify(stale.state.result), /预览已失效/)
+  assert.match(JSON.stringify(stale.state.result), /The preview expired/)
   await offer(stale.state, stale.sessionID)
   const renewed = await confirmation(stale.sessionID)
   assert.notEqual(renewed.requestID, expired.requestID)
@@ -394,7 +396,7 @@ export async function verifyHandIn(input: {
   await wait(lost.sessionID)
   assert.equal(lost.state.posts, 1)
   assert.equal(lost.state.writes, 1)
-  assert.match(JSON.stringify(lost.state.result), /收到课程回执/)
+  assert.match(JSON.stringify(lost.state.result), /the course sent a receipt/)
   record("compiled lost hand-in response recovers the durable receipt without another POST")
 
   const previewTurnIn = async (assignment: Jolli.AssignmentSummary) => {

@@ -20,6 +20,7 @@ type ShareHost = {
   releaseReads(): void
   handIn(handedIn: boolean): void
   refresh(): void
+  unnameChat(): void
   open(id: string): void
   unmount(): void
 }
@@ -105,6 +106,30 @@ story(
     await share(page)
     await expect(band.getByText("Shared with your group")).toBeVisible()
     expect((await calls(host)).posts).toHaveLength(1)
+    await host.evaluate((host) => host.unmount())
+  },
+)
+
+story(
+  "Open group chat asks the gateway for the task chat when the task read names none, as for a course in the student's own org",
+  async ({ mount, page }) => {
+    await mount("ui-line-comment--editor")
+    const host = await mountShare(page)
+    const fixture = page.getByTestId("share-to-group")
+    const band = fixture.getByRole("region", { name: "Share with group" })
+    await host.evaluate((host) => host.unnameChat())
+    await share(page)
+    await expect(band.getByText("Shared with your group")).toBeVisible()
+
+    // A read that names the card live lets the posted card go; the read names no chat.
+    const shared = await calls(host)
+    await host.evaluate((host) => host.refresh())
+    await expect.poll(async () => (await calls(host)).reads).toBeGreaterThan(shared.reads)
+    await expect(band.getByText("Shared with your group")).toBeVisible()
+
+    await band.getByRole("button", { name: "Open group chat" }).click()
+    await expect(fixture.getByLabel("Current page")).toHaveText(CHAT)
+    expect((await calls(host)).openTask).toBe(shared.openTask + 1)
     await host.evaluate((host) => host.unmount())
   },
 )
