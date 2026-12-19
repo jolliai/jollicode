@@ -93,6 +93,7 @@ export function courseTaskChoices(
         ...(part.local ? { sessionID: part.local.sessionID } : {}),
         standing: courseTaskStanding(part),
         ...(taskActionsOf(assignment, part).canRestart ? { restartable: true } : {}),
+        ...participation(part),
         ...taskChat(part),
       },
     ]
@@ -138,10 +139,16 @@ export function courseTaskListings(
         standing: courseTaskStanding(part),
         readOnly,
         ...(reason && { reason }),
+        ...participation(part),
         ...taskChat(part),
       },
     ]
   })
+}
+
+/** A task whose receipt is a participation: nothing of it is shared into the group's task chat, as in v1. */
+function participation(part: Jolli.AssignmentTask) {
+  return part.completionKind === "participation" ? { participation: true as const } : {}
 }
 
 /** The task's group chat and the viewer's cards in it, as the projection carries them; a read-only task keeps them. */

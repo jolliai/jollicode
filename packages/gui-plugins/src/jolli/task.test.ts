@@ -141,3 +141,90 @@ test("words standings and progress as the TUI does", () => {
     assignmentDescription(t, { ...summary, tasksTotal: 0, tasksHandedIn: 0, optionalTotal: 2, optionalHandedIn: 1 }),
   ).toBe("MATH · 1/2 optional tasks handed in")
 })
+
+// v1 `groupShareTarget`: a session is offered for its group's task chat only at a group's task with a chat, before the
+// group hands the task in or turns the assignment in, and never at a participation. Unlike v1, only at a task that can
+// be worked on now.
+test("offers a group task's session for its task chat only while the group may still share it", async () => {
+  const assignment = {
+    id: "a1",
+    courseId: "c1",
+    title: "Group proofs",
+    courseCode: "MATH",
+    dueAt: "2026-12-20T09:00:00.000Z",
+    stopAtDue: true,
+    tasksHandedIn: 0,
+    tasksTotal: 1,
+  }
+
+  const group = { id: 12, name: "Proof group", members: ["Ada", "Sam"], lines: [], submitted: [] }
+
+  const row = {
+    title: "Proof",
+    assistantId: "as1",
+    partId: "p1",
+    model,
+    groupChatID: null,
+    sharedCards: [
+      { sessionID: "s1", state: "frozen", frozenAt: "2026-12-18T09:00:00.000Z" },
+      { sessionID: "s1", state: "frozen", frozenAt: "2026-12-19T09:00:00.000Z" },
+      { sessionID: "other", state: "live" },
+    ],
+  }
+
+  const read = (lists: CourseTaskOutput) =>
+    readTaskHeading({ call: course({ assignmentId: "a1", partId: "p1" }, lists), sessionID: "s1", courseId: "c1" })
+
+  expect((await read({ assignment, group, tasks: [row] }))?.share).toEqual({
+    assignmentId: "a1",
+    partId: "p1",
+    groupChatID: null,
+    groupName: "Proof group",
+    members: ["Ada", "Sam"],
+    closesAt: "2026-12-20T09:00:00.000Z",
+    // The latest freeze of this session's own cards; a classmate's live card is not its standing.
+    card: { state: "frozen", frozenAt: "2026-12-19T09:00:00.000Z" },
+  })
+  // One live card of the session makes it live, however many are frozen.
+  expect(
+    (
+      await read({
+        assignment,
+        group,
+        tasks: [{ ...row, sharedCards: [...row.sharedCards, { sessionID: "s1", state: "live" }] }],
+      })
+    )?.share?.card,
+  ).toEqual({ state: "live" })
+
+  const none = [
+    { assignment, tasks: [row] },
+    { assignment, group: { id: 12, lines: [], submitted: [] }, tasks: [row] },
+    { assignment, group, tasks: [Object.fromEntries(Object.entries(row).filter(([key]) => key !== "groupChatID"))] },
+    { assignment, group, tasks: [{ ...row, participation: true }] },
+    { assignment: { ...assignment, turnedInAt: "2026-12-19T10:00:00.000Z" }, group, tasks: [row] },
+    {
+      assignment,
+      group,
+      tasks: [],
+      unavailable: [
+        {
+          ...row,
+          standing: { kind: "handed-in", optional: false, handedInAt: "2026-12-19T10:00:00.000Z" },
+          readOnly: true,
+        },
+      ],
+    },
+    // A task that can't be worked on, for good or for now, is not offered even before a hand-in.
+    ...[
+      { readOnly: true, reason: "assignment-closed" },
+      { readOnly: false, reason: "assistant-closed" },
+    ].map((closed) => ({
+      assignment,
+      group,
+      tasks: [],
+      unavailable: [{ ...row, standing: { kind: "in-progress", optional: false }, ...closed }],
+    })),
+  ]
+
+  expect(await Promise.all(none.map(async (lists) => (await read(lists))?.share))).toEqual(none.map(() => undefined))
+})

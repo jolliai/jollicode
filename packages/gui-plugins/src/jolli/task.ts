@@ -3,6 +3,7 @@
 import type { BuiltinInteractive } from "@opencode/plugin/gui/builtin"
 import { Jolli } from "@opencode/schema/jolli"
 import { Option, Schema } from "effect"
+import { groupShareTarget, type GroupShareTarget } from "./share-to-group"
 
 /** How often an idle task session asks again, so a teacher's change shows without a new message. */
 export const TASK_POLL_MS = 30_000
@@ -26,6 +27,12 @@ export type TaskHeading = {
    * one that can no longer be worked on.
    */
   readonly access: "workable" | "unavailable" | "read-only"
+  /**
+   * The group's task chat the session may be shared into, while it may be (`groupShareTarget`). Only a workable task
+   * offers one: a task closed or not offered for now can't be worked on, and a share there would end in the gateway's
+   * refusal after the confirmation.
+   */
+  readonly share?: GroupShareTarget
 }
 
 const binding = Schema.decodeUnknownOption(
@@ -37,6 +44,7 @@ const tasks = Schema.decodeUnknownOption(
     assignment: Schema.optionalKey(Jolli.CourseAssignmentChoice),
     tasks: Schema.Array(Jolli.CourseTaskChoice),
     unavailable: Schema.optionalKey(Schema.Array(Jolli.CourseTaskListing)),
+    group: Schema.optionalKey(Jolli.CourseAssignmentGroup),
   }),
 )
 
@@ -63,7 +71,17 @@ export async function readTaskHeading(input: {
 
   const choice = found.tasks.find((item) => item.partId === task.partId)
 
-  if (choice) return { title: choice.title, standing: choice.standing, access: "workable" }
+  if (choice) {
+    const share = groupShareTarget({
+      assignmentId: task.assignmentId,
+      task: choice,
+      assignment: found.assignment,
+      group: found.group,
+      sessionID: input.sessionID,
+    })
+
+    return { title: choice.title, standing: choice.standing, access: "workable", ...(share && { share }) }
+  }
 
   const listing = found.unavailable?.find((item) => item.partId === task.partId)
 

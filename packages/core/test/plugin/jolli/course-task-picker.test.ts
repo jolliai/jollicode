@@ -226,6 +226,22 @@ describe("course task picker", () => {
     expect(listings[1]).not.toHaveProperty("groupChatID")
   })
 
+  // A participation task's session is not shared into the group's task chat (v1 `groupShareTarget`).
+  test("a task whose receipt is a participation is marked on its row, whether startable or listed", () => {
+    const value = assignment([
+      task("1", { completionKind: "participation", requiresExplicitSubmit: false, workBlocked: false }),
+      task("2", { completionKind: "participation", handedInAt: "2026-10-12T10:00:00Z" }),
+      task("3"),
+    ])
+    const choices = courseTaskChoices(value, catalog, models, undefined, NOW)
+    const listings = courseTaskListings(value, choices, { catalog, now: NOW, open: true })
+    expect([...choices, ...listings].map((row) => [row.partId, row.participation])).toEqual([
+      ["1", true],
+      ["3", undefined],
+      ["2", true],
+    ])
+  })
+
   test("a started task left out only for now is not read-only, and every task of an ended course is", () => {
     const value = assignment([task("1", { local: { sessionID: "ses_started", directory: "/work" } })])
     // The assistant closed: the task is not offered, but the student can come back to it.

@@ -1,15 +1,44 @@
 // The side panel's Share tab: who can read a course session on Jolli, and sharing it with people in its course. Loaded
 // when the tab first shows. Ported from v1 `components/session/session-share-panel.tsx`.
-import { createLatest, type MountedSession, type Plugin } from "@opencode/plugin/gui"
+import { createKeyed, createLatest, type MountedSession, type Plugin } from "@opencode/plugin/gui"
 import { Jolli } from "@opencode/schema/jolli"
 import { TextInput } from "@opencode/ui/text-input"
-import { createMemo, createSignal, For, Match, Show, Switch, type JSX } from "solid-js"
+import { Option, Schema } from "effect"
+import { createMemo, createSignal, For, Match, onCleanup, Show, Switch, type JSX } from "solid-js"
 import { READ_TIMEOUT_MS, type CourseStore } from "./course-store"
+import type { GroupChats } from "./group/chats"
+import { taskChatFailure } from "./group/task-chat"
 import type definition from "./index"
 import { shareKey, type Shares } from "./share"
 import { matchCandidates, pickerState, RENDER_CAP, shareCandidates, writeRefusal } from "./share-rules"
+import {
+  groupShareFailure,
+  shareClosed,
+  shareSessionToGroup,
+  type GroupShareCard,
+  type GroupShares,
+} from "./share-to-group"
+import { shortTime } from "./task-copy"
+import type { TaskHeading } from "./task"
 
 type Ctx = Parameters<Plugin.Setup<typeof definition>>[0]
+
+/** What sharing a session into its group's task chat needs from the plugin. */
+export type GroupShareSource = {
+  readonly shares: GroupShares
+  /** The group chats, while group chat is on. */
+  readonly chats: () => GroupChats | undefined
+  /** The session's task as last read, and that read's number. */
+  readonly task: () => { readonly courseId: string; readonly heading: TaskHeading; readonly read: number } | undefined
+  /** Reads the session's task again. */
+  readonly refresh: () => void
+  /** Shows a group chat on its page. */
+  readonly open: (id: string) => void
+}
+
+const sharedSessionID = Schema.decodeUnknownOption(Jolli.SharedSessionID)
+
+const groupChatID = Schema.decodeUnknownOption(Jolli.GroupChatID)
 
 export default function SharePanel(props: {
   readonly ctx: Ctx
@@ -18,6 +47,8 @@ export default function SharePanel(props: {
   /** The signed-in account, which keys every answer. */
   readonly account: string | undefined
   readonly courses: CourseStore
+  /** Sharing the session into its group's task chat, at a group's Jolli Code task. */
+  readonly group?: GroupShareSource
 }) {
   const ctx = props.ctx
   const key = () => shareKey(props.session.key, props.account)
@@ -204,6 +235,7 @@ export default function SharePanel(props: {
 
   return (
     <div class="flex min-h-0 flex-col gap-4 overflow-y-auto p-3 text-13-regular" data-component="jolli-share">
+      <Show when={props.group}>{(group) => <GroupShareBand ctx={ctx} session={props.session} group={group()} />}</Show>
       <div class="flex flex-col gap-1 text-12 text-v2-text-text-tertiary">
         <p>{ctx.t("share.help.private")}</p>
         <p>{ctx.t("share.help.live")}</p>
@@ -292,6 +324,215 @@ export default function SharePanel(props: {
         </Match>
       </Switch>
     </div>
+  )
+}
+
+/**
+ * Sharing the session with its group: a card in the group's task chat at the task, which the group reads read only.
+ * Offered only on a session at a group's Jolli Code task the group has not handed in, before a due date it stops at;
+ * the gateway decides the rest and its refusal is told. Ported from v1 `GroupShareBand` and `useShareToGroup`.
+ */
+function GroupShareBand(props: {
+  readonly ctx: Ctx
+  readonly session: MountedSession
+  readonly group: GroupShareSource
+}) {
+  const ctx = props.ctx
+  const shares = props.group.shares
+  // The clock the due date is read against: it moves at the due date where the assignment stops there, at every read
+  // of the task, and when the window comes back (a timer is late after the machine sleeps).
+  const [now, setNow] = createSignal(Date.now())
+  const tick = () => setNow(Date.now())
+
+  window.addEventListener("focus", tick)
+  document.addEventListener("visibilitychange", tick)
+  onCleanup(() => {
+    window.removeEventListener("focus", tick)
+    document.removeEventListener("visibilitychange", tick)
+  })
+  createKeyed(() => props.group.task(), tick)
+  createKeyed(
+    () => props.group.task()?.heading.share?.closesAt ?? undefined,
+    (closesAt) => {
+      const wait = Date.parse(closesAt) - Date.now()
+
+      if (!(wait > 0)) return
+      // A timer waits at most about 24.8 days; a later due date is waited for again from the next read.
+      const timer = setTimeout(tick, Math.min(wait + 1000, 2 ** 31 - 1))
+
+      onCleanup(() => clearTimeout(timer))
+    },
+  )
+
+  const target = () => {
+    const task = props.group.task()
+    const share = task?.heading.share
+
+    now()
+
+    if (!share || !props.group.chats() || shareClosed(share)) return undefined
+    // The local session's id is its conversation's public id on the gateway.
+    const sessionID = Option.getOrUndefined(sharedSessionID(props.session.id))
+
+    return sessionID && { ...share, courseId: task.courseId, sessionID, read: task.read }
+  }
+
+  const standing = () => {
+    const value = target()
+
+    return value && shares.standing(value.sessionID, value.card)
+  }
+
+  /** Whether the due date passed by the clock now; a click asks again rather than be refused after confirming. */
+  const closed = (value: { readonly closesAt: string | null }) => {
+    if (!shareClosed(value)) return false
+    ctx.toast.show({ variant: "error", title: ctx.t("groupChat.refusal.stopped") })
+    tick()
+
+    return true
+  }
+
+  const share = async () => {
+    const value = target()
+
+    if (!value || !shares.ready() || shares.sharing() || standing()?.state === "live" || closed(value)) return
+
+    const confirmed = await ctx.dialogs.confirm({
+      title: ctx.t("groupShare.confirmTitle", { group: value.groupName }),
+      description: ctx.t("groupShare.confirmDetail", { group: value.groupName, members: value.members.join(", ") }),
+      confirm: ctx.t("groupShare.confirm"),
+    })
+
+    // Read again as it stands now: another click or window may have shared it while this was being confirmed, the
+    // session or task on screen may have changed, or the task closed.
+    const current = target()
+    const chats = props.group.chats()
+
+    if (
+      !confirmed ||
+      !chats ||
+      shares.sharing() ||
+      !current ||
+      current.sessionID !== value.sessionID ||
+      current.assignmentId !== value.assignmentId ||
+      current.partId !== value.partId ||
+      standing()?.state === "live" ||
+      closed(current)
+    )
+      return
+
+    shares.setSharing(true)
+
+    const outcome = await shareSessionToGroup({
+      groupChatID: current.groupChatID,
+      requests: (chatID) => shares.requests({ server: props.session.server.id, chatID, sessionID: current.sessionID }),
+      current: () => props.group.chats() === chats,
+      open: () =>
+        chats
+          .openTask(
+            { courseId: current.courseId, assignmentId: current.assignmentId, partId: current.partId },
+            ctx.signal,
+          )
+          .catch(() => undefined),
+      post: (chatID, clientRequestId) =>
+        chats
+          .api()
+          .post(
+            { chatID, message: "", clientRequestId, sharedSessionId: current.sessionID },
+            { signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]) },
+          )
+          .then((answer) => {
+            chats.accept(answer, chatID)
+
+            return answer
+          })
+          .catch(() => undefined),
+    }).finally(() => shares.setSharing(false))
+
+    if (outcome.kind === "stale") return
+
+    if (outcome.kind === "open-failed") {
+      const notice = taskChatFailure(outcome.answer)
+
+      return void ctx.toast.show({ variant: "error", title: "key" in notice ? ctx.t(notice.key) : notice.message })
+    }
+
+    if (outcome.kind === "post-failed") {
+      const notice = groupShareFailure(outcome.answer)
+
+      return void ctx.toast.show({ variant: "error", title: "key" in notice ? ctx.t(notice.key) : notice.message })
+    }
+
+    // Shared from now, into the chat it was posted in, before a read of the task names it; that read confirms it.
+    shares.markShared(current.sessionID, outcome.chatID, current.read)
+    props.group.refresh()
+    chats.update()
+    ctx.toast.show({
+      variant: "success",
+      title: ctx.t("groupShare.done", { group: current.groupName }),
+      actions: [{ label: ctx.t("groupShare.openChat"), run: () => props.group.open(outcome.chatID) }],
+    })
+  }
+
+  /** Opens the task chat the session is shared in, where its card can be withdrawn. */
+  const openChat = () => {
+    const value = target()
+
+    if (!value) return
+    const chatID = Option.getOrUndefined(groupChatID(value.groupChatID)) ?? shares.postedChatID(value.sessionID)
+
+    if (chatID) props.group.open(chatID)
+  }
+
+  // Where the session stands in the chat already, said in place of the members: they are the ones reading it.
+  const standingText = (card: GroupShareCard) => {
+    if (card.state === "live") return ctx.t("groupShare.shared")
+
+    return card.frozenAt && !Number.isNaN(Date.parse(card.frozenAt))
+      ? ctx.t("groupShare.sharedAsOf", { time: shortTime(card.frozenAt) })
+      : ctx.t("groupShare.sharedFrozen")
+  }
+
+  return (
+    <Show when={target()}>
+      {(value) => (
+        <section
+          class="flex flex-col gap-1 border-b border-v2-border-border-muted pb-3"
+          aria-label={ctx.t("groupShare.action")}
+        >
+          <h4 class="text-12 text-v2-text-text-tertiary">{ctx.t("groupShare.action")}</h4>
+          <div class="flex min-w-0 items-center gap-2">
+            <div class="flex min-w-0 flex-1 flex-col">
+              <span class="truncate">{value().groupName}</span>
+              {/* Where the session stands is a sentence, so it wraps; the members' names are one line. */}
+              <Show
+                when={standing()}
+                fallback={<span class="truncate text-12 text-v2-text-text-tertiary">{value().members.join(", ")}</span>}
+              >
+                {(card) => <span class="break-words text-12 text-v2-text-text-tertiary">{standingText(card())}</span>}
+              </Show>
+            </div>
+            <Show
+              when={standing()?.state !== "live"}
+              fallback={
+                <ctx.ui.Button size="small" variant="ghost-muted" onClick={openChat}>
+                  {ctx.t("groupShare.openChat")}
+                </ctx.ui.Button>
+              }
+            >
+              <ctx.ui.Button
+                size="small"
+                variant="ghost-muted"
+                disabled={shares.sharing() || !shares.ready()}
+                onClick={() => void share()}
+              >
+                {ctx.t(standing() ? "groupShare.again" : "groupShare.confirm")}
+              </ctx.ui.Button>
+            </Show>
+          </div>
+        </section>
+      )}
+    </Show>
   )
 }
 

@@ -315,6 +315,8 @@ export const layer = Layer.effect(
               ? {
                   group: {
                     id: group.id,
+                    name: group.name,
+                    members: group.members.flatMap((member) => (member.name ? [member.name] : [])),
                     lines: assignmentGroupLines(group),
                     // The viewer's own hand-in reads "Handed in"; only one told apart by id names a classmate.
                     submitted: data.projected.tasks.flatMap((task) =>
