@@ -906,6 +906,8 @@ export const CourseTaskChoice = Schema.Struct({
   standing: Schema.optionalKey(CourseTaskStanding),
   /** A participation task with its own session that may also begin a new practice session. */
   restartable: Schema.optionalKey(Schema.Boolean),
+  /** Its receipt is a participation, not a hand-in (`AssignmentTask.completionKind`). Absent otherwise. */
+  participation: Schema.optionalKey(Schema.Literal(true)),
   ...TaskChatFields,
 })
 /** A task listed for its standing only: done, on the web, waiting on order, or otherwise not startable here. */
@@ -917,6 +919,8 @@ export const CourseTaskListing = Schema.Struct({
   readOnly: Schema.Boolean,
   /** A known closure that explains why the task cannot be worked on here. */
   reason: optional(Schema.Literals(["assignment-closed", "assistant-closed"])),
+  /** As `CourseTaskChoice.participation`. */
+  participation: Schema.optionalKey(Schema.Literal(true)),
   ...TaskChatFields,
 })
 export const CourseAssignmentChoice = Schema.Struct({
@@ -925,6 +929,9 @@ export const CourseAssignmentChoice = Schema.Struct({
 })
 export const CourseAssignmentGroup = Schema.Struct({
   id: Schema.Number,
+  /** The group's name and its members' names, for sharing a session with them. Absent from an older Core. */
+  name: Schema.optionalKey(Schema.String),
+  members: Schema.optionalKey(Schema.Array(Schema.String)),
   lines: Schema.Array(Schema.String),
   submitted: Schema.Array(Schema.String),
 })

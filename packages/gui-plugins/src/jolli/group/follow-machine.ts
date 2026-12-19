@@ -53,18 +53,22 @@ const PASSING_REFUSALS: readonly string[] = [
   "sso_required",
 ]
 
+/** A refusal that turns the request away for now (a timeout, a rate limit, an org not placed yet), not for good. */
+export function refusalPasses(result: Pick<GroupResult, "status" | "code" | "httpStatus">) {
+  return (
+    result.status === "refused" &&
+    (result.httpStatus === 408 ||
+      result.httpStatus === 429 ||
+      (result.code !== undefined && PASSING_REFUSALS.includes(result.code)))
+  )
+}
+
 /**
  * A read of the chat as the follow takes it. It reached the server unless it was unanswered, unreachable, an offline
  * copy, or a refusal that passes; only a reader who may write waits for the write boundary.
  */
 export function followRead(chat: string, result: GroupResult | undefined): FollowEvent {
-  const passes =
-    result?.status === "refused" &&
-    (result.httpStatus === 408 ||
-      result.httpStatus === 429 ||
-      (result.code !== undefined && PASSING_REFUSALS.includes(result.code)))
-
-  const reached = !!result && result.status !== "unreachable" && result.source !== "cache" && !passes
+  const reached = !!result && result.status !== "unreachable" && result.source !== "cache" && !refusalPasses(result)
 
   const boundary =
     result?.status === "ok" && result.chat && result.chat.access !== "reader"

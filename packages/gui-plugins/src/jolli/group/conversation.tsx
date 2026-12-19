@@ -3,6 +3,7 @@ import { isForbiddenError, isUnauthorizedError } from "@opencode/client"
 import { createKeyed, createLatest, type ServerRef } from "@opencode/plugin/gui"
 import { builtinContext } from "@opencode/plugin/gui/builtin"
 import { executableChatFile, replaceAliases, safeChatFilename } from "@opencode/jolli/group-chat-rules"
+import { parseGroupChatID } from "@opencode/jolli/org-scoped-id"
 import { Jolli } from "@opencode/schema/jolli"
 import { uuid } from "@opencode/util/uuid"
 import { batch, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
@@ -15,6 +16,9 @@ import { MIN_REFERENCE_WIDTH, ReferenceDock } from "./reference-dock"
 import { closeReferenceTab, openReferenceTab, type ReferenceTab, type ReferenceTabs } from "./reference-tabs"
 import { GroupMarkdown } from "./markdown"
 import { answerSources, confirmExternal, externalReference, messageResources, referenceSource } from "./references"
+import { cardWithdrawable, sessionCardOf, type SessionCard } from "./cards"
+import { SessionCardView } from "./session-card"
+import SharedSessionDialog from "./shared-session"
 import GroupSharing from "./sharing"
 import { readOnlyNotice } from "./task-chat"
 import type { GroupChat, GroupContext, GroupResult } from "./types"
@@ -41,6 +45,8 @@ export default function Conversation(props: {
   readonly update: () => void
   readonly refresh: () => void
   readonly accept: (result: GroupResult, id: string) => boolean
+  /** The reader withdrew their own card of this session. */
+  readonly withdrew?: (sessionID: string) => void
 }) {
   const ctx = props.ctx
   const t = ctx.t
@@ -65,6 +71,8 @@ export default function Conversation(props: {
   const [model, setModel] = createSignal("")
   const [target, setTarget] = createSignal<number | null>()
   const [downloading, setDownloading] = createSignal<number>()
+  // The writer's own card being withdrawn, by its message's id: one at a time.
+  const [withdrawing, setWithdrawing] = createSignal<number>()
   const pendingUploads = new Map<string, AbortController>()
   let retry: { readonly key: string; readonly id: string } | undefined
   let timeline: HTMLDivElement | undefined
@@ -288,6 +296,70 @@ export default function Conversation(props: {
     setMentionAll(false)
   }
 
+  /** A card's session, read only, in a dialog; its read-only page on the web as the way out of it. */
+  const openCard = (card: SessionCard, authorId: number | undefined) => {
+    const sessionID = card.sessionID
+    const base = props.room()?.webBaseUrl
+    const ownerId = card.ownerId ?? authorId
+
+    if (!sessionID || !targetID) return
+    ctx.dialogs.open(() => (
+      <SharedSessionDialog
+        ctx={ctx}
+        api={api()}
+        chatID={targetID}
+        sessionID={sessionID}
+        ownerName={ownerId === undefined ? undefined : names().get(ownerId)}
+        webUrl={
+          base &&
+          `${base}/chat/${encodeURIComponent(sessionID)}?${new URLSearchParams({ from: parseGroupChatID(targetID).publicId })}`
+        }
+        frozenAt={card.frozenAt}
+        // Only a lost sign-in matters here: Core answers a card the reader can't read as refused, never revoked.
+        accept={(answer) => void (answer.status === "signed-out" && props.accept(answer, id))}
+      />
+    ))
+  }
+
+  /**
+   * Withdraws the reader's own card. It can't be undone, so it is confirmed first; the confirmation says that another
+   * card of the same session keeps it readable, as the chat on screen may not hold every card. Whether the chat takes
+   * messages does not matter: the gateway takes a withdrawal after the due date too, and decides whether it may.
+   */
+  const withdraw = async (messageId: number, sessionID: string | undefined) => {
+    if (withdrawing() !== undefined || !props.online()) return
+
+    const allow = await ctx.dialogs.confirm({
+      title: t("groupChat.card.withdrawTitle"),
+      description: t("groupChat.card.withdrawDetail"),
+      confirm: t("groupChat.card.withdraw"),
+      danger: true,
+    })
+
+    if (!allow || scope.signal.aborted || withdrawing() !== undefined) return
+    setWithdrawing(messageId)
+    setFailed(undefined)
+
+    const response = await api()
+      .card.withdraw({ chatID: id, messageId: String(messageId) }, { signal: bounded() })
+      .catch(() => undefined)
+
+    if (scope.signal.aborted) return
+    setWithdrawing(undefined)
+    // The read after it shows whether a withdrawal with no answer went through.
+    props.update()
+
+    if (response && props.accept(response, id)) return void (sessionID && props.withdrew?.(sessionID))
+
+    if (response?.status === "refused" && response.code === "card_not_withdrawable")
+      return void ctx.toast.show({ variant: "error", title: t("groupChat.refusal.cardNotWithdrawable") })
+
+    if (response?.status === "refused" && response.message)
+      return void ctx.toast.show({ variant: "error", title: response.message })
+
+    if (response?.status !== "signed-out" && response?.status !== "revoked") setFailed("action")
+  }
+
   const upload = async (file: File) => {
     if (!file.size || !writable() || attachments().length >= 10) {
       setFailed("attachment")
@@ -509,6 +581,7 @@ export default function Conversation(props: {
           >
             {(message) => {
               const files = () => messageResources(message)
+              const card = () => (message.role === "user" ? sessionCardOf(message) : undefined)
 
               return (
                 <article class="mx-auto mb-5 flex max-w-3xl flex-col gap-1">
@@ -523,6 +596,26 @@ export default function Conversation(props: {
                     ctx={ctx}
                     text={replaceAliases(message.content, props.room()?.group.aliases ?? [], names())}
                   />
+                  <Show when={card()}>
+                    {(value) => (
+                      <SessionCardView
+                        ctx={ctx}
+                        card={value()}
+                        withdrawable={
+                          !!props.room() &&
+                          cardWithdrawable({
+                            own: message.authorId !== undefined && message.authorId === props.room()?.viewerId,
+                            card: value(),
+                            chat: props.room() ?? { access: "reader" },
+                            online: props.online(),
+                          })
+                        }
+                        withdrawing={withdrawing() === message.id}
+                        onOpen={() => openCard(value(), message.authorId)}
+                        onWithdraw={() => void withdraw(message.id, value().sessionID)}
+                      />
+                    )}
+                  </Show>
                   <div class="flex flex-wrap items-center gap-2">
                     <For each={sources().get(message.id)}>
                       {(source) => {

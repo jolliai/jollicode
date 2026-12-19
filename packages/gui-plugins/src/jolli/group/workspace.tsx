@@ -13,6 +13,8 @@ export default function GroupWorkspace(props: {
   readonly course: string | undefined
   readonly open: (id: string) => void
   readonly close: () => void
+  /** The reader withdrew their own card of a session. */
+  readonly withdrew?: (sessionID: string) => void
 }) {
   const t = props.ctx.t
   const groups = props.groups
@@ -80,6 +82,7 @@ export default function GroupWorkspace(props: {
               update={groups.update}
               accept={groups.accept}
               refresh={groups.retry}
+              withdrew={props.withdrew}
             />
           )}
         </Show>

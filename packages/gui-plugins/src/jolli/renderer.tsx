@@ -49,6 +49,7 @@ import type definition from "./index"
 import { HomeCourseHeader } from "./home-header"
 import { createCourseScope } from "./scope"
 import { createShares, ShareButton } from "./share"
+import { createGroupShares } from "./share-to-group"
 import { createSidebarNavigation, JolliSidebar } from "./sidebar"
 import { createGroupFeedQueue } from "./group/feed"
 import { createGroupChats, type GroupChats } from "./group/chats"
@@ -424,6 +425,11 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
               item={input.item}
               course={groupCourse()}
               open={openGroups}
+              withdrew={(sessionID) => {
+                // The session's Share band says where it stands in the chat: read its task again.
+                groupShares.forget(sessionID)
+                setPoll((value) => value + 1)
+              }}
               close={() => {
                 const local = server()
 
@@ -614,6 +620,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
   // Who can read a course session on Jolli, per account: answers read as another account never show.
   const shares = createShares()
+  const groupShares = createGroupShares(ctx.storage)
 
   // Only a root course session has a conversation on Jolli to share; a subagent's session has none of its own.
   const courseSession = (session: SessionRef | undefined) => {
@@ -726,6 +733,17 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
           shares={shares}
           account={courses.catalog.account}
           courses={courses}
+          group={{
+            shares: groupShares,
+            chats: groups,
+            task: () => {
+              const current = task.latest
+
+              return current?.key === props.session.key ? current : undefined
+            },
+            refresh: () => setPoll((value) => value + 1),
+            open: openGroups,
+          }}
         />
       </Suspense>
     ),
@@ -873,6 +891,8 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const [poll, setPoll] = createSignal(0)
   // Sessions that said they are not tasks; one never becomes one.
   const notTasks = new Set<string>()
+  // The task reads started so far, by number: a card shared after a read began is named only by a later one.
+  let taskReads = 0
 
   // What is kept per session goes with the session's tab.
   createKeyed(
@@ -920,6 +940,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
       const current = taskSession()
 
       if (!current) return undefined
+      const read = ++taskReads
 
       const heading = await readTaskHeading({
         call: (method, input) => current.call(method, input, signal),
@@ -929,8 +950,17 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
       if (heading === null) notTasks.add(current.session.key)
 
-      return heading ? { key: current.session.key, heading } : undefined
+      return heading
+        ? { key: current.session.key, sessionID: current.session.id, courseId: current.courseId, heading, read }
+        : undefined
     },
+  )
+
+  // A read that says where the session stands in its task chat takes over from the card this window posted.
+  createKeyed(
+    () => task.latest,
+    (latest) =>
+      groupShares.settle({ sessionID: latest.sessionID, card: latest.heading.share?.card, read: latest.read }),
   )
 
   ctx.add(ComposerPill, {

@@ -786,6 +786,8 @@ it.live("tells the viewer's own group hand-in from a classmate's by id, reading 
     if (!("tasks" in answer)) return yield* Effect.die(answer.error)
     expect(answer.group).toEqual({
       id: 3,
+      name: "Team 3",
+      members: ["Ana", "Ben"],
       lines: ["Group: Team 3", "Members (2): Ana, Ben"],
       submitted: ["Task 1 · Handed in", "Task 2 · Handed in by Ben", "Task 3 · Handed in by Ben"],
     })

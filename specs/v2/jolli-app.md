@@ -64,6 +64,7 @@
 - **入口**：根课程会话的标题行有 “Share”／“Sharing” 按钮（读 `experimental.jolli.share.readers`，有人可读时为 Sharing）；侧区 + 菜单的 “Share” 与命令 “Share this session” 打开同一个侧区标签。子会话（subagent）在 Jolli 上没有自己的对话，不显示。只在登录后显示。
 - **面板**（`share-panel.tsx`，与作业对话框、Sources 一样在空闲时预加载，不占启动）：每次打开都用 `share.get` 重读（含课程名单）；列出拥有者与可读的人（个人或全班），可移除；从课程名单中搜索添加，教职员在前，“All staff” 逐个添加并在第一次未成功处停下（搜索时隐藏，否则只会加上搜索结果里的人），“All N students” 写全班授权（已有全班授权时不显示）；每组最多画 40 行，其余要搜索。未同步（首条消息尚未到达 Jolli）、不属于课程、名单读不到、课程里没有别人、人人已可读，各有说明。一次只进行一个写操作。
 - **写操作**：写入记在发起时的会话下（面板随路由切换会话而不重新挂载，“All staff” 逐个添加途中切走也仍写原会话）；`share.add`、`share.remove` 的回答整体替换可读者列表（`share-rules.ts` 的 `applyWrite`，名单与班级人数沿用读到的）；`share.remove` 以 200 返回，拒绝写在 body 的 `status`，由 `writeRefusal` 转成说明。
+- **分享给小组**（`share-to-group.ts`）：启用 `jolli_group_chat` 时，组作业 Jolli Code 任务上的会话在面板顶部多一栏 “Share with group”。目标只有一个：会话所绑定任务的小组任务群聊，没有目标列表。可分享条件同 v1 `groupShareTarget`：小组作业（`jolli.course-task` 的 `tasks` 带小组名和成员名）、任务带群聊字段（`groupChatID`，尚无人打开时为 null）、不是 participation、任务未交、作业未提交，并且没过它在截止时停收的截止时间；截止时间按时钟判断（到点、每次读取任务、窗口重新获得焦点时重算），点击时再查一次。确认对话框说明全组（含之后加入的人）可读整个会话直到提交、可在群聊中撤回。确认后先 `groupChat.openTask`（尚无群聊时），再以 `groupChat.post` 带 `sharedSessionId` 发卡。请求 ID 存在插件窗口存储 `groupShare.requests`，以 `{服务端}:{群聊}:{会话}` 为键、10 分钟有效、各窗口共用；发送前保存，只在网关回答已发出时释放，撤回不释放（网关对同一 ID 会回原卡片，即使已撤回）。发出后到任务被再次读到之前，本窗口把会话当作已分享（最多 10 分钟），Share 关闭，防止发出第二张 live 卡；读到 live 卡片或发出后才开始的读取到达后以读取为准。已分享时显示 “Shared with your group” 与 “Open group chat”；只剩冻结卡片时显示 “Shared as of …”，可 “Share again”。切换账号期间到达的结果不显示；拒绝按 `session_not_shareable`、网关说明、旧网关的 400（尚不支持）或通用失败提示。
 - **超时**：分享面板与标题按钮的读取、侧栏会话列表、Sources 的回答读取各限 30 秒，超时显示错误并可重试。
 - **缓存**：按账号与会话保存上次的回答，换号后不会显示上一个账号的结果；写操作同时更新面板与标题按钮。
 - **Coaching**：8b 未迁入。拆分后的本地规则与显示条件见下方 Coaching notes。
@@ -98,6 +99,7 @@
 - 群聊和普通会话按最后活动时间混排在课程目录和最近会话里，共用各自的行数上限。窗口复用已有事件流读取群聊目录。连接恢复时重新订阅、监听所选会话并重读。打开的群聊读取或监听失败时按 2 秒起、最长 60 秒的退避重试；参与者到 `writeRefreshAfterMs` 时重读，页面隐藏时推迟到再次显示。离开群聊页停止监听该群聊，侧栏保留列表订阅，账号变化或关闭功能时释放。撤销访问时移除该会话，切号时丢弃当前列表、草稿和打开的内容。离线快照只读。
 - 引用以服务端返回的来源为准。文本资料在预览中直接显示，Markdown 使用受限渲染，外链打开前确认。PDF 和 Office 文件按需读取，Office 复用已安装的文件查看器。附件传输走现有群聊 API。语音只请求麦克风，发送 16 kHz 单声道 PCM WAV，按服务端返回的 `Retry-After` 查询转录结果。
 - 点击引用在群聊右侧打开标签。同一来源复用标签，方向键可切换标签，关闭活动标签选相邻来源。拖动分隔条或用方向键调整宽度。预览区可展开，窄窗口以全宽显示，关闭最后一个标签后回到消息区。
+- 任务群聊里，成员分享的会话以卡片显示（`group/cards.ts`、`group/session-card.tsx`）：标题、Live 或 “As of” 时间（冻结）、消息数；冻结后新增的消息数不在卡片上显示，只在 hand-in 预览中披露。撤回的卡片显示为一行说明。“Open” 在对话框中只读显示会话（`group/shared-session.tsx`，`groupChat.sharedSession.get`，不缓存，不建本地会话）；本人打开自己的冻结卡片时按冻结时间截断，与组员看到的一致；读取被拒只说明这张卡片读不到，群聊本身保留；有 `webBaseUrl` 时可在浏览器打开。本人的卡片在未撤回、非只读成员、群聊未因提交而锁定、群聊在线时显示 “Withdraw”，确认后调用 `groupChat.card.withdraw`，是否允许由网关判定（`card_not_withdrawable` 时说明原因）；撤回成功后重读该会话的任务，Share 栏随之更新。
 
 ### 学校活动通知
 
@@ -138,7 +140,8 @@
 - `core/test/config/host.test.ts`：正式版上限不可被用户策略覆盖，无论 `jolli_login` 开关如何；受管策略仍优先；受管启动器的内置策略最后决定，组织和用户的 allow 都放不开它的 deny；只在正式版去掉开发覆盖。
 - `desktop/src/main/service/cli-version.test.ts`、`storage/jolli-state.test.ts`、`electron-builder.config.test.ts`，`gui-plugins/src/updater/load-platform.test.ts`：最低服务版本、v1 状态复制、更新源、只在 prod 与 beta 打包构建启用更新。
 - `gui-plugins/src/jolli/share-rules.test.ts`：可分享的人、搜索、写操作的合并与拒绝、选择器的三种“无人可加”（取自 v1 `session-share.test.ts`）。
-- `gui-plugins/src/jolli/assignments-machine.test.ts`、`task.test.ts`：作业对话框状态、任务头读取（可做、只读、暂不开放、非任务、无法解读的回答）、进度措辞。
+- `gui-plugins/src/jolli/assignments-machine.test.ts`、`task.test.ts`：作业对话框状态、任务头读取（可做、只读、暂不开放、非任务、无法解读的回答、可否分享到小组任务群聊）、进度措辞。
+- `gui-plugins/src/jolli/share-to-group.test.ts`、`group/cards.test.ts`：分享流程（尚无群聊时先打开、无回答后以同一请求重试、切号丢弃结果）、拒绝说明、卡片解读（撤回、旧网关无状态）、共享会话读取的拒绝与冻结截断。`app/component-tests/jolli-share-to-group.spec.ts` 用生产 Share 面板与群聊页验证：同一请求 ID 重试只得一张卡、重读前 Share 关闭、只读打开、读取被拒时群聊保留、撤回被拒与成功、提交冻结后无 Withdraw、重开后可再次分享。
 - `gui-plugins/src/jolli/assignment-start-machine.test.ts`：同步认领开始操作、保留失败重试 ID、拒绝旧 attempt 的结果、以同一 ID 让 Core 复核已完成但尚未列出的启动。`app/component-tests/jolli-assignments.spec.ts` 通过生产对话框与受控 RPC 验证关闭后的失败/超时 toast、跨实例重试 ID、pending 禁止重复提交、成功不抢焦点、账号间隔离与正常重练仍创建新会话；真实网关持久化不由该 fixture 代替。
 - `app/src/composer/selection.test.ts`、`app/src/runtime/plugin/builtin-contracts.test.ts`：模型过滤、只认内置插件。
 - 界面行为（门禁、选课、开聊、Start）待 `app/e2e/regression/` keeper 补齐；`plugin-graph`、`plugin-host` component 测试在 CI 运行。
