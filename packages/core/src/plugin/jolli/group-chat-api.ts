@@ -4,7 +4,13 @@ import { Hash } from "@opencode/util/hash"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Jolli } from "@opencode/schema/jolli"
 import { addressOf } from "@opencode/jolli/catalog"
-import { orgScopedId, parseGroupChatID, parseOrgScopedId, sameOrg } from "@opencode/jolli/org-scoped-id"
+import {
+  groupChatWebUrl,
+  orgScopedId,
+  parseGroupChatID,
+  parseOrgScopedId,
+  sameOrg,
+} from "@opencode/jolli/org-scoped-id"
 import { Context, Effect, Layer, Schema } from "effect"
 import { isDeepStrictEqual } from "node:util"
 import { JolliAuth } from "./auth.js"
@@ -13,7 +19,7 @@ import { JolliCredentialLifecycle } from "./credential-lifecycle.js"
 import { JolliGroupChatFeed } from "./group-chat-feed.js"
 import { JolliGroupChatCache, canReadOffline, offlineCredentialFailure } from "./group-chat-cache.js"
 import { JolliHost } from "./host.js"
-import { groupChatFailure } from "./group-chat.js"
+import { groupChatFailure, sharedSessionFailure } from "./group-chat.js"
 import type { AccountIdentity } from "./gateway-auth.js"
 import type { CatalogSnapshot } from "./cache.js"
 
@@ -197,6 +203,34 @@ export const make = Effect.fn("JolliGroupChatApi.make")(function* () {
           createdId: await run(chat.createChat(request, input)),
         })),
       ),
+    /**
+     * The group's task chat at a Jolli Code task, made the first time a member opens it, with its page on the gateway.
+     * The assignment and task are named as the course-task picker names them, in the course's own org.
+     */
+    openTask: (courseId: string, assignmentId: string, partId: string) => {
+      const course = parseOrgScopedId(courseId)
+      const assignment = parseOrgScopedId(assignmentId)
+      const part = parseOrgScopedId(partId)
+      if (!course || !assignment || !part || !sameOrg(assignment.org, course.org) || !sameOrg(part.org, course.org))
+        return Effect.succeed<Jolli.GroupChatAnswer>({ status: "refused", httpStatus: 400, code: "invalid_request" })
+      return call(
+        feed.authorized(async (request, chat) => {
+          const createdId = await run(chat.openTaskChat(request, courseId, assignment.id, part.id))
+          return { status: "ok", createdId, createdUrl: groupChatWebUrl(request.origin, createdId) }
+        }),
+      )
+    },
+    /**
+     * A classmate's session read through a card in a chat, read only and never kept. Not through `call`: a card's
+     * session the reader can't read says nothing about the chat itself, so no answer here is `revoked`.
+     */
+    sharedSession: (id: Jolli.GroupChatID, sharedSessionID: Jolli.SharedSessionID) =>
+      feed
+        .authorized(async (request, chat) => ({
+          status: "ok" as const,
+          sharedSession: await run(chat.readSharedSession(request, id, sharedSessionID)),
+        }))
+        .pipe(Effect.catch((error) => Effect.succeed<Jolli.GroupChatAnswer>(sharedSessionFailure(error)))),
     people: (courseId: string) =>
       call(
         feed.authorized(async (request, chat) => ({ status: "ok", people: await run(chat.people(request, courseId)) })),

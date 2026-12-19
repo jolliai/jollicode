@@ -20,6 +20,36 @@ export const ServicePolicy = Schema.Struct({
 }).annotate({ identifier: "Jolli.ServicePolicy" })
 export interface ServicePolicy extends Schema.Schema.Type<typeof ServicePolicy> {}
 
+/** Which org's school activity notice to read or acknowledge: a course id's own org, or the home org without one. */
+export const ToolActivityNoticeQuery = Schema.Struct({ courseId: Schema.String.pipe(optional) })
+
+/**
+ * Whether the student still has to be shown the school activity notice for an org, and what it says. `signIn` names,
+ * opaquely, the sign-in it was read for (`null` signed out); acknowledging hands it back.
+ */
+export const ToolActivityNotice = Schema.Struct({
+  pending: Schema.Boolean,
+  version: Schema.Int,
+  text: Schema.String,
+  signIn: Schema.NullOr(Schema.String),
+}).annotate({ identifier: "Jolli.ToolActivityNotice" })
+export interface ToolActivityNotice extends Schema.Schema.Type<typeof ToolActivityNotice> {}
+
+/** The student saw `version` of the notice the sign-in `signIn` read. */
+export const ToolActivityNoticeAcknowledgement = Schema.Struct({
+  courseId: Schema.String.pipe(optional),
+  version: Schema.Int,
+  signIn: Schema.String,
+}).annotate({ identifier: "Jolli.ToolActivityNoticeAcknowledgement" })
+export interface ToolActivityNoticeAcknowledgement
+  extends Schema.Schema.Type<typeof ToolActivityNoticeAcknowledgement> {}
+
+/** Whether the acknowledgement was recorded: a stale version, another sign-in or a failed write records nothing. */
+export const ToolActivityNoticeAcknowledged = Schema.Struct({ acknowledged: Schema.Boolean }).annotate({
+  identifier: "Jolli.ToolActivityNoticeAcknowledged",
+})
+export interface ToolActivityNoticeAcknowledged extends Schema.Schema.Type<typeof ToolActivityNoticeAcknowledged> {}
+
 /** Public identity of a private server snapshot; instruction bodies never cross this contract. */
 export const CourseSkillReference = Schema.Struct({
   type: Schema.Literal("course_skill_ref"),
@@ -752,6 +782,37 @@ export const TaskOrderWait = Schema.Struct({
   taskName: Schema.String,
 }).annotate({ identifier: "Jolli.TaskOrderWait" })
 
+/** One of the viewer's own sessions shared into a group's task chat, by its local session id. */
+export const AssignmentSharedCard = Schema.Struct({
+  sessionID: Schema.String,
+  state: Schema.Literals(["live", "frozen"]),
+  /** When it was frozen: on a frozen one only. */
+  frozenAt: optional(Schema.String),
+}).annotate({ identifier: "Jolli.AssignmentSharedCard" })
+export interface AssignmentSharedCard extends Schema.Schema.Type<typeof AssignmentSharedCard> {}
+
+/**
+ * Where a group's task chat is, and the viewer's own cards in it. On an assignment's task, and on the course-task
+ * picker's rows, which list the same task.
+ */
+const TaskChatFields = {
+  /**
+   * At group work, a Jolli Code task's group chat, where the group talks it over and asks its agent: null until a
+   * member opens it (the first to open it makes it), and when its org can't be named. Absent on any other task, and
+   * from a gateway that predates task chats. A `Jolli.GroupChatID` on the wire, kept a plain string here as every id
+   * the generated client reads is.
+   */
+  groupChatID: optional(Schema.NullOr(Schema.String)),
+  /** Browser destination for an existing group chat, constructed from the authenticated gateway origin. */
+  groupChatUrl: optional(Schema.String),
+  /**
+   * At group work, the viewer's own sessions shared into the task's group chat, oldest card first: live while the group
+   * reads one as it goes on, frozen once it reads it only as it stood (after a hand-in, until shared again). Absent on
+   * any other task, and from a gateway that predates hand-in snapshots.
+   */
+  sharedCards: optional(Schema.Array(AssignmentSharedCard)),
+}
+
 export interface AssignmentTask extends Schema.Schema.Type<typeof AssignmentTask> {}
 export const AssignmentTask = Schema.Struct({
   partId: Schema.String,
@@ -782,6 +843,7 @@ export const AssignmentTask = Schema.Struct({
   handedInByClassmate: optional(Schema.Literal(true)),
   /** That classmate's name, when one is known; a classmate without one is still a classmate. */
   handedInByName: optional(Schema.String),
+  ...TaskChatFields,
   /** Whether the student owes it: a task whose agent was deleted, never handed in, is owed by nobody. */
   owed: Schema.Boolean,
   /** Students may skip it: not needed to turn in. Absent for a required task. */
@@ -844,6 +906,7 @@ export const CourseTaskChoice = Schema.Struct({
   standing: Schema.optionalKey(CourseTaskStanding),
   /** A participation task with its own session that may also begin a new practice session. */
   restartable: Schema.optionalKey(Schema.Boolean),
+  ...TaskChatFields,
 })
 /** A task listed for its standing only: done, on the web, waiting on order, or otherwise not startable here. */
 export const CourseTaskListing = Schema.Struct({
@@ -854,6 +917,7 @@ export const CourseTaskListing = Schema.Struct({
   readOnly: Schema.Boolean,
   /** A known closure that explains why the task cannot be worked on here. */
   reason: optional(Schema.Literals(["assignment-closed", "assistant-closed"])),
+  ...TaskChatFields,
 })
 export const CourseAssignmentChoice = Schema.Struct({
   ...AssignmentSummary.fields,
@@ -939,6 +1003,10 @@ export type StartResult = typeof StartResult.Type
 
 export {
   GroupChatID,
+  SharedSessionID,
+  SharedSessionMessage,
+  SharedSessionRead,
+  AssignmentChat,
   ChatPerson,
   ChatAlias,
   ChatAssistant,

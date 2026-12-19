@@ -8,7 +8,7 @@ import { JolliGroupChatApi } from "@opencode/core/plugin/jolli/group-chat-api"
 import { JolliGroupChatCache } from "@opencode/core/plugin/jolli/group-chat-cache"
 import { JolliGroupChatFeed } from "@opencode/core/plugin/jolli/group-chat-feed"
 import type { CatalogSnapshot } from "@opencode/core/plugin/jolli/cache"
-import { Context, Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect"
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect"
 import { id, layer, make, org, until } from "../../core/test/fixture/jolli-group-feed"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { testEffect } from "../../core/test/lib/effect"
@@ -47,6 +47,9 @@ const catalog: CatalogSnapshot = {
   models: [],
 }
 
+const isTask = Schema.is(Schema.Struct({ assignmentId: Schema.Number, partId: Schema.Number }))
+const isCard = Schema.is(Schema.Struct({ clientRequestId: Schema.String, sharedSessionId: Schema.String }))
+
 const fixture = Effect.fn(function* (setup: { readonly cachedOnly?: boolean } = {}) {
   const account = yield* make()
   const bus = yield* Bus.Service
@@ -71,6 +74,10 @@ const fixture = Effect.fn(function* (setup: { readonly cachedOnly?: boolean } = 
     hold: undefined as Promise<Response> | undefined,
     arrived: Promise.withResolvers<void>(),
     requests: [] as { method: string; path: string; org: string | null; body: unknown }[],
+    /** Task chats the gateway made, by assignment and task: it makes one the first time a member opens it. */
+    taskChats: new Map<string, string>(),
+    /** Cards posted to chat-1, by the request id they were posted with. */
+    cards: new Map<string, number>(),
   }
   const gateway = yield* Effect.acquireRelease(
     Effect.sync(() =>
@@ -132,6 +139,47 @@ const fixture = Effect.fn(function* (setup: { readonly cachedOnly?: boolean } = 
                   ],
                   unavailable: [],
                 })
+          if (route === "/api/courses/7/group-chats/task-chat" && request.method === "POST") {
+            const body = state.requests.at(-1)?.body
+            // Only a member of a group in the assignment's set is told the chat; anyone else, in any org, is not.
+            if (request.headers.get("x-org-slug") === "other" || !isTask(body) || body.assignmentId !== 40)
+              return Response.json({ error: "Not found" }, { status: 404 })
+            const key = `${body.assignmentId}:${body.partId}`
+            const chat = state.taskChats.get(key) ?? `task-chat-${state.taskChats.size + 1}`
+            state.taskChats.set(key, chat)
+            return Response.json({ publicSessionId: chat })
+          }
+          if (route === "/api/agent/convos/ses_abc/open")
+            return state.unavailable
+              ? Response.json({}, { status: 503 })
+              : Response.json({
+                  access: "reader",
+                  transcript: {
+                    title: "Linked list",
+                    owner: { name: "Ana" },
+                    frozenAt: "2026-12-07T15:00:00.000Z",
+                    createdAt: "t0",
+                    timeline: [
+                      { kind: "message", id: 1, seq: 1, role: "user", content: "Reverse it", timestamp: "t1" },
+                    ],
+                  },
+                })
+          if (route === "/api/agent/convos/ses_gone/open")
+            return Response.json(
+              { code: "conversation_access_revoked", error: "conversation_access_revoked" },
+              { status: 404 },
+            )
+          if (route === "/api/agent/convos/chat-1/messages" && request.method === "POST") {
+            const body = state.requests.at(-1)?.body
+            // The gateway's idempotency: a retry with the same request id answers the card it already made.
+            if (isCard(body)) {
+              const message = state.cards.get(body.clientRequestId) ?? 100 + state.cards.size
+              state.cards.set(body.clientRequestId, message)
+              return Response.json({ messageId: message })
+            }
+          }
+          if (route === "/api/agent/convos/chat-1/cards/56/withdraw")
+            return Response.json({ code: "card_not_withdrawable", error: "The chat is locked." }, { status: 409 })
           if (route.endsWith("/open")) {
             if (state.hold) {
               state.arrived.resolve()
@@ -255,6 +303,7 @@ const fixture = Effect.fn(function* (setup: { readonly cachedOnly?: boolean } = 
     account,
     auth,
     state,
+    origin: gateway.url.origin,
     loadStarted,
     loadReleased,
     client: OpenCode.make(options),
@@ -607,6 +656,144 @@ it.live("dispatches generated JSON APIs to scoped group-chat resources and actio
         path: "/api/agent/convos/chat-1/shares",
         org: null,
         body: { subjectUserId: "everyone", access: "view" },
+      })
+    })
+  }),
+)
+
+it.live("opens a group's task chat the first time and the same chat again, refusing anyone outside it", () =>
+  Effect.gen(function* () {
+    const api = yield* fixture()
+    const client = api.client.experimental.jolli.groupChat
+    yield* Effect.promise(async () => {
+      const task = { courseId: "7", assignmentId: "40", partId: "42" }
+      const first = await client.openTask(task)
+      expect(first).toEqual({
+        status: "ok",
+        createdId: "school:course:task-chat-1",
+        createdUrl: `${api.origin}/t/school/o/course/chat/task-chat-1`,
+      })
+      expect(await client.openTask(task)).toEqual(first)
+      expect(api.state.taskChats.size).toBe(1)
+      expect(api.state.requests.filter((request) => request.path === "/api/courses/7/group-chats/task-chat")).toEqual([
+        {
+          method: "POST",
+          path: "/api/courses/7/group-chats/task-chat",
+          org: null,
+          body: { assignmentId: 40, partId: 42 },
+        },
+        {
+          method: "POST",
+          path: "/api/courses/7/group-chats/task-chat",
+          org: null,
+          body: { assignmentId: 40, partId: 42 },
+        },
+      ])
+      // Not in a group of this assignment: the gateway's 404 is a refusal of this request, not a lost chat.
+      expect(await client.openTask({ courseId: "7", assignmentId: "41", partId: "42" })).toMatchObject({
+        status: "refused",
+        httpStatus: 404,
+      })
+      // Another org's course the reader has no group in is refused the same way, asked in that org.
+      expect(
+        await client.openTask({
+          courseId: "school:other:7",
+          assignmentId: "school:other:40",
+          partId: "school:other:42",
+        }),
+      ).toMatchObject({ status: "refused", httpStatus: 404 })
+      expect(api.state.requests.at(-1)).toMatchObject({ path: "/api/courses/7/group-chats/task-chat", org: "other" })
+      // A task named in another org than its course is no task this course holds: nothing is asked.
+      const asked = api.state.requests.length
+      for (const mixed of [
+        { courseId: "7", assignmentId: "school:other:40", partId: "42" },
+        { courseId: "school:other:7", assignmentId: "school:other:40", partId: "42" },
+        { courseId: "7", assignmentId: "forty", partId: "42" },
+      ])
+        expect(await client.openTask(mixed)).toEqual({ status: "refused", httpStatus: 400, code: "invalid_request" })
+      expect(api.state.requests).toHaveLength(asked)
+    })
+  }),
+)
+
+it.live("posts a shared session as one card, a retry with the same identity answering that card", () =>
+  Effect.gen(function* () {
+    const api = yield* fixture()
+    const client = api.client.experimental.jolli.groupChat
+    yield* Effect.promise(async () => {
+      const card = { chatID: id, message: "", clientRequestId: "share-1", sharedSessionId: "ses_abc" }
+      expect(await client.post(card)).toEqual({ status: "ok" })
+      expect(await client.post(card)).toEqual({ status: "ok" })
+      expect(api.state.cards).toEqual(new Map([["share-1", 100]]))
+      const posts = api.state.requests.filter((request) => request.path === "/api/agent/convos/chat-1/messages")
+      expect(posts.map((request) => request.body)).toEqual([
+        { message: "", clientRequestId: "share-1", sharedSessionId: "ses_abc", sentFrom: "jolli_code" },
+        { message: "", clientRequestId: "share-1", sharedSessionId: "ses_abc", sentFrom: "jolli_code" },
+      ])
+      // An id no gateway session could have never leaves this machine.
+      const before = api.state.requests.length
+      await expect(client.post({ ...card, clientRequestId: "share-2", sharedSessionId: "../ses" })).rejects.toThrow()
+      expect(api.state.requests).toHaveLength(before)
+    })
+  }),
+)
+
+it.live("reads a shared session fresh and read only, and a card it can't read never loses the chat", () =>
+  Effect.gen(function* () {
+    const api = yield* fixture()
+    const client = api.client.experimental.jolli.groupChat
+    yield* Effect.promise(async () => {
+      expect(await client.get({ chatID: id })).toMatchObject({ status: "ok", source: "server" })
+      const sessions = await api.client.session.list()
+      const read = { chatID: id, sharedSessionID: "ses_abc" }
+      const snapshot = {
+        status: "ok" as const,
+        sharedSession: {
+          title: "Linked list",
+          ownerName: "Ana",
+          frozenAt: "2026-12-07T15:00:00.000Z",
+          messages: [{ id: 1, role: "user" as const, content: "Reverse it", timestamp: "t1" }],
+        },
+      }
+      expect(await client.sharedSession.get(read)).toEqual(snapshot)
+      // Never kept: every read asks the gateway again, and none of them becomes a session here.
+      expect(await client.sharedSession.get(read)).toEqual(snapshot)
+      const asked = (path: string) => api.state.requests.filter((request) => request.path === path)
+      expect(asked("/api/agent/convos/ses_abc/open")).toHaveLength(2)
+      expect(asked("/api/agent/convos/ses_abc/open").every((request) => request.org === null)).toBe(true)
+      expect(await api.client.session.list()).toEqual(sessions)
+      api.state.unavailable = true
+      expect(await client.sharedSession.get(read)).toEqual({ status: "unreachable" })
+      api.state.unavailable = false
+      // A gateway that says the card's session is revoked speaks for that session, not for the chat.
+      expect(await client.sharedSession.get({ chatID: id, sharedSessionID: "ses_gone" })).toEqual({
+        status: "refused",
+        code: "conversation_access_revoked",
+        httpStatus: 404,
+      })
+      expect(await client.get({ chatID: id })).toMatchObject({ status: "ok", source: "server" })
+      api.state.unavailable = true
+      expect(await client.get({ chatID: id })).toMatchObject({ status: "ok", source: "cache", chat: { id } })
+    })
+  }),
+)
+
+it.live("withdraws a card through the gateway, which alone decides whether it may", () =>
+  Effect.gen(function* () {
+    const api = yield* fixture()
+    const client = api.client.experimental.jolli.groupChat
+    yield* Effect.promise(async () => {
+      expect(await client.card.withdraw({ chatID: id, messageId: "55" })).toEqual({ status: "ok" })
+      expect(api.state.requests.at(-1)).toMatchObject({
+        method: "POST",
+        path: "/api/agent/convos/chat-1/cards/55/withdraw",
+        body: null,
+      })
+      expect(await client.card.withdraw({ chatID: id, messageId: "56" })).toEqual({
+        status: "refused",
+        code: "card_not_withdrawable",
+        httpStatus: 409,
+        message: "The chat is locked.",
       })
     })
   }),

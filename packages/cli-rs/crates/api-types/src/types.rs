@@ -7486,6 +7486,40 @@ pub struct JolliServicePolicy {
 /// Output of `Client::experimental_jolli_policy_get`.
 pub type ExperimentalJolliPolicyGetOutput = JolliServicePolicy;
 
+/// Input of `Client::experimental_jolli_tool_activity_notice_get`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliToolActivityNoticeGetInput {
+    pub course_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliToolActivityNotice {
+    pub pending: bool,
+    pub version: i64,
+    pub text: String,
+    #[serde(rename = "signIn", default)]
+    pub sign_in: Option<String>,
+}
+
+/// Output of `Client::experimental_jolli_tool_activity_notice_get`.
+pub type ExperimentalJolliToolActivityNoticeGetOutput = JolliToolActivityNotice;
+
+/// Input of `Client::experimental_jolli_tool_activity_notice_acknowledge`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliToolActivityNoticeAcknowledgeInput {
+    pub course_id: Option<String>,
+    pub version: i64,
+    pub sign_in: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliToolActivityNoticeAcknowledged {
+    pub acknowledged: bool,
+}
+
+/// Output of `Client::experimental_jolli_tool_activity_notice_acknowledge`.
+pub type ExperimentalJolliToolActivityNoticeAcknowledgeOutput = JolliToolActivityNoticeAcknowledged;
+
 /// Input of `Client::experimental_jolli_course_list`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExperimentalJolliCourseListInput {
@@ -8267,6 +8301,60 @@ JolliGroupChatAccess {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliAssignmentChatWriteRefusal {
+    pub code: String,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub error: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliAssignmentChat {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(rename = "courseId", default, skip_serializing_if = "Option::is_none")]
+    pub course_id: Option<i64>,
+    #[serde(rename = "assignmentId", default, skip_serializing_if = "Option::is_none")]
+    pub assignment_id: Option<i64>,
+    #[serde(
+        rename = "assignmentTitle",
+        default,
+        deserialize_with = "crate::de::double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub assignment_title: Option<Option<String>>,
+    #[serde(rename = "partId", default, skip_serializing_if = "Option::is_none")]
+    pub part_id: Option<i64>,
+    #[serde(
+        rename = "taskName",
+        default,
+        deserialize_with = "crate::de::double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub task_name: Option<Option<String>>,
+    #[serde(
+        rename = "groupName",
+        default,
+        deserialize_with = "crate::de::double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub group_name: Option<Option<String>>,
+    #[serde(
+        rename = "writeRefusal",
+        default,
+        deserialize_with = "crate::de::double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub write_refusal: Option<Option<JolliAssignmentChatWriteRefusal>>,
+    #[serde(
+        rename = "writeRefreshAfterMs",
+        default,
+        deserialize_with = "crate::de::double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub write_refresh_after_ms: Option<Option<i64>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct JolliChatPerson {
     #[serde(rename = "userId")]
     pub user_id: i64,
@@ -8309,6 +8397,8 @@ pub struct JolliChatTurn {
 pub struct JolliGroupChatInfo {
     #[serde(rename = "assignmentGroupId", default, skip_serializing_if = "Option::is_none")]
     pub assignment_group_id: Option<i64>,
+    #[serde(rename = "assignmentChat", default, skip_serializing_if = "Option::is_none")]
+    pub assignment_chat: Option<JolliAssignmentChat>,
     #[serde(rename = "ownerId", default, skip_serializing_if = "Option::is_none")]
     pub owner_id: Option<i64>,
     pub participants: Vec<JolliChatPerson>,
@@ -8391,6 +8481,33 @@ pub struct JolliGroupChatSummary {
     pub ownership: String,
 }
 
+literal_enum! {
+JolliSharedSessionMessageRole {
+    User => "user",
+    Assistant => "assistant",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JolliSharedSessionMessage {
+    pub id: i64,
+    pub role: JolliSharedSessionMessageRole,
+    pub content: String,
+    pub timestamp: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct JolliSharedSessionRead {
+    pub title: String,
+    #[serde(rename = "ownerName", default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
+    #[serde(rename = "assistantName", default, skip_serializing_if = "Option::is_none")]
+    pub assistant_name: Option<String>,
+    #[serde(rename = "frozenAt", default, skip_serializing_if = "Option::is_none")]
+    pub frozen_at: Option<String>,
+    pub messages: Vec<JolliSharedSessionMessage>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JolliGroupChatResult {
     pub status: JolliGroupChatResultStatus,
@@ -8420,6 +8537,10 @@ pub struct JolliGroupChatResult {
     pub people: Option<Vec<JolliChatPerson>>,
     #[serde(rename = "createdId", default, skip_serializing_if = "Option::is_none")]
     pub created_id: Option<JolliGroupChatID>,
+    #[serde(rename = "createdUrl", default, skip_serializing_if = "Option::is_none")]
+    pub created_url: Option<String>,
+    #[serde(rename = "sharedSession", default, skip_serializing_if = "Option::is_none")]
+    pub shared_session: Option<JolliSharedSessionRead>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
 }
@@ -8456,6 +8577,17 @@ pub struct ExperimentalJolliGroupChatCreateInput {
 /// Output of `Client::experimental_jolli_group_chat_create`.
 pub type ExperimentalJolliGroupChatCreateOutput = JolliGroupChatResult;
 
+/// Input of `Client::experimental_jolli_group_chat_open_task`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatOpenTaskInput {
+    pub course_id: String,
+    pub assignment_id: String,
+    pub part_id: String,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_open_task`.
+pub type ExperimentalJolliGroupChatOpenTaskOutput = JolliGroupChatResult;
+
 /// Input of `Client::experimental_jolli_group_chat_people`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExperimentalJolliGroupChatPeopleInput {
@@ -8474,6 +8606,8 @@ pub struct ExperimentalJolliGroupChatMaterialsInput {
 /// Output of `Client::experimental_jolli_group_chat_materials`.
 pub type ExperimentalJolliGroupChatMaterialsOutput = JolliGroupChatResult;
 
+string_type!(JolliSharedSessionID, "`Jolli.SharedSessionID`");
+
 /// Input of `Client::experimental_jolli_group_chat_post`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExperimentalJolliGroupChatPostInput {
@@ -8486,10 +8620,31 @@ pub struct ExperimentalJolliGroupChatPostInput {
     pub attachment_ids: Option<Vec<i64>>,
     pub pinned_material_ids: Option<Vec<i64>>,
     pub model_id: Option<String>,
+    pub shared_session_id: Option<JolliSharedSessionID>,
 }
 
 /// Output of `Client::experimental_jolli_group_chat_post`.
 pub type ExperimentalJolliGroupChatPostOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_shared_session_get`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatSharedSessionGetInput {
+    pub chat_id: JolliGroupChatID,
+    pub shared_session_id: JolliSharedSessionID,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_shared_session_get`.
+pub type ExperimentalJolliGroupChatSharedSessionGetOutput = JolliGroupChatResult;
+
+/// Input of `Client::experimental_jolli_group_chat_card_withdraw`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalJolliGroupChatCardWithdrawInput {
+    pub chat_id: JolliGroupChatID,
+    pub message_id: String,
+}
+
+/// Output of `Client::experimental_jolli_group_chat_card_withdraw`.
+pub type ExperimentalJolliGroupChatCardWithdrawOutput = JolliGroupChatResult;
 
 /// Input of `Client::experimental_jolli_group_chat_subscribe`.
 #[derive(Debug, Clone, PartialEq, Default)]

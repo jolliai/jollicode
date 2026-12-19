@@ -56,7 +56,7 @@
 | `gateway-config.ts`              | `J/gateway-config.ts` 协议、provider ID、模型规则                                    | 3 原生 provider/integration 配置替代旧 config assembly  |
 | `group-chat-cache.ts`            | `C/group-chat-cache.ts` 远端授权快照 SQL 与全局 service                              | 5 凭据和流失效，6 路由已接入                            |
 | `group-chat-resources.ts`        | `C/group-chat-resources.ts` 注入 chat/send 的资源 adapter                            | 5 真实服务传输生命周期，6 raw 路由已接入                |
-| `group-chat-rules.ts`            | `J/group-chat-rules.ts`                                                              | 5–6 消费者；8 App（TUI 无群聊）                         |
+| `group-chat-rules.ts`            | `J/group-chat-rules.ts`                                                              | 5–6 消费者；8 App（TUI 只在浏览器中打开任务群聊）                         |
 | `group-chat.ts`                  | `C/group-chat.ts` 注入 send/readCatalog 的群聊 HTTP/SSE adapter 和实例状态           | 5 全局通知桥接，6 路由与 EventFeed 已接入               |
 | `identity.ts`                    | `J/identity.ts`，复用 util/encode                                                    | 3 凭据标签                                              |
 | `lookup.ts`                      | `J/lookup.ts`，时钟/调度注入                                                         | 7 TUI 课程 store 已接入；8 界面                         |

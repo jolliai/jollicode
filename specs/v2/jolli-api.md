@@ -4,7 +4,7 @@
 
 ## HTTP 契约
 
-Protocol 的 `server.jolli` 声明全部 37 条端点，Server 只转换 HTTP 契约；`policy.get` 由 Server 直接用 Core `Isolation` 冻结的启动原因和 Schema 常量 `MANAGED_POLICY_VERSION` 组成。目录、开聊和分享由 Core `JolliApi` 承担，群聊资源和离线视图由 Core `JolliGroupChatApi` 承担。Schema 是公开 DTO 的唯一来源；客户端运行时不依赖 Core 或 Server。
+Protocol 的 `server.jolli` 声明全部 42 条端点，Server 只转换 HTTP 契约；`policy.get` 由 Server 直接用 Core `Isolation` 冻结的启动原因和 Schema 常量 `MANAGED_POLICY_VERSION` 组成。目录、开聊和分享由 Core `JolliApi` 承担，群聊资源和离线视图由 Core `JolliGroupChatApi` 承担，学校活动通知由 Core 全局 `JolliToolActivity` 承担。Schema 是公开 DTO 的唯一来源；客户端运行时不依赖 Core 或 Server。
 
 以下路径均相对于 `/api/experimental/jolli`，标识符省略 `experimental.jolli.`：
 
@@ -24,7 +24,7 @@ Protocol 的 `server.jolli` 声明全部 37 条端点，Server 只转换 HTTP �
 | POST   | `/course/:courseId/group-chat`                         | `groupChat.create`              | 全局                | `{ participantIds, title? }`                                                                                   | `GroupChatAnswer`                                                 | #22                                       |
 | GET    | `/course/:courseId/group-chat/people`                  | `groupChat.people`              | 全局                | —                                                                                                              | `GroupChatAnswer`                                                 | #23                                       |
 | GET    | `/course/:courseId/material`                           | `groupChat.materials`           | 全局                | —                                                                                                              | `GroupChatAnswer`                                                 | #9                                        |
-| POST   | `/group-chat/:chatID/messages`                         | `groupChat.post`                | 全局                | `Jolli.GroupChatPost`                                                                                          | `GroupChatAnswer`                                                 | #25                                       |
+| POST   | `/group-chat/:chatID/messages`                         | `groupChat.post`                | 全局                | `Jolli.GroupChatPost`（`sharedSessionId?` 把自己的会话作为卡片分享；同一 `clientRequestId` 重试得到已建的卡片） | `GroupChatAnswer`                                                 | #25                                       |
 | POST   | `/group-chat/subscribe`                                | `groupChat.subscribe`           | 全局                | `{ stream }`                                                                                                   | `GroupChatAnswer`；未知 stream → `InvalidRequestError`            | 新增，取代 `x-jolli-client`               |
 | POST   | `/group-chat/unsubscribe`                              | `groupChat.unsubscribe`         | 全局                | `{ stream }`                                                                                                   | `GroupChatAnswer`；未知 stream → `InvalidRequestError`            | 新增                                      |
 | POST   | `/group-chat/:chatID/watch`                            | `groupChat.watch`               | 全局                | `{ stream, active }`                                                                                           | `GroupChatAnswer`；未 subscribe 的 stream → `InvalidRequestError` | #26                                       |
@@ -46,6 +46,11 @@ Protocol 的 `server.jolli` 声明全部 37 条端点，Server 只转换 HTTP �
 | GET    | `/group-chat/:chatID/voice/transcription/:requestId`   | `groupChat.voice.poll`          | 全局                | —                                                                                                              | 透传（含 `retry-after`）                                          | #18（raw）                                |
 | POST   | `/group-chat/:chatID/voice/read-aloud`                 | `groupChat.voice.readAloud`     | 全局                | `{ messageId, segment, narrationVersion? }`                                                                    | 音频字节 + `x-voice-*` 头                                         | #19（raw）                                |
 | DELETE | `/group-chat/:chatID/voice/session`                    | `groupChat.voice.release`       | 全局                | 头 `x-voice-session`                                                                                           | 透传                                                              | #20（raw）                                |
+| POST   | `/course/:courseId/assignment/:assignmentId/task/:partId/group-chat` | `groupChat.openTask` | 全局 | 作业与任务 id 用任务选择器给出的、属于该课程组织的形式 | `GroupChatAnswer`（首次打开即创建；网关 404 为 `refused`） | v1 任务群聊（#93） |
+| GET    | `/group-chat/:chatID/shared-session/:sharedSessionID`  | `groupChat.sharedSession.get`   | 全局                | —                                                                                                              | `GroupChatAnswer`（同学会话的只读快照，每次现读，不缓存、不成为本地 Session；读不了时为 `refused`，不判定群聊丢失） | v1 卡片（#101、#105） |
+| POST   | `/group-chat/:chatID/cards/:messageId/withdraw`        | `groupChat.card.withdraw`       | 全局                | —                                                                                                              | `GroupChatAnswer`（不可撤回为 `refused`）                         | v1 卡片（#105）                           |
+| GET    | `/tool-activity/notice`                                | `toolActivity.notice.get`       | 全局                | query `courseId?`（取其组织；缺省为 home 组织）                                                                     | `Jolli.ToolActivityNotice`（`pending`、`version`、`text`，`signIn` 不透明地标识读取时的登录，未登录为 `null`） | v1 #104 |
+| POST   | `/tool-activity/notice`                                | `toolActivity.notice.acknowledge` | 全局              | `{ courseId?, version, signIn }`                                                                               | `{ acknowledged }`（版本过期、`signIn` 已非当前登录或写入失败时为 `false`） | v1 #104 |
 | GET    | `/policy`                                              | `policy.get`                    | 全局                | —                                                                                                              | `Jolli.ServicePolicy`（`{ managed, policyVersion }`，服务启动时冻结） | 新增：受管启动器检查（v1 #99） |
 
 失败分三类：
@@ -58,7 +63,7 @@ raw 调用方必须按错误体的 `_tag` 区分两种 401：服务器 Basic 认
 
 参数非法、未知流、Location/Session 不存在使用 Protocol 错误。所有常规产品服务端点经过同一 Basic auth。新端点不加入签名本机交互端口。
 
-`policy.get` 不检查任何 flag。课程目录只检查 `jolli_login`。普通开聊、开聊记录、会话分享和引用读取检查 `jolli_login` 与 `jolli_session`。群聊检查 `jolli_login` 与 opt-in `jolli_group_chat`。课程目录、引用读取与群聊跟账号走，按服务端基础配置的 Location 解析，因此项目级配置不影响它们。开聊按目标目录（payload `location`，缺省为服务端工作目录）解析，会话端点按会话所在 Location 解析，与 Core 的课程准入、课程工具和 TUI 的读取方式一致。所以项目配置关闭 `jolli_session` 时，目录仍可读、开聊返回 403，属于预期行为。403 文案依次写 `in the global configuration`、`for the target directory`、`for this Session's directory`，用来区分这一层与整个构建未开启。不改为统一读全局：Core 约 13 处 Location 作用域代码按会话目录读取，要统一就得改上游 flag 解析器并识别配置文档的作用域。
+`policy.get` 不检查任何 flag。课程目录只检查 `jolli_login`。普通开聊、开聊记录、会话分享和引用读取检查 `jolli_login` 与 `jolli_session`。群聊（含任务群聊、共享会话快照与撤回卡片）检查 `jolli_login` 与 opt-in `jolli_group_chat`。学校活动通知只检查 `jolli_login`：处理器读写全局 `JolliToolActivity`，从不等待插件，过期通知背后的设置读取最多等 2 秒，客户端不另设超时。课程目录、引用读取与群聊跟账号走，按服务端基础配置的 Location 解析，因此项目级配置不影响它们。开聊按目标目录（payload `location`，缺省为服务端工作目录）解析，会话端点按会话所在 Location 解析，与 Core 的课程准入、课程工具和 TUI 的读取方式一致。所以项目配置关闭 `jolli_session` 时，目录仍可读、开聊返回 403，属于预期行为。403 文案依次写 `in the global configuration`、`for the target directory`、`for this Session's directory`，用来区分这一层与整个构建未开启。不改为统一读全局：Core 约 13 处 Location 作用域代码按会话目录读取，要统一就得改上游 flag 解析器并识别配置文档的作用域。
 
 ## 课程会话
 

@@ -7,6 +7,7 @@ import { isJolliOriginAllowed, parseJolliUrl } from "@opencode/jolli/origin"
 import { Jolli } from "@opencode/schema/jolli"
 import { JOLLI_CODE_PARTICIPATION_HEADER, JOLLI_CODE_PARTICIPATION_VERSION } from "@opencode/jolli/coding-headers"
 import type { EgressSessionQuery } from "@opencode/jolli/egress-step"
+import type { JolliToolActivityEvent } from "@opencode/jolli/tool-activity-event"
 import type { ChildReceipt } from "./egress-child-receipt.js"
 import {
   JolliApiError,
@@ -211,7 +212,7 @@ const send = Effect.fn("Jolli.send")(function* <A, I>(
   const failed = (
     cause: unknown,
     status?: number,
-    refusal?: { code?: string; explanation?: string; orderWait?: Jolli.TaskOrderWait },
+    refusal?: { code?: string; explanation?: string; orderWait?: Jolli.TaskOrderWait; retryAfter?: number },
   ) =>
     new JolliApiError({
       path,
@@ -219,6 +220,7 @@ const send = Effect.fn("Jolli.send")(function* <A, I>(
       ...(refusal?.code === undefined ? {} : { code: refusal.code }),
       ...(refusal?.explanation === undefined ? {} : { explanation: refusal.explanation }),
       ...(refusal?.orderWait === undefined ? {} : { orderWait: refusal.orderWait }),
+      ...(refusal?.retryAfter === undefined ? {} : { retryAfter: refusal.retryAfter }),
       message: `Jolli request failed: ${method} ${path}`,
       cause,
     })
@@ -243,7 +245,15 @@ const send = Effect.fn("Jolli.send")(function* <A, I>(
       Effect.map(refusalOf),
       Effect.orElseSucceed(() => undefined),
     )
-    return yield* Effect.fail(failed(undefined, response.status, refusal))
+    // Whole seconds only: an HTTP date is not honoured, as the tool activity upload's backoff counts seconds.
+    const header = response.status === 429 ? response.headers["retry-after"]?.trim() : undefined
+    const retryAfter = header !== undefined && /^\d+$/.test(header) ? Number(header) : undefined
+    return yield* Effect.fail(
+      failed(undefined, response.status, {
+        ...refusal,
+        ...(retryAfter === undefined || !Number.isSafeInteger(retryAfter) ? {} : { retryAfter }),
+      }),
+    )
   }).pipe(
     Effect.timeout(timeout),
     Effect.mapError((cause) => (cause instanceof JolliApiError ? cause : failed(cause, status))),
@@ -641,3 +651,56 @@ export const turnInAssignment = (
     StudentAssignment,
     input.expectedGroup ? { expectedGroup: input.expectedGroup } : undefined,
   )
+
+/** Whether the school collects tool activity, and the `since` that dates it; `since` is null while off. */
+export const ToolEventSettings = Schema.Struct({ enabled: Schema.Boolean, since: Schema.NullOr(Schema.String) })
+
+/**
+ * ⚠ A 404 IS A FAILED READ, NOT "OFF". The route answers every signed-in read, off included, with its settings; a 404
+ * is something in front of it (a proxy, an ingress, a server without the route), and taking it as off would throw the
+ * queue away. Only an upload's own 404 `not_enabled` turns reporting off.
+ */
+export const fetchToolEventSettings = (request: GatewayRequest) =>
+  get(request, "/api/jollicode/tool-events/settings", ToolEventSettings)
+
+/** What the gateway made of one batch: counts, per-reason rejections, and the current `since`. */
+export const ToolEventsAnswer = Schema.Struct({
+  accepted: Schema.Number,
+  duplicates: Schema.Number,
+  rejected: Schema.Record(Schema.String, Schema.Number),
+  since: Schema.NullOr(Schema.String),
+})
+
+/** Where tool events are sent. */
+export const TOOL_EVENTS_PATH = "/api/jollicode/tool-events"
+
+/**
+ * This device's clock as it sends a batch, so the gateway can measure how far it is off and move the batch's times onto
+ * its own clock. A header rather than a body key, as the gateway reads the body strictly.
+ */
+export const TOOL_EVENTS_SENT_AT_HEADER = "x-jolli-sent-at"
+
+/**
+ * Sends one batch; `sentAt` is this device's clock, in epoch milliseconds, as it sends it. A time that is no date sends
+ * no header, as an older client does: the gateway then stores the batch's times as they are. `timeout` bounds the
+ * whole exchange, the answer's body included.
+ */
+export const sendToolEvents = (
+  request: GatewayRequest,
+  body: { readonly events: ReadonlyArray<JolliToolActivityEvent.ToolEvent>; readonly dropped: number },
+  sentAt: number,
+  timeout: Duration.Input,
+) =>
+  // Built inside the effect, so nothing about the time can throw before the caller's handlers are in place.
+  Effect.suspend(() => {
+    const date = new Date(sentAt)
+    return send(
+      request,
+      "POST",
+      TOOL_EVENTS_PATH,
+      ToolEventsAnswer,
+      body,
+      timeout,
+      Number.isFinite(date.getTime()) ? { [TOOL_EVENTS_SENT_AT_HEADER]: date.toISOString() } : {},
+    )
+  })

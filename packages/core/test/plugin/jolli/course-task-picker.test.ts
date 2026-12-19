@@ -194,6 +194,38 @@ describe("course task picker", () => {
     ])
   })
 
+  test("startable and listed tasks carry the group's task chat and the viewer's cards in it", () => {
+    const chat = {
+      groupChatID: "school:cs:chat-9",
+      groupChatUrl: "https://school.jolli.ai/t/school/o/cs/chat/chat-9",
+      sharedCards: [
+        { sessionID: "ses_ana", state: "live" as const },
+        { sessionID: "ses_old", state: "frozen" as const, frozenAt: "2026-10-12T10:00:00Z" },
+      ],
+    }
+    const value = assignment([
+      task("1", chat),
+      task("2", { ...chat, handedInAt: "2026-10-12T10:00:00Z" }),
+      task("3", { groupChatID: null }),
+      task("4", { place: "web" }),
+    ])
+    const choices = courseTaskChoices(value, catalog, models, undefined, NOW)
+    expect(
+      choices.map((choice) => [choice.partId, choice.groupChatID, choice.groupChatUrl, choice.sharedCards]),
+    ).toEqual([
+      ["1", chat.groupChatID, chat.groupChatUrl, chat.sharedCards],
+      ["3", null, undefined, undefined],
+    ])
+    expect(choices[1]).not.toHaveProperty("groupChatUrl")
+    // A handed-in task's chat still opens: the group talks over work that is done.
+    const listings = courseTaskListings(value, choices, { catalog, now: NOW, open: true })
+    expect(listings.map((listing) => [listing.partId, listing.groupChatID, listing.sharedCards])).toEqual([
+      ["2", chat.groupChatID, chat.sharedCards],
+      ["4", undefined, undefined],
+    ])
+    expect(listings[1]).not.toHaveProperty("groupChatID")
+  })
+
   test("a started task left out only for now is not read-only, and every task of an ended course is", () => {
     const value = assignment([task("1", { local: { sessionID: "ses_started", directory: "/work" } })])
     // The assistant closed: the task is not offered, but the student can come back to it.

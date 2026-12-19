@@ -79,7 +79,7 @@ import { JolliTransport } from "@opencode/core/plugin/jolli/transport"
 import { Credential } from "@opencode/core/credential"
 import { Job } from "@opencode/core/job"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Cause, Context, DateTime, Deferred, Effect, Fiber, Layer, Option, Schema, type Scope } from "effect"
+import { Cause, Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, type Scope } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import type { AccountIdentity, ManagedGatewayAuth } from "../../../src/plugin/jolli/gateway-auth.js"
 import type { CatalogSnapshot } from "../../../src/plugin/jolli/cache.js"
@@ -2891,6 +2891,105 @@ it.effect("only allows a verified task session to preview and submit work", () =
     }, Effect.orDie)
     const session = yield* sessions.create({ location, metadata: { jolli: binding } })
     yield* verifySubmitPermission(session, yield* accept(session), accept, flags)
+  }),
+)
+
+it.effect("tells the activity queue that the gateway knows a session only when it accepts the session's step", () =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const location = yield* Location.Service
+    const store = yield* SessionStore.Service
+    const inbox = yield* SessionInbox.Service
+    const owners = yield* JolliCourseOwner.Service
+    const database = yield* Database.Service
+    const flags = { ...(yield* Flag.Service), enabled: () => Effect.succeed(true) }
+    const requests = yield* courseRequests
+    const fixture = protocols[0]
+    const catalog = courseCatalog(fixture)
+    const known: string[] = []
+    // 409 is the gateway refusing the step: the transport observes the reply but never accepts it.
+    const gateway = { status: 409, sent: 0 }
+    const model = {
+      ...SessionRunnerModel.resolved(fixture.model, {
+        capabilities: { tools: true, input: ["text"], output: ["text"] },
+        cost: [],
+        limit: { context: 20_000, output: 4_000 },
+        transport: "http",
+      }),
+      ref: Model.Ref.parse("jolli-anthropic/grant"),
+      http: JolliTransport.middleware(auth, identity, {
+        course: (request, baseURL) =>
+          JolliCourseRequest.prepare(request, baseURL, {
+            database: database.db,
+            identity,
+            store,
+            owners,
+            flags,
+            activity: { gatewayKnown: (sessionId) => Effect.sync(() => void known.push(sessionId)) },
+            host: { load: () => Effect.succeed({ identity, catalog, generation: "fixture" }) },
+          }),
+      }),
+    }
+    const answer = [
+      { type: "message_start", message: { usage: { input_tokens: 1, output_tokens: 0 } } },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+      { type: "message_stop" },
+    ]
+      .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+      .join("")
+    const client = yield* LLMClient.Service.pipe(
+      Effect.provide(
+        LLMClient.layer.pipe(
+          Layer.provide(RequestExecutor.layer),
+          Layer.provide(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.sync(() => {
+                  gateway.sent++
+                  return HttpClientResponse.fromWeb(
+                    request,
+                    gateway.status === 200
+                      ? new Response(answer, { headers: { "content-type": "text/event-stream" } })
+                      : new Response("{}", { status: gateway.status }),
+                  )
+                }),
+              ),
+            ),
+          ),
+        ),
+        { local: true },
+      ),
+    )
+    const session = yield* sessions.create({ location, metadata: { jolli: binding } })
+    const id = SessionMessage.ID.create()
+    const text = "Explain the exercise"
+    yield* SessionAdmission.withOrigin(
+      "interactive",
+      id,
+      inbox.admit({ sessionID: session.id, id, item: { type: "user", delivery: "steer", payload: { text } } }),
+    )
+    yield* inbox.promote(session.id, "input")
+    const step = Effect.gen(function* () {
+      const candidate = yield* requests.primary({
+        session,
+        model,
+        execution: { id: "activity" },
+        assistantMessageID: SessionMessage.ID.create(),
+        agent: Agent.ID.make("build"),
+        system: [],
+        messages: [Message.make({ id, role: "user", content: text })],
+      })
+      return yield* client.generate(candidate.request, candidate.options).pipe(Effect.exit)
+    })
+
+    expect(Exit.isFailure(yield* step)).toBe(true)
+    expect(gateway.sent).toBe(1)
+    expect(known).toEqual([])
+
+    gateway.status = 200
+    expect(Exit.isSuccess(yield* step)).toBe(true)
+    expect(known).toEqual([session.id])
   }),
 )
 

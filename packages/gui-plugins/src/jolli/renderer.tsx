@@ -34,6 +34,7 @@ import { uuid } from "@opencode/util/uuid"
 import { Option, Schema } from "effect"
 import { createMemo, createRoot, createSignal, For, lazy, onCleanup, Show, Suspense } from "solid-js"
 import { createAccount } from "./account"
+import { createActivityNotice } from "./activity-notice"
 import type { AssignmentTarget } from "./assignments"
 import { standingLabel, taskAccessLabel } from "./task-copy"
 import { readTaskHeading, TASK_POLL_MS, type CourseTaskInput } from "./task"
@@ -202,6 +203,9 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
   const scope = createCourseScope({ ctx, server, courses })
 
+  // The school activity notice, checked beside course sessions; it never holds up a send.
+  const activityNotice = createActivityNotice({ ctx, server, courses })
+
   // Keep the last confirmed account through reconnects. A known logout or replacement retires its draft composers.
   let previousConnection: string | undefined
   createKeyed(
@@ -216,6 +220,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
       if (!retired) return
       scope.clear()
+      activityNotice.reset()
       const local = server()
 
       if (!local || !enabled()) return
@@ -315,6 +320,8 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
           startScope={JSON.stringify([local.id, courses.catalog.account, location ?? local.data.location.default()])}
           open={(sessionID) => ctx.tabs.open({ server: local.id, id: sessionID }, { focus: true })}
           changed={() => setAssignmentsVersion((value) => value + 1)}
+          groups={groups}
+          openGroup={openGroups}
         />
       </Suspense>
     ))
@@ -989,6 +996,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
             addProject={() => ctx.layout.project(local().id, ctx.t("sidebar.addProject"))}
             settings={() => builtin.layout.command("settings.open")}
             help={() => ctx.system.openExternal(Brand.docsUrl)}
+            activity={assignmentsOn() ? activityNotice.view : undefined}
             signOut={() => void account.signOut({ switching: false })}
           />
         )}

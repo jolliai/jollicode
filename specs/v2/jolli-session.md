@@ -373,6 +373,17 @@ CLI 的独立服务测试已改为等待子进程发出的就绪信号，使用�
 
 SDK 安装包通过 Bun、Node 和 workerd 的入口导入、Wrangler dry-run、产物静态扫描及 workerd 启动。安装阶段有 OpenTUI 的 Node 版本警告，本次消费者验证在 Node 24.22.1 上通过。
 
+## 学校活动报告（追平 v1 #104、#113、#115）
+
+- **采集：** 插件 `jolli.tool-activity`（`plugin/jolli/tool-activity-capture.ts`）在 `jolli_login` 与 `jolli_session` 都开启时，于工具 `execute.before`/`execute.after` 钩子和权限事件上记录带课程绑定的会话里的工具调用。Code Mode 程序内部的调用不逐个上报，只报模型发起的那一次。只记录工具名、时间与结果类别，不记录代码、命令文本、文件内容和消息。
+- **采集门槛**（`tool-activity.ts` 的 `capture`）：已登录且身份带 tenant；该账号与组织 scope 的设置为开启并有 `since`；学生确认过当前版本的通知；设置在 24 小时内确认过，所以这段时间内设置读取失败或重启不中断采集。
+- **存储：** `jolli_tool_activity_event`、`_scope`、`_session` 三张表声明在 `plugin/jolli/sql.ts`，由迁移 `20261216020003_jolli_tool_activity` 建立。已有表按 v1 的两种布局（加时钟列前后）核验后沿用，缺的表新建，其他布局拒绝而不替换。账号键由 tenant、subject 与 cache identity 计算，与 v1 相同，所以从 v1 升级的数据库仍能找到已确认的通知和未发出的事件。队列有条数与字节上限，超出时淘汰最旧的未领取事件并计入 dropped。
+- **发送：** 只发送网关接纳过的会话（课程请求被接纳时标记该会话）。批次按 v1 协议：请求体上限 96 KiB，413 时对半拆分（单条也过大则丢弃并计入 dropped），401 以同一身份续期一次，429 按 `Retry-After`，其他失败退避，跨进程用领取期限避免重复发送，7 天未发出的事件过期。设备时钟校正按行进行，与 v1 #115 相同。
+- **定时：** 队列为空时 flush 循环等待唤醒，有事件时每 10 秒一次；每次开始运行读取一次设置，第一个课程会话之后每 5 分钟读一次；服务关闭时最后 flush 最多 3 秒。
+- **登出：** 只有显式登出清除该账号的事件和设置，保留看过的通知版本；凭据失效等其他退出保留队列，未发出的事件到期后过期。
+- **来源：** 共享服务分不出是哪个客户端发起的运行，所以 `surface` 只报 `cli` 或受管启动器的 `managed_cli`，从不报 `desktop`。
+- **通知：** 客户端经 `toolActivity.notice.get/acknowledge` 读取和确认（见 [HTTP API](./jolli-api.md)）；确认只对读取时的那次登录有效。
+
 ## 4b 仍需外部交付的验收
 
 普通会话的 coding-agent headers 与遥测仍有相对 v1 的历史差异。第五阶段此次修订只开放普通账号 MCP 工具并校验逐调用身份，不扩展普通模型请求的 coding headers；后续单独核对。

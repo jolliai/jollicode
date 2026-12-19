@@ -55,7 +55,10 @@ async function until(check: () => boolean) {
 }
 
 /** Drives the real mini runtime over a fixture footer and a recording transport. */
-function start(input: Pick<RunDeferredInput, "target" | "createSession" | "interactive" | "initialInput" | "model">) {
+function start(
+  input: Pick<RunDeferredInput, "target" | "createSession" | "interactive" | "initialInput" | "model">,
+  options: { resetForReplay?: () => Promise<void> } = {},
+) {
   const sdk = OpenCode.make({ baseUrl: "https://opencode.test" })
   stubCatalogLists(sdk, {
     providers: [catalogProvider("jolli-anthropic", "Jolli")],
@@ -63,6 +66,13 @@ function start(input: Pick<RunDeferredInput, "target" | "createSession" | "inter
       catalogModel({ id: "opus", providerID: "jolli-anthropic", name: "Course Opus" }),
       catalogModel({ id: "haiku", providerID: "jolli-anthropic", name: "Course Haiku" }),
     ],
+  })
+  // No school activity notice is pending unless a test says so.
+  spyOn(sdk.experimental.jolli.toolActivity.notice, "get").mockResolvedValue({
+    pending: false,
+    version: 1,
+    text: "",
+    signIn: "signin-a",
   })
   const ui = createFooterApiFixture()
   const turns: SessionTurnInput[] = []
@@ -87,7 +97,7 @@ function start(input: Pick<RunDeferredInput, "target" | "createSession" | "inter
           onResize: () => () => {},
           refreshTheme: () => {},
           setTitle: () => {},
-          resetForReplay: () => Promise.resolve(),
+          resetForReplay: options.resetForReplay ?? (() => Promise.resolve()),
           close: () => Promise.resolve(),
         }
       },
@@ -232,6 +242,114 @@ describe("mini course sessions", () => {
     expect(formReply.mock.calls).toHaveLength(1)
     expect(formReply).toHaveBeenCalledWith(answer, undefined)
     expect(global).toHaveBeenCalledTimes(1)
+  })
+
+  test("a pending school activity notice is printed to the terminal once and acknowledged for its sign-in", async () => {
+    const run = start({
+      model: undefined,
+      target: async () => ({
+        sessionID: "ses_course",
+        location,
+        model: opus,
+        variant: undefined,
+        agent: "build",
+        resume: false,
+        course: { binding: { courseId: "101", assistantId: "1" }, grant: [] },
+      }),
+    })
+    const text = "Your school receives a report of the tools this course's assistant runs."
+    const read = spyOn(run.sdk.experimental.jolli.toolActivity.notice, "get")
+      .mockResolvedValueOnce({ pending: true, version: 2, text, signIn: "signin-a" })
+      .mockResolvedValue({ pending: false, version: 2, text, signIn: "signin-a" })
+    const acknowledge = spyOn(run.sdk.experimental.jolli.toolActivity.notice, "acknowledge").mockResolvedValue({
+      acknowledged: true,
+    })
+
+    await until(() => acknowledge.mock.calls.length === 1)
+    expect(read.mock.calls[0]?.[0]).toEqual({ courseId: "101" })
+    expect(acknowledge.mock.calls[0]?.[0]).toEqual({ courseId: "101", version: 2, signIn: "signin-a" })
+    expect(run.ui.commits.filter((commit) => commit.text === text)).toEqual([
+      expect.objectContaining({ kind: "system", phase: "final" }),
+    ])
+
+    // Each prompt checks again in the background; an acknowledged notice is not printed twice.
+    await run.ui.promptReady
+    run.ui.submit("hello")
+    await until(() => run.turns.length === 1 && read.mock.calls.length === 2)
+    expect(run.ui.commits.filter((commit) => commit.text === text)).toHaveLength(1)
+    expect(acknowledge).toHaveBeenCalledTimes(1)
+    run.ui.api.close()
+    await run.task
+  })
+
+  test("a resumed course session prints a pending notice only after the replay reset has cleared the terminal", async () => {
+    const reset = Promise.withResolvers<void>()
+    const replay = { started: false, done: false }
+    const run = start(
+      {
+        model: undefined,
+        target: async () => ({
+          sessionID: "ses_course",
+          location,
+          model: opus,
+          variant: undefined,
+          agent: "build",
+          resume: true,
+          course: { binding: { courseId: "101", assistantId: "1" }, grant: [] },
+        }),
+      },
+      {
+        resetForReplay: () => {
+          replay.started = true
+          return reset.promise.then(() => {
+            replay.done = true
+          })
+        },
+      },
+    )
+    spyOnResume(run.sdk)
+    const text = "Your school receives a report of the tools this course's assistant runs."
+    // Whether the reset had ended when the notice was read: it wipes the screen and the scrollback, so a notice read
+    // and printed before it would be acknowledged unseen.
+    const readAfterReset: boolean[] = []
+    const read = spyOn(run.sdk.experimental.jolli.toolActivity.notice, "get").mockImplementation(async () => {
+      readAfterReset.push(replay.done)
+      return { pending: true, version: 2, text, signIn: "signin-a" }
+    })
+    const acknowledge = spyOn(run.sdk.experimental.jolli.toolActivity.notice, "acknowledge").mockResolvedValue({
+      acknowledged: true,
+    })
+
+    await until(() => replay.started)
+    reset.resolve()
+    await until(() => acknowledge.mock.calls.length === 1)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(readAfterReset).toEqual([true])
+    expect(run.ui.commits.filter((commit) => commit.text === text)).toHaveLength(1)
+    expect(acknowledge.mock.calls[0]?.[0]).toEqual({ courseId: "101", version: 2, signIn: "signin-a" })
+    run.ui.api.close()
+    await run.task
+  })
+
+  test("an ordinary session never asks for the school activity notice", async () => {
+    const run = start({
+      model: undefined,
+      target: async () => ({
+        sessionID: "ses_plain",
+        location,
+        model: opus,
+        variant: undefined,
+        agent: "build",
+        resume: false,
+      }),
+    })
+    const read = spyOn(run.sdk.experimental.jolli.toolActivity.notice, "get")
+    await run.ui.promptReady
+    run.ui.submit("hello")
+    await until(() => run.turns.length === 1)
+    expect(read).not.toHaveBeenCalled()
+    run.ui.api.close()
+    await run.task
   })
 
   test("a startup prompt is never marked as typed, even with a private channel", async () => {

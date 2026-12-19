@@ -582,6 +582,24 @@ it.live("readers follow changed records without baseline requests or answer text
   }),
 )
 
+it.live("hand-in and reopen notices refresh the watched chat without restarting its stream", () =>
+  Effect.gen(function* () {
+    const fixture = yield* make()
+    yield* fixture.openClient()
+    yield* fixture.feed.watch("window-1", id, true)
+    const refreshes = () => fixture.events.filter((event) => event.type === "jolli.groupChat.changed")
+    yield* wait(() => fixture.state.baselines === 1 && refreshes().length === 1)
+    const opened = fixture.state.opened
+    fixture.push("convo", { type: "group_governance_changed" })
+    yield* wait(() => refreshes().length === 2)
+    fixture.push("convo", { type: "conversation_frames", frames: [{ type: "group_governance_changed" }] })
+    yield* wait(() => refreshes().length === 3)
+    expect(refreshes().map((event) => event.data)).toEqual([{ chatID: id }, { chatID: id }, { chatID: id }])
+    expect(fixture.state.opened).toBe(opened)
+    expect(fixture.state.baselines).toBe(1)
+  }),
+)
+
 it.live("Mercure subscriptions use all-org notifications and conversation access proof", () =>
   Effect.gen(function* () {
     const fixture = yield* make({ mercure: true })

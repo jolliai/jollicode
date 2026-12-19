@@ -739,6 +739,7 @@ const groupTasks = Effect.fn(function* (
   data: Effect.Success<typeof fixture>,
   profile: (request: HttpClientRequest.HttpClientRequest) => Response,
   reads: string[],
+  read: object = groupAssignment,
 ) {
   const flags = yield* Flag.Service
   const host = yield* JolliHost.Service
@@ -766,7 +767,7 @@ const groupTasks = Effect.fn(function* (
           reads.push(pathname)
           return HttpClientResponse.fromWeb(
             request,
-            pathname === "/api/profile" ? profile(request) : Response.json(groupAssignment),
+            pathname === "/api/profile" ? profile(request) : Response.json(read),
           )
         }),
       ),
@@ -807,6 +808,40 @@ it.live("tells the viewer's own group hand-in from a classmate's by id, reading 
     ])
     yield* tasks.tasks(whichGroupAssignment).pipe(Effect.provideService(Rpc.Interactive, true))
     expect(reads.filter((path) => path === "/api/profile")).toHaveLength(1)
+  }),
+)
+
+it.live("lists each task's group chat in the course's org, with its page and the viewer's cards", () =>
+  Effect.gen(function* () {
+    const data = yield* fixture
+    const read = {
+      ...groupAssignment,
+      parts: groupAssignment.parts.map((part, index) =>
+        index === 0
+          ? {
+              ...part,
+              groupChatId: "chat-9",
+              myCards: [{ publicSessionId: "ses_ana", state: "frozen", frozenAt: "2026-10-22T10:00:00Z" }],
+            }
+          : index === 1
+            ? { ...part, groupChatId: null }
+            : part,
+      ),
+    }
+    const tasks = yield* groupTasks(data, () => Response.json({ userId: 1 }), [], read)
+    const answer = yield* tasks.tasks(whichGroupAssignment).pipe(Effect.provideService(Rpc.Interactive, true))
+    if (!("tasks" in answer)) return yield* Effect.die(answer.error)
+    expect(
+      answer.unavailable?.map((listing) => [listing.groupChatID, listing.groupChatUrl, listing.sharedCards]),
+    ).toEqual([
+      [
+        "shared:math:chat-9",
+        "https://school.jolli.ai/t/shared/o/math/chat/chat-9",
+        [{ sessionID: "ses_ana", state: "frozen", frozenAt: "2026-10-22T10:00:00Z" }],
+      ],
+      [null, undefined, undefined],
+      [undefined, undefined, undefined],
+    ])
   }),
 )
 

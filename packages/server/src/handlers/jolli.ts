@@ -7,6 +7,7 @@ import { JolliApi } from "@opencode/core/plugin/jolli/http-api"
 import { JolliApiError } from "@opencode/core/plugin/jolli/api"
 import { groupChatFailure } from "@opencode/core/plugin/jolli/group-chat"
 import { JolliGroupChatApi } from "@opencode/core/plugin/jolli/group-chat-api"
+import { JolliToolActivity } from "@opencode/core/plugin/jolli/tool-activity"
 import { ForbiddenError, InvalidCursorError, InvalidRequestError } from "@opencode/protocol/errors"
 import { GroupChatSignedOutError, GroupChatUpstreamError } from "@opencode/protocol/groups/jolli"
 import { Jolli } from "@opencode/schema/jolli"
@@ -124,6 +125,7 @@ export const JolliHandler = HttpApiBuilder.group(Api, "server.jolli", (handlers)
   Effect.gen(function* () {
     const api = yield* JolliApi.Service
     const groups = yield* JolliGroupChatApi.Service
+    const activity = yield* JolliToolActivity.Service
     const streams = yield* JolliGroupChatExtension.Service
     const global = yield* Global.Service
     const locations = yield* LocationServiceMap.Service
@@ -164,6 +166,25 @@ export const JolliHandler = HttpApiBuilder.group(Api, "server.jolli", (handlers)
     }
     return handlers
       .handle("policy.get", () => Effect.succeed(policy))
+      // Answered from the global reporter, which never waits for plugins and never fails; the settings read behind a
+      // stale notice is capped at two seconds there. Sign-in follows the account, as the course list does.
+      .handle("toolActivity.notice.get", (ctx) =>
+        globalFlags("jolli_login").pipe(
+          Effect.andThen(activity.notice(JolliToolActivity.orgOfCourse(ctx.query.courseId))),
+        ),
+      )
+      .handle("toolActivity.notice.acknowledge", (ctx) =>
+        globalFlags("jolli_login").pipe(
+          Effect.andThen(
+            activity.acknowledge(
+              JolliToolActivity.orgOfCourse(ctx.payload.courseId),
+              ctx.payload.version,
+              ctx.payload.signIn,
+            ),
+          ),
+          Effect.map((acknowledged) => ({ acknowledged })),
+        ),
+      )
       .handle("course.list", (ctx) => globalFlags("jolli_login").pipe(Effect.andThen(api.catalog(ctx.query))))
       // Sessions of every directory, as the catalogue is: the course list reads sign-in in the global configuration.
       .handle("session.list", (ctx) =>
@@ -212,9 +233,19 @@ export const JolliHandler = HttpApiBuilder.group(Api, "server.jolli", (handlers)
       .handle("groupChat.list", (ctx) => group(groups.list(ctx.query.courseId)))
       .handle("groupChat.get", (ctx) => group(groups.get(ctx.params.chatID)))
       .handle("groupChat.create", (ctx) => group(groups.create({ ...ctx.payload, courseId: ctx.params.courseId })))
+      .handle("groupChat.openTask", (ctx) =>
+        group(groups.openTask(ctx.params.courseId, ctx.params.assignmentId, ctx.params.partId)),
+      )
       .handle("groupChat.people", (ctx) => group(groups.people(ctx.params.courseId)))
       .handle("groupChat.materials", (ctx) => group(groups.materials(ctx.params.courseId)))
       .handle("groupChat.post", (ctx) => group(groups.post(ctx.params.chatID, ctx.payload)))
+      // Read fresh on every call, and mapped on its own: a card the reader can't read never loses them the chat.
+      .handle("groupChat.sharedSession.get", (ctx) =>
+        group(groups.sharedSession(ctx.params.chatID, ctx.params.sharedSessionID)),
+      )
+      .handle("groupChat.card.withdraw", (ctx) =>
+        group(groups.action(ctx.params.chatID, { type: "withdraw", messageId: ctx.params.messageId })),
+      )
       .handle("groupChat.subscribe", (ctx) =>
         group(
           streams

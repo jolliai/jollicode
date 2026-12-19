@@ -16,6 +16,9 @@
 | `jolli.assistant`   | `/assistant`                  | `jolli_session`              |
 | `jolli.assignments` | `/assignments`、`/assignment` | `jolli_session` 且有签名通道 |
 | `jolli.logout`      | `/logout`、`/signout`         | `jolli_login`                |
+| `jolli.activity`    | 无（仅命令面板 “Course activity report”） | `jolli_session` 且已登录 |
+
+课程会话打开时和其中每次开始运行时，插件在后台读取学校活动通知；待确认时以对话框显示，只有确认按钮算看过，并以读取时的 `signIn` 确认。`jolli.activity` 再次显示待确认或已关闭的通知，没有时显示学校开启后会上报什么。登出对话框附带同一段账户说明（TUI 没有账户菜单）。登录变化时丢弃已读取和已显示的通知。
 
 快捷键在 `config/keybind.ts` 登记（默认 `none`），并已同步重新生成 `cli-rs` 的快捷键与配置文件，v1 的 `jolli_course`、`jolli_assistant`、`jolli_assignment`、`provider_logout` 在 `config/v1/keybind.ts` 映射到新命令。`/connect`（别名 `/login`、`/auth`）在 `jolli_login` 打开且 Jolli integration 存在时直接打开 Jolli 登录，已登录时提示用 `/logout` 切换账号。首次启动、尚无任何连接时先弹一次确认框，再打开浏览器。
 
@@ -112,6 +115,7 @@ v2 mini 前端没有 TUI 插件，课程入口分两半：CLI（`packages/cli/sr
 - **续接：** `--continue` 选最新的**带课程**根会话，没有时拒绝；`--session` 续接的会话（或其祖先）没有课程时拒绝。续接只用新目录校验 `--model`，不因课程已关闭而拒绝；读不到目录且没有 `--model` 时授权记为 `null`。`--course`/`--assistant` 不能与 `--continue`/`--session` 同用，`--assistant` 需要 `--course`。
 - **`/new` 与 `/course`：** `/new` 每次用新目录从离开的会话重新解析课程，`prefer` 为当前模型。`/course`（别名 `/assistant`、命令面板 “Switch course”）打开页脚选课框，行按课程分组，每行一个当前可开的助手；选中后以该课程与助手开新会话。
 - **开场白：** Start 记录在会话上，不是消息；mini 在首个提示前以助手文本显示一次，重放不会画出。
+- **学校活动通知：** 课程会话打开或续接时、以及每次提示时，mini 在后台读取通知；仍待确认时把服务端原文打印进终端滚动区，再以读取时的 `signIn` 确认（mini 只在终端中运行）。续接时在重放重置清屏之后才读取，避免通知未被看到就被确认。读取或确认失败不阻塞提示，下次再查。非交互的 `run` 在创建前拒绝课程会话，因此没有通知。
 
 v1 `open` 的“`session.create` 带绑定返回 400 时用新目录重选并改走 Start”不迁移：v2 没有带绑定的普通创建，Start 是唯一的开课路径，且开课前刚读过新目录。
 
@@ -149,7 +153,7 @@ v1 `open` 的“`session.create` 带绑定返回 400 时用新目录重选并改
 - v1 任务会话不能继续：签名 `get` 需要阶段四的 KV 证明，v1 只有 `metadata.jolliTask`；作业选择器为同一任务开新会话；
 - 课程技能斜杠入口：阶段四改为模型经 skill 工具调用，学生不再用 `/<skillId>` 直接触发，待产品确认；
 - v1 `DialogSelect` 的 `showDisabled`、`descriptionBelow` 不移植，改用说明区；
-- 会话分享与群聊不在 TUI。
+- 会话分享与群聊界面不在 TUI。启用 `jolli_group_chat` 时，作业对话框的组任务行可在浏览器中打开该组的任务群聊（首次打开即创建），只打开 `https` 且主机为允许的 Jolli 域的地址。
 
 已知的后续项：
 

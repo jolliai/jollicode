@@ -358,6 +358,93 @@ describe("projectAssignment", () => {
     expect(Schema.decodeUnknownSync(Jolli.Assignment)(projected).tasks[0]?.handedInByName).toBe("Ben")
   })
 
+  test("carries the viewer's own shared cards by their session, an unknown state read as frozen", () => {
+    const projected = projectAssignment(
+      CS310,
+      assignment(
+        [
+          part({
+            groupChatId: "chat-9",
+            myCards: [
+              { publicSessionId: "ses_ana", state: "live" },
+              { publicSessionId: "ses_old", state: "frozen", frozenAt: "2026-12-01T10:00:00Z" },
+              { publicSessionId: "ses_new", state: "paused" },
+            ],
+          }),
+          part({ id: 2 }),
+        ],
+        { group: TEAM_3 },
+      ),
+      new Map(),
+      NOW,
+      1,
+    )
+    expect(projected.tasks[0]?.sharedCards).toEqual([
+      { sessionID: "ses_ana", state: "live" },
+      { sessionID: "ses_old", state: "frozen", frozenAt: "2026-12-01T10:00:00Z" },
+      { sessionID: "ses_new", state: "frozen" },
+    ])
+    expect(projected.tasks[1]).not.toHaveProperty("sharedCards")
+    expect(Schema.decodeUnknownSync(Jolli.Assignment)(projected).tasks[0]?.sharedCards).toHaveLength(3)
+  })
+
+  // The group's task chat: named in the course's org once a member opened it, null until then, absent elsewhere.
+  test("carries a group Jolli Code task's group chat, null until a member opens it", () => {
+    const course = { id: "school:cs:7", code: "CS 310" }
+    const opened = projectAssignment(
+      course,
+      assignment([part({ groupChatId: "chat-9" })], { group: TEAM_3 }),
+      new Map(),
+      NOW,
+      1,
+      "https://school.jolli.ai",
+    )
+    expect(opened.tasks[0]?.groupChatID).toBe("school:cs:chat-9")
+    expect(opened.tasks[0]?.groupChatUrl).toBe("https://school.jolli.ai/t/school/o/cs/chat/chat-9")
+    expect(Schema.decodeUnknownSync(Jolli.Assignment)(opened).tasks[0]?.groupChatID).toBe("school:cs:chat-9")
+    const unopened = projectAssignment(
+      course,
+      assignment([part({ groupChatId: null })], { group: TEAM_3 }),
+      new Map(),
+      NOW,
+      1,
+      "https://school.jolli.ai",
+    )
+    expect(unopened.tasks[0]?.groupChatID).toBeNull()
+    expect(unopened.tasks[0]).not.toHaveProperty("groupChatUrl")
+    const malformed = projectAssignment(
+      course,
+      assignment([part({ groupChatId: "abc.def" }), part({ id: 2 })], { group: TEAM_3 }),
+      new Map(),
+      NOW,
+      1,
+    )
+    expect(malformed.tasks).toHaveLength(2)
+    expect(malformed.tasks[0]).toHaveProperty("groupChatID", null)
+    // A course its org can't be read from: opening asks the gateway, which answers the chat that is there.
+    const unscoped = projectAssignment(
+      CS310,
+      assignment([part({ groupChatId: "chat-9" })], { group: TEAM_3 }),
+      new Map(),
+      NOW,
+      1,
+    )
+    expect(unscoped.tasks[0]?.groupChatID).toBeNull()
+    // An individual's task, or a gateway that predates task chats, names none.
+    expect(projectAssignment(course, assignment([part()]), new Map(), NOW).tasks[0]).not.toHaveProperty("groupChatID")
+  })
+
+  test("reads a task part's chat and cards from the gateway, and a part from a gateway that predates them", () => {
+    const wire = part()
+    const decode = Schema.decodeUnknownSync(StudentAssignment.fields.parts)
+    expect(
+      decode([{ ...wire, groupChatId: null, myCards: [{ publicSessionId: "ses_ana", state: "live" }] }])[0],
+    ).toMatchObject({ groupChatId: null, myCards: [{ publicSessionId: "ses_ana", state: "live" }] })
+    const older = decode([wire])[0]
+    expect(older).not.toHaveProperty("groupChatId")
+    expect(older).not.toHaveProperty("myCards")
+  })
+
   // Ben handed in, then moved to another group: the gateway still names him; an older one leaves the group's list.
   test("names a submitter who left the group, and falls back to the group's list for an older gateway", () => {
     const left = projectAssignment(CS310, groupRead({ submittedBy: 9, submittedByName: "Chen" }), new Map(), NOW, 1)

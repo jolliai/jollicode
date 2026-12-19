@@ -754,7 +754,8 @@ export const make = Effect.fn("JolliGroupChatFeed.make")(function* (options: {
           if (hub) reconnect()
           return
         }
-        if (frame.type === "group_message_added") return changed(watch)
+        // A hand-in, a reopen or a change of who may write can come with no message: each is the chat changing.
+        if (frame.type === "group_message_added" || frame.type === "group_governance_changed") return changed(watch)
         if (hold) {
           hold.push(frame)
           return

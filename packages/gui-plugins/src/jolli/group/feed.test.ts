@@ -58,6 +58,8 @@ describe("group chat subscription", () => {
       revoked: () => undefined,
       connection: () => undefined,
       answer: () => undefined,
+      watching: () => undefined,
+      watched: () => undefined,
     })
 
     try {
@@ -125,6 +127,8 @@ describe("group chat subscription", () => {
       revoked: () => undefined,
       connection: () => undefined,
       answer: () => undefined,
+      watching: () => undefined,
+      watched: () => undefined,
     }
 
     const one = new AbortController()

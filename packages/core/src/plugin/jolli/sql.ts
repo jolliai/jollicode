@@ -1,5 +1,5 @@
 import type { RevertAnchor } from "@opencode/jolli/reverted-from"
-import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
+import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { Timestamps } from "../../database/schema.sql.js"
 import { SessionTable } from "../../session/sql.js"
 
@@ -139,3 +139,71 @@ export const JolliRevertAckTable = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.session_id, table.revision] })],
 )
+
+/**
+ * TOOL CALLS WAITING TO BE REPORTED TO THE SCHOOL, SPLIT BY ACCOUNT AND ORG SCOPE.
+ *
+ * ⚠ THE SAME TABLE A V1 CLIENT KEPT. v1 created it (`20261207171623_jolli_tool_activity`, then
+ * `20261212033507_jolli_tool_activity_clock` for the clock columns) in this same database file, so upgrading takes it
+ * over as it stands: its rows are a student's pending events, and its scope rows hold the notice they saw.
+ *
+ * ⚠ SEVERAL PROCESSES MAY FLUSH IT. `claimed_until` is how one keeps another from sending the same rows while its
+ * request is out; a claim that is never released simply expires.
+ */
+export const JolliToolActivityEventTable = sqliteTable(
+  "jolli_tool_activity_event",
+  {
+    id: integer().primaryKey({ autoIncrement: true }),
+    /** The account key (`JolliToolActivityQueue.accountKey`) of the credential that captured it. */
+    account: text().notNull(),
+    /** `scopeKey` of the org, empty for none. */
+    scope: text().notNull(),
+    org_tenant: text(),
+    org_slug: text(),
+    session_id: text().notNull(),
+    execution_id: text().notNull().unique(),
+    /** The settings `since` the event was captured under. */
+    since: text().notNull(),
+    /** Epoch milliseconds. */
+    ended_at: integer().notNull(),
+    /** The UTF-8 length of `payload`, which the queue's size bound sums. */
+    bytes: integer().notNull(),
+    /** The event as JSON. */
+    payload: text().notNull(),
+    /** Epoch milliseconds until which a flush holds the row. */
+    claimed_until: integer().notNull().default(0),
+    /** The boot the event was captured in (`JolliToolActivityClock`); null when none could be read. */
+    clock_boot: text(),
+    /** The device's wall clock less its time since boot as the event was captured, epoch milliseconds. */
+    clock_base: integer(),
+  },
+  (table) => [index("jolli_tool_activity_event_account_scope_idx").on(table.account, table.scope, table.id)],
+)
+
+/** What the gateway last said about reporting for one account and org scope, and what the queue had to drop. */
+export const JolliToolActivityScopeTable = sqliteTable(
+  "jolli_tool_activity_scope",
+  {
+    account: text().notNull(),
+    scope: text().notNull(),
+    enabled: integer({ mode: "boolean" }).notNull().default(false),
+    since: text(),
+    /** Epoch milliseconds when the request of the last applied settings answer was sent. */
+    confirmed_at: integer(),
+    /** The notice version the student was last shown. */
+    notice_version: integer(),
+    /** Events dropped and not yet reported as dropped. */
+    dropped: integer().notNull().default(0),
+    /** Drops an upload in flight is reporting: cleared once it lands, back in `dropped` if it does not. */
+    dropped_claimed: integer().notNull().default(0),
+    /** Epoch milliseconds when that upload's hold ends; after it, the next upload reports them again. */
+    dropped_claimed_until: integer().notNull().default(0),
+  },
+  (table) => [primaryKey({ columns: [table.account, table.scope] })],
+)
+
+/** Sessions the gateway has admitted, whose events may be sent. */
+export const JolliToolActivitySessionTable = sqliteTable("jolli_tool_activity_session", {
+  session_id: text().primaryKey(),
+  known_at: integer().notNull(),
+})

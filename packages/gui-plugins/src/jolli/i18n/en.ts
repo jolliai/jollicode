@@ -1,3 +1,5 @@
+import { TOOL_ACTIVITY_ACCOUNT_NOTE, TOOL_ACTIVITY_NOTICE } from "@opencode/jolli/tool-activity-event"
+
 export default {
   "coaching.notes": "Coaching notes",
   "groupChat.title": "Group chats",
@@ -69,6 +71,18 @@ export default {
   "groupChat.send": "Send",
   "groupChat.noMaterials": "No materials available.",
   "groupChat.processing": "Processing…",
+  "groupChat.recording": "Listening… Your transcript will be added to the draft.",
+  "groupChat.locked": "This chat has been submitted and is read only.",
+  "groupChat.refusal.notAllowed": "You can’t send messages in this chat.",
+  "groupChat.refusal.closed": "This assignment is closed.",
+  "groupChat.refusal.notOpen": "This assignment has not opened yet.",
+  "groupChat.refusal.stopped": "This assignment stopped taking submissions at its due date.",
+  "groupChat.refusal.taskRemoved": "This task has been taken out of the assignment.",
+  "groupChat.refusal.taskSubmitted": "This task has already been submitted.",
+  "groupChat.refusal.workModeChanged": "How you work on this assignment has changed.",
+  "groupChat.refusal.assistantGone": "This agent is no longer available.",
+  "groupChat.refusal.instructorsOnly":
+    "The agent for this task is only available to instructors. Please contact your teacher.",
 
   "account.signIn": "Sign in to Jolli",
   "account.menu": "Account",
@@ -82,6 +96,13 @@ export default {
   "account.signOut.cancel": "Stay signed in",
   "account.settings": "Settings",
   "account.help": "Help",
+
+  // The English is Core's, byte for byte, so every client says the same. A change to it raises the notice version and
+  // needs every translation again: until then the dialog shows the server's English (`activity-notice.tsx`).
+  "toolActivity.title": "Course activity report",
+  "toolActivity.notice": TOOL_ACTIVITY_NOTICE,
+  "toolActivity.accountNote": TOOL_ACTIVITY_ACCOUNT_NOTE,
+  "toolActivity.continue": "Continue",
 
   "command.signIn": "Sign in to Jolli",
   "command.signOut": "Sign out of Jolli",
@@ -181,6 +202,10 @@ export default {
   "assignments.taskCount": "{{done}}/{{total}} tasks handed in",
   "assignments.optionalCount": "{{done}}/{{total}} optional",
   "assignments.optionalOnly": "{{done}}/{{total}} optional tasks handed in",
+  "assignments.groupChat": "Group chat",
+  "assignments.groupChatFailed": "Couldn’t open the group chat. Try again.",
+  "assignments.groupChatNotAvailable": "The group chat for this task isn’t available.",
+  "assignments.groupChatRevoked": "You no longer have access to this group chat.",
 
   "task.start": "Start",
   "task.continue": "Continue",

@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
+import * as Open from "@opencode/util/open"
 import { InputRenderable } from "@opentui/core"
 import { Schema } from "effect"
 import type { InteractiveCourseTask } from "../src/context/client"
@@ -338,4 +339,171 @@ test("a long list of tasks that cannot start here is cut short and counted, so t
   expect(frame).toContain("Task 3 · Proof 3")
   expect(frame).not.toContain("Task 4 · Proof 4")
   expect(frame).toContain("… 12 more")
+})
+
+// Group chat is on as well: a group's task rows then open its task chat in the browser.
+function groupChatFlags(url: URL) {
+  if (url.pathname === "/api/experimental/flag")
+    return json({ location: { directory }, data: { jolli_login: true, jolli_session: true, jolli_group_chat: true } })
+  return jolliFlags(url)
+}
+
+const groupAssignment = {
+  id: "school:math:2",
+  courseId: "school:math:1",
+  courseCode: "Math",
+  title: "Group proofs",
+  dueAt: null,
+  stopAtDue: false,
+  tasksHandedIn: 0,
+  tasksTotal: 3,
+}
+
+async function openGroupTasks(setup: Awaited<ReturnType<typeof createAppFixture>>) {
+  const waitForPicker = (label: string) =>
+    setup.waitForFrame(
+      (frame) => frame.includes(label) && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+    )
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("ctrl+p commands"))
+  setup.mockInput.pressKey("p", { ctrl: true })
+  await waitForPicker("Commands")
+  await setup.mockInput.typeText("Course assignments")
+  await waitForPicker("Course assignments")
+  setup.mockInput.pressEnter()
+  await waitForPicker(groupAssignment.title)
+  setup.mockInput.pressEnter()
+  await waitForPicker("Open group chat")
+  return waitForPicker
+}
+
+test("a group's task opens its new task chat in the browser at the address the server gives", async () => {
+  using opened = spyOn(Open, "openUrl").mockResolvedValue(undefined as never)
+  const asked: string[] = []
+  await using setup = await createAppFixture({
+    width: 100,
+    height: 30,
+    interactiveCourseTask: async (call) => {
+      if (call.method === "list") return { output: { assignments: [groupAssignment] } }
+      if (call.method === "tasks")
+        return {
+          output: {
+            tasks: [
+              {
+                title: "Task 1 · Proof tutor",
+                assistantId: "school:math:3",
+                partId: "school:math:5",
+                model: { providerID: "jolli-google", id: "course-model" },
+                groupChatID: null,
+              },
+              {
+                title: "Task 2 · Solo practice",
+                assistantId: "school:math:3",
+                partId: "school:math:6",
+                model: { providerID: "jolli-google", id: "course-model" },
+              },
+            ],
+            turnIn: { status: "blocked", message: "Required task still missing" },
+          },
+        }
+      throw new Error("Unexpected course task call")
+    },
+    fetch(url) {
+      if (url.pathname.endsWith("/group-chat")) {
+        asked.push(url.pathname)
+        return json({
+          status: "ok",
+          createdId: "school:math:chat5",
+          createdUrl: "https://school.jolli.ai/t/school/o/math/chat/chat5",
+        })
+      }
+      return groupChatFlags(url)
+    },
+  })
+  const waitForPicker = await openGroupTasks(setup)
+  const frame = setup.captureCharFrame()
+  // The dialog's width cuts the description short: "Talk it over with your group in the browser".
+  expect(frame).toContain("Open group chat · Task 1 · Proof tutor Talk it over")
+  expect(frame).not.toContain("Open group chat · Task 2")
+  await setup.mockInput.typeText("Open group chat")
+  await waitForPicker("Open group chat · Task 1")
+  setup.mockInput.pressEnter()
+  await setup.waitFor(() => opened.mock.calls.length === 1)
+  expect(asked).toEqual([
+    "/api/experimental/jolli/course/school%3Amath%3A1/assignment/school%3Amath%3A2/task/school%3Amath%3A5/group-chat",
+  ])
+  expect(opened.mock.calls[0]).toEqual(["https://school.jolli.ai/t/school/o/math/chat/chat5"])
+  await setup.waitForFrame((frame) => !frame.includes("Open group chat ·"))
+})
+
+test("a task chat at an address outside Jolli is never opened; an older server's web base is", async () => {
+  using opened = spyOn(Open, "openUrl").mockResolvedValue(undefined as never)
+  const read: string[] = []
+  await using setup = await createAppFixture({
+    width: 100,
+    height: 30,
+    interactiveCourseTask: async (call) => {
+      if (call.method === "list") return { output: { assignments: [groupAssignment] } }
+      if (call.method === "tasks")
+        return {
+          output: {
+            tasks: [],
+            unavailable: [
+              {
+                title: "Task 1 · Moved proof",
+                partId: "school:math:5",
+                standing: { kind: "handed-in", optional: false },
+                readOnly: true,
+                groupChatID: "school:math:chat5",
+                groupChatUrl: "https://jolli.ai.example.com/t/school/o/math/chat/chat5",
+              },
+              {
+                title: "Task 2 · Older proof",
+                partId: "school:math:6",
+                standing: { kind: "handed-in", optional: false },
+                readOnly: true,
+                groupChatID: "school:math:chat6",
+              },
+            ],
+            turnIn: { status: "blocked", message: "Required task still missing" },
+          },
+        }
+      throw new Error("Unexpected course task call")
+    },
+    fetch(url) {
+      if (url.pathname.endsWith("/group-chat")) throw new Error("A task that names its chat asks for no other")
+      if (url.pathname.startsWith("/api/experimental/jolli/group-chat/")) {
+        read.push(decodeURIComponent(url.pathname.split("/").at(-1) ?? ""))
+        return json({
+          status: "ok",
+          chat: {
+            id: "school:math:chat6",
+            title: "Older proof",
+            viewerId: 1,
+            webBaseUrl: "https://school.jolli.ai/t/school/o/math",
+            courseId: "school:math:1",
+            access: "participant",
+            processing: false,
+            group: { participants: [], formerPeople: [], aliases: [] },
+            messages: [],
+          },
+        })
+      }
+      return groupChatFlags(url)
+    },
+  })
+  const waitForPicker = await openGroupTasks(setup)
+  await setup.mockInput.typeText("Moved proof")
+  await waitForPicker("Open group chat · Task 1 · Moved proof")
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("Couldn't open the group chat. Try again."))
+  expect(opened).not.toHaveBeenCalled()
+
+  for (let index = 0; index < "Moved proof".length; index++) setup.mockInput.pressBackspace()
+  await setup.mockInput.typeText("Older proof")
+  await waitForPicker("Open group chat · Task 2 · Older proof")
+  setup.mockInput.pressEnter()
+  await setup.waitFor(() => opened.mock.calls.length === 1)
+  expect(read).toEqual(["school:math:chat6"])
+  expect(opened.mock.calls[0]).toEqual(["https://school.jolli.ai/t/school/o/math/chat/chat6"])
 })
