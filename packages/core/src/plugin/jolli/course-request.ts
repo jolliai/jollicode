@@ -344,7 +344,7 @@ export const grant = Effect.fn("JolliCourseRequest.grant")(function* (
     snapshot.identity.tenant !== options.identity.tenant ||
     snapshot.identity.deployment !== options.identity.deployment
   )
-    return yield* Effect.fail(new JolliCourseRequestError("无法确认当前账号的课程目录。"))
+    return yield* Effect.fail(new JolliCourseRequestError("无法确认当前账号的课程目录。", true))
   const now = new Date(yield* Clock.currentTimeMillis)
   const catalog = projectCatalog(raw, today(now))
   const course = courseById(catalog, binding.selection.courseId)
@@ -364,6 +364,8 @@ export const grant = Effect.fn("JolliCourseRequest.grant")(function* (
     ref.providerID !== providerIdFor(model.protocol) ||
     !isModelAllowed(assistant.allowedModelIds, ref.providerID, ref.id)
   )
+    // Final, not transient: the catalog is the account's own and loaded (one not loaded failed transient above), so
+    // a retry would read the same grant.
     return yield* Effect.fail(new JolliCourseRequestError("当前课程或助手未授权使用此模型。"))
 
   return { model, showCitations: assistant.guardrails.showCitations }
@@ -413,7 +415,10 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
     (binding.type === "missing" && !JolliSessionBinding.marked(envelope.session.metadata))
   )
     return
+  // Final, not transient: the binding is written with the session (`sessions.create` metadata), so one that is not a
+  // course binding here is unreadable, looped or gone, never still being written.
   if (binding.type !== "course") return yield* Effect.fail(new JolliCourseRequestError("无法确认此会话的课程绑定。"))
+  // Final, not transient: flags are read locally from OPENCODE_FLAGS and config, not fetched, so a retry reads the same.
   if (!(yield* options.flags.enabled("jolli_session")))
     return yield* Effect.fail(new JolliCourseRequestError("课程会话功能尚未开放。"))
   if (!(yield* options.flags.enabled("same_user_isolation"))) {
@@ -429,6 +434,7 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
     requireCitations: selection !== undefined,
   })
   const model = granted.model
+  // Final, not transient: the request names another model than the loaded catalog grants.
   if (current.request.model.id !== model.name)
     return yield* Effect.fail(new JolliCourseRequestError("当前课程或助手未授权使用此模型。"))
 
@@ -553,7 +559,7 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
     )
     const refs = [...(current.courseSkillReferences ?? []), ...toolReferences]
     if (refs.length > 0 && (!sourceIDs || refs.some((ref) => stale.has(ref.messageId))))
-      return yield* Effect.fail(new JolliCourseRequestError("此分叉的课程技能快照尚未同步。"))
+      return yield* Effect.fail(new JolliCourseRequestError("此分叉的课程技能快照尚未同步。", true))
   }
   if (envelope.kind === "compaction")
     return {
@@ -583,8 +589,18 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
     const latest = yield* JolliSessionBinding.read(options.store, session.id)
     return latest.type === "course" && isDeepStrictEqual(latest.selection, binding.selection)
   })
+  // Derived, so a restart names the same attempt, and a UUID (RFC 9562 version 8, name-based by our own hash): the
+  // gateway only reports, clears and stores the tool calls of a step whose `x-jolli-request-id` is `<uuid>:<step>`.
+  const digest = jolliInputTextHash(JSON.stringify([execution.id, turnID, envelope.attempt]))
   const clientAttemptID =
-    continued?.clientAttemptID ?? jolliInputTextHash(JSON.stringify([execution.id, turnID, envelope.attempt]))
+    continued?.clientAttemptID ??
+    [
+      digest.slice(0, 8),
+      digest.slice(8, 12),
+      `8${digest.slice(13, 16)}`,
+      `${((Number.parseInt(digest[16] ?? "0", 16) & 0x3) | 0x8).toString(16)}${digest.slice(17, 20)}`,
+      digest.slice(20, 32),
+    ].join("-")
   const stepIndex = continued ? Math.max(envelope.step, continued.stepIndex + 1) : envelope.step
   const command = continued?.command ?? SessionRequestContext.command(envelope, turn?.messageID)?.name
   const egress = options.egress

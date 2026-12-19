@@ -44,6 +44,8 @@ export function mountShareToGroup(
 
   const gateway = {
     chat: false,
+    /** Task reads name no chat, as for a course in the student's own org, whose id carries no org to name it in. */
+    unnamed: false,
     handedIn: false,
     locked: false,
     dropNextPost: false,
@@ -270,7 +272,7 @@ export function mountShareToGroup(
     const task = {
       title: "Task 1 · First proof",
       partId: "school:math:5",
-      groupChatID: gateway.chat ? CHAT : null,
+      groupChatID: gateway.chat && !gateway.unnamed ? CHAT : null,
       // The RPC answer is decoded as it is, so a card with no freeze leaves the key out rather than holding undefined.
       sharedCards: standing.map((card) => {
         const shared: Pick<Card, "state" | "frozenAt"> & { sessionID: string } = {
@@ -473,6 +475,10 @@ export function mountShareToGroup(
     /** The gateway turns down the next read of a card's session. */
     refuseNextRead: () => {
       gateway.refuseNextRead = true
+    },
+    /** Task reads stop naming the task chat, as for a course in the student's own org. */
+    unnameChat: () => {
+      gateway.unnamed = true
     },
     /** The kept request ids read as still loading until released. */
     holdStorage: () => setStorageHeld(true),

@@ -1507,6 +1507,9 @@ it.effect(
           expect(headerless?.binding.readOrg).toBeDefined()
 
           const wireRequestID = encoded.headers["x-jolli-request-id"]
+          // The gateway reports, clears and stores tool calls only for a step named this way: a version 8 UUID with its
+          // RFC 9562 variant, which a strict UUID check accepts too.
+          expect(wireRequestID).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:\d{1,6}$/)
           const starts = yield* Deferred.make<void>()
           const release = yield* Deferred.make<void>()
           const old = yield* native.options

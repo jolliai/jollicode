@@ -39,5 +39,7 @@
   "20260622202450_simplify_session_input",
   "20260922032558_jolli_credential",
   "20261110100530_jolli_group_chat_cache",
-  "20261130091403_local_admission"
+  "20261130091403_local_admission",
+  "20261207171623_jolli_tool_activity",
+  "20261212033507_jolli_tool_activity_clock"
 ]

@@ -92,7 +92,8 @@ export const SHARE_REQUEST_KEPT_MS = 10 * 60 * 1000
 
 /**
  * How long a share waits for the kept request ids before it goes without them. A store whose read failed never loads,
- * and the window can't tell it from a slow one; without the ids a retry or another window's share goes with a new id.
+ * and the window can't tell it from a slow one. Past it, ids are kept in this window only: its own retries reuse them,
+ * while another window's share, which can't see them, goes with a new id.
  */
 export const SHARE_REQUESTS_LOAD_MS = 5_000
 
@@ -109,6 +110,9 @@ type PostedCard = { readonly at: number; readonly chatID: string; readonly reads
  */
 export function createGroupShares(storage: Storage) {
   const kept = storage.store("groupShare.requests", { schema: KeptRequests, initial: {} })
+  // Ids taken while the store has not loaded. A write then would wait for the load and land over the id another window
+  // keeps for the same key, so they stay here; this window's retries find them first.
+  const local = new Map<string, { readonly id: string; readonly at: number }>()
   const [sharing, setSharing] = createSignal(false)
   const [posted, setPosted] = createSignal<ReadonlyMap<string, PostedCard>>(new Map())
   const [waited, setWaited] = createSignal(false)
@@ -139,7 +143,8 @@ export function createGroupShares(storage: Storage) {
      * ⚠ The gateway answers a repeated id with the card it wrote even when that card has been withdrawn since. So the id
      * is kept only briefly, and a withdrawal does not let it go: a share still out when the withdrawal lands would
      * otherwise post a second card on its retry. Telling a withdrawn card as shared is the safe side: nobody reads what
-     * the sharer did not mean them to. Take one only once {@link ready}: taken while the ids have not loaded, it is a new one.
+     * the sharer did not mean them to. Take one only once {@link ready}: taken while the ids have not loaded, it is a new
+     * one, kept in this window only, so another window's share does not find it.
      */
     requests(where: { readonly server: string; readonly chatID: string; readonly sessionID: string }) {
       const key = `${where.server}:${where.chatID}:${where.sessionID}`
@@ -147,10 +152,20 @@ export function createGroupShares(storage: Storage) {
       return {
         take() {
           const now = Date.now()
-          const found = kept.value?.[key]
+
+          Array.from(local)
+            .filter(([, value]) => now - value.at >= SHARE_REQUEST_KEPT_MS)
+            .forEach(([entry]) => local.delete(entry))
+          const found = local.get(key) ?? kept.value?.[key]
 
           if (found && now - found.at < SHARE_REQUEST_KEPT_MS) return found.id
           const id = uuid()
+
+          if (!kept.ready()) {
+            local.set(key, { id, at: now })
+
+            return id
+          }
 
           // Changes only this key and the expired ones: a whole-store set would replace ids other windows keep.
           kept.update((draft) => {
@@ -163,6 +178,10 @@ export function createGroupShares(storage: Storage) {
           return id
         },
         settle() {
+          // An id kept here never reached the store, whose entry for the key is another window's. Unloaded, a delete
+          // would wait for the load and take that window's id too.
+          if (local.delete(key) || !kept.ready()) return
+
           kept.update((draft) => {
             delete draft[key]
           })

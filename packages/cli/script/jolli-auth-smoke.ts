@@ -27,11 +27,15 @@ import { verifyRemoteLogin } from "./jolli-remote-smoke"
 import { makeHandInFixture, verifyHandIn } from "./jolli-hand-in-smoke"
 import { makeMcpFixture, verifyMcp } from "./jolli-mcp-fixture"
 import { makeApiFixture, verifyApi } from "./jolli-api-fixture"
+import { makeActivityFixture, verifyActivity } from "./jolli-activity-fixture"
+import { makeRevertFixture, verifyRevert } from "./jolli-revert-fixture"
 
 const managedHandIn = process.argv.includes("--managed-course-hand-in")
 const handInFixture = managedHandIn || process.argv.includes("--course-hand-in") ? makeHandInFixture() : undefined
 const mcpFixture = process.argv.includes("--course-mcp") ? makeMcpFixture() : undefined
 const apiFixture = process.argv.includes("--jolli-api") ? makeApiFixture() : undefined
+const activityFixture = process.argv.includes("--course-activity") ? makeActivityFixture() : undefined
+const revertFixture = process.argv.includes("--course-revert") ? makeRevertFixture() : undefined
 
 process.env.NO_PROXY = [process.env.NO_PROXY, "localhost", "127.0.0.1", "::1", "jolli-local.me", ".jolli-local.me"]
   .filter(Boolean)
@@ -83,7 +87,7 @@ let courseGate:
 let courseOutlet:
   | {
       readonly sessionID: string
-      readonly name: "shell" | "execute"
+      readonly name: string
       readonly args: Readonly<Record<string, string>>
       sent: boolean
       result?: unknown
@@ -179,7 +183,9 @@ smoke: try {
     courseEgress ||
     handInFixture !== undefined ||
     mcpFixture !== undefined ||
-    apiFixture !== undefined
+    apiFixture !== undefined ||
+    activityFixture !== undefined ||
+    revertFixture !== undefined
   if (courseOnly) {
     directory.mode = "granted"
     releaseCatalog.resolve()
@@ -302,6 +308,31 @@ smoke: try {
       } finally {
         await course.stop()
       }
+      assert.deepEqual(networkErrors, [])
+      diagnostics.forEach(assertNoSecrets)
+      break smoke
+    }
+    if (revertFixture) {
+      await verifyRevert({
+        fixture: revertFixture,
+        directory: root,
+        open: () => openCourseService(environment),
+        record,
+      })
+      assert.deepEqual(networkErrors, [])
+      diagnostics.forEach(assertNoSecrets)
+      break smoke
+    }
+    if (activityFixture) {
+      await verifyActivity({
+        fixture: activityFixture,
+        directory: root,
+        courseId: "school:math:1",
+        open: () => openCourseService(environment),
+        toolTurn: courseToolTurn,
+        until,
+        record,
+      })
       assert.deepEqual(networkErrors, [])
       diagnostics.forEach(assertNoSecrets)
       break smoke
@@ -627,13 +658,21 @@ smoke: try {
       assert.deepEqual(results[0].stdout.trim().split(/\r?\n/), ["jolli-google/fixture-google"])
       assert.equal((await client.model.default({ location: { directory: root } })).data?.providerID, "jolli-google")
     }
+    // `--continue` picks the newest root session, the course session the granted mode opened, which `run` refuses
+    // before it reads the catalog (D1); it writes nothing either way.
+    const refused = (index: number, result: (typeof results)[number]) =>
+      selections[index]?.[0] === "--continue" &&
+      `${result.stdout}${result.stderr}`.includes("does not open or continue course sessions")
     if (mode === "failed") {
       assert.equal(results[0].code, 0)
       assert.equal(results[0].stdout.trim(), "")
       assert(
         results
           .slice(1)
-          .every((result) => `${result.stdout}${result.stderr}`.includes("Model catalog for jolli failed")),
+          .every(
+            (result, index) =>
+              refused(index, result) || `${result.stdout}${result.stderr}`.includes("Model catalog for jolli failed"),
+          ),
       )
     }
     if (mode === "loading") {
@@ -645,10 +684,12 @@ smoke: try {
       assert(
         results
           .slice(1)
-          .every((result) =>
-            ["Model catalog for jolli failed", "Timed out waiting for model catalog"].some((text) =>
-              `${result.stdout}${result.stderr}`.includes(text),
-            ),
+          .every(
+            (result, index) =>
+              refused(index, result) ||
+              ["Model catalog for jolli failed", "Timed out waiting for model catalog"].some((text) =>
+                `${result.stdout}${result.stderr}`.includes(text),
+              ),
           ),
       )
       assert(
@@ -714,7 +755,7 @@ async function openManagedCourseService(environment: Record<string, string | und
   const ordinary = sdk()
   const authorization = `Basic ${btoa(`${Brand.authUsername}:${info.password}`)}`
   const listTarget = "/api/rpc/jolli.course-task/list"
-  const denied = { error: "请在本机可信交互会话中打开课程作业。" }
+  const denied = { error: `Open course assignments in ${Brand.name} on this computer.` }
   const windowsKey = windows ? await WindowsInteraction.open(windows.sealedKey) : undefined
   const signed = OpenCode.make({
     baseUrl: info.url,
@@ -750,7 +791,9 @@ async function openManagedCourseService(environment: Record<string, string | und
       }),
     "managed assignment picker registration",
   )
-  assert.deepEqual((await forged.rpc.call(listParams)).output, denied)
+  // A claimed proof that does not verify is refused outright, as prompt and command are; one never sent reads as untrusted.
+  await assert.rejects(() => forged.rpc.call(listParams), /Could not verify interactive RPC call/)
+  assert.deepEqual((await ordinary.rpc.call(listParams)).output, denied)
   assert.equal(
     (await LocalInteraction.send({ endpoint: info, target: listTarget, authorization: "", body: "{}" })).status,
     401,
@@ -1002,6 +1045,30 @@ async function verifyCourseSession(environment: Record<string, string | undefine
     courseGate = undefined
     courseOutlet = undefined
     await stop()
+  }
+}
+
+/** One signed course turn whose model calls the read tool on `file`; returns once the session has settled. */
+async function courseToolTurn(
+  service: Awaited<ReturnType<typeof openCourseService>>,
+  sessionID: string,
+  text: string,
+  file: string,
+  during?: () => Promise<void>,
+) {
+  courseOutlet = { sessionID, name: "read", args: { path: file }, sent: false }
+  const outlet = courseOutlet
+  try {
+    await service.signed.session.prompt({ sessionID, id: `msg_activity_fixture_${++sequence}`, text })
+    if (during) {
+      await until(() => outlet.sent, "the course model calling the read tool")
+      await during()
+    }
+    await service.ordinary.experimental.session.wait({ sessionID }, { signal: AbortSignal.timeout(30_000) })
+    assert.equal(courseOutlet.sent, true, "the course model never called the read tool")
+    assert(courseOutlet.result !== undefined, "the read tool's result never reached the course model")
+  } finally {
+    courseOutlet = undefined
   }
 }
 
@@ -1367,6 +1434,10 @@ async function handleFixture(request: Request) {
   }
   // Course startup discovers MCP servers even when this scenario does not provide one.
   if (request.method === "GET" && url.pathname === "/api/jollicode/mcp-config") return Response.json({ mcp: {} })
+  // A course session reads the school's activity reporting settings (V2-08); this school has reporting off, unless
+  // the activity scenario runs, whose fixture answers them.
+  if (!activityFixture && request.method === "GET" && url.pathname === "/api/jollicode/tool-events/settings")
+    return Response.json({ enabled: false, since: null })
   if (url.pathname === "/api/agent/models") {
     directory.requested = true
     await releaseCatalog.promise
@@ -1448,6 +1519,10 @@ async function handleFixture(request: Request) {
     return Response.json([])
   }
   if (/^\/api\/agent\/convos\/[^/]+\/skills$/.test(url.pathname)) return Response.json([])
+  const revertResponse = await revertFixture?.route(request, url.pathname)
+  if (revertResponse) return revertResponse
+  const activityResponse = await activityFixture?.route(request, url.pathname)
+  if (activityResponse) return activityResponse
   const handInResponse = await handInFixture?.route(request, url.pathname)
   if (handInResponse) return handInResponse
   if (url.pathname === "/api/courses/1/assignments/1/parts/1/jolli-code/sessions") {
@@ -1584,6 +1659,7 @@ async function handleFixture(request: Request) {
     if (courseSession) {
       const parts = body.contents?.flatMap((entry) => (entry.role === "user" ? entry.parts : [])) ?? []
       const kind = request.headers.get("x-jolli-request-kind") ?? "primary"
+      await revertFixture?.observe(courseSession, kind, request.headers, responseHeaders)
       const image = parts.find((part) => part.inlineData)?.inlineData
       if (handInFixture && kind === "primary" && url.pathname.includes("fixture-upstream-google")) {
         assert.equal(request.headers.get("x-jolli-assignment-participation"), "2")
@@ -1604,8 +1680,9 @@ async function handleFixture(request: Request) {
       if (live && kind === "primary") {
         assert.equal(request.headers.get("x-org-slug"), "math")
         const declaration = request.headers.get("x-jolli-egress-guard")
+        // From engine 10 the declaration names the org's data rule devices too; this school has none (v1 #111).
         const expected =
-          live.supportReceipts === false ? null : `engine=${ENGINE_VERSION}; schema=1; rules=${rulesRevision}`
+          live.supportReceipts === false ? null : `engine=${ENGINE_VERSION}; schema=1; rules=${rulesRevision}; org=none`
         if (declaration !== expected) {
           networkErrors.push(`Unexpected guard declaration ${declaration ?? "(absent)"} in ${live.mode}`)
           return Response.json({ error: { code: 403, message: "Invalid guard declaration" } }, { status: 403 })

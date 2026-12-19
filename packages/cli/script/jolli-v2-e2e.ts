@@ -1,0 +1,370 @@
+#!/usr/bin/env bun
+// Runs the v2 catch-up end-to-end cases against one compiled CLI and writes one report for the run
+// (plans/jolli-v2-catchup.md §11.3 and §12.2; the plan is kept outside the repository).
+//
+//   bun script/jolli-v2-e2e.ts --mode=fixture [--cases=E01-F,E13-F] [--binary=<CLI>] [--out=<dir>]
+//   bun script/jolli-v2-e2e.ts --mode=local --cases=E10-A,E11-A [--binary=<CLI>] [--backend-repo=<jolliedu checkout>]
+//
+// `fixture` runs the compiled-product smokes over this machine's TLS fixture gateway: deterministic, no account.
+// `local` runs the real-backend cases against a full Jolli backend at JOLLI_URL. Accounts come only from the
+// environment (JOLLI_E2E_A_EMAIL/PASSWORD, and the classmate's JOLLI_E2E_B_EMAIL/PASSWORD when there is one), never
+// from arguments, and no credential is written to the report or its logs. A check a case could not run is reported as
+// skipped, never as passed.
+import { Brand } from "@opencode/util/brand"
+import { createHash } from "node:crypto"
+import { mkdir } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+
+/** One case: the script that proves it, its flags, and the scenario it covers. */
+type Case = {
+  readonly id: string
+  readonly mode: "fixture" | "local"
+  readonly scenario: string
+  readonly script: string
+  readonly args: readonly string[]
+}
+
+const CASES: readonly Case[] = [
+  {
+    id: "E01-F",
+    mode: "fixture",
+    scenario: "login, catalog, four protocols, import/export",
+    script: "jolli-auth-smoke.ts",
+    args: [],
+  },
+  {
+    id: "E03-F",
+    mode: "fixture",
+    scenario: "signed course session, durable completion, closed outlets",
+    script: "jolli-auth-smoke.ts",
+    args: ["--course-only"],
+  },
+  {
+    id: "E04-F",
+    mode: "fixture",
+    scenario: "course egress guard on live outlets",
+    script: "jolli-auth-smoke.ts",
+    args: ["--course-egress"],
+  },
+  {
+    id: "E06-F",
+    mode: "fixture",
+    scenario: "group hand-in and assignment turn-in",
+    script: "jolli-auth-smoke.ts",
+    args: ["--course-hand-in"],
+  },
+  {
+    id: "E07-F",
+    mode: "fixture",
+    scenario: "undo sync: queued until its own answer, across a restart, not inherited by a fork",
+    script: "jolli-auth-smoke.ts",
+    args: ["--course-revert"],
+  },
+  {
+    id: "E02-F",
+    mode: "fixture",
+    scenario: "managed interaction channel, hand-in through it",
+    script: "jolli-auth-smoke.ts",
+    args: ["--managed-course-hand-in"],
+  },
+  {
+    id: "E08-F",
+    mode: "fixture",
+    scenario: "course MCP, sources and account isolation",
+    script: "jolli-auth-smoke.ts",
+    args: ["--course-mcp"],
+  },
+  {
+    id: "E09-C",
+    mode: "fixture",
+    scenario: "activity reporting faults never change a course turn; queue survives a restart",
+    script: "jolli-auth-smoke.ts",
+    args: ["--course-activity"],
+  },
+  {
+    id: "E10-F",
+    mode: "fixture",
+    scenario: "Jolli HTTP API, group chat, EventFeed, voice",
+    script: "jolli-auth-smoke.ts",
+    args: ["--jolli-api"],
+  },
+  {
+    id: "E13-F",
+    mode: "fixture",
+    scenario: "v1 takeover, backups and restores",
+    script: "jolli-migration-smoke.ts",
+    args: [],
+  },
+  {
+    id: "E09-B",
+    mode: "local",
+    scenario:
+      "on Desktop: the activity notice when a course session opens, before capture; a call reported; kept across a restart",
+    script: "jolli-v2-e2e-local.ts",
+    args: ["--case=E09-B"],
+  },
+  {
+    id: "E09-B-T",
+    mode: "local",
+    scenario: "in a terminal: the TUI's notice acknowledged only by its confirm; mini prints it and acknowledges it",
+    script: "jolli-v2-e2e-local.ts",
+    args: ["--case=E09-B-T"],
+  },
+  {
+    id: "E12-A",
+    mode: "local",
+    scenario: "on Desktop: dialogs reached outside the group chat page open styled and focused, also at a narrow width",
+    script: "jolli-v2-e2e-local.ts",
+    args: ["--case=E12-A"],
+  },
+  {
+    id: "E10-A",
+    mode: "local",
+    scenario: "task chat open, reopen and feed for two group members",
+    script: "jolli-v2-e2e-local.ts",
+    args: ["--case=E10-A"],
+  },
+  {
+    id: "E11-A",
+    mode: "local",
+    scenario: "share card once on retry, classmate read, withdraw",
+    script: "jolli-v2-e2e-local.ts",
+    args: ["--case=E11-A"],
+  },
+  {
+    id: "E11-B",
+    mode: "local",
+    scenario:
+      "on Desktop: share from the Share panel, the classmate reads, withdraw; share again, hand in, the frozen card can't be withdrawn",
+    script: "jolli-v2-e2e-local.ts",
+    args: ["--case=E11-B"],
+  },
+  {
+    id: "E11-B2",
+    mode: "local",
+    scenario: "a group hand-in previews the shared session, freezes its card, and the classmate reads the snapshot",
+    script: "jolli-v2-e2e-local.ts",
+    args: ["--case=E11-B2"],
+  },
+  {
+    id: "E01-A",
+    mode: "local",
+    scenario: "sign out and switch accounts on one computer: nothing reaches the model, nor B into A's session",
+    script: "jolli-v2-e2e-local.ts",
+    args: ["--case=E01-A"],
+  },
+  {
+    id: "E05-A",
+    mode: "local",
+    scenario:
+      "the school's enforced data rule refuses a fetch and blocks a shell call, closes the outlets until the next message; the gateway records each receipt",
+    script: "jolli-v2-e2e-local.ts",
+    args: ["--case=E05-A"],
+  },
+  {
+    id: "E07-A",
+    mode: "local",
+    scenario: "a stopped answer ends interrupted and its gateway attempt ends with it; a late answer changes nothing",
+    script: "jolli-v2-e2e-local.ts",
+    args: ["--case=E07-A"],
+  },
+  {
+    id: "E08-A",
+    mode: "local",
+    scenario:
+      "each course call is stored by the gateway once, as it ran, without paths or content; a restart resends nothing",
+    script: "jolli-v2-e2e-local.ts",
+    args: ["--case=E08-A"],
+  },
+  {
+    id: "E09-A",
+    mode: "local",
+    scenario: "an event the gateway could not take stays queued through an exit and is stored once when it is back",
+    script: "jolli-v2-e2e-local.ts",
+    args: ["--case=E09-A"],
+  },
+  {
+    id: "E15-A",
+    mode: "local",
+    scenario: "one group task end to end: notice, tool, task chat, share, undo, hand-in, frozen read, restart",
+    script: "jolli-v2-e2e-local.ts",
+    args: ["--case=E15-A"],
+  },
+]
+
+/** Scenarios the plan names for these modes that no case here proves yet; listed so a report never implies them. */
+const UNCOVERED = {
+  fixture: [
+    "E07 with a stop while a tool itself runs (the stop is driven while the step is held; reported as skipped)",
+    "jolli-lifecycle-smoke (two processes racing one refresh): obsolete since stage 9A, where one service owns a database",
+  ],
+  local: [
+    "E01 personal key and custom login URL, E02, E03, E04 shell environment and protocol fixtures, E07 undo faults, E09-A claims and account switch, E12 beyond the Desktop entries, E13-E14 against the real backend",
+    "E11-B on packaged Desktop builds and other platforms",
+  ],
+}
+
+const argument = (name: string) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3)
+const mode = argument("mode") === "local" ? "local" : "fixture"
+const wanted = argument("cases")?.split(",").filter(Boolean)
+const target = `cli-${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`
+const binary = path.resolve(
+  argument("binary") ??
+    path.join(import.meta.dir, "../dist", target, "bin", `${Brand.bin}${process.platform === "win32" ? ".exe" : ""}`),
+)
+const runID = `${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}-${crypto.randomUUID().slice(0, 8)}`
+const out = path.resolve(argument("out") ?? path.join(os.tmpdir(), `jolli-v2-e2e-${runID}`))
+const cases = CASES.filter((item) => item.mode === mode && (!wanted || wanted.includes(item.id)))
+const unknown = (wanted ?? []).filter((id) => !CASES.some((item) => item.id === id && item.mode === mode))
+
+if (!(await Bun.file(binary).exists())) throw new Error(`Missing compiled CLI at ${binary}; run bun run build --single`)
+
+if (unknown.length) throw new Error(`Unknown ${mode} cases: ${unknown.join(", ")}`)
+
+if (mode === "local") requireAccounts()
+
+await mkdir(out, { recursive: true })
+
+const identity = {
+  runID,
+  mode,
+  client: await git(path.join(import.meta.dir, "../../.."), ["rev-parse", "HEAD"]),
+  clientDirty:
+    (await git(path.join(import.meta.dir, "../../.."), ["status", "--porcelain", "--untracked-files=no"])) !== "",
+  binary: { path: binary, sha256: await digest(binary), version: (await run([binary, "--version"])).stdout.trim() },
+  backend:
+    mode === "local"
+      ? {
+          url: process.env.JOLLI_URL ?? "https://jolli-local.me",
+          sha: argument("backend-repo")
+            ? await git(path.resolve(argument("backend-repo") ?? ""), ["rev-parse", "HEAD"])
+            : "unrecorded",
+        }
+      : { url: "isolated TLS fixture gateway", sha: "fixture" },
+  host: `${process.platform}-${process.arch}`,
+  startedAt: new Date().toISOString(),
+}
+
+console.log(`run ${runID} (${mode}) on ${identity.client.slice(0, 10)}${identity.clientDirty ? " (dirty)" : ""}`)
+
+// One case at a time: each starts its own services and fixture gateway, and the smokes share the build snapshot.
+const results = []
+
+for (const item of cases) {
+  const started = performance.now()
+  const result = await run(["bun", path.join(import.meta.dir, item.script), `--binary=${binary}`, ...item.args], {
+    cwd: path.join(import.meta.dir, ".."),
+    env: caseEnvironment(),
+  })
+  const passed = result.code === 0
+  const log = `${item.id}.log`
+
+  await Bun.write(
+    path.join(out, log),
+    redact(`$ ${item.script} ${item.args.join(" ")}\n\n${result.stdout}\n${result.stderr}`),
+  )
+  results.push({
+    id: item.id,
+    scenario: item.scenario,
+    outcome: passed ? "passed" : "failed",
+    seconds: Math.round((performance.now() - started) / 100) / 10,
+    checks: lines(result.stdout, "PASS "),
+    skipped: lines(result.stdout, "SKIP "),
+    failure: passed ? undefined : redact(lastError(result.stderr || result.stdout)),
+    log,
+  })
+  console.log(`${passed ? "PASS" : "FAIL"} ${item.id} ${item.scenario}`)
+}
+
+const report = { ...identity, finishedAt: new Date().toISOString(), results, uncovered: UNCOVERED[mode] }
+
+await Bun.write(path.join(out, "report.json"), JSON.stringify(report, null, 2))
+await Bun.write(path.join(out, "report.md"), markdown(report))
+console.log(`report: ${path.join(out, "report.md")}`)
+
+if (results.some((result) => result.outcome === "failed")) process.exitCode = 1
+
+function requireAccounts() {
+  const missing = ["JOLLI_E2E_A_EMAIL", "JOLLI_E2E_A_PASSWORD"].filter((name) => !process.env[name])
+
+  if (missing.length)
+    throw new Error(`Local mode reads its accounts from the environment; missing ${missing.join(", ")}`)
+}
+
+/** The case's environment: this one's, with loopback kept off any proxy. */
+function caseEnvironment() {
+  const local = "localhost,127.0.0.1,::1,jolli-local.me,.jolli-local.me"
+
+  return { ...process.env, NO_PROXY: [process.env.NO_PROXY, local].filter(Boolean).join(","), no_proxy: local }
+}
+
+/** Every account secret the environment carries, taken out of anything written to the report. */
+function redact(text: string) {
+  return ["JOLLI_E2E_A_PASSWORD", "JOLLI_E2E_B_PASSWORD"]
+    .flatMap((name) => (process.env[name] ? [process.env[name] ?? ""] : []))
+    .reduce((value, secret) => value.replaceAll(secret, "[redacted]"), text)
+}
+
+function lines(text: string, prefix: string) {
+  return text.split("\n").flatMap((line) => (line.startsWith(prefix) ? [line.slice(prefix.length)] : []))
+}
+
+function lastError(text: string) {
+  const lines = text.trim().split("\n")
+  const at = lines.findLastIndex((line) => /error|assert|Timed out/i.test(line))
+
+  return lines.slice(Math.max(0, at - 2), at + 8).join("\n")
+}
+
+async function run(command: string[], options: { cwd?: string; env?: Record<string, string | undefined> } = {}) {
+  const child = Bun.spawn(command, { ...options, stdin: "ignore", stdout: "pipe", stderr: "pipe" })
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ])
+
+  return { stdout, stderr, code }
+}
+
+async function git(cwd: string, args: string[]) {
+  return (await run(["git", ...args], { cwd })).stdout.trim()
+}
+
+async function digest(file: string) {
+  return createHash("sha256")
+    .update(new Uint8Array(await Bun.file(file).arrayBuffer()))
+    .digest("hex")
+}
+
+function markdown(value: typeof report) {
+  const rows = value.results.map(
+    (result) =>
+      `| ${result.id} | ${result.scenario} | ${result.outcome} | ${result.seconds}s | ${result.checks.length} | ${result.skipped.length} | ${result.log} |`,
+  )
+  const failures = value.results.flatMap((result) =>
+    result.failure ? [`### ${result.id}`, "", "```", result.failure, "```", ""] : [],
+  )
+
+  return [
+    `# Jolli v2 E2E run ${value.runID}`,
+    "",
+    `- Mode: ${value.mode}`,
+    `- Client: ${value.client}${value.clientDirty ? " (uncommitted changes)" : ""}`,
+    `- Binary: ${value.binary.version}, sha256 ${value.binary.sha256}`,
+    `- Backend: ${value.backend.url} @ ${value.backend.sha}`,
+    `- Host: ${value.host}; ${value.startedAt} → ${value.finishedAt}`,
+    "",
+    "| Case | Scenario | Outcome | Time | Passed checks | Skipped checks | Log |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+    ...rows,
+    "",
+    "Skipped checks and scenarios this mode does not cover (not passed):",
+    "",
+    ...value.results.flatMap((result) => result.skipped.map((item) => `- ${item}`)),
+    ...value.uncovered.map((item) => `- ${item}`),
+    "",
+    ...(failures.length ? ["## Failures", "", ...failures] : []),
+  ].join("\n")
+}

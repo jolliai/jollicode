@@ -230,7 +230,11 @@ export function makeMcpFixture() {
         for (const name of ["courseId", "assistantId", "sessionId", "describeOnly"]) assert(!memberInput.includes(name))
         assert.equal(request.headers.get("x-jolli-mcp-servers"), "jolliedu")
         assert.equal(request.headers.get("x-jolli-mcp-tool-overrides"), null)
-        assert(request.headers.has("x-jolli-tool-errors"))
+        // The tool report goes with the request that first carries a tool result (v1, V2-07), never before one.
+        assert.equal(
+          request.headers.has("x-jolli-tool-errors"),
+          body.contents.some((content) => content.parts.some((part) => part.functionResponse)),
+        )
       }
       if (turn.mode !== "course") {
         assert.equal(conversation, null)

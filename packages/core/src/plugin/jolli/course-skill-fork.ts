@@ -14,7 +14,7 @@ import { JolliCourseSkillHistory } from "./course-skill-history.js"
 import { JolliSessionBinding } from "./session-binding.js"
 import { JolliCourseRequestError } from "./transport.js"
 
-const unavailable = () => new JolliCourseRequestError("此分叉的课程技能快照尚未同步。")
+const unavailable = () => new JolliCourseRequestError("此分叉的课程技能快照尚未同步。", true)
 const copiesSchema = Schema.Array(Schema.Tuple([Schema.Number, Jolli.CourseSkillReference]))
 const decodeCopies = Schema.decodeUnknownOption(copiesSchema)
 const encodeCopies = Schema.encodeSync(Schema.toCodecJson(copiesSchema))

@@ -1,25 +1,39 @@
 import { Database } from "bun:sqlite"
 import migrations from "./jolli-legacy-migrations.json" with { type: "json" }
 
-const releasedCheckpoint = "20260922032558_jolli_credential"
+/** The last v1 migration of each checkpoint a legacy database can be built at. */
+const checkpoints = {
+  credential: "20260922032558_jolli_credential",
+  admission: "20261130091403_local_admission",
+  /** The school activity tables, before their clock columns. */
+  activity: "20261207171623_jolli_tool_activity",
+  /** The last v1 schema (`dev@aab9152ccc`). */
+  clock: "20261212033507_jolli_tool_activity_clock",
+} as const
 
 /** Use the v1 schema and journal as of the specified checkpoint. */
-export async function createLegacyJolliDatabase(
-  filename: string,
-  checkpoint: "credential" | "admission" = "admission",
-) {
+export async function createLegacyJolliDatabase(filename: string, checkpoint: keyof typeof checkpoints = "admission") {
   using db = new Database(filename)
   db.exec("PRAGMA journal_mode = WAL")
   db.exec("PRAGMA foreign_keys = ON")
   const schema = await Bun.file(new URL("./jolli-legacy-schema.sql", import.meta.url)).text()
   const extensions =
-    checkpoint === "admission"
-      ? await Bun.file(new URL("./jolli-legacy-extensions.sql", import.meta.url)).text()
+    checkpoint === "credential"
+      ? undefined
+      : await Bun.file(new URL("./jolli-legacy-extensions.sql", import.meta.url)).text()
+  const activity =
+    checkpoint === "activity" || checkpoint === "clock"
+      ? await Bun.file(new URL("./jolli-legacy-activity.sql", import.meta.url)).text()
       : undefined
-  const applied = extensions ? migrations : migrations.slice(0, migrations.indexOf(releasedCheckpoint) + 1)
+  const applied = migrations.slice(0, migrations.indexOf(checkpoints[checkpoint]) + 1)
   db.transaction(() => {
     db.exec(schema)
     if (extensions) db.exec(extensions)
+    if (activity) db.exec(activity)
+    if (checkpoint === "clock")
+      db.exec(
+        "ALTER TABLE `jolli_tool_activity_event` ADD `clock_boot` text; ALTER TABLE `jolli_tool_activity_event` ADD `clock_base` integer;",
+      )
     db.exec("CREATE TABLE migration (id TEXT PRIMARY KEY, time_completed INTEGER NOT NULL)")
     const record = db.query("INSERT INTO migration (id, time_completed) VALUES (?, ?)")
     applied.forEach((id, index) => record.run(id, index + 1))

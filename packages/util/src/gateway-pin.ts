@@ -1,5 +1,3 @@
-export * as GatewayPin from "./gateway-pin.js"
-
 /**
  * JOLLI: the one place a Jolli gateway pin is validated and normalized. A pinned gateway is exempt from the Jolli origin
  * allowlist and receives the student's credential, so it only ever comes from a build (never a runtime environment
@@ -28,3 +26,7 @@ export function strict(value: string | undefined, setting: string) {
   if (value === undefined) return undefined
   return parse(value) ?? new Error(`${setting} ${INVALID}`)
 }
+
+// An object rather than a self-export: Desktop's build config loads this file through Node, which cannot resolve a
+// `./gateway-pin.js` specifier to this TypeScript source.
+export const GatewayPin = { parse, strict }

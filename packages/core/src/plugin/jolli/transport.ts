@@ -73,12 +73,16 @@ export function middleware(
       if (options.course) yield* verify()
       const course = options.course
         ? yield* options.course(request, endpoint.baseURL).pipe(
-            Effect.mapError((error) =>
-              // A context overflow reaches the runner as such, so it compacts and retries.
-              error instanceof JolliCourseRequestError || error instanceof AIError
-                ? error
-                : new Error("Jolli gateway request failed or its account is no longer current"),
-            ),
+            Effect.mapError((error) => {
+              // A context overflow reaches the runner as such, so it compacts and retries. Only a refusal marked
+              // transient is retried; treating the rest as retryable held a refused step for about 90 s (an ungranted
+              // model, another account's session) before it failed.
+              if (error instanceof AIError || (error instanceof JolliCourseRequestError && error.transient))
+                return error
+              if (error instanceof JolliCourseRequestError)
+                return new AIError({ reason: new InvalidRequestError({ message: error.message }) })
+              return new Error("Jolli gateway request failed or its account is no longer current")
+            }),
           )
         : undefined
       const scope = course ? course.scope : options.scope
@@ -190,5 +194,16 @@ export function middleware(
   return transport
 }
 
-/** Sanitized policy errors can cross the model transport without leaking request data. */
-export class JolliCourseRequestError extends Error {}
+/**
+ * Sanitized policy errors can cross the model transport without leaking request data. A course request refused for
+ * good (another account's session, an ungranted model, unverifiable student text) is final, so its step fails at once;
+ * only a `transient` one, waiting on something not loaded yet, is retried.
+ */
+export class JolliCourseRequestError extends Error {
+  constructor(
+    message: string,
+    readonly transient = false,
+  ) {
+    super(message)
+  }
+}
