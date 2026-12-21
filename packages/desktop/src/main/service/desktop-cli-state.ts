@@ -1,6 +1,9 @@
 export * as DesktopCliState from "./desktop-cli-state"
 
 import { Deferred, Effect, Exit } from "effect"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import type { Resolved } from "./desktop-cli"
 
 /** Where the lookup stands. A failed one returns to `idle`, so the next caller looks again. */
 type State<A, E> =
@@ -16,7 +19,10 @@ function idle<A, E>(): State<A, E> {
  * Runs `load` once for every caller that arrives while it runs, and keeps only a success. It runs in the layer's
  * scope, so a caller that gives up does not interrupt it for the others, and closing the scope interrupts it.
  */
-export const make = Effect.fnUntraced(function* <A, E>(load: Effect.Effect<A, E>) {
+export const make = Effect.fnUntraced(function* <
+  A extends { readonly version: string; readonly validate?: () => Promise<void> },
+  E,
+>(load: Effect.Effect<A, E>) {
   const scope = yield* Effect.scope
   const current = { state: idle<A, E>() }
 
@@ -26,7 +32,12 @@ export const make = Effect.fnUntraced(function* <A, E>(load: Effect.Effect<A, E>
     Effect.suspend(() => {
       const state = current.state
 
-      if (state.status === "resolved") return Effect.succeed(state.value)
+      // Staging verifies the published executable before resolving all boot waiters. Only a later
+      // lookup reuses cached metadata, which alone cannot establish that the bytes are still intact.
+      if (state.status === "resolved") {
+        if (!state.value.validate) return Effect.succeed(state.value)
+        return restore(Effect.tryPromise(state.value.validate).pipe(Effect.orDie, Effect.as(state.value)))
+      }
 
       if (state.status === "resolving") return restore(Deferred.await(state.deferred))
       const deferred = Deferred.makeUnsafe<A, E>()
@@ -50,3 +61,20 @@ export const make = Effect.fnUntraced(function* <A, E>(load: Effect.Effect<A, E>
     peek: () => (current.state.status === "resolved" ? current.state.value : undefined),
   }
 })
+
+// On Windows the first staged copy may still be in progress when the plugin host's deadline
+// expires. Plugins can run the package's own executable. The long-lived background service
+// still needs the verified copy outside the install directory so updates can replace the app.
+export function forPlugins(
+  build: { packaged: boolean; platform: NodeJS.Platform; resources: string },
+  resolve: Effect.Effect<Resolved>,
+): Effect.Effect<Resolved> {
+  if (!build.packaged || build.platform !== "win32") return resolve
+
+  return Effect.sync(() => {
+    const version = readFileSync(path.join(build.resources, "jollicode-cli.version"), "utf8").trim()
+    if (!version) throw new Error("Missing bundled CLI version")
+    const binary = path.join(build.resources, "opencode-cli.exe")
+    return { version, binary, command: [binary] }
+  })
+}

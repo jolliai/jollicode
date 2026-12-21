@@ -81,8 +81,8 @@ function inUse(cause: unknown) {
 async function hash(file: string) {
   const digest = createHash("sha256")
 
-  // CLI executables exceed 100 MB; stream both files instead of materializing them together.
-  for await (const chunk of createReadStream(file)) digest.update(chunk)
+  // Read the bundled and staged executables in MiB chunks to limit async disk reads at cold start.
+  for await (const chunk of createReadStream(file, { highWaterMark: 1024 * 1024 })) digest.update(chunk)
 
   return digest.digest("hex")
 }

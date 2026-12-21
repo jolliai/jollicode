@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test"
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect"
+import { mkdtemp, rm } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
 import { DesktopCliState } from "./desktop-cli-state"
 
 const cli = { version: "2.0.0", command: ["opencode-cli"], binary: "opencode-cli" }
@@ -92,4 +95,50 @@ test("closing the scope interrupts the lookup in flight and starts none after", 
   expect(Exit.hasInterrupts(await Effect.runPromise(Effect.exit(resolve)))).toBe(true)
   expect(calls.count).toBe(1)
   expect(lookup.peek()).toBeUndefined()
+})
+
+test("boot shares the verified CLI, then each cached lookup checks the staged bytes again", async () => {
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const loaded = yield* Deferred.make<void>()
+        const checks: string[] = []
+        const verified = {
+          ...cli,
+          validate: async () => {
+            checks.push("revalidate")
+          },
+        }
+        const lookup = yield* DesktopCliState.make(Deferred.await(loaded).pipe(Effect.as(verified)))
+        const service = yield* Effect.forkChild(lookup.resolve, { startImmediately: true })
+        const plugins = yield* Effect.forkChild(lookup.resolve, { startImmediately: true })
+        yield* Deferred.succeed(loaded, undefined)
+        expect(yield* Fiber.join(service)).toBe(verified)
+        expect(yield* Fiber.join(plugins)).toBe(verified)
+        expect(checks).toEqual([])
+        yield* lookup.resolve
+        yield* lookup.resolve
+        expect(checks).toEqual(["revalidate", "revalidate"])
+      }),
+    ),
+  )
+})
+
+test.each([
+  { platform: "win32", packaged: true, bundled: true },
+  { platform: "win32", packaged: false, bundled: false },
+  { platform: "linux", packaged: true, bundled: false },
+  { platform: "darwin", packaged: true, bundled: false },
+] as const)("plugin CLI on $platform (packaged=$packaged) selects the correct executable", async (build) => {
+  const resources = await mkdtemp(path.join(os.tmpdir(), "desktop-cli-"))
+  try {
+    await Bun.write(path.join(resources, "jollicode-cli.version"), "2.4.3\n")
+    const binary = path.join(resources, "opencode-cli.exe")
+    const resolve = build.bundled ? Effect.die("plugin boot waited for staging") : Effect.succeed(cli)
+    expect(await Effect.runPromise(DesktopCliState.forPlugins({ ...build, resources }, resolve))).toEqual(
+      build.bundled ? { version: "2.4.3", command: [binary], binary } : cli,
+    )
+  } finally {
+    await rm(resources, { recursive: true, force: true })
+  }
 })
