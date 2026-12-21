@@ -2,19 +2,36 @@ import type { App, BrowserWindow, WebContents } from "electron"
 
 export type FocusableWindow = Pick<BrowserWindow, "isMinimized" | "restore" | "show" | "focus">
 
+type Renderer = Pick<WebContents, "setBackgroundThrottling" | "isDestroyed">
+
+const calls = new WeakMap<Renderer, (active: boolean) => void>()
+
+export function setVoiceCallActive(contents: Renderer, active: boolean) {
+  const update = calls.get(contents)
+  if (update) return update(active)
+  contents.setBackgroundThrottling(!active)
+}
+
 // On Windows, covering a window during startup or OAuth can stall both the first
-// paint and the renderer's integration updates. A covered window is still open.
+// paint and the renderer's integration updates. Only throttle a hidden or
+// minimized window, and never interrupt an active voice call.
 export function wireWindowThrottling(
   win: Pick<BrowserWindow, "isVisible" | "isMinimized"> & {
-    webContents: Pick<WebContents, "setBackgroundThrottling" | "isDestroyed">
+    webContents: Renderer
     on(event: "show" | "hide" | "minimize" | "restore", listener: () => void): void
   },
 ) {
+  const contents = win.webContents
+  let inCall = false
   const sync = () => {
-    if (win.webContents.isDestroyed()) return
-    win.webContents.setBackgroundThrottling(!win.isVisible() || win.isMinimized())
+    if (contents.isDestroyed()) return
+    contents.setBackgroundThrottling(!inCall && (!win.isVisible() || win.isMinimized()))
   }
 
+  calls.set(contents, (active) => {
+    inCall = active
+    sync()
+  })
   win.on("show", sync)
   win.on("hide", sync)
   win.on("minimize", sync)
