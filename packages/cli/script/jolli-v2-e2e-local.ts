@@ -4,6 +4,7 @@
 // web pages in a headless browser, and acts through the generated client. Accounts come from the environment only.
 import { Database } from "bun:sqlite"
 import { OpenCode } from "@opencode/client"
+import { Service } from "@opencode/client/service"
 import type { JsonValue } from "@opencode/client/promise"
 import { Brand } from "@opencode/util/brand"
 import { BrandEnv } from "@opencode/util/brand-env"
@@ -85,6 +86,9 @@ try {
   else if (selected === "E09-B") await noticeOnDesktop()
   else if (selected === "E09-B-T") await noticeInTerminal()
   else if (selected === "E12-A") await entriesOnDesktop()
+  else if (selected === "E14-A") await accountRegression()
+  else if (selected === "E14-B") await courseRegression()
+  else if (selected === "E14-D") await desktopRegression()
   else throw new Error(`Unknown local case ${selected}`)
 } finally {
   await Promise.all(stops.map((stop) => stop()))
@@ -1461,13 +1465,108 @@ async function entriesOnDesktop() {
   }
 }
 
+/** E14's account subset needs no model and never starts a student's task. */
+async function accountRegression() {
+  const a = await student("A")
+  const catalog = async () => a.ordinary.experimental.jolli.course.list({ fresh: true })
+  const before = await catalog()
+  assert(before.account && before.viewer && before.courses.length > 0)
+  const assignments = async () =>
+    Schema.decodeUnknownSync(Assignments)(await a.task("list", {}))
+      .assignments.map((item) => item.id)
+      .sort()
+  const ids = await assignments()
+  assert(ids.length > 0, "E14-A needs a student with assignments")
+  await a.restart()
+  const after = await catalog()
+  assert.equal(after.account, before.account)
+  assert.deepEqual(after.courses.map((item) => item.id).sort(), before.courses.map((item) => item.id).sort())
+  assert.deepEqual(await assignments(), ids)
+  record("E14 the same account, courses and assignments reopen after service restart")
+  await a.signed.experimental.credential.logout({ integrationID: "jolli" })
+  await a.restart(true)
+  const out = await catalog()
+  assert(!out.viewer && !out.courses.length)
+  record("E14 logout survives service restart and removes course access")
+}
+
+/** Only share this run's synthetic session with the explicitly selected demo classmate. */
+async function courseRegression() {
+  const reader = Number(process.env.JOLLI_E2E_READER_ID)
+  assert(Number.isSafeInteger(reader) && reader > 0, "Set JOLLI_E2E_READER_ID to the demo student's numeric id")
+  const a = await student("A")
+  const catalog = await a.ordinary.experimental.jolli.course.list({ fresh: true })
+  const course = catalog.courses.find((item) => item.code === process.env.JOLLI_E2E_COURSE)
+  assert(course?.entryState === "open", "Set JOLLI_E2E_COURSE to an open demo course code")
+  const assistant = catalog.assistants.find((item) => item.courseId === course.id && item.modelId)
+  assert(assistant?.modelId, "No course assistant with a granted default model")
+  const [providerID, id] = assistant.modelId.split("/")
+  const started = await a.ordinary.experimental.jolli.session.start({
+    id: `ses_${crypto.randomUUID().replaceAll("-", "").slice(0, 26)}`,
+    location: { directory: a.root },
+    courseId: course.id,
+    assistantId: assistant.id,
+    model: { providerID, id },
+  })
+  assert.equal(started.status, "started")
+  const sessionID = started.session.id
+  const send = async (text: string) => {
+    await a.signed.session.prompt({ sessionID, id: `msg_${crypto.randomUUID()}`, text })
+    await a.ordinary.experimental.session.wait({ sessionID }, { signal: AbortSignal.timeout(60_000) })
+    assert.equal(outcomeOf(a.root, sessionID), "succeeded")
+  }
+  await send("E14: Give a short example of a list.")
+  record("E14 starts an ordinary session with the course assistant and its model and receives a reply")
+  await a.restart()
+  await send("E14: Give a second example.")
+  const history = (await a.ordinary.message.list({ sessionID, order: "asc", limit: 100 })).data
+  assert.equal(history.filter((item) => item.type === "user").length, 2)
+  assert(
+    history.filter((item) => item.type === "assistant" && item.content.some((part) => part.type === "text")).length >=
+      2,
+  )
+  record("E14 both exchanges are readable after continuing the same course session across restart")
+  const share = a.ordinary.experimental.jolli.share
+  const before = await share.get({ sessionID })
+  assert(before.members.some((member) => member.kind === "student" && member.userId === reader))
+  const granted = async () => {
+    const current = await share.readers({ sessionID })
+    assert.equal(current.status, "ok")
+    return current.readers.some((item) => item.kind === "person" && item.userId === reader)
+  }
+  assert.equal(await granted(), false)
+  try {
+    assert.equal((await share.add({ sessionID, subject: reader })).status, "ok")
+    assert(await granted())
+  } finally {
+    assert.equal((await share.remove({ sessionID, subject: String(reader) })).status, "ok")
+  }
+  assert.equal(await granted(), false)
+  record("E14 the original reader grant appears and disappears on independent reads")
+}
+
+async function desktopRegression() {
+  const a = await desktopStudent("A")
+  const catalog = await a.ordinary.experimental.jolli.course.list({ fresh: true })
+  assert(catalog.account && catalog.courses.length > 0)
+  const ids = catalog.courses.map((course) => course.id).sort()
+  record("E14 the Desktop service loads the signed-in student's courses")
+  await a.restart()
+  const reopened = await a.ordinary.experimental.jolli.course.list({ fresh: true })
+  assert.equal(reopened.account, catalog.account)
+  assert.deepEqual(reopened.courses.map((course) => course.id).sort(), ids)
+  record("E14 Desktop restores the same account and courses after the application and service restart")
+}
+
 /**
- * A student on Jolli Code Desktop, run from this checkout (`bun dev:desktop`) in an isolated root: its own profile,
+ * A student on Jolli Code Desktop, run from a Linux package or this checkout in an isolated root: its own profile,
  * database and background service, the developer's own app and service untouched. The service is signed in through
  * its CLI, and the window is driven over the DevTools protocol. Stopped, with every process it started, however the
  * case ends.
  */
 async function desktopStudent(name: "A" | "B") {
+  const packaged = process.env.JOLLI_E2E_DESKTOP
+  const serviceOnly = packaged && selected === "E14-D"
   const email = process.env[`JOLLI_E2E_${name}_EMAIL`]
   const password = process.env[`JOLLI_E2E_${name}_PASSWORD`]
 
@@ -1489,6 +1588,7 @@ async function desktopStudent(name: "A" | "B") {
     JOLLICODE_CONFIG_DIR: path.join(root, "config"),
     JOLLICODE_DB: path.join(root, "data", "jollicode.db"),
     OPENCODE_TEST_HOME: path.join(root, "home"),
+    ...(packaged ? { HOME: path.join(root, "home") } : {}),
     OPENCODE_TEST_ONBOARDING: "0",
     OPENCODE_DESKTOP_TEST_ROOT: root,
     OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT: String(port),
@@ -1534,7 +1634,7 @@ async function desktopStudent(name: "A" | "B") {
   )
   /** Starts the desktop over the root and returns its window, signed in or not as the root's service is. */
   const launch = async () => {
-    const dev = Bun.spawn(["bun", "dev:desktop"], {
+    const dev = Bun.spawn(packaged ? [packaged] : ["bun", "dev:desktop"], {
       cwd: path.resolve(import.meta.dir, "../../.."),
       env: environment,
       stdout: Bun.file(path.join(root, "dev.log")),
@@ -1543,11 +1643,15 @@ async function desktopStudent(name: "A" | "B") {
     })
 
     groups.push(dev.pid)
+    // Packaged Dev disables CDP. E14-D exercises service registration and restart, not renderer controls.
+    if (serviceOnly) return
     await until(
-      () =>
-        fetch(`http://127.0.0.1:${port}/json/version`)
+      () => {
+        assert.equal(dev.exitCode, null, "Desktop exited before opening its debugging port")
+        return fetch(`http://127.0.0.1:${port}/json/version`)
           .then((response) => response.ok)
-          .catch(() => false),
+          .catch(() => false)
+      },
       `${name}'s desktop window`,
       300_000,
     )
@@ -1588,14 +1692,24 @@ async function desktopStudent(name: "A" | "B") {
     }
   }
 
-  await shown(window.page.getByText("Sign in with Jolli").first(), 180_000)
-  // An isolated desktop's service listens on 3084, behind the password in its configuration directory.
-  const secret = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ password: Schema.String })))(
-    await readFile(path.join(root, "config", "service-local.json"), "utf8"),
-  ).password
+  if (!serviceOnly) await shown(window.page.getByText("Sign in with Jolli").first(), 180_000)
+  // Packaged Desktop elects its own service. Only the development launcher forces port 3084.
+  const endpoint = async () => {
+    if (packaged) {
+      const file = path.join(root, "state", Brand.bin, "service.json")
+      const service = await until(() => Service.discover({ file }), "packaged service registration")
+      assert(service?.auth, "Missing packaged service registration")
+      return { url: service.url, service: service.auth.password }
+    }
+    const config = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ password: Schema.String })))(
+      await readFile(path.join(root, "config", "service-local.json"), "utf8"),
+    )
+    return { url: "http://127.0.0.1:3084", service: config.password }
+  }
+  const connection = { current: await endpoint() }
 
   await signIn(
-    { name, root, url: "http://127.0.0.1:3084", service: secret },
+    { name, root, ...connection.current },
     {
       ...environment,
       JOLLICODE_CONFIG_DIR: path.join(root, "cli-config"),
@@ -1607,7 +1721,7 @@ async function desktopStudent(name: "A" | "B") {
     email,
     password,
   )
-  await shown(window.page.getByRole("button", { name: "Courses", exact: true }), 120_000)
+  if (!serviceOnly) await shown(window.page.getByRole("button", { name: "Courses", exact: true }), 120_000)
 
   return {
     root,
@@ -1618,13 +1732,16 @@ async function desktopStudent(name: "A" | "B") {
     restart: async () => {
       await kill()
       window.page = await launch()
-      await shown(window.page.getByRole("button", { name: "Courses", exact: true }), 180_000)
+      if (!serviceOnly) await shown(window.page.getByRole("button", { name: "Courses", exact: true }), 180_000)
+      connection.current = await endpoint()
     },
     /** The desktop's service, as its window reaches it: for checks the window cannot show. */
-    ordinary: OpenCode.make({
-      baseUrl: "http://127.0.0.1:3084",
-      headers: { authorization: `Basic ${btoa(`${Brand.authUsername}:${secret}`)}` },
-    }),
+    get ordinary() {
+      return OpenCode.make({
+        baseUrl: connection.current.url,
+        headers: { authorization: `Basic ${btoa(`${Brand.authUsername}:${connection.current.service}`)}` },
+      })
+    },
     /** The id of the session holding `text`, from the desktop's database. */
     sessionWith: (text: string) => {
       using database = new Database(path.join(root, "data", "jollicode.db"), { readonly: true })
@@ -1732,9 +1849,9 @@ async function student(name: "A" | "B", flags: readonly string[] = []) {
       return service.value.signed
     },
     /** Stops the service and starts it again over the same home: the student stays signed in. */
-    restart: async () => {
+    restart: async (signedOut = false) => {
       await current.stop()
-      await current.start()
+      await current.start(signedOut)
     },
     /** Signs this home's service in to another account, through the backend's web pages. */
     signInAs: async (otherEmail: string, otherPassword: string) => {
@@ -1748,9 +1865,9 @@ async function student(name: "A" | "B", flags: readonly string[] = []) {
     },
     /** Stops the service, as a student quitting does; `start` brings it back over the same home. */
     stop: () => service.value.stop(),
-    start: async () => {
+    start: async (signedOut = false) => {
       service.value = await serve(name, root, environment)
-      await catalogReady(name, root, service.value.ordinary)
+      if (!signedOut) await catalogReady(name, root, service.value.ordinary)
     },
     task: async (method: string, input: { [key: string]: JsonValue }) =>
       (
@@ -1883,6 +2000,11 @@ async function signIn(
     () => output.text.replace(/\x1b\[[0-9;]*m/g, "").match(/https:\/\/\S+\/login\?[^\s│]+/)?.[0],
     `${current.name}'s authorization address`,
   )
+  if (new URL(address).origin !== new URL(origin).origin) {
+    login.kill()
+    await login.exited
+    throw new Error(`Login origin ${new URL(address).origin} does not match the configured test backend`)
+  }
   // Playwright is the app package's; loading it from there keeps the CLI's dependencies unchanged.
   const { chromium } = await import(
     createRequire(path.join(import.meta.dir, "../../app/package.json")).resolve("@playwright/test")
@@ -1918,6 +2040,7 @@ async function signIn(
       }
       await page.reload()
     }
+    assert.equal(new URL(page.url()).origin, new URL(origin).origin, "Unexpected test login form origin")
     await page.locator("input[type=email]").fill(email)
     await page.locator("input[type=password]").fill(password)
     await page.getByRole("button", { name: "Sign In", exact: true }).click()

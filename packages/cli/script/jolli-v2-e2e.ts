@@ -3,7 +3,11 @@
 // (plans/jolli-v2-catchup.md §11.3 and §12.2; the plan is kept outside the repository).
 //
 //   bun script/jolli-v2-e2e.ts --mode=fixture [--cases=E01-F,E13-F] [--binary=<CLI>] [--out=<dir>]
+//   bun script/jolli-v2-e2e.ts --mode=fixture --cases=E14  # fixed regression set, including shared cases
 //   bun script/jolli-v2-e2e.ts --mode=local --cases=E10-A,E11-A [--binary=<CLI>] [--backend-repo=<jolliedu checkout>]
+//   bun script/jolli-v2-e2e.ts --mode=local --cases=E14-D --desktop=<Linux packaged executable>
+//   Add --expect-sha=<full integration SHA> to require a clean matching checkout before and after the run, with no skips.
+//   E14-B needs JOLLI_E2E_COURSE and JOLLI_E2E_READER_ID for a demo course and consenting student.
 //
 // `fixture` runs the compiled-product smokes over this machine's TLS fixture gateway: deterministic, no account.
 // `local` runs the real-backend cases against a full Jolli backend at JOLLI_URL. Accounts come only from the
@@ -57,7 +61,7 @@ const CASES: readonly Case[] = [
   {
     id: "E07-F",
     mode: "fixture",
-    scenario: "undo sync: queued until its own answer, across a restart, not inherited by a fork",
+    scenario: "undo sync, restart, fork isolation and stopping an active MCP tool",
     script: "jolli-auth-smoke.ts",
     args: ["--course-revert"],
   },
@@ -95,6 +99,34 @@ const CASES: readonly Case[] = [
     scenario: "v1 takeover, backups and restores",
     script: "jolli-migration-smoke.ts",
     args: [],
+  },
+  {
+    id: "E14-F",
+    mode: "fixture",
+    scenario: "OAuth refresh, course file permissions, project I/O and continued history after restart",
+    script: "jolli-auth-smoke.ts",
+    args: ["--course-regression"],
+  },
+  {
+    id: "E14-A",
+    mode: "local",
+    scenario: "course and assignment catalog after restart, persistent logout",
+    script: "jolli-v2-e2e-local.ts",
+    args: ["--case=E14-A"],
+  },
+  {
+    id: "E14-B",
+    mode: "local",
+    scenario: "course assistant and model, continued conversation and reader grant",
+    script: "jolli-v2-e2e-local.ts",
+    args: ["--case=E14-B"],
+  },
+  {
+    id: "E14-D",
+    mode: "local",
+    scenario: "Desktop signs in, loads courses and reopens the same account after restart",
+    script: "jolli-v2-e2e-local.ts",
+    args: ["--case=E14-D"],
   },
   {
     id: "E09-B",
@@ -196,23 +228,37 @@ const CASES: readonly Case[] = [
 /** Scenarios the plan names for these modes that no case here proves yet; listed so a report never implies them. */
 const UNCOVERED = {
   fixture: [
-    "E07 with a stop while a tool itself runs (the stop is driven while the step is held; reported as skipped)",
     "jolli-lifecycle-smoke (two processes racing one refresh): obsolete since stage 9A, where one service owns a database",
   ],
   local: [
-    "E01 personal key and custom login URL, E02, E03, E04 shell environment and protocol fixtures, E07 undo faults, E09-A claims and account switch, E12 beyond the Desktop entries, E13-E14 against the real backend",
-    "E11-B on packaged Desktop builds and other platforms",
+    "E01 personal key and custom login URL, E02, E03, E04 shell environment and protocol fixtures, E07 undo faults, E09-A claims and account switch, E12 beyond the Desktop entries, E13 and the remaining E14 workflows against the real backend",
+    "Native Desktop on platforms other than the one recorded for this run",
   ],
 }
 
 const argument = (name: string) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3)
-const mode = argument("mode") === "local" ? "local" : "fixture"
-const wanted = argument("cases")?.split(",").filter(Boolean)
+const mode = argument("mode") ?? "fixture"
+if (mode !== "local" && mode !== "fixture") throw new Error(`Unknown mode: ${mode}`)
+// The other cases own logout and non-course sessions, assignments, Sources, and reader grants respectively.
+const regression = mode === "fixture" ? ["E01-F", "E06-F", "E08-F", "E10-F", "E14-F"] : ["E14-A", "E14-B", "E14-D"]
+const wanted = argument("cases")
+  ?.split(",")
+  .flatMap((id) => (id === "E14" ? regression : [id]))
 const target = `cli-${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`
+const desktopPath = argument("desktop")
+const desktop = desktopPath && path.resolve(desktopPath)
+if (desktop && (mode !== "local" || process.platform !== "linux"))
+  throw new Error("--desktop requires local mode and a Linux package")
+const bundled = desktop && path.join(path.dirname(desktop), "resources/opencode-cli")
 const binary = path.resolve(
   argument("binary") ??
+    bundled ??
     path.join(import.meta.dir, "../dist", target, "bin", `${Brand.bin}${process.platform === "win32" ? ".exe" : ""}`),
 )
+const root = path.resolve(import.meta.dir, "../../..")
+const expected = argument("expect-sha")
+const checkout = await revision()
+checkRevision(checkout)
 const runID = `${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}-${crypto.randomUUID().slice(0, 8)}`
 const out = path.resolve(argument("out") ?? path.join(os.tmpdir(), `jolli-v2-e2e-${runID}`))
 const cases = CASES.filter((item) => item.mode === mode && (!wanted || wanted.includes(item.id)))
@@ -229,10 +275,16 @@ await mkdir(out, { recursive: true })
 const identity = {
   runID,
   mode,
-  client: await git(path.join(import.meta.dir, "../../.."), ["rev-parse", "HEAD"]),
-  clientDirty:
-    (await git(path.join(import.meta.dir, "../../.."), ["status", "--porcelain", "--untracked-files=no"])) !== "",
+  ...checkout,
+  expected,
   binary: { path: binary, sha256: await digest(binary), version: (await run([binary, "--version"])).stdout.trim() },
+  desktop: desktop
+    ? {
+        path: desktop,
+        sha256: await digest(desktop),
+        asar: await digest(path.join(path.dirname(desktop), "resources/app.asar")),
+      }
+    : undefined,
   backend:
     mode === "local"
       ? {
@@ -245,6 +297,9 @@ const identity = {
   host: `${process.platform}-${process.arch}`,
   startedAt: new Date().toISOString(),
 }
+
+if (bundled && binary !== bundled && (await digest(bundled)) !== identity.binary.sha256)
+  throw new Error("The selected CLI differs from the one in this Desktop package")
 
 console.log(`run ${runID} (${mode}) on ${identity.client.slice(0, 10)}${identity.clientDirty ? " (dirty)" : ""}`)
 
@@ -269,20 +324,26 @@ for (const item of cases) {
     scenario: item.scenario,
     outcome: passed ? "passed" : "failed",
     seconds: Math.round((performance.now() - started) / 100) / 10,
-    checks: lines(result.stdout, "PASS "),
-    skipped: lines(result.stdout, "SKIP "),
+    checks: lines(redact(result.stdout), "PASS "),
+    skipped: lines(redact(result.stdout), "SKIP "),
     failure: passed ? undefined : redact(lastError(result.stderr || result.stdout)),
     log,
   })
   console.log(`${passed ? "PASS" : "FAIL"} ${item.id} ${item.scenario}`)
 }
 
-const report = { ...identity, finishedAt: new Date().toISOString(), results, uncovered: UNCOVERED[mode] }
+const end = await revision()
+const report = { ...identity, finishedAt: new Date().toISOString(), end, results, uncovered: UNCOVERED[mode] }
 
 await Bun.write(path.join(out, "report.json"), JSON.stringify(report, null, 2))
 await Bun.write(path.join(out, "report.md"), markdown(report))
 console.log(`report: ${path.join(out, "report.md")}`)
 
+checkRevision(end)
+if (expected && results.some((result) => result.skipped.length)) {
+  console.error("Skipped checks block the integration run")
+  process.exitCode = 1
+}
 if (results.some((result) => result.outcome === "failed")) process.exitCode = 1
 
 function requireAccounts() {
@@ -296,7 +357,12 @@ function requireAccounts() {
 function caseEnvironment() {
   const local = "localhost,127.0.0.1,::1,jolli-local.me,.jolli-local.me"
 
-  return { ...process.env, NO_PROXY: [process.env.NO_PROXY, local].filter(Boolean).join(","), no_proxy: local }
+  return {
+    ...process.env,
+    JOLLI_E2E_DESKTOP: desktop,
+    NO_PROXY: [process.env.NO_PROXY, local].filter(Boolean).join(","),
+    no_proxy: local,
+  }
 }
 
 /** Every account secret the environment carries, taken out of anything written to the report. */
@@ -329,7 +395,21 @@ async function run(command: string[], options: { cwd?: string; env?: Record<stri
 }
 
 async function git(cwd: string, args: string[]) {
-  return (await run(["git", ...args], { cwd })).stdout.trim()
+  const result = await run(["git", ...args], { cwd })
+  if (result.code) throw new Error(`Cannot read Git identity in ${cwd}`)
+  return result.stdout.trim()
+}
+
+async function revision() {
+  const client = await git(root, ["rev-parse", "HEAD"])
+  const clientDirty = (await git(root, ["status", "--porcelain"])) !== ""
+  return { client, clientDirty }
+}
+
+function checkRevision(checkout: Awaited<ReturnType<typeof revision>>) {
+  const { client, clientDirty } = checkout
+  if (expected !== undefined && (client !== expected || clientDirty))
+    throw new Error(`Expected clean integration SHA ${expected}, found ${client}${clientDirty ? " (dirty)" : ""}`)
 }
 
 async function digest(file: string) {
@@ -352,7 +432,12 @@ function markdown(value: typeof report) {
     "",
     `- Mode: ${value.mode}`,
     `- Client: ${value.client}${value.clientDirty ? " (uncommitted changes)" : ""}`,
+    ...(value.expected ? [`- Required integration SHA: ${value.expected}`] : []),
+    `- Client at finish: ${value.end.client}${value.end.clientDirty ? " (uncommitted changes)" : ""}`,
     `- Binary: ${value.binary.version}, sha256 ${value.binary.sha256}`,
+    ...(value.desktop
+      ? [`- Desktop: ${value.desktop.path}, sha256 ${value.desktop.sha256}, app.asar sha256 ${value.desktop.asar}`]
+      : []),
     `- Backend: ${value.backend.url} @ ${value.backend.sha}`,
     `- Host: ${value.host}; ${value.startedAt} → ${value.finishedAt}`,
     "",

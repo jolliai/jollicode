@@ -5,6 +5,7 @@
 import { Database } from "bun:sqlite"
 import assert from "node:assert/strict"
 import path from "node:path"
+import { makeMcpFixture } from "./jolli-mcp-fixture"
 import type { OpenCodeClient } from "@opencode/client"
 
 type Marker = {
@@ -20,7 +21,10 @@ export function makeRevertFixture() {
   const state = {
     /** How the gateway answers the queue it receives: all of it, only its first revision, or not at all (lost). */
     answer: "none" as "all" | "first" | "none",
+    tool: undefined as string | undefined,
     requests: new Array<{
+      readonly turnId: string | null
+      readonly clientAttemptId: string | null
       readonly sessionID: string
       readonly kind: string
       readonly markers: ReadonlyArray<Marker>
@@ -34,8 +38,23 @@ export function makeRevertFixture() {
     cancels: new Array<{ readonly sessionID: string; readonly body: unknown }>(),
   }
 
+  const release = Promise.withResolvers<void>()
+  const returned = Promise.withResolvers<void>()
+  const mcp = makeMcpFixture(async (sessionID) => {
+    if (sessionID !== state.tool) return
+    await release.promise
+    returned.resolve()
+  })
   return {
     state,
+    mcp,
+    release,
+    returned,
+    releaseStep() {
+      assert(state.held)
+      state.held.resolve()
+      state.held = undefined
+    },
     /** The gateway's side of a stop: the attempt the student stopped. */
     async route(request: Request, pathname: string) {
       const cancel = /^\/api\/agent\/convos\/([^/]+)\/coding-attempts\/cancel$/.exec(pathname)
@@ -50,7 +69,13 @@ export function makeRevertFixture() {
       const raw = headers.get("x-jolli-revert-queue")
       const markers: ReadonlyArray<Marker> = raw ? JSON.parse(decodeURIComponent(raw)) : []
 
-      state.requests.push({ sessionID, kind, markers })
+      state.requests.push({
+        sessionID,
+        kind,
+        markers,
+        turnId: headers.get("x-jolli-turn-id"),
+        clientAttemptId: headers.get("x-jolli-attempt-id"),
+      })
 
       const settled = state.answer === "first" ? markers.slice(0, 1) : markers
 
@@ -87,6 +112,7 @@ export async function verifyRevert<S extends Service>(input: {
   readonly fixture: ReturnType<typeof makeRevertFixture>
   readonly directory: string
   readonly open: () => Promise<S>
+  readonly search: (sessionID: string) => void
   readonly record: (message: string) => void
 }) {
   const state = input.fixture.state
@@ -109,7 +135,22 @@ export async function verifyRevert<S extends Service>(input: {
   const session = await first.create()
 
   state.answer = "all"
-  for (const id of ["msg_revert_turn_1", "msg_revert_turn_2", "msg_revert_turn_3"]) await prompt(first, session.id, id)
+  const tools = async (service: S) =>
+    (await service.ordinary.message.list({ sessionID: session.id, order: "asc", limit: 100 })).data.flatMap(
+      (message) => (message.type === "assistant" ? message.content.filter((part) => part.type === "tool") : []),
+    )
+  input.fixture.mcp.register(session.id)
+  for (const id of ["msg_revert_turn_1", "msg_revert_turn_2", "msg_revert_turn_3"]) {
+    input.search(session.id)
+    await prompt(first, session.id, id)
+    assert.equal(outcome(input.directory, session.id), "succeeded")
+  }
+  assert.deepEqual(
+    (await tools(first)).map((part) => part.state.status),
+    ["completed", "completed", "completed"],
+  )
+  assert.equal(input.fixture.mcp.calls.length, 3)
+  input.record("revert: three completed course searches before undo")
 
   const before = messages(input.directory, session.id)
 
@@ -136,6 +177,7 @@ export async function verifyRevert<S extends Service>(input: {
 
   const fork = await first.ordinary.session.fork({ sessionID: session.id })
 
+  input.fixture.mcp.register(fork.id)
   await prompt(first, fork.id, "msg_revert_fork_1")
   assert.deepEqual(carried(fork.id), [], "a fork carried its parent's undo")
   input.record("revert: a fork does not inherit the parent's queued undo")
@@ -172,8 +214,7 @@ export async function verifyRevert<S extends Service>(input: {
     assert.equal(pending.length, 1, "the held step did not carry the undo")
     await second.ordinary.session.interrupt({ sessionID: session.id })
     await second.ordinary.experimental.session.wait({ sessionID: session.id }, { signal: AbortSignal.timeout(30_000) })
-    state.held?.resolve()
-    state.held = undefined
+    input.fixture.releaseStep()
     assert.equal(outcome(input.directory, session.id), "interrupted", "the stop did not end the held step")
     assert(state.heldAttempt?.clientAttemptId, "the held step named no attempt")
     await until(() => state.cancels.length > 0, "the stopped attempt reported to the gateway")
@@ -190,14 +231,53 @@ export async function verifyRevert<S extends Service>(input: {
     await prompt(second, session.id, "msg_revert_turn_12")
     assert.deepEqual(carried(session.id), [], "the undo outlived an answered step")
     input.record("revert: a stopped step ends, and its late answer settles nothing; the next answered step does")
+
+    // Only the MCP handler can signal entry. The model has already returned its tool call at this point.
+    state.tool = session.id
+    input.search(session.id)
+    await second.signed.session.prompt({
+      sessionID: session.id,
+      id: "msg_revert_tool",
+      text: "Search the course materials.",
+    })
+    await until(() => input.fixture.mcp.calls.length === 4, "the course search at the MCP server")
+    const running = (await tools(second)).at(-1)
+    assert(running?.state.status === "running")
+    const active = state.requests.findLast((item) => item.sessionID === session.id && item.kind === "primary")
+    assert(active?.clientAttemptId && active.turnId)
+    assert.notEqual(active.clientAttemptId, state.heldAttempt.clientAttemptId)
+    await second.ordinary.session.interrupt({ sessionID: session.id })
+    await second.ordinary.experimental.session.wait({ sessionID: session.id }, { signal: AbortSignal.timeout(30_000) })
+    assert.equal(outcome(input.directory, session.id), "interrupted")
+    await until(() => state.cancels.length === 2, "the in-flight tool attempt cancellation")
+    assert.deepEqual(state.cancels[1], {
+      sessionID: session.id,
+      body: { turnId: active.turnId, clientAttemptId: active.clientAttemptId },
+    })
+    const stopped = (await tools(second)).at(-1)
+    assert.equal(stopped?.id, running.id)
+    assert(stopped?.state.status === "error")
+    assert.equal(stopped.state.error.type, "aborted")
+    state.hold = session.id
+    await second.signed.session.prompt({ sessionID: session.id, id: "msg_revert_resume", text: "Resume the lesson." })
+    await until(() => state.held !== undefined, "the following course step")
+    assert.notEqual(state.heldAttempt?.clientAttemptId, active.clientAttemptId)
+    input.fixture.release.resolve()
+    await input.fixture.returned.promise
+    input.fixture.releaseStep()
+    await second.ordinary.experimental.session.wait({ sessionID: session.id }, { signal: AbortSignal.timeout(30_000) })
+    assert.equal(outcome(input.directory, session.id), "succeeded")
+    assert.equal(state.cancels.length, 2)
+    assert.equal(input.fixture.mcp.calls.length, 4)
+    assert.deepEqual((await tools(second)).at(-1), stopped)
+    input.record(
+      "revert: stop interrupts an active MCP search, cancels its exact attempt once and the session continues after the late response",
+    )
   } finally {
+    input.fixture.release.resolve()
     state.held?.resolve()
     await second.stop()
   }
-
-  console.log(
-    "SKIP revert: a stop while a tool itself runs (here the stop lands while the step is held at the gateway)",
-  )
 }
 
 /** Polls `read` until it holds, for 30 seconds at most. */

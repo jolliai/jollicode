@@ -41,7 +41,7 @@ type Task = {
 
 export function makeHandInFixture() {
   const assignments = new Map(
-    [1, 2, 3, 4, 5, 6].map((id): [number, Task] => [
+    [1, 2, 3, 4, 5, 6, 7].map((id): [number, Task] => [
       id,
       {
         id,
@@ -51,7 +51,7 @@ export function makeHandInFixture() {
         writes: 0,
         turnInPosts: 0,
         ...(id <= 3 ? { members: [201, 202] } : {}),
-        ...(id >= 5 ? { chats: [] } : {}),
+        ...(id === 5 || id === 6 ? { chats: [] } : {}),
       },
     ]),
   )
@@ -66,7 +66,7 @@ export function makeHandInFixture() {
   const progress = (task: Task) => ({
     state: task.turnedInAt ? "turned_in" : "in_progress",
     partsSubmitted: submitted(task) ? 1 : 0,
-    partsTotal: 1,
+    partsTotal: task.id === 7 ? 2 : 1,
     turnedInAt: task.turnedInAt ?? null,
   })
   const handedIn = (task: Task) =>
@@ -104,13 +104,35 @@ export function makeHandInFixture() {
     assistantBlurb: "",
     assistantStatus: "live",
     workedIn: "jolli_code",
-    turnIn: { transcript: task.version > 1, summary: true, reflection: true },
+    turnIn: { transcript: task.version > 1, summary: task.id !== 7, reflection: task.id !== 7 },
     reflectionPrompt: "What did you check?",
     attempts: task.sessionID ? [{ id: task.id, conversationId: task.sessionID, countedAt: null }] : [],
-    submission: submitted(task) ? { attemptId: task.id, submittedAt: submissionTime, submittedByName: "Alex" } : null,
+    submission: submitted(task)
+      ? {
+          attemptId: task.id,
+          submittedAt: submissionTime,
+          submittedByName: "Alex",
+          completionKind: task.id === 7 ? "participation" : "hand_in",
+        }
+      : null,
     owed: true,
   })
   const parts = (task: Task) => (task.chats ? severalParts(task) : oneChatParts(task))
+  // Assignment 7 opens its second part once the gateway counts participation in the first.
+  const assignmentParts = (task: Task) => {
+    const first = parts(task)
+    if (task.id !== 7) return [first]
+    return [
+      first,
+      {
+        ...first,
+        id: 8,
+        attempts: [],
+        submission: null,
+        orderWait: submitted(task) ? null : { taskId: 7, taskName: "Granted tutor" },
+      },
+    ]
+  }
   const assignment = (task: Task) => ({
     id: task.id,
     courseId: 1,
@@ -190,7 +212,12 @@ export function makeHandInFixture() {
           .filter((task) => !task.excluded)
           .map((task) => ({
             ...assignment(task),
-            tasks: [{ partId: task.id, assistantId: 1, workedIn: "jolli_code", submitted: submitted(task) }],
+            tasks: assignmentParts(task).map((part) => ({
+              partId: part.id,
+              assistantId: 1,
+              workedIn: "jolli_code",
+              submitted: !!part.submission,
+            })),
           }))
         return Response.json({
           todo: items.filter((item) => !item.progress.turnedInAt),
@@ -236,7 +263,7 @@ export function makeHandInFixture() {
       const task = assignments.get(Number(found[1]))
       assert(task)
       if (task.excluded) return Response.json({ error: "Not found" }, { status: 404 })
-      if (!found[3]) return Response.json({ ...assignment(task), parts: [parts(task)] })
+      if (!found[3]) return Response.json({ ...assignment(task), parts: assignmentParts(task) })
       assert.equal(Number(found[2]), task.id)
       assert.equal(request.method, "POST")
       assert.equal(request.headers.get(JOLLI_CODE_PARTICIPATION_HEADER), "2")
@@ -309,6 +336,10 @@ export function makeHandInFixture() {
         assert.deepEqual(advertised, [], "ordinary course sessions cannot see the hand-in tools")
         return
       }
+      if (task.id === 7) {
+        task.writes = 1
+        return
+      }
       assert(advertised.includes(submit), "the verified Session did not offer the submit tool")
       assert(advertised.includes(handInChat), "the verified Session did not offer the chat hand-in tool")
       assert(advertised.includes(turnInAssignment), "the verified Session did not offer the turn-in tool")
@@ -346,6 +377,7 @@ export async function verifyHandIn(input: {
   const readTasks = Schema.decodeUnknownSync(
     Schema.Struct({
       tasks: Schema.Array(Jolli.CourseTaskChoice),
+      unavailable: Schema.optionalKey(Schema.Array(Jolli.CourseTaskListing)),
       turnIn: Jolli.CourseTurnInStatus,
       group: Schema.optionalKey(Jolli.CourseAssignmentGroup),
     }),
@@ -353,7 +385,7 @@ export async function verifyHandIn(input: {
   const answerTurnIn = Schema.decodeUnknownSync(Jolli.CourseTurnInAnswer)
   const open = Schema.decodeUnknownSync(Schema.Struct({ sessionID: Session.ID }))
   const list = readList(visible.output).assignments
-  assert.equal(list.length, 6)
+  assert.equal(list.length, 7)
   const selection = (item: Jolli.AssignmentSummary) => ({ courseId: item.courseId, assignmentId: item.id })
   const getTasks = async (assignment: Jolli.AssignmentSummary) =>
     readTasks((await taskCall("tasks", selection(assignment))).output)
@@ -522,6 +554,30 @@ export async function verifyHandIn(input: {
   assert.equal(lost.state.writes, 1)
   assert.match(JSON.stringify(lost.state.result), /the course sent a receipt/)
   record("compiled lost hand-in response recovers the durable receipt without another POST")
+
+  const practice = await start(7)
+  const before = await getTasks(practice.assignment)
+  assert.equal(before.group, undefined)
+  assert.deepEqual(
+    before.tasks.map((part) => part.partId),
+    ["school:math:7"],
+  )
+  const locked = before.unavailable?.find((part) => part.partId === "school:math:8")
+  assert.equal(locked?.standing.kind, "waiting")
+  assert.equal(locked.standing.orderWait?.taskId, 7)
+  await signed.session.prompt({ sessionID: practice.sessionID, id: "msg_e14_practice", text: "Practice the lesson." })
+  await wait(practice.sessionID)
+  const after = await getTasks(practice.assignment)
+  assert.deepEqual(
+    after.tasks.map((part) => part.partId),
+    ["school:math:7", "school:math:8"],
+  )
+  assert.equal(after.tasks[0].standing?.kind, "submitted")
+  assert.equal(after.tasks[0].sessionID, practice.sessionID)
+  assert.equal(after.tasks[0].participation, true)
+  assert.equal(after.tasks[0].restartable, true)
+  assert.equal(practice.state.posts, 0)
+  record("individual participation unlocks the next ordered task and keeps practice open without a hand-in")
 
   const previewTurnIn = async (assignment: Jolli.AssignmentSummary) => {
     const view = (await getTasks(assignment)).turnIn
