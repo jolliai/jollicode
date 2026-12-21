@@ -1,8 +1,8 @@
 export * as CliIntegrity from "./cli-integrity"
 
 import { createHash, randomUUID } from "node:crypto"
-import { constants, createReadStream } from "node:fs"
-import { chmod, copyFile, mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises"
+import { constants } from "node:fs"
+import { chmod, copyFile, mkdir, mkdtemp, open, readdir, rename, rm } from "node:fs/promises"
 import path from "node:path"
 
 /** The bundled bytes are the trust anchor; cached version strings never authorize an executable. */
@@ -79,10 +79,18 @@ function inUse(cause: unknown) {
 }
 
 async function hash(file: string) {
-  const digest = createHash("sha256")
-
-  // Read the bundled and staged executables in MiB chunks to limit async disk reads at cold start.
-  for await (const chunk of createReadStream(file, { highWaterMark: 1024 * 1024 })) digest.update(chunk)
-
-  return digest.digest("hex")
+  const handle = await open(file, "r")
+  try {
+    const digest = createHash("sha256")
+    // Cold startup reads the bundle, the temporary copy and the published CLI.
+    // Reuse the same pages for each read instead of allocating the full file's worth of buffers.
+    const buffer = Buffer.allocUnsafe(4 * 1024 * 1024)
+    while (true) {
+      const read = await handle.read(buffer)
+      if (read.bytesRead === 0) return digest.digest("hex")
+      digest.update(buffer.subarray(0, read.bytesRead))
+    }
+  } finally {
+    await handle.close()
+  }
 }
