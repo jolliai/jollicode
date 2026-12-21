@@ -2,6 +2,7 @@ import { beforeEach, expect, test } from "bun:test"
 import { InputRenderable } from "@opentui/core"
 import { takeDraft } from "../src/component/prompt/draft-stash"
 import { createAppFixture } from "./fixture/app"
+import { tmpdir } from "./fixture/fixture"
 import { directory, json, worktree } from "./fixture/tui-client"
 
 const location = { directory, project: { id: "proj_test", directory: worktree, canonical: worktree } }
@@ -114,7 +115,12 @@ test("a signed-in student is asked for a course and cannot start a chat without 
     interactivePrompt: () => Promise.reject(new Error("no prompt is expected without a course")),
   })
   await setup.ready
-  await setup.waitForFrame((frame) => frame.includes("Select course") && frame.includes("ART 303"))
+  await setup.waitForFrame(
+    (frame) =>
+      frame.includes("Select course") &&
+      frame.includes("ART 303") &&
+      setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+  )
 
   setup.mockInput.pressEscape()
   await setup.waitForFrame((frame) => !frame.includes("Select course"))
@@ -137,8 +143,8 @@ test("a signed-in student is asked for a course and cannot start a chat without 
       setup.renderer.currentFocusedRenderable instanceof InputRenderable,
   )
   setup.mockInput.pressEnter()
-  // The chosen course and its default assistant stage the next chat.
-  await setup.waitForFrame((frame) => !frame.includes("Select course") && frame.includes("CS 101 · Tutor"))
+  // Editor context can wrap the assistant onto the next line of the footer.
+  await setup.waitForFrame((frame) => !frame.includes("Select course") && /CS 101 ·(?:[^\n]*\n)?\s+Tutor/.test(frame))
 })
 
 test("the Jolli plugin stays out of the way while its flags are off", async () => {
@@ -861,6 +867,7 @@ const NOTICE =
 async function openNoticeSession(
   options: {
     read?: () => Response | Promise<Response>
+    state?: string
     acknowledge?: () => Response
   } = {},
 ) {
@@ -874,6 +881,7 @@ async function openNoticeSession(
   const acknowledgements: unknown[] = []
   const signed: string[] = []
   const setup = await createAppFixture({
+    state: options.state,
     width: 100,
     height: 30,
     args: { sessionID: session.id },
@@ -933,6 +941,17 @@ async function openNoticeSession(
     },
   })
 }
+
+test("closing a course session saves its tab before the TUI releases its state directory", async () => {
+  await using state = await tmpdir()
+  {
+    await using setup = await openNoticeSession({ state: state.path })
+    await setup.ready
+    await setup.waitForFrame((frame) => frame.includes("Course activity report"))
+  }
+  const saved = await Bun.file(`${state.path}/test/tui/tabs.json`).json()
+  expect(saved.cwd[process.cwd()].tabs[0]?.sessionID).toBe("ses_course")
+})
 
 test("a course session's pending notice is acknowledged only by its confirm, for the sign-in it was read for", async () => {
   await using setup = await openNoticeSession()

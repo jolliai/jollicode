@@ -44,6 +44,7 @@ import {
   TuiStartupProvider,
   TuiTerminalEnvironmentProvider,
   useTuiApp,
+  useTuiLifecycle,
   useTuiPaths,
   useTuiStartup,
   useTuiTerminalEnvironment,
@@ -775,8 +776,11 @@ function App() {
       .catch(toast.error)
   })
 
-  // Opens the release highlights once after an update, but only into an idle home screen during startup.
   const storage = useStorage()
+  // Tab updates outlive the renderer. Finish the pending writes before releasing the TUI's state directory.
+  useTuiLifecycle().add(storage.flush)
+
+  // Opens the release highlights once after an update, but only into an idle home screen during startup.
   const paths = useTuiPaths()
   let highlighted = false
   createEffect(() => {
