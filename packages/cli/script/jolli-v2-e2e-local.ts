@@ -779,11 +779,24 @@ async function stopStep() {
   const outcome = () => outcomeOf(a.root, session)
   const before = (await attempts()).length
 
-  await a.signed.session.prompt({ sessionID: session, id: `msg_${crypto.randomUUID()}`, text: "SLOW_REPLY please" })
-  const running = await until(
-    async () => (await attempts()).slice(before).find((attempt) => attempt.outcome === "in_progress"),
-    "the slow answer under way at the gateway",
-  )
+  // The gateway admits an attempt before the model sees it. Wait for an actual
+  // fragment so an early cancellation cannot pass the streaming-stop check.
+  const stream = a.ordinary.event.subscribe({ signal: AbortSignal.timeout(60_000) })[Symbol.asyncIterator]()
+  try {
+    assert(!(await stream.next()).done, "the event stream closed before the prompt")
+    await a.signed.session.prompt({ sessionID: session, id: `msg_${crypto.randomUUID()}`, text: "SLOW_REPLY please" })
+    while (true) {
+      const next = await stream.next()
+      assert(!next.done, "the event stream closed before the first answer fragment")
+      const event = next.value
+      if (event.type === "session.text.delta" && event.data.sessionID === session && event.data.delta) break
+    }
+  } finally {
+    await stream.return?.()
+  }
+  const running = (await attempts()).slice(before).find((attempt) => attempt.outcome === "in_progress")
+  assert(running, "the gateway attempt was no longer running after the first answer fragment")
+  record("E07 received a streamed answer fragment while the gateway attempt was still running")
 
   assert.match(running.client_attempt_id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
   await a.ordinary.session.interrupt({ sessionID: session })
@@ -1992,14 +2005,20 @@ async function signIn(
     stdout: "pipe",
     stderr: "pipe",
   })
+  const stderr = new Response(login.stderr).text()
   const output = { text: "" }
   const collected = (async () => {
     for await (const chunk of login.stdout.pipeThrough(new TextDecoderStream())) output.text += chunk
   })()
-  const address = await until(
-    () => output.text.replace(/\x1b\[[0-9;]*m/g, "").match(/https:\/\/\S+\/login\?[^\s│]+/)?.[0],
-    `${current.name}'s authorization address`,
-  )
+  const address = await until(async () => {
+    if (login.exitCode !== null) {
+      await collected
+      throw new Error(
+        `${current.name}'s login exited before authorization (${login.exitCode}): ${sanitize(await stderr)}`,
+      )
+    }
+    return output.text.replace(/\x1b\[[0-9;]*m/g, "").match(/https:\/\/\S+\/login\?[^\s│]+/)?.[0]
+  }, `${current.name}'s authorization address`)
   if (new URL(address).origin !== new URL(origin).origin) {
     login.kill()
     await login.exited
@@ -2078,11 +2097,7 @@ async function signIn(
     await browser.close()
   }
 
-  assert.equal(
-    await login.exited,
-    0,
-    `${current.name}'s login failed: ${sanitize(await new Response(login.stderr).text())}`,
-  )
+  assert.equal(await login.exited, 0, `${current.name}'s login failed: ${sanitize(await stderr)}`)
   await collected
   record(`${current.name} signs in through the backend's web pages and the compiled CLI's loopback callback`)
 }
