@@ -1,4 +1,4 @@
-import { Effect, Option, Schema, Scope, Stream } from "effect"
+import { Effect, FileSystem, Option, Schema, Scope, Stream } from "effect"
 import { NonNegativeInt } from "@opencode-ai/core/schema"
 import * as path from "path"
 import * as Tool from "./tool"
@@ -7,6 +7,7 @@ import { LSP } from "@/lsp/lsp"
 import DESCRIPTION from "./read.txt"
 import { InstanceState } from "@/effect/instance-state"
 import { assertExternalDirectoryEffect } from "./external-directory"
+import { readPaths } from "./read-paths"
 import { Instruction } from "../session/instruction"
 import { isPdfAttachment, sniffAttachmentMime } from "@/util/media"
 
@@ -16,7 +17,11 @@ const MAX_LINE_SUFFIX = `... (line truncated to ${MAX_LINE_LENGTH} chars)`
 const MAX_BYTES = 50 * 1024
 const MAX_BYTES_LABEL = `${MAX_BYTES / 1024} KB`
 const SAMPLE_BYTES = 4096
+const CHUNK_BYTES = 64 * 1024
 const SUPPORTED_IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"])
+
+/** Whether the caller agrees to the file that was opened. It answers for what its path led to at that moment. */
+export type Accepts = (opened: FileSystem.File.Info) => Effect.Effect<boolean>
 
 class ReadStop extends Schema.TaggedErrorClass<ReadStop>()("ReadStop", {}) {}
 
@@ -119,22 +124,18 @@ export const ReadTool = Tool.define<
       yield* lsp.touchFile(filepath).pipe(Effect.ignoreCause, Effect.forkIn(scope))
     })
 
-    const readSample = Effect.fn("ReadTool.readSample")(function* (
-      filepath: string,
-      fileSize: number,
-      sampleSize: number,
-    ) {
-      if (fileSize === 0) return new Uint8Array()
-
-      return yield* Effect.scoped(
-        Effect.gen(function* () {
-          const file = yield* fs.open(filepath, { flag: "r" })
-          return Option.getOrElse(yield* file.readAlloc(Math.min(sampleSize, fileSize)), () => new Uint8Array())
-        }),
+    /** The rest of a file that is open, whatever its path leads to by now. */
+    const content = (opened: FileSystem.File) =>
+      Stream.unfold(undefined, () =>
+        opened
+          .readAlloc(CHUNK_BYTES)
+          .pipe(Effect.map(Option.match({ onNone: () => undefined, onSome: (bytes) => [bytes, undefined] as const }))),
       )
-    })
 
-    const lines = Effect.fn("ReadTool.lines")(function* (filepath: string, opts: { limit: number; offset: number }) {
+    const lines = Effect.fn("ReadTool.lines")(function* (
+      opened: FileSystem.File,
+      opts: { limit: number; offset: number },
+    ) {
       const start = opts.offset - 1
       const raw: string[] = []
       const flags = { bytes: 0, count: 0, cut: false, more: false, done: false }
@@ -145,7 +146,7 @@ export const ReadTool = Tool.define<
       // line of the upstream splitLines pipeline) and use a tagged error to stop the
       // upstream file stream as soon as the byte cap is reached.
       const decoder = new TextDecoder("utf-8")
-      yield* fs.stream(filepath).pipe(
+      yield* content(opened).pipe(
         Stream.map((bytes) => decoder.decode(bytes, { stream: true })),
         Stream.splitLines,
         Stream.runForEach((text) =>
@@ -252,9 +253,10 @@ export const ReadTool = Tool.define<
         kind: stat?.type === "Directory" ? "directory" : "file",
       })
 
+      const paths = yield* Effect.promise(() => readPaths(instance, filepath))
       yield* ctx.ask({
         permission: "read",
-        patterns: [path.relative(instance.worktree, filepath)],
+        patterns: paths?.patterns ?? [path.relative(instance.worktree, filepath)],
         always: ["*"],
         metadata: {},
       })
@@ -297,14 +299,24 @@ export const ReadTool = Tool.define<
         }
       }
 
+      // The content comes from the file that is opened here, so the path cannot lead to another one meanwhile.
+      const opened = yield* fs.open(filepath, { flag: "r" })
+      const info = yield* opened.stat
+      const accepts = ctx.extra?.accepts as Accepts | undefined
+      if (accepts && !(yield* accepts(info)))
+        return yield* Effect.fail(new Error(`${filepath} became another file while it was read`))
+
       const loaded = yield* instruction.resolve(ctx.messages, filepath, ctx.messageID)
-      const sample = yield* readSample(filepath, Number(stat.size), SAMPLE_BYTES)
+      const size = Math.min(SAMPLE_BYTES, Number(info.size))
+      const sample =
+        size === 0 ? new Uint8Array() : Option.getOrElse(yield* opened.readAlloc(size), () => new Uint8Array())
+      yield* opened.seek(0, "start")
 
       const mime = sniffAttachmentMime(sample, FSUtil.mimeType(filepath))
       const isImage = SUPPORTED_IMAGE_MIMES.has(mime)
 
       if (isImage || isPdfAttachment(mime)) {
-        const bytes = yield* fs.readFile(filepath)
+        const bytes = Buffer.concat(yield* Stream.runCollect(content(opened)))
         const msg = isPdfAttachment(mime) ? "PDF read successfully" : "Image read successfully"
         return {
           title,
@@ -318,7 +330,7 @@ export const ReadTool = Tool.define<
             {
               type: "file" as const,
               mime,
-              url: `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`,
+              url: `data:${mime};base64,${bytes.toString("base64")}`,
             },
           ],
         }
@@ -328,7 +340,7 @@ export const ReadTool = Tool.define<
         return yield* Effect.fail(new Error(`Cannot read binary file: ${filepath}`))
       }
 
-      const file = yield* lines(filepath, { limit: params.limit ?? DEFAULT_READ_LIMIT, offset: params.offset || 1 })
+      const file = yield* lines(opened, { limit: params.limit ?? DEFAULT_READ_LIMIT, offset: params.offset || 1 })
       if (file.count < file.offset && !(file.count === 0 && file.offset === 1)) {
         return yield* Effect.fail(
           new Error(`Offset ${file.offset} is out of range for this file (${file.count} lines)`),
@@ -380,7 +392,7 @@ export const ReadTool = Tool.define<
       description: DESCRIPTION,
       parameters: Parameters,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context<Metadata>) =>
-        run(params, ctx).pipe(Effect.orDie),
+        run(params, ctx).pipe(Effect.scoped, Effect.orDie),
     }
   }),
 )

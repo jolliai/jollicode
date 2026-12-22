@@ -20,7 +20,12 @@ type State = {
   commands: Record<string, Info>
   /** The commands that the project brings, with the skill each one was made from. */
   project: Map<string, Skill.Info | undefined>
+  /** The commands whose text comes from somebody else each time, whatever the user agreed to. */
+  foreign: Map<string, Foreign>
 }
+
+/** Where a command comes from whose text is neither the user's nor the project's. */
+export type Foreign = "an MCP server" | "a downloaded skill"
 
 export const Event = {
   Executed: LegacyEvent.CommandExecuted,
@@ -56,6 +61,8 @@ export interface Interface {
   readonly list: () => Effect.Effect<Info[]>
   /** Whether the project brings this command and the user did not trust it, or not in its present form. */
   readonly untrusted: (name: string) => Effect.Effect<boolean>
+  /** Set for a command whose text the user did not write and may never have seen. */
+  readonly foreign: (name: string) => Effect.Effect<Foreign | undefined>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Command") {}
@@ -75,6 +82,7 @@ const layer = Layer.effect(
       const bridge = yield* EffectBridge.make()
       const commands: Record<string, Info> = {}
       const project: State["project"] = new Map()
+      const foreign: State["foreign"] = new Map()
 
       commands[Default.INIT] = {
         name: Default.INIT,
@@ -119,6 +127,7 @@ const layer = Layer.effect(
         if (CourseSkillName.isCourse(name)) continue
         if (managed && (prompt.client !== JOLLI_MCP_SERVER || commands[name])) continue
         project.delete(name)
+        foreign.set(name, "an MCP server")
         commands[name] = {
           name,
           source: "mcp",
@@ -151,6 +160,7 @@ const layer = Layer.effect(
         if (CourseSkillName.isCourse(item.name)) continue
         if (commands[item.name]) continue
         if (yield* skill.fromProject(item.location)) project.set(item.name, item)
+        if (yield* skill.downloaded(item.location)) foreign.set(item.name, "a downloaded skill")
         const dir = item.location === "<built-in>" ? undefined : path.dirname(item.location)
         commands[item.name] = {
           name: item.name,
@@ -172,6 +182,7 @@ const layer = Layer.effect(
       return {
         commands,
         project,
+        foreign,
       }
     })
 
@@ -203,7 +214,11 @@ const layer = Layer.effect(
       return !file?.text.includes(item.content)
     })
 
-    return Service.of({ get, list, untrusted })
+    const foreign = Effect.fn("Command.foreign")(function* (name: string) {
+      return (yield* state).foreign.get(name)
+    })
+
+    return Service.of({ get, list, untrusted, foreign })
   }),
 )
 

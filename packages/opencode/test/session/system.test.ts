@@ -79,6 +79,7 @@ const it = testEffect(
           },
           all: () => Effect.succeed(skills),
           fromProject: () => Effect.succeed(false),
+          downloaded: () => Effect.succeed(false),
           dirs: () => Effect.succeed([]),
           available: () => Effect.succeed(skills),
         }),

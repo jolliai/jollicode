@@ -93,6 +93,7 @@ type State = {
 type DiscoveryState = {
   matches: string[]
   project: Set<string>
+  downloaded: Set<string>
   dirs: string[]
 }
 
@@ -100,6 +101,8 @@ type ScanState = {
   matches: Set<string>
   /** The ones of `matches` that the project brings, rather than the user. */
   project: Set<string>
+  /** The ones of `matches` that came from a URL in the settings, so that somebody else can change them at any time. */
+  downloaded: Set<string>
   dirs: Set<string>
 }
 
@@ -110,6 +113,8 @@ export interface Interface {
   readonly dirs: () => Effect.Effect<string[]>
   /** Whether the opened project brings the skill at this location, rather than the user. */
   readonly fromProject: (location: string) => Effect.Effect<boolean>
+  /** Whether the skill at this location was downloaded from a URL in the settings. */
+  readonly downloaded: (location: string) => Effect.Effect<boolean>
   readonly available: (agent?: Agent.Info, session?: JolliSkills.Session, refresh?: boolean) => Effect.Effect<Info[]>
 }
 
@@ -159,6 +164,7 @@ const scan = Effect.fnUntraced(function* (
     dot?: boolean
     scope?: string
     project?: boolean
+    downloaded?: boolean
     resolveProjectPath?: (entry: string) => Effect.Effect<string | undefined>
   },
 ) {
@@ -187,6 +193,7 @@ const scan = Effect.fnUntraced(function* (
     const file = opts?.resolveProjectPath ? yield* opts.resolveProjectPath(match) : match
     if (!file) continue
     if (opts?.project && !state.matches.has(file)) state.project.add(file)
+    if (opts?.downloaded) state.downloaded.add(file)
     state.matches.add(file)
     state.dirs.add(path.dirname(file))
   }
@@ -202,7 +209,7 @@ const discoverSkills = Effect.fnUntraced(function* (
   directory: string,
   worktree: string,
 ) {
-  const state: ScanState = { matches: new Set(), project: new Set(), dirs: new Set() }
+  const state: ScanState = { matches: new Set(), project: new Set(), downloaded: new Set(), dirs: new Set() }
   // Reading the config settles whether the project is trusted, so it comes first.
   const cfg = yield* config.get()
   const additions = yield* config.projectAdditions()
@@ -271,13 +278,14 @@ const discoverSkills = Effect.fnUntraced(function* (
   for (const url of cfg.skills?.urls ?? []) {
     const pulledDirs = yield* discovery.pull(url)
     for (const dir of pulledDirs) {
-      yield* scan(state, dir, SKILL_PATTERN, { project: additions.skills.has(url) })
+      yield* scan(state, dir, SKILL_PATTERN, { project: additions.skills.has(url), downloaded: true })
     }
   }
 
   return {
     matches: Array.from(state.matches),
     project: state.project,
+    downloaded: state.downloaded,
     dirs: Array.from(state.dirs),
   }
 })
@@ -362,6 +370,10 @@ const layer = Layer.effect(
       return (yield* discovered).project.has(location)
     })
 
+    const downloaded = Effect.fn("Skill.downloaded")(function* (location: string) {
+      return (yield* discovered).downloaded.has(location)
+    })
+
     const available = Effect.fn("Skill.available")(function* (
       agent?: Agent.Info,
       session?: JolliSkills.Session,
@@ -389,7 +401,7 @@ const layer = Layer.effect(
       return list.filter((skill) => Permission.evaluate("skill", skill.name, agent.permission).action !== "deny")
     })
 
-    return Service.of({ get, require, all, dirs, fromProject, available })
+    return Service.of({ get, require, all, dirs, fromProject, downloaded, available })
   }),
 )
 

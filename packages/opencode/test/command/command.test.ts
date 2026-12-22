@@ -43,6 +43,7 @@ const it = testEffect(
         Skill.node,
         Layer.mock(Skill.Service, {
           fromProject: () => Effect.succeed(false),
+          downloaded: () => Effect.succeed(false),
           all: () =>
             Effect.succeed([
               {

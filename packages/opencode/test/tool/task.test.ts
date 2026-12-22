@@ -113,7 +113,7 @@ function stubOps(opts?: {
 }): TaskPromptOps {
   return {
     cancel: () => Effect.void,
-    resolvePromptParts: (template) => Effect.succeed([{ type: "text" as const, text: template }]),
+    resolvePromptParts: (template) => Effect.succeed({ parts: [{ type: "text" as const, text: template }] }),
     prompt: (input) =>
       Effect.sync(() => {
         opts?.onPrompt?.(input)
@@ -627,7 +627,7 @@ describe("tool.task", () => {
           Effect.sync(() => {
             cancelled.resolve(sessionID)
           }),
-        resolvePromptParts: (template) => Effect.succeed([{ type: "text" as const, text: template }]),
+        resolvePromptParts: (template) => Effect.succeed({ parts: [{ type: "text" as const, text: template }] }),
         prompt: (input) =>
           Effect.promise(() => {
             ready.resolve(input)
@@ -698,6 +698,38 @@ describe("tool.task", () => {
       expect(result.metadata.sessionId).not.toBe("ses_missing")
       expect(result.output).toContain(`<task id="${result.metadata.sessionId}" state="completed">`)
       expect(seen?.sessionID).toBe(result.metadata.sessionId)
+    }),
+  )
+
+  it.instance("execute creates a child when task_id is a session that this one did not start", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const { chat, assistant } = yield* seed()
+      const permission = [{ permission: "*", pattern: "*", action: "allow" as const }]
+      const other = yield* sessions.create({ title: "Other", permission })
+      const nephew = yield* sessions.create({ parentID: other.id, title: "Other's child", permission })
+      const def = yield* (yield* TaskTool).init()
+      const seen: SessionPrompt.PromptInput[] = []
+
+      for (const task_id of [chat.id, other.id, nephew.id])
+        yield* def.execute(
+          { description: "inspect bug", prompt: "look", subagent_type: "general", task_id },
+          {
+            sessionID: chat.id,
+            messageID: assistant.id,
+            agent: "build",
+            abort: new AbortController().signal,
+            extra: { promptOps: stubOps({ onPrompt: (input) => seen.push(input) }) },
+            messages: [],
+            metadata: () => Effect.void,
+            ask: () => Effect.void,
+          },
+        )
+
+      const children = yield* sessions.children(chat.id)
+      expect(children).toHaveLength(3)
+      expect(seen.map((input) => input.sessionID).toSorted()).toEqual(children.map((child) => child.id).toSorted())
+      for (const child of children) expect(child.permission).not.toContainEqual(permission[0])
     }),
   )
 
@@ -892,7 +924,7 @@ describe("tool.task", () => {
       let runs = 0
       const promptOps: TaskPromptOps = {
         cancel: () => Effect.void,
-        resolvePromptParts: (template) => Effect.succeed([{ type: "text" as const, text: template }]),
+        resolvePromptParts: (template) => Effect.succeed({ parts: [{ type: "text" as const, text: template }] }),
         prompt: (input) => {
           if (input.sessionID === chat.id) {
             return Deferred.succeed(injected, input).pipe(Effect.as(reply(input, "injected")))

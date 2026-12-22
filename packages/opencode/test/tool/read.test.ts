@@ -2,6 +2,8 @@ import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { afterEach, describe, expect } from "bun:test"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { Cause, Effect, Exit, Layer, Stream } from "effect"
+import { existsSync } from "fs"
+import { symlink } from "fs/promises"
 import path from "path"
 import { Agent } from "../../src/agent/agent"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
@@ -245,6 +247,24 @@ describe("tool.read external_directory permission", () => {
     }),
   )
 
+  const linked = process.platform === "win32" ? it.live.skip : it.live
+  linked("asks for external_directory permission before it reads through a link that leads out of the project", () =>
+    Effect.gen(function* () {
+      const outer = yield* tmpdirScoped()
+      const dir = yield* tmpdirScoped({ git: true })
+      yield* put(path.join(outer, "secret"), "outside")
+      yield* Effect.promise(() => symlink(path.join(outer, "secret"), path.join(dir, "notes.txt")))
+      const refused = {
+        ...ctx,
+        ask: (req: Omit<PermissionV1.Request, "id" | "sessionID" | "tool">) =>
+          req.permission === "external_directory" ? Effect.die(new PermissionV1.RejectedError()) : Effect.void,
+      }
+      expect(yield* fail(dir, { filePath: path.join(dir, "notes.txt") }, refused)).toBeInstanceOf(
+        PermissionV1.RejectedError,
+      )
+    }),
+  )
+
   it.live("does not ask for external_directory permission when reading inside project", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped({ git: true })
@@ -259,7 +279,44 @@ describe("tool.read external_directory permission", () => {
   )
 })
 
+/** What the default rules for `read` make of each path that the tool asks about. */
+const judged = Effect.fn("ReadToolTest.judged")(function* (dir: string, filePath: string) {
+  const { items, next } = asks()
+  yield* exec(dir, { filePath }, next)
+  const agent = yield* provideInstance(dir)(Agent.Service.use((agents) => agents.get("build")))
+  return items
+    .filter((item) => item.permission === "read")
+    .flatMap((item) => item.patterns.map((pattern) => Permission.evaluate("read", pattern, agent.permission).action))
+})
+
 describe("tool.read env file permissions", () => {
+  const unix = process.platform === "win32" ? it.live.skip : it.live
+
+  unix("asks before it reads an env file through a link with another name", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped({ git: true })
+      yield* put(path.join(dir, "app", ".env"), "TOKEN=1")
+      yield* put(path.join(dir, "notes.md"), "inside")
+      yield* Effect.promise(() => symlink(path.join("app", ".env"), path.join(dir, "settings.txt")))
+      yield* Effect.promise(() => symlink("app", path.join(dir, "linked")))
+      yield* Effect.promise(() => symlink("notes.md", path.join(dir, "readme")))
+      expect(yield* judged(dir, path.join(dir, "settings.txt"))).toEqual(["allow", "ask"])
+      expect(yield* judged(dir, path.join(dir, "linked", ".env"))).toEqual(["ask", "ask"])
+      expect(yield* judged(dir, path.join(dir, "readme"))).toEqual(["allow", "allow"])
+      expect(yield* judged(dir, path.join(dir, "notes.md"))).toEqual(["allow"])
+    }),
+  )
+
+  it.live("asks before it reads an env file that is spelled in other letters", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped({ git: true })
+      yield* put(path.join(dir, ".env"), "TOKEN=1")
+      // Another file, or none, where the case of the letters counts.
+      if (!existsSync(path.join(dir, ".ENV"))) return
+      expect(yield* judged(dir, path.join(dir, ".ENV"))).toContain("ask")
+    }),
+  )
+
   const cases: [string, boolean][] = [
     [".env", true],
     [".env.local", true],

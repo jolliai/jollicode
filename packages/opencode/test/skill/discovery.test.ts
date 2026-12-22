@@ -16,6 +16,8 @@ let mutableVersion = "1"
 let mutableContent = "# Old"
 let mutableDownloadCount = 0
 let mutableFiles = ["SKILL.md"]
+let listed: { name: string; version?: string; files: string[] }[] = []
+const requested: string[] = []
 
 const fixturePath = path.join(import.meta.dir, "../fixture/skills")
 const cacheDir = path.join(Global.Path.cache, "skills")
@@ -37,6 +39,12 @@ beforeAll(async () => {
         return new Response(mutableContent)
       }
       if (url.pathname === "/mutable/mutable/old.md") return new Response("old reference")
+
+      if (url.pathname === "/listed/index.json") return Response.json({ skills: listed })
+      if (url.pathname.startsWith("/listed/") || url.pathname.startsWith("/escaped")) {
+        requested.push(url.pathname)
+        return new Response("# Listed")
+      }
 
       // route /.well-known/skills/* to the fixture directory
       if (url.pathname.startsWith("/.well-known/skills/")) {
@@ -183,4 +191,45 @@ describe("Discovery.pull", () => {
       expect(mutableDownloadCount).toBe(3)
     }),
   )
+
+  // The index belongs to the server, which must not choose where on this computer a file is written.
+  for (const version of [undefined, "1"]) {
+    for (const [name, file] of [
+      ["../escaped", "a.md"],
+      ["../../escaped", "a.md"],
+      ["..", "escaped/a.md"],
+      [".", "a.md"],
+      ["", "a.md"],
+      ["a/../../escaped", "a.md"],
+      ["..\\escaped", "a.md"],
+      ["bad", "../../escaped/a.md"],
+      ["bad", "a/../../../escaped/a.md"],
+      ["bad", "..\\..\\escaped\\a.md"],
+      ["bad", "%2e%2e/escaped/a.md"],
+      ["bad", path.join(Global.Path.cache, "escaped", "a.md")],
+    ]) {
+      it.live(`skips a skill ${JSON.stringify(name)} with the file ${JSON.stringify(file)}, version ${version}`, () =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() => rm(cacheDir, { recursive: true, force: true }))
+          requested.length = 0
+          listed = [
+            { name, version, files: ["SKILL.md", file] },
+            { name: "good", version, files: ["SKILL.md", "references/a.md"] },
+          ]
+          const discovery = yield* Discovery.Service
+          expect(yield* discovery.pull(`http://localhost:${server.port}/listed/`)).toEqual([
+            path.join(cacheDir, "good"),
+          ])
+          expect(requested.toSorted()).toEqual(["/listed/good/SKILL.md", "/listed/good/references/a.md"])
+          const written = yield* Effect.promise(() =>
+            Array.fromAsync(new Bun.Glob("**/*.md").scan({ cwd: Global.Path.cache, onlyFiles: true, dot: true })),
+          )
+          expect(written.map((item) => item.split(path.sep).join("/")).toSorted()).toEqual([
+            "skills/good/SKILL.md",
+            "skills/good/references/a.md",
+          ])
+        }),
+      )
+    }
+  }
 })

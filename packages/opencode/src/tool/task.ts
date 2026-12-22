@@ -7,6 +7,8 @@ import { BackgroundJob } from "@/background/job"
 import { Session } from "@/session/session"
 import { SessionID, MessageID } from "../session/schema"
 import { MessageV2 } from "../session/message-v2"
+import { PermissionV1 } from "@opencode-ai/core/v1/permission"
+import { Permission } from "@/permission"
 import { Agent } from "../agent/agent"
 import { deriveSubagentSessionPermission } from "../agent/subagent-permissions"
 import type { SessionPrompt } from "../session/prompt"
@@ -22,7 +24,8 @@ export interface TaskPromptOps {
   /** A slash subtask has a parent model but no provider response to supply its policy. */
   readonly commandParent?: { readonly providerID: string; readonly mode: Effect.Effect<EgressMode> }
   cancel(sessionID: SessionID): Effect.Effect<void>
-  resolvePromptParts(template: string): Effect.Effect<SessionPrompt.PromptInput["parts"]>
+  /** `rules` are the permissions of the subagent that gets the parts. */
+  resolvePromptParts(template: string, rules: PermissionV1.Ruleset): Effect.Effect<SessionPrompt.PromptParts>
   prompt(input: SessionPrompt.PromptRequest): Effect.Effect<SessionV1.WithParts>
 }
 
@@ -161,9 +164,11 @@ export const TaskTool = Tool.define(
       // Also checked at child admission if a chat.message hook changes the selected provider.
       yield* checkTaskProvider(model.providerID)
 
-      const session = params.task_id
+      const found = params.task_id
         ? yield* sessions.get(SessionID.make(params.task_id)).pipe(Effect.catchCause(() => Effect.succeed(undefined)))
         : undefined
+      // The model chose this ID. The task would run with the permissions of whatever session it names.
+      const session = found?.parentID === ctx.sessionID ? found : undefined
       const childPermission = deriveSubagentSessionPermission({
         parentSessionPermission: parent.permission ?? [],
         subagent: next,
@@ -214,7 +219,10 @@ export const TaskTool = Tool.define(
       })
 
       const runTask = Effect.fn("TaskTool.runTask")(function* () {
-        const parts = yield* ops.resolvePromptParts(params.prompt)
+        const resolved = yield* ops.resolvePromptParts(
+          params.prompt,
+          Permission.merge(yield* agent.rules(next), nextSession.permission ?? []),
+        )
         const result = yield* ops.prompt({
           messageID: MessageID.ascending(),
           sessionID: nextSession.id,
@@ -224,7 +232,7 @@ export const TaskTool = Tool.define(
           },
           variant: next.model ? undefined : variant,
           agent: next.name,
-          parts,
+          ...resolved,
           checkTaskProvider: (providerID) =>
             checkTaskProvider(providerID).pipe(
               Effect.tapError(() =>

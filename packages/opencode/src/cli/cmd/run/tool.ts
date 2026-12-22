@@ -931,10 +931,12 @@ function permEdit(p: ToolPermissionProps<typeof EditTool>): ToolPermissionInfo {
 
 function permRead(p: ToolPermissionProps<typeof ReadTool>): ToolPermissionInfo {
   const file = p.input.filePath || p.patterns[0] || ""
+  // The file has another name on the disk, such as the target of a link.
+  const real = p.patterns[1]
   return {
     icon: "→",
     title: `Read ${toolPath(file, { home: true })}`,
-    lines: file ? [`Path: ${toolPath(file, { home: true })}`] : [],
+    lines: [...(file ? [`Path: ${toolPath(file, { home: true })}`] : []), ...(real ? [`On disk: ${real}`] : [])],
   }
 }
 
