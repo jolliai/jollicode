@@ -15,8 +15,9 @@
  *   command substitutions included, before every command. All of them, and `BASH_XTRACEFD`, are removed unless Jolli
  *   Code started with the same value (as an HPC login's Lmod sets `BASH_ENV` and `BASH_FUNC_module%%`), as is every
  *   other variable below that runs code first: a plugin can add or change none of them. One that names a file by a
- *   relative path is removed even then ({@link fromCwd}): it is read from the working directory. Built with
- *   `SSH_SOURCE_BASHRC` (Debian's, Ubuntu's and macOS's are), it also reads `~/.bashrc` when `SSH_CLIENT` is set and
+ *   relative path is removed even then ({@link fromCwd}), as it is read from the working directory, and so is one that
+ *   names a path the agent can write ({@link named}), judged as a `PATH` entry a plugin adds is. Built with
+ *   `SSH_SOURCE_BASHRC` (Debian's, Ubuntu's and macOS's are), bash also reads `~/.bashrc` when `SSH_CLIENT` is set and
  *   it takes itself for the top-level shell, as it does with no `SHLVL`, one it cannot parse, or one of 999 or more,
  *   which it resets to 1; so `SHLVL` is always 1. `ENV` is kept: no shell reads it when not interactive, and a project
  *   may use it as its own setting. So are variables that load code into a program (`LD_PRELOAD`, `GIT_CONFIG_*`): the
@@ -31,26 +32,26 @@
  *   started with.
  * - The guard reads as sending nothing only a closed set of programs: shell builtins, `ls`, `cat`, `grep`, `find`,
  *   `curl -q`, `wget --no-config`, and the version queries of `git` and of the shells its table names, GNU `parallel`
- *   (a Perl script) and PowerShell among them. Every search list those programs or their loaders read is read as
- *   `PATH` is ({@link LISTS}), and left out when nothing is left of it: an empty or relative entry there is the working
- *   directory too. ksh's `FPATH`, where it looks for a function when `PATH` has no such program, is one of them. What
- *   OpenSSL loads code from (`OPENSSL_CONF` and the rest), which `curl` reads, is removed as `BASH_ENV` is, and so is
- *   the student's own configuration unless it is outside the project and holds only what {@link inertOpenssl} knows. A
- *   program
- *   the guard comes to read must have its own lists added here. Lists no such program reads,
- *   such as `PYTHONPATH` or `NODE_PATH`, are kept as the student set them. Perl's `PERL5OPT` and
- *   `PERL_USE_UNSAFE_INC`, which can make `parallel --version` load a module from the project, are removed, as are
- *   the .NET host's startup hooks and the runtime's profiler; and when a plugin moved `HOME` or an XDG home,
- *   PowerShell's configuration and module homes (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`) are put where Jolli Code started,
- *   whatever the shell, as `pwsh --version` runs under any of them. A plugin that moved `HOME` into a sandbox so finds
- *   git's and npm's configuration written where the student's own is.
+ *   (a Perl script) and PowerShell among them. Every search list those programs or their loaders read is read as `PATH`
+ *   is ({@link LISTS}), but for keeping what Jolli Code started with inside the project ({@link startupEntries}), and
+ *   left out when nothing is left of it: an empty or relative entry there is the working directory too. ksh's `FPATH`,
+ *   where it looks for a function when `PATH` has no such program, is one of them. What OpenSSL loads code from
+ *   (`OPENSSL_CONF` and the rest), which `curl` reads, is removed as `BASH_ENV` is, and so is the student's own
+ *   configuration unless it is outside the project and holds only what {@link inertOpenssl} knows. A program the guard
+ *   comes to read must have its own lists added here. Lists no such program reads, such as `PYTHONPATH` or `NODE_PATH`,
+ *   are kept as the student set them. Perl's `PERL5OPT` and `PERL_USE_UNSAFE_INC`, which can make `parallel --version`
+ *   load a module from the project, are removed, as are the .NET host's startup hooks and what else loads code as .NET
+ *   starts ({@link RUNTIME}); and when a plugin moved `HOME` or an XDG home, PowerShell's configuration and module
+ *   homes (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`) are put where Jolli Code started, whatever the shell, as
+ *   `pwsh --version` runs under any of them. A plugin that moved `HOME` into a sandbox so finds git's and npm's
+ *   configuration written where the student's own is.
  * - An entry whose meaning depends on who reads it, or that has many names (on Linux anything a name or a link of it
- *   leads under `/proc` or `/dev`; on Windows a share, a `\\?\` path or a short name), is never taken unless Jolli
- *   Code started with it: Jolli Code cannot tell from its own process what the shell would find there. When the
- *   project or the working directory is itself named so, no entry is taken that Jolli Code did not start with. So is
- *   an entry on macOS that is not there yet and has another spelling ({@link respelled}), and one on a Windows drive
- *   that is mapped or not there, which the agent can map onto the project ({@link fixedDrive}). On Linux a directory
- *   is known by its device and inode too, as the project may be where case is ignored ({@link keys}).
+ *   leads under `/proc` or `/dev`; on Windows a share, a `\\?\` path or a short name), is never taken unless the `PATH`
+ *   Jolli Code started with held it: Jolli Code cannot tell from its own process what the shell would find there. When
+ *   the project or the working directory is itself named so, no other entry is taken. So is an entry on macOS that is
+ *   not there yet and has another spelling ({@link respelled}), and one on a Windows drive that is mapped or not there,
+ *   which the agent can map onto the project ({@link fixedDrive}). On Linux a directory is known by its device and
+ *   inode too, as the project may be where case is ignored ({@link keys}).
  * - An entry is judged when the command starts, but the agent can change later what it leads to: one that passes
  *   through any name the agent can replace, such as a link in the project that leads out of it, is not taken either.
  * - Every entry and variable removed leaves a debug line in the log.
@@ -97,17 +98,39 @@ const RUNS_FIRST = new Set([
 ])
 
 /**
- * The .NET runtimes' profiler settings (`CORECLR_PROFILER_PATH_64` for .NET, `COR_PROFILER_PATH` for the .NET
- * Framework that Windows PowerShell runs on), which load a library as it starts, and `DOTNET_ROOT`, from which a
- * PowerShell installed as a .NET tool loads its runtime.
+ * What else loads a library or an assembly as .NET starts, each name as .NET spells it and in upper case, as Windows is
+ * matched here: the runtimes' profiler settings (`CORECLR_PROFILER_PATH_64` for .NET, which .NET 11 reads as
+ * `DOTNET_PROFILER_PATH_64` first, `COR_PROFILER_PATH` for the .NET Framework that Windows PowerShell runs on); the
+ * garbage collector `DOTNET_GCPath` or `DOTNET_GCName` names, and the sockets `DOTNET_DiagnosticPorts` does, where who
+ * answers can have a profiler loaded (`COMPlus_` is the older prefix of these three); the directories of assemblies
+ * `DOTNET_SHARED_STORE` and `CORE_SERVICING` name; and `DOTNET_ROOT`, from which a PowerShell installed as a .NET tool,
+ * or any program .NET built, loads its runtime. The `dotnet` command never reads that one: it loads the runtime beside
+ * itself. `DOTNET_JitName` and `DOTNET_AltJitName` are not here: .NET 6 to 10 look for both beside the runtime, and
+ * refuse one with a `/` in it, or on Windows a `\` or a `:` (`ValidateJitName` in the runtime's `vm/codeman.cpp`, since
+ * 9 `ValidateModuleName` in `utilcode/util.cpp`).
+ *
+ * Accepted: a .NET program also opens a diagnostic port of its own in the temporary directory, where a program of the
+ * agent's that already runs can have a profiler loaded. Turning that off (`DOTNET_EnableDiagnostics=0`) would keep
+ * `dotnet-trace`, `dotnet-counters` and `dotnet-dump` from every program this tool starts.
  */
-const RUNTIME = /^(CORECLR_|COR_|DOTNET_ROOT)/
+const RUNTIME =
+  /^(CORECLR_|COR_|DOTNET_(ROOT|PROFILER|ENABLE_PROFILING|(ENABLE_)?NOTIFICATION_PROFILERS|SHARED_STORE$)|(DOTNET|COMPlus|COMPLUS)_(GCPath|GCPATH|GCName|GCNAME|DiagnosticPorts|DIAGNOSTICPORTS)$|CORE_SERVICING$)/
 
 /** Those of the variables above whose whole value is the path of one file or directory. */
-const ONE_PATH = /^(BASH_ENV|DOTNET_ROOT.*|(CORECLR|COR)_PROFILER_PATH.*|OPENSSL_.*)$/
+const ONE_PATH =
+  /^(BASH_ENV|DOTNET_ROOT.*|(CORECLR|COR|DOTNET)_PROFILER_PATH.*|(DOTNET|COMPlus|COMPLUS)_(GCPath|GCPATH)|CORE_SERVICING|OPENSSL_.*)$/
 
 /** Those whose value is a list of paths, split at the platform's delimiter. */
-const MANY_PATHS = /^DOTNET_(STARTUP_HOOKS|ADDITIONAL_DEPS)$/
+const MANY_PATHS = /^DOTNET_(STARTUP_HOOKS|ADDITIONAL_DEPS|SHARED_STORE)$/
+
+/** Those whose value is a list of `path={guid}`, split at `;` on every platform, whatever ends the name (`_64`). */
+const PROFILER_LIST = /^(CORECLR|DOTNET)_NOTIFICATION_PROFILERS/
+
+/** The one never kept, wherever its sockets or pipes are: one that is not there yet is any program's to make first. */
+const PORTS = /^(DOTNET|COMPlus|COMPLUS)_(DiagnosticPorts|DIAGNOSTICPORTS)$/
+
+/** The one whose value is a file looked for beside the runtime, which up to .NET 8 may leave that directory (`../`). */
+const GC_NAME = /^(DOTNET|COMPlus|COMPLUS)_(GCName|GCNAME)$/
 
 /**
  * The options in `PERL5OPT`, each with or without its `-` as Perl reads them, that load nothing from the working
@@ -115,13 +138,13 @@ const MANY_PATHS = /^DOTNET_(STARTUP_HOOKS|ADDITIONAL_DEPS)$/
  * must be absolute. Any other is not taken: a module may look in the working directory on its own (`-Mblib`), or add
  * what it is given to `@INC` (`-Mlocal::lib=perl5`).
  */
-const PERL_OPTION = /^(-?[wWUtT]|-?[mM]-?(strict|warnings|utf8)|-?(I|[mM]lib=)(?<dirs>.+))?$/
+const PERL_OPTION = /^(-?[wWUtT]|-?[mM]-?(strict|warnings|utf8)|-?(?<flag>I|[mM]lib=)(?<dirs>.+))?$/
 
 /**
  * The lists of libraries a loader puts into every program. The agent cannot set them, so they are kept, but for a file
- * it can write: one read from the working directory, or one in a directory of its own that Jolli Code did not start
- * with. A bare name glibc looks up in the library directories, dyld in the working directory too. `$ORIGIN` for the one
- * and `@loader_path` for the other are where a program is, and each reads the other's as a directory of that name.
+ * it can write: one read from the working directory, or one in a directory of its own, whoever set it. A bare name
+ * glibc looks up in the library directories, dyld in the working directory too. `$ORIGIN` for the one and
+ * `@loader_path` for the other are where a program is, and each reads the other's as a directory of that name.
  */
 const PRELOADS: Readonly<Record<string, { readonly split: RegExp; readonly elsewhere: RegExp }>> = {
   LD_PRELOAD: { split: /[: ]+/, elsewhere: /^([^/]+$|\$ORIGIN\b|\$\{ORIGIN\})/ },
@@ -205,7 +228,7 @@ export function args(name: string, command: string) {
 
 /**
  * `input` without the variables that make a shell run code first, with `SHLVL` at 1, and with only those entries of
- * each search list a program the agent wrote cannot be found in: absolute, and either in the same list Jolli Code
+ * each search list a program the agent wrote cannot be found in: absolute, and either in the `PATH` Jolli Code
  * started with or not a directory `writable` says the agent writes freely. `PATH` gets the system's own directories
  * when none is left; any other list is left out.
  */
@@ -215,17 +238,21 @@ export function env(
 ): NodeJS.ProcessEnv {
   // Windows reads a variable's name in any case: every spelling is one variable, and the last one set (a plugin's,
   // after Jolli Code's own) is the one it holds.
-  const nameOf = (key: string) => (opts.platform === "win32" ? key.toUpperCase() : key)
+  const nameOf = (key: string) => spelledAs(key, opts.platform)
   const lists = listsOf(input, opts.platform)
   const startup = opts.startup ?? startupEnv
   const kept = Object.entries(input).filter(([key, value]) => {
     const name = nameOf(key)
     const runsFirst = RUNS_FIRST.has(name) || RUNTIME.test(name) || EXPORTED_FUNCTION.test(name)
     // One the student started Jolli Code with is theirs, and no plugin's: kept as it is, unless the agent can write
-    // what it names wherever the command runs.
+    // what it names.
     if (runsFirst)
       return (
-        value !== undefined && valueOf(startup, key, opts.platform) === value && !fromCwd(name, value, opts.platform)
+        value !== undefined &&
+        !PORTS.test(name) &&
+        valueOf(startup, key, opts.platform) === value &&
+        !fromCwd(name, value, opts.platform) &&
+        !named(name, value, opts.platform).some(opts.writable)
       )
     return name !== "SHLVL" && !lists.includes(name)
   })
@@ -254,21 +281,53 @@ export function env(
 /**
  * Whether the variable `name`, one that runs code first, may name by `value` something read from the working directory:
  * a relative path, or one bash would still expand (`$HOME/.bashenv`, `/$PWD/.bashenv`); any option of Perl's but those
- * {@link PERL_OPTION} knows; or the `.` that `PERL_USE_UNSAFE_INC=1` puts in `@INC`.
+ * {@link PERL_OPTION} knows; the `.` that `PERL_USE_UNSAFE_INC=1` puts in `@INC`; or a {@link GC_NAME} with a directory
+ * in it, which leads from wherever the runtime is.
  */
 function fromCwd(name: string, value: string, platform: NodeJS.Platform) {
   if (name === "PERL_USE_UNSAFE_INC") return value === "1"
-  if (name === "PERL5OPT")
-    return value.split(/\s+/).some((option) => {
-      const match = option.match(PERL_OPTION)
-      const dirs = match?.groups?.dirs
-      return !match || dirs?.split(",").some((dir) => !absolute(dir, platform))
-    })
+  if (name === "PERL5OPT" && value.split(/\s+/).some((option) => !PERL_OPTION.test(option))) return true
   if (name === "BASH_ENV" && /[$`]/.test(value)) return true
-  // Git Bash reads `/etc/…` from its own root.
-  if (name === "BASH_ENV" && value.startsWith("/")) return false
-  const paths = ONE_PATH.test(name) ? [value] : MANY_PATHS.test(name) ? value.split(delimiterOf(platform)) : []
-  return paths.some((file) => file !== "" && !absolute(file, platform))
+  if (GC_NAME.test(name) && /[\\/]/.test(value)) return true
+  return named(name, value, platform).some((file) => !absolute(file, platform))
+}
+
+/**
+ * The files and directories the variable `name`, one that runs code first, names by `value`; none for a variable that
+ * names no file, and none for `/dev/null`, a common way to have none, which Linux would find {@link uncertain}.
+ */
+function named(name: string, value: string, platform: NodeJS.Platform): string[] {
+  if (name === "PERL5OPT")
+    return value.split(/\s+/).flatMap((option) => {
+      const groups = option.match(PERL_OPTION)?.groups
+      if (!groups?.dirs) return []
+      // `-Mlib=` splits what it is given at commas; `-I` does not, and its pieces are asked about to be safe.
+      return [...(groups.flag === "I" ? [groups.dirs] : []), ...groups.dirs.split(",")]
+    })
+  if (platform === "win32" && name === "BASH_ENV" && /^\/(?!\/)/.test(value)) return gitBash(value)
+  const files = ONE_PATH.test(name)
+    ? [value]
+    : MANY_PATHS.test(name)
+      ? value.split(delimiterOf(platform))
+      : PROFILER_LIST.test(name)
+        ? // .NET skips any `=` before the path.
+          value.split(";").map((item) => item.replace(/^=+/, "").replace(/=.*$/, ""))
+        : []
+  return files.filter((file) => file !== "" && (platform === "win32" || file !== "/dev/null"))
+}
+
+/**
+ * What Git Bash reads the absolute `file` as: `/c/proj` is on a drive, and `/etc` and `/usr` are in the directory bash
+ * itself is installed in (MSYS2's and Cygwin's too), so none is named: whoever can write there can replace bash. Any
+ * other is left as it is, which Windows does not read as absolute: `/tmp` is the student's temporary directory, and
+ * `/proc/self/cwd` the working directory. So is one with a backslash, which makes Git Bash read the whole of it as a
+ * Windows path: `/usr/..\proj` is on the drive of the working directory.
+ */
+function gitBash(file: string) {
+  if (file.includes("\\")) return [file]
+  const folded = path.posix.normalize(file)
+  if (/^\/(etc|usr)\//.test(folded)) return []
+  return [folded.replace(/^\/([A-Za-z])\//, "$1:/")]
 }
 
 /** The libraries the variable `key` of `input` preloads, when it is one of {@link PRELOADS}. */
@@ -284,9 +343,8 @@ function preloaded(
   opts: Options & { readonly writable: (file: string) => boolean },
 ) {
   const files = preloads({ [key]: value }, key, opts.platform)
-  const startup = preloads(opts.startup ?? startupEnv, key, opts.platform)
   const kept = files.filter((file) =>
-    file.startsWith("/") ? startup.includes(file) || !opts.writable(file) : PRELOADS[key].elsewhere.test(file),
+    file.startsWith("/") ? !opts.writable(file) : PRELOADS[key].elsewhere.test(file),
   )
   if (kept.length === files.length) return [[key, value] as const]
   return kept.length === 0 ? [] : [[key, kept.join(":")] as const]
@@ -396,15 +454,15 @@ function powershellHomes(input: NodeJS.ProcessEnv, opts: Options) {
 }
 
 /**
- * The absolute entries of `input`'s search lists, and the libraries it preloads, whether the agent writes in decides:
- * those not in the same list Jolli Code started with. {@link isolate} reads each through its links before {@link env} asks about it.
+ * What whether the agent writes there decides about, each an absolute path: the entries of `input`'s search lists, but
+ * those `PATH` had when Jolli Code started, the libraries it preloads, and what its variables that run code
+ * first name. {@link isolate} reads each through its links before {@link env} asks about it.
  */
 export function checked(input: NodeJS.ProcessEnv, opts: Options) {
-  const startup = opts.startup ?? startupEnv
-  const libraries = Object.keys(PRELOADS).flatMap((key) => {
-    const kept = preloads(startup, key, opts.platform)
-    return preloads(input, key, opts.platform).filter((file) => file.startsWith("/") && !kept.includes(file))
-  })
+  const files = Object.entries(input).flatMap(([key, value]) => [
+    ...preloads(input, key, opts.platform),
+    ...named(spelledAs(key, opts.platform), value ?? "", opts.platform),
+  ])
   const dirs = listsOf(input, opts.platform).flatMap((name) => {
     const kept = startupEntries(name, opts)
     return entries(name, valueOf(input, name, opts.platform) ?? "", opts.platform)
@@ -414,7 +472,7 @@ export function checked(input: NodeJS.ProcessEnv, opts: Options) {
         return dir === undefined ? [] : [dir]
       })
   })
-  return [...dirs, ...libraries]
+  return [...dirs, ...files.filter((file) => absolute(file, opts.platform))]
 }
 
 /**
@@ -561,7 +619,7 @@ export const isolate = Effect.fnUntraced(function* (
   ]
   const conf = valueOf(input, "OPENSSL_CONF", opts.platform)
   const trails = new Map(
-    yield* Effect.forEach([...checked(input, opts), ...(conf && absolute(conf, opts.platform) ? [conf] : [])], (dir) =>
+    yield* Effect.forEach(checked(input, opts), (dir) =>
       fixedDrive(dir, native, opts.platform).pipe(
         Effect.flatMap((fixed) => (fixed ? trail(fs, dir, opts.platform) : Effect.succeed(undefined))),
         Effect.map((found) => [dir, found] as const),
@@ -702,6 +760,11 @@ function fixedDrive(dir: string, native: (file: string) => Promise<string>, plat
   )
 }
 
+/** `key` as a variable's name is matched here: in upper case on Windows, which reads it in any. */
+function spelledAs(key: string, platform: NodeJS.Platform) {
+  return platform === "win32" ? key.toUpperCase() : key
+}
+
 /** The value of `name`; on Windows, of the last of its spellings set, as {@link env} keeps it. */
 function valueOf(input: NodeJS.ProcessEnv, name: string, platform: NodeJS.Platform) {
   if (platform !== "win32") return input[name]
@@ -727,7 +790,7 @@ function isList(name: string, platform: NodeJS.Platform) {
 function listsOf(input: NodeJS.ProcessEnv, platform: NodeJS.Platform) {
   const names = Object.keys(input)
     .filter((name) => isList(name, platform))
-    .map((name) => (platform === "win32" ? name.toUpperCase() : name))
+    .map((name) => spelledAs(name, platform))
   return [...new Set(["PATH", ...names])]
 }
 
@@ -758,7 +821,7 @@ function dirOf(entry: string, opts: Options) {
  * `/dev` (`/dev/fd` is `/proc/self/fd`), however spelled; on Windows, anything but a path on a drive (a share, `\\?\`,
  * `\\.\`, each of which has many names for one place), and one with a name Windows reads as another: a short name
  * (`PROJEC~1`, which `realpath` need not spell out) or one ending in a dot or a space, which Windows drops. Such an
- * entry is never taken unless Jolli Code started with it.
+ * entry is never taken unless the `PATH` Jolli Code started with held it.
  */
 function uncertain(dir: string, platform: NodeJS.Platform) {
   if (platform === "win32")
@@ -771,8 +834,13 @@ function uncertain(dir: string, platform: NodeJS.Platform) {
   return ["/proc", "/dev"].some((top) => spelled === top || spelled.startsWith(`${top}/`))
 }
 
-/** The entries of `name` Jolli Code started with, which the student set up. */
+/**
+ * The entries of `name` kept wherever they are, as Jolli Code started with them: those of `PATH` alone, for a virtual
+ * environment or a project `bin` the student set up. In any other list one the agent can write in is left out, whoever
+ * set it, as a library to preload is.
+ */
 function startupEntries(name: string, opts: Options) {
+  if (name !== "PATH") return new Set<string>()
   return new Set(entries(name, valueOf(opts.startup ?? startupEnv, name, opts.platform) ?? "", opts.platform))
 }
 

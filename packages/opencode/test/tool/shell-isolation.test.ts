@@ -210,14 +210,14 @@ describe("ShellIsolation.env", () => {
     expect(env.Path).toBe('C:\\Windows\\system32;"C:\\Program Files\\Git\\cmd"')
   })
 
-  test("filters PowerShell's module path against the one Jolli Code started with, and leaves it out when empty", () => {
+  test("filters PowerShell's module path, what Jolli Code started with included, and leaves it out when empty", () => {
     const writable = (dir: string) => dir.startsWith("/proj")
     const kept = ShellIsolation.env(
       { PSModulePath: "/proj/modules:/proj/student:/opt/microsoft/powershell/Modules:." },
-      // `/proj/student` was there at start, under the module path, never under `PATH`.
+      // Both were there at start, one of them under `PATH`, which says nothing about modules.
       { platform: "linux", writable, startup: { PSModulePath: "/proj/student", PATH: "/proj/modules" } },
     )
-    expect(kept.PSModulePath).toBe("/proj/student:/opt/microsoft/powershell/Modules")
+    expect(kept.PSModulePath).toBe("/opt/microsoft/powershell/Modules")
     const none = ShellIsolation.env({ PSModulePath: "/proj/modules" }, { platform: "linux", writable, startup: bare })
     expect(none).not.toHaveProperty("PSModulePath")
   })
@@ -323,6 +323,15 @@ describe("ShellIsolation.env", () => {
         COR_PROFILER_PATH: "profiler.dll",
         DOTNET_ROOT_X64: "/p/dotnet",
         DOTNET_ROOT: "/usr/share/dotnet",
+        DOTNET_PROFILER: "{00000000-0000-0000-0000-000000000000}",
+        DOTNET_ENABLE_PROFILING: "1",
+        DOTNET_GCPath: "/p/libgc.so",
+        DOTNET_GCName: "libclrgc.so",
+        DOTNET_DiagnosticPorts: "/p/diag.sock",
+        DOTNET_SHARED_STORE: "/p/store",
+        CORE_SERVICING: "/p/servicing",
+        // Loads nothing.
+        DOTNET_CLI_TELEMETRY_OPTOUT: "1",
       },
       // The runtime the student started Jolli Code with stays; one a plugin pointed elsewhere does not.
       { platform: "linux", writable: nothingWritable, startup: { DOTNET_ROOT: "/usr/share/dotnet" } },
@@ -330,6 +339,11 @@ describe("ShellIsolation.env", () => {
     expect(posix).not.toHaveProperty("DOTNET_STARTUP_HOOKS")
     expect(posix).not.toHaveProperty("DOTNET_ADDITIONAL_DEPS")
     expect(Object.keys(posix).filter((key) => /^(COR|DOTNET_ROOT)/.test(key))).toEqual(["DOTNET_ROOT"])
+    expect(
+      Object.keys(posix)
+        .filter((key) => key.startsWith("DOTNET_"))
+        .sort(),
+    ).toEqual(["DOTNET_CLI_TELEMETRY_OPTOUT", "DOTNET_ROOT"])
     expect(posix.DOTNET_ROOT).toBe("/usr/share/dotnet")
     const windows = ShellIsolation.env(
       { dotnet_startup_hooks: "C:\\p\\hook.dll", Path: "C:\\Windows" },
@@ -375,6 +389,10 @@ describe("ShellIsolation.env", () => {
       DOTNET_STARTUP_HOOKS: "/opt/hook.dll:hook.dll",
       DOTNET_ROOT: "dotnet",
       CORECLR_PROFILER_PATH_64: "profiler.so",
+      CORECLR_NOTIFICATION_PROFILERS: "/opt/a.so={1};profiler.so={2}",
+      DOTNET_GCPath: "libgc.so",
+      DOTNET_SHARED_STORE: "/opt/store:store",
+      CORE_SERVICING: "servicing",
       PERL5OPT: "-Mstrict -Ilib",
       PERL_USE_UNSAFE_INC: "1",
     }
@@ -490,6 +508,139 @@ describe("ShellIsolation.env", () => {
     expect(ShellIsolation.env(windows, { platform: "win32", writable: nothingWritable, startup: windows })).toEqual({
       ...windows,
       SHLVL: "1",
+    })
+  })
+
+  describe("a variable Jolli Code started with that names a path the agent can write", () => {
+    const inside = (platform: NodeJS.Platform, root: string) => (file: string) =>
+      ShellIsolation.within(file, [root], platform)
+    const posix = (name: string, value: string) =>
+      ShellIsolation.env(
+        { [name]: value },
+        { platform: "linux", writable: inside("linux", "/proj"), startup: { [name]: value } },
+      )[name]
+    const windows = (name: string, value: string) =>
+      ShellIsolation.env(
+        { [name]: value },
+        { platform: "win32", writable: inside("win32", "C:\\proj"), startup: { [name]: value } },
+      )[name]
+
+    test.each([
+      ["BASH_ENV", "/proj/env.sh", "/opt/env.sh"],
+      ["PERL5OPT", "-I/proj/lib -Mstrict", "-I/opt/lib -Mstrict"],
+      ["PERL5OPT", "-Mlib=/opt/lib,/proj/lib", "-Mlib=/opt/lib,/usr/lib"],
+      ["DOTNET_ROOT", "/proj/.dotnet", "/home/student/.dotnet"],
+      ["DOTNET_ROOT_X64", "/proj/.dotnet", "/usr/share/dotnet"],
+      ["DOTNET_STARTUP_HOOKS", "/opt/a.dll:/proj/b.dll", "/opt/a.dll:/opt/b.dll"],
+      ["DOTNET_ADDITIONAL_DEPS", "/opt/deps:/proj/deps", "/opt/deps:/usr/deps"],
+      ["CORECLR_PROFILER_PATH", "/proj/p.so", "/opt/p.so"],
+      ["CORECLR_PROFILER_PATH_64", "/proj/p.so", "/opt/p.so"],
+      ["CORECLR_NOTIFICATION_PROFILERS", "/opt/a.so={1};/proj/b.so={2}", "/opt/a.so={1};/opt/b.so={2}"],
+      ["COR_PROFILER_PATH", "/proj/p.dll", "/opt/p.dll"],
+      // .NET 11 reads its own prefix before `CORECLR_`.
+      ["DOTNET_PROFILER_PATH_ARM64", "/proj/p.so", "/opt/p.so"],
+      ["DOTNET_NOTIFICATION_PROFILERS_64", "/opt/a.so={1};/proj/b.so={2}", "/opt/a.so={1};/opt/b.so={2}"],
+      // .NET skips an `=` before the path.
+      ["CORECLR_NOTIFICATION_PROFILERS", "=/proj/p.so={1}", "=/opt/p.so={1}"],
+      ["DOTNET_NOTIFICATION_PROFILERS", "/opt/a.so={1};==/proj/p.so={2}", "/opt/a.so={1};==/opt/p.so={2}"],
+      ["DOTNET_GCPath", "/proj/libgc.so", "/opt/libgc.so"],
+      // Read from beside the runtime, and up to .NET 8 through any `..` in it.
+      ["DOTNET_GCName", "../../../../proj/libgc.so", "libclrgc.so"],
+      ["COMPlus_GCName", "../../../../proj/libgc.so", "libclrgc.so"],
+      ["COMPlus_GCPath", "/proj/libgc.so", "/opt/libgc.so"],
+      ["DOTNET_SHARED_STORE", "/opt/store:/proj/store", "/opt/store:/usr/store"],
+      ["CORE_SERVICING", "/proj/servicing", "/opt/coreservicing"],
+      ["OPENSSL_CONF_INCLUDE", "/proj/conf.d", "/opt/conf.d"],
+      ["OPENSSL_ENGINES", "/proj/engines", "/opt/engines"],
+      ["OPENSSL_MODULES", "/proj/modules", "/opt/modules"],
+    ])("drops %s when it is %s, and keeps %s", (name, planted, theirs) => {
+      expect(posix(name, planted)).toBeUndefined()
+      expect(posix(name, theirs)).toBe(theirs)
+    })
+
+    test("takes an -I whole, as Perl does, whose directory may have a comma in its name", () => {
+      const vars = { PERL5OPT: "-I/a,/b/lib" }
+      const kept = (root: string) =>
+        "PERL5OPT" in ShellIsolation.env(vars, { platform: "linux", writable: inside("linux", root), startup: vars })
+      expect(kept("/a,")).toBe(false)
+      expect(kept("/c")).toBe(true)
+    })
+
+    test.each(["LD_PRELOAD", "LD_AUDIT", "DYLD_INSERT_LIBRARIES"])("leaves that library out of %s", (name) => {
+      expect(posix(name, "/proj/hook.so:/opt/lib/a.so")).toBe("/opt/lib/a.so")
+      expect(posix(name, "/proj/hook.so")).toBeUndefined()
+    })
+
+    test.each([
+      "LD_LIBRARY_PATH",
+      "GCONV_PATH",
+      "LOCPATH",
+      "DYLD_LIBRARY_PATH",
+      "DYLD_FALLBACK_FRAMEWORK_PATH",
+      "PERL5LIB",
+      "PERLLIB",
+      "FPATH",
+      "PSModulePath",
+    ])("leaves that entry out of %s, and out of PATH never", (name) => {
+      expect(posix(name, "/proj/lib:/opt/lib")).toBe("/opt/lib")
+      expect(posix(name, "/proj/lib")).toBeUndefined()
+      expect(posix("PATH", "/proj/.venv/bin:/usr/bin")).toBe("/proj/.venv/bin:/usr/bin")
+    })
+
+    test("leaves that entry out of PowerShell's module path on Windows, and out of PATH never", () => {
+      expect(windows("PSModulePath", "C:\\proj\\Modules;C:\\Modules")).toBe("C:\\Modules")
+      expect(windows("Path", "C:\\proj\\bin;C:\\Windows")).toBe("C:\\proj\\bin;C:\\Windows")
+    })
+
+    test("drops a BASH_ENV with a backslash after a `/` on Windows, which Git Bash reads as a Windows path", () => {
+      expect(windows("BASH_ENV", "/usr/..\\proj\\env.sh")).toBeUndefined()
+      expect(windows("BASH_ENV", "/etc/..\\proj\\env.sh")).toBeUndefined()
+      expect(windows("BASH_ENV", "/etc/bash.env")).toBe("/etc/bash.env")
+    })
+
+    test("drops .NET's diagnostic ports wherever they are, as any program may be the one that answers", () => {
+      expect(posix("DOTNET_DiagnosticPorts", "/tmp/diag.sock,connect,suspend")).toBeUndefined()
+      expect(posix("COMPlus_DiagnosticPorts", "/run/diag.sock")).toBeUndefined()
+      expect(windows("DOTNET_DiagnosticPorts", "monitor,connect")).toBeUndefined()
+      expect(windows("DOTNET_DiagnosticPorts", "C:\\tools\\monitor")).toBeUndefined()
+    })
+
+    test("drops a .NET collector named with a directory on Windows", () => {
+      expect(windows("DOTNET_GCName", "..\\..\\proj\\gc.dll")).toBeUndefined()
+      expect(windows("DOTNET_GCName", "clrgc.dll")).toBe("clrgc.dll")
+    })
+
+    test("reads a .NET variable's name in any case on Windows", () => {
+      expect(windows("DOTNET_GCPath", "C:\\proj\\gc.dll")).toBeUndefined()
+      expect(windows("complus_gcpath", "C:\\proj\\gc.dll")).toBeUndefined()
+      expect(windows("DOTNET_GCPath", "C:\\tools\\gc.dll")).toBe("C:\\tools\\gc.dll")
+    })
+
+    test("drops a DOTNET_ROOT on Windows under each of its names", () => {
+      expect(windows("DOTNET_ROOT(x86)", "C:\\proj\\.dotnet")).toBeUndefined()
+      expect(windows("dotnet_root", "c:/Proj/.dotnet")).toBeUndefined()
+      expect(windows("DOTNET_ROOT", "C:\\Program Files\\dotnet")).toBe("C:\\Program Files\\dotnet")
+    })
+
+    test("keeps /dev/null, which names no file", () => {
+      expect(posix("BASH_ENV", "/dev/null")).toBe("/dev/null")
+    })
+
+    test("reads a BASH_ENV on Windows as Git Bash does", () => {
+      const planted = [
+        "C:\\proj\\env.sh",
+        "/c/proj/env.sh",
+        "/C/Proj/env.sh",
+        "/etc/../c/proj/env.sh",
+        "/usr/lib/../../c/proj/env.sh",
+        "/usr//../c/proj/env.sh",
+      ]
+      // Neither is Git's own directory: the student's temporary files, and the working directory.
+      expect(
+        [...planted, "/tmp/env.sh", "/proc/self/cwd/env.sh"].filter((value) => windows("BASH_ENV", value)),
+      ).toEqual([])
+      const theirs = ["C:\\tools\\env.sh", "/c/tools/env.sh", "/etc/bash.env", "/usr/share/env.sh"]
+      expect(theirs.filter((value) => windows("BASH_ENV", value) !== value)).toEqual([])
     })
   })
 
@@ -848,6 +999,20 @@ describe.skipIf(process.platform === "win32")("ShellIsolation.real and isolate",
       }),
   )
 
+  it.live("drops a BASH_ENV on a share on Windows, which `//etc` is and `/etc` is not", () =>
+    Effect.gen(function* () {
+      const at = yield* layout()
+      const kept = (BASH_ENV: string) =>
+        ShellIsolation.isolate(
+          at.files,
+          { BASH_ENV, Path: "C:\\Windows" },
+          { platform: "win32", roots: ["C:\\proj"], startup: { BASH_ENV, Path: "C:\\Windows" } },
+        ).pipe(Effect.map((env) => env.BASH_ENV))
+      expect(yield* kept("//etc/share/env.sh")).toBeUndefined()
+      expect(yield* kept("/etc//bash.env")).toBe("/etc//bash.env")
+    }),
+  )
+
   it.live("knows the project in another case on a Linux file system that ignores case, and only there", () =>
     Effect.gen(function* () {
       const at = yield* layout()
@@ -889,20 +1054,69 @@ describe.skipIf(process.platform === "win32")("ShellIsolation.real and isolate",
     }),
   )
 
-  it.live("drops a library to preload inside the project unless Jolli Code started with it", () =>
+  it.live("drops a library to preload inside the project, even one Jolli Code started with", () =>
     Effect.gen(function* () {
       const at = yield* layout()
-      const [theirs, planted, linked] = [
-        path.join(at.project, "bin", "started.so"),
-        path.join(at.project, "bin", "hook.so"),
-        path.join(at.link, "hook.so"),
-      ]
-      const env = yield* ShellIsolation.isolate(
-        at.files,
-        { LD_PRELOAD: `${theirs}:${planted}:${linked}:/opt/lib/a.so`, PATH: "/usr/bin" },
-        { platform, roots: [at.project], startup: { LD_PRELOAD: theirs, PATH: "/usr/bin" } },
-      )
-      expect(env.LD_PRELOAD).toBe(`${theirs}:/opt/lib/a.so`)
+      const planted = [path.join(at.project, "bin", "hook.so"), path.join(at.link, "hook.so")]
+      const vars = { LD_PRELOAD: [...planted, "/opt/lib/a.so"].join(":"), PATH: "/usr/bin" }
+      const from = (startup: NodeJS.ProcessEnv) =>
+        ShellIsolation.isolate(at.files, vars, { platform, roots: [at.project], startup }).pipe(
+          Effect.map((env) => env.LD_PRELOAD),
+        )
+      expect(yield* from(vars)).toBe("/opt/lib/a.so")
+      expect(yield* from({ PATH: "/usr/bin" })).toBe("/opt/lib/a.so")
+    }),
+  )
+
+  it.live("reads what a variable Jolli Code started with names through its links, as a PATH entry", () =>
+    Effect.gen(function* () {
+      const at = yield* layout()
+      const out = path.join(at.project, "out")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(path.join(at.tmp, "tools"))
+        // Leads out of the project, but the agent can point it back.
+        await fs.symlink(path.join(at.tmp, "tools"), out)
+      })
+      const kept = Effect.fnUntraced(function* (dir: string) {
+        const vars = {
+          BASH_ENV: path.join(dir, "env.sh"),
+          PERL5OPT: `-I${dir} -Mstrict`,
+          DOTNET_STARTUP_HOOKS: path.join(dir, "hook.dll"),
+          CORECLR_PROFILER_PATH: path.join(dir, "profiler.so"),
+          OPENSSL_MODULES: dir,
+          DOTNET_ROOT: dir,
+          DOTNET_SHARED_STORE: dir,
+          PERL5LIB: dir,
+          LD_LIBRARY_PATH: dir,
+        }
+        const env = yield* ShellIsolation.isolate(at.files, vars, { platform, roots: [at.project], startup: vars })
+        return Object.keys(vars).filter((name) => name in env)
+      })
+      expect(yield* kept(path.join(at.project, "lib"))).toEqual([])
+      expect(yield* kept(at.link)).toEqual([])
+      expect(yield* kept(path.join(at.tmp, "dangling"))).toEqual([])
+      expect(yield* kept(out)).toEqual([])
+      expect(yield* kept(path.join(at.tmp, "tools"))).toHaveLength(9)
+    }),
+  )
+
+  it.live("knows what a variable names in another case on a Linux file system that ignores case", () =>
+    Effect.gen(function* () {
+      const at = yield* layout()
+      const files: FileSystem.FileSystem = {
+        ...at.files,
+        readLink: () => at.files.readLink(path.join(at.tmp, "no-link")),
+        realPath: (file) => Effect.succeed(file),
+      }
+      const vars = { BASH_ENV: "/mnt/c/PROJ/env.sh", OPENSSL_MODULES: "/mnt/c/Tools", PATH: "/usr/bin" }
+      const env = yield* ShellIsolation.isolate(files, vars, {
+        platform: "linux",
+        roots: ["/mnt/c/proj"],
+        startup: vars,
+        identify: (dir) => Promise.resolve(dir.endsWith(".sh") ? undefined : dir.toLowerCase()),
+      })
+      expect(env).not.toHaveProperty("BASH_ENV")
+      expect(env.OPENSSL_MODULES).toBe("/mnt/c/Tools")
     }),
   )
 
