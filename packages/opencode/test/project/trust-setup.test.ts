@@ -6,6 +6,7 @@ import { ProjectTrust } from "@opencode-ai/core/project/trust"
 import { Effect } from "effect"
 import fs from "fs/promises"
 import path from "path"
+import { GlobalBus, type GlobalEvent } from "../../src/bus/global"
 import { TrustSetup } from "../../src/project/trust-setup"
 import { tmpdir } from "../fixture/fixture"
 import { registry } from "../fixture/registry"
@@ -119,6 +120,32 @@ describe("TrustSetup", () => {
       yield* TrustSetup.run(target(root))
       expect(npm.requests).toHaveLength(requests)
       expect(yield* Effect.promise(() => snapshot(root))).toEqual(files)
+    }),
+  )
+
+  it.live("says that it installs dependencies when that takes long", () =>
+    Effect.gen(function* () {
+      const steps: unknown[] = []
+      const listen = (event: GlobalEvent) => {
+        if (event.payload.type === "project.preparing") steps.push(event.payload.properties)
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => GlobalBus.on("event", listen)),
+        () => Effect.sync(() => GlobalBus.off("event", listen)),
+      )
+      const quick = yield* project({ "jollicode.json": `{"shell":"/bin/zsh"}` })
+      yield* decide(quick)
+      yield* TrustSetup.run(target(quick))
+      expect(steps).toEqual([])
+
+      const npm = yield* registry(() => Bun.sleep(1200).then(() => true))
+      const root = yield* project({ ".jollicode/plugin/a.ts": plugin, ".jollicode/.npmrc": npm.npmrc })
+      yield* decide(root)
+      yield* TrustSetup.run(target(root))
+      expect(steps).toEqual([
+        { directory: root, step: "installing" },
+        { directory: root, step: "done" },
+      ])
     }),
   )
 

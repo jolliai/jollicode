@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import path from "path"
 import type { ProjectTrustContent } from "@opencode-ai/core/project/trust-content"
 import { ProjectTrustItems } from "@opencode-ai/core/project/trust-items"
+import { ProjectTrustText } from "@opencode-ai/core/project/trust-text"
 
 const root = path.resolve("/project")
 
@@ -212,7 +213,7 @@ describe("ProjectTrustItems", () => {
   })
 
   test("escapes text that could disguise a command", () => {
-    expect(ProjectTrustItems.printable("a\u001b[2K\u202eb\r\n\u200bc é 中")).toBe(
+    expect(ProjectTrustText.printable("a\u001b[2K\u202eb\r\n\u200bc é 中")).toBe(
       "a\\u001b[2K\\u202eb\\u000d\\u000a\\u200bc é 中",
     )
   })

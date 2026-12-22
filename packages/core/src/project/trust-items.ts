@@ -26,7 +26,7 @@ export type Kind = typeof Kind.Type
 export const Item = Schema.Struct({
   kind: Kind,
   path: Schema.String,
-  /** The full command, address, package or field name. Untrusted text: pass it through `printable` before showing it. */
+  /** The full command, address, package or field name. Untrusted text: pass it through `ProjectTrustText.printable` before showing it. */
   detail: Schema.optional(Schema.String),
 })
 export type Item = typeof Item.Type
@@ -108,15 +108,6 @@ export function list(content: ProjectTrustContent.Content, target: ProjectTrustR
       }),
     ]
   })
-}
-
-/** Makes text from a project safe to show: nothing in it can move the cursor, hide itself or reorder what follows. */
-export function printable(text: string) {
-  return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) =>
-    Array.from({ length: character.length }, (_, index) => character.charCodeAt(index))
-      .map((code) => `\\u${code.toString(16).padStart(4, "0")}`)
-      .join(""),
-  )
 }
 
 function directoryFile(file: ProjectTrustContent.File, directories: readonly string[]) {

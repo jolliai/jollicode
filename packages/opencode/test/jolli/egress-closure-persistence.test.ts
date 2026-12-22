@@ -95,7 +95,7 @@ test("a refusal survives reopening SQLite until a new student message is visible
             [Npm.node, NpmTest.noop],
             [
               InstanceStore.bootstrapNode,
-              Layer.succeed(InstanceBootstrap.Service, { run: Effect.void, outdated: Effect.never }),
+              Layer.succeed(InstanceBootstrap.Service, { run: Effect.void, outdated: () => Effect.never }),
             ],
             [RuntimeFlags.node, RuntimeFlags.layer({ experimentalEventSystem: true })],
           ]),

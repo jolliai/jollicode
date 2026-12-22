@@ -7,6 +7,50 @@ import { dict as en } from "./en"
 type Keys = keyof typeof en
 
 export const dict = {
+  "trust.title": "Vertrauen in das Projekt",
+  "trust.question.title": "Dieses Projekt möchte Code auf deinem Computer ausführen",
+  "trust.question.changed": "Was dieses Projekt ausführen möchte, hat sich geändert",
+  "trust.question.author": "Vertraue dem Projekt nur, wenn du seinem Autor vertraust.",
+  "trust.question.later":
+    "Wenn sich andere Skripte und Pakete, die das Projekt verwendet, später ändern, wirst du nicht erneut gefragt.",
+  "trust.question.updated": "Das Projekt hat sich geändert, während du dich entschieden hast. Dies ist die neue Liste.",
+  "trust.trusted.title": "Du vertraust diesem Projekt",
+  "trust.trusted.revoke":
+    "Wenn du dem Projekt nicht mehr vertraust, wird das, was es bereits ausgeführt hat, nicht rückgängig gemacht.",
+  "trust.pending":
+    "Dein Vertrauen gilt erst, wenn die laufende Antwort beendet ist und das Projekt erneut geöffnet wurde.",
+  "trust.reopen":
+    "Nichts in diesem Projekt benötigt noch dein Vertrauen. Öffne es erneut, um alle seine Einstellungen zu verwenden.",
+  "trust.plain": "Nichts in diesem Projekt benötigt dein Vertrauen.",
+  "trust.unavailable": "Projekten kann hier nicht vertraut werden.",
+  "trust.problem.title": "Diesem Projekt kann nicht vertraut werden",
+  "trust.problem.tooLarge":
+    "Es enthält zu viele Inhalte für die Prüfung (mehr als 2.000 Dateien oder 20 MB). Die Prüfung wurde bei {{file}} abgebrochen.",
+  "trust.problem.unreadable": "Jolli Code konnte {{file}} nicht lesen.",
+  "trust.problem.files": "Jolli Code konnte die Dateien des Projekts nicht lesen.",
+  "trust.problem.database": "Deine gespeicherten Entscheidungen konnten nicht gelesen werden.",
+  "trust.failed": "Das hat nicht geklappt. Es wurde nichts geändert. Versuche es erneut.",
+  "trust.action.decline": "Nicht ausführen, trotzdem öffnen",
+  "trust.action.trust": "Vertrauen und ausführen",
+  "trust.action.reopen": "Projekt erneut öffnen",
+  "trust.action.revoke": "Nicht mehr vertrauen",
+  "trust.badge": "Eingeschränkt",
+  "trust.badge.description": "Dieses Projekt führt nicht alles aus, was es mitbringt",
+  "trust.preparing.checking": "Projekt wird geprüft…",
+  "trust.preparing.installing": "Abhängigkeiten des Projekts werden installiert…",
+  "trust.items": "Was das Projekt ausführen möchte",
+  "trust.kind.plugin": "Plugin",
+  "trust.kind.tool": "Tool",
+  "trust.kind.mcp": "MCP-Server",
+  "trust.kind.lsp": "Language-Server",
+  "trust.kind.formatter": "Formatierer",
+  "trust.kind.tui_plugin": "Terminal-Plugin",
+  "trust.kind.command": "Befehl",
+  "trust.kind.agent": "Agent",
+  "trust.kind.skill": "Skill",
+  "trust.kind.setting": "Einstellung",
+  "trust.kind.variable": "Variable",
+  "trust.kind.dependencies": "Abhängigkeiten",
   "jolli.toolActivity.title": "Bericht zur Kursaktivität",
   "jolli.toolActivity.notice":
     "Jolli Code sendet Ihrer Bildungseinrichtung einen Aktivitätsbericht zu Ihren Kurssitzungen. Der Bericht enthält Werkzeugnamen, Zeitpunkte und Ergebnisse. Er enthält keinen Code, keine Befehlstexte, keine Dateiinhalte und keine Nachrichten.",

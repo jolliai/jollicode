@@ -66,11 +66,14 @@ export function Dialog(
   )
 }
 
+/** Called with "user" when the user closed the dialog, and with nothing when the program did. */
+type OnClose = (by?: "user") => void
+
 function init() {
   const [store, setStore] = createStore({
     stack: [] as {
       element: JSX.Element
-      onClose?: () => void
+      onClose?: OnClose
     }[],
     size: "medium" as "medium" | "large" | "xlarge",
   })
@@ -114,7 +117,7 @@ function init() {
             renderer.clearSelection()
           }
           const current = store.stack.at(-1)
-          current?.onClose?.()
+          current?.onClose?.("user")
           setStore("stack", store.stack.slice(0, -1))
           refocus()
         },
@@ -128,7 +131,7 @@ function init() {
             renderer.clearSelection()
           }
           const current = store.stack.at(-1)
-          current?.onClose?.()
+          current?.onClose?.("user")
           setStore("stack", store.stack.slice(0, -1))
           refocus()
         },
@@ -137,9 +140,9 @@ function init() {
   }))
 
   return {
-    clear() {
+    clear(by?: "user") {
       for (const item of store.stack) {
-        if (item.onClose) item.onClose()
+        if (item.onClose) item.onClose(by)
       }
       batch(() => {
         setStore("size", "medium")
@@ -147,7 +150,7 @@ function init() {
       })
       refocus()
     },
-    replace(input: any, onClose?: () => void) {
+    replace(input: any, onClose?: OnClose) {
       if (store.stack.length === 0) {
         focus = renderer.currentFocusedRenderable
         focus?.blur()
@@ -213,7 +216,7 @@ export function DialogProvider(props: ParentProps) {
         onMouseUp={!Flag.OPENCODE_EXPERIMENTAL_DISABLE_COPY_ON_SELECT ? copySelection : undefined}
       >
         <Show when={value.stack.length}>
-          <Dialog onClose={() => value.clear()} size={value.size}>
+          <Dialog onClose={() => value.clear("user")} size={value.size}>
             {value.stack.at(-1)!.element}
           </Dialog>
         </Show>

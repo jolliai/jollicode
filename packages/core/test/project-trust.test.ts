@@ -137,6 +137,54 @@ describe("ProjectTrust", () => {
     }),
   )
 
+  it.live("says when the content changed since the user last decided", () =>
+    Effect.gen(function* () {
+      const root = yield* temporary
+      yield* repository(root)
+      yield* write(root, "one")
+      expect((yield* inspect(root)).changed).toBeFalsy()
+      expect((yield* decide(root)).changed).toBeFalsy()
+      yield* write(root, "two")
+      expect((yield* inspect(root)).changed).toBe(true)
+      expect((yield* decide(root, "declined")).changed).toBeFalsy()
+      expect((yield* inspect(root)).changed).toBeFalsy()
+      yield* write(root, "three")
+      expect((yield* inspect(root)).changed).toBe(true)
+      const trust = yield* ProjectTrust.Service
+      yield* trust.revoke(target(root))
+      expect((yield* inspect(root)).changed).toBeFalsy()
+    }),
+  )
+
+  it.live("can decline the present content while it revokes", () =>
+    Effect.gen(function* () {
+      const root = yield* temporary
+      yield* repository(root)
+      yield* write(root, "one")
+      yield* decide(root)
+      const trust = yield* ProjectTrust.Service
+      const guard = yield* trust.open(target(root))
+      expect(yield* trust.revoke(target(root), { decline: true })).toBe(1)
+      expect(yield* guard.lost).toBe("revoked")
+      const report = yield* inspect(root)
+      expect([report.state, report.declined]).toEqual(["restricted", true])
+      expect(yield* rows).toHaveLength(1)
+    }),
+  )
+
+  it.live("revokes also when the present content cannot be read", () =>
+    Effect.gen(function* () {
+      const root = yield* temporary
+      yield* repository(root)
+      yield* write(root, "one")
+      yield* decide(root)
+      yield* write(root, "x".repeat(21 * 1024 * 1024))
+      const trust = yield* ProjectTrust.Service
+      expect(yield* trust.revoke(target(root), { decline: true })).toBe(1)
+      expect(yield* rows).toEqual([])
+    }),
+  )
+
   it.live("revokes every record of the repository and no other", () =>
     Effect.gen(function* () {
       const tmp = yield* temporary

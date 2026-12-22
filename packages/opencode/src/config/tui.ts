@@ -55,6 +55,8 @@ export interface Interface {
   readonly get: () => Effect.Effect<Resolved>
   /** Checks the project first, so that a plugin it changed meanwhile is not in the list. */
   readonly pluginOrigins: () => Effect.Effect<ConfigPlugin.Origin[]>
+  /** What the trust in the project belongs to. */
+  readonly project: () => Effect.Effect<string | undefined>
   readonly waitForDependencies: () => Effect.Effect<void>
 }
 
@@ -306,22 +308,27 @@ const layer = Layer.effect(
     const pluginOrigins = Effect.fn("TuiConfig.pluginOrigins")(() =>
       trust.check.pipe(
         Effect.map((state) => {
-          const content = trust.report().content
+          const { content, root } = trust.report()
           if (state !== "trusted" || !content) return current().pluginOrigins
-          return data.loaded.pluginOrigins.map((origin) =>
-            !isPathPluginSpec(ConfigPlugin.pluginSpecifier(origin.spec)) ||
-            data.restricted.pluginOrigins.some((item) => isDeepEqual(item.spec, origin.spec))
-              ? origin
-              : { ...origin, entrypoint: (file: string) => ProjectTrustContent.entrypoint(content, file) },
-          )
+          return data.loaded.pluginOrigins.map((origin) => {
+            if (data.restricted.pluginOrigins.some((item) => isDeepEqual(item.spec, origin.spec))) return origin
+            if (!isPathPluginSpec(ConfigPlugin.pluginSpecifier(origin.spec))) return { ...origin, project: root }
+            return {
+              ...origin,
+              project: root,
+              entrypoint: (file: string) => ProjectTrustContent.entrypoint(content, file),
+            }
+          })
         }),
       ),
     )
 
+    const project = Effect.fn("TuiConfig.project")(() => Effect.sync(() => trust.report().root))
+
     const waitForDependencies = Effect.fn("TuiConfig.waitForDependencies")(() =>
       Effect.forEach(deps, Fiber.join, { concurrency: "unbounded" }).pipe(Effect.ignore(), Effect.asVoid),
     )
-    return Service.of({ get, pluginOrigins, waitForDependencies })
+    return Service.of({ get, pluginOrigins, project, waitForDependencies })
   }).pipe(Effect.withSpan("TuiConfig.layer")),
 )
 
@@ -339,6 +346,10 @@ export async function waitForDependencies() {
 
 export async function get() {
   return runPromise((svc) => svc.get())
+}
+
+export async function project() {
+  return runPromise((svc) => svc.project())
 }
 
 export async function pluginOrigins() {

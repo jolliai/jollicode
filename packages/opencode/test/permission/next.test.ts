@@ -19,7 +19,7 @@ import { withEnv } from "../lib/with-env"
 
 const noopBootstrap = Layer.succeed(
   InstanceBootstrap.Service,
-  InstanceBootstrap.Service.of({ run: Effect.void, outdated: Effect.never }),
+  InstanceBootstrap.Service.of({ run: Effect.void, outdated: () => Effect.never }),
 )
 const env = AppNodeBuilder.build(
   LayerNode.group([Permission.node, EventV2Bridge.node, CrossSpawnSpawner.node, InstanceStore.node]),

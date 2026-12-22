@@ -118,6 +118,7 @@ export const AttachCommand = cmd({
     }
 
     const { TuiConfig } = await import("@/config/tui")
+    const { TrustEvents } = await import("@/project/trust-events")
     if (args.fork && !args.continue && !args.session) {
       UI.error("--fork requires --continue or --session")
       process.exitCode = 1
@@ -125,7 +126,7 @@ export const AttachCommand = cmd({
     }
 
     const headers = ServerAuth.headers({ password: args.password, username: args.username })
-    const config = await TuiConfig.get()
+    const config = await TrustEvents.report(() => TuiConfig.get())
 
     try {
       await validateSession({

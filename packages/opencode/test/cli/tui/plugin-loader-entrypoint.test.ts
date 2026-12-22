@@ -6,6 +6,7 @@ import { tmpdir } from "../../fixture/fixture"
 import { createTuiPluginApi } from "../../fixture/tui-plugin"
 import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
 import { TuiConfig } from "../../../src/config/tui"
+import { createPluginRuntime } from "@opencode-ai/tui/plugin/runtime"
 import { Npm } from "@opencode-ai/core/npm"
 
 const { TuiPluginRuntime } = await import("../../../src/plugin/tui/runtime")
@@ -478,6 +479,50 @@ test("uses npm package name when tui plugin id is omitted", async () => {
   } finally {
     await TuiPluginRuntime.dispose()
     install.mockRestore()
+    cwd.mockRestore()
+    wait.mockRestore()
+    delete process.env.OPENCODE_PLUGIN_META_FILE
+  }
+})
+
+test("tells which projects have their own plugins loaded", async () => {
+  await using tmp = await tmpdir({
+    init: async (dir) => {
+      const plugin = async (name: string) => {
+        const file = path.join(dir, `${name}.ts`)
+        await Bun.write(file, `export default { id: "demo.${name}", tui: async () => {} }\n`)
+        return pathToFileURL(file).href
+      }
+      return { project: await plugin("project"), own: await plugin("own") }
+    },
+  })
+  const origin = (spec: string, project?: string) => ({
+    spec,
+    scope: "local" as const,
+    source: path.join(tmp.path, "tui.json"),
+    project,
+  })
+  const loaded = async (origins: ReturnType<typeof origin>[]) => {
+    const runtime = createPluginRuntime()
+    await TuiPluginRuntime.init({
+      api: createTuiPluginApi(),
+      config: createTuiResolvedConfig({ plugin: origins.map((item) => item.spec), plugin_origins: origins }),
+      runtime,
+    })
+    const projects = runtime.projects()
+    await TuiPluginRuntime.dispose()
+    return projects
+  }
+  process.env.OPENCODE_PLUGIN_META_FILE = path.join(tmp.path, "plugin-meta.json")
+  const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
+  const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
+
+  try {
+    expect(await loaded([origin(tmp.extra.own)])).toEqual([])
+    expect(await loaded([origin(tmp.extra.own), origin(tmp.extra.project, "/repo")])).toEqual(["/repo"])
+    expect(await loaded([origin(pathToFileURL(path.join(tmp.path, "missing.ts")).href, "/repo")])).toEqual([])
+  } finally {
+    await TuiPluginRuntime.dispose()
     cwd.mockRestore()
     wait.mockRestore()
     delete process.env.OPENCODE_PLUGIN_META_FILE

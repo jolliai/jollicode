@@ -222,6 +222,12 @@ import type {
   ProjectInitGitResponses,
   ProjectListErrors,
   ProjectListResponses,
+  ProjectTrustDecideErrors,
+  ProjectTrustDecideResponses,
+  ProjectTrustGetErrors,
+  ProjectTrustGetResponses,
+  ProjectTrustRevokeErrors,
+  ProjectTrustRevokeResponses,
   ProjectUpdateErrors,
   ProjectUpdateResponses,
   PromptInput,
@@ -3664,6 +3670,109 @@ export class Mcp extends HeyApiClient {
   }
 }
 
+export class Trust extends HeyApiClient {
+  /**
+   * Remove project trust
+   *
+   * Stop trusting the current project. This does not undo anything it has already run.
+   */
+  public revoke<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).delete<ProjectTrustRevokeResponses, ProjectTrustRevokeErrors, ThrowOnError>(
+      {
+        url: "/project/trust",
+        ...options,
+        ...params,
+      },
+    )
+  }
+
+  /**
+   * Get project trust
+   *
+   * Get what the current project wants to run on this computer, and whether the user trusts it.
+   */
+  public get<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<ProjectTrustGetResponses, ProjectTrustGetErrors, ThrowOnError>({
+      url: "/project/trust",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Decide about project trust
+   *
+   * Save the user's decision about the content with this fingerprint. A project that may run more than before is opened again once no reply is running.
+   */
+  public decide<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      fingerprint?: string
+      decision?: "trusted" | "declined"
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "fingerprint" },
+            { in: "body", key: "decision" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<ProjectTrustDecideResponses, ProjectTrustDecideErrors, ThrowOnError>({
+      url: "/project/trust",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+}
+
 export class Project extends HeyApiClient {
   /**
    * List all projects
@@ -3828,6 +3937,11 @@ export class Project extends HeyApiClient {
       ...options,
       ...params,
     })
+  }
+
+  private _trust?: Trust
+  get trust(): Trust {
+    return (this._trust ??= new Trust({ client: this.client }))
   }
 }
 

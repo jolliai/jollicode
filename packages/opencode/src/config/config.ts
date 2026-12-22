@@ -24,6 +24,7 @@ import { EffectFlock } from "@opencode-ai/core/util/effect-flock"
 import { ProjectTrustItems } from "@opencode-ai/core/project/trust-items"
 import type { ProjectTrust } from "@opencode-ai/core/project/trust"
 import { InstanceTrust } from "@/project/instance-trust"
+import { TrustEvents } from "@/project/trust-events"
 import { containsPath, type InstanceContext } from "../project/instance-context"
 import { ConfigV1 } from "@opencode-ai/core/v1/config/config"
 import { RemoteAuthError } from "@opencode-ai/core/v1/config/error"
@@ -1222,7 +1223,7 @@ const layer = Layer.effect(
     const waitForDependencies = Effect.fn("Config.waitForDependencies")(function* () {
       yield* InstanceState.useEffect(state, (s) =>
         Effect.forEach(s.deps, Fiber.join, { concurrency: "unbounded" }).pipe(Effect.asVoid),
-      )
+      ).pipe(TrustEvents.slow(yield* InstanceState.directory, "installing"))
     })
 
     const update = Effect.fn("Config.update")(function* (config: Info) {

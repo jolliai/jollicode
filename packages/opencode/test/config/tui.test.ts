@@ -154,6 +154,7 @@ it.instance("drops project plugins when the project changed after it was trusted
         const tui = yield* TuiConfig.Service
         const [origin, ...rest] = yield* tui.pluginOrigins()
         expect(rest).toEqual([])
+        expect(origin.project).toBe(directory)
         const entrypoint = (name: string) =>
           Effect.promise(async () => (await origin.entrypoint?.(path.join(directory, name)))?.split(path.sep).at(-1))
         expect(yield* entrypoint("plugin.ts")).toBe("plugin.ts")
@@ -922,6 +923,7 @@ it.instance("supports tuple plugin specs with options in tui.json", () =>
           spec: ["acme-plugin@1.2.3", { enabled: true, label: "demo" }],
           scope: "local",
           source: path.join(test.directory, "tui.json"),
+          project: test.directory,
         },
       ])
     }),
@@ -954,11 +956,13 @@ it.instance("deduplicates tuple plugin specs by name with higher precedence winn
           spec: ["acme-plugin@2.0.0", { source: "project" }],
           scope: "local",
           source: path.join(test.directory, "tui.json"),
+          project: test.directory,
         },
         {
           spec: ["second-plugin@3.0.0", { source: "project" }],
           scope: "local",
           source: path.join(test.directory, "tui.json"),
+          project: test.directory,
         },
       ])
     }),
@@ -986,6 +990,7 @@ it.instance("tracks global and local plugin metadata in merged tui config", () =
           spec: "local-plugin@2.0.0",
           scope: "local",
           source: path.join(test.directory, "tui.json"),
+          project: test.directory,
         },
       ])
     }),

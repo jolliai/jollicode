@@ -11,6 +11,7 @@ import path from "path"
 import { isDeepStrictEqual } from "util"
 import { GITIGNORE, withSchema } from "@/config/config"
 import { BACKUP_SUFFIX, separateTui } from "@/config/tui-migrate"
+import { TrustEvents } from "./trust-events"
 
 const PLUGIN = "@opencode-ai/plugin"
 const ADD = [{ name: PLUGIN, version: InstallationLocal ? undefined : InstallationVersion }]
@@ -27,7 +28,7 @@ export const run = Effect.fn("TrustSetup.run")(
   function* (target: ProjectTrust.Target) {
     const trust = yield* ProjectTrust.Service
     const npm = yield* Npm.Service
-    let report = yield* trust.settle(target)
+    let report = yield* trust.settle(target).pipe(TrustEvents.slow(target.directory, "checking"))
 
     for (const plan of [migrations, schemas]) {
       if (report.state !== "trusted" || !report.content) return
@@ -46,81 +47,84 @@ export const run = Effect.fn("TrustSetup.run")(
 
     for (const directory of report.content?.directories ?? []) {
       if (report.state !== "trusted" || !(yield* Effect.promise(() => needsInstall(report, directory)))) continue
-      report = yield* trust.update(target, (before) =>
-        Effect.gen(function* () {
-          const content = before.content
-          // Another process may have installed them while this one waited.
-          if (before.state !== "trusted" || !content) return
-          if (!(yield* Effect.tryPromise(() => needsInstall(before, directory)))) return content.entries
-          const manifest = text(content, path.join(directory, "package.json"))
-          const lock = text(content, path.join(directory, "package-lock.json"))
-          const ignore = path.join(directory, ".gitignore")
-          const ignored = text(content, ignore) === undefined ? [{ path: ignore, from: undefined, to: GITIGNORE }] : []
+      report = yield* trust
+        .update(target, (before) =>
+          Effect.gen(function* () {
+            const content = before.content
+            // Another process may have installed them while this one waited.
+            if (before.state !== "trusted" || !content) return
+            if (!(yield* Effect.tryPromise(() => needsInstall(before, directory)))) return content.entries
+            const manifest = text(content, path.join(directory, "package.json"))
+            const lock = text(content, path.join(directory, "package-lock.json"))
+            const ignore = path.join(directory, ".gitignore")
+            const ignored =
+              text(content, ignore) === undefined ? [{ path: ignore, from: undefined, to: GITIGNORE }] : []
 
-          if (
-            Npm.local(json(manifest), json(lock)) ||
-            (yield* Effect.tryPromise(() => linked([directory, ...managed(directory)])))
-          ) {
-            // What this adds cannot be told apart from other changes, so the user sees the project once more.
-            yield* npm.install(directory, { add: ADD })
-            yield* Effect.tryPromise(() => write(ignored))
-            return
-          }
+            if (
+              Npm.local(json(manifest), json(lock)) ||
+              (yield* Effect.tryPromise(() => linked([directory, ...managed(directory)])))
+            ) {
+              // What this adds cannot be told apart from other changes, so the user sees the project once more.
+              yield* npm.install(directory, { add: ADD })
+              yield* Effect.tryPromise(() => write(ignored))
+              return
+            }
 
-          const parent = yield* Effect.acquireRelease(
-            Effect.tryPromise(async () => {
-              await fs.mkdir(Global.Path.cache, { recursive: true })
-              return fs.mkdtemp(path.join(Global.Path.cache, "install-"))
-            }),
-            (created) => Effect.promise(() => fs.rm(created, { recursive: true, force: true })),
-          )
-          // npm names the lockfile after the directory.
-          const staging = path.join(parent, path.basename(directory))
-          yield* Effect.tryPromise(async () => {
-            await fs.mkdir(staging)
-            if (manifest !== undefined) await fs.writeFile(path.join(staging, "package.json"), manifest)
-            if (lock !== undefined) await fs.writeFile(path.join(staging, "package-lock.json"), lock)
-          })
-          yield* npm.install(staging, { add: ADD, settings: directory })
-          const modules = path.join(directory, "node_modules")
-          const installed = path.join(staging, "node_modules")
-
-          const next = yield* Effect.tryPromise(async () => {
-            const [nextManifest, nextLock] = await Promise.all(
-              ["package.json", "package-lock.json"].map((name) => read(path.join(staging, name))),
+            const parent = yield* Effect.acquireRelease(
+              Effect.tryPromise(async () => {
+                await fs.mkdir(Global.Path.cache, { recursive: true })
+                return fs.mkdtemp(path.join(Global.Path.cache, "install-"))
+              }),
+              (created) => Effect.promise(() => fs.rm(created, { recursive: true, force: true })),
             )
-            if (nextManifest === undefined || !onlyAddsPlugin(json(manifest), json(nextManifest)))
-              throw new Error("npm changed more of package.json than the plugin package")
-            const files = [
-              { path: path.join(directory, "package.json"), from: manifest, to: nextManifest },
-              ...(nextLock === undefined
-                ? []
-                : [{ path: path.join(directory, "package-lock.json"), from: lock, to: nextLock }]),
-              ...ignored,
-            ]
-            const entries = ProjectTrustContent.installed(
-              content,
-              directory,
-              files,
-              new Map(
-                [...(await ProjectTrustContent.packages(installed))].map(([file, item]) => [
-                  path.join(modules, path.relative(installed, file)),
-                  item,
-                ]),
-              ),
-            )
-            return { files, entries }
-          })
-          // Downloading took time. Files that changed meanwhile are not Jolli Code's to replace.
-          if ((yield* trust.inspect(target)).fingerprint !== before.fingerprint) return
-          yield* Effect.tryPromise(async () => {
-            await fs.rm(modules, { recursive: true, force: true })
-            await move(installed, modules)
-            await write(next.files)
-          })
-          return next.entries
-        }).pipe(Effect.scoped, logged("cannot install project dependencies", directory)),
-      )
+            // npm names the lockfile after the directory.
+            const staging = path.join(parent, path.basename(directory))
+            yield* Effect.tryPromise(async () => {
+              await fs.mkdir(staging)
+              if (manifest !== undefined) await fs.writeFile(path.join(staging, "package.json"), manifest)
+              if (lock !== undefined) await fs.writeFile(path.join(staging, "package-lock.json"), lock)
+            })
+            yield* npm.install(staging, { add: ADD, settings: directory })
+            const modules = path.join(directory, "node_modules")
+            const installed = path.join(staging, "node_modules")
+
+            const next = yield* Effect.tryPromise(async () => {
+              const [nextManifest, nextLock] = await Promise.all(
+                ["package.json", "package-lock.json"].map((name) => read(path.join(staging, name))),
+              )
+              if (nextManifest === undefined || !onlyAddsPlugin(json(manifest), json(nextManifest)))
+                throw new Error("npm changed more of package.json than the plugin package")
+              const files = [
+                { path: path.join(directory, "package.json"), from: manifest, to: nextManifest },
+                ...(nextLock === undefined
+                  ? []
+                  : [{ path: path.join(directory, "package-lock.json"), from: lock, to: nextLock }]),
+                ...ignored,
+              ]
+              const entries = ProjectTrustContent.installed(
+                content,
+                directory,
+                files,
+                new Map(
+                  [...(await ProjectTrustContent.packages(installed))].map(([file, item]) => [
+                    path.join(modules, path.relative(installed, file)),
+                    item,
+                  ]),
+                ),
+              )
+              return { files, entries }
+            })
+            // Downloading took time. Files that changed meanwhile are not Jolli Code's to replace.
+            if ((yield* trust.inspect(target)).fingerprint !== before.fingerprint) return
+            yield* Effect.tryPromise(async () => {
+              await fs.rm(modules, { recursive: true, force: true })
+              await move(installed, modules)
+              await write(next.files)
+            })
+            return next.entries
+          }).pipe(Effect.scoped, logged("cannot install project dependencies", directory)),
+        )
+        .pipe(TrustEvents.slow(target.directory, "installing"))
     }
   },
   Effect.catch((error) => Effect.logWarning("cannot prepare a trusted project", { error })),

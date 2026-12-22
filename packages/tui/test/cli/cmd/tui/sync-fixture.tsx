@@ -5,6 +5,7 @@ import { ArgsProvider } from "../../../../src/context/args"
 import { KVProvider, useKV } from "../../../../src/context/kv"
 import { ProjectProvider, useProject } from "../../../../src/context/project"
 import { SDKProvider } from "../../../../src/context/sdk"
+import { RouteProvider } from "../../../../src/context/route"
 import { SyncProvider, useSync } from "../../../../src/context/sync"
 import { PermissionProvider } from "../../../../src/context/permission"
 import { ExitProvider } from "../../../../src/context/exit"
@@ -53,9 +54,11 @@ export async function mount(override?: FetchHandler, state?: string, probe?: () 
             <PermissionProvider>
               <ProjectProvider>
                 <ExitProvider exit={() => {}}>
-                  <SyncProvider>
-                    <Probe />
-                  </SyncProvider>
+                  <RouteProvider>
+                    <SyncProvider>
+                      <Probe />
+                    </SyncProvider>
+                  </RouteProvider>
                 </ExitProvider>
               </ProjectProvider>
             </PermissionProvider>

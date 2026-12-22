@@ -1,0 +1,47 @@
+/**
+ * PROJECT TRUST: the question whether a project may run its code, and everything around it. English only; every other
+ * locale carries its own translation, inline in its dictionary. The terminal UI says the same in
+ * `packages/tui/src/component/dialog-trust.tsx`, so change both together.
+ */
+export const PROJECT_TRUST_ENGLISH = {
+  "trust.title": "Project trust",
+  "trust.question.title": "This project wants to run code on your computer",
+  "trust.question.changed": "What this project wants to run has changed",
+  "trust.question.author": "Only trust it if you trust its author.",
+  "trust.question.later": "Later changes to other scripts and packages it uses will not ask again.",
+  "trust.question.updated": "The project changed while you were deciding. This is the new list.",
+  "trust.trusted.title": "You trust this project",
+  "trust.trusted.revoke": "If you stop trusting it, what it has already run is not undone.",
+  "trust.pending": "It runs with your trust once the running reply has finished and the project is opened again.",
+  "trust.reopen": "Nothing in this project needs your trust any more. Reopen it to use all of its settings.",
+  "trust.plain": "Nothing in this project needs your trust.",
+  "trust.unavailable": "Projects cannot be trusted here.",
+  "trust.problem.title": "This project cannot be trusted",
+  "trust.problem.tooLarge":
+    "It has too much content to check (more than 2,000 files or 20 MB). The check stopped at {{file}}.",
+  "trust.problem.unreadable": "Jolli Code could not read {{file}}.",
+  "trust.problem.files": "Jolli Code could not read the project's files.",
+  "trust.problem.database": "Your saved decisions could not be read.",
+  "trust.failed": "That did not work. Nothing was changed. Try again.",
+  "trust.action.decline": "Don't run, open anyway",
+  "trust.action.trust": "Trust and run",
+  "trust.action.reopen": "Reopen project",
+  "trust.action.revoke": "Stop trusting",
+  "trust.badge": "Restricted",
+  "trust.badge.description": "This project does not run everything it brings",
+  "trust.preparing.checking": "Checking the project…",
+  "trust.preparing.installing": "Installing the project's dependencies…",
+  "trust.items": "What it wants to run",
+  "trust.kind.plugin": "Plugin",
+  "trust.kind.tool": "Tool",
+  "trust.kind.mcp": "MCP server",
+  "trust.kind.lsp": "Language server",
+  "trust.kind.formatter": "Formatter",
+  "trust.kind.tui_plugin": "Terminal plugin",
+  "trust.kind.command": "Command",
+  "trust.kind.agent": "Agent",
+  "trust.kind.skill": "Skill",
+  "trust.kind.setting": "Setting",
+  "trust.kind.variable": "Variable",
+  "trust.kind.dependencies": "Dependencies",
+}

@@ -1,6 +1,6 @@
 export * as TrustNotice from "./trust-notice"
 
-import { ProjectTrustItems } from "@opencode-ai/core/project/trust-items"
+import { ProjectTrustText } from "@opencode-ai/core/project/trust-text"
 
 const directories = new Set<string>()
 let enabled = false
@@ -24,6 +24,6 @@ export function enable() {
 
 function print(directory: string) {
   process.stderr.write(
-    `This project is not trusted, so Jolli Code does not run its code or use all of its settings: ${ProjectTrustItems.printable(directory)}. To review it, run "jollicode trust" there.\n`,
+    `This project is not trusted, so Jolli Code does not run its code or use all of its settings: ${ProjectTrustText.printable(directory)}. To review it, run "jollicode trust" there.\n`,
   )
 }

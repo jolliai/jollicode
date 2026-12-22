@@ -11,6 +11,7 @@ import { KVProvider } from "../../src/context/kv"
 import { PermissionProvider } from "../../src/context/permission"
 import { ProjectProvider } from "../../src/context/project"
 import { SDKProvider } from "../../src/context/sdk"
+import { RouteProvider } from "../../src/context/route"
 import { SyncProvider, useSync } from "../../src/context/sync"
 import { ThemeProvider } from "../../src/context/theme"
 import { TuiConfigProvider } from "../../src/config"
@@ -86,14 +87,16 @@ async function mountPicker(methods: Promise<Response>, options: { confirm?: bool
                       <PermissionProvider>
                         <ProjectProvider>
                           <ExitProvider exit={() => {}}>
-                            <SyncProvider>
-                              <ThemeProvider mode="dark">
-                                <DialogProvider>
-                                  <Probe />
-                                  <DialogProviderConnect confirm={options.confirm} />
-                                </DialogProvider>
-                              </ThemeProvider>
-                            </SyncProvider>
+                            <RouteProvider>
+                              <SyncProvider>
+                                <ThemeProvider mode="dark">
+                                  <DialogProvider>
+                                    <Probe />
+                                    <DialogProviderConnect confirm={options.confirm} />
+                                  </DialogProvider>
+                                </ThemeProvider>
+                              </SyncProvider>
+                            </RouteProvider>
                           </ExitProvider>
                         </ProjectProvider>
                       </PermissionProvider>

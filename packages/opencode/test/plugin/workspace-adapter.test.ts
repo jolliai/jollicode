@@ -24,7 +24,7 @@ import { TrustTest } from "../fake/trust"
 
 const noopBootstrapLayer = Layer.succeed(
   InstanceBootstrap.Service,
-  InstanceBootstrap.Service.of({ run: Effect.void, outdated: Effect.never }),
+  InstanceBootstrap.Service.of({ run: Effect.void, outdated: () => Effect.never }),
 )
 const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Plugin.node, Workspace.node, InstanceStore.node, Ripgrep.node]), [

@@ -499,17 +499,26 @@ function listPluginStatus(state: RuntimeState): TuiPluginStatus[] {
   }))
 }
 
+function shown(state: RuntimeState) {
+  return { status: listPluginStatus(state), projects: loadedProjects(state) }
+}
+
+/** What the trust of the projects belongs to whose own plugins were loaded. */
+function loadedProjects(state: RuntimeState) {
+  return [...new Set(state.plugins.flatMap((plugin) => plugin.load.origin.project ?? []))]
+}
+
 async function deactivatePluginEntry(state: RuntimeState, plugin: PluginEntry, persist: boolean) {
   plugin.enabled = false
   if (persist) writePluginEnabledState(state.api, plugin.id, false)
   if (!plugin.scope) {
-    state.view.update({ status: listPluginStatus(state) })
+    state.view.update(shown(state))
     return true
   }
   const scope = plugin.scope
   plugin.scope = undefined
   await scope.dispose()
-  state.view.update({ status: listPluginStatus(state) })
+  state.view.update(shown(state))
   return true
 }
 
@@ -517,7 +526,7 @@ async function activatePluginEntry(state: RuntimeState, plugin: PluginEntry, per
   plugin.enabled = true
   if (persist) writePluginEnabledState(state.api, plugin.id, true)
   if (plugin.scope) {
-    state.view.update({ status: listPluginStatus(state) })
+    state.view.update(shown(state))
     return true
   }
 
@@ -540,18 +549,18 @@ async function activatePluginEntry(state: RuntimeState, plugin: PluginEntry, per
 
   if (!ok) {
     await scope.dispose()
-    state.view.update({ status: listPluginStatus(state) })
+    state.view.update(shown(state))
     return false
   }
 
   if (!plugin.enabled) {
     await scope.dispose()
-    state.view.update({ status: listPluginStatus(state) })
+    state.view.update(shown(state))
     return true
   }
 
   plugin.scope = scope
-  state.view.update({ status: listPluginStatus(state) })
+  state.view.update(shown(state))
   return true
 }
 
@@ -970,6 +979,7 @@ async function installPluginBySpec(
     state.pending.set(spec, {
       spec: next,
       scope: global ? "global" : "local",
+      project: global ? undefined : await TuiConfig.project(),
       source: (file ?? dir.config) || path.join(patch.dir, "tui.json"),
     })
   }
@@ -1077,7 +1087,7 @@ async function load(input: {
       add: addPlugin,
       install: installPlugin,
     },
-    status: listPluginStatus(next),
+    ...shown(next),
   })
   try {
     const flags = await Effect.runPromise(
@@ -1115,7 +1125,7 @@ async function load(input: {
       // and hook chains rely on stable plugin ordering.
       await activatePluginEntry(next, plugin, false)
     }
-    next.view.update({ status: listPluginStatus(next) })
+    next.view.update(shown(next))
   } catch (error) {
     fail("failed to load tui plugins", { directory: cwd, error })
   }

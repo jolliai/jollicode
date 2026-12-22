@@ -2,7 +2,8 @@ import { Project } from "@/project/project"
 import { ProjectV2 } from "@opencode-ai/core/project"
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
-import { ProjectNotFoundError } from "../errors"
+import { TrustInfo } from "@/project/trust-info"
+import { ForbiddenError, ProjectNotFoundError, ProjectTrustChangedError, UnknownError } from "../errors"
 import { Authorization } from "../middleware/authorization"
 import { InstanceContextMiddleware } from "../middleware/instance-context"
 import { WorkspaceRoutingMiddleware, WorkspaceRoutingQuery } from "../middleware/workspace-routing"
@@ -14,6 +15,11 @@ const UpdatePayload = Schema.Struct({
   name: Schema.optional(Schema.String),
   icon: Schema.optional(Project.Info.fields.icon),
   commands: Schema.optional(Project.Info.fields.commands),
+})
+
+const TrustDecision = Schema.Struct({
+  fingerprint: Schema.String,
+  decision: Schema.Literals(["trusted", "declined"]),
 })
 
 export const ProjectApi = HttpApi.make("project")
@@ -48,6 +54,40 @@ export const ProjectApi = HttpApi.make("project")
             identifier: "project.initGit",
             summary: "Initialize git repository",
             description: "Create a git repository for the current project and return the refreshed project info.",
+          }),
+        ),
+        HttpApiEndpoint.get("trust", `${root}/trust`, {
+          query: WorkspaceRoutingQuery,
+          success: described(TrustInfo.Info, "Project trust"),
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "project.trust.get",
+            summary: "Get project trust",
+            description: "Get what the current project wants to run on this computer, and whether the user trusts it.",
+          }),
+        ),
+        HttpApiEndpoint.post("decideTrust", `${root}/trust`, {
+          query: WorkspaceRoutingQuery,
+          payload: TrustDecision,
+          success: described(TrustInfo.Info, "Project trust after the decision"),
+          error: [ForbiddenError, ProjectTrustChangedError, UnknownError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "project.trust.decide",
+            summary: "Decide about project trust",
+            description:
+              "Save the user's decision about the content with this fingerprint. A project that may run more than before is opened again once no reply is running.",
+          }),
+        ),
+        HttpApiEndpoint.delete("revokeTrust", `${root}/trust`, {
+          query: WorkspaceRoutingQuery,
+          success: described(TrustInfo.Info, "Project trust after it was removed"),
+          error: [ForbiddenError, UnknownError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "project.trust.revoke",
+            summary: "Remove project trust",
+            description: "Stop trusting the current project. This does not undo anything it has already run.",
           }),
         ),
         HttpApiEndpoint.patch("update", `${root}/:projectID`, {
