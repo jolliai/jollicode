@@ -10,6 +10,7 @@ import { ModelV2 } from "@opencode-ai/core/model"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import type { SessionV1 } from "@opencode-ai/core/v1/session"
 import { LLMEvent } from "@opencode-ai/llm"
+import { TestConfig } from "../fixture/config"
 import { Agent } from "@/agent/agent"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -1471,6 +1472,7 @@ function resolveIn(input: Resolved) {
         Layer.succeed(Plugin.Service, plugin),
         Layer.succeed(Permission.Service, input.permission ?? allow),
         Layer.succeed(MCP.Service, input.mcp ?? noMcp),
+        Layer.mock(Agent.Service, { rules: (agent) => Effect.succeed(agent?.permission ?? []) }),
         Layer.succeed(Truncate.Service, truncate),
         Layer.succeed(Session.Service, egressFixture.sessions),
         Layer.succeed(
@@ -1867,9 +1869,13 @@ describe("tool activity through SessionTools.resolve", () => {
           Layer.mergeAll(
             Layer.succeed(Plugin.Service, plugin),
             Layer.succeed(Truncate.Service, truncate),
-            Layer.mock(Agent.Service, { get: () => Effect.succeed(agent) }),
+            Layer.mock(Agent.Service, {
+              get: () => Effect.succeed(agent),
+              rules: () => Effect.succeed(agent.permission),
+            }),
             Layer.succeed(Session.Service, egressFixture.sessions),
             Layer.succeed(MCP.Service, mcp),
+            TestConfig.layer(),
           ),
         ),
       )

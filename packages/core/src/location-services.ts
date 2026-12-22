@@ -1,4 +1,4 @@
-import { Effect, Layer, LayerMap } from "effect"
+import { Effect, Layer, LayerMap, Scope } from "effect"
 import { AgentV2 } from "./agent"
 import { AISDK } from "./aisdk"
 import { Catalog } from "./catalog"
@@ -20,7 +20,9 @@ import { PluginV2 } from "./plugin"
 import { PluginInternal } from "./plugin/internal"
 import { Policy } from "./policy"
 import { ProjectCopy } from "./project/copy"
+import { LocationTrust } from "./project/trust-location"
 import { Pty } from "./pty"
+import { PtyStore } from "./pty/store"
 import { QuestionV2 } from "./question"
 import { Reference } from "./reference"
 import { ReferenceGuidance } from "./reference/guidance"
@@ -39,8 +41,11 @@ import { ToolOutputStore } from "./tool-output-store"
 
 export { LocationServiceMap } from "./location-service-map"
 
+const IDLE = "60 minutes"
+
 export const locationServices = LayerNode.group([
   Location.node,
+  LocationTrust.node,
   Policy.node,
   Config.node,
   AgentV2.node,
@@ -56,6 +61,7 @@ export const locationServices = LayerNode.group([
   FileSystemSearch.node,
   FileSystem.node,
   Watcher.node,
+  PtyStore.node,
   Pty.node,
   SkillV2.node,
   SystemContextRegistry.node,
@@ -86,28 +92,104 @@ export function buildLocationServiceMap(
 ): Layer.Layer<LocationServiceMap.Service> {
   return Layer.effect(
     LocationServiceMap.Service,
-    LayerMap.make(
-      (ref: Location.Ref) => {
-        const allReplacements = replacements.concat([[Location.node, Location.boundNode(ref)]])
-        // Apply replacements during hoist, not afterward: replacements can
-        // introduce new tagged dependencies (Location.boundNode depends on
-        // Project), and the hoist walk is the only pass that can still slice
-        // those back out.
-        const location = LayerNode.hoist(locationServices, Node.tags.values.global, allReplacements)
+    Effect.gen(function* () {
+      const scope = yield* Scope.Scope
+      type Lease = { readonly terminals: PtyStore.Interface; passedOn: boolean }
+      const leases = new Map<string, Lease>()
+      /** Terminals that wait for their location to open again. */
+      const waiting = new Map<string, { readonly terminals: PtyStore.Interface }>()
+      yield* Effect.addFinalizer(() => Effect.sync(() => waiting.forEach((entry) => PtyStore.close(entry.terminals))))
+      const key = (ref: Location.Ref) => JSON.stringify([ref.directory, ref.workspaceID])
 
-        return LayerNode.compile(location.node).pipe(
-          Layer.fresh,
-          Layer.tap(() =>
-            Effect.logInfo("booting location services", {
-              directory: ref.directory,
-              workspaceID: ref.workspaceID,
+      const terminals = (ref: Location.Ref) =>
+        Layer.effect(
+          PtyStore.Service,
+          Effect.acquireRelease(
+            Effect.sync((): Lease => {
+              const lease = { terminals: waiting.get(key(ref))?.terminals ?? PtyStore.make(), passedOn: false }
+              waiting.delete(key(ref))
+              leases.set(key(ref), lease)
+              return lease
             }),
-          ),
-          Layer.provide(LayerNode.compile(location.hoisted)),
+            (lease) =>
+              Effect.sync(() => {
+                if (leases.get(key(ref)) === lease) leases.delete(key(ref))
+                if (!lease.passedOn) PtyStore.close(lease.terminals)
+              }),
+          ).pipe(Effect.map((lease) => lease.terminals)),
         )
-      },
-      { idleTimeToLive: "60 minutes" },
-    ),
+
+      const end = (ref: Location.Ref) =>
+        Effect.sync(() => {
+          const entry = waiting.get(key(ref))
+          if (!entry) return
+          waiting.delete(key(ref))
+          PtyStore.close(entry.terminals)
+        })
+
+      const reopen = Effect.fnUntraced(function* (ref: Location.Ref) {
+        const lease = leases.get(key(ref))
+        if (lease && !lease.passedOn) {
+          lease.passedOn = true
+          const entry = { terminals: lease.terminals }
+          waiting.set(key(ref), entry)
+          // As long as an unused location stays open, and longer while someone looks at one of the terminals.
+          yield* Effect.gen(function* () {
+            while (true) {
+              yield* Effect.sleep(IDLE)
+              // The location opened again, and may even wait once more with a time of its own.
+              if (waiting.get(key(ref)) !== entry) return
+              if (![...entry.terminals.sessions.values()].some((session) => session.subscribers.size)) break
+            }
+            yield* end(ref)
+          }).pipe(Effect.forkIn(scope))
+        }
+        yield* locations.invalidate(ref)
+      })
+
+      const locations: LayerMap.LayerMap<Location.Ref, LocationServices, LocationError> = yield* LayerMap.make(
+        (ref: Location.Ref) => {
+          const allReplacements = replacements.concat([
+            [Location.node, Location.boundNode(ref)],
+            [PtyStore.node, terminals(ref)],
+          ])
+          // Apply replacements during hoist, not afterward: replacements can
+          // introduce new tagged dependencies (Location.boundNode depends on
+          // Project), and the hoist walk is the only pass that can still slice
+          // those back out.
+          const location = LayerNode.hoist(locationServices, Node.tags.values.global, allReplacements)
+
+          // What a location holds was built from its project. Once that lost or regained its trust, the next use opens
+          // it again.
+          const follow = Effect.gen(function* () {
+            const trust = yield* LocationTrust.Service
+            yield* Effect.raceFirst(trust.lost, trust.recovered).pipe(
+              // Not from the location's own scope, which this may close.
+              Effect.andThen(reopen(ref).pipe(Effect.forkIn(scope))),
+              Effect.forkScoped,
+            )
+          })
+
+          return Layer.effectDiscard(follow).pipe(
+            Layer.provideMerge(LayerNode.compile(location.node)),
+            Layer.fresh,
+            Layer.tap(() =>
+              Effect.logInfo("booting location services", {
+                directory: ref.directory,
+                workspaceID: ref.workspaceID,
+              }),
+            ),
+            Layer.provide(LayerNode.compile(location.hoisted)),
+          )
+        },
+        { idleTimeToLive: IDLE },
+      )
+      return LocationServiceMap.Service.of({
+        ...locations,
+        reopen,
+        invalidate: (ref) => end(ref).pipe(Effect.andThen(locations.invalidate(ref))),
+      })
+    }),
   )
 }
 

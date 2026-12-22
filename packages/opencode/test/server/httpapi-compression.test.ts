@@ -3,6 +3,7 @@ import { gunzipSync, inflateSync } from "node:zlib"
 import { Server } from "../../src/server/server"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, tmpdir } from "../fixture/fixture"
+import { trustSharedProject } from "../fixture/trust"
 
 afterEach(async () => {
   await disposeAllInstances()
@@ -31,7 +32,7 @@ function fatConfig() {
 describe("HttpApi compression", () => {
   describe("encodes responses", () => {
     test("gzips JSON when Accept-Encoding includes gzip and body exceeds threshold", async () => {
-      await using tmp = await tmpdir({ config: fatConfig() })
+      await using tmp = await tmpdir({ config: fatConfig(), init: trustSharedProject })
       const response = await app().request("/config", {
         headers: { "x-jollicode-directory": tmp.path, "accept-encoding": "gzip" },
       })
@@ -45,7 +46,7 @@ describe("HttpApi compression", () => {
     })
 
     test("uses deflate when only deflate is acceptable", async () => {
-      await using tmp = await tmpdir({ config: fatConfig() })
+      await using tmp = await tmpdir({ config: fatConfig(), init: trustSharedProject })
       const response = await app().request("/config", {
         headers: { "x-jollicode-directory": tmp.path, "accept-encoding": "deflate" },
       })
@@ -58,7 +59,7 @@ describe("HttpApi compression", () => {
     })
 
     test("prefers gzip when both gzip and deflate are acceptable", async () => {
-      await using tmp = await tmpdir({ config: fatConfig() })
+      await using tmp = await tmpdir({ config: fatConfig(), init: trustSharedProject })
       const response = await app().request("/config", {
         headers: { "x-jollicode-directory": tmp.path, "accept-encoding": "gzip, deflate" },
       })
@@ -66,7 +67,7 @@ describe("HttpApi compression", () => {
     })
 
     test("does not include the original Content-Length when compressed", async () => {
-      await using tmp = await tmpdir({ config: fatConfig() })
+      await using tmp = await tmpdir({ config: fatConfig(), init: trustSharedProject })
       const response = await app().request("/config", {
         headers: { "x-jollicode-directory": tmp.path, "accept-encoding": "gzip" },
       })
@@ -79,7 +80,7 @@ describe("HttpApi compression", () => {
 
   describe("skips", () => {
     test("when no Accept-Encoding header is present", async () => {
-      await using tmp = await tmpdir({ config: fatConfig() })
+      await using tmp = await tmpdir({ config: fatConfig(), init: trustSharedProject })
       const response = await app().request("/config", {
         headers: { "x-jollicode-directory": tmp.path },
       })
@@ -87,7 +88,7 @@ describe("HttpApi compression", () => {
     })
 
     test("when Accept-Encoding only allows unsupported encodings", async () => {
-      await using tmp = await tmpdir({ config: fatConfig() })
+      await using tmp = await tmpdir({ config: fatConfig(), init: trustSharedProject })
       const response = await app().request("/config", {
         headers: { "x-jollicode-directory": tmp.path, "accept-encoding": "br" },
       })
@@ -107,7 +108,7 @@ describe("HttpApi compression", () => {
     })
 
     test("HEAD requests", async () => {
-      await using tmp = await tmpdir({ config: fatConfig() })
+      await using tmp = await tmpdir({ config: fatConfig(), init: trustSharedProject })
       const response = await app().request("/config", {
         method: "HEAD",
         headers: { "x-jollicode-directory": tmp.path, "accept-encoding": "gzip" },

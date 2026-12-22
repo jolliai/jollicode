@@ -24,6 +24,8 @@ import { TestLLMServer } from "../lib/llm-server"
 import path from "path"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, TestInstance, tmpdirScoped } from "../fixture/fixture"
+import { trustProject, trustStoreLayer } from "../fixture/trust"
+import { ProjectTrust } from "@opencode-ai/core/project/trust"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
 import { testProviderConfig } from "../lib/test-provider"
 import { ProviderV2 } from "@opencode-ai/core/provider"
@@ -31,12 +33,15 @@ import { ModelV2 } from "@opencode-ai/core/model"
 import { Database } from "@opencode-ai/core/database/database"
 import { httpApiLayer } from "./httpapi-layer"
 
-const noopBootstrapLayer = Layer.succeed(InstanceBootstrap.Service, InstanceBootstrap.Service.of({ run: Effect.void }))
+const noopBootstrapLayer = Layer.succeed(
+  InstanceBootstrap.Service,
+  InstanceBootstrap.Service.of({ run: Effect.void, outdated: Effect.never }),
+)
 const appLayer = AppNodeBuilder.build(
   LayerNode.group([FSUtil.node, CrossSpawnSpawner.node, InstanceStore.node, Database.node, SessionNs.node]),
   [[InstanceStore.bootstrapNode, noopBootstrapLayer]],
 )
-const it = testEffect(Layer.mergeAll(appLayer, httpApiLayer))
+const it = testEffect(Layer.mergeAll(appLayer, trustStoreLayer, httpApiLayer))
 
 const original = {
   OPENCODE_SERVER_PASSWORD: Flag.OPENCODE_SERVER_PASSWORD,
@@ -54,6 +59,7 @@ type TestServices =
   | ChildProcessSpawner.ChildProcessSpawner
   | InstanceStore.Service
   | SessionNs.Service
+  | ProjectTrust.Service
   | HttpServer.HttpServer
 type TestScope = Scope.Scope | TestServices
 
@@ -237,6 +243,7 @@ function withProject<A, E, E2 = never>(
       config: { formatter: false, lsp: false, ...options.config },
     })
     yield* options.setup?.(directory) ?? Effect.void
+    if (options.config) yield* trustProject(directory)
     return yield* run({ sdk: yield* client(serverPath, directory), directory })
   })
 }

@@ -1,3 +1,4 @@
+import { Approver } from "@opencode-ai/core/permission/approver"
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import { $ } from "bun"
 import fs from "node:fs/promises"
@@ -55,7 +56,10 @@ const workspaceLayer = (experimentalWorkspaces: boolean) =>
       [RuntimeFlags.node, RuntimeFlags.layer({ experimentalWorkspaces })],
       [
         InstanceStore.bootstrapNode,
-        Layer.succeed(InstanceBootstrap.Service, InstanceBootstrap.Service.of({ run: Effect.void })),
+        Layer.succeed(
+          InstanceBootstrap.Service,
+          InstanceBootstrap.Service.of({ run: Effect.void, outdated: Effect.never }),
+        ),
       ],
     ],
   )
@@ -1273,6 +1277,60 @@ describe("workspace sync state", () => {
               captured.dispose()
             }
           }),
+        { git: true },
+      )
+    })
+  })
+
+  it.live("says that somebody can answer requests only while a client of this server can", () => {
+    const declared: string[] = []
+    return Effect.gen(function* () {
+      yield* HttpServer.serveEffect()(
+        Effect.gen(function* () {
+          const req = yield* HttpServerRequest.HttpServerRequest
+          const url = new URL(req.url, "http://localhost")
+          if (url.pathname === "/sync/global/event") {
+            declared.push(req.headers["x-jolli-approver"] ?? "nobody")
+            return HttpServerResponse.fromWeb(eventStreamResponse())
+          }
+          return HttpServerResponse.fromWeb(Response.json([]))
+        }),
+      )
+      const url = yield* serverUrl()
+      yield* provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            const workspace = yield* Workspace.Service
+            const sessions = yield* SessionNs.Service
+            const instance = yield* requireInstance
+            const type = unique("remote-approver")
+            const info = workspaceInfo(instance.project.id, type)
+            yield* insertWorkspace(info)
+            registerAdapter(instance.project.id, type, remoteAdapter(`${url}/sync`).adapter)
+            const inside = (yield* sessions.create({})).id
+            const outside = (yield* sessions.create({})).id
+            yield* attachSessionToWorkspace(inside, info.id)
+            yield* workspace.startWorkspaceSyncing(instance.project.id)
+            yield* eventuallyEffect(Effect.sync(() => expect(declared).toEqual(["nobody"])))
+
+            // The workspace never asks for these, or its requests do not reach them, so it is not connected again.
+            yield* Approver.connect({ sessions: [outside, "not a session"] })
+            yield* Approver.connect({ native: true })
+            yield* Effect.sleep("100 millis")
+            expect(declared).toEqual(["nobody"])
+            yield* Approver.connect({ sessions: [inside] })
+            yield* eventuallyEffect(Effect.sync(() => expect(declared).toEqual(["nobody", inside])))
+            yield* workspace.sessionWarp({ sessionID: outside, workspaceID: info.id })
+            const both = [inside, outside].sort().join(",")
+            yield* eventuallyEffect(Effect.sync(() => expect(declared).toEqual(["nobody", inside, both])))
+            // This server may not have heard of a session that the workspace just created.
+            yield* Approver.connect({ sessions: ["ses_unknown"] })
+            const all = [inside, outside, "ses_unknown"].sort().join(",")
+            yield* eventuallyEffect(Effect.sync(() => expect(declared).toEqual(["nobody", inside, both, all])))
+            yield* Approver.connect()
+            yield* eventuallyEffect(Effect.sync(() => expect(declared).toEqual(["nobody", inside, both, all, "1"])))
+            yield* workspace.remove(info.id)
+          }).pipe(Effect.scoped),
         { git: true },
       )
     })

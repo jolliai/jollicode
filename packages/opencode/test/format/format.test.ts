@@ -10,9 +10,16 @@ import { withEnv } from "../lib/with-env"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { Format } from "../../src/format"
 import * as Formatter from "../../src/format/formatter"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
 const it = testEffect(
-  Layer.mergeAll(LayerNode.compile(LayerNode.group([Format.node, CrossSpawnSpawner.node])), NodeFileSystem.layer),
+  Layer.mergeAll(
+    LayerNode.compile(LayerNode.group([Format.node, CrossSpawnSpawner.node]), [
+      [InstanceTrust.node, TrustTest.trusted],
+    ]),
+    NodeFileSystem.layer,
+  ),
 )
 
 describe("Format", () => {
@@ -138,7 +145,9 @@ describe("Format", () => {
 
   testEffect(
     Layer.mergeAll(
-      LayerNode.compile(LayerNode.group([Format.node, CrossSpawnSpawner.node])),
+      LayerNode.compile(LayerNode.group([Format.node, CrossSpawnSpawner.node]), [
+        [InstanceTrust.node, TrustTest.trusted],
+      ]),
       NodeFileSystem.layer,
       testInstanceStoreLayer,
     ),

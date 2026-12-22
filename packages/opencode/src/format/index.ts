@@ -10,6 +10,7 @@ import { Config } from "@/config/config"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { errorMessage } from "@/util/error"
 import * as Formatter from "./formatter"
+import { InstanceTrust } from "@/project/instance-trust"
 
 export const Status = Schema.Struct({
   name: Schema.String,
@@ -34,6 +35,7 @@ const layer = Layer.effect(
     const config = yield* Config.Service
     const appProcess = yield* AppProcess.Service
     const flags = yield* RuntimeFlags.Service
+    const trust = yield* InstanceTrust.Service
 
     const state = yield* InstanceState.make(
       Effect.fn("Format.state")(function* (ctx) {
@@ -76,6 +78,7 @@ const layer = Layer.effect(
             const formatters = yield* Effect.promise(() => getFormatter(path.extname(filepath)))
 
             if (!formatters.length) return false
+            if ((yield* (yield* trust.get()).check) === "restricted") return false
 
             for (const { item, cmd } of formatters) {
               yield* Effect.logInfo("running", { command: cmd })
@@ -115,6 +118,7 @@ const layer = Layer.effect(
           })
         }
 
+        yield* (yield* trust.get()).check
         const cfg = yield* config.get()
 
         if (!cfg.formatter) {
@@ -173,6 +177,7 @@ const layer = Layer.effect(
 
     const status = Effect.fn("Format.status")(function* () {
       const { formatters, isEnabled } = yield* InstanceState.get(state)
+      if ((yield* trust.get()).state() === "restricted") return []
       const result: Status[] = []
       for (const formatter of Object.values(formatters)) {
         const isOn = yield* Effect.promise(() => isEnabled(formatter))
@@ -187,6 +192,7 @@ const layer = Layer.effect(
 
     const file = Effect.fn("Format.file")(function* (filepath: string) {
       const { formatFile } = yield* InstanceState.get(state)
+      if ((yield* trust.get()).state() === "restricted") return false
       return yield* formatFile(filepath)
     })
 
@@ -197,7 +203,7 @@ const layer = Layer.effect(
 export const node = LayerNode.make({
   service: Service,
   layer: layer,
-  deps: [Config.node, AppProcess.node, RuntimeFlags.node],
+  deps: [Config.node, AppProcess.node, RuntimeFlags.node, InstanceTrust.node],
 })
 
 export * as Format from "."

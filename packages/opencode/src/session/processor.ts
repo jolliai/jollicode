@@ -196,6 +196,7 @@ const layer = Layer.effect(
           error instanceof PermissionV1.RejectedError ||
           error instanceof PermissionV1.CorrectedError ||
           error instanceof PermissionV1.DeniedError ||
+          error instanceof PermissionV1.UnansweredError ||
           error instanceof Question.RejectedError
         const text = errorMessage(error)
         // The feedback a student gave when they turned the call down is theirs, and the Jolli gateway is
@@ -396,7 +397,7 @@ const layer = Layer.effect(
               sessionID: ctx.assistantMessage.sessionID,
               metadata: { tool: value.name, input },
               always: [value.name],
-              ruleset: agent.permission,
+              ruleset: agents.rules(agent),
             })
             return
           }

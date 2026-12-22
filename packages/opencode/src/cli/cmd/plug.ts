@@ -12,6 +12,7 @@ import { Process } from "@/util/process"
 import { UI } from "../ui"
 import { effectCmd } from "../effect-cmd"
 import { InstanceRef } from "@/effect/instance-ref"
+import { TrustNotice } from "@/project/trust-notice"
 
 type Spin = {
   start: (msg: string) => void
@@ -225,6 +226,7 @@ export const PluginCommand = effectCmd({
       }),
     )
 
+    if (!args.global) TrustNotice.enable()
     outro("Done")
     if (!ok) process.exitCode = 1
   }),

@@ -10,6 +10,10 @@ import { EOL } from "os"
 import type { Argv } from "yargs"
 import { Effect } from "effect"
 import { effectCmd } from "../effect-cmd"
+import { TrustEdit } from "@/project/trust-edit"
+import { TrustNotice } from "@/project/trust-notice"
+import { AbsolutePath } from "@opencode-ai/core/schema"
+import { FSUtil } from "@opencode-ai/core/fs-util"
 
 type AgentMode = "all" | "primary" | "subagent"
 
@@ -108,7 +112,10 @@ const AgentCreateCommand = effectCmd({
           if (prompts.isCancel(scopeResult)) throw new UI.CancelledError()
           scope = scopeResult
         }
-        targetPath = path.join(scope === "global" ? Global.Path.config : path.join(ctx.worktree, ".jollicode"), "agents")
+        targetPath = path.join(
+          scope === "global" ? Global.Path.config : path.join(ctx.worktree, ".jollicode"),
+          "agents",
+        )
       }
 
       // Get description
@@ -219,7 +226,12 @@ const AgentCreateCommand = effectCmd({
         throw new UI.CancelledError()
       }
 
-      await Filesystem.write(filePath, content)
+      const target = { directory: AbsolutePath.make(ctx.directory), worktree: AbsolutePath.make(ctx.worktree) }
+      if (FSUtil.contains(Global.Path.config, filePath)) await Filesystem.write(filePath, content)
+      else {
+        await TrustEdit.apply(target, (save) => save(filePath, content))
+        TrustNotice.enable()
+      }
 
       if (isFullyNonInteractive) {
         console.log(filePath)

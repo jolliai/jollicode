@@ -625,6 +625,7 @@ describe("jolliMcpReport", () => {
           init: () => Effect.void,
         } as unknown as Plugin.Interface,
         flags: { outputTokenMax: 32_000, client: "test" } as unknown as RuntimeFlags.Info,
+        cfg: {},
         isWorkflow: false,
       }),
     )

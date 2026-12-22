@@ -1781,6 +1781,27 @@ describe("run stream transport", () => {
     }
   })
 
+  test("says that it answers the requests of its own session only", async () => {
+    const src = globalFeed()
+    const ui = footer()
+    const headers: unknown[] = []
+    const transport = await createSessionTransport({
+      sdk: sdk({
+        globalEvent: (options) => {
+          headers.push(options?.headers)
+          return globalSse(src.stream)
+        },
+      }),
+      sessionID: "session-1",
+      thinking: true,
+      limits: () => ({}),
+      footer: ui.api,
+    })
+    expect(headers).toEqual([{ "x-jolli-approver": "session-1" }])
+    src.close()
+    await transport.close()
+  })
+
   test("streams selected subagent output from global events while it is running", async () => {
     const global = globalFeed()
     const ui = footer()

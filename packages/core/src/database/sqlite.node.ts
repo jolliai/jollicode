@@ -159,6 +159,8 @@ const nativeLayer = (config: Config) =>
       yield* Effect.addFinalizer(() => Effect.sync(() => native.close()))
       // Before WAL: `-wal` and `-shm` inherit their mode from the main file. See `permissions.ts`.
       restrictDatabaseFile(config.filename)
+      // First, because another process may hold the database while it opens or closes it.
+      native.exec("PRAGMA busy_timeout = 5000;")
       if (config.disableWAL !== true && config.readonly !== true) native.exec("PRAGMA journal_mode = WAL;")
       return native
     }),

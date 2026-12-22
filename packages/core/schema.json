@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "fcadf61e-4bed-4a96-a117-c14af7b677e6",
+  "id": "2c86606f-c5dc-440f-95a8-9c73da0f6f7d",
   "prevIds": [
-    "67336fdb-1655-4512-969c-4da53027c1a7"
+    "fcadf61e-4bed-4a96-a117-c14af7b677e6"
   ],
   "ddl": [
     {
@@ -72,6 +72,10 @@
     },
     {
       "name": "project",
+      "entityType": "tables"
+    },
+    {
+      "name": "project_trust",
       "entityType": "tables"
     },
     {
@@ -1256,6 +1260,46 @@
     },
     {
       "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "root",
+      "entityType": "columns",
+      "table": "project_trust"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "fingerprint",
+      "entityType": "columns",
+      "table": "project_trust"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "decision",
+      "entityType": "columns",
+      "table": "project_trust"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "time_created",
+      "entityType": "columns",
+      "table": "project_trust"
+    },
+    {
+      "type": "text",
       "notNull": false,
       "autoincrement": false,
       "default": null,
@@ -2333,6 +2377,16 @@
       "name": "project_directory_pk",
       "entityType": "pks",
       "table": "project_directory"
+    },
+    {
+      "columns": [
+        "root",
+        "fingerprint"
+      ],
+      "nameExplicit": false,
+      "name": "project_trust_pk",
+      "entityType": "pks",
+      "table": "project_trust"
     },
     {
       "columns": [

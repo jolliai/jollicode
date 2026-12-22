@@ -38,10 +38,20 @@ import { registerAdapter } from "@/control-plane/adapters"
 import type { WorkspaceAdapter } from "@/control-plane/types"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
+import { ProjectTrustContent } from "@opencode-ai/core/project/trust-content"
+import { InstanceTrust } from "@/project/instance-trust"
+import { isDeepEqual } from "remeda"
 import { InstallationChannel } from "@opencode-ai/core/installation/version"
 
 type State = {
-  hooks: Hooks[]
+  active: () => Hooks[]
+}
+
+const projectHooks = new WeakSet<Hooks>()
+
+/** Whether a plugin of the project returned these hooks, rather than one of the user's own. */
+export function fromProject(hooks: Hooks) {
+  return projectHooks.has(hooks)
 }
 
 // Hook names that follow the (input, output) => Promise<void> trigger pattern
@@ -150,6 +160,7 @@ const layer = Layer.effect(
     const events = yield* EventV2Bridge.Service
     const config = yield* Config.Service
     const flags = yield* RuntimeFlags.Service
+    const trust = yield* InstanceTrust.Service
 
     const state = yield* InstanceState.make<State>(
       Effect.fn("Plugin.state")(function* (ctx) {
@@ -169,7 +180,6 @@ const layer = Layer.effect(
           headers: ServerAuth.headers(),
           ...(serverUrl ? {} : { fetch: async (...args) => Server.Default().app.fetch(...args) }),
         })
-        const cfg = yield* config.get()
         const input: PluginInput = {
           client,
           project: ctx.project,
@@ -198,15 +208,30 @@ const layer = Layer.effect(
           if (init._tag === "Some") hooks.push(init.value)
         }
 
-        const plugins = flags.pure ? [] : (cfg.plugin_origins ?? [])
-        if (flags.pure && cfg.plugin_origins?.length) {
-        }
-        if (plugins.length) yield* config.waitForDependencies()
+        if (!flags.pure && (yield* config.get()).plugin_origins?.length) yield* config.waitForDependencies()
+        // Waiting takes time, so the check comes last. After it `get` leaves out what is no longer trusted.
+        const guard = yield* trust.get()
+        yield* guard.check
+        const cfg = yield* config.get()
+        const own = (yield* config.getRestricted()).plugin_origins ?? []
+        const content = guard.report().content
+        const items = (flags.pure ? [] : (cfg.plugin_origins ?? [])).map((origin) =>
+          own.some((item) => isDeepEqual(item.spec, origin.spec))
+            ? origin
+            : {
+                ...origin,
+                entrypoint: async (file: string) => content && ProjectTrustContent.entrypoint(content, file),
+              },
+        )
 
         const loaded = yield* Effect.promise(() =>
           PluginLoader.loadExternal({
-            items: plugins,
+            items,
             kind: "server",
+            finish: async (load, origin) => ({
+              load,
+              project: origin.entrypoint !== undefined,
+            }),
             report: {
               start(candidate) {},
               missing(candidate, _retry, message) {},
@@ -236,9 +261,8 @@ const layer = Layer.effect(
             },
           }),
         )
-        for (const load of loaded) {
-          if (!load) continue
-
+        for (const { load, project } of loaded) {
+          const before = hooks.length
           // Keep plugin execution sequential so hook registration and execution
           // order remains deterministic across plugin runs.
           yield* Effect.tryPromise({
@@ -259,23 +283,32 @@ const layer = Layer.effect(
               return Effect.void
             }),
           )
+          if (project) hooks.slice(before).forEach((hook) => projectHooks.add(hook))
         }
+        /** A project's plugins stay loaded until the instance reloads, but are not called once trust is gone. */
+        const active = () => (guard.state() === "restricted" ? hooks.filter((hook) => !projectHooks.has(hook)) : hooks)
 
         // Notify plugins of current config
-        for (const hook of hooks) {
-          yield* Effect.tryPromise({
-            try: () => Promise.resolve((hook as any).config?.(cfg)),
-            catch: errorMessage,
-          }).pipe(
-            Effect.tapError((error) => Effect.logError("plugin config hook failed", { error })),
-            Effect.ignore,
-          )
+        // The settings of the restricted project too, so that the user's plugins still count when trust is lost. The ones
+        // in use come last, because a plugin may keep what it was given.
+        const settings = guard.state() === "trusted" ? [yield* config.getRestricted(), cfg] : [cfg]
+        for (const info of settings) {
+          for (const hook of hooks) {
+            if (info !== cfg && projectHooks.has(hook)) continue
+            yield* Effect.tryPromise({
+              try: () => Promise.resolve((hook as any).config?.(info)),
+              catch: errorMessage,
+            }).pipe(
+              Effect.tapError((error) => Effect.logError("plugin config hook failed", { error })),
+              Effect.ignore,
+            )
+          }
         }
 
         const unsubscribe = yield* events.listen((event) => {
           if (event.location?.directory !== ctx.directory) return Effect.void
           return Effect.sync(() => {
-            for (const hook of hooks) {
+            for (const hook of active()) {
               void hook["event"]?.({ event: { id: event.id, type: event.type, properties: event.data } as any })
             }
           })
@@ -297,7 +330,7 @@ const layer = Layer.effect(
           ),
         )
 
-        return { hooks }
+        return { active }
       }),
     )
 
@@ -308,7 +341,7 @@ const layer = Layer.effect(
     >(name: Name, input: Input, output: Output) {
       if (!name) return output
       const s = yield* InstanceState.get(state)
-      for (const hook of s.hooks) {
+      for (const hook of s.active()) {
         const fn = hook[name] as any
         if (!fn) continue
         yield* Effect.promise(async () => fn(input, output))
@@ -318,7 +351,7 @@ const layer = Layer.effect(
 
     const list = Effect.fn("Plugin.list")(function* () {
       const s = yield* InstanceState.get(state)
-      return s.hooks
+      return s.active()
     })
 
     const init = Effect.fn("Plugin.init")(function* () {
@@ -349,7 +382,16 @@ export const node = LayerNode.make({
    * reports through it, and so is `MCP`: the course chat plugin asks the course server for the
    * member tool's definition through it.
    */
-  deps: [EventV2Bridge.node, Config.node, RuntimeFlags.node, JolliSession.node, Session.node, Git.node, MCP.node],
+  deps: [
+    EventV2Bridge.node,
+    Config.node,
+    RuntimeFlags.node,
+    JolliSession.node,
+    Session.node,
+    Git.node,
+    MCP.node,
+    InstanceTrust.node,
+  ],
 })
 
 export * as Plugin from "."

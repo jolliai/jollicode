@@ -15,13 +15,17 @@ import { Provider } from "@/provider/provider"
 import { ProviderError } from "@/provider/error"
 import { MessageV2 } from "@/session/message-v2"
 import { SessionRetry } from "@/session/retry"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
 afterEach(async () => {
   await disposeAllInstances()
 })
 
 const it = testEffect(
-  LayerNode.compile(LayerNode.group([Provider.node, Env.node, Plugin.node, CrossSpawnSpawner.node])),
+  LayerNode.compile(LayerNode.group([Provider.node, Env.node, Plugin.node, CrossSpawnSpawner.node]), [
+    [InstanceTrust.node, TrustTest.trusted],
+  ]),
 )
 
 it.live("headerTimeout does not abort delayed SSE body after headers arrive", () =>

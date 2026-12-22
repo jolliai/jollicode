@@ -583,6 +583,7 @@ describe("ProviderTransform.options - gpt-5 textVerbosity", () => {
           init: () => Effect.void,
         } as any,
         flags: { outputTokenMax: 32_000, client: "test" } as any,
+        cfg: {},
         isWorkflow: false,
       }),
     )
@@ -2411,7 +2412,12 @@ describe("ProviderTransform.message - surrogate sanitization", () => {
         content: [
           { type: "text", text: text("assistant text") },
           { type: "reasoning", text: text("assistant reasoning") },
-          { type: "tool-call", toolCallId: "call-1", toolName: "Read", input: { filePath: ".jollicode/tool/emoji.ts" } },
+          {
+            type: "tool-call",
+            toolCallId: "call-1",
+            toolName: "Read",
+            input: { filePath: ".jollicode/tool/emoji.ts" },
+          },
           {
             type: "tool-result",
             toolCallId: "call-2",

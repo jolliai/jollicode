@@ -14,6 +14,7 @@ const it = testEffect(
       [
         Config.node,
         Layer.mock(Config.Service, {
+          getRestricted: () => Effect.succeed({}),
           get: () =>
             Effect.succeed({
               command: {
@@ -41,6 +42,7 @@ const it = testEffect(
       [
         Skill.node,
         Layer.mock(Skill.Service, {
+          fromProject: () => Effect.succeed(false),
           all: () =>
             Effect.succeed([
               {

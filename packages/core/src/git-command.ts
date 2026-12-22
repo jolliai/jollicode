@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { Flag } from "./flag/flag"
 import { AppProcessError, AppProcess } from "./process"
+import { Confinement } from "./project/confinement"
 
 const readsWorktree = new Set([
   "add",
@@ -29,7 +30,7 @@ export function run(
   runOptions?: AppProcess.RunOptions,
   setup: readonly string[] = [],
 ) {
-  if (!Flag.JOLLICODE_MANAGED_CLI) {
+  if (!Flag.JOLLICODE_MANAGED_CLI && !Confinement.confines(options.cwd ?? globalThis.process.cwd())) {
     return process.run(ChildProcess.make("git", [...setup, ...args], options), runOptions)
   }
 
@@ -83,7 +84,7 @@ function filterOverrides(
     if (result.exitCode !== 0 || result.stdoutTruncated) {
       return yield* new AppProcessError({
         command: "git config",
-        stderr: "Could not inspect Git config in managed mode",
+        stderr: "Could not inspect the Git config of this project",
       })
     }
 
@@ -100,7 +101,7 @@ function filterOverrides(
     ) {
       return yield* new AppProcessError({
         command: "git config",
-        stderr: "Repository config includes are disabled in managed mode",
+        stderr: "Repository config includes are disabled for this project",
       })
     }
 
@@ -108,7 +109,7 @@ function filterOverrides(
     if (filters.some((key) => key.includes("=") || key.includes("\ufffd"))) {
       return yield* new AppProcessError({
         command: "git config",
-        stderr: "Could not disable a Git filter in managed mode",
+        stderr: "Could not disable a Git filter of this project",
       })
     }
     return filters.flatMap((key) => ["-c", `${key}=${key.endsWith(".required") ? "false" : ""}`])

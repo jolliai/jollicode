@@ -24,6 +24,8 @@ import { testEffect } from "../lib/effect"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { Brand } from "@opencode-ai/core/brand"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
 const originalEnv = new Map<string, string | undefined>()
 
@@ -72,7 +74,10 @@ const providerLayer = (flags: Partial<RuntimeFlags.Info> = {}) =>
       ModelsDev.node,
       RuntimeFlags.node,
     ]),
-    [[RuntimeFlags.node, RuntimeFlags.layer(flags)]],
+    [
+      [InstanceTrust.node, TrustTest.trusted],
+      [RuntimeFlags.node, RuntimeFlags.layer(flags)],
+    ],
   )
 
 const list = Provider.use.list()
@@ -85,7 +90,9 @@ const paid = (providers: Record<string, { models: Record<string, { cost: { input
 
 const languageBaseURL = (language: unknown) => (language as { config: { baseURL: string } }).config.baseURL
 
-const it = testEffect(LayerNode.compile(LayerNode.group([Provider.node, Env.node, Plugin.node])))
+const it = testEffect(
+  LayerNode.compile(LayerNode.group([Provider.node, Env.node, Plugin.node]), [[InstanceTrust.node, TrustTest.trusted]]),
+)
 const experimentalModels = testEffect(providerLayer({ enableExperimentalModels: true }))
 
 const alphaProviderConfig = {
@@ -1970,6 +1977,7 @@ it.instance(
 // scoped tmpdir + provideInstance pattern via it.effect.
 
 const instanceStoreLayer = LayerNode.compile(InstanceStore.node, [
+  [InstanceTrust.node, TrustTest.trusted],
   [InstanceStore.bootstrapNode, InstanceBootstrap.node],
 ])
 const provideMultiInstance = <A, E, R>(eff: Effect.Effect<A, E, R>) =>

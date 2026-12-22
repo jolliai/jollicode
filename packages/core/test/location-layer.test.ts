@@ -28,12 +28,22 @@ import { Global } from "../src/global"
 import { ModelsDev } from "../src/models-dev"
 import { Npm } from "../src/npm"
 import { Project } from "../src/project"
+import { ProjectTrust } from "../src/project/trust"
 import { Reference } from "../src/reference"
 import { ToolRegistry } from "../src/tool/registry"
 import { ApplicationTools } from "../src/tool/application-tools"
 
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([ApplicationTools.node, Database.node, EventV2.node, LocationServiceMap.node])),
+  AppNodeBuilder.build(
+    LayerNode.group([
+      ApplicationTools.node,
+      Database.node,
+      EventV2.node,
+      LocationServiceMap.node,
+      ProjectTrust.node,
+      ProjectV2.node,
+    ]),
+  ),
 )
 
 describe("LocationServiceMap", () => {
@@ -84,6 +94,11 @@ describe("LocationServiceMap", () => {
               }),
             ),
           )
+          const trust = yield* ProjectTrust.Service
+          const directory = AbsolutePath.make(blocked.path)
+          const worktree = (yield* (yield* ProjectV2.Service).resolve(directory)).directory
+          const report = yield* trust.inspect({ directory, worktree })
+          yield* trust.decide({ directory, worktree, fingerprint: report.fingerprint ?? "", decision: "trusted" })
 
           const update = (directory: string) =>
             Effect.gen(function* () {

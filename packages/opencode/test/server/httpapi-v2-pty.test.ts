@@ -12,6 +12,7 @@ import { PtyTicket } from "@opencode-ai/core/pty/ticket"
 import { HttpApiApp } from "../../src/server/routes/instance/httpapi/server"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, tmpdir, tmpdirScoped } from "../fixture/fixture"
+import { trustProject, trustStoreLayer } from "../fixture/trust"
 import { testEffect } from "../lib/effect"
 
 const context = Context.empty() as Context.Context<unknown>
@@ -44,6 +45,7 @@ const servedRoutes: Layer.Layer<never, EffectConfig.ConfigError, HttpServer.Http
 const effectIt = testEffect(
   Layer.mergeAll(
     testStateLayer,
+    trustStoreLayer,
     Socket.layerWebSocketConstructorGlobal,
     servedRoutes.pipe(
       Layer.provide(Socket.layerWebSocketConstructorGlobal),
@@ -204,6 +206,7 @@ describe("v2 pty HttpApi", () => {
             JSON.stringify({ plugin: [pathToFileURL(plugin).href], formatter: false, lsp: false }),
           ),
         )
+        yield* trustProject(dir)
 
         const created = yield* HttpClientRequest.post("/api/pty").pipe(
           directoryHeader(dir),

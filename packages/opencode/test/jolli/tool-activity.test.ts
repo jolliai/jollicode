@@ -849,7 +849,10 @@ const permissions = AppNodeBuilder.build(
   [
     [
       InstanceStore.bootstrapNode,
-      Layer.succeed(InstanceBootstrap.Service, InstanceBootstrap.Service.of({ run: Effect.void })),
+      Layer.succeed(
+        InstanceBootstrap.Service,
+        InstanceBootstrap.Service.of({ run: Effect.void, outdated: Effect.never }),
+      ),
     ],
   ],
 )

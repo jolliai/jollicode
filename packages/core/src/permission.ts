@@ -6,6 +6,9 @@ import { Permission } from "@opencode-ai/schema/permission"
 import { EventV2 } from "./event"
 import { Location } from "./location"
 import { AgentV2 } from "./agent"
+import { Config } from "./config"
+import { Approver } from "./permission/approver"
+import { LocationTrust } from "./project/trust-location"
 import { SessionV2 } from "./session"
 import { SessionStore } from "./session/store"
 import { Wildcard } from "./util/wildcard"
@@ -114,7 +117,20 @@ const layer = Layer.effect(
     const agents = yield* AgentV2.Service
     const sessions = yield* SessionStore.Service
     const saved = yield* PermissionSaved.Service
+    const config = yield* Config.Service
+    const trust = yield* LocationTrust.Service
     const pending = new Map<ID, Pending>()
+    yield* trust.lost.pipe(
+      EffectRuntime.andThen(
+        EffectRuntime.suspend(() =>
+          EffectRuntime.forEach([...pending.values()], (item) => Deferred.fail(item.deferred, new DeclinedError()), {
+            discard: true,
+          }),
+        ),
+      ),
+      EffectRuntime.andThen(EffectRuntime.sync(() => pending.clear())),
+      EffectRuntime.forkScoped,
+    )
 
     yield* EffectRuntime.addFinalizer(() =>
       EffectRuntime.forEach(pending.values(), (item) => Deferred.fail(item.deferred, new DeclinedError()), {
@@ -153,22 +169,49 @@ const layer = Layer.effect(
     }
 
     const evaluateInput = EffectRuntime.fnUntraced(function* (input: AssertInput) {
+      yield* trust.recorded
+      // The agents and rules of this location came from the project. Nothing goes on until the location is opened again.
+      if (trust.tightened()) return { effect: "deny" as const, rules: missingAgentPermissions }
       const rules = yield* configured(input.sessionID, input.agent)
       if (denied(input, rules)) return { effect: "deny" as const, rules }
-      const all = [...rules, ...(yield* savedRules())]
-      const effects = input.resources.map((resource) => evaluate(input.action, resource, all).effect)
+      const restrictions = yield* projectRestrictions()
+      const once = asksEveryTime(input.action)
+      const remembered = once ? [] : yield* savedRules()
+      const all = [...rules, ...remembered]
+      const effects = input.resources.flatMap((resource) => {
+        const own = evaluate(input.action, resource, all).effect
+        // Rules are judged on their own, because the last match wins and a project's `allow` must not replace the user's
+        // rule. Without a match the project has no say.
+        const project = restrictions.findLast(
+          (rule) => Wildcard.match(input.action, rule.action) && Wildcard.match(resource, rule.resource),
+        )?.effect
+        // What the user chose to always allow answers a project's `ask` as well.
+        const answered = project === "ask" && evaluate(input.action, resource, remembered).effect === "allow"
+        return [once && own === "allow" ? "ask" : own, ...(project && !answered ? [project] : [])]
+      })
       const effect: Permission.Effect = effects.includes("deny") ? "deny" : effects.includes("ask") ? "ask" : "allow"
-      return { effect, rules: all }
+      return { effect, rules: [...all, ...restrictions] }
     })
 
+    const projectRestrictions = EffectRuntime.fnUntraced(function* () {
+      if (trust.state() !== "restricted") return []
+      return (yield* config.entries()).flatMap((entry) => (entry.type === "document" ? (entry.restrictions ?? []) : []))
+    })
+
+    /** A shell command can do anything the user can, so in a restricted project no earlier answer covers it. */
+    function asksEveryTime(action: string) {
+      return action === "bash" && trust.state() === "restricted"
+    }
+
     function request(input: AssertInput): Request {
+      const once = asksEveryTime(input.action)
       return {
         id: input.id ?? ID.create(),
         sessionID: input.sessionID,
         action: input.action,
         resources: input.resources,
-        save: input.save,
-        metadata: input.metadata,
+        save: once ? undefined : input.save,
+        metadata: once ? { ...input.metadata, requireExplicitApproval: true } : input.metadata,
         source: input.source,
       }
     }
@@ -204,9 +247,25 @@ const layer = Layer.effect(
             })
           }
           if (result.effect === "allow") return
+          const once = asksEveryTime(input.action)
+          if (once && !(yield* Approver.present(yield* asked(input.sessionID)))) {
+            return yield* new CorrectedError({ feedback: Approver.REFUSED })
+          }
           const item = yield* create(request(input), input.agent)
-          return yield* restore(Deferred.await(item.deferred)).pipe(
+          const answer = Deferred.await(item.deferred)
+          return yield* restore(
+            (once ? answer.pipe(EffectRuntime.raceFirst(unanswered(item))) : answer).pipe(
+              // The answer may have taken long. Trust can be gone by now.
+              EffectRuntime.andThen(trust.recorded),
+              EffectRuntime.andThen(
+                EffectRuntime.suspend(() =>
+                  trust.tightened() ? EffectRuntime.fail(new DeclinedError()) : EffectRuntime.void,
+                ),
+              ),
+            ),
+          ).pipe(
             EffectRuntime.catchTag("PermissionV2.DeclinedError", (error) => EffectRuntime.die(error)),
+            EffectRuntime.onInterrupt(() => (once ? withdraw(item) : EffectRuntime.void)),
             EffectRuntime.ensuring(
               EffectRuntime.sync(() => {
                 pending.delete(item.request.id)
@@ -216,6 +275,28 @@ const layer = Layer.effect(
         }),
       ),
     )
+
+    const asked = EffectRuntime.fnUntraced(function* (sessionID: SessionV2.ID) {
+      const parent = (yield* sessions.get(sessionID))?.parentID
+      return { directory: location.directory, sessions: parent ? [sessionID, parent] : [sessionID], native: true }
+    })
+
+    /** Ends a request without an answer from the user. */
+    const withdraw = EffectRuntime.fnUntraced(function* (item: Pending) {
+      if (!pending.delete(item.request.id)) return
+      yield* events.publish(Event.Replied, {
+        sessionID: item.request.sessionID,
+        requestID: item.request.id,
+        reply: "reject",
+      })
+    })
+
+    const unanswered = (item: Pending) =>
+      asked(item.request.sessionID).pipe(
+        EffectRuntime.flatMap(Approver.absent),
+        EffectRuntime.andThen(withdraw(item)),
+        EffectRuntime.andThen(EffectRuntime.fail(new CorrectedError({ feedback: Approver.REFUSED }))),
+      )
 
     const reply = EffectRuntime.fn("PermissionV2.reply")((input: ReplyInput) =>
       EffectRuntime.uninterruptible(
@@ -258,21 +339,11 @@ const layer = Layer.effect(
           pending.delete(input.requestID)
           if (input.reply !== "always" || !existing.request.save?.length) return
 
-          const rememberedRules = yield* savedRules()
           for (const [id, item] of pending) {
-            const input = { ...item.request }
-            const rules = yield* configured(item.request.sessionID, item.agent).pipe(
+            const result = yield* evaluateInput({ ...item.request, agent: item.agent }).pipe(
               EffectRuntime.catchTag("Session.NotFoundError", () => EffectRuntime.succeed(undefined)),
             )
-            if (!rules) continue
-            if (denied(input, rules)) continue
-            const effective = [...rules, ...rememberedRules]
-            if (
-              !item.request.resources.every(
-                (resource) => evaluate(item.request.action, resource, effective).effect === "allow",
-              )
-            )
-              continue
+            if (result?.effect !== "allow") continue
             yield* events.publish(Event.Replied, {
               sessionID: item.request.sessionID,
               requestID: item.request.id,
@@ -306,5 +377,13 @@ export const locationLayer = layer.pipe(Layer.provideMerge(AgentV2.locationLayer
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [EventV2.node, Location.node, AgentV2.node, SessionStore.node, PermissionSaved.node],
+  deps: [
+    EventV2.node,
+    Location.node,
+    AgentV2.node,
+    SessionStore.node,
+    PermissionSaved.node,
+    Config.node,
+    LocationTrust.node,
+  ],
 })

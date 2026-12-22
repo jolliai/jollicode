@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test"
+import { TestConfig } from "../fixture/config"
 import { CodeModeTool, describeCatalog } from "@/tool/code-mode"
 import { McpCatalog } from "@/mcp/catalog"
 import { Agent } from "@/agent/agent"
@@ -146,8 +147,12 @@ async function buildTool() {
     Layer.mock(Truncate.Service, {
       output: (text: string) => Effect.succeed({ content: text, truncated: false as const }),
     }),
-    Layer.mock(Agent.Service, { get: () => Effect.succeed({ name: "build", permission: [] } as any) }),
+    Layer.mock(Agent.Service, {
+      get: () => Effect.succeed({ name: "build", permission: [] } as any),
+      rules: () => Effect.succeed([]),
+    }),
     Layer.mock(Session.Service, { get: () => Effect.succeed({ permission: [] } as any) }),
+    TestConfig.layer(),
     Layer.mock(MCP.Service, {
       tools: () => Effect.succeed(mcpTools),
       clients: () => Effect.succeed({ [SERVER]: {} as any }),

@@ -10,9 +10,13 @@ import { tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 let bootstrapRun: Effect.Effect<void> = Effect.void
+let bootstrapOutdated: Effect.Effect<void> = Effect.never
 const noopBootstrap = Layer.succeed(
   InstanceBootstrap.Service,
-  InstanceBootstrap.Service.of({ run: Effect.suspend(() => bootstrapRun) }),
+  InstanceBootstrap.Service.of({
+    run: Effect.suspend(() => bootstrapRun),
+    outdated: Effect.suspend(() => bootstrapOutdated),
+  }),
 )
 
 const it = testEffect(
@@ -29,6 +33,17 @@ const setBootstrap = (run: Effect.Effect<void>) =>
     () =>
       Effect.sync(() => {
         bootstrapRun = Effect.void
+      }),
+  )
+
+const setOutdated = (outdated: Effect.Effect<void>) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      bootstrapOutdated = outdated
+    }),
+    () =>
+      Effect.sync(() => {
+        bootstrapOutdated = Effect.never
       }),
   )
 
@@ -64,6 +79,96 @@ describe("InstanceStore", () => {
       yield* store.load({ directory: dir })
 
       expect(initializedDirectory).toBe(dir)
+    }),
+  )
+
+  it.live("loads an instance again once it is outdated, and no other", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped({ git: true })
+      const other = yield* tmpdirScoped({ git: true })
+      const store = yield* InstanceStore.Service
+      const outdated = yield* Deferred.make<void>()
+      const loaded: string[] = []
+      yield* setBootstrap(
+        Effect.gen(function* () {
+          loaded.push((yield* InstanceRef)?.directory ?? "")
+        }),
+      )
+      yield* setOutdated(
+        Effect.gen(function* () {
+          const first = (yield* InstanceRef)?.directory === dir && loaded.length === 1
+          return yield* first ? Deferred.await(outdated) : Effect.never
+        }),
+      )
+      const before = yield* store.load({ directory: dir })
+      yield* store.load({ directory: other })
+      expect(loaded).toEqual([dir, other])
+      yield* Deferred.succeed(outdated, undefined)
+      while (loaded.length < 3) yield* Effect.sleep("2 millis")
+      expect(loaded).toEqual([dir, other, dir])
+      expect(yield* store.load({ directory: dir })).not.toBe(before)
+      expect(loaded).toHaveLength(3)
+    }),
+  )
+
+  it.live("stops watching an instance that is closed or loaded again", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped({ git: true })
+      const store = yield* InstanceStore.Service
+      const watch = () => ({ started: Deferred.makeUnsafe<void>(), ended: Deferred.makeUnsafe<void>() })
+      const watches = [watch(), watch()]
+      const waiting = [...watches]
+      yield* setOutdated(
+        Effect.suspend(() => {
+          const next = waiting.shift()
+          if (!next) return Effect.die(new Error("watched once too often"))
+          return Deferred.succeed(next.started, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(next.ended, undefined)),
+          )
+        }),
+      )
+      yield* store.load({ directory: dir })
+      yield* Deferred.await(watches[0].started)
+      yield* store.reload({ directory: dir })
+      yield* Deferred.await(watches[0].ended)
+      yield* Deferred.await(watches[1].started)
+      expect(Deferred.isDoneUnsafe(watches[1].ended)).toBe(false)
+      yield* store.disposeDirectory(dir)
+      yield* Deferred.await(watches[1].ended)
+    }),
+  )
+
+  it.live("closes while an instance is loading, for the first time or again", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped({ git: true })
+      const close = Effect.fnUntraced(function* (loads: number) {
+        const outdated = yield* Deferred.make<void>()
+        const loading = yield* Deferred.make<void>()
+        const count = { value: 0 }
+        yield* setOutdated(Deferred.await(outdated))
+        yield* setBootstrap(
+          Effect.suspend(() => {
+            count.value++
+            if (count.value < loads) return Effect.void
+            return Deferred.succeed(loading, undefined).pipe(Effect.andThen(Effect.never))
+          }),
+        )
+        yield* Effect.gen(function* () {
+          const store = yield* InstanceStore.Service
+          yield* store.load({ directory: dir }).pipe(Effect.forkScoped)
+          yield* Deferred.succeed(outdated, undefined)
+          yield* Deferred.await(loading)
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(LayerNode.compile(InstanceStore.node, [[InstanceStore.bootstrapNode, noopBootstrap]]), {
+            local: true,
+          }),
+          Effect.timeout("5 seconds"),
+        )
+      })
+      yield* close(1)
+      yield* close(2)
     }),
   )
 

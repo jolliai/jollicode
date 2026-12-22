@@ -1,3 +1,4 @@
+import { APPROVER_HEADERS } from "@opencode-ai/core/permission/approver-header"
 import { createOpencodeClient } from "@opencode-ai/sdk/v2"
 import type { GlobalEvent } from "@opencode-ai/sdk/v2"
 import { Flag } from "@opencode-ai/core/flag/flag"
@@ -90,6 +91,7 @@ export const { use: useSDK, provider: SDKProvider } = createSimpleContext({
 
           const events = await sdk.global.event({
             signal: ctrl.signal,
+            headers: APPROVER_HEADERS,
             sseMaxRetryAttempts: 0,
           })
 

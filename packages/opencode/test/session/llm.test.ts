@@ -31,6 +31,8 @@ import { LayerNodePlatform } from "@opencode-ai/core/effect/app-node-platform"
 import { ProviderError } from "@/provider/error"
 import { EgressSteps } from "@opencode-ai/core/jolli/egress-step"
 import { JOLLI_REVERT_RESULTS_HEADER } from "@opencode-ai/core/jolli/reverted-from"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
 type ConfigModel = NonNullable<NonNullable<ConfigV1.Info["provider"]>[string]["models"]>[string]
 
@@ -56,7 +58,9 @@ const openAIConfig = (model: ModelsDev.Provider["models"][string], baseURL: stri
   }
 }
 
-const it = testEffect(AppNodeBuilder.build(LayerNode.group([LLM.node, Provider.node])))
+const it = testEffect(
+  AppNodeBuilder.build(LayerNode.group([LLM.node, Provider.node]), [[InstanceTrust.node, TrustTest.trusted]]),
+)
 
 // LLM.stream returns a Stream, not an Effect, so we can't use the serviceUse proxy.
 const drain = (input: LLM.StreamInput) => LLM.Service.use((svc) => svc.stream(input).pipe(Stream.runDrain))
@@ -84,6 +88,7 @@ function llmLayerWithExecutor(
   } = {},
 ) {
   return AppNodeBuilder.build(LLM.node, [
+    [InstanceTrust.node, TrustTest.trusted],
     [RuntimeFlags.node, RuntimeFlags.layer(options.flags)],
     ...(options.executor ? ([[LayerNodePlatform.requestExecutor, options.executor]] as const) : []),
   ])
@@ -2897,6 +2902,7 @@ describe("session.llm.stream", () => {
 
         yield* drainWith(
           AppNodeBuilder.build(LLM.node, [
+            [InstanceTrust.node, TrustTest.trusted],
             [LayerNodePlatform.llmClient, failingNativeClient],
             [RuntimeFlags.node, RuntimeFlags.layer({ experimentalNativeLlm: false })],
           ]),

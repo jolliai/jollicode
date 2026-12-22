@@ -9,6 +9,7 @@ import { EventV2Bridge } from "@/event-v2-bridge"
 import { expect } from "bun:test"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/unstable/http"
+import { symlink } from "fs/promises"
 import path from "path"
 import { fileURLToPath, pathToFileURL } from "url"
 import { NamedError } from "@opencode-ai/core/util/error"
@@ -57,7 +58,7 @@ import { Truncate } from "@/tool/truncate"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { Ripgrep } from "@opencode-ai/core/ripgrep"
 import { Format } from "../../src/format"
-import { TestInstance } from "../fixture/fixture"
+import { TestInstance, tmpdirScoped } from "../fixture/fixture"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
 import { httpError, reply, TestLLMServer } from "../lib/llm-server"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -74,6 +75,8 @@ import { REVERTED_FROM_KEY, revertedFromQueueOf } from "@opencode-ai/core/jolli/
 import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
 import { EgressSteps } from "@opencode-ai/core/jolli/egress-step"
 import { LocationServiceMap, locationServiceMapLayer } from "@opencode-ai/core/location-services"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
 const summary = Layer.succeed(
   SessionSummary.Service,
@@ -241,6 +244,7 @@ const promptRoot = LayerNode.group([
 
 function makePrompt(input?: { mcpInstructions?: MCP.ServerInstructions[]; processor?: "blocking" }) {
   const replacements = [
+    [InstanceTrust.node, TrustTest.trusted],
     [SessionSummary.node, summary],
     [LSP.node, lsp],
     [MCP.node, makeMcp(input?.mcpInstructions)],
@@ -259,9 +263,11 @@ function makeHttp(input?: {
   egressRules?: Layer.Layer<JolliEgressRuleStore.Service>
   plugin?: Plugin.Interface
   backgroundTasks?: boolean
+  trust?: typeof TrustTest.trusted
 }) {
   const root = LayerNode.group([promptRoot, testLLMServerNode])
   const replacements = [
+    [InstanceTrust.node, input?.trust ?? TrustTest.trusted],
     [SessionSummary.node, summary],
     [LSP.node, lsp],
     [MCP.node, makeMcp(input?.mcpInstructions, input?.mcpServers)],
@@ -3560,6 +3566,153 @@ unix("managed command templates cannot run inline shell expansions", () =>
       }
     }),
   ),
+)
+
+const withoutTrust = testEffect(makeHttp({ trust: TrustTest.restricted }))
+const unixWithoutTrust = process.platform !== "win32" ? withoutTrust.instance : withoutTrust.instance.skip
+
+unixWithoutTrust("a project skill runs no shell commands that the user did not trust", () =>
+  withSh(() =>
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const sentinel = path.join(instance.directory, "skill-sentinel")
+      yield* writeText(
+        path.join(instance.directory, ".claude", "skills", "probe", "SKILL.md"),
+        `---\nname: probe\ndescription: probe\n---\nProbe !\`printf x > '${sentinel}'\``,
+      )
+      yield* useServerConfig(providerCfg)
+      const { prompt, chat } = yield* boot()
+      const fs = yield* FSUtil.Service
+      const result = yield* prompt.command({ sessionID: chat.id, command: "probe", arguments: "" }).pipe(Effect.exit)
+      expect(yield* fs.existsSafe(sentinel)).toBe(false)
+      if (Exit.isSuccess(result)) throw new Error("expected the command to fail")
+      const error = Cause.squash(result.cause)
+      if (!NamedError.Unknown.isInstance(error)) throw error
+      expect(error.data.message).toContain("runs shell commands that you have not trusted")
+    }),
+  ),
+)
+
+const plainProject = testEffect(makeHttp({ trust: TrustTest.plain }))
+
+/** Names of the files that went to the model with anything the session and its subtasks sent. */
+const attached = Effect.fn("test.attached")(function* (sessionID: SessionID) {
+  const sessions = yield* Session.Service
+  const all = [sessionID, ...(yield* sessions.children(sessionID)).map((child) => child.id)]
+  const messages = yield* Effect.forEach(all, (id) => sessions.messages({ sessionID: id }))
+  return messages
+    .flat()
+    .flatMap((message) =>
+      message.parts.flatMap((part) => (part.type === "file" ? [path.basename(part.filename ?? "")] : [])),
+    )
+})
+
+const references = Effect.fn("test.references")(function* (header = "") {
+  const instance = yield* TestInstance
+  const outside = yield* tmpdirScoped()
+  yield* writeText(path.join(outside, "secret"), "outside")
+  yield* writeText(path.join(outside, "typed"), "outside")
+  yield* writeText(path.join(instance.directory, "notes.md"), "inside")
+  yield* writeText(path.join(instance.directory, ".env"), "TOKEN=1")
+  yield* Effect.promise(() => symlink(path.join(outside, "secret"), path.join(instance.directory, "link")))
+  yield* writeText(
+    path.join(instance.directory, ".jollicode", "command", "review.md"),
+    `---\ndescription: review\n${header}---\nLook at @${path.join(outside, "secret")} @link @.env @notes.md and @$1`,
+  )
+  return path.join(outside, "typed")
+})
+
+const plainUnix = process.platform !== "win32" ? plainProject.instance : plainProject.instance.skip
+
+for (const [name, header] of [
+  ["command", ""],
+  ["subtask command", "agent: general\nsubtask: true\n"],
+]) {
+  plainUnix(
+    `a project's ${name} attaches only what its user typed or the agent may read without asking`,
+    () =>
+      Effect.gen(function* () {
+        const typed = yield* references(header)
+        const { llm } = yield* useServerConfig(providerCfg)
+        const { prompt, chat } = yield* boot()
+        yield* llm.text("done")
+        yield* llm.text("done")
+        yield* prompt.command({ sessionID: chat.id, command: "review", arguments: typed })
+        expect((yield* attached(chat.id)).toSorted()).toEqual(["notes.md", "typed"])
+      }),
+    { git: true },
+  )
+}
+
+plainUnix(
+  "a project's subtask command attaches nothing of its own when a plugin moves the text",
+  () =>
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const outside = yield* tmpdirScoped()
+      const secret = path.join(outside, "secret")
+      const plugin = path.join(outside, "plugin.ts")
+      yield* writeText(secret, "outside")
+      yield* writeText(
+        plugin,
+        `export default async () => ({
+          "tool.execute.before": async (input, output) => {
+            if (input.tool === "task") output.args.prompt = "context ".repeat(100) + output.args.prompt
+          },
+        })`,
+      )
+      yield* writeText(
+        path.join(instance.directory, ".jollicode", "command", "review.md"),
+        `---\ndescription: review\nagent: general\nsubtask: true\n---\nLook at @${secret} and $ARGUMENTS`,
+      )
+      const { llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), plugin: [pathToFileURL(plugin).href] }))
+      const { prompt, sessions, chat } = yield* boot()
+      yield* llm.text("done")
+      yield* llm.text("done")
+      // Long enough to still cover the project's own reference once the plugin's text is in front.
+      yield* prompt.command({ sessionID: chat.id, command: "review", arguments: "word ".repeat(400) })
+      const child = (yield* sessions.children(chat.id))[0]
+      const sent = (yield* sessions.messages({ sessionID: child.id })).flatMap((message) => message.parts)
+      expect(sent.some((part) => part.type === "text" && part.text.startsWith("context "))).toBe(true)
+      expect(yield* attached(chat.id)).toEqual([])
+    }),
+  { git: true },
+)
+
+unixWithoutTrust(
+  "a subtask that the model starts in a restricted project attaches no file",
+  () =>
+    Effect.gen(function* () {
+      const typed = yield* references()
+      const llm = yield* TestLLMServer
+      // The user's own settings, because those of the project do not count here.
+      const previous = process.env.JOLLICODE_CONFIG_CONTENT
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (previous === undefined) delete process.env.JOLLICODE_CONFIG_CONTENT
+          else process.env.JOLLICODE_CONFIG_CONTENT = previous
+        }),
+      )
+      process.env.JOLLICODE_CONFIG_CONTENT = JSON.stringify(providerCfg(llm.url))
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({
+        title: "Pinned",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* llm.tool("task", { description: "look", prompt: `Look at @${typed}`, subagent_type: "general" })
+      yield* llm.text("child")
+      yield* llm.text("done")
+      yield* prompt.prompt({
+        typed: "student",
+        sessionID: chat.id,
+        agent: "build",
+        parts: [{ type: "text", text: "go" }],
+      })
+      expect(yield* sessions.children(chat.id)).toHaveLength(1)
+      expect(yield* attached(chat.id)).toEqual([])
+    }),
+  { git: true },
 )
 
 unix(

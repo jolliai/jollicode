@@ -33,6 +33,11 @@ export const files = Effect.fn("ConfigPaths.projectFiles")(function* (
   })).toReversed()
 })
 
+export interface Directories {
+  readonly all: string[]
+  readonly project: string[]
+}
+
 export const directories = Effect.fn("ConfigPaths.directories")(function* (directory: string, worktree?: string) {
   const afs = yield* FSUtil.Service
   const project = Flag.OPENCODE_DISABLE_PROJECT_CONFIG

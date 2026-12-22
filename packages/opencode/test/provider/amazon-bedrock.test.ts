@@ -12,8 +12,12 @@ import { disposeAllInstances } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
-const it = testEffect(LayerNode.compile(LayerNode.group([Provider.node, Env.node])))
+const it = testEffect(
+  LayerNode.compile(LayerNode.group([Provider.node, Env.node]), [[InstanceTrust.node, TrustTest.trusted]]),
+)
 
 const originalEnv = new Map<string, string | undefined>()
 

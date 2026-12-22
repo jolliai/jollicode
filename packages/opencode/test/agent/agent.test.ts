@@ -3,6 +3,7 @@ import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { Cause, Effect, Exit, Layer } from "effect"
 import path from "path"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
+import { trustProject, trustStoreLayer } from "../fixture/trust"
 import { testEffect } from "../lib/effect"
 import { Agent } from "../../src/agent/agent"
 import { Auth } from "../../src/auth"
@@ -16,14 +17,19 @@ import { Provider } from "../../src/provider/provider"
 import { Skill } from "../../src/skill"
 import { Truncate } from "../../src/tool/truncate"
 import { withEnv } from "../lib/with-env"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
 const agentLayer = (flags: Partial<RuntimeFlags.Info> = {}) =>
   LayerNode.compile(
     LayerNode.group([Agent.node, Plugin.node, Provider.node, Auth.node, Config.node, Skill.node, RuntimeFlags.node]),
-    [[RuntimeFlags.node, RuntimeFlags.layer(flags)]],
+    [
+      [InstanceTrust.node, TrustTest.trusted],
+      [RuntimeFlags.node, RuntimeFlags.layer(flags)],
+    ],
   )
 
-const it = testEffect(agentLayer())
+const it = testEffect(Layer.mergeAll(agentLayer(), trustStoreLayer))
 
 // Helper to evaluate permission for a tool with wildcard pattern
 function evalPerm(agent: Agent.Info | undefined, permission: string): PermissionV1.Action | undefined {
@@ -653,6 +659,7 @@ it.instance(
         docs: "../docs",
       },
     },
+    init: trustProject,
   },
 )
 

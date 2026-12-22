@@ -4,6 +4,7 @@ import { Server } from "../../src/server/server"
 import { Effect, Fiber } from "effect"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, tmpdir } from "../fixture/fixture"
+import { trustSharedProject } from "../fixture/trust"
 import { it } from "../lib/effect"
 import { waitGlobalBusEvent } from "./global-bus"
 
@@ -81,6 +82,7 @@ describe("config HttpApi", () => {
             },
           },
         },
+        init: trustSharedProject,
       })
 
       const response = yield* Effect.promise(() =>

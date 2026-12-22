@@ -83,6 +83,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   // Each MCP tool's key -> the sanitized name of the server offering it, i.e. the key's `<server>_` prefix.
   const mcpToolServers = new Map<string, string>()
   const run = yield* EffectBridge.make()
+  const agents = yield* Agent.Service
   const plugin = yield* Plugin.Service
   const permission = yield* Permission.Service
   const registry = yield* ToolRegistry.Service
@@ -229,7 +230,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           ...req,
           sessionID: input.session.id,
           tool: { messageID: input.processor.message.id, callID: options.toolCallId },
-          ruleset: Permission.merge(input.agent.permission, input.session.permission ?? [], HAND_IN_ASKED),
+          [Permission.AskStopped]: options.abortSignal,
+          ruleset: Effect.map(agents.rules(input.agent), (rules) =>
+            Permission.merge(rules, input.session.permission ?? [], HAND_IN_ASKED),
+          ),
         },
         permission.ask,
       ).pipe(Effect.orDie),
@@ -614,6 +618,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             yield* guardEgress(key, args, ctx.sessionID, opts, execution, undefined)
             const result: Awaited<ReturnType<NonNullable<typeof execute>>> = yield* Effect.gen(function* () {
               yield* ctx.ask({ permission: key, metadata: {}, patterns: ["*"], always: ["*"] })
+              if (entry.check) yield* entry.check
               execution?.executedNow()
               return yield* Effect.promise(() => JolliMcpCall.run(mcpCall, () => execute(args, opts)))
             }).pipe(

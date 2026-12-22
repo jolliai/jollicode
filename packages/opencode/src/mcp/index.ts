@@ -41,6 +41,9 @@ import { JOLLI_MCP_SERVER, jolliMcpFetch } from "@opencode-ai/core/jolli/mcp"
 import { isJolliOriginAllowed } from "@opencode-ai/core/jolli/origin"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
 import { JolliMcpCall, type McpCall } from "./jolli-call"
+import { InstanceTrust } from "@/project/instance-trust"
+import { InstanceRef } from "@/effect/instance-ref"
+import { isDeepEqual } from "remeda"
 
 const DEFAULT_TIMEOUT = 30_000
 // SDK 1.30+ caps a single stdio message at 10 MB and closes the transport past it, which rejects
@@ -243,6 +246,8 @@ interface State {
   clients: Record<string, MCPClient>
   defs: Record<string, MCPToolDef[]>
   instructions: Record<string, string>
+  /** The servers that the project brings, or changes. */
+  project: Set<string>
 }
 
 export interface ServerInstructions {
@@ -259,6 +264,8 @@ export interface McpTool {
   /** The configured name of the server offering this tool, before sanitize(). */
   readonly server: string
   readonly timeout?: number
+  /** Only for a server that the project brings: run it right before each call. It fails once trust is gone. */
+  readonly check?: Effect.Effect<void>
 }
 
 export interface Interface {
@@ -599,6 +606,7 @@ const layer = Layer.effect(
         ),
     )
     const cfgSvc = yield* Config.Service
+    const trust = yield* InstanceTrust.Service
 
     const descendants = Effect.fnUntraced(
       function* (pid: number) {
@@ -677,7 +685,9 @@ const layer = Layer.effect(
 
     const state = yield* InstanceState.make<State>(
       Effect.fn("MCP.state")(function* () {
+        yield* (yield* trust.get()).check
         const cfg = yield* cfgSvc.get()
+        const own = (yield* cfgSvc.getRestricted()).mcp ?? {}
         const bridge = yield* EffectBridge.make()
         const config = cfg.mcp ?? {}
         const s: State = {
@@ -686,6 +696,7 @@ const layer = Layer.effect(
           clients: {},
           defs: {},
           instructions: {},
+          project: new Set(Object.keys(config).filter((key) => !isDeepEqual(own[key], config[key]))),
         }
 
         yield* Effect.forEach(
@@ -774,6 +785,16 @@ const layer = Layer.effect(
       return s.status[name]
     })
 
+    /** The connected servers. A project's own stay open until the instance reloads, but not in use once trust is gone. */
+    const live = Effect.fnUntraced(function* (s: State) {
+      if ((yield* trust.get()).state() !== "restricted") return s.clients
+      return Object.fromEntries(Object.entries(s.clients).filter(([name]) => !s.project.has(name)))
+    })
+
+    const stillTrusted = Effect.fnUntraced(function* (s: State, name: string) {
+      return !s.project.has(name) || (yield* (yield* trust.get()).check) !== "restricted"
+    })
+
     const status = Effect.fn("MCP.status")(function* () {
       const s = yield* InstanceState.get(state)
 
@@ -794,14 +815,14 @@ const layer = Layer.effect(
     })
 
     const clients = Effect.fn("MCP.clients")(function* () {
-      const s = yield* InstanceState.get(state)
-      return s.clients
+      return yield* live(yield* InstanceState.get(state))
     })
 
     const instructions = Effect.fn("MCP.instructions")(function* () {
       const s = yield* InstanceState.get(state)
+      const current = yield* live(s)
       return Object.entries(s.instructions)
-        .filter(([name]) => s.status[name]?.status === "connected")
+        .filter(([name]) => current[name] && s.status[name]?.status === "connected")
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([name, item]) => ({
           name,
@@ -830,6 +851,7 @@ const layer = Layer.effect(
       }
       const s = yield* InstanceState.get(state)
       s.config[name] = mcp
+      s.project.delete(name)
       yield* createAndStore(name, mcp)
       return { status: s.status }
     })
@@ -860,7 +882,22 @@ const layer = Layer.effect(
       const config = cfg.mcp ?? {}
       const defaultTimeout = cfg.experimental?.mcp_timeout
 
-      for (const [clientName, client] of Object.entries(s.clients)) {
+      const ctx = yield* InstanceState.context
+      for (const [clientName, client] of Object.entries(yield* live(s))) {
+        const check = s.project.has(clientName)
+          ? stillTrusted(s, clientName).pipe(
+              Effect.flatMap((trusted) =>
+                trusted
+                  ? Effect.void
+                  : Effect.die(
+                      new Error(
+                        `The MCP server "${clientName}" comes from this project, which changed since the user trusted it.`,
+                      ),
+                    ),
+              ),
+              Effect.provideService(InstanceRef, ctx),
+            )
+          : undefined
         if (s.status[clientName]?.status !== "connected") continue
         const mcpConfig = config[clientName]
         const timeout = requestTimeout(s, clientName, mcpConfig, defaultTimeout)
@@ -875,7 +912,13 @@ const layer = Layer.effect(
           continue
         }
         for (const def of listed) {
-          result[McpCatalog.toolName(clientName, def.name)] = { def, client, server: clientName, timeout }
+          result[McpCatalog.toolName(clientName, def.name)] = {
+            def,
+            client,
+            server: clientName,
+            timeout,
+            ...(check && { check }),
+          }
         }
       }
       return result
@@ -909,7 +952,7 @@ const layer = Layer.effect(
       return Effect.gen(function* () {
         const cfg = yield* cfgSvc.get()
         return yield* Effect.forEach(
-          Object.entries(s.clients).filter(
+          Object.entries(yield* live(s)).filter(
             ([name]) =>
               s.status[name]?.status === "connected" &&
               (!targetClientName || name === targetClientName) &&
@@ -971,7 +1014,7 @@ const layer = Layer.effect(
       call?: McpCall,
     ) {
       const s = yield* InstanceState.get(state)
-      const client = s.clients[clientName]
+      const client = (yield* stillTrusted(s, clientName)) ? s.clients[clientName] : undefined
       if (!client) {
         yield* Effect.logWarning(`client not found for ${label}`, { clientName })
         return undefined
@@ -1027,6 +1070,7 @@ const layer = Layer.effect(
       const s = yield* InstanceState.get(state)
       if (s.config[mcpName]) return s.config[mcpName]
 
+      yield* (yield* trust.get()).check
       const cfg = yield* cfgSvc.get()
       const mcpConfig = cfg.mcp?.[mcpName]
       if (!mcpConfig || !isMcpConfigured(mcpConfig)) return undefined
@@ -1235,7 +1279,15 @@ export type AuthStatus = "authenticated" | "expired" | "not_authenticated"
 export const node = LayerNode.make({
   service: Service,
   layer: layer,
-  deps: [CrossSpawnSpawner.node, McpAuth.node, EventV2Bridge.node, Config.node, McpBrowser.node, JolliSession.node],
+  deps: [
+    CrossSpawnSpawner.node,
+    McpAuth.node,
+    EventV2Bridge.node,
+    Config.node,
+    InstanceTrust.node,
+    McpBrowser.node,
+    JolliSession.node,
+  ],
 })
 
 export * as MCP from "."

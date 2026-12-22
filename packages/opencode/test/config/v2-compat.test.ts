@@ -20,12 +20,15 @@ import { NpmTest } from "../fake/npm"
 import { TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import { snapshot } from "./snapshot"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
 const source = "test:v2-compat"
 const lower = (input: unknown) => ConfigParse.schema(ConfigV1.Info, ConfigV2Compat.lower(input, source).value, source)
 
 const it = testEffect(
   LayerNode.compile(LayerNode.group([Config.node, FSUtil.node, Env.node, CrossSpawnSpawner.node]), [
+    [InstanceTrust.node, TrustTest.trusted],
     [Auth.node, AuthTest.empty],
     [Account.node, AccountTest.empty],
     [Npm.node, NpmTest.noop],

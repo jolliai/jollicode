@@ -5,8 +5,10 @@ import { Effect } from "effect"
 import { Permission } from "../src/permission"
 import { Config } from "@/config/config"
 import { testEffect } from "./lib/effect"
+import { InstanceTrust } from "../src/project/instance-trust"
+import { TrustTest } from "./fake/trust"
 
-const it = testEffect(LayerNode.compile(Config.node))
+const it = testEffect(LayerNode.compile(Config.node, [[InstanceTrust.node, TrustTest.trusted]]))
 
 const load = Config.use.get()
 

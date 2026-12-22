@@ -559,6 +559,8 @@ const layer = Layer.effect(
         let needsContinuation = true
         let step = 1
         while (needsContinuation) {
+          // Notices a project that changed since the last message. Whatever it had allowed ends here.
+          yield* config.entries({ check: true })
           const result = yield* runTurn(input.sessionID, promotion, step, identity)
           needsContinuation = result.needsContinuation
           step = result.step + 1

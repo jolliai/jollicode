@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { TestConfig } from "../fixture/config"
 import { CODE_MODE_TOOL, CodeModeTool, Parameters, activityRef, defineTools, describeCatalog } from "@/tool/code-mode"
 import type { Tool as MCPToolDef } from "@modelcontextprotocol/sdk/types.js"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
@@ -68,6 +69,7 @@ function harness(input: {
     }),
     Layer.mock(Agent.Service, {
       get: () => Effect.succeed({ name: "build", permission: input.permission ?? [] } as any),
+      rules: (agent) => Effect.succeed(agent?.permission ?? []),
     }),
     Layer.mock(Session.Service, {
       get:
@@ -85,6 +87,7 @@ function harness(input: {
             ...input.session,
           })),
     }),
+    TestConfig.layer(),
     Layer.mock(MCP.Service, {
       tools: () => Effect.succeed(withServers(input.mcpTools)),
       relist: () => Effect.void,

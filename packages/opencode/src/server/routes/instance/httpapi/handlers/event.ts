@@ -2,6 +2,7 @@ import { EventV2Bridge } from "@/event-v2-bridge"
 import { InstanceState } from "@/effect/instance-state"
 import { GlobalBus } from "@/bus/global"
 import { EventV2 } from "@opencode-ai/core/event"
+import { Approver } from "@opencode-ai/core/permission/approver"
 import { Effect, Queue } from "effect"
 import * as Stream from "effect/Stream"
 import { HttpServerResponse } from "effect/unstable/http"
@@ -22,7 +23,7 @@ function eventID() {
   return EventV2.ID.create()
 }
 
-function eventResponse(events: EventV2.Interface) {
+function eventResponse(events: EventV2.Interface, approver: Approver.Coverage | undefined) {
   return Effect.gen(function* () {
     const instance = yield* InstanceState.context
     const workspaceID = yield* InstanceState.workspaceID
@@ -31,6 +32,7 @@ function eventResponse(events: EventV2.Interface) {
     const queue = yield* Queue.unbounded<EventV2.Payload>()
     const unsubscribe = yield* events.listen((event) => Effect.sync(() => Queue.offerUnsafe(queue, event)))
     yield* Effect.addFinalizer(() => unsubscribe)
+    if (approver) yield* Approver.connect({ ...approver, directory: instance.directory })
     const stream = Stream.fromQueue(queue).pipe(
       Stream.filter(
         (event) =>
@@ -91,8 +93,10 @@ export const eventHandlers = HttpApiBuilder.group(EventApi, "event", (handlers) 
     const events = yield* EventV2Bridge.Service
     return handlers.handleRaw(
       "subscribe",
-      Effect.fn("EventHttpApi.subscribe")(function* () {
-        return yield* eventResponse(events)
+      Effect.fn("EventHttpApi.subscribe")(function* (ctx: {
+        request: { headers: Readonly<Record<string, string | undefined>> }
+      }) {
+        return yield* eventResponse(events, Approver.declared(ctx.request.headers))
       }),
     )
   }),

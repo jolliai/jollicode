@@ -4,8 +4,12 @@ import { Effect } from "effect"
 import { Config } from "@/config/config"
 import { Agent as AgentSvc } from "../../src/agent/agent"
 import { testEffect } from "../lib/effect"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
-const it = testEffect(LayerNode.compile(LayerNode.group([Config.node, AgentSvc.node])))
+const it = testEffect(
+  LayerNode.compile(LayerNode.group([Config.node, AgentSvc.node]), [[InstanceTrust.node, TrustTest.trusted]]),
+)
 
 it.instance(
   "agent color parsed from project config",

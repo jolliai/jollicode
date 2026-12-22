@@ -9,6 +9,8 @@ import { ConfigPaths } from "@/config/paths"
 import { InstanceState } from "@/effect/instance-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Flag } from "@opencode-ai/core/flag/flag"
+import { Confinement } from "@opencode-ai/core/project/confinement"
+import type { InstanceContext } from "@/project/instance-context"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { withTransientReadRetry } from "@/util/effect-http-client"
 import { Global } from "@opencode-ai/core/global"
@@ -108,17 +110,24 @@ const layer: Layer.Layer<
       s.claims.delete(messageID)
     })
 
+    /** The directory that project instructions may not leave, in managed mode and in a project that is not trusted. */
+    const confinedTo = Effect.fnUntraced(function* (ctx: InstanceContext) {
+      if (Flag.JOLLICODE_MANAGED_CLI || Confinement.confines(ctx.directory))
+        return yield* fs.resolve(ConfigPaths.projectRoot(ctx))
+      return undefined
+    })
+
     const systemPaths = Effect.fn("Instruction.systemPaths")(function* () {
       const config = yield* cfg.get()
       const ctx = yield* InstanceState.context
       const paths = new Set<string>()
-      const root = Flag.JOLLICODE_MANAGED_CLI ? yield* fs.resolve(ConfigPaths.projectRoot(ctx)) : undefined
+      const root = yield* confinedTo(ctx)
 
-      const addProjectPaths = Effect.fnUntraced(function* (matches: string[]) {
+      const addProjectPaths = Effect.fnUntraced(function* (matches: string[], boundary = root) {
         let found = false
         for (const file of matches) {
-          const resolved = root ? yield* ConfigPaths.resolveProjectPath(fs, root, file) : path.resolve(file)
-          if (resolved && (!root || (yield* fs.isFile(resolved)))) {
+          const resolved = boundary ? yield* ConfigPaths.resolveProjectPath(fs, boundary, file) : path.resolve(file)
+          if (resolved && (!boundary || (yield* fs.isFile(resolved)))) {
             paths.add(resolved)
             found = true
           }
@@ -145,6 +154,7 @@ const layer: Layer.Layer<
 
       if (config.instructions) {
         for (const raw of config.instructions) {
+          if (!root && config.project_instructions?.includes(raw)) continue
           if (raw.startsWith("https://") || raw.startsWith("http://")) continue
           const instruction = raw.startsWith("~/") ? path.join(global.home, raw.slice(2)) : raw
           const matches = yield* (
@@ -164,19 +174,19 @@ const layer: Layer.Layer<
         }
       }
 
-      if (root) {
-        for (const pattern of config.project_instructions ?? []) {
-          if (pattern.startsWith("~/") || pattern.split(/[\\/]/).includes("..")) continue
-          if (!path.isAbsolute(pattern) && /^[a-z][\w+.-]*:/i.test(pattern)) continue
-          const matches = yield* (
-            path.isAbsolute(pattern)
-              ? FSUtil.contains(root, path.resolve(pattern))
-                ? fs.glob(path.relative(root, pattern), { cwd: root, absolute: true, include: "file", dot: true })
-                : Effect.succeed([])
-              : relative(pattern, root)
-          ).pipe(Effect.catch(() => Effect.succeed([] as string[])))
-          yield* addProjectPaths(matches)
-        }
+      // Also in a project that needs no trust: a link, or a folder without Git, could lead anywhere.
+      const boundary = root ?? (yield* fs.resolve(ConfigPaths.projectRoot(ctx)))
+      for (const pattern of config.project_instructions ?? []) {
+        if (pattern.startsWith("~/") || pattern.split(/[\\/]/).includes("..")) continue
+        if (!path.isAbsolute(pattern) && /^[a-z][\w+.-]*:/i.test(pattern)) continue
+        const matches = yield* (
+          path.isAbsolute(pattern)
+            ? FSUtil.contains(boundary, path.resolve(pattern))
+              ? fs.glob(path.relative(boundary, pattern), { cwd: boundary, absolute: true, include: "file", dot: true })
+              : Effect.succeed([])
+            : relative(pattern, boundary)
+        ).pipe(Effect.catch(() => Effect.succeed([] as string[])))
+        yield* addProjectPaths(matches, boundary)
       }
 
       return paths
@@ -199,9 +209,7 @@ const layer: Layer.Layer<
     })
 
     const find = Effect.fn("Instruction.find")(function* (dir: string) {
-      const root = Flag.JOLLICODE_MANAGED_CLI
-        ? yield* fs.resolve(ConfigPaths.projectRoot(yield* InstanceState.context))
-        : undefined
+      const root = yield* confinedTo(yield* InstanceState.context)
       for (const file of instructionFiles) {
         const filepath = path.resolve(path.join(dir, file))
         if (root) {

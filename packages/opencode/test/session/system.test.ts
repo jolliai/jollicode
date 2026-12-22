@@ -8,6 +8,8 @@ import { Permission } from "../../src/permission"
 import type { Provider } from "../../src/provider/provider"
 import { SystemPrompt } from "../../src/session/system"
 import { MCP } from "../../src/mcp"
+import { Config } from "../../src/config/config"
+import { TestConfig } from "../fixture/config"
 import { testEffect } from "../lib/effect"
 
 const skills: Skill.Info[] = [
@@ -45,6 +47,7 @@ const build: Agent.Info = {
 
 const it = testEffect(
   LayerNode.compile(SystemPrompt.node, [
+    [Config.node, TestConfig.layer()],
     [
       MCP.node,
       Layer.mock(MCP.Service, {
@@ -75,6 +78,7 @@ const it = testEffect(
             return Effect.fail(new Skill.NotFoundError({ name, available: skills.map((skill) => skill.name) }))
           },
           all: () => Effect.succeed(skills),
+          fromProject: () => Effect.succeed(false),
           dirs: () => Effect.succeed([]),
           available: () => Effect.succeed(skills),
         }),

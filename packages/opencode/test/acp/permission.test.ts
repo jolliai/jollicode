@@ -46,6 +46,7 @@ function makeSessionService() {
 function createHarness(
   requestPermission: (params: RequestPermissionRequest) => Promise<RequestPermissionResponse> = () =>
     Promise.resolve({ outcome: { outcome: "selected", optionId: "once" } }),
+  parents: Record<string, string> = {},
 ) {
   const replies: PermissionReplyParams[] = []
   const requests: RequestPermissionRequest[] = []
@@ -60,6 +61,8 @@ function createHarness(
     },
     session: {
       message: () => Promise.resolve({ data: undefined }),
+      get: (params: { sessionID: string }) =>
+        Promise.resolve({ data: { id: params.sessionID, parentID: parents[params.sessionID] } }),
     },
   } as unknown as OpencodeClient
   const connection = {
@@ -205,6 +208,35 @@ describe("acp permissions", () => {
     )
     await pollUntil(() => legacy.replies.length === 1, "permission was never replied")
     expect(legacy.replies).toEqual([{ requestID: "perm_managed_legacy", reply: "reject", directory: "/workspace" }])
+  })
+
+  it("asks the editor about a subagent's request in the session the editor knows", async () => {
+    const harness = createHarness(undefined, { ses_grandchild: "ses_child", ses_child: "ses_a" })
+    await createSession(harness.session, "ses_a")
+    harness.subscription.handle(permissionAsked("ses_grandchild", "perm_child"))
+    // Nobody here knows this one.
+    harness.subscription.handle(permissionAsked("ses_other", "perm_other"))
+
+    await pollUntil(() => harness.replies.length === 1, "permission was never replied")
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(harness.requests.map((request) => request.sessionId)).toEqual(["ses_a"])
+    expect(harness.replies).toEqual([{ requestID: "perm_child", reply: "once", directory: "/workspace" }])
+  })
+
+  it("tells the agent about trust when the editor cannot be asked", async () => {
+    const harness = createHarness()
+    await createSession(harness.session, "ses_a")
+    const subscription = new ACPEvent.Subscription({
+      sdk: harness.sdk,
+      connection: { sessionUpdate: harness.connection.sessionUpdate },
+      session: harness.session,
+    })
+    subscription.handle(permissionAsked("ses_a", "perm_1", { metadata: { untrustedProject: true } }))
+    await pollUntil(() => harness.replies.length === 1, "permission was never replied")
+    expect(harness.replies[0]).toMatchObject({
+      reply: "reject",
+      message: expect.stringContaining("jollicode trust"),
+    })
   })
 
   /** ⚠ AN EDITOR'S PROMPT CANNOT SHOW WHAT WOULD BE HANDED IN, SO IT IS NEVER ASKED TO APPROVE ONE. */

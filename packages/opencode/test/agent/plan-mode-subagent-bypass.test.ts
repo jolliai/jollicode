@@ -6,8 +6,10 @@ import { Agent } from "../../src/agent/agent"
 import { deriveSubagentSessionPermission } from "../../src/agent/subagent-permissions"
 import { Permission } from "../../src/permission"
 import { testEffect } from "../lib/effect"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
-const it = testEffect(LayerNode.compile(Agent.node))
+const it = testEffect(LayerNode.compile(Agent.node, [[InstanceTrust.node, TrustTest.trusted]]))
 
 function testAgent(input: {
   name: string

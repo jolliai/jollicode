@@ -70,6 +70,8 @@ import { ToolRegistry } from "@/tool/registry"
 import { Truncate } from "@/tool/truncate"
 import { TestInstance } from "./fixture"
 import { TestLLMServer } from "../lib/llm-server"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
 /** A device clock whose boot id is already read and that never changes, so no test reads the real one. */
 const STEADY_CLOCK: JolliToolActivityClock.DeviceClock = {
@@ -408,6 +410,7 @@ export interface CapturePromptOptions {
 /** The prompt graph on the test LLM server, with the harness's reporter as `JolliToolActivity`. */
 export function capturePromptLayer(options: CapturePromptOptions = {}) {
   const replacements: LayerNode.Replacement[] = [
+    [InstanceTrust.node, TrustTest.trusted],
     [SessionSummary.node, summary],
     [LSP.node, lsp],
     [MCP.node, mcp],

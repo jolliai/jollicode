@@ -43,6 +43,8 @@ import { ConfigPluginV1 } from "@opencode-ai/core/v1/config/plugin"
 import { AccountTest } from "../fake/account"
 import { AuthTest } from "../fake/auth"
 import { NpmTest } from "../fake/npm"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
 const unexpectedHttp = HttpClient.make((request) =>
   Effect.die(`unexpected http request: ${request.method} ${request.url}`),
@@ -101,6 +103,7 @@ const configLayer = (
   } = {},
 ) =>
   LayerNode.compile(LayerNode.group([Config.node, FSUtil.node, Env.node, CrossSpawnSpawner.node]), [
+    [InstanceTrust.node, TrustTest.trusted],
     [Auth.node, options.auth ?? AuthTest.empty],
     [Account.node, options.account ?? AccountTest.empty],
     [Npm.node, NpmTest.noop],
@@ -360,11 +363,7 @@ it.instance(
 it.instance("updates config and preserves empty shell sentinel", () =>
   Effect.gen(function* () {
     const test = yield* TestInstance
-    yield* writeConfigEffect(
-      test.directory,
-      { $schema: "https://jolli.ai/config.json", shell: "bash" },
-      "config.json",
-    )
+    yield* writeConfigEffect(test.directory, { $schema: "https://jolli.ai/config.json", shell: "bash" }, "config.json")
 
     yield* Config.Service.use((svc) => svc.update(ConfigParse.schema(ConfigV1.Info, { shell: "" }, "test:config")))
 
@@ -698,16 +697,14 @@ it.instance("preserves env variables when adding $schema to config", () =>
     "secret_value",
     Effect.gen(function* () {
       const test = yield* TestInstance
-      // Config without $schema - should trigger auto-add
-      yield* FSUtil.use.writeWithDirs(
-        path.join(test.directory, "jollicode.json"),
-        JSON.stringify({ username: "{env:PRESERVE_VAR}" }),
-      )
-      const config = yield* Config.use.get()
+      // Config without $schema - should trigger auto-add. Trust setup does the same for projects.
+      const file = path.join(test.directory, "global", "jollicode.json")
+      yield* FSUtil.use.writeWithDirs(file, JSON.stringify({ username: "{env:PRESERVE_VAR}" }))
+      const config = yield* withGlobalConfigDir(path.dirname(file), Config.use.get())
       expect(config.username).toBe("secret_value")
 
       // Read the file to verify the env variable was preserved
-      const content = yield* FSUtil.use.readFileString(path.join(test.directory, "jollicode.json"))
+      const content = yield* FSUtil.use.readFileString(file)
       expect(content).toContain("{env:PRESERVE_VAR}")
       expect(content).not.toContain("secret_value")
       expect(content).toContain("$schema")
@@ -1731,6 +1728,7 @@ test("remote well-known config can use FetchHttpClient layer", async () => {
       Effect.provide(
         Layer.mergeAll(
           LayerNode.compile(LayerNode.group([Config.node, FSUtil.node, Env.node, CrossSpawnSpawner.node]), [
+            [InstanceTrust.node, TrustTest.trusted],
             [Auth.node, wellKnownAuth(server.url.origin)],
             [Account.node, AccountTest.empty],
             [Npm.node, NpmTest.noop],

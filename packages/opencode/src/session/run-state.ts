@@ -3,7 +3,9 @@ import { InstanceState } from "@/effect/instance-state"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { Runner } from "@/effect/runner"
 import { BackgroundJob } from "@/background/job"
-import { Effect, Latch, Layer, Scope, Context } from "effect"
+import { EventV2Bridge } from "@/event-v2-bridge"
+import { NamedError } from "@opencode-ai/core/util/error"
+import { Context, Deferred, Effect, Latch, Layer, Scope } from "effect"
 import { Session } from "./session"
 import { SessionID } from "./schema"
 import { SessionStatus } from "./status"
@@ -11,6 +13,10 @@ import { SessionStatus } from "./status"
 export interface Interface {
   readonly assertNotBusy: (sessionID: SessionID) => Effect.Effect<void, Session.BusyError>
   readonly cancel: (sessionID: SessionID) => Effect.Effect<void>
+  /** Stops every reply and command of the instance and tells the user why. */
+  readonly stop: (reason: string) => Effect.Effect<void>
+  /** Waits until no reply or command is running. */
+  readonly settled: Effect.Effect<void>
   readonly ensureRunning: (
     sessionID: SessionID,
     onInterrupt: Effect.Effect<SessionV1.WithParts>,
@@ -30,6 +36,7 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const background = yield* BackgroundJob.Service
+    const events = yield* EventV2Bridge.Service
     const status = yield* SessionStatus.Service
 
     const state = yield* InstanceState.make(
@@ -45,7 +52,7 @@ const layer = Layer.effect(
             runners.clear()
           }),
         )
-        return { runners, scope }
+        return { runners, scope, waiting: new Set<Deferred.Deferred<void>>() }
       }),
     )
 
@@ -59,6 +66,7 @@ const layer = Layer.effect(
       const next = Runner.make<SessionV1.WithParts, Session.MessageConflictError>(data.scope, {
         onIdle: Effect.gen(function* () {
           data.runners.delete(sessionID)
+          if (!busy(data.runners)) data.waiting.forEach((item) => Deferred.doneUnsafe(item, Effect.void))
           yield* status.set(sessionID, { type: "idle" })
         }),
         onBusy: status.set(sessionID, { type: "busy" }),
@@ -85,6 +93,29 @@ const layer = Layer.effect(
       yield* existing.cancel
     })
 
+    const stop = Effect.fn("SessionRunState.stop")(function* (reason: string) {
+      const data = yield* InstanceState.get(state)
+      yield* Effect.forEach(
+        [...data.runners].filter(([, runner]) => runner.busy),
+        ([sessionID]) =>
+          events
+            .publish(Session.Event.Error, {
+              sessionID,
+              error: new NamedError.Unknown({ message: reason }).toObject(),
+            })
+            .pipe(Effect.andThen(cancel(sessionID))),
+        { concurrency: "unbounded", discard: true },
+      )
+    })
+
+    const settled = Effect.gen(function* () {
+      const data = yield* InstanceState.get(state)
+      if (!busy(data.runners)) return
+      const done = Deferred.makeUnsafe<void>()
+      data.waiting.add(done)
+      yield* Deferred.await(done).pipe(Effect.ensuring(Effect.sync(() => data.waiting.delete(done))))
+    })
+
     const ensureRunning = Effect.fn("SessionRunState.ensureRunning")(function* (
       sessionID: SessionID,
       onInterrupt: Effect.Effect<SessionV1.WithParts>,
@@ -104,9 +135,13 @@ const layer = Layer.effect(
         .pipe(Effect.catchTag("RunnerBusy", () => Effect.fail(busyError(sessionID))))
     })
 
-    return Service.of({ assertNotBusy, cancel, ensureRunning, startShell })
+    return Service.of({ assertNotBusy, cancel, stop, settled, ensureRunning, startShell })
   }),
 )
+
+function busy(runners: ReadonlyMap<SessionID, Pick<Runner.Runner<never>, "busy">>) {
+  return [...runners.values()].some((runner) => runner.busy)
+}
 
 const cancelBackgroundJobs = Effect.fn("SessionRunState.cancelBackgroundJobs")(function* (
   background: BackgroundJob.Interface,
@@ -146,6 +181,10 @@ function busyError(sessionID: SessionID) {
   return new Session.BusyError({ sessionID })
 }
 
-export const node = LayerNode.make({ service: Service, layer: layer, deps: [BackgroundJob.node, SessionStatus.node] })
+export const node = LayerNode.make({
+  service: Service,
+  layer: layer,
+  deps: [BackgroundJob.node, EventV2Bridge.node, SessionStatus.node],
+})
 
 export * as SessionRunState from "./run-state"

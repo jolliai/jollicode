@@ -40,6 +40,8 @@ import { ToolRegistry } from "@/tool/registry"
 import { Format } from "@/format"
 import { InstanceStore } from "@/project/instance-store"
 import { Project } from "@/project/project"
+import { ProjectV2 } from "@opencode-ai/core/project"
+import { ProjectTrust } from "@opencode-ai/core/project/trust"
 import { Vcs } from "@/project/vcs"
 import { Workspace } from "@/control-plane/workspace"
 import { Worktree } from "@/worktree"
@@ -103,6 +105,8 @@ export const AppLayer = AppNodeBuilderV1.build(
     Format.node,
     InstanceStore.node,
     Project.node,
+    ProjectV2.node,
+    ProjectTrust.node,
     Vcs.node,
     Workspace.node,
     Worktree.node,

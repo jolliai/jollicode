@@ -11,12 +11,14 @@ import { PermissionTable } from "@opencode-ai/core/permission/sql"
 import { PermissionSaved } from "@opencode-ai/core/permission/saved"
 import { Project } from "@opencode-ai/core/project"
 import { ProjectTable } from "@opencode-ai/core/project/sql"
+import { LocationTrust } from "@opencode-ai/core/project/trust-location"
 import { AbsolutePath } from "@opencode-ai/core/schema"
 import { SessionV2 } from "@opencode-ai/core/session"
 import { SessionTable } from "@opencode-ai/core/session/sql"
 import { SessionStore } from "@opencode-ai/core/session/store"
 import { eq } from "drizzle-orm"
 import { location } from "./fixture/location"
+import { trustLayer } from "./fixture/trust"
 import { testEffect } from "./lib/effect"
 
 const current = Layer.succeed(
@@ -33,7 +35,10 @@ const it = testEffect(
       AgentV2.node,
       PermissionV2.node,
     ]),
-    [[Location.node, current]],
+    [
+      [Location.node, current],
+      [LocationTrust.node, trustLayer("plain")],
+    ],
   ),
 )
 

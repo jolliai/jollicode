@@ -22,6 +22,9 @@ import { modify, applyEdits } from "jsonc-parser"
 import { Filesystem } from "@/util/filesystem"
 import { Effect } from "effect"
 import { Brand } from "@opencode-ai/core/brand"
+import { TrustEdit } from "@/project/trust-edit"
+import { TrustNotice } from "@/project/trust-notice"
+import { AbsolutePath } from "@opencode-ai/core/schema"
 
 function getAuthStatusIcon(status: MCP.AuthStatus): string {
   switch (status) {
@@ -411,7 +414,12 @@ async function resolveConfigPath(baseDir: string, global = false) {
   return candidates[0]
 }
 
-async function addMcpToConfig(name: string, mcpConfig: ConfigMCPV1.Info, configPath: string) {
+async function addMcpToConfig(
+  name: string,
+  mcpConfig: ConfigMCPV1.Info,
+  configPath: string,
+  write: TrustEdit.Save = (file, text) => Filesystem.write(file, text),
+) {
   let text = "{}"
   if (await Filesystem.exists(configPath)) {
     text = await Filesystem.readText(configPath)
@@ -423,7 +431,7 @@ async function addMcpToConfig(name: string, mcpConfig: ConfigMCPV1.Info, configP
   })
   const result = applyEdits(text, edits)
 
-  await Filesystem.write(configPath, result)
+  await write(configPath, result)
 
   return configPath
 }
@@ -535,6 +543,14 @@ export const McpAddCommand = effectCmd({
         configPath = scopeResult
       }
 
+      async function add(name: string, mcpConfig: ConfigMCPV1.Info) {
+        if (configPath === globalConfigPath) return addMcpToConfig(name, mcpConfig, configPath)
+        const target = { directory: AbsolutePath.make(ctx.directory), worktree: AbsolutePath.make(ctx.worktree) }
+        const added = await TrustEdit.apply(target, (save) => addMcpToConfig(name, mcpConfig, configPath, save))
+        TrustNotice.enable()
+        return added
+      }
+
       const name = await prompts.text({
         message: "Enter MCP server name",
         validate: (x) => (x && x.length > 0 ? undefined : "Required"),
@@ -571,7 +587,7 @@ export const McpAddCommand = effectCmd({
           command: command.split(" "),
         }
 
-        await addMcpToConfig(name, mcpConfig, configPath)
+        await add(name, mcpConfig)
         prompts.log.success(`MCP server "${name}" added to ${configPath}`)
         prompts.outro("MCP server added successfully")
         return
@@ -649,7 +665,7 @@ export const McpAddCommand = effectCmd({
           }
         }
 
-        await addMcpToConfig(name, mcpConfig, configPath)
+        await add(name, mcpConfig)
         prompts.log.success(`MCP server "${name}" added to ${configPath}`)
       }
 

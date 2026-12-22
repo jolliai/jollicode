@@ -4,6 +4,7 @@ import { createBindingLookup } from "@opentui/keymap/extras"
 import { Schema } from "effect"
 import { createContext, type JSX, useContext } from "solid-js"
 import { TuiKeybind } from "./keybind"
+import { DiffStyle, ScrollAcceleration, ScrollSpeed } from "./option"
 
 export const AttentionSoundName = Schema.Literals([
   "default",
@@ -23,13 +24,7 @@ export const LeaderTimeout = Schema.Int.check(Schema.isGreaterThan(0)).annotate(
   description: "Leader key timeout in milliseconds",
 })
 
-export const ScrollSpeed = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0.001))
-export const ScrollAcceleration = Schema.Struct({
-  enabled: Schema.Boolean.annotate({ description: "Enable scroll acceleration" }),
-}).annotate({ description: "Scroll acceleration settings" })
-export const DiffStyle = Schema.Literals(["auto", "stacked"]).annotate({
-  description: "Control diff rendering style: 'auto' adapts to terminal width, 'stacked' always shows single column",
-})
+export { DiffStyle, ScrollAcceleration, ScrollSpeed }
 export const Cursor = Schema.Struct({
   style: Schema.optional(Schema.Literals(["block", "underline", "line", "default"])).annotate({
     description: "Cursor shape. Use 'default' to preserve the terminal setting",

@@ -8,6 +8,7 @@ import { Instruction } from "../../src/session/instruction"
 import type { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { Global } from "@opencode-ai/core/global"
+import { Confinement } from "@opencode-ai/core/project/confinement"
 import { RuntimeFlags } from "../../src/effect/runtime-flags"
 import { provideInstance, provideTmpdirInstance, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -25,7 +26,10 @@ const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([CrossSpawnSpawner.node, LayerNodePlatform.filesystem, InstanceStore.node]), [
     [
       InstanceBootstrap.node,
-      Layer.succeed(InstanceBootstrap.Service, InstanceBootstrap.Service.of({ run: Effect.void })),
+      Layer.succeed(
+        InstanceBootstrap.Service,
+        InstanceBootstrap.Service.of({ run: Effect.void, outdated: Effect.never }),
+      ),
     ],
   ]),
 )
@@ -111,6 +115,31 @@ symlinkIt("managed instructions stay inside the worktree while trusted absolute 
         if (managed === undefined) delete process.env["JOLLICODE_MANAGED_CLI"]
         else process.env["JOLLICODE_MANAGED_CLI"] = managed
       }
+    }),
+  ),
+)
+
+symlinkIt("instructions of a project that is not trusted stay inside it", () =>
+  provideTmpdirInstance((directory) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const host = yield* tmpWithFiles({ "outside.md": "Outside fixture.", "own.md": "Own fixture." })
+      yield* writeFiles(directory, { "docs/guide.md": "Project fixture.", "nested/source.txt": "Text." })
+      yield* fs.symlink(path.join(host, "outside.md"), path.join(directory, "AGENTS.md"))
+      yield* fs.symlink(path.join(host, "outside.md"), path.join(directory, "nested", "AGENTS.md"))
+      const release = Confinement.open(directory, true)
+      yield* Effect.addFinalizer(() => Effect.sync(release))
+      const config = TestConfig.layer({
+        get: () => Effect.succeed({ instructions: [path.join(host, "own.md")], project_instructions: ["docs/*.md"] }),
+      })
+      yield* Effect.gen(function* () {
+        const instructions = yield* Instruction.Service
+        const content = (yield* instructions.system()).join("\n")
+        expect(content).toContain("Own fixture.")
+        expect(content).toContain("Project fixture.")
+        expect(content).not.toContain("Outside fixture.")
+        expect(yield* instructions.find(path.join(directory, "nested"))).toBeUndefined()
+      }).pipe(Effect.provide(instructionLayer({ config: host, home: host }, {}, config)))
     }),
   ),
 )

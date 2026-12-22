@@ -133,6 +133,8 @@ export type ServeHandle = {
   // Sends SIGTERM. The scope finalizer also calls this, so tests rarely need
   // to invoke it directly — useful for tests that assert exit behavior.
   readonly kill: () => void
+  // Everything the process has written to stderr so far.
+  readonly stderr: () => string
   // Resolves with the exit code once the process exits. Bun returns a number.
   readonly exited: Promise<number>
 }
@@ -156,6 +158,8 @@ export type AcpHandle = {
   // Closes stdin. ACP exits cleanly on stdin EOF; the scope finalizer also
   // calls this, so tests only need it when asserting exit behavior.
   readonly close: () => void
+  // Everything the process has written to stderr so far.
+  readonly stderr: () => string
   readonly exited: Promise<number>
 }
 
@@ -388,6 +392,7 @@ export function withCliFixture<A, E>(
         kill: () => {
           proc.kill()
         },
+        stderr: () => stderrChunks.join(""),
         exited: proc.exited as Promise<number>,
       } satisfies ServeHandle
     })
@@ -467,6 +472,7 @@ export function withCliFixture<A, E>(
         receive: Queue.take(responses),
         // proc.stdin.end() is idempotent in Bun; no try/catch needed.
         close: () => proc.stdin.end(),
+        stderr: () => stderrChunks.join(""),
         exited: proc.exited as Promise<number>,
       } satisfies AcpHandle
     })

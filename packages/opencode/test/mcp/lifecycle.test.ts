@@ -20,7 +20,9 @@ import { Cause, Effect, Exit, Fiber } from "effect"
 import type { MCP as MCPNS } from "../../src/mcp/index"
 import { JolliMcpCall } from "../../src/mcp/jolli-call"
 import { MCP } from "../../src/mcp/index"
+import { InstanceTrust } from "../../src/project/instance-trust"
 import { McpOAuthCallback } from "../../src/mcp/oauth-callback"
+import { TrustTest } from "../fake/trust"
 import { TestInstance } from "../fixture/fixture"
 import { pollWithTimeout, testEffect } from "../lib/effect"
 import { withEnv } from "../lib/with-env"
@@ -289,7 +291,7 @@ it.instance("a local mcp server named without a directory is never one the proje
   }),
 )
 
-it.instance(
+testEffect(LayerNode.compile(MCP.node, [[InstanceTrust.node, TrustTest.trusted]])).instance(
   "a local mcp server with no command fails alone, and the others still connect",
   () =>
     Effect.gen(function* () {

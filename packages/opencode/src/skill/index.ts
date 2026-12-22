@@ -5,12 +5,14 @@ import { Effect, Layer, Context, Schema } from "effect"
 import { NamedError } from "@opencode-ai/core/util/error"
 import type { Agent } from "@/agent/agent"
 import { EventV2Bridge } from "@/event-v2-bridge"
-import { InstanceState } from "@/effect/instance-state"
+import { InstanceTrust } from "@/project/instance-trust"
 import { Global } from "@opencode-ai/core/global"
 import { SkillPlugin } from "@opencode-ai/core/plugin/skill"
 import { Permission } from "@/permission"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Flag } from "@opencode-ai/core/flag/flag"
+import { Confinement } from "@opencode-ai/core/project/confinement"
+import { ProjectTrustContent } from "@opencode-ai/core/project/trust-content"
 import { Config } from "@/config/config"
 import { ConfigPaths } from "@/config/paths"
 import { FrontmatterError } from "@opencode-ai/core/v1/config/error"
@@ -90,11 +92,14 @@ type State = {
 
 type DiscoveryState = {
   matches: string[]
+  project: Set<string>
   dirs: string[]
 }
 
 type ScanState = {
   matches: Set<string>
+  /** The ones of `matches` that the project brings, rather than the user. */
+  project: Set<string>
   dirs: Set<string>
 }
 
@@ -103,6 +108,8 @@ export interface Interface {
   readonly require: (name: string) => Effect.Effect<Info, NotFoundError>
   readonly all: () => Effect.Effect<Info[]>
   readonly dirs: () => Effect.Effect<string[]>
+  /** Whether the opened project brings the skill at this location, rather than the user. */
+  readonly fromProject: (location: string) => Effect.Effect<boolean>
   readonly available: (agent?: Agent.Info, session?: JolliSkills.Session, refresh?: boolean) => Effect.Effect<Info[]>
 }
 
@@ -148,7 +155,12 @@ const scan = Effect.fnUntraced(function* (
   state: ScanState,
   root: string,
   pattern: string,
-  opts?: { dot?: boolean; scope?: string; resolveProjectPath?: (entry: string) => Effect.Effect<string | undefined> },
+  opts?: {
+    dot?: boolean
+    scope?: string
+    project?: boolean
+    resolveProjectPath?: (entry: string) => Effect.Effect<string | undefined>
+  },
 ) {
   const cwd = opts?.resolveProjectPath ? yield* opts.resolveProjectPath(root) : root
   if (!cwd) return
@@ -174,6 +186,7 @@ const scan = Effect.fnUntraced(function* (
   for (const match of matches) {
     const file = opts?.resolveProjectPath ? yield* opts.resolveProjectPath(match) : match
     if (!file) continue
+    if (opts?.project && !state.matches.has(file)) state.project.add(file)
     state.matches.add(file)
     state.dirs.add(path.dirname(file))
   }
@@ -189,10 +202,13 @@ const discoverSkills = Effect.fnUntraced(function* (
   directory: string,
   worktree: string,
 ) {
-  const state: ScanState = { matches: new Set(), dirs: new Set() }
-  const projectRoot = Flag.JOLLICODE_MANAGED_CLI
-    ? yield* fsys.resolve(ConfigPaths.projectRoot({ directory, worktree }))
-    : undefined
+  const state: ScanState = { matches: new Set(), project: new Set(), dirs: new Set() }
+  // Reading the config settles whether the project is trusted, so it comes first.
+  const cfg = yield* config.get()
+  const additions = yield* config.projectAdditions()
+  const root = ConfigPaths.projectRoot({ directory, worktree })
+  const projectRoot =
+    Flag.JOLLICODE_MANAGED_CLI || Confinement.confines(directory) ? yield* fsys.resolve(root) : undefined
   const resolveProjectPath = projectRoot
     ? (entry: string) => ConfigPaths.resolveProjectPath(fsys, projectRoot, entry)
     : undefined
@@ -212,18 +228,23 @@ const discoverSkills = Effect.fnUntraced(function* (
       .up({ targets: externalDirs, start: directory, stop: projectRoot ?? worktree })
       .pipe(Effect.catch(() => Effect.succeed([] as string[])))
 
-    for (const root of upDirs) {
-      yield* scan(state, root, EXTERNAL_SKILL_PATTERN, { dot: true, scope: "project", resolveProjectPath })
+    const own = yield* Effect.promise(() => ProjectTrustContent.userDirectories(global))
+    for (const dir of upDirs) {
+      const project = !own.has(yield* fsys.resolve(dir))
+      yield* scan(state, dir, EXTERNAL_SKILL_PATTERN, { dot: true, scope: "project", project, resolveProjectPath })
     }
   }
 
   const configDirs = yield* config.directories()
+  const projectDirs = yield* config.projectDirectories()
   for (const dir of configDirs) {
     const local = projectRoot && FSUtil.contains(projectRoot, dir)
-    yield* scan(state, dir, JOLLICODE_SKILL_PATTERN, { resolveProjectPath: local ? resolveProjectPath : undefined })
+    yield* scan(state, dir, JOLLICODE_SKILL_PATTERN, {
+      project: projectDirs.includes(dir),
+      resolveProjectPath: local ? resolveProjectPath : undefined,
+    })
   }
 
-  const cfg = yield* config.get()
   for (const item of cfg.skills?.paths ?? []) {
     const expanded = item.startsWith("~/") ? path.join(global.home, item.slice(2)) : item
     const dir = path.isAbsolute(expanded) ? expanded : path.join(directory, expanded)
@@ -233,6 +254,7 @@ const discoverSkills = Effect.fnUntraced(function* (
     }
 
     yield* scan(state, dir, SKILL_PATTERN, {
+      project: additions.skills.has(item) || FSUtil.contains(root, dir),
       resolveProjectPath: path.isAbsolute(expanded) ? undefined : resolveProjectPath,
     })
   }
@@ -240,19 +262,22 @@ const discoverSkills = Effect.fnUntraced(function* (
   if (resolveProjectPath) {
     for (const item of cfg.project_skill_paths ?? []) {
       const dir = yield* resolveProjectPath(path.resolve(directory, item))
-      if (dir && (yield* fsys.isDir(dir))) yield* scan(state, dir, SKILL_PATTERN, { resolveProjectPath })
+      if (dir && (yield* fsys.isDir(dir))) {
+        yield* scan(state, dir, SKILL_PATTERN, { project: true, resolveProjectPath })
+      }
     }
   }
 
   for (const url of cfg.skills?.urls ?? []) {
     const pulledDirs = yield* discovery.pull(url)
     for (const dir of pulledDirs) {
-      yield* scan(state, dir, SKILL_PATTERN)
+      yield* scan(state, dir, SKILL_PATTERN, { project: additions.skills.has(url) })
     }
   }
 
   return {
     matches: Array.from(state.matches),
+    project: state.project,
     dirs: Array.from(state.dirs),
   }
 })
@@ -282,7 +307,7 @@ const layer = Layer.effect(
     const global = yield* Global.Service
     const flags = yield* RuntimeFlags.Service
     const jolli = yield* JolliSession.Service
-    const discovered = yield* InstanceState.make(
+    const discovered = yield* InstanceTrust.follow(
       Effect.fn("Skill.discovery")(function* (ctx) {
         return yield* discoverSkills(
           config,
@@ -296,7 +321,7 @@ const layer = Layer.effect(
         )
       }),
     )
-    const state = yield* InstanceState.make(
+    const state = yield* InstanceTrust.follow(
       Effect.fn("Skill.state")(function* () {
         const s: State = { skills: {}, dirs: new Set() }
         // Register the built-in skill BEFORE disk discovery so a user-disk
@@ -307,30 +332,34 @@ const layer = Layer.effect(
           location: "<built-in>",
           content: CUSTOMIZE_JOLLICODE_SKILL_BODY,
         }
-        yield* loadSkills(s, yield* InstanceState.get(discovered), events)
+        yield* loadSkills(s, yield* discovered, events)
         return s
       }),
     )
 
     const get = Effect.fn("Skill.get")(function* (name: string) {
-      const s = yield* InstanceState.get(state)
+      const s = yield* state
       return s.skills[name]
     })
 
     const require = Effect.fn("Skill.require")(function* (name: string) {
-      const s = yield* InstanceState.get(state)
+      const s = yield* state
       const info = s.skills[name]
       if (info) return info
       return yield* new NotFoundError({ name, available: Object.keys(s.skills).toSorted() })
     })
 
     const all = Effect.fn("Skill.all")(function* () {
-      const s = yield* InstanceState.get(state)
+      const s = yield* state
       return Object.values(s.skills)
     })
 
     const dirs = Effect.fn("Skill.dirs")(function* () {
-      return (yield* InstanceState.get(discovered)).dirs
+      return (yield* discovered).dirs
+    })
+
+    const fromProject = Effect.fn("Skill.fromProject")(function* (location: string) {
+      return (yield* discovered).project.has(location)
     })
 
     const available = Effect.fn("Skill.available")(function* (
@@ -338,7 +367,7 @@ const layer = Layer.effect(
       session?: JolliSkills.Session,
       refresh = false,
     ) {
-      const s = yield* InstanceState.get(state)
+      const s = yield* state
       // Shared catalog loading retains this account's warm metadata on transient failures.
       const course = yield* JolliSkills.list(jolli, session, refresh).pipe(
         Effect.catch((error) =>
@@ -360,7 +389,7 @@ const layer = Layer.effect(
       return list.filter((skill) => Permission.evaluate("skill", skill.name, agent.permission).action !== "deny")
     })
 
-    return Service.of({ get, require, all, dirs, available })
+    return Service.of({ get, require, all, dirs, fromProject, available })
   }),
 )
 
@@ -395,6 +424,7 @@ export const node = LayerNode.make({
   service: Service,
   layer: layer,
   deps: [
+    InstanceTrust.node,
     Discovery.node,
     Config.node,
     EventV2Bridge.node,

@@ -3,6 +3,7 @@ import { Config } from "@/config/config"
 import { GlobalBus, type GlobalEvent as GlobalBusEvent } from "@/bus/global"
 import { EffectBridge } from "@/effect/bridge"
 import { EventV2 } from "@opencode-ai/core/event"
+import { Approver } from "@opencode-ai/core/permission/approver"
 import { Installation } from "@/installation"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
@@ -23,12 +24,12 @@ function eventData(data: unknown): Sse.Event {
   }
 }
 
-function eventResponse(clientID?: string) {
+function eventResponse(clientID: string | undefined, approver: Approver.Coverage | undefined) {
   return Effect.gen(function* () {
     yield* Effect.logInfo("global event connected")
     const events = Stream.callback<GlobalBusEvent>((queue) => {
       const handler = (event: GlobalBusEvent) => Queue.offerUnsafe(queue, event)
-      return Effect.acquireRelease(
+      const subscribed = Effect.acquireRelease(
         Effect.sync(() => {
           GlobalBus.on("event", handler)
           const release = connectGroupChatClient(clientID)
@@ -42,6 +43,7 @@ function eventResponse(clientID?: string) {
             release()
           }),
       )
+      return approver ? Effect.andThen(Approver.connect(approver), subscribed) : subscribed
     })
     const heartbeat = Stream.tick("10 seconds").pipe(
       Stream.drop(1),
@@ -81,7 +83,7 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     const event = Effect.fn("GlobalHttpApi.event")(function* (ctx: {
       request: { headers: Readonly<Record<string, string | undefined>> }
     }) {
-      return yield* eventResponse(ctx.request.headers["x-jolli-client"])
+      return yield* eventResponse(ctx.request.headers["x-jolli-client"], Approver.declared(ctx.request.headers))
     })
 
     const configGet = Effect.fn("GlobalHttpApi.configGet")(function* () {
