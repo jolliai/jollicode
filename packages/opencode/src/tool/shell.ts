@@ -457,19 +457,19 @@ export const ShellTool = Tool.define(
         {
           platform: process.platform,
           // Non-git projects set worktree to "/", which would take in every directory.
-          // Every directory the agent writes in without asking: the project, its worktree, the working directory, and
-          // those `external-directory` lets it write (truncated output, Jolli Code's temporary files, plans).
+          // Every directory the agent writes in without asking: the project, its worktree, the working directory
+          // (`cwd`), and those `external-directory` lets it write (truncated output, Jolli Code's temporary files, plans).
           // In the managed CLI these are all it writes without asking: there every other `external_directory` grant,
           // skills and references included, is asked once per write. Outside it, a directory the student's config
           // allows is the student's own choice, as the rest of that config is.
           roots: [
             instance.directory,
             ...(instance.worktree === "/" ? [] : [instance.worktree]),
-            cwd,
             Truncate.DIR,
             Global.Path.tmp,
             path.join(Global.Path.data, "plans"),
           ],
+          cwd,
           startup: ShellIsolation.startupEnv,
         },
       )

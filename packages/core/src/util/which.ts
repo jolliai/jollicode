@@ -64,14 +64,16 @@ export function programEnv<Env extends NodeJS.ProcessEnv | undefined>(
 /**
  * The entries of `value` that name a directory whatever the working directory: an empty or relative entry is read
  * from it, so a `./bash` written into the project would be found for `bash`. On Windows a path on a drive or a share
- * (`\\server\tools`), never `\bin`, read on the current drive. Split at every `;`, as npm's `which` splits what it is
- * given: a quoted entry holding a `;` is dropped whole (its pieces are neither quoted nor absolute), where keeping it
- * would hand `which` its pieces again, one of them relative.
+ * (`\\server\tools`), never `\bin`, read on the current drive, nor a device path (`\\?\`, `\\.\`). Split at every `;`,
+ * as npm's `which` splits what it is given: a quoted entry holding a `;` is dropped whole (its pieces are neither quoted
+ * nor absolute), where keeping it would hand `which` its pieces again, one of them relative.
  */
 export function absoluteEntries(value: string, platform: NodeJS.Platform) {
   return value.split(platform === "win32" ? path.win32.delimiter : path.posix.delimiter).filter((entry) => {
     const dir = entry.replace(/^"(.*)"$/, "$1")
-    return platform === "win32" ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(dir) : path.posix.isAbsolute(dir)
+    return platform === "win32"
+      ? /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/?.][^\\/]*[\\/][^\\/])/.test(dir)
+      : path.posix.isAbsolute(dir)
   })
 }
 
