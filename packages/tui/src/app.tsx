@@ -45,6 +45,8 @@ import { useConnected } from "./component/use-connected"
 import { DialogMcp } from "./component/dialog-mcp"
 import { DialogStatus } from "./component/dialog-status"
 import { DialogDebug } from "./component/dialog-debug"
+import { DialogTrust } from "./component/dialog-trust"
+import { useTrustPrompt } from "./component/trust-prompt"
 import { DialogThemeList } from "./component/dialog-theme-list"
 import { DialogHelp } from "./ui/dialog-help"
 import { DialogAgent } from "./component/dialog-agent"
@@ -630,6 +632,9 @@ function App(props: { onSnapshot?: () => Promise<string[]>; pluginHost: TuiPlugi
     ),
   )
 
+  // After the effects above, so that signing in and choosing a course come first.
+  useTrustPrompt()
+
   /**
    * ⚠ ONCE PER MISMATCH, AND THE RESET IS WHAT STOPS IT LOOPING. A rebuild that produces models
    * clears the condition and reopens the latch for a future sign-out and back in; one that does
@@ -928,6 +933,15 @@ function App(props: { onSnapshot?: () => Promise<string[]>; pluginHost: TuiPlugi
         slashName: "status",
         run: () => {
           dialog.replace(() => <DialogStatus />)
+        },
+        category: "System",
+      },
+      {
+        name: "project.trust",
+        title: "Project trust",
+        slashName: "trust",
+        run: () => {
+          dialog.replace(() => <DialogTrust />)
         },
         category: "System",
       },

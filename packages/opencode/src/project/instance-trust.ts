@@ -7,6 +7,7 @@ import { ProjectTrust } from "@opencode-ai/core/project/trust"
 import { Context, Effect, Layer, type Scope } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import type { InstanceContext } from "./instance-context"
+import { TrustEvents } from "./trust-events"
 import { TrustNotice } from "./trust-notice"
 import { TrustSetup } from "./trust-setup"
 
@@ -31,11 +32,15 @@ const layer = Layer.effect(
           Effect.provideService(Npm.Service, npm),
         )
       }
-      const guard = yield* trust.open(target)
+      const guard = yield* trust.open(target).pipe(TrustEvents.slow(target.directory, "checking"))
       if (guard.state() === "restricted") TrustNotice.restricted(target.directory)
       return guard
     })
-    const state = yield* InstanceState.make((ctx) => open({ directory: ctx.directory, worktree: ctx.worktree }))
+    const state = yield* InstanceState.make((ctx) =>
+      open({ directory: ctx.directory, worktree: ctx.worktree }).pipe(
+        Effect.tap((guard) => guard.lost.pipe(Effect.andThen(TrustEvents.updated(ctx.directory)), Effect.forkScoped)),
+      ),
+    )
     return Service.of({ get: () => InstanceState.get(state), open })
   }),
 )

@@ -23,7 +23,7 @@ afterEach(async () => {
 
 const noopBootstrap = Layer.succeed(
   InstanceBootstrap.Service,
-  InstanceBootstrap.Service.of({ run: Effect.void, outdated: Effect.never }),
+  InstanceBootstrap.Service.of({ run: Effect.void, outdated: () => Effect.never }),
 )
 const testInstanceStore = AppNodeBuilder.build(InstanceStore.node, [[InstanceStore.bootstrapNode, noopBootstrap]])
 const it = testEffect(

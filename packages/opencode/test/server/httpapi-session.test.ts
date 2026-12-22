@@ -43,7 +43,7 @@ import { pollWithTimeout, testEffect } from "../lib/effect"
 const originalWorkspaces = Flag.OPENCODE_EXPERIMENTAL_WORKSPACES
 const noopBootstrapLayer = Layer.succeed(
   InstanceBootstrapService.Service,
-  InstanceBootstrapService.Service.of({ run: Effect.void, outdated: Effect.never }),
+  InstanceBootstrapService.Service.of({ run: Effect.void, outdated: () => Effect.never }),
 )
 const appLayer = AppNodeBuilder.build(
   LayerNode.group([InstanceStore.node, Project.node, Session.node, Workspace.node, Database.node, Ripgrep.node]),

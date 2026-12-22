@@ -8,6 +8,7 @@ import type {
   Todo,
   Command,
   PermissionRequest,
+  ProjectTrustInfo,
   QuestionRequest,
   LspStatus,
   McpStatus,
@@ -22,13 +23,15 @@ import type {
 } from "@opencode-ai/sdk/v2"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { useProject } from "./project"
+import { createProjectTrust } from "./project-trust"
+import { useRoute } from "./route"
 import { useEvent } from "./event"
 import { useSDK } from "./sdk"
 import { useTuiStartup } from "./runtime"
 import { createSimpleContext } from "./helper"
 import { useExit } from "./exit"
 import { useArgs } from "./args"
-import { batch, onCleanup, onMount } from "solid-js"
+import { batch, createSignal, onCleanup, onMount } from "solid-js"
 import path from "path"
 import { useKV } from "./kv"
 import { usePermission } from "./permission"
@@ -167,6 +170,7 @@ export const {
 
     const event = useEvent()
     const project = useProject()
+    const route = useRoute()
     const sdk = useSDK()
 
     const fullSyncedSessions = new Set<string>()
@@ -233,6 +237,17 @@ export const {
         })
         .catch(() => {})
     }
+
+    const trust = createProjectTrust(() => {
+      if (route.data.type !== "session") {
+        const { directory } = project.data.instance.path
+        return directory ? { directory, workspace: project.workspace.current() } : undefined
+      }
+      const match = search(store.session, route.data.sessionID, (session) => session.id)
+      if (!match.found) return
+      const { directory, workspaceID } = store.session[match.index]
+      return { directory, workspace: workspaceID }
+    })
 
     const connectedPoll = setInterval(() => void refreshConnected(project.workspace.current()), CONNECTED_POLL_MS)
     onCleanup(() => clearInterval(connectedPoll))
@@ -586,6 +601,7 @@ export const {
         })
         .then(() => {
           if (store.status !== "complete") setStore("status", "partial")
+          void trust.refresh()
           // non-blocking
           void Promise.all([
             ...(args.continue ? [] : [sessionListPromise.then((sessions) => setStore("session", reconcile(sessions)))]),
@@ -743,6 +759,7 @@ export const {
         },
       },
       bootstrap,
+      trust,
     }
     return result
   },

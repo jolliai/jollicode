@@ -51,24 +51,25 @@ const layer = Layer.effect(
       ).pipe(Effect.withSpan("InstanceBootstrap.init"))
     }).pipe(Effect.withSpan("InstanceBootstrap"))
 
-    const outdated = Effect.gen(function* () {
+    const outdated = Effect.fn("InstanceBootstrap.outdated")(function* (reopen: Effect.Effect<void>) {
       const guard = yield* trust.get()
       const loss = yield* Effect.raceFirst(guard.lost, guard.recovered)
       if (!loss) {
         yield* Effect.logInfo("project is trusted after all, now that the database can be read")
-        return yield* sessions.settled
+        return yield* sessions.quiet(reopen)
       }
       yield* Effect.logInfo("project lost its trust", { loss })
       // Changed files only take away what the project allowed, so replies go on, provided that the settings to go on with
       // can be built. Without them, or when the user withdrew their trust, everything stops.
       const usable = loss === "changed" && Exit.isSuccess(yield* agents.list().pipe(Effect.exit))
-      if (usable) return yield* sessions.settled
-      yield* sessions.stop(
+      if (usable) return yield* sessions.quiet(reopen)
+      return yield* sessions.stop(
         loss === "revoked"
           ? "Stopped because this project is no longer trusted."
           : "Stopped because the settings of this project changed and could not be read.",
+        reopen,
       )
-    }).pipe(Effect.withSpan("InstanceBootstrap.outdated"))
+    })
 
     return Service.of({ run, outdated })
   }),

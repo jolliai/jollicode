@@ -1,4 +1,5 @@
 import { TOOL_ACTIVITY_NOTICE_ENGLISH } from "./tool-activity-notice-copy"
+import { PROJECT_TRUST_ENGLISH } from "./project-trust-copy"
 import { GROUP_SESSION_CARD_ENGLISH } from "./group-session-card-copy"
 import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 
@@ -8,6 +9,7 @@ import { DESKTOP_NATIVE_ENGLISH } from "./desktop-native"
 
 export const dict = {
   ...TOOL_ACTIVITY_NOTICE_ENGLISH,
+  ...PROJECT_TRUST_ENGLISH,
   ...GROUP_SESSION_CARD_ENGLISH,
   ...ASSIGNMENT_ORDER_ENGLISH,
   ...GROUP_CHAT_ENGLISH,

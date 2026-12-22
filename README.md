@@ -54,6 +54,20 @@ Agent shell commands require one-time approval in managed mode. External-directo
 
 Managed file tools treat Git metadata as read-only. Internal Git status and diff use the raw file view with filters, including Git LFS, and text conversion disabled. Worktree inspection refuses repository-local Git config includes.
 
+### Project trust
+
+A project can bring code that Jolli Code runs for you: plugins, custom tools, local MCP servers, language servers, formatters, and commands, agents and skills that run shell commands. Before any of it runs, Jolli Code lists it and asks whether you trust the project. Only trust a project if you trust its author.
+
+Until you do, the project is restricted. You can work in it, but none of that code runs, most of its settings are ignored, and every shell command the agent wants to run needs your approval. The terminal UI and the desktop app show **Restricted** as long as this is so. A project that brings nothing of the kind works without a question.
+
+Trust covers the project's settings and the files they load, on this computer. Jolli Code asks again when any of them change. It does not notice changes to other scripts these start, or to packages they download.
+
+- Terminal UI: `/trust`
+- Desktop app: the **Restricted** label, or **Project trust** in the project's menu
+- Command line: `jollicode trust`, and `jollicode trust --revoke` to stop trusting
+
+Scripts that use such a project have to run `jollicode trust --yes` once, and again after its settings change. If you stop trusting a project, what it has already run is not undone. Managed mode does not offer project trust.
+
 ### Course sessions
 
 If your school turns it on, Jolli Code sends your school an activity report for your course sessions. The report includes tool names, times and outcomes. It excludes code, command text, file contents and messages.

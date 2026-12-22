@@ -32,6 +32,8 @@ export interface Report {
   readonly state: State
   /** The user looked at this content and chose not to trust it, so there is no reason to ask again. */
   readonly declined: boolean
+  /** The user decided about other content of this repository before, and not yet about this one. */
+  readonly changed?: boolean
   readonly root?: AbsolutePath
   readonly items: readonly ProjectTrustItems.Item[]
   /** Missing when the content could not be read. Such a project cannot be trusted. */
@@ -95,8 +97,11 @@ export interface Interface {
   ) => Effect.Effect<Report, E | EffectFlock.LockError, R>
   /** While the scope is open, Git commands in a restricted project run without the programs its config names. */
   readonly open: (target: Target) => Effect.Effect<Guard, never, Scope.Scope>
-  /** Forgets every decision about the repository, for all of its worktrees. Returns how many there were. */
-  readonly revoke: (target: Target) => Effect.Effect<number, StoreError>
+  /**
+   * Forgets every decision about the repository, for all of its worktrees. Returns how many there were. With `decline`,
+   * the user is not asked again about the content that is there now.
+   */
+  readonly revoke: (target: Target, options?: { readonly decline?: boolean }) => Effect.Effect<number, StoreError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/ProjectTrust") {}
@@ -128,19 +133,28 @@ const layer = Layer.effect(
         .where(and(eq(ProjectTrustTable.root, root), eq(ProjectTrustTable.fingerprint, fingerprint)))
         .get()
 
+    const decided = (root: AbsolutePath) =>
+      db
+        .select({ decision: ProjectTrustTable.decision })
+        .from(ProjectTrustTable)
+        .where(eq(ProjectTrustTable.root, root))
+        .limit(1)
+        .get()
+
     const look = Effect.fnUntraced(function* (target: Target) {
       return yield* Effect.gen(function* () {
         const { root, content, items } = yield* read(target)
         const base = { root, items, content, fingerprint: content.fingerprint, declined: false }
         if (!items.length) return { ...base, state: "plain" } satisfies Report
-        return yield* recorded(root, content.fingerprint).pipe(
-          Effect.map(
-            (row): Report => ({
-              ...base,
-              state: row?.decision === "trusted" ? "trusted" : "restricted",
-              declined: row?.decision === "declined",
-            }),
-          ),
+        return yield* Effect.gen(function* (): Effect.fn.Return<Report, unknown> {
+          const row = yield* recorded(root, content.fingerprint)
+          return {
+            ...base,
+            state: row?.decision === "trusted" ? "trusted" : "restricted",
+            declined: row?.decision === "declined",
+            changed: !row && !!(yield* decided(root)),
+          } satisfies Report
+        }).pipe(
           stored,
           Effect.catch((error) =>
             Effect.logWarning("cannot read project trust", { error }).pipe(
@@ -363,16 +377,28 @@ const layer = Layer.effect(
       } satisfies Guard
     })
 
-    const revoke = Effect.fn("ProjectTrust.revoke")(function* (target: Target) {
+    const revoke = Effect.fn("ProjectTrust.revoke")(function* (
+      target: Target,
+      options?: { readonly decline?: boolean },
+    ) {
       const root = yield* Effect.tryPromise({
         try: () => ProjectTrustRoot.resolve(target),
         catch: (cause) => new StoreError({ cause }),
       })
+      const fingerprint = options?.decline ? (yield* inspect(target)).fingerprint : undefined
       const removed = yield* db
-        .delete(ProjectTrustTable)
-        .where(eq(ProjectTrustTable.root, root))
-        .returning({ fingerprint: ProjectTrustTable.fingerprint })
-        .all()
+        .transaction((tx) =>
+          Effect.gen(function* () {
+            const rows = yield* tx
+              .delete(ProjectTrustTable)
+              .where(eq(ProjectTrustTable.root, root))
+              .returning({ fingerprint: ProjectTrustTable.fingerprint })
+              .all()
+            if (fingerprint)
+              yield* tx.insert(ProjectTrustTable).values({ root, fingerprint, decision: "declined" }).run()
+            return rows
+          }),
+        )
         .pipe(stored)
       yield* Effect.forEach(
         [...opened].filter((item) => item.root() === root),

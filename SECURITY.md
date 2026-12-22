@@ -18,6 +18,18 @@ Jolli Code does **not** sandbox the agent. The permission system exists as a UX 
 
 If you need true isolation, run Jolli Code inside a Docker container or VM.
 
+### Project Trust
+
+A project can bring plugins, custom tools, local MCP servers, language servers, formatters, and templates that run shell commands. Jolli Code runs them only after the user has trusted the project, and asks again when the settings or the files they load change.
+
+It is a vulnerability if code that a project brings runs because the project was opened, before the user trusted it. The same goes for a project that hides or misstates what it wants to run, or that stays trusted after a file covered by the decision changed.
+
+Trust does not cover:
+
+- What other scripts do that a trusted plugin, tool or MCP server starts, and what packages from the network contain. Later changes to them are not noticed.
+- Installed packages whose files keep both their size and their modification time.
+- Instructions. `AGENTS.md` and other text in a project can try to talk the agent into running a command. In a restricted project every shell command needs approval; in all others the user's permission settings apply.
+
 ### Server Mode
 
 Server mode is opt-in only. When enabled, set `JOLLICODE_SERVER_PASSWORD` to require HTTP Basic Auth. Without this, the server runs unauthenticated (with a warning). It is the end user's responsibility to secure the server - any functionality it provides is not a vulnerability.
@@ -30,7 +42,8 @@ Server mode is opt-in only. When enabled, set `JOLLICODE_SERVER_PASSWORD` to req
 | **Sandbox escapes**             | The permission system is not a sandbox (see above)                      |
 | **LLM provider data handling**  | Data sent to your configured LLM provider is governed by their policies |
 | **MCP server behavior**         | External MCP servers you configure are outside our trust boundary       |
-| **Malicious config files**      | Users control their own config; modifying it is not an attack vector    |
+| **Your own config files**       | Users control their global config; a project's config needs their trust |
+| **Code in a trusted project**   | Trusting a project allows it to run code with the user's permissions    |
 
 ---
 

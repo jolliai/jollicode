@@ -11,6 +11,7 @@ import path from "path"
 import { Account } from "../../src/account/account"
 import { Auth } from "../../src/auth"
 import { Config } from "../../src/config/config"
+import { GlobalBus, type GlobalEvent } from "../../src/bus/global"
 import { InstanceTrust } from "../../src/project/instance-trust"
 import { AccountTest } from "../fake/account"
 import { AuthTest } from "../fake/auth"
@@ -18,11 +19,17 @@ import { TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 const installs: string[] = []
+const slowly = { millis: 0 }
 const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Config.node, InstanceTrust.node, ProjectTrust.node]), [
     [Auth.node, AuthTest.empty],
     [Account.node, AccountTest.empty],
-    [Npm.node, Layer.mock(Npm.Service)({ install: (dir) => Effect.sync(() => void installs.push(dir)) })],
+    [
+      Npm.node,
+      Layer.mock(Npm.Service)({
+        install: (dir) => Effect.sync(() => void installs.push(dir)).pipe(Effect.delay(slowly.millis)),
+      }),
+    ],
     [
       httpClient,
       Layer.succeed(
@@ -172,5 +179,33 @@ describe("Config in a project that needs trust", () => {
         expect(yield* config.projectDirectories()).toEqual([path.join(directory, ".jollicode")])
       }),
     { git: true },
+  )
+
+  it.instance("says what a project waits for while packages for plugins are installed", () =>
+    Effect.gen(function* () {
+      const directory = yield* write({})
+      const steps: unknown[] = []
+      const listen = (event: GlobalEvent) => {
+        if (event.payload.type === "project.preparing") steps.push(event.payload.properties)
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          slowly.millis = 1300
+          GlobalBus.on("event", listen)
+        }),
+        () =>
+          Effect.sync(() => {
+            slowly.millis = 0
+            GlobalBus.off("event", listen)
+          }),
+      )
+      const config = yield* Config.Service
+      yield* config.get()
+      yield* config.waitForDependencies()
+      expect(steps).toEqual([
+        { directory, step: "installing" },
+        { directory, step: "done" },
+      ])
+    }),
   )
 })

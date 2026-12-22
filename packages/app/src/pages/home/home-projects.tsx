@@ -43,6 +43,7 @@ export function homeProjectsViewProps(
     onAddProjects: projects.project.add,
     onOpenProjectNewSession: projects.project.openNewSession,
     onEditProject: projects.project.edit,
+    onTrustProject: projects.project.trust,
     onRevealProject: projects.project.reveal,
     onClearNotifications: projects.project.clearNotifications,
     onCloseProject: projects.project.close,

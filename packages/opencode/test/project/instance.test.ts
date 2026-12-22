@@ -15,7 +15,7 @@ const noopBootstrap = Layer.succeed(
   InstanceBootstrap.Service,
   InstanceBootstrap.Service.of({
     run: Effect.suspend(() => bootstrapRun),
-    outdated: Effect.suspend(() => bootstrapOutdated),
+    outdated: (reopen) => Effect.suspend(() => bootstrapOutdated).pipe(Effect.andThen(reopen)),
   }),
 )
 
@@ -169,6 +169,30 @@ describe("InstanceStore", () => {
       })
       yield* close(1)
       yield* close(2)
+    }),
+  )
+
+  it.live("reopens an instance once, and not one that was replaced meanwhile", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped({ git: true })
+      const store = yield* InstanceStore.Service
+      const reasons: string[] = []
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          registerDisposer(async (directory, reason) => void (directory === dir && reasons.push(reason))),
+        ),
+        (off) => Effect.sync(off),
+      )
+      const first = yield* store.load({ directory: dir })
+      yield* store.reopen(first)
+      const second = yield* store.load({ directory: dir })
+      expect(second).not.toBe(first)
+      yield* store.reopen(first)
+      expect(yield* store.load({ directory: dir })).toBe(second)
+      expect(reasons).toEqual(["reopened"])
+      yield* store.disposeDirectory(dir)
+      yield* store.reopen(second)
+      expect(reasons).toEqual(["reopened", "closed"])
     }),
   )
 

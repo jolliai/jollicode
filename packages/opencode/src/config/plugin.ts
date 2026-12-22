@@ -13,7 +13,9 @@ export type Origin = {
   spec: ConfigPluginV1.Spec
   source: string
   scope: Scope
-  /** For a plugin that only a trusted project names: the file that runs, if the user trusted that file. */
+  /** For a plugin that only a trusted project names: what that trust belongs to. */
+  project?: string
+  /** For such a plugin: the file that runs, if the user trusted that file. */
   entrypoint?: (file: string) => Promise<string | undefined>
 }
 

@@ -28,7 +28,7 @@ const it = testEffect(
       InstanceBootstrap.node,
       Layer.succeed(
         InstanceBootstrap.Service,
-        InstanceBootstrap.Service.of({ run: Effect.void, outdated: Effect.never }),
+        InstanceBootstrap.Service.of({ run: Effect.void, outdated: () => Effect.never }),
       ),
     ],
   ]),

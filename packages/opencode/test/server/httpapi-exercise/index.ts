@@ -171,6 +171,31 @@ const scenarios: Scenario[] = [
     },
     "status",
   ),
+  http.protected.get("/project/trust", "project.trust.get").json(
+    200,
+    (body) => {
+      object(body)
+      check(body.available === true, "projects should be open to trust outside managed mode")
+      array(body.items)
+    },
+    "status",
+  ),
+  http.protected
+    .post("/project/trust", "project.trust.decide")
+    .at((ctx) => ({
+      path: "/project/trust",
+      headers: ctx.headers(),
+      body: { fingerprint: "outdated", decision: "declined" },
+    }))
+    .json(
+      409,
+      (body) => {
+        object(body)
+        object(body.trust)
+      },
+      "status",
+    ),
+  http.protected.delete("/project/trust", "project.trust.revoke").mutating().json(200, object, "status"),
   http.protected
     .patch("/project/{projectID}", "project.update")
     .mutating()

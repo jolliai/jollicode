@@ -9,6 +9,7 @@ import {
   PromptProjectSelector,
   type PromptProjectController,
 } from "@/components/prompt-project-selector"
+import { ProjectTrustStatus } from "@/components/project-trust/project-trust-status"
 import { StatusPopoverV2 } from "@/components/status-popover"
 import { useLanguage } from "@/context/language"
 import { NEW_SESSION_CONTENT_WIDTH } from "@/pages/session/new-session-layout"
@@ -130,11 +131,14 @@ export function NewSessionStatus(props: { mount: Accessor<HTMLElement | null>; v
     <Show when={props.mount()} keyed>
       {(mount) => (
         <Portal mount={mount}>
-          <Show when={props.visible()}>
-            <Tooltip placement="bottom" value={language.t("status.popover.trigger")}>
-              <StatusPopoverV2 />
-            </Tooltip>
-          </Show>
+          <div class="flex items-center gap-2">
+            <ProjectTrustStatus />
+            <Show when={props.visible()}>
+              <Tooltip placement="bottom" value={language.t("status.popover.trigger")}>
+                <StatusPopoverV2 />
+              </Tooltip>
+            </Show>
+          </div>
         </Portal>
       )}
     </Show>

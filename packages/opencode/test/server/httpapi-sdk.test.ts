@@ -35,7 +35,7 @@ import { httpApiLayer } from "./httpapi-layer"
 
 const noopBootstrapLayer = Layer.succeed(
   InstanceBootstrap.Service,
-  InstanceBootstrap.Service.of({ run: Effect.void, outdated: Effect.never }),
+  InstanceBootstrap.Service.of({ run: Effect.void, outdated: () => Effect.never }),
 )
 const appLayer = AppNodeBuilder.build(
   LayerNode.group([FSUtil.node, CrossSpawnSpawner.node, InstanceStore.node, Database.node, SessionNs.node]),

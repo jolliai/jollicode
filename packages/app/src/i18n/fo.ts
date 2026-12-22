@@ -3,6 +3,50 @@ import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 export const dict = {
+  "trust.title": "Álit á verkætlanini",
+  "trust.question.title": "Henda verkætlanin vil koyra kotu á tínari teldu",
+  "trust.question.changed": "Tað, sum henda verkætlanin vil koyra, er broytt",
+  "trust.question.author": "Hav bert álit á verkætlanini, um tú hevur álit á høvundinum.",
+  "trust.question.later":
+    "Um onnur skript og aðrir pakkar, sum verkætlanin brúkar, verða broytt seinni, verður ikki spurt aftur.",
+  "trust.question.updated": "Verkætlanin varð broytt, meðan tú tókst avgerð. Hetta er nýggi listin.",
+  "trust.trusted.title": "Tú hevur álit á hesi verkætlan",
+  "trust.trusted.revoke":
+    "Um tú ikki longur hevur álit á verkætlanini, verður tað, sum hon longu hevur koyrt, ikki angrað.",
+  "trust.pending":
+    "Títt álit er ikki galdandi, fyrr enn svarið, sum er í gongd, er liðugt, og verkætlanin er latin upp aftur.",
+  "trust.reopen":
+    "Einki í hesi verkætlan krevur longur títt álit. Lat hana upp aftur fyri at brúka allar innstillingar hennara.",
+  "trust.plain": "Einki í hesi verkætlan krevur títt álit.",
+  "trust.unavailable": "Her ber ikki til at vísa verkætlanum álit.",
+  "trust.problem.title": "Tað ber ikki til at vísa hesi verkætlan álit",
+  "trust.problem.tooLarge":
+    "Hon hevur ov nógv innihald at kanna (meira enn 2.000 fílur ella 20 MB). Kanningin steðgaði við {{file}}.",
+  "trust.problem.unreadable": "Jolli Code kundi ikki lesa {{file}}.",
+  "trust.problem.files": "Jolli Code kundi ikki lesa fílurnar í verkætlanini.",
+  "trust.problem.database": "Tínar goymdu avgerðir kundu ikki lesast.",
+  "trust.failed": "Tað eydnaðist ikki. Einki varð broytt. Royn aftur.",
+  "trust.action.decline": "Koyr ikki, lat upp kortini",
+  "trust.action.trust": "Hav álit og koyr",
+  "trust.action.reopen": "Lat verkætlanina upp aftur",
+  "trust.action.revoke": "Tak álitið aftur",
+  "trust.badge": "Avmarkað",
+  "trust.badge.description": "Henda verkætlanin koyrir ikki alt, sum fylgir við henni",
+  "trust.preparing.checking": "Kannar verkætlanina…",
+  "trust.preparing.installing": "Setur upp avhengi hjá verkætlanini…",
+  "trust.items": "Tað, sum verkætlanin vil koyra",
+  "trust.kind.plugin": "Tilskot",
+  "trust.kind.tool": "Tól",
+  "trust.kind.mcp": "MCP-ambætari",
+  "trust.kind.lsp": "Mál-ambætari",
+  "trust.kind.formatter": "Formateringstól",
+  "trust.kind.tui_plugin": "Terminaltilskot",
+  "trust.kind.command": "Skipan",
+  "trust.kind.agent": "Agentur",
+  "trust.kind.skill": "Førleiki",
+  "trust.kind.setting": "Innstilling",
+  "trust.kind.variable": "Umhvørvisbreyt",
+  "trust.kind.dependencies": "Avhengi",
   "jolli.toolActivity.title": "Frágreiðing um virksemi á skeiði",
   "jolli.toolActivity.notice":
     "Jolli Code sendir skúlanum hjá tær eina virksemisfrágreiðing um seturnar á skeiðunum hjá tær. Frágreiðingin fevnir um nøvn á tólum, tíðspunkt og úrslit. Hon fevnir ikki um kodu, skipanartekst, fíluinnihald ella boð.",

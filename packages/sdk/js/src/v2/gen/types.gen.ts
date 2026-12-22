@@ -79,6 +79,8 @@ export type Event =
   | EventMcpBrowserOpenFailed
   | EventCommandExecuted
   | EventProjectUpdated
+  | EventProjectTrustUpdated
+  | EventProjectPreparing
   | EventSessionStatus
   | EventSessionIdle
   | EventQuestionAsked
@@ -1509,6 +1511,21 @@ export type GlobalEvent = {
       }
     | {
         id: string
+        type: "project.trust.updated"
+        properties: {
+          directory: string
+        }
+      }
+    | {
+        id: string
+        type: "project.preparing"
+        properties: {
+          directory: string
+          step: "checking" | "installing" | "done"
+        }
+      }
+    | {
+        id: string
         type: "session.status"
         properties: {
           sessionID: string
@@ -2500,6 +2517,56 @@ export type Project = {
   sandboxes: Array<string>
 }
 
+export type ProjectTrustItem = {
+  kind:
+    | "plugin"
+    | "tool"
+    | "mcp"
+    | "lsp"
+    | "formatter"
+    | "tui_plugin"
+    | "command"
+    | "agent"
+    | "skill"
+    | "setting"
+    | "variable"
+    | "dependencies"
+  path: string
+  detail?: string
+}
+
+export type ProjectTrustInfo = {
+  available: boolean
+  active: "plain" | "restricted" | "trusted"
+  state: "plain" | "restricted" | "trusted"
+  declined: boolean
+  changed: boolean
+  items: Array<ProjectTrustItem>
+  root?: string
+  fingerprint?: string
+  problem?: {
+    reason: "too_large" | "unreadable" | "database"
+    path?: string
+  }
+}
+
+export type ForbiddenError = {
+  _tag: "ForbiddenError"
+  message: string
+}
+
+export type ProjectTrustChangedError = {
+  _tag: "ProjectTrustChangedError"
+  message: string
+  trust: ProjectTrustInfo
+}
+
+export type UnknownError1 = {
+  _tag: "UnknownError"
+  message: string
+  ref?: string
+}
+
 export type ProjectNotFoundError = {
   _tag: "ProjectNotFoundError"
   projectID: string
@@ -2814,7 +2881,7 @@ export type MessageNotFoundError = {
   message: string
 }
 
-export type UnknownError1 = {
+export type UnknownError2 = {
   _tag: "UnknownError"
   message: string
   ref?: string
@@ -3011,6 +3078,8 @@ export type V2Event =
   | McpBrowserOpenFailed
   | CommandExecuted
   | ProjectUpdated
+  | ProjectTrustUpdated
+  | ProjectPreparing
   | SessionStatus2
   | SessionIdle
   | QuestionAsked
@@ -3033,11 +3102,6 @@ export type V2Event =
   | JolliGroupChatReset
 
 export type V2EventStream = string
-
-export type ForbiddenError = {
-  _tag: "ForbiddenError"
-  message: string
-}
 
 export type ProjectCopyError = {
   name: "ProjectCopyError"
@@ -6343,6 +6407,41 @@ export type ProjectUpdated = {
   }
 }
 
+export type ProjectTrustUpdated = {
+  id: string
+  metadata?: {
+    [key: string]: unknown
+  }
+  type: "project.trust.updated"
+  durable?: {
+    aggregateID: string
+    seq: number
+    version: number
+  }
+  location?: LocationRef
+  data: {
+    directory: string
+  }
+}
+
+export type ProjectPreparing = {
+  id: string
+  metadata?: {
+    [key: string]: unknown
+  }
+  type: "project.preparing"
+  durable?: {
+    aggregateID: string
+    seq: number
+    version: number
+  }
+  location?: LocationRef
+  data: {
+    directory: string
+    step: "checking" | "installing" | "done"
+  }
+}
+
 export type SessionIdle = {
   id: string
   metadata?: {
@@ -7466,6 +7565,23 @@ export type EventProjectUpdated = {
     commands?: ProjectCommands
     time: ProjectTime
     sandboxes: Array<string>
+  }
+}
+
+export type EventProjectTrustUpdated = {
+  id: string
+  type: "project.trust.updated"
+  properties: {
+    directory: string
+  }
+}
+
+export type EventProjectPreparing = {
+  id: string
+  type: "project.preparing"
+  properties: {
+    directory: string
+    step: "checking" | "installing" | "done"
   }
 }
 
@@ -12501,6 +12617,113 @@ export type ProjectInitGitResponses = {
 
 export type ProjectInitGitResponse = ProjectInitGitResponses[keyof ProjectInitGitResponses]
 
+export type ProjectTrustRevokeData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/project/trust"
+}
+
+export type ProjectTrustRevokeErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * UnknownError
+   */
+  500: UnknownError1
+}
+
+export type ProjectTrustRevokeError = ProjectTrustRevokeErrors[keyof ProjectTrustRevokeErrors]
+
+export type ProjectTrustRevokeResponses = {
+  /**
+   * Project trust after it was removed
+   */
+  200: ProjectTrustInfo
+}
+
+export type ProjectTrustRevokeResponse = ProjectTrustRevokeResponses[keyof ProjectTrustRevokeResponses]
+
+export type ProjectTrustGetData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/project/trust"
+}
+
+export type ProjectTrustGetErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type ProjectTrustGetError = ProjectTrustGetErrors[keyof ProjectTrustGetErrors]
+
+export type ProjectTrustGetResponses = {
+  /**
+   * Project trust
+   */
+  200: ProjectTrustInfo
+}
+
+export type ProjectTrustGetResponse = ProjectTrustGetResponses[keyof ProjectTrustGetResponses]
+
+export type ProjectTrustDecideData = {
+  body?: {
+    fingerprint: string
+    decision: "trusted" | "declined"
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/project/trust"
+}
+
+export type ProjectTrustDecideErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * ProjectTrustChangedError
+   */
+  409: ProjectTrustChangedError
+  /**
+   * UnknownError
+   */
+  500: UnknownError1
+}
+
+export type ProjectTrustDecideError = ProjectTrustDecideErrors[keyof ProjectTrustDecideErrors]
+
+export type ProjectTrustDecideResponses = {
+  /**
+   * Project trust after the decision
+   */
+  200: ProjectTrustInfo
+}
+
+export type ProjectTrustDecideResponse = ProjectTrustDecideResponses[keyof ProjectTrustDecideResponses]
+
 export type ProjectUpdateData = {
   body?: {
     name?: string
@@ -15460,7 +15683,7 @@ export type V2SessionRevertStageErrors = {
   /**
    * UnknownError
    */
-  500: UnknownError1
+  500: UnknownError2
 }
 
 export type V2SessionRevertStageError = V2SessionRevertStageErrors[keyof V2SessionRevertStageErrors]
@@ -15501,7 +15724,7 @@ export type V2SessionRevertClearErrors = {
   /**
    * UnknownError
    */
-  500: UnknownError1
+  500: UnknownError2
 }
 
 export type V2SessionRevertClearError = V2SessionRevertClearErrors[keyof V2SessionRevertClearErrors]
@@ -15575,7 +15798,7 @@ export type V2SessionContextErrors = {
   /**
    * UnknownError
    */
-  500: UnknownError1
+  500: UnknownError2
 }
 
 export type V2SessionContextError = V2SessionContextErrors[keyof V2SessionContextErrors]
@@ -15775,7 +15998,7 @@ export type V2SessionMessagesErrors = {
   /**
    * UnknownError
    */
-  500: UnknownError1
+  500: UnknownError2
 }
 
 export type V2SessionMessagesError = V2SessionMessagesErrors[keyof V2SessionMessagesErrors]

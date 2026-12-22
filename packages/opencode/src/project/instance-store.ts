@@ -20,6 +20,8 @@ export interface LoadInput {
 export interface Interface {
   readonly load: (input: LoadInput) => Effect.Effect<InstanceContext>
   readonly reload: (input: LoadInput) => Effect.Effect<InstanceContext>
+  /** Loads the instance again, unless that happened since `ctx`. What the user runs in it goes on. */
+  readonly reopen: (ctx: InstanceContext) => Effect.Effect<void>
   readonly dispose: (ctx: InstanceContext) => Effect.Effect<void>
   readonly disposeDirectory: (directory: string) => Effect.Effect<void>
   readonly disposeAll: () => Effect.Effect<void>
@@ -87,11 +89,11 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
       entry: Entry,
       ctx: InstanceContext,
     ) {
-      yield* bootstrap.outdated.pipe(Effect.provideService(InstanceRef, ctx))
-      // On its own, because loading again ends this.
-      yield* Effect.suspend(() => (cache.get(directory) === entry ? restart(input, "reopened") : Effect.void)).pipe(
-        Effect.forkIn(scope, { startImmediately: true }),
-      )
+      const reopen = Effect.suspend(() => (cache.get(directory) === entry ? restart(input, "reopened") : Effect.void))
+      // Uninterruptible, because loading again ends this.
+      yield* bootstrap
+        .outdated(reopen.pipe(Effect.asVoid, Effect.uninterruptible))
+        .pipe(Effect.provideService(InstanceRef, ctx))
     })
 
     const completeLoad = (directory: string, input: LoadInput, entry: Entry) =>
@@ -173,6 +175,14 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
 
     const reload = (input: LoadInput) => restart(input, "closed")
 
+    const reopen = Effect.fn("InstanceStore.reopen")(function* (ctx: InstanceContext) {
+      const entry = cache.get(ctx.directory)
+      if (!entry) return
+      const exit = yield* Deferred.await(entry.deferred).pipe(Effect.exit)
+      if (Exit.isFailure(exit) || exit.value !== ctx || cache.get(ctx.directory) !== entry) return
+      yield* restart(ctx, "reopened")
+    })
+
     const dispose = Effect.fn("InstanceStore.dispose")(function* (ctx: InstanceContext) {
       const entry = cache.get(ctx.directory)
       if (!entry) return yield* disposeContext(ctx)
@@ -223,6 +233,7 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
     return Service.of({
       load,
       reload,
+      reopen,
       dispose,
       disposeDirectory,
       disposeAll,

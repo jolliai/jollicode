@@ -32,6 +32,7 @@ import { NpmTest } from "../fake/npm"
 import { disposeAllInstances, provideInstance, testInstanceStoreLayer, tmpdirScoped } from "../fixture/fixture"
 import { trustProject } from "../fixture/trust"
 import { testEffect } from "../lib/effect"
+import { waitGlobalBusEvent } from "../server/global-bus"
 
 const it = testEffect(
   Layer.mergeAll(
@@ -158,6 +159,20 @@ const open = <A, E, R>(use: (input: { directory: string; docs: string }) => Effe
   })
 
 describe("a project that loses its trust while it is open", () => {
+  it.live("tells every window when an open project loses its trust", () =>
+    open(({ directory }) =>
+      Effect.gen(function* () {
+        yield* InstanceTrust.Service.use((trust) => trust.get())
+        const updated = yield* waitGlobalBusEvent({
+          predicate: (event) => event.payload.type === "project.trust.updated" && event.directory === directory,
+        }).pipe(Effect.forkChild({ startImmediately: true }))
+        yield* change(directory)
+        expect(yield* check).toBe("restricted")
+        expect((yield* Fiber.join(updated)).payload.properties).toEqual({ directory })
+      }),
+    ),
+  )
+
   it.live("gives up everything its settings allowed at once, in a reply that already runs too", () =>
     open(({ directory, docs }) =>
       Effect.gen(function* () {

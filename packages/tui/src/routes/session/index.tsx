@@ -22,6 +22,7 @@ import { useSync } from "../../context/sync"
 import { useEvent } from "../../context/event"
 import { SplitBorder } from "../../ui/border"
 import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
+import { TrustBadge } from "../../component/trust-badge"
 import { Spinner } from "../../component/spinner"
 import { createSyntaxStyleMemo, generateSubtleSyntax, selectedForeground, useTheme } from "../../context/theme"
 import { BoxRenderable, ScrollBoxRenderable, addDefaultParsers, TextAttributes, RGBA } from "@opentui/core"
@@ -1380,6 +1381,9 @@ export function Session() {
                     />
                   </pluginRuntime.Slot>
                 </Show>
+                <box flexDirection="row" justifyContent="flex-end">
+                  <TrustBadge />
+                </box>
               </box>
             </Show>
             <Toast />

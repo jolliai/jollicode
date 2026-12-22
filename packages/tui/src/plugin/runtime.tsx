@@ -12,6 +12,7 @@ import { createSlots, type HostSlots } from "./slots"
 export function createPluginRuntime() {
   const [commands, setCommands] = createSignal<PluginRuntimeCommands>(emptyCommands)
   const [status, setStatus] = createSignal<ReadonlyArray<TuiPluginStatus>>([])
+  const [projects, setProjects] = createSignal<ReadonlyArray<string>>([])
   const slots = createSlots()
 
   return {
@@ -19,13 +20,21 @@ export function createPluginRuntime() {
     routes: createPluginRoutes(),
     commands,
     status,
-    update(input: { commands?: PluginRuntimeCommands; status?: ReadonlyArray<TuiPluginStatus> }) {
+    /** The `root` of the trust of each project whose own plugins were loaded. They stay loaded when it loses that. */
+    projects,
+    update(input: {
+      commands?: PluginRuntimeCommands
+      status?: ReadonlyArray<TuiPluginStatus>
+      projects?: ReadonlyArray<string>
+    }) {
       if (input.commands) setCommands(input.commands)
       if (input.status) setStatus(input.status)
+      if (input.projects) setProjects(input.projects)
     },
     clear() {
       setCommands(emptyCommands)
       setStatus([])
+      setProjects([])
       slots.clear()
     },
     setupSlots(api: TuiPluginApi): HostSlots {

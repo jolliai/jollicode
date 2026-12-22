@@ -1,3 +1,4 @@
+import { TrustInfo } from "@/project/trust-info"
 import { Schema } from "effect"
 
 export class InvalidRequestError extends Schema.TaggedErrorClass<InvalidRequestError>()(
@@ -173,6 +174,16 @@ export class ProjectNotFoundError extends Schema.TaggedErrorClass<ProjectNotFoun
     message: Schema.String,
   },
   { httpApiStatus: 404 },
+) {}
+
+/** The project is not what the user was shown. `trust` is what it is now. */
+export class ProjectTrustChangedError extends Schema.TaggedErrorClass<ProjectTrustChangedError>()(
+  "ProjectTrustChangedError",
+  {
+    message: Schema.String,
+    trust: TrustInfo.Info,
+  },
+  { httpApiStatus: 409 },
 ) {}
 
 export class ApiNotFoundError extends Schema.ErrorClass<ApiNotFoundError>("NotFoundError")(

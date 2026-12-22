@@ -5,7 +5,8 @@ import { Flag } from "@opencode-ai/core/flag/flag"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { ProjectV2 } from "@opencode-ai/core/project"
 import { ProjectTrust } from "@opencode-ai/core/project/trust"
-import { ProjectTrustItems } from "@opencode-ai/core/project/trust-items"
+import type { ProjectTrustItems } from "@opencode-ai/core/project/trust-items"
+import { ProjectTrustText } from "@opencode-ai/core/project/trust-text"
 import { AbsolutePath } from "@opencode-ai/core/schema"
 import { effectCmd, fail } from "../effect-cmd"
 import * as Prompt from "../effect/prompt"
@@ -27,7 +28,7 @@ export const TrustCommand = effectCmd({
 
     const fs = yield* FSUtil.Service
     const directory = AbsolutePath.make(yield* fs.resolve(args.directory ?? process.cwd()))
-    if (!(yield* fs.isDir(directory))) return yield* fail(`Not a directory: ${ProjectTrustItems.printable(directory)}`)
+    if (!(yield* fs.isDir(directory))) return yield* fail(`Not a directory: ${ProjectTrustText.printable(directory)}`)
     const target = { directory, worktree: (yield* (yield* ProjectV2.Service).resolve(directory)).directory }
     const trust = yield* ProjectTrust.Service
 
@@ -77,12 +78,12 @@ function show(directory: string, items: readonly ProjectTrustItems.Item[]) {
   UI.empty()
   UI.println("This project wants to run code on your computer")
   UI.println(
-    ProjectTrustItems.printable(FSUtil.contains(home, directory) ? `~${directory.slice(home.length)}` : directory),
+    ProjectTrustText.printable(FSUtil.contains(home, directory) ? `~${directory.slice(home.length)}` : directory),
   )
   UI.empty()
   for (const item of items) {
     const label = item.kind.replaceAll("_", " ").padEnd(13)
-    UI.println(`  ${label} ${ProjectTrustItems.printable(item.detail ? `${item.detail} (${item.path})` : item.path)}`)
+    UI.println(`  ${label} ${ProjectTrustText.printable(item.detail ? `${item.detail} (${item.path})` : item.path)}`)
   }
   UI.empty()
   UI.println("Only trust it if you trust its author.")
@@ -91,7 +92,7 @@ function show(directory: string, items: readonly ProjectTrustItems.Item[]) {
 }
 
 function explain(problem: ProjectTrust.Problem) {
-  const file = ProjectTrustItems.printable(problem.path ?? "its files")
+  const file = ProjectTrustText.printable(problem.path ?? "its files")
   if (problem.reason === "database") return "Could not read your saved decisions, so this project is not trusted."
   if (problem.reason === "unreadable") return `Could not read ${file}, so this project cannot be trusted.`
   return `This project has too much content to check (more than 2,000 files or 20 MB), so it cannot be trusted. Stopped at ${file}.`

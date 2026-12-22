@@ -3,6 +3,50 @@ import { ASSIGNMENT_ORDER_ENGLISH } from "./assignment-order-en"
 import { GROUP_ASSIGNMENT_ENGLISH } from "./group-assignment-en"
 
 export const dict = {
+  "trust.title": "Kepercayaan projek",
+  "trust.question.title": "Projek ini mahu menjalankan kod pada komputer anda",
+  "trust.question.changed": "Perkara yang mahu dijalankan oleh projek ini telah berubah",
+  "trust.question.author": "Percayai projek ini hanya jika anda mempercayai pengarangnya.",
+  "trust.question.later":
+    "Jika skrip dan pakej lain yang digunakan oleh projek ini berubah kemudian, anda tidak akan ditanya lagi.",
+  "trust.question.updated": "Projek ini berubah semasa anda sedang membuat keputusan. Ini senarai yang baharu.",
+  "trust.trusted.title": "Anda mempercayai projek ini",
+  "trust.trusted.revoke":
+    "Jika anda berhenti mempercayai projek ini, perkara yang telah dijalankannya tidak akan dibatalkan.",
+  "trust.pending":
+    "Projek ini hanya akan berjalan dengan kepercayaan anda selepas respons yang sedang berjalan selesai dan projek dibuka semula.",
+  "trust.reopen":
+    "Tiada lagi apa-apa dalam projek ini yang memerlukan kepercayaan anda. Buka semula projek untuk menggunakan semua tetapannya.",
+  "trust.plain": "Tiada apa-apa dalam projek ini yang memerlukan kepercayaan anda.",
+  "trust.unavailable": "Projek tidak dapat ditandakan sebagai dipercayai di sini.",
+  "trust.problem.title": "Projek ini tidak dapat ditandakan sebagai dipercayai",
+  "trust.problem.tooLarge":
+    "Kandungan projek terlalu banyak untuk diperiksa (lebih daripada 2,000 fail atau 20 MB). Pemeriksaan berhenti di {{file}}.",
+  "trust.problem.unreadable": "Jolli Code tidak dapat membaca {{file}}.",
+  "trust.problem.files": "Jolli Code tidak dapat membaca fail projek.",
+  "trust.problem.database": "Keputusan anda yang disimpan tidak dapat dibaca.",
+  "trust.failed": "Tidak berjaya. Tiada apa-apa yang diubah. Cuba lagi.",
+  "trust.action.decline": "Jangan jalankan, tetap buka",
+  "trust.action.trust": "Percayai dan jalankan",
+  "trust.action.reopen": "Buka semula projek",
+  "trust.action.revoke": "Berhenti mempercayai",
+  "trust.badge": "Terhad",
+  "trust.badge.description": "Bukan semua yang dibawa oleh projek ini dijalankan",
+  "trust.preparing.checking": "Memeriksa projek…",
+  "trust.preparing.installing": "Memasang kebergantungan projek…",
+  "trust.items": "Perkara yang mahu dijalankan oleh projek",
+  "trust.kind.plugin": "Plugin",
+  "trust.kind.tool": "Alat",
+  "trust.kind.mcp": "Pelayan MCP",
+  "trust.kind.lsp": "Pelayan bahasa",
+  "trust.kind.formatter": "Pemformat kod",
+  "trust.kind.tui_plugin": "Plugin terminal",
+  "trust.kind.command": "Arahan",
+  "trust.kind.agent": "Ejen",
+  "trust.kind.skill": "Kemahiran",
+  "trust.kind.setting": "Tetapan",
+  "trust.kind.variable": "Pembolehubah",
+  "trust.kind.dependencies": "Kebergantungan",
   "jolli.toolActivity.title": "Laporan aktiviti kursus",
   "jolli.toolActivity.notice":
     "Jolli Code menghantar laporan aktiviti sesi kursus anda kepada institusi pendidikan anda. Laporan merangkumi nama alat, masa dan hasil. Laporan tidak merangkumi kod, teks arahan, kandungan fail dan mesej.",

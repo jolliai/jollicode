@@ -77,6 +77,13 @@ export function createHomeProjectsController(home: HomeController) {
           void dialog.show(() => <DialogEditProjectV2 server={conn} project={project} />)
         })
       },
+      trust: (conn: ServerConnection.Any, project: LocalProject) => {
+        void import("@/components/project-trust/project-trust-dialog").then(({ ProjectTrustDialog }) => {
+          void dialog.show(() => (
+            <ProjectTrustDialog server={home.server.context(conn).sdk} directory={project.worktree} />
+          ))
+        })
+      },
       unseenCount: (conn: ServerConnection.Any, project: LocalProject) => {
         const state = notification.ensureServerState(ServerConnection.key(conn))
         return directories(project).reduce((total, directory) => total + state.project.unseenCount(directory), 0)
