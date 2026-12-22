@@ -12,7 +12,7 @@ import { Process } from "@/util/process"
 import { NotFoundError } from "@/storage/storage"
 import { EOL } from "os"
 import path from "path"
-import { which } from "@opencode-ai/core/util/which"
+import { program, which } from "@opencode-ai/core/util/which"
 
 function pagerCmd(): string[] {
   const lessOptions = ["-R", "-S"]
@@ -37,8 +37,8 @@ function pagerCmd(): string[] {
     if (Filesystem.stat(less)?.size) return [less, ...lessOptions]
   }
 
-  // Fall back to Windows built-in more (via cmd.exe)
-  return ["cmd", "/c", "more"]
+  // Fall back to the `more` Windows comes with
+  return [program("more")]
 }
 
 export const SessionCommand = cmd({

@@ -5,6 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawn } from "node:child_process"
 import type { Stream } from "node:stream"
+import { program } from "@opencode-ai/core/util/which"
 import { resolveZedDbPath, resolveZedSelection } from "./editor-zed"
 
 type EditorStdio = "inherit" | "pipe" | "ignore" | number | Stream
@@ -33,10 +34,13 @@ export async function openEditor(input: { value: string; renderer: CliRenderer; 
   try {
     await new Promise<void>((resolve, reject) => {
       const parts = editor.split(" ")
-      const child = spawn(parts[0]!, [...parts.slice(1), file], {
+      const windows = process.platform === "win32"
+      const bin = program(parts[0]!)
+      // Windows starts it through cmd, which splits an unquoted path at a space. One the user wrote is left as it is.
+      const child = spawn(windows && bin !== parts[0] ? `"${bin}"` : bin, [...parts.slice(1), file], {
         cwd: input.cwd && existsSync(input.cwd) ? input.cwd : process.cwd(),
         stdio: [input.stdin ?? "inherit", "inherit", "inherit"],
-        shell: process.platform === "win32",
+        shell: windows,
       })
       child.on("error", reject)
       child.on("exit", (code, signal) => {

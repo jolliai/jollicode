@@ -239,6 +239,7 @@ export const Oxlint: Info = {
     const serverTarget = path.join("node_modules", ".bin", "oxc_language_server" + ext)
     const lintTarget = path.join("node_modules", ".bin", "oxlint" + ext)
 
+    // Meant to be the project's own version, so it is named by its path there; only the fallback is looked up.
     const resolveBin = async (target: string) => {
       const localBin = path.join(root, target)
       if (await Filesystem.exists(localBin)) return localBin
@@ -324,6 +325,7 @@ export const Biome: Info = {
     ".html",
   ],
   async spawn(root) {
+    // Meant to be the project's own version, so it is named by its path there; only the fallback is looked up.
     const localBin = path.join(root, "node_modules", ".bin", "biome")
     let bin: string | undefined
     if (await Filesystem.exists(localBin)) bin = localBin
@@ -456,6 +458,7 @@ export const Ty: Info = {
       }
     }
 
+    // Meant to be the one the project's virtual environment holds, so it is named by its path there.
     if (!binary) {
       for (const venvPath of potentialVenvPaths) {
         const isWindows = process.platform === "win32"
@@ -932,6 +935,17 @@ export const RustAnalyzer: Info = {
   },
 }
 
+/** The clangd in a directory a release was unpacked to (`clangd_19.1.0`). */
+async function findClangd(ext: string) {
+  const entries = await fs.readdir(Global.Path.bin, { withFileTypes: true }).catch(() => [])
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    if (!entry.name.startsWith("clangd_")) continue
+    const candidate = path.join(Global.Path.bin, entry.name, "bin", "clangd" + ext)
+    if (await Filesystem.exists(candidate)) return candidate
+  }
+}
+
 export const Clangd: Info = {
   id: "clangd",
   root: NearestRoot(["compile_commands.json", "compile_flags.txt", ".clangd"]),
@@ -957,17 +971,12 @@ export const Clangd: Info = {
       }
     }
 
-    const entries = await fs.readdir(Global.Path.bin, { withFileTypes: true }).catch(() => [])
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue
-      if (!entry.name.startsWith("clangd_")) continue
-      const candidate = path.join(Global.Path.bin, entry.name, "bin", "clangd" + ext)
-      if (await Filesystem.exists(candidate)) {
-        return {
-          process: spawn(candidate, args, {
-            cwd: root,
-          }),
-        }
+    const installed = await findClangd(ext)
+    if (installed) {
+      return {
+        process: spawn(installed, args, {
+          cwd: root,
+        }),
       }
     }
 
@@ -1008,30 +1017,24 @@ export const Clangd: Info = {
 
     const asset =
       assets.find((item) => valid(item) && item.name?.endsWith(".zip")) ??
-      assets.find((item) => valid(item) && item.name?.endsWith(".tar.xz")) ??
-      assets.find((item) => valid(item))
-    if (!asset?.name || !asset.browser_download_url) {
+      assets.find((item) => valid(item) && item.name?.endsWith(".tar.xz"))
+    if (!asset?.browser_download_url) {
       return
     }
 
-    const name = asset.name
+    const zip = asset.name?.endsWith(".zip")
     const downloadResponse = await fetch(asset.browser_download_url)
     if (!downloadResponse.ok) {
       return
     }
 
-    const archive = path.join(Global.Path.bin, name)
+    // Named here and found again below, so that nothing the release service sends becomes part of a path or a command.
+    const archive = path.join(Global.Path.bin, zip ? "clangd.zip" : "clangd.tar.xz")
     const buf = await downloadResponse.arrayBuffer()
     if (buf.byteLength === 0) {
       return
     }
     await Filesystem.write(archive, Buffer.from(buf))
-
-    const zip = name.endsWith(".zip")
-    const tar = name.endsWith(".tar.xz")
-    if (!zip && !tar) {
-      return
-    }
 
     if (zip) {
       const ok = await Archive.extractZip(archive, Global.Path.bin)
@@ -1041,13 +1044,13 @@ export const Clangd: Info = {
         })
       if (!ok) return
     }
-    if (tar) {
+    if (!zip) {
       await run(["tar", "-xf", archive], { cwd: Global.Path.bin })
     }
     await fs.rm(archive, { force: true })
 
-    const bin = path.join(Global.Path.bin, "clangd_" + tag, "bin", "clangd" + ext)
-    if (!(await Filesystem.exists(bin))) {
+    const bin = await findClangd(ext)
+    if (!bin) {
       return
     }
 
@@ -1452,7 +1455,8 @@ export const LuaLS: Info = {
         return
       }
 
-      const tempPath = path.join(Global.Path.bin, assetName)
+      // Not `assetName`, which holds the release's tag: nothing the release service sends becomes part of a path.
+      const tempPath = path.join(Global.Path.bin, `lua-language-server.${ext}`)
       if (downloadResponse.body) await Filesystem.writeStream(tempPath, downloadResponse.body)
 
       // Unlike zls which is a single self-contained binary,

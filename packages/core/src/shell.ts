@@ -8,11 +8,9 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { Flag } from "./flag/flag"
 import { Brand } from "./brand"
 import { FSUtil } from "./fs-util"
-import { which } from "./util/which"
+import { program, which } from "./util/which"
 
 const SIGKILL_TIMEOUT_MS = 200
-/** A shell is looked up only where an agent's program in the working directory cannot stand in for it. */
-const STRICT = { strict: true } as const
 const META: Record<string, { deny?: boolean; login?: boolean; posix?: boolean; ps?: boolean }> = {
   bash: { login: true, posix: true },
   dash: { login: true, posix: true },
@@ -37,7 +35,7 @@ export async function killTree(proc: ChildProcess, opts?: { exited?: () => boole
 
   if (process.platform === "win32") {
     await new Promise<void>((resolve) => {
-      const killer = spawn("taskkill", ["/pid", String(pid), "/f", "/t"], {
+      const killer = spawn(program("taskkill"), ["/pid", String(pid), "/f", "/t"], {
         stdio: "ignore",
         windowsHide: true,
       })
@@ -73,8 +71,8 @@ function full(file: string) {
     if (shell.startsWith("/") && name(shell) === "bash") return gitbash() || shell
     return shell
   }
-  if (name(shell) === "bash") return gitbash() || which(shell, undefined, STRICT) || shell
-  return which(shell, undefined, STRICT) || shell
+  if (name(shell) === "bash") return gitbash() || which(shell) || shell
+  return which(shell) || shell
 }
 
 function meta(file: string) {
@@ -85,28 +83,21 @@ function ok(file: string) {
   return meta(file)?.deny !== true
 }
 
-function rooted(file: string) {
-  return path.isAbsolute(FSUtil.windowsPath(file))
-}
-
+/**
+ * The shell `file` names, as an absolute path. One given as a relative path is read from the directory Jolli Code runs
+ * in: left relative, it would be read again from the working directory of each command, which the agent chooses.
+ */
 function resolve(file: string) {
   const shell = full(file)
-  if (rooted(shell)) {
-    if (stat(shell)?.isFile()) return shell
-    return
-  }
-  return which(shell, undefined, STRICT) ?? undefined
+  if (!/[\\/]/.test(shell)) return which(shell) ?? undefined
+  const absolute = path.resolve(shell)
+  if (stat(absolute)?.isFile()) return absolute
 }
 
 function win() {
   return Array.from(
     new Set(
-      [
-        which("pwsh", undefined, STRICT),
-        which("powershell", undefined, STRICT),
-        gitbash(),
-        process.env.COMSPEC || "cmd.exe",
-      ]
+      [which("pwsh"), which("powershell"), gitbash(), process.env.COMSPEC || "cmd.exe"]
         .filter((item): item is string => Boolean(item))
         .map(full),
     ),
@@ -131,7 +122,7 @@ function select(file: string | undefined, opts?: { acceptable?: boolean }) {
 export function gitbash() {
   if (process.platform !== "win32") return
   if (Flag.OPENCODE_GIT_BASH_PATH) return Flag.OPENCODE_GIT_BASH_PATH
-  const git = which("git", undefined, STRICT)
+  const git = which("git")
   if (!git) return
   const file = path.join(git, "..", "..", "bin", "bash.exe")
   if (stat(file)?.size) return file
@@ -139,7 +130,7 @@ export function gitbash() {
 
 function fallback() {
   if (process.platform === "darwin") return "/bin/zsh"
-  const bash = which("bash", undefined, STRICT)
+  const bash = which("bash")
   if (bash) return bash
   return "/bin/sh"
 }

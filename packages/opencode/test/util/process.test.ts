@@ -16,6 +16,30 @@ describe("util.process", () => {
     expect(out.stderr.toString()).toBe("err")
   })
 
+  test("never starts a program the working directory supplies", async () => {
+    await using tmp = await tmpdir()
+    const windows = process.platform === "win32"
+    const plant = async (dir: string, says: string) => {
+      await fs.mkdir(dir, { recursive: true })
+      await fs.writeFile(
+        path.join(dir, windows ? "helper.cmd" : "helper"),
+        windows ? `@echo ${says}\r\n` : `#!/bin/sh\necho ${says}\n`,
+        { mode: 0o755 },
+      )
+    }
+    const bin = path.join(tmp.path, "elsewhere")
+    const project = path.join(tmp.path, "project")
+    await plant(project, "planted")
+    await plant(path.join(project, "tools"), "planted")
+    const opts = { cwd: project, env: { PATH: ["", ".", "tools", bin].join(path.delimiter) }, nothrow: true }
+
+    const missing = await Process.text(["helper"], opts)
+    expect(missing.code).not.toBe(0)
+    expect(missing.text).toBe("")
+    await plant(bin, "real")
+    expect((await Process.text(["helper"], opts)).text.trim()).toBe("real")
+  })
+
   test("returns code when nothrow is enabled", async () => {
     const out = await Process.run(node("process.exit(7)"), { nothrow: true })
     expect(out.code).toBe(7)

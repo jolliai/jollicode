@@ -1,5 +1,5 @@
 import path from "path"
-import { exec } from "child_process"
+import { exec, execFile } from "child_process"
 import { Filesystem } from "@/util/filesystem"
 import * as prompts from "@clack/prompts"
 import { map, pipe, sortBy, values } from "remeda"
@@ -26,6 +26,7 @@ import { Provider } from "@/provider/provider"
 import { MessageV2 } from "../../session/message-v2"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { EventV2 } from "@opencode-ai/core/event"
+import { program } from "@opencode-ai/core/util/which"
 import { SessionPrompt } from "@/session/prompt"
 import { Git } from "@/git"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -287,18 +288,13 @@ export const githubInstall = Effect.fn("Cli.github.install")(function* () {
 
         // Open browser
         const url = "https://github.com/apps/jolli-agent"
-        const command =
-          process.platform === "darwin"
-            ? `open "${url}"`
-            : process.platform === "win32"
-              ? `start "" "${url}"`
-              : `xdg-open "${url}"`
-
-        exec(command, (error) => {
-          if (error) {
-            prompts.log.warn(`Could not open browser. Please visit: ${url}`)
-          }
-        })
+        const opened = (error: Error | null) => {
+          if (error) prompts.log.warn(`Could not open browser. Please visit: ${url}`)
+        }
+        // `start` is built into cmd, so there is no program to look up.
+        if (process.platform === "win32") exec(`start "" "${url}"`, opened)
+        if (process.platform !== "win32")
+          execFile(program(process.platform === "darwin" ? "open" : "xdg-open"), [url], opened)
 
         // Wait for installation
         s.message("Waiting for GitHub app to be installed")

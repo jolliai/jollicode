@@ -1,9 +1,12 @@
+import fs from "fs/promises"
+import path from "path"
 import { NodeFileSystem } from "@effect/platform-node"
 import { describe, expect } from "bun:test"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { Effect, Layer } from "effect"
-import { provideTmpdirInstance, testInstanceStoreLayer, TestInstance } from "../fixture/fixture"
+import { provideTmpdirInstance, testInstanceStoreLayer, TestInstance, tmpdir } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { withEnv } from "../lib/with-env"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { Format } from "../../src/format"
 import * as Formatter from "../../src/format/formatter"
@@ -256,5 +259,51 @@ describe("Format", () => {
         },
       },
     },
+  )
+
+  it.live("built-in formatters are never ones the working directory supplies", () =>
+    Effect.gen(function* () {
+      const tmp = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      )
+      const ext = process.platform === "win32" ? ".cmd" : ""
+      const bin = path.join(tmp.path, "elsewhere")
+      const project = path.join(tmp.path, "project")
+      const plant = (dir: string, names: string[]) =>
+        Effect.promise(async () => {
+          await fs.mkdir(dir, { recursive: true })
+          await Promise.all(
+            names.map((name) => fs.writeFile(path.join(dir, name + ext), "#!/bin/sh\n", { mode: 0o755 })),
+          )
+        })
+      const names = ["gofmt", "ruff", "ocamlformat"]
+      yield* plant(project, names)
+      yield* plant(path.join(project, "tools"), names)
+      yield* Effect.promise(() => Bun.write(path.join(project, "ruff.toml"), ""))
+      yield* Effect.promise(() => Bun.write(path.join(project, ".ocamlformat"), ""))
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const previous = process.cwd()
+          process.chdir(project)
+          return previous
+        }),
+        (previous) => Effect.sync(() => process.chdir(previous)),
+      )
+
+      const context = { directory: project, worktree: project, experimentalOxfmt: false }
+      const commands = Effect.promise(() =>
+        Promise.all([Formatter.gofmt, Formatter.ruff, Formatter.ocamlformat].map((item) => item.enabled(context))),
+      )
+      yield* withEnv({ PATH: ["", ".", "tools", bin].join(path.delimiter) }, () =>
+        Effect.gen(function* () {
+          expect(yield* commands).toEqual([false, false, false])
+          yield* plant(bin, names)
+          expect((yield* commands).map((command) => command && command[0].toLowerCase())).toEqual(
+            names.map((name) => path.join(bin, name + ext).toLowerCase()),
+          )
+        }),
+      )
+    }),
   )
 })

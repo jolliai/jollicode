@@ -31,6 +31,7 @@ const runs: Array<{
   readonly options?: AppProcess.RunOptions
 }> = []
 let denyAction: string | undefined
+let shell: string | undefined
 let result: AppProcess.RunResult = {
   command: "mock",
   exitCode: 0,
@@ -75,7 +76,8 @@ const appProcess = Layer.succeed(
 const config = Layer.succeed(
   Config.Service,
   Config.Service.of({
-    entries: () => Effect.succeed([]),
+    entries: () =>
+      Effect.sync(() => (shell ? [new Config.Document({ type: "document", info: new Config.Info({ shell }) })] : [])),
   }),
 )
 
@@ -83,6 +85,7 @@ const reset = () => {
   assertions.length = 0
   runs.length = 0
   denyAction = undefined
+  shell = undefined
   runFailure = undefined
   afterPermission = () => Effect.void
   result = {
@@ -177,6 +180,47 @@ describe("BashTool", () => {
         )
       },
       (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ),
+  )
+
+  it.live("starts a relative configured shell from where Jolli Code started, not from the workdir", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => {
+        reset()
+        const file = path.join(tmp.path, "tools", process.platform === "win32" ? "bash.exe" : "bash")
+        shell = path.relative(process.cwd(), file)
+        return Effect.promise(async () => {
+          await fs.mkdir(path.join(tmp.path, "sub"))
+          await fs.mkdir(path.dirname(file))
+          await fs.writeFile(file, "", { mode: 0o755 })
+        }).pipe(
+          Effect.andThen(
+            withTool(tmp.path, (registry) => executeTool(registry, call({ command: "pwd", workdir: "sub" }))),
+          ),
+          Effect.andThen(Effect.sync(() => expect(runs).toMatchObject([{ shell: file }]))),
+        )
+      },
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ),
+  )
+
+  it.live("names Windows' default shell by its path when COMSPEC is not set", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(async () => ({ tmp: await tmpdir(), comspec: process.env.COMSPEC })),
+      ({ tmp }) => {
+        reset()
+        if (process.platform !== "win32") return Effect.void
+        delete process.env.COMSPEC
+        return withTool(tmp.path, (registry) => executeTool(registry, call({ command: "cd" }))).pipe(
+          Effect.andThen(Effect.sync(() => expect(path.isAbsolute(String(runs[0]?.shell))).toBe(true))),
+        )
+      },
+      ({ tmp, comspec }) =>
+        Effect.promise(() => {
+          if (comspec !== undefined) process.env.COMSPEC = comspec
+          return tmp[Symbol.asyncDispose]()
+        }),
     ),
   )
 

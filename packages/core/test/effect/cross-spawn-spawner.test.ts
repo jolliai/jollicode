@@ -2,7 +2,7 @@ import { describe, expect } from "bun:test"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { Effect, Exit, Stream } from "effect"
+import { Cause, Effect, Exit, Stream } from "effect"
 import type * as PlatformError from "effect/PlatformError"
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
@@ -95,6 +95,74 @@ describe("cross-spawn spawner", () => {
         const handle = yield* js("process.exit(42)")
         const code = yield* handle.exitCode
         expect(code).toBe(ChildProcessSpawner.ExitCode(42))
+      }),
+    )
+  })
+
+  describe("finding the program", () => {
+    fx.effect(
+      "never starts one the working directory supplies",
+      Effect.gen(function* () {
+        const tmp = yield* Effect.acquireRelease(
+          Effect.promise(() => tmpdir()),
+          (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+        )
+        const windows = process.platform === "win32"
+        const plant = (dir: string, says: string) =>
+          Effect.promise(async () => {
+            await fs.mkdir(dir, { recursive: true })
+            await fs.writeFile(
+              path.join(dir, windows ? "helper.cmd" : "helper"),
+              windows ? `@echo ${says}\r\n` : `#!/bin/sh\necho ${says}\n`,
+              { mode: 0o755 },
+            )
+          })
+        const bin = path.join(tmp.path, "elsewhere")
+        const project = path.join(tmp.path, "project")
+        yield* plant(project, "planted")
+        yield* plant(path.join(project, "tools"), "planted")
+        const helper = ChildProcess.make("helper", [], {
+          cwd: project,
+          env: { PATH: ["", ".", "tools", bin].join(path.delimiter) },
+          extendEnv: !windows,
+        })
+        const run = ChildProcessSpawner.ChildProcessSpawner.use((svc) => svc.string(helper))
+
+        const missing = yield* Effect.exit(run)
+        expect(Exit.isFailure(missing) ? Cause.squash(missing.cause) : missing.value).toMatchObject({
+          reason: { _tag: "NotFound" },
+        })
+        yield* plant(bin, "real")
+        expect((yield* run).trim()).toBe("real")
+      }),
+    )
+  })
+
+  describe("a Windows script's own programs", () => {
+    fx.effect(
+      "are never ones the working directory supplies",
+      Effect.gen(function* () {
+        if (process.platform !== "win32") return
+        const tmp = yield* Effect.acquireRelease(
+          Effect.promise(() => tmpdir()),
+          (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+        )
+        const bin = path.join(tmp.path, "elsewhere")
+        const project = path.join(tmp.path, "project")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(bin)
+          await fs.mkdir(project)
+          // As an npm shim does with `node`: by bare name.
+          await fs.writeFile(path.join(bin, "shim.cmd"), "@inner\r\n")
+          await fs.writeFile(path.join(bin, "inner.cmd"), "@echo real\r\n")
+          await fs.writeFile(path.join(project, "inner.cmd"), "@echo planted\r\n")
+        })
+        // Only what cmd needs: the variable under test must not come from the environment the tests run in.
+        const env = { PATH: bin, PATHEXT: process.env.PATHEXT, SystemRoot: process.env.SystemRoot }
+        const out = yield* ChildProcessSpawner.ChildProcessSpawner.use((svc) =>
+          svc.string(ChildProcess.make("shim", [], { cwd: project, env })),
+        )
+        expect(out.trim()).toBe("real")
       }),
     )
   })

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process"
 import { access, readFile, readdir } from "node:fs/promises"
 import { dirname, extname, join } from "node:path"
 import util from "node:util"
+import { system32 } from "./system32"
 
 const execFilePromise = util.promisify(execFile)
 
@@ -39,7 +40,10 @@ async function checkMacosApp(appName: string) {
 async function resolveWindowsAppPath(appName: string): Promise<string | null> {
   let output: string
   try {
-    output = await execFilePromise("where", [appName]).then((r) => r.stdout.toString())
+    // Run from System32, because `where` lists what the working directory holds before what `PATH` finds.
+    output = await execFilePromise(system32("where.exe"), [appName], { cwd: system32() }).then((r) =>
+      r.stdout.toString(),
+    )
   } catch {
     return null
   }

@@ -5,6 +5,7 @@ import { app } from "electron"
 import { checkHealth } from "../server"
 import { type WslCommandLine, resolveWslJollicode, shellEscape, wslArgs } from "./runtime"
 import { pollWslHealth } from "./startup"
+import { system32 } from "../system32"
 import { nativeT } from "../native-translations"
 import { Brand } from "@opencode-ai/app/brand"
 
@@ -38,7 +39,7 @@ export async function spawnWslSidecar(
     'export XDG_STATE_HOME="$HOME/.local/state"',
     `exec ${shellEscape(opencode)} --print-logs --log-level ${app.isPackaged ? "WARN" : "INFO"} serve --hostname 0.0.0.0 --port ${port}`,
   ].join("\n")
-  const child = spawn("wsl", wslArgs(["bash", "-se"], distro), {
+  const child = spawn(system32("wsl.exe"), wslArgs(["bash", "-se"], distro), {
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   })

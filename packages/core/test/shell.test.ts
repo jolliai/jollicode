@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test"
+import fs from "fs/promises"
 import path from "path"
 import { Shell } from "@opencode-ai/core/shell"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { which } from "@opencode-ai/core/util/which"
+import { tmpdir } from "./fixture/tmpdir"
 
 const withShell = async (shell: string | undefined, fn: () => void | Promise<void>) => {
   const prev = process.env.SHELL
@@ -47,6 +49,25 @@ describe("shell", () => {
       expect(Shell.preferred("opencode-missing-shell")).toBe(preferred)
       expect(Shell.acceptable("opencode-missing-shell")).toBe(acceptable)
     })
+  })
+
+  test("resolves a relative shell where Jolli Code started, never where a command runs", async () => {
+    if (process.platform === "win32") return
+    await using tmp = await tmpdir()
+    await fs.mkdir(path.join(tmp.path, "tools"))
+    await fs.symlink("/bin/sh", path.join(tmp.path, "tools", "bash"))
+    const previous = process.cwd()
+    process.chdir(tmp.path)
+    try {
+      // `cwd()` rather than `tmp.path`: macOS reaches its temporary directory through a link.
+      const shell = path.join(process.cwd(), "tools", "bash")
+      expect(Shell.preferred("./tools/bash")).toBe(shell)
+      expect(Shell.acceptable("tools/bash")).toBe(shell)
+      expect(Shell.preferred("./tools/missing")).toBe(Shell.preferred("opencode-missing-shell"))
+      await withShell("./tools/bash", () => expect(Shell.preferred()).toBe(shell))
+    } finally {
+      process.chdir(previous)
+    }
   })
 
   test("falls back for terminal-only acceptable shells", () => {
