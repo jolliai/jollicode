@@ -236,6 +236,67 @@ describe("ConfigExternalPlugin", () => {
       })
     }),
   )
+
+  for (const key of ["JOLLICODE_MANAGED_CLI", "JOLLICODE_PURE"]) {
+    it.live(`loads no external plugins with ${key}=1`, () =>
+      Effect.gen(function* () {
+        const previous = process.env[key]
+        process.env[key] = "1"
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            if (previous === undefined) delete process.env[key]
+            if (previous !== undefined) process.env[key] = previous
+          }),
+        )
+        const plugins = yield* PluginV2.Service
+        const agents = yield* AgentV2.Service
+        const fs = yield* FSUtil.Service
+        const location = yield* Location.Service
+        const host = yield* PluginHost.make(plugins)
+        const installed: string[] = []
+        const npm = Npm.Service.of({
+          add: (spec) =>
+            Effect.sync(() => {
+              installed.push(spec)
+              return { directory: import.meta.dir, entrypoint: undefined }
+            }),
+          install: () => Effect.void,
+          which: () => Effect.succeed(undefined),
+        })
+
+        yield* ConfigExternalPlugin.Plugin.effect(host).pipe(
+          Effect.provideService(PluginV2.Service, plugins),
+          Effect.provideService(FSUtil.Service, fs),
+          Effect.provideService(Location.Service, location),
+          Effect.provideService(Npm.Service, npm),
+          Effect.provideService(
+            Config.Service,
+            Config.Service.of({
+              entries: () =>
+                Effect.succeed([
+                  new Config.Document({
+                    type: "document",
+                    path: path.join(import.meta.dir, "jollicode.json"),
+                    info: decode({
+                      plugins: ["example-plugin@1.0.0", "../plugin/fixtures/config-promise-plugin.ts"],
+                    }),
+                  }),
+                  new Config.Directory({
+                    type: "directory",
+                    path: AbsolutePath.make(path.join(import.meta.dir, "fixtures")),
+                  }),
+                ]),
+            }),
+          ),
+        )
+
+        yield* Effect.sleep("300 millis")
+        expect(yield* agents.get(AgentV2.ID.make("directory"))).toBeUndefined()
+        expect(yield* agents.get(AgentV2.ID.make("configured"))).toBeUndefined()
+        expect(installed).toEqual([])
+      }),
+    )
+  }
 })
 
 const waitForAgent = Effect.fnUntraced(function* (agents: AgentV2.Interface, id: string) {

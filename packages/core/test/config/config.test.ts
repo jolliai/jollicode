@@ -209,6 +209,40 @@ describe("Config", () => {
     ),
   )
 
+  for (const key of ["JOLLICODE_DISABLE_PROJECT_CONFIG", "JOLLICODE_MANAGED_CLI"]) {
+    it.live(`skips project configuration with ${key}=1`, () =>
+      Effect.gen(function* () {
+        const previous = process.env[key]
+        process.env[key] = "1"
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            if (previous === undefined) delete process.env[key]
+            if (previous !== undefined) process.env[key] = previous
+          }),
+        )
+        const tmp = yield* Effect.acquireRelease(
+          Effect.promise(() => tmpdir()),
+          (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+        )
+        const global = path.join(tmp.path, "global")
+        const project = path.join(tmp.path, "project")
+        yield* Effect.promise(() =>
+          Promise.all(
+            [global, project, path.join(project, ".jollicode")].map((directory) =>
+              Bun.write(path.join(directory, "jollicode.json"), JSON.stringify({ username: directory })),
+            ),
+          ),
+        )
+
+        const entries = yield* Config.Service.use((config) => config.entries()).pipe(
+          Effect.provide(testLayer(project, global)),
+        )
+
+        expect(entries.map((entry) => entry.path)).toEqual([path.join(global, "jollicode.json"), global])
+      }),
+    )
+  }
+
   it.live("does not load legacy config.json files", () =>
     Effect.acquireRelease(
       Effect.promise(() => tmpdir()),

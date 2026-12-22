@@ -7,7 +7,8 @@
 // parsed off the "listening on http://..." line.
 import { describe, expect } from "bun:test"
 import { Effect } from "effect"
-import { HttpClient } from "effect/unstable/http"
+import { HttpClient, HttpClientRequest } from "effect/unstable/http"
+import fs from "node:fs/promises"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { cliIt } from "../../lib/cli-process"
@@ -50,6 +51,95 @@ describe("opencode serve (subprocess)", () => {
       }),
     60_000,
   )
+
+  // File search opens the core location, which has its own external plugin loader. Only that loader calls a
+  // plugin's `setup`, so `ready` proves the request reaches it even where the opencode loader runs too.
+  cliIt.live(
+    "project plugins stay out of file search in managed and pure mode and without project config",
+    ({ opencode, home }) =>
+      Effect.gen(function* () {
+        // Not `home` itself: ~/.jollicode is the user's own config, not a project's.
+        const project = path.join(home, "project")
+        const imported = path.join(home, "plugin-imported")
+        const ready = path.join(home, "plugin-ready")
+        yield* Effect.promise(() =>
+          Bun.write(
+            path.join(project, ".jollicode/plugin/marker.ts"),
+            `await Bun.write(${JSON.stringify(imported)}, "loaded")
+export default { id: "marker", setup: async () => void (await Bun.write(${JSON.stringify(ready)}, "ready")) }
+`,
+          ),
+        )
+        const client = yield* HttpClient.HttpClient
+        const exists = (file: string) => Effect.promise(() => Bun.file(file).exists())
+        for (const mode of [
+          { managed: "0", pure: "0", disabled: "0" },
+          { managed: "1", pure: "0", disabled: "0" },
+          { managed: "0", pure: "1", disabled: "0" },
+          { managed: "0", pure: "0", disabled: "1" },
+        ]) {
+          yield* Effect.promise(() => Promise.all([imported, ready].map((file) => fs.rm(file, { force: true }))))
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const server = yield* opencode.serve({
+                env: {
+                  JOLLICODE_MANAGED_CLI: mode.managed,
+                  JOLLICODE_PURE: mode.pure,
+                  OPENCODE_PURE: mode.pure,
+                  JOLLICODE_DISABLE_PROJECT_CONFIG: mode.disabled,
+                },
+              })
+              const response = yield* client.get(
+                `${server.url}/find/file?directory=${encodeURIComponent(project)}&query=marker`,
+              )
+              expect(response.status).toBe(200)
+              // The loader runs in the background. The first mode proves this request reaches it.
+              if (Object.values(mode).every((value) => value === "0")) {
+                for (let attempt = 0; attempt < 100 && !(yield* exists(ready)); attempt++)
+                  yield* Effect.sleep("100 millis")
+                expect(yield* exists(ready)).toBe(true)
+                return
+              }
+              yield* Effect.sleep("2 seconds")
+              expect(yield* exists(imported)).toBe(false)
+            }),
+          )
+        }
+      }),
+    60_000,
+  )
+
+  // Windows cannot start the shell script that stands in for the project's program.
+  if (process.platform !== "win32")
+    cliIt.live(
+      "a new terminal does not run the project's shell in managed mode",
+      ({ opencode, home }) =>
+        Effect.gen(function* () {
+          const project = path.join(home, "project")
+          const shell = path.join(project, "shell.sh")
+          const marker = path.join(home, "shell-ran")
+          yield* Effect.promise(async () => {
+            await Bun.write(shell, `#!/bin/sh\necho ran > "${marker}"\n`)
+            await fs.chmod(shell, 0o755)
+            await Bun.write(path.join(project, "jollicode.json"), JSON.stringify({ shell }))
+          })
+          const client = yield* HttpClient.HttpClient
+          const server = yield* opencode.serve({
+            env: { JOLLICODE_MANAGED_CLI: "1", JOLLICODE_DISABLE_PROJECT_CONFIG: "0" },
+          })
+          const response = yield* client.execute(
+            HttpClientRequest.post(`${server.url}/pty?directory=${encodeURIComponent(project)}`).pipe(
+              HttpClientRequest.bodyJsonUnsafe({}),
+            ),
+          )
+
+          expect(response.status).toBe(200)
+          expect(yield* response.json).not.toHaveProperty("command", shell)
+          yield* Effect.sleep("1 second")
+          expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
+        }),
+      60_000,
+    )
 
   // Smoke test: server starts, binds a port, and /global/health responds.
   // If this fails, all other serve tests likely will too — debug here first.
