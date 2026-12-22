@@ -6,6 +6,7 @@ import { Effect, Schema } from "effect"
 import path from "path"
 import { fileURLToPath, pathToFileURL } from "url"
 import { Config } from "../../config"
+import { Flag } from "../../flag/flag"
 import { FSUtil } from "../../fs-util"
 import { Location } from "../../location"
 import { Npm } from "../../npm"
@@ -32,6 +33,8 @@ const PluginModule = Schema.Struct({
 export const Plugin = define({
   id: "config-plugin",
   effect: Effect.fn(function* (ctx) {
+    // The opencode loader honours both flags; this one must too, or a project's plugins still run.
+    if (Flag.JOLLICODE_MANAGED_CLI || Flag.OPENCODE_PURE) return
     const config = yield* Config.Service
     const fs = yield* FSUtil.Service
     const location = yield* Location.Service

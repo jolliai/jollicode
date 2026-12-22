@@ -60,6 +60,15 @@ const resolveEntryPoint = (name: string, dir: string): EntryPoint => {
   }
 }
 
+// The system's own shell by its full path: it needs no git, and a bare name could find a program in the clone.
+const noop =
+  process.platform === "win32"
+    ? {
+        npmBin: path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe"),
+        npmInstallCmd: ["/d", "/c", "rem"],
+      }
+    : { npmBin: "/bin/sh", npmInstallCmd: ["-c", ":"] }
+
 interface ArboristNode {
   name: string
   path: string
@@ -81,20 +90,31 @@ const layer = Layer.effect(
       Effect.gen(function* () {
         yield* flock.acquire(`npm-install:${input.dir}`)
         const { Arborist } = yield* Effect.promise(() => import("@npmcli/arborist"))
+        // @ts-expect-error npm does not publish types for this internal git API.
+        const { default: gitOptions } = yield* Effect.promise(() => import("@npmcli/git/lib/opts.js"))
         const add = input.add ?? []
         const npmOptions = yield* NpmConfig.load(input.dir)
-        const arborist = new Arborist({
+        const git = NpmConfig.git(npmOptions)
+        const options = {
           ...npmOptions,
+          git: git ?? false,
+          // npm drops its own defaults, such as never asking for a password, when it is given an `env`.
+          env: NpmConfig.gitEnv(gitOptions().env),
           path: input.dir,
           binLinks: true,
           progress: false,
           savePrefix: "",
           ignoreScripts: true,
-        })
+          // pacote prepares a git dependency by starting `npm install` in its clone, without passing
+          // ignoreScripts on. Scripts never run here, so there is nothing to prepare: start a no-op instead.
+          ...noop,
+          npmCliConfig: [],
+        }
+        const arborist = new Arborist(options)
         return yield* Effect.tryPromise({
           try: () =>
             arborist.reify({
-              ...npmOptions,
+              ...options,
               add,
               save: true,
               saveType: "prod",
