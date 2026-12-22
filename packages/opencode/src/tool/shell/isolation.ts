@@ -14,12 +14,14 @@
  *   variable it inherits, and takes its options from `SHELLOPTS` and `BASHOPTS`: with `xtrace` on, it expands `PS4`,
  *   command substitutions included, before every command. All of them, and `BASH_XTRACEFD`, are removed unless Jolli
  *   Code started with the same value (as an HPC login's Lmod sets `BASH_ENV` and `BASH_FUNC_module%%`), as is every
- *   other variable below that runs code first: a plugin can add or change none of them. Built with
+ *   other variable below that runs code first: a plugin can add or change none of them. One that names a file by a
+ *   relative path is removed even then ({@link fromCwd}): it is read from the working directory. Built with
  *   `SSH_SOURCE_BASHRC` (Debian's, Ubuntu's and macOS's are), it also reads `~/.bashrc` when `SSH_CLIENT` is set and
  *   it takes itself for the top-level shell, as it does with no `SHLVL`, one it cannot parse, or one of 999 or more,
  *   which it resets to 1; so `SHLVL` is always 1. `ENV` is kept: no shell reads it when not interactive, and a project
  *   may use it as its own setting. So are variables that load code into a program (`LD_PRELOAD`, `GIT_CONFIG_*`): the
- *   agent cannot set Jolli Code's environment, and a plugin, which can, is not bounded by the guard anyway.
+ *   agent cannot set Jolli Code's environment, and a plugin, which can, is not bounded by the guard anyway. Only a
+ *   library to preload that the agent can write is left out ({@link PRELOADS}).
  * - A POSIX shell looks a program up along `PATH`, and an empty or relative entry is read from the working directory,
  *   so a `./ls` the agent wrote runs in place of `ls`; so is an empty `PATH`, and an unset one falls back to a default
  *   ending in `.`. Every such entry is removed, and so is an absolute one inside the project or the working directory,
@@ -31,7 +33,11 @@
  *   `curl -q`, `wget --no-config`, and the version queries of `git` and of the shells its table names, GNU `parallel`
  *   (a Perl script) and PowerShell among them. Every search list those programs or their loaders read is read as
  *   `PATH` is ({@link LISTS}), and left out when nothing is left of it: an empty or relative entry there is the working
- *   directory too. A program the guard comes to read must have its own lists added here. Lists no such program reads,
+ *   directory too. ksh's `FPATH`, where it looks for a function when `PATH` has no such program, is one of them. What
+ *   OpenSSL loads code from (`OPENSSL_CONF` and the rest), which `curl` reads, is removed as `BASH_ENV` is, and so is
+ *   the student's own configuration unless it is outside the project and holds only what {@link inertOpenssl} knows. A
+ *   program
+ *   the guard comes to read must have its own lists added here. Lists no such program reads,
  *   such as `PYTHONPATH` or `NODE_PATH`, are kept as the student set them. Perl's `PERL5OPT` and
  *   `PERL_USE_UNSAFE_INC`, which can make `parallel --version` load a module from the project, are removed, as are
  *   the .NET host's startup hooks and the runtime's profiler; and when a plugin moved `HOME` or an XDG home,
@@ -41,7 +47,17 @@
  * - An entry whose meaning depends on who reads it, or that has many names (on Linux anything a name or a link of it
  *   leads under `/proc` or `/dev`; on Windows a share, a `\\?\` path or a short name), is never taken unless Jolli
  *   Code started with it: Jolli Code cannot tell from its own process what the shell would find there. When the
- *   project or the working directory is itself named so, no entry is taken that Jolli Code did not start with.
+ *   project or the working directory is itself named so, no entry is taken that Jolli Code did not start with. So is
+ *   an entry on macOS that is not there yet and has another spelling ({@link respelled}), and one on a Windows drive
+ *   that is mapped or not there, which the agent can map onto the project ({@link fixedDrive}). On Linux a directory
+ *   is known by its device and inode too, as the project may be where case is ignored ({@link keys}).
+ * - An entry is judged when the command starts, but the agent can change later what it leads to: one that passes
+ *   through any name the agent can replace, such as a link in the project that leads out of it, is not taken either.
+ * - Every entry and variable removed leaves a debug line in the log.
+ *
+ * Accepted, as `~/.local/bin` is below: PowerShell reads the student's own `powershell.config.json` and loads modules
+ * from their own module directory, which `-NoProfile` does not stop and no option turns off without the student's
+ * modules; the agent can write both with a shell command.
  *
  * Programs in the directories the student's own `PATH` names are still found there, and the agent may be able to write
  * into some of them (an activated virtual environment, Homebrew's or nvm's); that is a known gap of the guard.
@@ -55,12 +71,14 @@ import { Effect, FileSystem } from "effect"
 import nodeFs from "node:fs"
 import os from "os"
 import path from "path"
+import { promisify } from "node:util"
 
 /**
  * Variables from which a shell takes code to run, or options that make it run some, before the command; Perl's
  * options and its unsafe `@INC`, from which `parallel --version` would load a module out of the project (`-Ilib -Mx`,
  * or `.`) before it reads `--version`; and the .NET host's startup hooks and extra dependencies, from which PowerShell
- * (the shell, or `pwsh --version`) would load an assembly out of the project as it starts; see also {@link RUNTIME}.
+ * (the shell, or `pwsh --version`) would load an assembly out of the project as it starts; and OpenSSL's configuration
+ * and module directories, from which `curl` would load a library; see also {@link RUNTIME}.
  */
 const RUNS_FIRST = new Set([
   "BASH_ENV",
@@ -72,6 +90,10 @@ const RUNS_FIRST = new Set([
   "PERL_USE_UNSAFE_INC",
   "DOTNET_STARTUP_HOOKS",
   "DOTNET_ADDITIONAL_DEPS",
+  "OPENSSL_CONF",
+  "OPENSSL_CONF_INCLUDE",
+  "OPENSSL_ENGINES",
+  "OPENSSL_MODULES",
 ])
 
 /**
@@ -80,6 +102,32 @@ const RUNS_FIRST = new Set([
  * PowerShell installed as a .NET tool loads its runtime.
  */
 const RUNTIME = /^(CORECLR_|COR_|DOTNET_ROOT)/
+
+/** Those of the variables above whose whole value is the path of one file or directory. */
+const ONE_PATH = /^(BASH_ENV|DOTNET_ROOT.*|(CORECLR|COR)_PROFILER_PATH.*|OPENSSL_.*)$/
+
+/** Those whose value is a list of paths, split at the platform's delimiter. */
+const MANY_PATHS = /^DOTNET_(STARTUP_HOOKS|ADDITIONAL_DEPS)$/
+
+/**
+ * The options in `PERL5OPT`, each with or without its `-` as Perl reads them, that load nothing from the working
+ * directory: a warning or taint switch, a pragma that only changes how code is read, and a directory to look in, which
+ * must be absolute. Any other is not taken: a module may look in the working directory on its own (`-Mblib`), or add
+ * what it is given to `@INC` (`-Mlocal::lib=perl5`).
+ */
+const PERL_OPTION = /^(-?[wWUtT]|-?[mM]-?(strict|warnings|utf8)|-?(I|[mM]lib=)(?<dirs>.+))?$/
+
+/**
+ * The lists of libraries a loader puts into every program. The agent cannot set them, so they are kept, but for a file
+ * it can write: one read from the working directory, or one in a directory of its own that Jolli Code did not start
+ * with. A bare name glibc looks up in the library directories, dyld in the working directory too. `$ORIGIN` for the one
+ * and `@loader_path` for the other are where a program is, and each reads the other's as a directory of that name.
+ */
+const PRELOADS: Readonly<Record<string, { readonly split: RegExp; readonly elsewhere: RegExp }>> = {
+  LD_PRELOAD: { split: /[: ]+/, elsewhere: /^([^/]+$|\$ORIGIN\b|\$\{ORIGIN\})/ },
+  LD_AUDIT: { split: /:+/, elsewhere: /^([^/]+$|\$ORIGIN\b|\$\{ORIGIN\})/ },
+  DYLD_INSERT_LIBRARIES: { split: /:+/, elsewhere: /^@(loader|executable)_path\// },
+}
 
 /** The variables bash turns into functions of the same name. */
 const EXPORTED_FUNCTION = /^BASH_FUNC_/
@@ -101,16 +149,19 @@ const KNOWN = new Set(["bash", "sh", "dash", "ksh", "pwsh", "powershell", "cmd"]
 /**
  * The search lists of directories that the programs the guard reads as sending nothing, or their loaders, read one
  * entry at a time, with how each is split when not by the platform's delimiter: `PATH` for programs; PowerShell's
- * modules; glibc's libraries (split at `;` too), conversion modules and locales; every list of macOS's `dyld`; and
- * Perl's modules, which `parallel --version` loads first.
+ * modules; glibc's libraries (split at `;` too), conversion modules and locales; every list of macOS's `dyld`;
+ * Perl's modules, which `parallel --version` loads first; and ksh's functions. Each name is matched as it is written,
+ * and in any case on Windows only ({@link listsOf}): elsewhere `path` is another variable, which no shell reads as
+ * `PATH`.
  */
 const LISTS: ReadonlyArray<{ readonly name: RegExp; readonly split?: RegExp }> = [
-  { name: /^PATH$/i },
-  { name: /^PSModulePath$/i },
+  { name: /^PATH$/ },
+  { name: /^PSModulePath$/ },
   { name: /^LD_LIBRARY_PATH$/, split: /[:;]/ },
   { name: /^(GCONV_PATH|LOCPATH)$/ },
   { name: /^DYLD_\w*PATH$/ },
-  { name: /^(PERL5LIB|PERLLIB)$/i },
+  { name: /^(PERL5LIB|PERLLIB)$/ },
+  { name: /^FPATH$/ },
 ]
 
 /** As many links as the kernel follows before it gives up (`ELOOP`). */
@@ -170,15 +221,19 @@ export function env(
   const kept = Object.entries(input).filter(([key, value]) => {
     const name = nameOf(key)
     const runsFirst = RUNS_FIRST.has(name) || RUNTIME.test(name) || EXPORTED_FUNCTION.test(name)
-    // One the student started Jolli Code with is theirs, and no plugin's: kept as it is.
-    if (runsFirst) return value !== undefined && valueOf(startup, key, opts.platform) === value
+    // One the student started Jolli Code with is theirs, and no plugin's: kept as it is, unless the agent can write
+    // what it names wherever the command runs.
+    if (runsFirst)
+      return (
+        value !== undefined && valueOf(startup, key, opts.platform) === value && !fromCwd(name, value, opts.platform)
+      )
     return name !== "SHLVL" && !lists.includes(name)
   })
   const keyOf = (name: string) => Object.keys(input).findLast((key) => nameOf(key) === nameOf(name)) ?? name
   const filtered = lists.flatMap((name) => {
-    const dirs = searched(name, valueOf(input, name, opts.platform) ?? "", opts)
+    const dirs = judge(name, valueOf(input, name, opts.platform) ?? "", opts).flatMap((item) => item.kept ?? [])
     // An empty `PATH` is the working directory to a shell, and none at all its default, which ends in `.`.
-    const delimiter = opts.platform === "win32" ? path.win32.delimiter : path.posix.delimiter
+    const delimiter = delimiterOf(opts.platform)
     if (dirs.length > 0) return [[keyOf(name), dirs.join(delimiter)] as const]
     if (name !== "PATH") return []
     // The system's own directories, never the working directory; on Windows those of the `SystemRoot` Jolli Code
@@ -189,7 +244,7 @@ export function env(
     return [[keyOf(name), system.join(delimiter)] as const]
   })
   return {
-    ...Object.fromEntries(kept),
+    ...Object.fromEntries(kept.flatMap(([key, value]) => preloaded(key, value, opts))),
     ...Object.fromEntries(filtered),
     ...powershellHomes(input, opts),
     [keyOf("SHLVL")]: "1",
@@ -197,28 +252,160 @@ export function env(
 }
 
 /**
+ * Whether the variable `name`, one that runs code first, may name by `value` something read from the working directory:
+ * a relative path, or one bash would still expand (`$HOME/.bashenv`, `/$PWD/.bashenv`); any option of Perl's but those
+ * {@link PERL_OPTION} knows; or the `.` that `PERL_USE_UNSAFE_INC=1` puts in `@INC`.
+ */
+function fromCwd(name: string, value: string, platform: NodeJS.Platform) {
+  if (name === "PERL_USE_UNSAFE_INC") return value === "1"
+  if (name === "PERL5OPT")
+    return value.split(/\s+/).some((option) => {
+      const match = option.match(PERL_OPTION)
+      const dirs = match?.groups?.dirs
+      return !match || dirs?.split(",").some((dir) => !absolute(dir, platform))
+    })
+  if (name === "BASH_ENV" && /[$`]/.test(value)) return true
+  // Git Bash reads `/etc/…` from its own root.
+  if (name === "BASH_ENV" && value.startsWith("/")) return false
+  const paths = ONE_PATH.test(name) ? [value] : MANY_PATHS.test(name) ? value.split(delimiterOf(platform)) : []
+  return paths.some((file) => file !== "" && !absolute(file, platform))
+}
+
+/** The libraries the variable `key` of `input` preloads, when it is one of {@link PRELOADS}. */
+function preloads(input: NodeJS.ProcessEnv, key: string, platform: NodeJS.Platform) {
+  if (platform === "win32" || !Object.hasOwn(PRELOADS, key)) return []
+  return (input[key] ?? "").split(PRELOADS[key].split).filter((file) => file !== "")
+}
+
+/** The variable `key` without the libraries the agent can write, if it is one of {@link PRELOADS}. */
+function preloaded(
+  key: string,
+  value: string | undefined,
+  opts: Options & { readonly writable: (file: string) => boolean },
+) {
+  const files = preloads({ [key]: value }, key, opts.platform)
+  const startup = preloads(opts.startup ?? startupEnv, key, opts.platform)
+  const kept = files.filter((file) =>
+    file.startsWith("/") ? startup.includes(file) || !opts.writable(file) : PRELOADS[key].elsewhere.test(file),
+  )
+  if (kept.length === files.length) return [[key, value] as const]
+  return kept.length === 0 ? [] : [[key, kept.join(":")] as const]
+}
+
+/** As large as an OpenSSL configuration is read here. */
+const MAX_CONF_BYTES = 1024 * 1024
+
+/**
+ * The modules of a configuration every OpenSSL since 1.1.1 has built in, none of which loads code from a file. LibreSSL
+ * does not know them all and would load the rest by name, but macOS's (3.3.6) is built without loading any ("DSO support
+ * routines: functionality not supported"), and elsewhere `dlopen` looks for a name without a `/` in the library
+ * directories alone.
+ */
+const OPENSSL_MODULES = /^(ssl_conf|alg_section|oid_section|stbl_section)$/
+
+/** The TLS settings `ssl_conf` may make that name no file, in any case as OpenSSL reads them. */
+const OPENSSL_TLS =
+  /^(Options|Protocol|MinProtocol|MaxProtocol|CipherString|Ciphersuites|Curves|Groups|(Client)?SignatureAlgorithms|RecordPadding|NumTickets|VerifyMode)$/i
+
+/**
+ * Whether the OpenSSL configuration `text` can make a program neither read another file nor load code. Only a closed
+ * set of what one may hold is taken, as OpenSSL reads the rest in more ways than can be followed here, and not the same
+ * in every version: `.include` and `.pragma` have several spellings, a module it does not know is loaded as a library
+ * by its name or its `path`, and so is `providers` by 1.1.1, on macOS from the working directory. A section named by
+ * a variable is not taken either, as the command can set `$ENV::NAME`. A
+ * program may look for a setting of its own before `openssl_conf` (Node.js reads `nodejs_conf`), so every setting
+ * outside a section that names one is taken for it. With none, nothing is set up, and only a program told to reads the
+ * rest (`openssl req`).
+ */
+export function inertOpenssl(text: string) {
+  const lines = text.split(/\r?\n/).map((line) => line.replace(/#.*$/, "").trim())
+  // A directive, or a line that goes on in the next and may spell one.
+  if (text.includes("\0") || /\\[^\S\n]*$/m.test(text) || lines.some((line) => line.startsWith("."))) return false
+  const settings = settingsOf(lines)
+  // Only plain names: OpenSSL reads one through its quotes and escapes, takes one word of several for a section, and
+  // finds a directive behind a section too (`x::.include = extra.cnf`).
+  if (settings.some((item) => !/^\w[\w.-]*$/.test(item.name) || !/^[\w.-]+$/.test(item.section))) return false
+  const sections = new Set(settings.map((item) => item.section))
+  const setUp = settings
+    .filter(
+      (item) =>
+        item.name === "openssl_conf" ||
+        // A list of names for `openssl req` and the like is no section to set up, and a section's name has no `/`.
+        (item.section === "default" &&
+          item.name !== "oid_section" &&
+          (sections.has(item.value) || (/["'`\\$]/.test(item.value) && !item.value.includes("/")))),
+    )
+    .map((item) => item.value)
+  if (setUp.length === 0) return true
+  const modules = settings.filter((item) => setUp.includes(item.section))
+  // `ssl_conf` names a section that names one for each program, or `system_default` for all.
+  const programs = modules.filter((item) => item.name === "ssl_conf").map((item) => item.value)
+  const tls = settings.filter((item) => programs.includes(item.section)).map((item) => item.value)
+  return (
+    [...setUp, ...programs, ...tls].every((section) => /^\w+$/.test(section)) &&
+    settings.every((item) => item.name !== "path") &&
+    modules.every((item) => OPENSSL_MODULES.test(item.name)) &&
+    // OpenSSL passes over what comes before the first dot of a name, there to tell two of one name apart.
+    settings.every((item) => !tls.includes(item.section) || OPENSSL_TLS.test(item.name.replace(/^[^.]*\./, "")))
+  )
+}
+
+/** Each `name = value` of an OpenSSL configuration's `lines`, with the section it is in, empty when that is unclear. */
+function settingsOf(lines: ReadonlyArray<string>) {
+  const found: Array<{ readonly section: string; readonly name: string; readonly value: string }> = []
+  let current = "default"
+  for (const line of lines) {
+    if (line === "") continue
+    if (line.startsWith("[")) {
+      current = line.match(/^\[\s*(.*?)\s*\]$/)?.[1] ?? ""
+      continue
+    }
+    const equals = Math.max(line.indexOf("="), 0)
+    const key = line.slice(0, equals).trim()
+    // `section::name` names a section of its own.
+    const [, section, name] = key.match(/^(.*?)::(.*)$/) ?? ["", current, key]
+    found.push({ section, name, value: line.slice(equals + 1).trim() })
+  }
+  return found
+}
+
+function delimiterOf(platform: NodeJS.Platform) {
+  return platform === "win32" ? path.win32.delimiter : path.posix.delimiter
+}
+
+/**
  * PowerShell off Windows reads its own configuration (`powershell.config.json`, which can set `PSModulePath`) under
  * `$XDG_CONFIG_HOME`, and loads modules under `$XDG_DATA_HOME`, before `PSModulePath`; both default under `HOME`.
  * PowerShell may run under any shell (`pwsh --version` the guard reads as sending nothing), so when a plugin moved any
- * of the three, both are put where Jolli Code started.
+ * of the three, or one is relative and so read from the working directory, both are put where Jolli Code started; what
+ * was relative there is left out, as the XDG specification asks.
  */
 function powershellHomes(input: NodeJS.ProcessEnv, opts: Options) {
   const startup = opts.startup ?? startupEnv
-  const moved = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"].some((name) => input[name] !== startup[name])
+  const fixed = (dir: string | undefined) => (dir && path.posix.isAbsolute(dir) ? dir : undefined)
+  const moved = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"].some(
+    (name) => input[name] !== startup[name] || (input[name] && !fixed(input[name])),
+  )
   if (opts.platform === "win32" || !moved) return {}
-  const home = startup.HOME ?? startupHome
+  // With no absolute home at all, a place only the computer's owner can write.
+  const home = fixed(startup.HOME) ?? fixed(startupHome) ?? ""
   return {
-    XDG_CONFIG_HOME: startup.XDG_CONFIG_HOME ?? `${home}/.config`,
-    XDG_DATA_HOME: startup.XDG_DATA_HOME ?? `${home}/.local/share`,
+    XDG_CONFIG_HOME: fixed(startup.XDG_CONFIG_HOME) ?? `${home}/.config`,
+    XDG_DATA_HOME: fixed(startup.XDG_DATA_HOME) ?? `${home}/.local/share`,
   }
 }
 
 /**
- * The absolute entries of `input`'s search lists whether the agent writes in decides: those not in the same list Jolli
- * Code started with. {@link isolate} reads each through its links before {@link env} asks about it.
+ * The absolute entries of `input`'s search lists, and the libraries it preloads, whether the agent writes in decides:
+ * those not in the same list Jolli Code started with. {@link isolate} reads each through its links before {@link env} asks about it.
  */
 export function checked(input: NodeJS.ProcessEnv, opts: Options) {
-  return listsOf(input, opts.platform).flatMap((name) => {
+  const startup = opts.startup ?? startupEnv
+  const libraries = Object.keys(PRELOADS).flatMap((key) => {
+    const kept = preloads(startup, key, opts.platform)
+    return preloads(input, key, opts.platform).filter((file) => file.startsWith("/") && !kept.includes(file))
+  })
+  const dirs = listsOf(input, opts.platform).flatMap((name) => {
     const kept = startupEntries(name, opts)
     return entries(name, valueOf(input, name, opts.platform) ?? "", opts.platform)
       .filter((entry) => !kept.has(entry))
@@ -227,6 +414,7 @@ export function checked(input: NodeJS.ProcessEnv, opts: Options) {
         return dir === undefined ? [] : [dir]
       })
   })
+  return [...dirs, ...libraries]
 }
 
 /**
@@ -242,11 +430,21 @@ export function real(
   file: string,
   platform: NodeJS.Platform,
 ): Effect.Effect<string | undefined> {
+  return trail(fs, file, platform).pipe(Effect.map((found) => found?.dir))
+}
+
+/** What {@link real} reads `file` as, and every directory a name was looked up in on the way there. */
+interface Trail {
+  readonly dir: string
+  readonly through: ReadonlyArray<string>
+}
+
+function trail(fs: FileSystem.FileSystem, file: string, platform: NodeJS.Platform): Effect.Effect<Trail | undefined> {
   const paths = platform === "win32" ? path.win32 : path.posix
   // Windows folds `..` away by the words before it reads a single name, so a junction before one is never followed.
   const spelled = platform === "win32" ? path.win32.normalize(file) : file
   const root = paths.parse(spelled).root
-  return walk(fs, root, namesOf(spelled, root, platform), paths, platform, 0)
+  return walk(fs, { dir: root, through: [] }, namesOf(spelled, root, platform), paths, platform, 0)
 }
 
 function namesOf(file: string, root: string, platform: NodeJS.Platform) {
@@ -258,16 +456,17 @@ function namesOf(file: string, root: string, platform: NodeJS.Platform) {
 
 function walk(
   fs: FileSystem.FileSystem,
-  dir: string,
+  at: Trail,
   names: ReadonlyArray<string>,
   paths: typeof path.posix,
   platform: NodeJS.Platform,
   links: number,
-): Effect.Effect<string | undefined> {
+): Effect.Effect<Trail | undefined> {
   const [name, ...rest] = names
-  if (name === undefined) return Effect.succeed(dir)
-  if (name === "..") return walk(fs, paths.dirname(dir), rest, paths, platform, links)
-  const next = paths.join(dir, name)
+  if (name === undefined) return Effect.succeed(respelled(at.dir, platform) ? undefined : at)
+  if (name === "..") return walk(fs, { ...at, dir: paths.dirname(at.dir) }, rest, paths, platform, links)
+  const next = paths.join(at.dir, name)
+  const through = [...at.through, at.dir]
   if (uncertain(next, platform)) return Effect.succeed(undefined)
   return fs.readLink(next).pipe(
     Effect.matchEffect({
@@ -277,7 +476,7 @@ function walk(
         const root = paths.parse(target).root
         return walk(
           fs,
-          paths.isAbsolute(target) ? root : dir,
+          { dir: paths.isAbsolute(target) ? root : at.dir, through },
           [...namesOf(target, root, platform), ...rest],
           paths,
           platform,
@@ -287,15 +486,24 @@ function walk(
       // Not a link, or not there: `realpath` only spells its own name as the file system does (its case, a long name).
       onFailure: () =>
         fs.realPath(next).pipe(
-          Effect.catch(() => Effect.succeed(next)),
+          // On macOS only a name that is there is spelled one way: `é` can be written as one character or as two.
+          Effect.catch(() => Effect.succeed(platform === "darwin" && /[^\x00-\x7f]/.test(name) ? undefined : next)),
           Effect.flatMap((resolved) =>
-            uncertain(resolved, platform)
+            resolved === undefined || uncertain(resolved, platform)
               ? Effect.succeed(undefined)
-              : walk(fs, resolved, rest, paths, platform, links),
+              : walk(fs, { dir: resolved, through }, rest, paths, platform, links),
           ),
         ),
     }),
   )
+}
+
+/**
+ * Whether `dir`, read through its links, is still spelled through macOS's data volume: `realpath` reads
+ * `/System/Volumes/Data/Users` as `/Users`, but cannot for a directory that is not there yet.
+ */
+function respelled(dir: string, platform: NodeJS.Platform) {
+  return platform === "darwin" && within(dir, ["/System/Volumes/Data"], platform)
 }
 
 /**
@@ -314,51 +522,183 @@ export function within(dir: string, roots: ReadonlyArray<string>, platform: Node
 }
 
 /**
- * {@link env} for the shell tool: the `PATH` entries inside `roots` (the project, its worktree, the working
- * directory) are those the agent writes freely, each read through its links first.
+ * {@link env} for the shell tool: the `PATH` entries inside `roots` (the project, its worktree) are those the agent
+ * writes freely, each read through its links first, and so are those that pass through a name in one of them, which the
+ * agent can replace later. `cwd`, the command's working directory, is a root too, unless the student's home lies in it
+ * (`/`, or the home itself): that would take in every directory a plugin could name, and says nothing about where the
+ * agent writes.
  */
 export const isolate = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
   input: NodeJS.ProcessEnv,
-  opts: Options & { readonly roots: ReadonlyArray<string> },
+  opts: Options & {
+    readonly roots: ReadonlyArray<string>
+    readonly cwd?: string
+    /** The operating system's own `realpath`, unless a test names another. */
+    readonly native?: (file: string) => Promise<string>
+    /** What tells one directory from another, {@link identity} unless a test names another. */
+    readonly identify?: (dir: string) => Promise<string | undefined>
+  },
 ) {
+  const native = opts.native ?? promisify(nodeFs.realpath.native)
   // Each root as the operating system spells it, and as it was given: a drive `subst` made (`P:` for `C:\\proj`) is
-  // spelled out by the one and kept by the other, as a plugin may name it either way.
-  const roots = yield* Effect.forEach(opts.roots, (root) =>
-    canonicalRoot(root).pipe(
+  // spelled out by the one and kept by the other, as a plugin may name it either way. On Windows a short name
+  // (`C:\\Users\\JOHNSM~1`, as `%TEMP%` often is), which {@link real} would only find uncertain, is spelled out too.
+  const spellings = (root: string) =>
+    spelledOut(root, native, opts.platform).pipe(
       Effect.flatMap((spelled) =>
         Effect.forEach([...new Set([spelled, root])], (each) => real(fs, each, opts.platform)),
       ),
-      Effect.map((spellings) => spellings.filter((each) => each !== undefined)),
-    ),
-  )
-  const reals = new Map(
-    yield* Effect.forEach(checked(input, opts), (dir) =>
-      real(fs, dir, opts.platform).pipe(Effect.map((resolved) => [dir, resolved] as const)),
+      Effect.map((found) => found.filter((each) => each !== undefined)),
+    )
+  const cwd = opts.cwd === undefined ? undefined : yield* spellings(opts.cwd)
+  // On Windows `HOME` may be Git Bash's own spelling (`/c/Users/…`).
+  const home = valueOf(opts.startup ?? startupEnv, opts.platform === "win32" ? "USERPROFILE" : "HOME", opts.platform)
+  const homes = absolute(home || startupHome, opts.platform) ? yield* spellings(home || startupHome) : []
+  const roots = [
+    ...(yield* Effect.forEach(opts.roots, spellings)),
+    ...(cwd === undefined || homes.some((home) => within(home, cwd, opts.platform)) ? [] : [cwd]),
+  ]
+  const conf = valueOf(input, "OPENSSL_CONF", opts.platform)
+  const trails = new Map(
+    yield* Effect.forEach([...checked(input, opts), ...(conf && absolute(conf, opts.platform) ? [conf] : [])], (dir) =>
+      fixedDrive(dir, native, opts.platform).pipe(
+        Effect.flatMap((fixed) => (fixed ? trail(fs, dir, opts.platform) : Effect.succeed(undefined))),
+        Effect.map((found) => [dir, found] as const),
+      ),
     ),
   )
   // A directory whose links lead somewhere uncertain is taken for one the agent writes in. A root uncertain in every
   // spelling is passed over on Linux, as every entry that reaches it is uncertain too (`TMPDIR=/dev/shm`). On Windows
-  // (a short name {@link canonicalRoot} could not spell out) nothing can be told inside it or not, so every entry is.
+  // (a short name {@link spelledOut} could not spell out) nothing can be told inside it or not, so every entry is.
   const known = roots.flat()
-  const blind = opts.platform === "win32" && roots.some((spellings) => spellings.length === 0)
-  return env(input, {
+  const blind = opts.platform === "win32" && roots.some((found) => found.length === 0)
+  const keyOf = yield* keys(
+    [...known, ...[...trails.values()].flatMap((found) => (found ? [found.dir, ...found.through] : []))],
+    opts.identify ?? identity,
+    opts.platform,
+  )
+  const knownKeys = new Set(known.map(keyOf))
+  const judged = {
     ...opts,
-    writable: (dir) => {
-      const resolved = reals.has(dir) ? reals.get(dir) : dir
-      return blind || resolved === undefined || within(resolved, known, opts.platform)
+    writable: (dir: string) => {
+      const found = trails.get(dir)
+      return (
+        blind ||
+        !found ||
+        [found.dir, ...found.through].some((each) => within(each, known, opts.platform) || knownKeys.has(keyOf(each)))
+      )
     },
-  })
+  }
+  // Its own file too, which the agent could write in the project, whoever set the variable. Linux finds `/dev/null`, a
+  // common way to have none, uncertain.
+  const unsafe =
+    conf !== undefined &&
+    conf !== "/dev/null" &&
+    (judged.writable(conf) ||
+      // Read there, or through a link there, each process finds its own (`/dev/stdin`, on macOS too).
+      within(conf, ["/dev"], opts.platform) ||
+      trails.get(conf)?.through.some((dir) => within(dir, ["/dev"], opts.platform)) ||
+      !(yield* fs.stat(conf).pipe(
+        Effect.flatMap((info) =>
+          info.type === "File" && info.size <= MAX_CONF_BYTES
+            ? fs.readFileString(conf).pipe(Effect.map(inertOpenssl))
+            : Effect.succeed(false),
+        ),
+        // One not there yet may be there by the time the command reads it.
+        Effect.catch(() => Effect.succeed(false)),
+      )))
+  const result = env(
+    unsafe ? Object.fromEntries(Object.entries(input).filter(([key]) => key.toUpperCase() !== "OPENSSL_CONF")) : input,
+    judged,
+  )
+  yield* Effect.forEach(listsOf(input, opts.platform), (list) =>
+    Effect.forEach(
+      judge(list, valueOf(input, list, opts.platform) ?? "", judged).filter((item) => item.kept === undefined),
+      (item) => Effect.logDebug("shell tool dropped a search list entry", { list, entry: item.entry }),
+    ),
+  )
+  // Never a variable's value, which may be a secret the student gave a function or a script.
+  yield* Effect.forEach(
+    Object.keys(input).filter(
+      (key) =>
+        (!(key in result) || (Object.hasOwn(PRELOADS, key) && result[key] !== input[key])) &&
+        !isList(key, opts.platform) &&
+        key.toUpperCase() !== "SHLVL",
+    ),
+    (name) => Effect.logDebug("shell tool dropped a variable or part of it", { name }),
+  )
+  return result
 })
 
 /**
- * `root` as the operating system spells it, for {@link isolate}: on Windows the native `realpath` spells out a short
- * name (`C:\\Users\\JOHNSM~1`, as `%TEMP%` often is), which {@link real} would only find uncertain. As it is, when it
- * cannot be read.
+ * A key for each of `dirs` that is the same for every name one directory has. `realpath` spells a directory one way on
+ * macOS and Windows, but on Linux it keeps the case it was given, though the project may be on a file system that
+ * ignores case (WSL's `/mnt/c`, a vfat or ntfs mount), and it does not see a bind mount. So there a directory is known
+ * by {@link identity}; one not there yet, by its nearest directory that is and the rest of its path in lower case, as
+ * nothing tells yet whether the case will count.
  */
-function canonicalRoot(root: string) {
-  return Effect.try({ try: () => nodeFs.realpathSync.native(root), catch: () => root }).pipe(
-    Effect.catch(() => Effect.succeed(root)),
+const keys = Effect.fnUntraced(function* (
+  dirs: ReadonlyArray<string>,
+  identify: (dir: string) => Promise<string | undefined>,
+  platform: NodeJS.Platform,
+) {
+  if (platform !== "linux") return (dir: string) => dir
+  const above = (dir: string): string[] => (dir === "/" ? [dir] : [dir, ...above(path.posix.dirname(dir))])
+  const known = new Map(
+    yield* Effect.forEach([...new Set(dirs.flatMap(above))], (dir) =>
+      Effect.tryPromise(() => identify(dir)).pipe(
+        Effect.catch(() => Effect.succeed(undefined)),
+        Effect.map((id) => [dir, id] as const),
+      ),
+    ),
+  )
+  const keyOf = (dir: string): string =>
+    known.get(dir) ??
+    (dir === "/" ? "" : `${keyOf(path.posix.dirname(dir))}/${path.posix.basename(dir).normalize("NFC").toLowerCase()}`)
+  return keyOf
+})
+
+/**
+ * The device and inode of `dir`, or undefined when it is not there or its file system gives it no inode. Read as whole
+ * numbers: an NTFS file's is larger than a JavaScript number holds exactly, so two directories could look like one.
+ */
+async function identity(dir: string) {
+  const info = await promisify(nodeFs.stat)(dir, { bigint: true })
+  return info.ino === 0n ? undefined : `${info.dev}:${info.ino}`
+}
+
+/**
+ * `file` as `native`, the operating system's `realpath`, spells it. What is not there yet is spelled through the
+ * nearest directory above it that is, and `file` is left as it is when there is none.
+ */
+function spelledOut(
+  file: string,
+  native: (file: string) => Promise<string>,
+  platform: NodeJS.Platform,
+): Effect.Effect<string> {
+  const paths = platform === "win32" ? path.win32 : path.posix
+  const parent = paths.dirname(file)
+  return Effect.tryPromise(() => native(file)).pipe(
+    Effect.catch(() =>
+      parent === file
+        ? Effect.succeed(file)
+        : spelledOut(parent, native, platform).pipe(Effect.map((dir) => paths.join(dir, paths.basename(file)))),
+    ),
+  )
+}
+
+/**
+ * Whether the drive `dir` is on is one the agent cannot map elsewhere: on Windows, one that is there and is itself,
+ * not one `subst` or a network mapping made, which can be made again onto the project.
+ */
+function fixedDrive(dir: string, native: (file: string) => Promise<string>, platform: NodeJS.Platform) {
+  if (platform !== "win32") return Effect.succeed(true)
+  const root = path.win32.parse(dir).root
+  const bare = (file: string) => file.replace(/[\\/]+$/, "").toLowerCase()
+  return Effect.tryPromise(() => native(root)).pipe(
+    Effect.map((found) => bare(found) === bare(root)),
+    Effect.catch(() => Effect.succeed(false)),
   )
 }
 
@@ -378,11 +718,16 @@ function entries(name: string, value: string, platform: NodeJS.Platform) {
   return value.split(LISTS.find((list) => list.name.test(name))?.split ?? path.posix.delimiter)
 }
 
+/** Whether `name` is a search list, in any case on Windows. */
+function isList(name: string, platform: NodeJS.Platform) {
+  return LISTS.some((list) => (platform === "win32" ? new RegExp(list.name, "i") : list.name).test(name))
+}
+
 /** The search lists `input` holds, by the one name each has ({@link valueOf}); `PATH` always. */
 function listsOf(input: NodeJS.ProcessEnv, platform: NodeJS.Platform) {
   const names = Object.keys(input)
-    .map((key) => (platform === "win32" ? key.toUpperCase() : key))
-    .filter((name) => LISTS.some((list) => list.name.test(name)))
+    .filter((name) => isList(name, platform))
+    .map((name) => (platform === "win32" ? name.toUpperCase() : name))
   return [...new Set(["PATH", ...names])]
 }
 
@@ -432,15 +777,16 @@ function startupEntries(name: string, opts: Options) {
 }
 
 /**
- * The entries of the search list `name` a program the agent wrote cannot be found in, each as the directory it names
- * (a `~` read; on Windows still in its quotes).
+ * Each entry of the search list `name`, with what is passed on for it when a program the agent wrote cannot be found
+ * there: the directory it names (a `~` read; on Windows still in its quotes).
  */
-function searched(name: string, value: string, opts: Options & { readonly writable: (dir: string) => boolean }) {
-  const kept = startupEntries(name, opts)
-  return entries(name, value, opts.platform).flatMap((entry) => {
+function judge(name: string, value: string, opts: Options & { readonly writable: (dir: string) => boolean }) {
+  const startup = startupEntries(name, opts)
+  return entries(name, value, opts.platform).map((entry) => {
     const dir = dirOf(entry, opts)
-    if (dir === undefined || (!kept.has(entry) && (uncertain(dir, opts.platform) || opts.writable(dir)))) return []
-    return [opts.platform === "win32" ? entry : dir]
+    if (dir === undefined || (!startup.has(entry) && (uncertain(dir, opts.platform) || opts.writable(dir))))
+      return { entry, kept: undefined }
+    return { entry, kept: opts.platform === "win32" ? entry : dir }
   })
 }
 

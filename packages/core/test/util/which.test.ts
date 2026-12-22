@@ -124,6 +124,12 @@ describe("absoluteEntries", () => {
     )
   })
 
+  test("keeps a Windows share, where Git Bash may be installed, and never a device path or a bare server", () => {
+    expect(
+      absoluteEntries("\\\\server\\tools\\Git\\bin;//server/tools;\\\\?\\C:\\proj;\\\\.\\C:\\proj;\\\\server", "win32"),
+    ).toEqual(["\\\\server\\tools\\Git\\bin", "//server/tools"])
+  })
+
   test("drops a quoted Windows entry holding a semicolon whole, as npm's which would split it", () => {
     expect(absoluteEntries('"C:\\a;b";C:\\Windows', "win32")).toEqual(["C:\\Windows"])
   })

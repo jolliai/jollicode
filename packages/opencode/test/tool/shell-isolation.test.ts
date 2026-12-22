@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { NodeFileSystem } from "@effect/platform-node"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
-import { Effect, FileSystem, Layer } from "effect"
+import { Effect, FileSystem, Layer, Logger, References } from "effect"
 import fs from "fs/promises"
 import path from "path"
 import { ShellIsolation } from "../../src/tool/shell/isolation"
@@ -347,6 +347,165 @@ describe("ShellIsolation.env", () => {
     )
     expect(env.Path).toBe("C:\\PROGRA~1\\Git\\cmd;C:\\tools\\..\\bin;C:\\Windows\\")
   })
+
+  test("drops what OpenSSL loads code from unless Jolli Code started with it, since curl reads it", () => {
+    const env = ShellIsolation.env(
+      {
+        OPENSSL_CONF: "openssl.cnf",
+        OPENSSL_CONF_INCLUDE: "/proj/conf.d",
+        OPENSSL_ENGINES: "/proj/engines",
+        OPENSSL_MODULES: "/opt/ossl-modules",
+        PATH: "/usr/bin",
+      },
+      { platform: "linux", writable: nothingWritable, startup: { OPENSSL_MODULES: "/opt/ossl-modules" } },
+    )
+    expect(env).toEqual({ OPENSSL_MODULES: "/opt/ossl-modules", PATH: "/usr/bin", SHLVL: "1" })
+  })
+
+  test("filters ksh's function path as PATH, and leaves it out when empty", () => {
+    const options = { platform: "linux" as const, writable: (dir: string) => dir.startsWith("/proj"), startup: bare }
+    expect(ShellIsolation.env({ FPATH: ":/opt/functions:.:/proj/functions" }, options).FPATH).toBe("/opt/functions")
+    expect(ShellIsolation.env({ FPATH: "" }, options)).not.toHaveProperty("FPATH")
+  })
+
+  test("drops a variable that runs a relative file first, even one Jolli Code started with", () => {
+    const relative = {
+      BASH_ENV: ".bashenv",
+      OPENSSL_CONF: "./openssl.cnf",
+      DOTNET_STARTUP_HOOKS: "/opt/hook.dll:hook.dll",
+      DOTNET_ROOT: "dotnet",
+      CORECLR_PROFILER_PATH_64: "profiler.so",
+      PERL5OPT: "-Mstrict -Ilib",
+      PERL_USE_UNSAFE_INC: "1",
+    }
+    expect(
+      ShellIsolation.env(
+        { ...relative, PATH: "/usr/bin" },
+        { platform: "linux", writable: nothingWritable, startup: relative },
+      ),
+    ).toEqual({ PATH: "/usr/bin", SHLVL: "1" })
+  })
+
+  test("keeps PERL5OPT only when every option is one that loads nothing from the working directory", () => {
+    const kept = (PERL5OPT: string, platform: NodeJS.Platform = "linux") =>
+      "PERL5OPT" in
+      ShellIsolation.env({ PERL5OPT }, { platform, writable: nothingWritable, startup: { ...bare, PERL5OPT } })
+    expect(
+      ["", "-w", "-Mstrict -Mutf8", "Mstrict", "-M-warnings", "-I/opt/perl", "I/opt/perl", "-Mlib=/a,/b"].filter(
+        (value) => !kept(value),
+      ),
+    ).toEqual([])
+    expect(
+      // Perl reads an option without its `-` too, and any module may put what it is given in `@INC`.
+      [
+        "Ilib",
+        "-Ilib",
+        "- Ilib",
+        "-wIlib",
+        "-Mlib=lib",
+        "Mlib=lib",
+        "-mlib=/a,lib",
+        "-Mlocal::lib=perl5",
+        // Both look for `blib/lib` from the working directory up.
+        "-Mblib",
+        "-MExtUtils::testlib",
+        "-d:Cover=-db,cover_db",
+        "-w -Ilib",
+      ].filter((value) => kept(value)),
+    ).toEqual([])
+    expect(kept("-IC:\\perl\\lib", "win32")).toBe(true)
+    expect(kept("-I\\lib", "win32")).toBe(false)
+  })
+
+  test("drops a library to preload that is read from the working directory, and keeps the others", () => {
+    const preload = (name: string, value: string) =>
+      ShellIsolation.env(
+        { [name]: value },
+        { platform: "linux", writable: nothingWritable, startup: { [name]: value } },
+      )[name]
+    expect(preload("LD_PRELOAD", "build/trace.so")).toBeUndefined()
+    expect(preload("LD_PRELOAD", "libjemalloc.so.2 ./trace.so:/opt/lib/a.so")).toBe("libjemalloc.so.2:/opt/lib/a.so")
+    expect(preload("LD_PRELOAD", "libjemalloc.so.2 $ORIGIN/../lib/b.so")).toBe("libjemalloc.so.2 $ORIGIN/../lib/b.so")
+    expect(preload("LD_AUDIT", "build/audit.so")).toBeUndefined()
+    // Each loader reads the other's prefix as a directory of that name.
+    expect(preload("LD_PRELOAD", "@hooks/libx.so")).toBeUndefined()
+    // glibc reads `$LIB` as `lib/x86_64-linux-gnu` or the like, a relative path.
+    expect(preload("LD_PRELOAD", "$LIB/trace.so:${PLATFORM}/trace.so")).toBeUndefined()
+    expect(preload("DYLD_INSERT_LIBRARIES", "$ORIGIN/x.dylib")).toBeUndefined()
+    expect(preload("DYLD_INSERT_LIBRARIES", "@hooks/x.dylib")).toBeUndefined()
+    expect(preload("DYLD_INSERT_LIBRARIES", "@loader_path/x.dylib")).toBe("@loader_path/x.dylib")
+    // dyld looks for a bare name in the working directory too.
+    expect(preload("DYLD_INSERT_LIBRARIES", "trace.dylib:/opt/lib/a.dylib")).toBe("/opt/lib/a.dylib")
+  })
+
+  test("never reads PowerShell's homes from the working directory, whoever set them", () => {
+    const homes = (vars: NodeJS.ProcessEnv) => {
+      const env = ShellIsolation.env(vars, { platform: "linux", writable: nothingWritable, startup: vars })
+      return [env.XDG_CONFIG_HOME, env.XDG_DATA_HOME]
+    }
+    expect(homes({ HOME: "/home/student", XDG_DATA_HOME: ".local/share" })).toEqual([
+      "/home/student/.config",
+      "/home/student/.local/share",
+    ])
+    expect(homes({ HOME: "/home/student", XDG_DATA_HOME: "/data" })).toEqual([undefined, "/data"])
+    expect(homes({ HOME: "home" }).every((dir) => dir?.startsWith("/"))).toBe(true)
+    // Nor is a `~` entry, which such a home would make relative.
+    const relative = { HOME: "home", PATH: "~/.local/bin:/usr/bin" }
+    expect(ShellIsolation.env(relative, { platform: "linux", writable: nothingWritable, startup: relative }).PATH).toBe(
+      "/usr/bin",
+    )
+  })
+
+  test("drops a BASH_ENV that bash expands, wherever it seems to start", () => {
+    const values = ["/${PWD}/.bash_env", "/$PWD/.bash_env", "/$(cat x)", "/`cat x`", "$HOME/.bashenv"]
+    expect(
+      values.flatMap((BASH_ENV) =>
+        (["linux", "win32"] as const).filter(
+          (platform) =>
+            "BASH_ENV" in
+            ShellIsolation.env({ BASH_ENV }, { platform, writable: nothingWritable, startup: { BASH_ENV } }),
+        ),
+      ),
+    ).toEqual([])
+  })
+
+  test("keeps one Jolli Code started with that names no file, or only absolute ones", () => {
+    const absolute = {
+      BASH_ENV: "/usr/share/lmod/init/bash",
+      "BASH_FUNC_module%%": "() { :; }",
+      SHELLOPTS: "braceexpand:hashall",
+      CORECLR_ENABLE_PROFILING: "1",
+      CORECLR_PROFILER_PATH: "/opt/apm/profiler.so",
+      DOTNET_STARTUP_HOOKS: "/opt/a.dll:/opt/b.dll",
+      OPENSSL_CONF: "/etc/ssl/openssl.cnf",
+      PERL5OPT: "-Mstrict -I/opt/perl -Mlib=/opt/lib",
+      PATH: "/usr/bin",
+    }
+    expect(ShellIsolation.env(absolute, { platform: "linux", writable: nothingWritable, startup: absolute })).toEqual({
+      ...absolute,
+      SHLVL: "1",
+    })
+    // Git Bash reads `/etc/…` from its own root, whatever the working directory.
+    const windows = { BASH_ENV: "/etc/bash.env", OPENSSL_CONF: "C:\\ssl\\openssl.cnf", PATH: "C:\\Windows" }
+    expect(ShellIsolation.env(windows, { platform: "win32", writable: nothingWritable, startup: windows })).toEqual({
+      ...windows,
+      SHLVL: "1",
+    })
+  })
+
+  test("reads a search list's name in its own case off Windows, where `path` is another variable", () => {
+    const input = { path: "src:lib", psmodulepath: ".", perl5lib: "lib", PATH: "/usr/bin" }
+    expect(ShellIsolation.env(input, { platform: "linux", writable: nothingWritable, startup: bare })).toEqual({
+      ...input,
+      SHLVL: "1",
+    })
+    expect(
+      ShellIsolation.env(
+        { PSModulePath: ".;C:\\Modules", Path: "C:\\Windows" },
+        { platform: "win32", writable: nothingWritable, startup: bare },
+      ),
+    ).toEqual({ PSModulePath: "C:\\Modules", Path: "C:\\Windows", SHLVL: "1" })
+  })
 })
 
 describe("ShellIsolation.checked", () => {
@@ -379,6 +538,77 @@ describe("ShellIsolation.within", () => {
     expect(ShellIsolation.within("/PROJ/bin", ["/proj"], "darwin")).toBe(true)
     expect(ShellIsolation.within("C:\\PROJ\\bin", ["c:\\proj"], "win32")).toBe(true)
     expect(ShellIsolation.within("/PROJ/bin", ["/proj"], "linux")).toBe(false)
+  })
+})
+
+describe("ShellIsolation.inertOpenssl", () => {
+  const engine = "openssl_conf = d\n[d]\nengines = e\n[e]\nx = l\n[l]\n"
+
+  test("takes a configuration that sets up only what OpenSSL has built in", () => {
+    const taken = [
+      "",
+      "# .include extra.cnf\n",
+      // What OpenSSL ships: for `openssl ca` and `req`, setting nothing up.
+      "HOME = .\noid_section = new_oids\n[ new_oids ]\n[ CA_default ]\ndir = ./demoCA # here\ncerts = $dir/certs\n[insta]\npath = pkix/\n",
+      "openssl_conf = d\r\n[ d ]\r\nssl_conf = s\r\n[s]\r\nsystem_default = t\r\n[t]\r\nCipherString = DEFAULT@SECLEVEL=1\r\n",
+      "openssl_conf = d\n[d]\nalg_section = a\noid_section = o\nstbl_section = b\n",
+      "nodejs_conf = d\n[d]\nssl_conf = s\n[s]\nsystem_default = t\n[t]\nMinProtocol = TLSv1.2\n",
+      // A setting of `openssl req`'s own, and an older OpenSSL's.
+      "RANDFILE = $ENV::HOME/.rnd\ndir = .\n[ req ]\nprompt = no\n",
+      // As Debian ships it: TLS options, beside what `openssl ca` reads.
+      "openssl_conf = d\n[d]\nssl_conf = s\n[s]\nsystem_default = t\n[t]\nMinProtocol = TLSv1.2\nssl.cipherstring = DEFAULT\n[CA_default]\ncertificate = $dir/cacert.pem\n",
+    ]
+    expect(taken.filter((text) => !ShellIsolation.inertOpenssl(text))).toEqual([])
+  })
+
+  test("refuses one that may read another file or load code, however it is written", () => {
+    const refused = [
+      ".include extra.cnf\n",
+      "  .include=/etc/ssl/site.cnf\n",
+      '.include "/etc/ssl/site.cnf"\n',
+      "\uFEFF.include extra.cnf\n",
+      ".pragma includedir:/etc/ssl\n.include $ENV::PWD/extra.cnf\n",
+      ".pragma includedir : conf.d\n",
+      // OpenSSL takes a section off before it looks for a directive.
+      "x::.include = extra.cnf\n",
+      "x::.include extra.cnf\n",
+      "::.include = extra.cnf\n",
+      "x::.pragma = includedir:conf.d\n",
+      ".inc\\\nlude extra.cnf\n",
+      "x = y \\\r\n.include extra.cnf\r\n",
+      `${engine}dynamic_path = /opt/engine.so\n`,
+      `${engine}engine_id = dynamic\nDIR_ADD = engines\nDIR_LOAD = 2\nID = foo\nLOAD = EMPTY\n`,
+      "openssl_conf = d\nd::engines = e\n",
+      "default::openssl_conf = d\n[d]\nengines.1 = e\n",
+      "openssl_conf = d\n[d]\nproviders = p\n[p]\nlegacy = l\n[l]\nactivate = 1\n",
+      "openssl_conf = d\n[d]\nfoo = f\n[f]\npath = ./evil.so\n",
+      "openssl_conf = d\npath = ./evil.so\n[d]\nssl_conf = s\n",
+      "openssl_conf = d\n[d]\n./evil.so = f\n",
+      "openssl_conf = $x\nx = d\n[d]\nengines = e\n",
+      "openssl_conf = $ENV::SECTION\n[x]\nengines = e\n",
+      "openssl_conf = d\n[d]\nssl_conf = $ENV::SECTION\n",
+      "openssl_conf = d\n[d]\nssl_conf = s\n[s]\nsystem_default = $ENV::SECTION\n",
+      // OpenSSL takes the last value of a name, and sections of one name as one.
+      "openssl_conf = d\n[d]\nssl_conf = s\n[default]\nopenssl_conf = m\n[m]\nengines = e\n",
+      "openssl_conf = d\n[d]\nssl_conf = s\n[s]\n[d]\nengines = e\n",
+      "openssl_conf = d\n[d]\nssl_conf = s\n[x]\nd::engines = e\n",
+      "openssl_conf = d\n[d]\nssl_conf = s\n[s]\ncurl = t\n[t]\nOptions = Bugs\n[t]\nVerifyCAPath = ca\n",
+      // A program may name its own setting in place of `openssl_conf`, as Node.js does.
+      "nodejs_conf = d\n[d]\nengines = e\n",
+      "[x]\ndefault::nodejs_conf = d\n[d]\nengines = e\n",
+      "nodejs_conf = $ENV::SECTION\n[d]\nengines = e\n",
+      "openssl_conf = d\nnodejs_conf = n\n[d]\nssl_conf = s\n[n]\nproviders = p\n",
+      // TLS settings that read a file, a certificate authority to trust among them.
+      "openssl_conf = d\n[d]\nssl_conf = s\n[s]\nsystem_default = t\n[t]\nVerifyCAFile = ca.pem\n",
+      "openssl_conf = d\n[d]\nssl_conf = s\n[s]\ncurl = t\nt::x.certificate = /opt/cert.pem\n",
+      'openssl_conf = "d"\n[d]\nengines = e\n',
+      "openssl\\_conf = d\n[d]\nengines = e\n",
+      'openssl_conf = d\n["d"]\nengines = e\n',
+      "openssl_conf = d\n[d] x\nengines = e\n",
+      "openssl_conf = d\n[d]\nssl_conf\n",
+      "openssl_conf = d\n[ x d ]\nengines = e\n",
+    ]
+    expect(refused.filter(ShellIsolation.inertOpenssl)).toEqual([])
   })
 })
 
@@ -539,6 +769,265 @@ describe.skipIf(process.platform === "win32")("ShellIsolation.real and isolate",
         { platform, roots: [at.project], startup: bare },
       )
       expect(env.PATH).toBe("/usr/bin")
+    }),
+  )
+
+  it.live("drops an entry through a link the agent can point back into the project, wherever it leads now", () =>
+    Effect.gen(function* () {
+      const at = yield* layout()
+      const outside = path.join(at.tmp, "outside")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(path.join(outside, "bin"), { recursive: true })
+        await fs.symlink(outside, path.join(at.project, "out"))
+        // Reaches the project's own link from outside it.
+        await fs.symlink(path.join(at.project, "out"), path.join(at.tmp, "around"))
+      })
+      const env = yield* ShellIsolation.isolate(
+        at.files,
+        {
+          PATH: [
+            path.join(at.project, "out", "bin"),
+            path.join(at.tmp, "around", "bin"),
+            // A directory the agent can replace with a link, before the `..` that leaves it.
+            `${at.project}/nested/../../outside/bin`,
+            // The project itself is not the agent's to replace.
+            `${at.project}/../outside/bin`,
+          ].join(":"),
+        },
+        { platform, roots: [at.project], startup: bare },
+      )
+      expect(env.PATH).toBe(`${at.project}/../outside/bin`)
+    }),
+  )
+
+  it.live("drops a macOS entry not yet there that has another spelling, and keeps one that is there", () =>
+    Effect.gen(function* () {
+      const at = yield* layout()
+      const made = path.join(at.tmp, "caf\u00e9")
+      yield* Effect.promise(() => fs.mkdir(made))
+      const env = yield* ShellIsolation.isolate(
+        at.files,
+        {
+          PATH: [
+            path.join(at.tmp, "donn\u00e9es", "bin"),
+            path.join(at.tmp, "donne\u0301es", "bin"),
+            "/System/Volumes/Data/not-there/bin",
+            made,
+            path.join(at.tmp, "not-there"),
+          ].join(":"),
+        },
+        { platform: "darwin", roots: [path.join(at.tmp, "donn\u00e9es")], startup: bare },
+      )
+      expect(env.PATH).toBe(`${made}:${path.join(at.tmp, "not-there")}`)
+    }),
+  )
+
+  it.live(
+    "drops an entry on a Windows drive that is mapped or not there, which the agent can map onto the project",
+    () =>
+      Effect.gen(function* () {
+        const at = yield* layout()
+        const drives: Record<string, string> = {
+          "C:\\": "C:\\",
+          "d:\\": "D:\\",
+          "P:\\": "C:\\proj",
+          "Q:\\": "\\\\localhost\\C$\\proj",
+          "T:\\": "C:\\tools",
+        }
+        const env = yield* ShellIsolation.isolate(
+          at.files,
+          { Path: "P:\\later\\bin;Q:\\bin;T:\\bin;Z:\\tools\\bin;T:\\started;d:\\tools;C:\\proj\\bin;C:\\Windows" },
+          {
+            platform: "win32",
+            roots: ["C:\\proj"],
+            startup: { Path: "C:\\Windows;T:\\started" },
+            native: (file) => (file in drives ? Promise.resolve(drives[file]) : Promise.reject(new Error("ENOENT"))),
+          },
+        )
+        expect(env.Path).toBe("T:\\started;d:\\tools;C:\\Windows")
+      }),
+  )
+
+  it.live("knows the project in another case on a Linux file system that ignores case, and only there", () =>
+    Effect.gen(function* () {
+      const at = yield* layout()
+      // As WSL's `/mnt/c` is: `realpath` keeps the case it was given, and only `stat` tells the directories are one.
+      const files: FileSystem.FileSystem = {
+        ...at.files,
+        readLink: (file) => at.files.readLink(file === "/mnt/c/PROJ/out" ? at.link : path.join(at.tmp, "no-link")),
+        realPath: (file) => Effect.succeed(file),
+      }
+      const there = ["/", "/mnt", "/mnt/c", "/mnt/c/proj", "/mnt/c/proj/bin", "/mnt/c/tools", "/home", "/home/proj"]
+      const identify = (dir: string) => {
+        const index = there.indexOf(dir.startsWith("/mnt/c") ? dir.toLowerCase() : dir)
+        return Promise.resolve(index === -1 ? undefined : `1:${index}`)
+      }
+      const from = (entries: string[]) =>
+        ShellIsolation.isolate(
+          files,
+          { PATH: [...entries, "/usr/bin"].join(":") },
+          {
+            platform: "linux",
+            // The last is not there yet.
+            roots: ["/mnt/c/proj", "/home/proj", "/mnt/c/data/plans"],
+            startup: { PATH: "/usr/bin:/mnt/c/Proj/started" },
+            identify,
+          },
+        ).pipe(Effect.map((env) => env.PATH))
+      expect(
+        yield* from([
+          "/mnt/c/Proj/bin",
+          "/mnt/c/PROJ/not-there/bin",
+          "/mnt/c/PROJ/out",
+          "/mnt/c/Data/Plans/bin",
+          "/mnt/c/Proj/started",
+        ]),
+      ).toBe("/mnt/c/Proj/started:/usr/bin")
+      expect(yield* from(["/mnt/c/Tools", "/home/Proj/bin", "/mnt/c/Project/bin"])).toBe(
+        "/mnt/c/Tools:/home/Proj/bin:/mnt/c/Project/bin:/usr/bin",
+      )
+    }),
+  )
+
+  it.live("drops a library to preload inside the project unless Jolli Code started with it", () =>
+    Effect.gen(function* () {
+      const at = yield* layout()
+      const [theirs, planted, linked] = [
+        path.join(at.project, "bin", "started.so"),
+        path.join(at.project, "bin", "hook.so"),
+        path.join(at.link, "hook.so"),
+      ]
+      const env = yield* ShellIsolation.isolate(
+        at.files,
+        { LD_PRELOAD: `${theirs}:${planted}:${linked}:/opt/lib/a.so`, PATH: "/usr/bin" },
+        { platform, roots: [at.project], startup: { LD_PRELOAD: theirs, PATH: "/usr/bin" } },
+      )
+      expect(env.LD_PRELOAD).toBe(`${theirs}:/opt/lib/a.so`)
+    }),
+  )
+
+  it.live("keeps an OpenSSL configuration only outside the project, and only when it can load nothing", () =>
+    Effect.gen(function* () {
+      const at = yield* layout()
+      const kept = Effect.fnUntraced(function* (conf: string) {
+        const vars = { OPENSSL_CONF: conf, PATH: "/usr/bin" }
+        const env = yield* ShellIsolation.isolate(at.files, vars, { platform, roots: [at.project], startup: vars })
+        return "OPENSSL_CONF" in env
+      })
+      const written = (file: string, text: string) =>
+        Effect.promise(() => fs.writeFile(file, text)).pipe(Effect.andThen(kept(file)))
+      const inert =
+        "openssl_conf = d\n[d]\nssl_conf = s\n[s]\nsystem_default = t\n[t]\nOptions = UnsafeLegacyRenegotiation\n"
+      expect(yield* written(path.join(at.tmp, "openssl.cnf"), inert)).toBe(true)
+      expect(yield* written(path.join(at.tmp, "openssl.cnf"), ".include extra.cnf\n")).toBe(false)
+      expect(yield* written(path.join(at.project, "openssl.cnf"), inert)).toBe(false)
+      expect(yield* kept(path.join(at.tmp, "not-there.cnf"))).toBe(false)
+      expect(yield* kept(at.tmp)).toBe(false)
+      // A link outside the project that leads into it, which the command itself can change before `curl` reads it.
+      yield* Effect.promise(() => fs.symlink(path.join(at.project, "openssl.cnf"), path.join(at.tmp, "linked.cnf")))
+      expect(yield* kept(path.join(at.tmp, "linked.cnf"))).toBe(false)
+      // Any root, not the project alone: the temporary directory the agent writes in without asking is one.
+      const scratch = path.join(at.tmp, "scratch")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(scratch)
+        await fs.writeFile(path.join(scratch, "openssl.cnf"), inert)
+        await fs.symlink(path.join(scratch, "openssl.cnf"), path.join(at.tmp, "scratch.cnf"))
+      })
+      const vars = { OPENSSL_CONF: path.join(at.tmp, "scratch.cnf"), PATH: "/usr/bin" }
+      const env = yield* ShellIsolation.isolate(at.files, vars, {
+        platform,
+        roots: [at.project, scratch],
+        startup: vars,
+      })
+      expect("OPENSSL_CONF" in env).toBe(false)
+      expect(yield* kept("/dev/null")).toBe(true)
+    }),
+  )
+
+  // Jolli Code would read its own standard input there, and `curl` the command's. A process of its own, as a test's
+  // standard input is no regular file.
+  it.live("drops an OpenSSL configuration read from standard input, a regular file as it may be", () =>
+    Effect.gen(function* () {
+      const at = yield* layout()
+      const inert = path.join(at.tmp, "inert.cnf")
+      const script = path.join(at.tmp, "check.ts")
+      const [link, plain] = [path.join(at.tmp, "stdin.cnf"), path.join(at.tmp, "plain.cnf")]
+      yield* Effect.promise(async () => {
+        await fs.writeFile(inert, "x = y\n")
+        await fs.writeFile(plain, "x = y\n")
+        await fs.symlink("/dev/stdin", link)
+        await fs.writeFile(
+          script,
+          `import { NodeFileSystem } from ${JSON.stringify(import.meta.resolve("@effect/platform-node"))}
+           import { Effect, FileSystem } from ${JSON.stringify(import.meta.resolve("effect"))}
+           import { ShellIsolation } from ${JSON.stringify(import.meta.resolve("../../src/tool/shell/isolation"))}
+           const kept = (conf) => Effect.gen(function* () {
+             const vars = { OPENSSL_CONF: conf, PATH: "/usr/bin" }
+             const files = yield* FileSystem.FileSystem
+             const opts = { platform: process.platform, roots: [${JSON.stringify(at.project)}], startup: vars }
+             return "OPENSSL_CONF" in (yield* ShellIsolation.isolate(files, vars, opts))
+           })
+           const all = Effect.forEach(${JSON.stringify([plain, "/dev/stdin", "/dev/fd/0", link])}, kept)
+           console.log(JSON.stringify(await Effect.runPromise(all.pipe(Effect.provide(NodeFileSystem.layer)))))`,
+        )
+      })
+      const child = Bun.spawn([process.execPath, script], { stdin: Bun.file(inert), stdout: "pipe", stderr: "pipe" })
+      const [out, error] = yield* Effect.promise(() =>
+        Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]),
+      )
+      expect({ out: out.trim(), error }).toEqual({ out: "[true,false,false,false]", error: "" })
+    }),
+  )
+
+  it.live("takes the working directory for the agent's own unless the student's home lies in it", () =>
+    Effect.gen(function* () {
+      const at = yield* layout()
+      const home = path.join(at.tmp, "home")
+      const work = path.join(home, "work")
+      yield* Effect.promise(() => fs.mkdir(work, { recursive: true }))
+      const from = (cwd: string, roots: string[]) =>
+        ShellIsolation.isolate(
+          at.files,
+          { PATH: `${work}/bin:${home}/.plugin/bin:${at.project}/bin:/usr/bin` },
+          { platform, roots, cwd, startup: { HOME: home, PATH: "/usr/bin" } },
+        ).pipe(Effect.map((env) => env.PATH))
+      expect(yield* from(work, [at.project])).toBe(`${home}/.plugin/bin:/usr/bin`)
+      expect(yield* from(home, [at.project])).toBe(`${work}/bin:${home}/.plugin/bin:/usr/bin`)
+      expect(yield* from("/", [at.project])).toBe(`${work}/bin:${home}/.plugin/bin:/usr/bin`)
+      const windows = yield* ShellIsolation.isolate(
+        at.files,
+        { Path: "C:\\Users\\student\\tool\\bin;C:\\proj\\bin;C:\\Windows" },
+        {
+          platform: "win32",
+          roots: ["C:\\proj"],
+          cwd: "C:\\Users\\student",
+          startup: { HOME: "/c/Users/student", UserProfile: "C:\\Users\\student", Path: "C:\\Windows" },
+          native: (file) => Promise.resolve(file),
+        },
+      )
+      expect(windows.Path).toBe("C:\\Users\\student\\tool\\bin;C:\\Windows")
+      // A project that is the home directory stays the agent's.
+      expect(yield* from(home, [home])).toBe(`${at.project}/bin:/usr/bin`)
+    }),
+  )
+
+  it.live("logs each entry and variable it drops at debug level, a variable without its value", () =>
+    Effect.gen(function* () {
+      const at = yield* layout()
+      const logs: unknown[] = []
+      yield* ShellIsolation.isolate(
+        at.files,
+        { PATH: `${at.project}/bin:/usr/bin:lib`, BASH_ENV: "/tmp/secret-name" },
+        { platform, roots: [at.project], startup: bare },
+      ).pipe(
+        Effect.provide(Logger.layer([Logger.make((log) => logs.push([log.logLevel, log.message]))])),
+        Effect.provideService(References.MinimumLogLevel, "Debug"),
+      )
+      expect(logs).toEqual([
+        ["Debug", ["shell tool dropped a search list entry", { list: "PATH", entry: `${at.project}/bin` }]],
+        ["Debug", ["shell tool dropped a search list entry", { list: "PATH", entry: "lib" }]],
+        ["Debug", ["shell tool dropped a variable or part of it", { name: "BASH_ENV" }]],
+      ])
     }),
   )
 })
