@@ -32,6 +32,15 @@ describe("run permission shared", () => {
     expect(permissionShift(state, 1, true).selected).toBe("reject")
   })
 
+  test("a request to read a file names the file on the disk when it has another name", () => {
+    const metadata = { input: { filePath: "settings.txt" } }
+    expect(permissionInfo(req({ metadata, patterns: ["settings.txt", "app/.env"] })).lines).toEqual([
+      "Path: settings.txt",
+      "On disk: app/.env",
+    ])
+    expect(permissionInfo(req({ metadata, patterns: ["settings.txt"] })).lines).toEqual(["Path: settings.txt"])
+  })
+
   test("replies immediately for allow once", () => {
     const out = permissionRun(createPermissionBodyState("perm-1"), "perm-1", "once")
 

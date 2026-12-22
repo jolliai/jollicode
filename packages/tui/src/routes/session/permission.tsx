@@ -234,13 +234,20 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
             if (permission === "read") {
               const raw = data.filePath
               const filePath = typeof raw === "string" ? raw : ""
+              // The file has another name on the disk, such as the target of a link.
+              const real = props.request.patterns?.[1]
               return {
                 icon: "→",
                 title: `Read ${pathFormatter.format(filePath)}`,
                 body: (
-                  <Show when={filePath}>
+                  <Show when={filePath || real}>
                     <box paddingLeft={1}>
-                      <text fg={theme.textMuted}>{"Path: " + pathFormatter.format(filePath)}</text>
+                      <Show when={filePath}>
+                        <text fg={theme.textMuted}>{"Path: " + pathFormatter.format(filePath)}</text>
+                      </Show>
+                      <Show when={real}>
+                        <text fg={theme.text}>{"On disk: " + real}</text>
+                      </Show>
                     </box>
                   </Show>
                 ),

@@ -12,7 +12,8 @@ import { AbsolutePath } from "../schema"
 const skillConcurrency = 4
 const fileConcurrency = 8
 
-function isSafeSegment(value: string) {
+/** Whether a name from a skill index is one folder and nothing else. The index is somebody else's. */
+export function isSafeSegment(value: string) {
   return (
     value.length > 0 &&
     value !== "." &&
@@ -23,7 +24,8 @@ function isSafeSegment(value: string) {
   )
 }
 
-function isSafeRelativePath(value: string) {
+/** Whether a file from a skill index stays in the folder of its skill, on the disk and in the address. */
+export function isSafeRelativePath(value: string) {
   const segments = value.split("/")
   return (
     value.length > 0 &&

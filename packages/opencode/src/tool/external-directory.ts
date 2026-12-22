@@ -3,7 +3,7 @@ import fs from "node:fs/promises"
 import { Effect } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import type * as Tool from "./tool"
-import { containsPath } from "../project/instance-context"
+import { containsPath, type InstanceContext } from "../project/instance-context"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { Global } from "@opencode-ai/core/global"
@@ -29,12 +29,10 @@ export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirec
   const ins = yield* InstanceState.context
   const managed = Flag.JOLLICODE_MANAGED_CLI
   const requested = managed ? absolutePath(ins.directory, target) : FSUtil.normalizePath(target)
-  const resolved = managed
-    ? yield* Effect.tryPromise({
-        try: () => resolveTarget(requested),
-        catch: (cause) => new Error(`Could not resolve ${requested} for external-directory approval`, { cause }),
-      }).pipe(Effect.orDie)
-    : [requested]
+  const resolved = yield* Effect.tryPromise({
+    try: () => (managed ? resolveTarget(requested) : followLinks(requested, ins)),
+    catch: (cause) => new Error(`Could not resolve ${requested} for external-directory approval`, { cause }),
+  }).pipe(Effect.orDie)
   const external = resolved.filter((full) => !containsPath(full, ins))
   if (containsPath(requested, ins) && external.length === 0) return false
 
@@ -95,6 +93,40 @@ async function builtInDirectory(
 function absolutePath(directory: string, target: string) {
   const native = FSUtil.windowsPath(target)
   return path.isAbsolute(native) ? native : `${directory}${path.sep}${native}`
+}
+
+/** The path as given, or the one that it leads to when a link in the project takes it out of the project. */
+async function followLinks(target: string, ctx: InstanceContext) {
+  if (!containsPath(target, ctx)) return [target]
+  const [directory, worktree] = await Promise.all(
+    [ctx.directory, ctx.worktree].map((item) => fs.realpath(item).catch(() => item)),
+  )
+  const real = await resolveExistingParent(target).catch(() => destination(target))
+  return [containsPath(real, { ...ctx, directory, worktree }) ? target : real]
+}
+
+/** Where a path leads that cannot be resolved as a whole, such as one through a link to something that is not there. */
+async function destination(target: string) {
+  const split = (file: string) =>
+    file.slice(path.parse(file).root.length).split(process.platform === "win32" ? /[\\/]+/ : /\/+/)
+  const rest = split(target)
+  // As many links as the system follows before it gives up. Nothing can be opened through a path with more of them.
+  const links = { left: 40 }
+  let real = path.parse(target).root
+  while (rest.length > 0) {
+    const segment = rest.shift()
+    const next = path.join(real, segment ?? "")
+    const link = segment === ".." ? undefined : await fs.readlink(next).catch(() => undefined)
+    if (link === undefined) {
+      real = next
+      continue
+    }
+    if (links.left-- === 0) return target
+    if (path.isAbsolute(link)) real = path.resolve(real, path.parse(link).root)
+    rest.unshift(...split(link))
+  }
+  // Without links in it. What is there gets the name that it has on the disk.
+  return resolveExistingParent(real).catch(() => real)
 }
 
 async function resolveTarget(target: string) {

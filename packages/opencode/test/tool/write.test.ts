@@ -64,6 +64,20 @@ const run = Effect.fn("WriteToolTest.run")(function* (
 })
 
 describe("tool.write", () => {
+  it.instance("writes through a link to a file of the project that is not there yet", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      yield* Effect.promise(async () => {
+        await fs.mkdir(path.join(test.directory, "build"))
+        await fs.symlink(path.join("build", "out.txt"), path.join(test.directory, "current"))
+      })
+      yield* run({ filePath: path.join(test.directory, "current"), content: "built" })
+      expect(yield* Effect.promise(() => fs.readFile(path.join(test.directory, "build", "out.txt"), "utf8"))).toBe(
+        "built",
+      )
+    }),
+  )
+
   it.instance("protects Git metadata even when the path is inside the checkout", () =>
     withEnv({ JOLLICODE_MANAGED_CLI: "1" }, () =>
       Effect.gen(function* () {

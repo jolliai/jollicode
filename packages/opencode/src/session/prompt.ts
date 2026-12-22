@@ -39,7 +39,8 @@ import { SessionSummary } from "./summary"
 import { NamedError } from "@opencode-ai/core/util/error"
 import { SessionProcessor } from "./processor"
 import { Tool } from "@/tool/tool"
-import { containsPath } from "@/project/instance-context"
+import type { Accepts as ReadAccepts } from "@/tool/read"
+import { readPaths } from "@/tool/read-paths"
 import { InstanceTrust } from "@/project/instance-trust"
 import { Permission } from "@/permission"
 import { SessionStatus } from "./status"
@@ -53,7 +54,7 @@ import { Truncate } from "@/tool/truncate"
 import { Image } from "@/image/image"
 import { decodeDataUrl } from "@/util/data-url"
 import { Process } from "@/util/process"
-import { Cause, Effect, Exit, Latch, Layer, Option, Scope, Context, Schema, Types } from "effect"
+import { Cause, Effect, Exit, FileSystem, Latch, Layer, Option, Scope, Context, Schema, Types } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import { TaskTool, type TaskPromptOps } from "@/tool/task"
 import { SessionRunState } from "./run-state"
@@ -187,12 +188,25 @@ export function continuesTurn(messages: readonly SessionV1.WithParts[], userID: 
   return messages.findLast((message) => message.info.id === userID)?.parts.some(MessageV2.isCompactionContinue) ?? false
 }
 
-/** What decides which files a template from an untrusted project may attach. */
-interface ProjectTemplate {
-  /** The ranges of the template that the user typed. */
-  readonly typed: ReadonlyArray<TypedText.Range>
+/** What decides which files a text may attach that the user did not write, or not all of it. */
+interface AttachmentLimit {
+  /** The references in the text that the user chose, by typing them or by running a command of their own. */
+  readonly chosen: ReadonlySet<string>
   /** The permissions of the agent that gets the files. */
   readonly rules: PermissionV1.Ruleset
+}
+
+export type PromptParts = Pick<PromptRequest, "parts" | "mayAttach">
+
+/** The files that a text refers to, or only those that it names within `ranges`. */
+function references(text: string, ranges?: ReadonlyArray<TypedText.Range>) {
+  return new Set(
+    ConfigMarkdown.files(text).flatMap((match) => {
+      const start = match.index + 1
+      const within = !ranges || ranges.some((range) => range[0] <= start && start + match[1].length <= range[1])
+      return within ? [match[1]] : []
+    }),
+  )
 }
 
 export interface Interface {
@@ -265,11 +279,11 @@ const layer = Layer.effect(
     const ops = Effect.fn("SessionPrompt.ops")(function* () {
       return {
         cancel: (sessionID: SessionID) => cancel(sessionID),
-        // The agent wrote this text. In a restricted project it has to ask before it reads a file outside.
-        resolvePromptParts: (template: string) =>
+        // The agent wrote this text, so none of it is what the user asked to attach.
+        resolvePromptParts: (template: string, rules: PermissionV1.Ruleset) =>
           Effect.gen(function* () {
             if (Flag.JOLLICODE_MANAGED_CLI || (yield* trust.get()).state() === "restricted") return textOnly(template)
-            return yield* resolvePromptParts(template)
+            return yield* resolveParts(template, { chosen: new Set(), rules })
           }),
         prompt: (input: PromptRequest) => prompt(input).pipe(Effect.catch(Effect.die)),
       } satisfies TaskPromptOps
@@ -281,58 +295,54 @@ const layer = Layer.effect(
       yield* state.cancel(sessionID)
     })
 
-    const textOnly = (template: string): Types.DeepMutable<PromptInput["parts"]> => [{ type: "text", text: template }]
+    const textOnly = (template: string): PromptParts => ({ parts: [{ type: "text", text: template }] })
 
-    /** The parts of a command's template. Only the user's explicit attachments are loaded in managed mode. */
+    /**
+     * The parts of a command's template. Only the user's explicit attachments are loaded in managed mode. `limit` is for
+     * a command that the project brought along, and `own` for one of the user, whose text may hold what shell commands
+     * printed or a plugin added.
+     */
     const resolveCommandParts = Effect.fn("SessionPrompt.resolveCommandParts")(function* (
       command: string | undefined,
       template: string,
-      project: ProjectTemplate,
+      limit: AttachmentLimit,
+      own: AttachmentLimit,
     ) {
       if (Flag.JOLLICODE_MANAGED_CLI) return textOnly(template)
-      if (command === undefined || !(yield* commands.untrusted(command))) return yield* resolvePromptParts(template)
+      if (command === undefined || !(yield* commands.untrusted(command))) return yield* resolveParts(template, own)
       if ((yield* trust.get()).state() === "restricted") return textOnly(template)
-      return yield* resolvePromptParts(template, project)
+      return yield* resolveParts(template, limit)
     })
 
     /**
-     * ⚠ AN ATTACHED FILE IS READ WITHOUT ASKING. So a template that the project brought along attaches only what its user
-     * typed, and files of the project that the agent may read anyway. The rest stays text: the agent can still ask to read it.
+     * ⚠ AN ATTACHED FILE IS READ WITHOUT ASKING. So a text from the project or from an agent attaches only what the
+     * user typed in it, and files of the project that the agent that gets it may read anyway. The rest stays text: that
+     * agent can still ask to read it.
      */
-    const attachable = Effect.fnUntraced(function* (file: string, typed: boolean, project: ProjectTemplate) {
-      if (typed) return true
-      const ctx = yield* InstanceState.context
-      const [directory, worktree, real] = yield* Effect.all(
-        [ctx.directory, ctx.worktree, file].map((item) => fsys.resolve(item)),
-      )
-      if (!containsPath(real, { ...ctx, directory, worktree })) return false
-      return [path.relative(ctx.worktree, file), path.relative(worktree, real)].every(
-        (item) => Permission.evaluate("read", item, project.rules).action === "allow",
-      )
-    })
-
-    const resolvePromptParts = Effect.fn("SessionPrompt.resolvePromptParts")(function* (
-      template: string,
-      project?: ProjectTemplate,
+    const attachable = Effect.fnUntraced(function* (
+      file: string,
+      rules: PermissionV1.Ruleset,
+      opened?: FileSystem.File.Info,
     ) {
       const ctx = yield* InstanceState.context
+      const paths = yield* Effect.promise(() => readPaths(ctx, file))
+      if (!paths?.inside) return false
+      if (opened && (opened.dev !== paths.dev || Option.getOrUndefined(opened.ino) !== paths.ino)) return false
+      return paths.patterns.every((item) => Permission.evaluate("read", item, rules).action === "allow")
+    })
+
+    const resolvePromptParts = Effect.fn("SessionPrompt.resolvePromptParts")(function* (template: string) {
+      return (yield* resolveParts(template)).parts
+    })
+
+    const resolveParts = Effect.fn("SessionPrompt.resolveParts")(function* (template: string, limit?: AttachmentLimit) {
+      const ctx = yield* InstanceState.context
       const parts: Types.DeepMutable<PromptInput["parts"]> = [{ type: "text", text: template }]
-      const files = ConfigMarkdown.files(template)
-      const typed = new Set(
-        files.flatMap((match) => {
-          const start = match.index + 1
-          const own = project?.typed.some((range) => range[0] <= start && start + match[1].length <= range[1])
-          return own ? [match[1]] : []
-        }),
-      )
-      const seen = new Set<string>()
+      const limited = new Map<string, string>()
       yield* Effect.forEach(
-        files,
-        Effect.fnUntraced(function* (match) {
-          const name = match[1]
+        references(template),
+        Effect.fnUntraced(function* (name) {
           if (!name) return
-          if (seen.has(name)) return
-          seen.add(name)
 
           const filepath = name.startsWith("~/")
             ? path.join(os.homedir(), name.slice(2))
@@ -344,18 +354,29 @@ const layer = Layer.effect(
             if (found) parts.push({ type: "agent", name: found.name })
             return
           }
-          if (project && !(yield* attachable(filepath, typed.has(name), project))) return
+          const url = pathToFileURL(filepath).href
+          if (limit && !limit.chosen.has(name)) {
+            if (!(yield* attachable(filepath, limit.rules))) return
+            limited.set(url, filepath)
+          }
           const stat = info.value
           parts.push({
             type: "file",
-            url: pathToFileURL(filepath).href,
+            url,
             filename: name,
             mime: stat.type === "Directory" ? "application/x-directory" : "text/plain",
           })
         }),
         { concurrency: "unbounded", discard: true },
       )
-      return parts
+      if (!limit) return { parts }
+      return {
+        parts,
+        mayAttach: (url: string, opened?: FileSystem.File.Info) => {
+          const file = limited.get(url)
+          return file === undefined ? Effect.succeed(true) : attachable(file, limit.rules, opened)
+        },
+      }
     })
 
     const title = Effect.fn("SessionPrompt.ensureTitle")(function* (input: {
@@ -463,7 +484,13 @@ const layer = Layer.effect(
      */
     const subtaskInput = new Map<
       PartID,
-      { readonly sessionID: SessionID; readonly text: string; readonly ranges: ReadonlyArray<TypedText.Range> }
+      {
+        readonly sessionID: SessionID
+        readonly text: string
+        readonly ranges: ReadonlyArray<TypedText.Range>
+        /** The files that the command and its user name, without those that only its shell commands printed. */
+        readonly own: ReadonlySet<string>
+      }
     >()
 
     const handleSubtask = Effect.fn("SessionPrompt.handleSubtask")(function* (input: {
@@ -484,6 +511,8 @@ const layer = Layer.effect(
       const handed = subtaskInput.get(task.id)
       subtaskInput.delete(task.id)
       const ranges = handed?.text === task.prompt ? handed.ranges : undefined
+      // Without what `command` handed over it is not known which of a command's text a shell command printed.
+      const own = handed?.own ?? (task.command === undefined ? references(task.prompt) : new Set<string>())
       const typed = { text: task.prompt, ...(ranges ? { ranges } : {}) }
       const studentCall = JolliInput.studentCall({
         prompt: { length: task.prompt.length, ...(ranges ? { ranges } : {}) },
@@ -591,11 +620,13 @@ const layer = Layer.effect(
             const childOps: TaskPromptOps = {
               ...promptOps,
               // A plugin that rewrote the prompt moved the text, so the ranges no longer say what the student typed.
-              resolvePromptParts: (template) =>
-                resolveCommandParts(task.command, template, {
-                  typed: template === task.prompt ? (ranges ?? []) : [],
-                  rules: taskAgent.permission,
-                }),
+              resolvePromptParts: (template, rules) =>
+                resolveCommandParts(
+                  task.command,
+                  template,
+                  { chosen: template === task.prompt ? references(template, ranges ?? []) : new Set(), rules },
+                  { chosen: own, rules },
+                ),
               commandParent: {
                 providerID: model.providerID,
                 mode: policy?.readMode ?? Effect.succeed("unknown"),
@@ -1290,7 +1321,12 @@ const layer = Layer.effect(
                     abort: controller.signal,
                     agent: input.agent!,
                     messageID: info.id,
-                    extra: { bypassCwdCheck: true, ...extra },
+                    extra: {
+                      bypassCwdCheck: true,
+                      accepts: ((opened) =>
+                        input.mayAttach?.(part.url, opened) ?? Effect.succeed(true)) satisfies ReadAccepts,
+                      ...extra,
+                    },
                     messages: [],
                     metadata: () => Effect.void,
                     ask: () => Effect.void,
@@ -1480,9 +1516,16 @@ const layer = Layer.effect(
         return [{ ...part, messageID: info.id, sessionID: input.sessionID }]
       })
 
-      const resolvedParts = yield* Effect.forEach(input.parts, resolvePart, { concurrency: "unbounded" }).pipe(
-        Effect.map((x) => x.flat().map(assign)),
-      )
+      const resolvedParts = yield* Effect.forEach(
+        input.parts,
+        Effect.fnUntraced(function* (part) {
+          const pieces = yield* resolvePart(part)
+          // The read tool looks at the file that it opened. This is for a directory, which it cannot open like that.
+          if (part.type === "file" && input.mayAttach && !(yield* input.mayAttach(part.url))) return []
+          return pieces
+        }),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.map((x) => x.flat().map(assign)))
 
       yield* plugin.trigger(
         "chat.message",
@@ -2032,26 +2075,35 @@ const layer = Layer.effect(
         yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
         throw error
       }
-      const expanded = TypedText.trim(
-        CommandTemplate.withShellOutput(
-          substituted,
-          shellCommands.length > 0
-            ? yield* Effect.gen(function* () {
-                const cfg = yield* config.get()
-                const sh = Shell.preferred(cfg.shell)
-                return yield* Effect.promise(() =>
-                  Promise.all(
-                    shellCommands.map(async (shell) => ({
-                      ...shell,
-                      output: (await Process.text([shell.command], { shell: sh, nothrow: true })).text,
-                    })),
-                  ),
-                )
-              })
-            : [],
-        ),
-      )
+      const foreign = yield* commands.foreign(input.command)
+      if (foreign && shellCommands.length > 0) {
+        const error = new NamedError.Unknown({
+          message: `"/${input.command}" comes from ${foreign} and contains shell commands. ${Brand.name} does not run those, so it was not started.`,
+        })
+        yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
+        throw error
+      }
+      const ran =
+        shellCommands.length > 0
+          ? yield* Effect.gen(function* () {
+              const cfg = yield* config.get()
+              const sh = Shell.preferred(cfg.shell)
+              return yield* Effect.promise(() =>
+                Promise.all(
+                  shellCommands.map(async (shell) => ({
+                    ...shell,
+                    output: (await Process.text([shell.command], { shell: sh, nothrow: true })).text,
+                  })),
+                ),
+              )
+            })
+          : []
+      const expand = (source: TypedText.Info) => TypedText.trim(CommandTemplate.withShellOutput(source, ran))
+      const expanded = expand(substituted)
       const template = expanded.text
+      // With the whole command taken as typed, the ranges leave out just what the shell commands printed. Of a text
+      // that somebody else wrote only what the user typed is their own.
+      const own = references(template, foreign ? expanded.ranges : expand(TypedText.typed(substituted.text)).ranges)
 
       const taskModel = yield* Effect.gen(function* () {
         if (cmd.model) return Provider.parseModel(cmd.model)
@@ -2074,10 +2126,14 @@ const layer = Layer.effect(
         throw error
       }
 
-      const templateParts = yield* resolveCommandParts(input.command, template, {
-        typed: expanded.ranges,
-        rules: agent.permission,
-      })
+      const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
+      const rules = Permission.merge(yield* agents.rules(agent), session.permission ?? [])
+      const { parts: templateParts, mayAttach } = yield* resolveCommandParts(
+        input.command,
+        template,
+        { chosen: references(template, expanded.ranges), rules },
+        { chosen: own, rules },
+      )
       const inputFiles = new Set(
         input.parts?.filter((part) => new URL(part.url).protocol === "file:").map((part) => fileURLToPath(part.url)),
       )
@@ -2116,7 +2172,7 @@ const layer = Layer.effect(
       // Which of the command's text the student typed, for the Jolli gateway's personal-data check: the
       // ranges its arguments landed in — in the message, or in the prompt a subtask's child runs.
       if (isSubtask)
-        subtaskInput.set(subtaskID, { sessionID: input.sessionID, text: template, ranges: expanded.ranges })
+        subtaskInput.set(subtaskID, { sessionID: input.sessionID, text: template, ranges: expanded.ranges, own })
       yield* createUserMessage(
         {
           sessionID: input.sessionID,
@@ -2127,6 +2183,7 @@ const layer = Layer.effect(
           variant: input.variant,
           command: input.command,
           persistModelSelection: !cmd.model && !(cmd.agent && agent.model),
+          mayAttach,
           typed: { text: template, ranges: expanded.ranges },
         },
         admission,
@@ -2251,6 +2308,8 @@ export type PromptRequest = PromptInput & {
   readonly persistModelSelection?: boolean
   /** Recheck a delegated model after hooks select the provider the child will actually call. */
   readonly checkTaskProvider?: (providerID: string) => Effect.Effect<void>
+  /** Whether a file among the parts may be attached. Without it every one may. */
+  readonly mayAttach?: (url: string, opened?: FileSystem.File.Info) => Effect.Effect<boolean>
   readonly typed:
     | "student"
     | "agent"

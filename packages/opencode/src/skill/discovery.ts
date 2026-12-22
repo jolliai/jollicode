@@ -6,6 +6,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import { withTransientReadRetry } from "@/util/effect-http-client"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Global } from "@opencode-ai/core/global"
+import { SkillDiscovery } from "@opencode-ai/core/skill/discovery"
 
 const skillConcurrency = 4
 const fileConcurrency = 8
@@ -70,7 +71,15 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | Path.Path | HttpClient
         (skill) => Effect.logWarning("skill entry missing SKILL.md", { url: index, skill: skill.name }),
         { discard: true },
       )
-      const list = data.skills.filter((skill) => skill.files.includes("SKILL.md"))
+      const complete = data.skills.filter((skill) => skill.files.includes("SKILL.md"))
+      const list = complete.filter(
+        (skill) => SkillDiscovery.isSafeSegment(skill.name) && skill.files.every(SkillDiscovery.isSafeRelativePath),
+      )
+      yield* Effect.forEach(
+        complete.filter((skill) => !list.includes(skill)),
+        (skill) => Effect.logWarning("skill entry leads outside its folder", { url: index, skill: skill.name }),
+        { discard: true },
+      )
 
       const dirs = yield* Effect.forEach(
         list,
