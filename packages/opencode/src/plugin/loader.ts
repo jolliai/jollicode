@@ -11,6 +11,7 @@ import {
 import { ConfigPlugin } from "@/config/plugin"
 import { ConfigPluginV1 } from "@opencode-ai/core/v1/config/plugin"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
+import { fileURLToPath, pathToFileURL } from "url"
 
 export namespace PluginLoader {
   // A normalized plugin declaration derived from config before any filesystem or npm work happens.
@@ -176,6 +177,17 @@ export namespace PluginLoader {
       }
       report?.error?.(candidate, retry, resolved.stage, resolved.error)
       return { retry: filePlugin && isRetryableResolveError(resolved.stage, resolved.error) }
+    }
+
+    if (candidate.origin.entrypoint && resolved.value.source === "file") {
+      const entry = resolved.value.entry
+      const file = await candidate.origin.entrypoint(entry.startsWith("file://") ? fileURLToPath(entry) : entry)
+      if (!file) {
+        const error = new Error("it is not part of what was trusted in this project")
+        report?.error?.(candidate, retry, "load", error, resolved.value)
+        return { retry: false }
+      }
+      resolved.value.entry = pathToFileURL(file).href
     }
 
     const loaded = await load(resolved.value)

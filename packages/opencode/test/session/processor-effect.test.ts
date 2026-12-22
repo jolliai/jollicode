@@ -26,6 +26,8 @@ import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { SessionProjector } from "@opencode-ai/core/session/projector"
 import { LLMEvent } from "@opencode-ai/llm"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
 const summary = Layer.succeed(
   SessionSummary.Service,
@@ -176,6 +178,7 @@ const root = LayerNode.group([
   CrossSpawnSpawner.node,
 ])
 const replacements = [
+  [InstanceTrust.node, TrustTest.trusted],
   [SessionSummary.node, summary],
   [RuntimeFlags.node, RuntimeFlags.layer({ experimentalEventSystem: true })],
 ] as const

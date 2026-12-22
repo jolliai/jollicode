@@ -19,6 +19,8 @@ import { testEffect } from "../lib/effect"
 import { PLUGIN_AGENT } from "../fixture/agent-plugin.constants"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
 // `it.instance` skips InstanceBootstrap so LSP / MCP don't spin up — those
 // services hang during scope teardown on Windows and aren't needed
@@ -28,6 +30,7 @@ const pluginUrl = pathToFileURL(path.join(import.meta.dir, "..", "fixture", "age
 const provider = ProviderTest.fake()
 const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Agent.node, Plugin.node]), [
+    [InstanceTrust.node, TrustTest.trusted],
     [Auth.node, AuthTest.empty],
     [Account.node, AccountTest.empty],
     [Npm.node, NpmTest.noop],

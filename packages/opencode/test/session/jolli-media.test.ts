@@ -12,6 +12,8 @@ import { ProviderTransform } from "@/provider/transform"
 import { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { testEffect } from "../lib/effect"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
 /**
  * Media on the Jolli gateway's own models, which are declared from config rather than models.dev,
@@ -21,7 +23,9 @@ import { testEffect } from "../lib/effect"
  * guards against came from how such a model's capabilities resolve, which a hand-written model
  * object would simply assert.
  */
-const it = testEffect(LayerNode.compile(LayerNode.group([Provider.node, Env.node, Plugin.node])))
+const it = testEffect(
+  LayerNode.compile(LayerNode.group([Provider.node, Env.node, Plugin.node]), [[InstanceTrust.node, TrustTest.trusted]]),
+)
 
 const TOOL_IMAGE = "VE9PTElNRw=="
 const PASTED_IMAGE = "UEFTVEVE"

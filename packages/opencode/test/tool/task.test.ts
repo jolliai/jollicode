@@ -28,6 +28,8 @@ import { disposeAllInstances } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
 afterEach(async () => {
   await disposeAllInstances()
@@ -56,7 +58,10 @@ const layer = (flags: Partial<RuntimeFlags.Info> = {}) =>
       RuntimeFlags.node,
       Ripgrep.node,
     ]),
-    [[RuntimeFlags.node, RuntimeFlags.layer(flags)]],
+    [
+      [InstanceTrust.node, TrustTest.trusted],
+      [RuntimeFlags.node, RuntimeFlags.layer(flags)],
+    ],
   )
 
 const it = testEffect(layer())

@@ -1,3 +1,4 @@
+import { APPROVER_HEADERS } from "@opencode-ai/core/permission/approver-header"
 import type { AgentSideConnection } from "@agentclientprotocol/sdk"
 import type {
   Event,
@@ -152,6 +153,7 @@ export class Subscription {
   private async consume() {
     const events = (await this.input.sdk.global.event({
       signal: this.abort.signal,
+      headers: APPROVER_HEADERS,
     })) as GlobalEventStream
     this.connected = true
     for (const resolve of this.connectionWaiters) resolve()

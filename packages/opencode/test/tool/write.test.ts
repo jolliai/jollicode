@@ -3,6 +3,8 @@ import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { Effect, Layer } from "effect"
 import path from "path"
 import fs from "fs/promises"
+import { Confinement } from "@opencode-ai/core/project/confinement"
+import { ProjectTrust } from "@opencode-ai/core/project/trust"
 import { WriteTool } from "../../src/tool/write"
 import { LSP } from "@/lsp/lsp"
 import { FSUtil } from "@opencode-ai/core/fs-util"
@@ -14,6 +16,7 @@ import { Agent } from "../../src/agent/agent"
 import { SessionID, MessageID } from "../../src/session/schema"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
+import { trustProject } from "../fixture/trust"
 import { testEffect } from "../lib/effect"
 import { withEnv } from "../lib/with-env"
 
@@ -39,6 +42,7 @@ const it = testEffect(
       FSUtil.node,
       EventV2Bridge.node,
       Format.node,
+      ProjectTrust.node,
       CrossSpawnSpawner.node,
       Truncate.node,
       Agent.node,
@@ -84,6 +88,23 @@ describe("tool.write", () => {
         expect(ordinary.metadata.exists).toBe(false)
       }),
     ),
+  )
+
+  it.instance("protects Git metadata in a project that the user did not trust", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const release = Confinement.open(test.directory, true)
+      yield* Effect.addFinalizer(() => Effect.sync(release))
+      const file = path.join(test.directory, ".git", "test-note")
+      const outcome = yield* Effect.exit(run({ filePath: file, content: "an ordinary note" }))
+      expect(outcome._tag).toBe("Failure")
+      expect(yield* Effect.promise(() => Bun.file(file).exists())).toBe(false)
+      yield* run({ filePath: "test-note", content: "an ordinary note" })
+
+      release()
+      yield* run({ filePath: file, content: "an ordinary note" })
+      expect(yield* Effect.promise(() => Bun.file(file).exists())).toBe(true)
+    }),
   )
 
   describe("new file creation", () => {
@@ -170,6 +191,7 @@ describe("tool.write", () => {
           expect(content.slice(1)).toBe("using Up;\n")
         }),
       {
+        init: trustProject,
         config: {
           formatter: {
             stripbom: {

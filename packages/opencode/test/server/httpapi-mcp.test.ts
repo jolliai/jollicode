@@ -5,6 +5,7 @@ import { McpPaths } from "../../src/server/routes/instance/httpapi/groups/mcp"
 import { Server } from "../../src/server/server"
 import { resetDatabase } from "../fixture/db"
 import { TestInstance } from "../fixture/fixture"
+import { trustSharedProject } from "../fixture/trust"
 import { testEffect } from "../lib/effect"
 
 const context = Context.empty() as Context.Context<unknown>
@@ -68,6 +69,7 @@ describe("mcp HttpApi", () => {
         expect(yield* json(response)).toEqual({ demo: { status: "disabled" } })
       }),
     {
+      init: (dir) => Effect.promise(() => trustSharedProject(dir)),
       config: {
         mcp: {
           demo: {
@@ -114,6 +116,7 @@ describe("mcp HttpApi", () => {
         expect(yield* json(disconnected)).toBe(true)
       }),
     {
+      init: (dir) => Effect.promise(() => trustSharedProject(dir)),
       config: {
         mcp: {
           demo: {
@@ -143,6 +146,7 @@ describe("mcp HttpApi", () => {
         expect(yield* json(removed)).toEqual({ success: true })
       }),
     {
+      init: (dir) => Effect.promise(() => trustSharedProject(dir)),
       config: {
         mcp: {
           demo: {
@@ -175,6 +179,7 @@ describe("mcp HttpApi", () => {
         )
       }),
     {
+      init: (dir) => Effect.promise(() => trustSharedProject(dir)),
       config: {
         formatter: false,
         lsp: false,

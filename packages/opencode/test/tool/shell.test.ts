@@ -5,12 +5,15 @@ import { Cause, Effect, Exit, Layer } from "effect"
 import type * as Scope from "effect/Scope"
 import os from "os"
 import path from "path"
+import { Confinement } from "@opencode-ai/core/project/confinement"
+import { ProjectTrust } from "@opencode-ai/core/project/trust"
 import { Config } from "@/config/config"
 import { Shell } from "@opencode-ai/core/shell"
 import { Global } from "@opencode-ai/core/global"
 import { ShellTool } from "../../src/tool/shell"
 import { Filesystem } from "@/util/filesystem"
 import { provideInstance, testInstanceStoreLayer, tmpdirScoped } from "../fixture/fixture"
+import { trustProject } from "../fixture/trust"
 import type { Permission } from "../../src/permission"
 import { Agent } from "../../src/agent/agent"
 import { Truncate } from "@/tool/truncate"
@@ -29,6 +32,7 @@ const shellLayer = Layer.mergeAll(
       CrossSpawnSpawner.node,
       FSUtil.node,
       Plugin.node,
+      ProjectTrust.node,
       Truncate.node,
       Config.node,
       Agent.node,
@@ -198,6 +202,7 @@ describe("tool.shell", () => {
   it.live("falls back from terminal-only configured shell", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped({ config: { shell: "fish" } })
+      yield* trustProject(tmp)
       yield* runIn(
         tmp,
         Effect.gen(function* () {
@@ -984,6 +989,23 @@ describe("tool.shell permissions", () => {
           else process.env["JOLLICODE_MANAGED_CLI"] = env
         }),
       )
+      yield* runIn(
+        tmp,
+        Effect.gen(function* () {
+          const stop = new Error("stop after permission")
+          const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+          expect(yield* fail({ command: "cd ." }, capture(requests, stop))).toMatchObject({ message: stop.message })
+          expect(requests).toMatchObject([{ permission: "bash", patterns: ["cd ."] }])
+        }),
+      )
+    }),
+  )
+
+  each("asks for a local cd in a project that the user did not trust", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const release = Confinement.open(tmp, true)
+      yield* Effect.addFinalizer(() => Effect.sync(release))
       yield* runIn(
         tmp,
         Effect.gen(function* () {

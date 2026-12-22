@@ -19,7 +19,7 @@ export const Plugin = define({
     const fs = yield* FSUtil.Service
     yield* ctx.command.transform(
       Effect.fn(function* (draft) {
-        const documents = yield* Effect.forEach(yield* config.entries(), (entry) => {
+        const documents = yield* Effect.forEach(yield* config.entries({ check: true }), (entry) => {
           if (entry.type === "document") return Effect.succeed([{ commands: entry.info.commands }])
           return loadDirectory(fs, entry.path).pipe(
             Effect.map((commands) => [

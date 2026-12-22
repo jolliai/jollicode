@@ -52,10 +52,11 @@ describe("opencode serve (subprocess)", () => {
     60_000,
   )
 
-  // File search opens the core location, which has its own external plugin loader. Only that loader calls a
-  // plugin's `setup`, so `ready` proves the request reaches it even where the opencode loader runs too.
+  // File search opens the instance and the core location, which each have a plugin loader. Only the core one calls a
+  // plugin's `setup`, so `ready` proves the request reaches it. The harness turns project config off for both, so it is
+  // turned on again here.
   cliIt.live(
-    "project plugins stay out of file search in managed and pure mode and without project config",
+    "project plugins stay out of file search without trust or project config, and in managed and pure mode",
     ({ opencode, home }) =>
       Effect.gen(function* () {
         // Not `home` itself: ~/.jollicode is the user's own config, not a project's.
@@ -70,19 +71,27 @@ export default { id: "marker", setup: async () => void (await Bun.write(${JSON.s
 `,
           ),
         )
+        const env = {
+          OPENCODE_DB: path.join(home, "trust.db"),
+          OPENCODE_DISABLE_PROJECT_CONFIG: "false",
+        }
+        opencode.expectExit(yield* opencode.spawn(["trust", "--yes", project], { env }), 0)
         const client = yield* HttpClient.HttpClient
         const exists = (file: string) => Effect.promise(() => Bun.file(file).exists())
         for (const mode of [
-          { managed: "0", pure: "0", disabled: "0" },
-          { managed: "1", pure: "0", disabled: "0" },
-          { managed: "0", pure: "1", disabled: "0" },
-          { managed: "0", pure: "0", disabled: "1" },
+          { managed: "0", pure: "0", disabled: "0", trusted: true },
+          { managed: "1", pure: "0", disabled: "0", trusted: true },
+          { managed: "0", pure: "1", disabled: "0", trusted: true },
+          { managed: "0", pure: "0", disabled: "1", trusted: true },
+          { managed: "0", pure: "0", disabled: "0", trusted: false },
         ]) {
+          if (!mode.trusted) opencode.expectExit(yield* opencode.spawn(["trust", "--revoke", project], { env }), 0)
           yield* Effect.promise(() => Promise.all([imported, ready].map((file) => fs.rm(file, { force: true }))))
           yield* Effect.scoped(
             Effect.gen(function* () {
               const server = yield* opencode.serve({
                 env: {
+                  ...env,
                   JOLLICODE_MANAGED_CLI: mode.managed,
                   JOLLICODE_PURE: mode.pure,
                   OPENCODE_PURE: mode.pure,
@@ -94,7 +103,7 @@ export default { id: "marker", setup: async () => void (await Bun.write(${JSON.s
               )
               expect(response.status).toBe(200)
               // The loader runs in the background. The first mode proves this request reaches it.
-              if (Object.values(mode).every((value) => value === "0")) {
+              if (mode.trusted && [mode.managed, mode.pure, mode.disabled].every((value) => value === "0")) {
                 for (let attempt = 0; attempt < 100 && !(yield* exists(ready)); attempt++)
                   yield* Effect.sleep("100 millis")
                 expect(yield* exists(ready)).toBe(true)

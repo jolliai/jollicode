@@ -319,7 +319,7 @@ function record(input: RecordInput): Execution {
       // So does a shutdown, which rejects every ask still open although nobody refused it.
       if (rejectedAtShutdown(error)) return
       // A deny rule refuses before any prompt is shown, so there is nothing to book.
-      if (!(error instanceof PermissionV1.RejectedError || error instanceof PermissionV1.CorrectedError)) return
+      if (!refusedAsk(error)) return
       state.asks.open -= 1
       state.asks.rejected += 1
     },
@@ -440,12 +440,20 @@ function outcomeOf(guard: Guard, end: End): { readonly status: Status; readonly 
   )
     return { status: "interrupted", deniedBy: null }
   if (end.error instanceof PermissionV1.DeniedError) return { status: "denied", deniedBy: "rule" }
-  if (end.error instanceof PermissionV1.RejectedError || end.error instanceof PermissionV1.CorrectedError)
-    return { status: "denied", deniedBy: "permission" }
+  if (refusedAsk(end.error)) return { status: "denied", deniedBy: "permission" }
   if (end.error instanceof Question.RejectedError) return { status: "denied", deniedBy: "question" }
   if (end.shellFailed) return { status: "failed", deniedBy: null }
   if (end.error === undefined) return { status: "completed", deniedBy: null }
   return { status: "failed", deniedBy: null }
+}
+
+/** Refused by the user, or because nobody was there who could answer. */
+function refusedAsk(error: unknown) {
+  return (
+    error instanceof PermissionV1.RejectedError ||
+    error instanceof PermissionV1.CorrectedError ||
+    error instanceof PermissionV1.UnansweredError
+  )
 }
 
 function permissionOf(asks: {

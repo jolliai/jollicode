@@ -4,9 +4,9 @@ import { GlobalBus } from "@/bus/global"
 import { serviceUse } from "@opencode-ai/core/effect/service-use"
 import { WorkspaceContext } from "@/control-plane/workspace-context"
 import { InstanceRef } from "@/effect/instance-ref"
-import { disposeInstance as runDisposers } from "@/effect/instance-registry"
+import { disposeInstance as runDisposers, type Reason } from "@/effect/instance-registry"
 import { FSUtil } from "@opencode-ai/core/fs-util"
-import { Context, Deferred, Duration, Effect, Exit, Layer, Scope } from "effect"
+import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Scope } from "effect"
 import { type InstanceContext } from "./instance-context"
 import { InstanceBootstrap } from "./bootstrap-service"
 import * as Project from "./project"
@@ -32,6 +32,8 @@ export const use = serviceUse(Service)
 
 interface Entry {
   readonly deferred: Deferred.Deferred<InstanceContext>
+  /** Loads the instance again once it is outdated. */
+  watcher?: Fiber.Fiber<void>
 }
 
 const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Service> = Layer.effect(
@@ -66,13 +68,39 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
       Effect.sync(() => {
         if (cache.get(directory) !== entry) return false
         cache.delete(directory)
+        entry.watcher?.interruptUnsafe()
         return true
       })
+
+    /** Whoever waits for a load, such as closing everything, must not wait forever for one that was interrupted. */
+    const loading = (directory: string, entry: Entry) => (load: Effect.Effect<void>) =>
+      load.pipe(
+        Effect.onInterrupt(() =>
+          removeEntry(directory, entry).pipe(Effect.andThen(Deferred.interrupt(entry.deferred))),
+        ),
+        Effect.forkIn(scope, { startImmediately: true }),
+      )
+
+    const watch = Effect.fnUntraced(function* (
+      directory: string,
+      input: LoadInput,
+      entry: Entry,
+      ctx: InstanceContext,
+    ) {
+      yield* bootstrap.outdated.pipe(Effect.provideService(InstanceRef, ctx))
+      // On its own, because loading again ends this.
+      yield* Effect.suspend(() => (cache.get(directory) === entry ? restart(input, "reopened") : Effect.void)).pipe(
+        Effect.forkIn(scope, { startImmediately: true }),
+      )
+    })
 
     const completeLoad = (directory: string, input: LoadInput, entry: Entry) =>
       Effect.gen(function* () {
         const exit = yield* Effect.exit(boot({ ...input, directory }))
         if (Exit.isFailure(exit)) yield* removeEntry(directory, entry)
+        if (Exit.isSuccess(exit) && cache.get(directory) === entry) {
+          entry.watcher = yield* watch(directory, input, entry, exit.value).pipe(Effect.forkIn(scope))
+        }
         yield* Deferred.done(entry.deferred, exit).pipe(Effect.asVoid)
       })
 
@@ -100,9 +128,7 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
     const disposeEntry = Effect.fnUntraced(function* (directory: string, entry: Entry, ctx: InstanceContext) {
       if (cache.get(directory) !== entry) return false
       yield* disposeContext(ctx)
-      if (cache.get(directory) !== entry) return false
-      cache.delete(directory)
-      return true
+      return yield* removeEntry(directory, entry)
     })
 
     const load = (input: LoadInput): Effect.Effect<InstanceContext> => {
@@ -117,13 +143,13 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
           yield* Effect.gen(function* () {
             yield* Effect.logInfo("creating instance", { directory: directory })
             yield* completeLoad(directory, input, entry)
-          }).pipe(Effect.forkIn(scope, { startImmediately: true }))
+          }).pipe(loading(directory, entry))
           return yield* restore(Deferred.await(entry.deferred))
         }),
       ).pipe(Effect.withSpan("InstanceStore.load"))
     }
 
-    const reload = (input: LoadInput): Effect.Effect<InstanceContext> => {
+    const restart = (input: LoadInput, reason: Reason): Effect.Effect<InstanceContext> => {
       const directory = FSUtil.resolve(input.directory)
       return Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
@@ -134,15 +160,18 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
             yield* Effect.logInfo("reloading instance", { directory: directory })
             if (previous) {
               yield* Deferred.await(previous.deferred).pipe(Effect.ignore)
-              yield* Effect.promise(() => runDisposers(directory))
+              previous.watcher?.interruptUnsafe()
+              yield* Effect.promise(() => runDisposers(directory, reason))
               yield* emitDisposed({ directory, project: input.project?.id })
             }
             yield* completeLoad(directory, input, entry)
-          }).pipe(Effect.forkIn(scope, { startImmediately: true }))
+          }).pipe(loading(directory, entry))
           return yield* restore(Deferred.await(entry.deferred))
         }),
       ).pipe(Effect.withSpan("InstanceStore.reload"))
     }
+
+    const reload = (input: LoadInput) => restart(input, "closed")
 
     const dispose = Effect.fn("InstanceStore.dispose")(function* (ctx: InstanceContext) {
       const entry = cache.get(ctx.directory)

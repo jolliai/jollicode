@@ -13,6 +13,7 @@ import type { ACPSession } from "./session"
 import { pendingToolCall, toLocations, type ToolInput } from "./tool"
 import { Effect } from "effect"
 import { HAND_IN_ELSEWHERE, isNeverAutoApproved } from "@opencode-ai/core/jolli/assignment"
+import { Approver } from "@opencode-ai/core/permission/approver"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 
 type PermissionEvent = Extract<Event, { type: "permission.asked" }>
@@ -52,7 +53,7 @@ export class Handler {
 
   private async process(event: PermissionEvent) {
     const permission = event.properties
-    const session = await Effect.runPromise(this.input.session.tryGet(permission.sessionID))
+    const session = await this.known(permission.sessionID)
     if (!session) return
 
     /**
@@ -66,14 +67,19 @@ export class Handler {
     }
 
     if (!this.input.connection.requestPermission) {
-      await this.reply(permission.id, "reject", session.cwd)
+      await this.reply(
+        permission.id,
+        "reject",
+        session.cwd,
+        PermissionV1.isUntrusted(permission) ? Approver.REFUSED : undefined,
+      )
       return
     }
 
     const onceOnly = PermissionV1.requiresExplicitApproval(permission)
     const result = await this.input.connection
       .requestPermission({
-        sessionId: permission.sessionID,
+        sessionId: session.id,
         toolCall: await permissionToolCall({
           toolCallId: permission.tool?.callID ?? permission.id,
           toolName: permission.permission,
@@ -99,6 +105,14 @@ export class Handler {
     }
 
     await this.reply(permission.id, reply, session.cwd)
+  }
+
+  /** The session to ask in. The editor knows only those it opened, not the ones of subagents below them. */
+  private async known(sessionID: string): Promise<ACPSession.Info | undefined> {
+    const session = await Effect.runPromise(this.input.session.tryGet(sessionID))
+    if (session) return session
+    const parentID = (await this.input.sdk.session.get({ sessionID })).data?.parentID
+    if (parentID) return this.known(parentID)
   }
 
   private async reply(requestID: string, reply: Reply, directory: string, message?: string) {

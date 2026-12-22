@@ -44,9 +44,10 @@ export const ptyHandlers = HttpApiBuilder.group(InstanceHttpApi, "pty", (handler
     const cors = yield* CorsConfig
     const plugin = yield* Plugin.Service
     const locations = yield* LocationServiceMap.Service
-    const unregister = registerDisposer((directory) =>
-      Effect.runPromise(locations.invalidate(Location.Ref.make({ directory: AbsolutePath.make(directory) }))),
-    )
+    const unregister = registerDisposer((directory, reason) => {
+      const ref = Location.Ref.make({ directory: AbsolutePath.make(directory) })
+      return Effect.runPromise(reason === "reopened" ? locations.reopen(ref) : locations.invalidate(ref))
+    })
     yield* Effect.addFinalizer(() => Effect.sync(unregister))
 
     const pty = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
@@ -165,9 +166,10 @@ export const ptyConnectHandlers = HttpApiBuilder.group(PtyConnectApi, "pty-conne
     const tickets = yield* PtyTicket.Service
     const cors = yield* CorsConfig
     const locations = yield* LocationServiceMap.Service
-    const unregister = registerDisposer((directory) =>
-      Effect.runPromise(locations.invalidate(Location.Ref.make({ directory: AbsolutePath.make(directory) }))),
-    )
+    const unregister = registerDisposer((directory, reason) => {
+      const ref = Location.Ref.make({ directory: AbsolutePath.make(directory) })
+      return Effect.runPromise(reason === "reopened" ? locations.reopen(ref) : locations.invalidate(ref))
+    })
     yield* Effect.addFinalizer(() => Effect.sync(unregister))
 
     const pty = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {

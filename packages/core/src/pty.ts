@@ -1,13 +1,13 @@
 export * as Pty from "./pty"
 
 import { makeLocationNode } from "./effect/app-node"
-import type { Disp, Proc } from "#pty"
 import { Context, Effect, Layer, Schema, Types } from "effect"
 import { Pty } from "@opencode-ai/schema/pty"
 import { Config } from "./config"
 import { EventV2 } from "./event"
 import { Location } from "./location"
 import { PtyID } from "./pty/schema"
+import { PtyStore } from "./pty/store"
 import { Shell } from "./shell"
 import { lazy } from "./util/lazy"
 import { program } from "./util/which"
@@ -17,25 +17,6 @@ const BUFFER_LIMIT = 1024 * 1024 * 2
 // Cap retention so abandoned terminals do not accumulate unbounded buffers.
 const EXITED_LIMIT = 25
 const pty = lazy(() => import("#pty"))
-
-type Subscriber = {
-  readonly onData: (chunk: string) => void
-  readonly onEnd: (event: { exitCode?: number }) => void
-  active: boolean
-  detached: boolean
-  pending: string[]
-  end?: { exitCode?: number }
-}
-
-type Active = {
-  info: Info
-  process: Proc
-  buffer: string
-  bufferCursor: number
-  cursor: number
-  subscribers: Map<object, Subscriber>
-  listeners: Disp[]
-}
 
 export const Info = Pty.Info
 export type Info = Types.DeepMutable<typeof Info.Type>
@@ -98,40 +79,7 @@ const layer = Layer.effect(
     const config = yield* Config.Service
     const context = yield* Effect.context()
     const runFork = Effect.runForkWith(context)
-    const sessions = new Map<PtyID, Active>()
-    const exitOrder: PtyID[] = []
-
-    function notifyEnd(session: Active, event: { exitCode?: number }) {
-      for (const subscriber of session.subscribers.values()) {
-        if (!subscriber.active) {
-          subscriber.end = event
-          continue
-        }
-        try {
-          subscriber.onEnd(event)
-        } catch {}
-      }
-      session.subscribers.clear()
-    }
-
-    function teardown(session: Active) {
-      for (const listener of session.listeners) listener.dispose()
-      session.listeners.length = 0
-      if (session.info.status === "running") {
-        try {
-          session.process.kill()
-        } catch {}
-      }
-      notifyEnd(session, {})
-    }
-
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        for (const session of sessions.values()) teardown(session)
-        sessions.clear()
-        exitOrder.length = 0
-      }),
-    )
+    const { sessions, exitOrder } = yield* PtyStore.Service
 
     const requireSession = Effect.fn("Pty.requireSession")(function* (id: PtyID) {
       const session = sessions.get(id)
@@ -146,7 +94,7 @@ const layer = Layer.effect(
       const index = exitOrder.indexOf(id)
       if (index !== -1) exitOrder.splice(index, 1)
       yield* Effect.logInfo("removing session", { id })
-      teardown(session)
+      PtyStore.teardown(session)
       yield* events.publish(Event.Deleted, { id: session.info.id })
     })
 
@@ -191,7 +139,7 @@ const layer = Layer.effect(
         status: "running",
         pid: proc.pid,
       }
-      const session: Active = {
+      const session: PtyStore.Active = {
         info,
         process: proc,
         buffer: "",
@@ -225,7 +173,7 @@ const layer = Layer.effect(
           if (session.info.status === "exited") return
           session.info.status = "exited"
           session.info.exitCode = exitCode
-          notifyEnd(session, { exitCode })
+          PtyStore.notifyEnd(session, { exitCode })
           exitOrder.push(id)
           runFork(
             Effect.gen(function* () {
@@ -262,7 +210,7 @@ const layer = Layer.effect(
       if (session.info.status !== "running") return yield* new ExitedError({ ptyID: id })
       yield* Effect.logInfo("client attached to session", { id, directory: location.directory })
       const token = {}
-      const subscriber: Subscriber = {
+      const subscriber: PtyStore.Subscriber = {
         onData: input.onData,
         onEnd: input.onEnd,
         active: false,
@@ -314,6 +262,8 @@ const layer = Layer.effect(
   }),
 )
 
-export const locationLayer = layer.pipe(Layer.provide(Config.locationLayer))
-
-export const node = makeLocationNode({ service: Service, layer, deps: [EventV2.node, Location.node, Config.node] })
+export const node = makeLocationNode({
+  service: Service,
+  layer,
+  deps: [EventV2.node, Location.node, Config.node, PtyStore.node],
+})

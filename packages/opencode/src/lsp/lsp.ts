@@ -13,6 +13,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { containsPath } from "@/project/instance-context"
 import { NonNegativeInt } from "@opencode-ai/core/schema"
 import { RuntimeFlags } from "@/effect/runtime-flags"
+import { InstanceTrust } from "@/project/instance-trust"
 import { LspEvent } from "@opencode-ai/schema/lsp-event"
 
 export const Event = LspEvent
@@ -141,9 +142,11 @@ const layer = Layer.effect(
     const config = yield* Config.Service
     const flags = yield* RuntimeFlags.Service
     const events = yield* EventV2Bridge.Service
+    const trust = yield* InstanceTrust.Service
 
     const state = yield* InstanceState.make<State>(
       Effect.fn("LSP.state")(function* (ctx) {
+        yield* (yield* trust.get()).check
         const cfg = yield* config.get()
 
         const servers: Record<string, LSPServer.Info> = {}
@@ -209,12 +212,15 @@ const layer = Layer.effect(
       const ctx = yield* InstanceState.context
       if (!containsPath(file, ctx)) return [] as LSPClient.Info[]
       const s = yield* InstanceState.get(state)
+      const guard = yield* trust.get()
+      if (guard.state() === "restricted") return []
       const clients = yield* Effect.promise(async () => {
         const extension = path.parse(file).ext || file
         const result: LSPClient.Info[] = []
         let updated = 0
 
         async function schedule(server: LSPServer.Info, root: string, key: string) {
+          if ((await Effect.runPromise(guard.check)) === "restricted") return undefined
           const handle = await server
             .spawn(root, ctx, flags)
             .then((value) => {
@@ -328,6 +334,7 @@ const layer = Layer.effect(
     const hasClients = Effect.fn("LSP.hasClients")(function* (file: string) {
       const ctx = yield* InstanceState.context
       const s = yield* InstanceState.get(state)
+      if ((yield* trust.get()).state() === "restricted") return false
       return yield* Effect.promise(async () => {
         const extension = path.parse(file).ext || file
         for (const server of Object.values(s.servers)) {
@@ -501,7 +508,7 @@ export * as Diagnostic from "./diagnostic"
 export const node = LayerNode.make({
   service: Service,
   layer: layer,
-  deps: [Config.node, RuntimeFlags.node, FSUtil.node, EventV2Bridge.node],
+  deps: [Config.node, RuntimeFlags.node, FSUtil.node, EventV2Bridge.node, InstanceTrust.node],
 })
 
 export * as LSP from "./lsp"

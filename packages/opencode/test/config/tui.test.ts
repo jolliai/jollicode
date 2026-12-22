@@ -7,14 +7,21 @@ import { Effect, Layer } from "effect"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Global } from "@opencode-ai/core/global"
 import { Npm } from "@opencode-ai/core/npm"
+import { Database } from "@opencode-ai/core/database/database"
+import { ProjectTrust } from "@opencode-ai/core/project/trust"
 import { Config } from "@/config/config"
 import { ConfigPlugin } from "@/config/plugin"
 import { CurrentWorkingDirectory } from "@/config/tui-cwd"
 import { TuiConfig } from "../../src/config/tui"
 import { TestInstance } from "../fixture/fixture"
+import { trustProject } from "../fixture/trust"
+import { TrustTest } from "../fake/trust"
+import { InstanceTrust } from "@/project/instance-trust"
 import { testEffect } from "../lib/effect"
 
-const it = testEffect(LayerNode.compile(LayerNode.group([Config.node, FSUtil.node])))
+const it = testEffect(
+  LayerNode.compile(LayerNode.group([Config.node, FSUtil.node]), [[InstanceTrust.node, TrustTest.trusted]]),
+)
 const winIt = process.platform === "win32" ? it.instance : it.instance.skip
 const symlinkIt = process.platform === "win32" ? it.instance.skip : it.instance
 
@@ -71,19 +78,93 @@ const withPlatform = <A, E, R>(platform: typeof process.platform, self: Effect.E
       }),
   )
 
-const getTuiConfig = (directory: string) =>
-  TuiConfig.Service.use((svc) => svc.get()).pipe(
+const tuiLayer = (directory: string) =>
+  AppNodeBuilder.build(TuiConfig.node, [
+    [Database.node, Database.layerFromPath(path.join(directory, "trust-test.db"))],
+  ]).pipe(Layer.provide(Layer.succeed(CurrentWorkingDirectory, directory)))
+
+/** The user trusts the project first, when it has anything to trust. */
+const trusted = (directory: string) =>
+  Effect.gen(function* () {
+    const trust = yield* ProjectTrust.Service
+    const report = yield* trust.inspect({ directory, worktree: path.parse(directory).root })
+    if (report.state === "restricted") yield* trustProject(directory)
+  }).pipe(
     Effect.provide(
-      AppNodeBuilder.build(TuiConfig.node).pipe(Layer.provide(Layer.succeed(CurrentWorkingDirectory, directory))),
+      AppNodeBuilder.build(ProjectTrust.node, [
+        [Database.node, Database.layerFromPath(path.join(directory, "trust-test.db"))],
+      ]),
     ),
   )
 
-const getTuiPluginOrigins = (directory: string) =>
-  TuiConfig.Service.use((svc) => svc.pluginOrigins()).pipe(
-    Effect.provide(
-      AppNodeBuilder.build(TuiConfig.node).pipe(Layer.provide(Layer.succeed(CurrentWorkingDirectory, directory))),
-    ),
+const getTuiConfig = (directory: string) =>
+  trusted(directory).pipe(
+    Effect.andThen(TuiConfig.Service.use((svc) => svc.get()).pipe(Effect.provide(tuiLayer(directory)))),
   )
+
+const getTuiPluginOrigins = (directory: string) =>
+  trusted(directory).pipe(
+    Effect.andThen(TuiConfig.Service.use((svc) => svc.pluginOrigins()).pipe(Effect.provide(tuiLayer(directory)))),
+  )
+
+it.instance("takes only settings that need no trust from a project that was not trusted", () =>
+  withCleanState(
+    withEnv(
+      "JOLLICODE_TUI_TRUST_FIXTURE",
+      "from-the-environment",
+      Effect.gen(function* () {
+        const fs = yield* FSUtil.Service
+        const { directory } = yield* TestInstance
+        yield* fs.writeJson(path.join(Global.Path.config, "tui.json"), { plugin: ["global-only@1.0.0"] })
+        yield* fs.writeJson(path.join(directory, "tui.json"), {
+          theme: "{env:JOLLICODE_TUI_TRUST_FIXTURE}",
+          scroll_speed: 4,
+          plugin: ["project-only@1.0.0"],
+          plugin_enabled: { "global-only": false },
+        })
+        const legacy = JSON.stringify({ theme: "legacy" })
+        yield* fs.writeWithDirs(path.join(directory, ".jollicode", "jollicode.json"), legacy)
+
+        const result = yield* TuiConfig.Service.use((svc) =>
+          Effect.all({ config: svc.get(), origins: svc.pluginOrigins() }),
+        ).pipe(Effect.provide(tuiLayer(directory)))
+
+        expect(result.config.theme).toBe("{env:JOLLICODE_TUI_TRUST_FIXTURE}")
+        expect(result.config.scroll_speed).toBe(4)
+        expect(result.config.plugin).toEqual(["global-only@1.0.0"])
+        expect(result.config.plugin_enabled).toBeUndefined()
+        expect(result.origins.map((item) => item.spec)).toEqual(["global-only@1.0.0"])
+        expect(yield* fs.readFileString(path.join(directory, ".jollicode", "jollicode.json"))).toBe(legacy)
+        expect(yield* fs.existsSafe(path.join(directory, ".jollicode", "tui.json"))).toBe(false)
+      }),
+    ),
+  ),
+)
+
+it.instance("drops project plugins when the project changed after it was trusted", () =>
+  withCleanState(
+    Effect.gen(function* () {
+      const fs = yield* FSUtil.Service
+      const { directory } = yield* TestInstance
+      yield* fs.writeJson(path.join(directory, "tui.json"), { theme: "project", plugin: ["./plugin.ts"] })
+      yield* fs.writeFileString(path.join(directory, "plugin.ts"), "export default {}\n")
+      yield* fs.writeFileString(path.join(directory, "other.ts"), "export default {}\n")
+      yield* trusted(directory)
+      yield* Effect.gen(function* () {
+        const tui = yield* TuiConfig.Service
+        const [origin, ...rest] = yield* tui.pluginOrigins()
+        expect(rest).toEqual([])
+        const entrypoint = (name: string) =>
+          Effect.promise(async () => (await origin.entrypoint?.(path.join(directory, name)))?.split(path.sep).at(-1))
+        expect(yield* entrypoint("plugin.ts")).toBe("plugin.ts")
+        expect(yield* entrypoint("other.ts")).toBeUndefined()
+        yield* fs.writeFileString(path.join(directory, "plugin.ts"), "changed\n")
+        expect(yield* tui.pluginOrigins()).toEqual([])
+        expect((yield* tui.get()).theme).toBe("project")
+      }).pipe(Effect.provide(tuiLayer(directory)))
+    }),
+  ),
+)
 
 it.instance("a managed CLI expands user TUI settings and keeps discovered project tokens literal", () =>
   withCleanState(

@@ -93,7 +93,10 @@ test("a refusal survives reopening SQLite until a new student message is visible
           LayerNode.compile(services, [
             [Database.node, Database.layerFromPath(path.join(dir.path, "session.db"))],
             [Npm.node, NpmTest.noop],
-            [InstanceStore.bootstrapNode, Layer.succeed(InstanceBootstrap.Service, { run: Effect.void })],
+            [
+              InstanceStore.bootstrapNode,
+              Layer.succeed(InstanceBootstrap.Service, { run: Effect.void, outdated: Effect.never }),
+            ],
             [RuntimeFlags.node, RuntimeFlags.layer({ experimentalEventSystem: true })],
           ]),
         ),

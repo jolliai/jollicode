@@ -6,8 +6,10 @@ import { LSP } from "@/lsp/lsp"
 import * as LSPServer from "@/lsp/server"
 import { TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
-const it = testEffect(LayerNode.compile(LSP.node))
+const it = testEffect(LayerNode.compile(LSP.node, [[InstanceTrust.node, TrustTest.trusted]]))
 
 describe("LSP service lifecycle", () => {
   let spawnSpy: ReturnType<typeof spyOn>

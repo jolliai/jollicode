@@ -33,3 +33,17 @@ export const ProjectDirectoryTable = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.project_id, table.directory] })],
 )
+
+/** Not tied to `project`: another directory can produce the same project ID, so an ID cannot carry trust. */
+export const ProjectTrustTable = sqliteTable(
+  "project_trust",
+  {
+    root: DatabasePath.absoluteColumn().notNull(),
+    fingerprint: text().notNull(),
+    decision: text().$type<"trusted" | "declined">().notNull(),
+    time_created: integer()
+      .notNull()
+      .$default(() => Date.now()),
+  },
+  (table) => [primaryKey({ columns: [table.root, table.fingerprint] })],
+)

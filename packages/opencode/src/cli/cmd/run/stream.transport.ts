@@ -15,6 +15,7 @@
 // The tick counter prevents stale idle events from resolving the wrong turn.
 // We also re-check live session status before resolving an idle event so a
 // delayed idle from an older turn cannot complete a newer busy turn.
+import { APPROVER_HEADER } from "@opencode-ai/core/permission/approver-header"
 import type { Event, GlobalEvent, OpencodeClient } from "@opencode-ai/sdk/v2"
 import { Context, Deferred, Effect, Exit, Layer, Scope, Stream } from "effect"
 import { makeRuntime } from "@/effect/run-service"
@@ -448,6 +449,8 @@ function createLayer(input: StreamInput) {
             Effect.promise(() =>
               input.sdk.global.event({
                 signal: abort.signal,
+                // Requests of other sessions are not shown here.
+                headers: { [APPROVER_HEADER]: input.sessionID },
               }),
             ),
             (events) =>

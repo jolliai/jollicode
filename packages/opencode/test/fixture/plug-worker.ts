@@ -84,6 +84,8 @@ async function main() {
   if (!ok) {
     throw new Error("Plug task failed")
   }
+  // As the real program ends. The database of trusted projects would keep the process running.
+  process.exit()
 }
 
 await main().catch((err) => {

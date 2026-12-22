@@ -25,6 +25,8 @@ import { tmpdir, withTestInstance } from "../fixture/fixture"
 import fs from "fs/promises"
 import os from "os"
 import path from "path"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
 /**
  * The Jolli lockdown is the shipped product's, not the library's, so it only appears when the
@@ -93,6 +95,7 @@ function layerWith(
   npm = NpmTest.noop,
 ) {
   return LayerNode.compile(LayerNode.group([Config.node, FSUtil.node, Env.node, CrossSpawnSpawner.node]), [
+    [InstanceTrust.node, TrustTest.trusted],
     [JolliSession.node, session],
     [Auth.node, auth],
     [Account.node, AccountTest.empty],
@@ -468,7 +471,8 @@ describe("Jolli lockdown", () => {
   test("ignores a stored well-known login under lockdown", async () => {
     process.env["JOLLICODE_LOCKDOWN"] = "1"
     const wellknownAuth = Layer.mock(Auth.Service)({
-      all: () => Effect.succeed({ "https://corp.example": { type: "wellknown" as const, key: "CORP_TOKEN", token: "t" } }),
+      all: () =>
+        Effect.succeed({ "https://corp.example": { type: "wellknown" as const, key: "CORP_TOKEN", token: "t" } }),
     })
     const config = await loadConfig(signedOut, undefined, wellknownAuth)
     expect(config.enabled_providers).toEqual(enabledJolliProviders)

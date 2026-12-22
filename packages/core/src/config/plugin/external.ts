@@ -12,6 +12,8 @@ import { Location } from "../../location"
 import { Npm } from "../../npm"
 import { define } from "../../plugin/internal"
 import { PluginPromise } from "../../plugin/promise"
+import { ProjectTrustContent } from "../../project/trust-content"
+import { LocationTrust } from "../../project/trust-location"
 
 const PluginModule = Schema.Struct({
   default: Schema.Union([
@@ -39,10 +41,11 @@ export const Plugin = define({
     const fs = yield* FSUtil.Service
     const location = yield* Location.Service
     const npm = yield* Npm.Service
+    const trust = yield* LocationTrust.Service
     yield* Effect.gen(function* () {
-      const configured: { package: string; options?: Record<string, any> }[] = []
+      const configured: { package: string; options?: Record<string, any>; project: boolean }[] = []
 
-      for (const entry of yield* config.entries()) {
+      for (const entry of yield* config.entries({ check: true })) {
         if (entry.type === "document") {
           const directory = entry.path ? path.dirname(entry.path) : location.directory
           for (const item of entry.info.plugins ?? []) {
@@ -54,7 +57,7 @@ export const Plugin = define({
               }
               return ref.package
             })()
-            configured.push({ package: packageName, options: ref.options })
+            configured.push({ package: packageName, options: ref.options, project: entry.trust !== undefined })
           }
         }
 
@@ -69,15 +72,23 @@ export const Plugin = define({
             })
             .pipe(Effect.orElseSucceed(() => []))
           files.sort()
-          for (const file of files) configured.push({ package: file })
+          for (const file of files) configured.push({ package: file, project: entry.trust !== undefined })
         }
       }
 
       for (const ref of configured) {
         yield* Effect.gen(function* () {
-          const entrypoint = path.isAbsolute(ref.package)
-            ? pathToFileURL(ref.package).href
-            : (yield* npm.add(ref.package)).entrypoint
+          // Installing or importing the ones before took time, so the project may no longer be what was trusted.
+          if (ref.project && !(yield* config.entries({ check: true })).some((entry) => entry.trust === "trusted"))
+            return
+          const entrypoint = yield* Effect.gen(function* () {
+            if (!path.isAbsolute(ref.package)) return (yield* npm.add(ref.package)).entrypoint
+            if (!ref.project) return pathToFileURL(ref.package).href
+            const content = trust.report().content
+            const file = content && (yield* Effect.promise(() => ProjectTrustContent.entrypoint(content, ref.package)))
+            if (file) return pathToFileURL(file).href
+            yield* Effect.logWarning("plugin is not part of what the user trusted", { path: ref.package })
+          })
           if (!entrypoint) return
 
           const mod = yield* Effect.promise(() => import(entrypoint))

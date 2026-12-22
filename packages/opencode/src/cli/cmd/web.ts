@@ -6,6 +6,7 @@ import { Flag } from "@opencode-ai/core/flag/flag"
 import open from "open"
 import { networkInterfaces } from "os"
 import { Brand } from "@opencode-ai/core/brand"
+import { TrustNotice } from "@/project/trust-notice"
 
 function getNetworkIPs() {
   const nets = networkInterfaces()
@@ -41,6 +42,7 @@ export const WebCommand = effectCmd({
     if (!Flag.OPENCODE_SERVER_PASSWORD) {
       UI.println(UI.Style.TEXT_WARNING_BOLD + "!  JOLLICODE_SERVER_PASSWORD is not set; server is unsecured.")
     }
+    TrustNotice.enable()
     const opts = yield* resolveNetworkOptions(args)
     const server = yield* Effect.promise(() => Server.listen(opts))
     UI.empty()

@@ -10,6 +10,7 @@ import { Language, type Node } from "web-tree-sitter"
 
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Flag } from "@opencode-ai/core/flag/flag"
+import { Confinement } from "@opencode-ai/core/project/confinement"
 import { fileURLToPath } from "url"
 import { Config } from "@/config/config"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -282,7 +283,8 @@ const ask = Effect.fn("ShellTool.ask")(function* (ctx: Tool.Context, scan: Scan,
     })
   }
 
-  if (scan.patterns.size === 0 && !Flag.JOLLICODE_MANAGED_CLI) return
+  const confined = Flag.JOLLICODE_MANAGED_CLI || Confinement.confines((yield* InstanceState.context).directory)
+  if (scan.patterns.size === 0 && !confined) return
   yield* ctx.ask({
     permission: ShellID.ToolID,
     patterns: scan.patterns.size === 0 ? [input.command] : Array.from(scan.patterns),
@@ -685,6 +687,10 @@ export const ShellTool = Tool.define(
                   yield* ask(ctx, scan, params)
                 }),
               )
+              // The command was read for a shell that a project chose, which may have lost its trust while the user was asked.
+              if ((yield* config.get()).shell !== cfg.shell) {
+                throw new Error("The settings for this project changed. Run the command again if it is still needed.")
+              }
 
               return yield* run(
                 {

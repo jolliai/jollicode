@@ -4,10 +4,15 @@ import { InstanceState } from "@/effect/instance-state"
 import { Wildcard } from "@opencode-ai/core/util/wildcard"
 import { Deferred, Effect, Layer, Context } from "effect"
 import os from "os"
+import { Approver } from "@opencode-ai/core/permission/approver"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
+import { SessionStore } from "@opencode-ai/core/session/store"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { HAND_IN_PERMISSIONS } from "@opencode-ai/core/jolli/assignment"
 import { Flag } from "@opencode-ai/core/flag/flag"
+import { Config } from "@/config/config"
+import { InstanceTrust } from "@/project/instance-trust"
+import { ShellID } from "@/tool/shell/id"
 
 export const Event = PermissionV1.Event
 
@@ -30,12 +35,21 @@ export const AskShown = Symbol("AskShown")
  */
 export const CodeModeChild = Symbol("CodeModeChild")
 
-export type AskInput = PermissionV1.AskInput & {
+/** Attached by a tool call, which is told by this signal, not by an interrupt, that the user stopped the reply. */
+export const AskStopped = Symbol("AskStopped")
+
+export type AskInput = Omit<PermissionV1.AskInput, "ruleset"> & {
+  /**
+   * An effect when the rules come from an agent: a project may have lost its trust since the caller read them, and what
+   * the project allowed ends with it.
+   */
+  readonly ruleset: PermissionV1.Ruleset | Effect.Effect<PermissionV1.Ruleset>
   [BuiltInExternalDirectory]?: {
     grant: string
     aliases: ReadonlyMap<string, string>
   }
   [AskShown]?: () => void
+  [AskStopped]?: AbortSignal
   [CodeModeChild]?: string
 }
 
@@ -56,9 +70,11 @@ export function rejectedAtShutdown(error: unknown): boolean {
   return error instanceof PermissionV1.RejectedError && closedAtShutdown.has(error)
 }
 
+type Refusal = PermissionV1.RejectedError | PermissionV1.CorrectedError | PermissionV1.UnansweredError
+
 interface PendingEntry {
   info: PermissionV1.Request
-  deferred: Deferred.Deferred<void, PermissionV1.RejectedError | PermissionV1.CorrectedError>
+  deferred: Deferred.Deferred<void, Refusal>
   onceOnly: boolean
 }
 
@@ -77,18 +93,26 @@ function evaluateRule(
   alias: string | undefined,
   ruleset: PermissionV1.Ruleset,
 ): PermissionV1.Rule {
-  return (
-    ruleset.findLast(
-      (rule) =>
-        Wildcard.match(permission, rule.permission) &&
-        (Wildcard.match(pattern, rule.pattern) || (alias !== undefined && Wildcard.match(alias, rule.pattern))),
-    ) ?? {
-      action: "ask",
-      permission,
-      pattern: "*",
-    }
+  return lastMatch(permission, pattern, alias, ruleset) ?? { action: "ask", permission, pattern: "*" }
+}
+
+function lastMatch(permission: string, pattern: string, alias: string | undefined, ruleset: PermissionV1.Ruleset) {
+  return ruleset.findLast(
+    (rule) =>
+      Wildcard.match(permission, rule.permission) &&
+      (Wildcard.match(pattern, rule.pattern) || (alias !== undefined && Wildcard.match(alias, rule.pattern))),
   )
 }
+
+/** Interrupts once the signal is given. */
+const stopped = (signal: AbortSignal | undefined) =>
+  Effect.callback<never>((resume) => {
+    if (!signal) return
+    const stop = () => resume(Effect.interrupt)
+    if (signal.aborted) return stop()
+    signal.addEventListener("abort", stop, { once: true })
+    return Effect.sync(() => signal.removeEventListener("abort", stop))
+  })
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Permission") {}
 
@@ -96,6 +120,9 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const events = yield* EventV2Bridge.Service
+    const config = yield* Config.Service
+    const trust = yield* InstanceTrust.Service
+    const sessions = yield* SessionStore.Service
     const state = yield* InstanceState.make<State>(
       Effect.fn("Permission.state")(function* (ctx) {
         void ctx
@@ -103,6 +130,16 @@ const layer = Layer.effect(
           pending: new Map<PermissionV1.ID, PendingEntry>(),
           approved: [],
         }
+
+        // What the user is asked now, a project may have caused that is not trusted any more.
+        yield* (yield* trust.get()).lost.pipe(
+          Effect.andThen(
+            Effect.suspend(() =>
+              Effect.forEach([...state.pending.values()], (item) => refuse(state, item), { discard: true }),
+            ),
+          ),
+          Effect.forkScoped,
+        )
 
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
@@ -119,10 +156,32 @@ const layer = Layer.effect(
       }),
     )
 
+    /** Ends a request without an answer from the user. */
+    const refuse = Effect.fnUntraced(function* (
+      state: State,
+      item: PendingEntry,
+      error: Refusal = new PermissionV1.RejectedError(),
+    ) {
+      if (!state.pending.delete(item.info.id)) return
+      yield* events.publish(Event.Replied, {
+        sessionID: item.info.sessionID,
+        requestID: item.info.id,
+        reply: "reject",
+      })
+      yield* Deferred.fail(item.deferred, error)
+    })
+
     const ask = Effect.fn("Permission.ask")(function* (input: AskInput) {
-      const { approved, pending } = yield* InstanceState.get(state)
-      const { ruleset, ...request } = input
-      const onceOnly = Flag.JOLLICODE_MANAGED_CLI && PermissionV1.isManagedPermission(request.permission)
+      const current = yield* InstanceState.get(state)
+      const { approved, pending } = current
+      const guard = yield* trust.get()
+      const restricted = (yield* guard.recorded) === "restricted"
+      const { ruleset: rules, ...request } = input
+      const ruleset = Effect.isEffect(rules) ? yield* rules : rules
+      const project = restricted ? restrictions(yield* config.get()) : []
+      // A shell command can do anything the user can, so in a restricted project no earlier answer covers it.
+      const untrusted = restricted && request.permission === ShellID.ToolID
+      const onceOnly = (Flag.JOLLICODE_MANAGED_CLI && PermissionV1.isManagedPermission(request.permission)) || untrusted
       const builtIn =
         onceOnly && request.permission === "external_directory" ? input[BuiltInExternalDirectory] : undefined
       const builtInGranted =
@@ -143,16 +202,29 @@ const layer = Layer.effect(
           pattern: logged(request.permission, pattern),
           action: rule,
         })
-        if (rule.action === "deny") {
+        const limit = lastMatch(request.permission, pattern, undefined, project)?.action
+        if (rule.action === "deny" || limit === "deny") {
           return yield* new PermissionV1.DeniedError({
-            ruleset: ruleset.filter((rule) => Wildcard.match(request.permission, rule.permission)),
+            ruleset: [...ruleset, ...project].filter((rule) => Wildcard.match(request.permission, rule.permission)),
           })
         }
-        if (rule.action === "allow" && (!onceOnly || (builtInGranted && alias !== undefined))) continue
+        const remembered = lastMatch(request.permission, pattern, undefined, approved) !== undefined
+        if (
+          rule.action === "allow" &&
+          (limit !== "ask" || remembered) &&
+          (!onceOnly || (builtInGranted && alias !== undefined))
+        )
+          continue
         needsAsk = true
       }
 
       if (!needsAsk) return
+      const directory = (yield* InstanceState.context).directory
+      const parent = untrusted ? (yield* sessions.get(request.sessionID))?.parentID : undefined
+      const asked = { directory, sessions: parent ? [request.sessionID, parent] : [request.sessionID] }
+      if (untrusted && !(yield* Approver.present(asked))) {
+        return yield* new PermissionV1.UnansweredError({ reason: Approver.REFUSED })
+      }
 
       const id = request.id ?? PermissionV1.ID.ascending()
       const info: PermissionV1.Request = {
@@ -160,7 +232,11 @@ const layer = Layer.effect(
         sessionID: request.sessionID,
         permission: request.permission,
         patterns,
-        metadata: onceOnly ? { ...request.metadata, requireExplicitApproval: true } : request.metadata,
+        metadata: {
+          ...request.metadata,
+          ...(onceOnly ? { requireExplicitApproval: true } : {}),
+          ...(untrusted ? { untrustedProject: true } : {}),
+        },
         always: onceOnly ? [] : request.always,
         tool: request.tool,
       }
@@ -170,12 +246,33 @@ const layer = Layer.effect(
         patterns: info.patterns.map((pattern) => logged(info.permission, pattern)),
       })
 
-      const deferred = yield* Deferred.make<void, PermissionV1.RejectedError | PermissionV1.CorrectedError>()
-      pending.set(id, { info, deferred, onceOnly })
+      const deferred = yield* Deferred.make<void, Refusal>()
+      const item: PendingEntry = { info, deferred, onceOnly }
+      pending.set(id, item)
       input[AskShown]?.()
       yield* events.publish(Event.Asked, info)
+      const answer = Deferred.await(deferred)
       return yield* Effect.ensuring(
-        Deferred.await(deferred),
+        (untrusted
+          ? answer.pipe(
+              Effect.raceFirst(
+                Approver.absent(asked).pipe(
+                  Effect.andThen(refuse(current, item, new PermissionV1.UnansweredError({ reason: Approver.REFUSED }))),
+                  Effect.andThen(answer),
+                ),
+              ),
+              Effect.raceFirst(stopped(input[AskStopped])),
+              // The reply was stopped. The clients still show the request.
+              Effect.onInterrupt(() => refuse(current, item)),
+            )
+          : answer
+        ).pipe(
+          // The answer may have taken long. Trust can be gone by now.
+          Effect.andThen(guard.recorded),
+          Effect.flatMap((state) =>
+            state === "restricted" && !restricted ? Effect.fail(new PermissionV1.RejectedError()) : Effect.void,
+          ),
+        ),
         Effect.sync(() => {
           pending.delete(id)
         }),
@@ -290,23 +387,45 @@ export function merge(...rulesets: PermissionV1.Ruleset[]): PermissionV1.Rule[] 
   return rulesets.flat()
 }
 
-export function disabled(tools: string[], ruleset: PermissionV1.Ruleset): Set<string> {
+/**
+ * The rules of a project that the user did not trust. They have to be judged on their own: the last match wins, so among
+ * the user's rules a project's `allow` would replace them.
+ */
+export function restrictions(config: { readonly project_permission?: ConfigPermissionV1.Info }) {
+  return fromConfig(config.project_permission ?? {})
+}
+
+export function disabled(
+  tools: string[],
+  ruleset: PermissionV1.Ruleset,
+  restrictions: PermissionV1.Ruleset = [],
+): Set<string> {
   const edits = ["edit", "write", "apply_patch"]
   const reads = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]
   return new Set(
     tools.filter((tool) => {
       const permission = edits.includes(tool) ? "edit" : reads.includes(tool) ? "read" : tool
-      const rule = ruleset.findLast((rule) => Wildcard.match(permission, rule.permission))
-      return rule?.pattern === "*" && rule.action === "deny"
+      return [ruleset, restrictions].some((rules) => {
+        const rule = rules.findLast((rule) => Wildcard.match(permission, rule.permission))
+        return rule?.pattern === "*" && rule.action === "deny"
+      })
     }),
   )
 }
 
-export function visibleTools<T>(tools: Record<string, T>, ruleset: PermissionV1.Ruleset): Record<string, T> {
-  const hidden = disabled(Object.keys(tools), ruleset)
+export function visibleTools<T>(
+  tools: Record<string, T>,
+  ruleset: PermissionV1.Ruleset,
+  restrictions: PermissionV1.Ruleset = [],
+): Record<string, T> {
+  const hidden = disabled(Object.keys(tools), ruleset, restrictions)
   return Object.fromEntries(Object.entries(tools).filter(([name]) => !hidden.has(name)))
 }
 
-export const node = LayerNode.make({ service: Service, layer: layer, deps: [EventV2Bridge.node] })
+export const node = LayerNode.make({
+  service: Service,
+  layer: layer,
+  deps: [EventV2Bridge.node, Config.node, InstanceTrust.node, SessionStore.node],
+})
 
 export * as Permission from "."

@@ -7,15 +7,12 @@ import { AgentV2 } from "../../agent"
 import { Config } from "../../config"
 import { ConfigAgent } from "../agent"
 import { ConfigMarkdown } from "../markdown"
+import { ConfigPermissions } from "../permissions"
 import { FSUtil } from "../../fs-util"
 import { ModelV2 } from "../../model"
 import { ConfigAgentV1 } from "../../v1/config/agent"
 import { ConfigMigrateV1 } from "../../v1/config/migrate"
 import { Global } from "../../global"
-import { PermissionV2 } from "../../permission"
-import type { LocationMutation } from "../../location-mutation"
-import type { ReadTool } from "../../tool/read"
-import type { EditTool } from "../../tool/edit"
 
 const legacySources = [
   { pattern: "{agent,agents}/**/*.md", primary: false },
@@ -24,11 +21,6 @@ const legacySources = [
 const decodeAgent = Schema.decodeUnknownOption(ConfigAgent.Info)
 const decodeLegacyAgent = Schema.decodeUnknownOption(ConfigAgentV1.Info)
 const decodeConfig = Schema.decodeUnknownOption(Config.Info)
-type PathAction =
-  | LocationMutation.ExternalDirectoryAuthorization["action"]
-  | typeof ReadTool.name
-  | typeof EditTool.name
-const pathActions = ["external_directory", "read", "edit"] as const satisfies readonly PathAction[]
 const agentKeys = new Set([
   "model",
   "variant",
@@ -51,8 +43,10 @@ export const Plugin = define({
     const global = yield* Global.Service
     yield* ctx.agent.transform(
       Effect.fn(function* (draft) {
-        const documents = yield* Effect.forEach(yield* config.entries(), (entry) => {
+        const documents = yield* Effect.forEach(yield* config.entries({ check: true }), (entry) => {
           if (entry.type === "document") return Effect.succeed([entry])
+          // An agent makes a project need trust, so this file was added after the project was checked.
+          if (entry.trust === "plain") return Effect.succeed([])
           return Effect.gen(function* () {
             const files = yield* discover(fs, entry.path)
             return yield* Effect.forEach(files, (file) =>
@@ -67,7 +61,7 @@ export const Plugin = define({
             )
           })
         }).pipe(Effect.map((documents) => documents.flat()))
-        const permissions = expandPermissions(
+        const permissions = ConfigPermissions.expand(
           documents.flatMap((document) => document.info.permissions ?? []),
           global.home,
         )
@@ -106,7 +100,7 @@ export const Plugin = define({
               if (item.color !== undefined) agent.color = item.color
               if (item.steps !== undefined) agent.steps = item.steps
               if (item.permissions !== undefined) {
-                agent.permissions.push(...expandPermissions(item.permissions, global.home))
+                agent.permissions.push(...ConfigPermissions.expand(item.permissions, global.home))
               }
             })
           }
@@ -115,27 +109,6 @@ export const Plugin = define({
     )
   }),
 })
-
-function expandPermissions(rules: PermissionV2.Ruleset, home: string): PermissionV2.Ruleset {
-  // Expand only resources tools resolve as filesystem paths. Bash resources are raw shell text:
-  // rewriting `$HOME/private/**` would miss `$HOME/private/key`, and safe expansion needs shell-aware parsing.
-  return rules.map((rule) =>
-    isPathAction(rule.action) ? { ...rule, resource: expandHome(rule.resource, home) } : rule,
-  )
-}
-
-function isPathAction(action: string): action is PathAction {
-  return pathActions.some((item) => item === action)
-}
-
-function expandHome(resource: string, home: string) {
-  if (resource.startsWith("~/")) return home + resource.slice(1)
-  if (resource === "~") return home
-  if (resource === "$HOME") return home
-  if (resource.startsWith("$HOME/")) return home + resource.slice(5)
-  if (resource.startsWith("$HOME\\")) return home + resource.slice(5)
-  return resource
-}
 
 function discover(fs: FSUtil.Interface, directory: string) {
   return Effect.forEach(legacySources, (source) =>

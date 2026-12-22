@@ -1,6 +1,7 @@
 import { HAND_IN_ELSEWHERE, isNeverAutoApproved } from "@opencode-ai/core/jolli/assignment"
 import { courseBindingOf } from "@opencode-ai/core/jolli/binding"
 import { Flag } from "@opencode-ai/core/flag/flag"
+import { Approver } from "@opencode-ai/core/permission/approver"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Brand } from "@opencode-ai/core/brand"
@@ -31,6 +32,7 @@ import { FormatError, FormatUnknownError } from "../error"
 import { INTERACTIVE_INPUT_ERROR, resolveInteractiveStdin } from "./run/runtime.stdin"
 import { RunCourseSession } from "./run/course-session"
 import { RunToolActivityNotice } from "./run/tool-activity-notice"
+import { TrustNotice } from "@/project/trust-notice"
 
 type ModelInput = Parameters<OpencodeClient["session"]["prompt"]>[0]["model"]
 
@@ -288,6 +290,7 @@ export const RunCommand = effectCmd({
     const agentSvc = yield* Agent.Service
     const flags = yield* RuntimeFlags.Service
     const localInstance = yield* InstanceRef
+    TrustNotice.enable()
     const context = yield* Effect.context()
     yield* Effect.promise(async () => {
       const rawMessage = [...args.message, ...(args["--"] || [])].join(" ")
@@ -957,6 +960,7 @@ export const RunCommand = effectCmd({
                 await client.permission.reply({
                   requestID: permission.id,
                   reply: "reject",
+                  ...(PermissionV1.isUntrusted(permission) ? { message: Approver.REFUSED } : {}),
                 })
               }
             }

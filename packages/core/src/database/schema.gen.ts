@@ -197,6 +197,15 @@ export default {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`project_trust\` (
+          \`root\` text NOT NULL,
+          \`fingerprint\` text NOT NULL,
+          \`decision\` text NOT NULL,
+          \`time_created\` integer NOT NULL,
+          CONSTRAINT \`project_trust_pk\` PRIMARY KEY(\`root\`, \`fingerprint\`)
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`message\` (
           \`id\` text PRIMARY KEY,
           \`session_id\` text NOT NULL,

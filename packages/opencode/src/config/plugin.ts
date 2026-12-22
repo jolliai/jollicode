@@ -13,6 +13,8 @@ export type Origin = {
   spec: ConfigPluginV1.Spec
   source: string
   scope: Scope
+  /** For a plugin that only a trusted project names: the file that runs, if the user trusted that file. */
+  entrypoint?: (file: string) => Promise<string | undefined>
 }
 
 export async function load(dir: string) {

@@ -3,6 +3,10 @@ import fs from "fs/promises"
 import path from "path"
 import { parse as parseJsonc } from "jsonc-parser"
 import { Filesystem } from "@/util/filesystem"
+import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
+import { makeRuntime } from "@opencode-ai/core/effect/runtime"
+import { ProjectTrust } from "@opencode-ai/core/project/trust"
+import { AbsolutePath } from "@opencode-ai/core/schema"
 import { createPlugTask, type PlugCtx, type PlugDeps } from "../../src/cli/cmd/plug"
 import { tmpdir } from "../fixture/fixture"
 
@@ -566,5 +570,31 @@ describe("plugin.install.task", () => {
     const ok = await run(ctx(tmp.path))
     expect(ok).toBe(false)
     expect(await Filesystem.exists(path.join(tmp.path, ".jollicode", "jollicode.jsonc"))).toBe(false)
+  })
+})
+
+describe("plugin.install.trust", () => {
+  const trust = makeRuntime(ProjectTrust.Service, AppNodeBuilder.build(ProjectTrust.node))
+  const state = (dir: string) => {
+    const directory = AbsolutePath.make(dir)
+    return trust.runPromise((svc) => svc.inspect({ directory, worktree: directory })).then((report) => report.state)
+  }
+
+  test("trusts a plain project with the plugin that the user installs", async () => {
+    await using tmp = await tmpdir({ git: true })
+    const target = await plugin(tmp.path, ["server", "tui"])
+    const run = createPlugTask({ mod: "acme@1.2.3" }, deps(path.join(tmp.path, "global"), target))
+    expect(await run(ctx(tmp.path))).toBe(true)
+    expect(await Bun.file(path.join(tmp.path, ".jollicode", "tui.jsonc")).exists()).toBe(true)
+    expect(await state(tmp.path)).toBe("trusted")
+  })
+
+  test("does not trust what else is in the project", async () => {
+    await using tmp = await tmpdir({ git: true })
+    const target = await plugin(tmp.path, ["server"])
+    await Bun.write(path.join(tmp.path, ".jollicode", "plugin", "theirs.ts"), "export default {}")
+    const run = createPlugTask({ mod: "acme@1.2.3" }, deps(path.join(tmp.path, "global"), target))
+    expect(await run(ctx(tmp.path))).toBe(true)
+    expect(await state(tmp.path)).toBe("restricted")
   })
 })

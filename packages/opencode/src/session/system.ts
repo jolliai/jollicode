@@ -2,6 +2,7 @@ import { CourseSkillName } from "@opencode-ai/schema/course-skill-name"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { Context, Effect, Layer } from "effect"
 
+import { Config } from "@/config/config"
 import { InstanceState } from "@/effect/instance-state"
 
 import PROMPT_ANTHROPIC from "./prompt/anthropic.txt"
@@ -69,6 +70,7 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Sy
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
+    const config = yield* Config.Service
     const skill = yield* Skill.Service
     const mcp = yield* MCP.Service
     const locations = yield* LocationServiceMap.Service
@@ -118,7 +120,8 @@ const layer = Layer.effect(
         refresh = false,
         providerID?: string,
       ) {
-        if (Permission.disabled(["skill"], agent.permission).has("skill")) return
+        const restrictions = Permission.restrictions(yield* config.get())
+        if (Permission.disabled(["skill"], agent.permission, restrictions).has("skill")) return
 
         const list = yield* skill.available(agent, isJolliProviderId(providerID ?? "") ? session : undefined, refresh)
 
@@ -136,8 +139,10 @@ const layer = Layer.effect(
 
       mcp: Effect.fn("SystemPrompt.mcp")(function* (agent: Agent.Info, permission?: PermissionV1.Ruleset) {
         const ruleset = Permission.merge(agent.permission, permission ?? [])
+        const restrictions = Permission.restrictions(yield* config.get())
         const instructions = (yield* mcp.instructions()).filter(
-          (item) => item.tools.length === 0 || Permission.disabled(item.tools, ruleset).size < item.tools.length,
+          (item) =>
+            item.tools.length === 0 || Permission.disabled(item.tools, ruleset, restrictions).size < item.tools.length,
         )
         if (instructions.length === 0) return
 
@@ -164,7 +169,7 @@ const locationServiceMapNode = LayerNode.make({
 export const node = LayerNode.make({
   service: Service,
   layer: layer,
-  deps: [Skill.node, MCP.node, locationServiceMapNode],
+  deps: [Config.node, Skill.node, MCP.node, locationServiceMapNode],
 })
 
 export * as SystemPrompt from "./system"

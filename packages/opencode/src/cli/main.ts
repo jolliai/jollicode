@@ -30,6 +30,7 @@ import { DbCommand } from "./cmd/db"
 import { errorMessage } from "../util/error"
 import { PluginCommand } from "./cmd/plug"
 import { LicensesCommand } from "./cmd/licenses"
+import { TrustCommand } from "./cmd/trust"
 import { Heap } from "./heap"
 import { JolliToolActivityExit } from "@opencode-ai/core/jolli/tool-activity-exit"
 
@@ -113,6 +114,7 @@ export async function main(input: { readonly lockdown: boolean }): Promise<void>
     .command(PrCommand)
     .command(SessionCommand)
     .command(PluginCommand)
+    .command(TrustCommand)
     .command(DbCommand)
     .command(LicensesCommand)
     .fail((msg, err) => {

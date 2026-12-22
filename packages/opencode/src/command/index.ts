@@ -1,13 +1,14 @@
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import path from "path"
-import { InstanceState } from "@/effect/instance-state"
 import { EffectBridge } from "@/effect/bridge"
 import type { InstanceContext } from "@/project/instance-context"
 import { Effect, Layer, Context, Schema } from "effect"
 import { Config } from "@/config/config"
 import { MCP } from "../mcp"
 import { Skill } from "../skill"
+import { InstanceTrust } from "@/project/instance-trust"
+import { isDeepEqual } from "remeda"
 import PROMPT_INITIALIZE from "./template/initialize.txt"
 import PROMPT_REVIEW from "./template/review.txt"
 import { LegacyEvent } from "@opencode-ai/schema/legacy-event"
@@ -17,6 +18,8 @@ import { JOLLI_MCP_SERVER } from "@opencode-ai/core/jolli/mcp"
 
 type State = {
   commands: Record<string, Info>
+  /** The commands that the project brings, with the skill each one was made from. */
+  project: Map<string, Skill.Info | undefined>
 }
 
 export const Event = {
@@ -51,6 +54,8 @@ export const Default = {
 export interface Interface {
   readonly get: (name: string) => Effect.Effect<Info | undefined>
   readonly list: () => Effect.Effect<Info[]>
+  /** Whether the project brings this command and the user did not trust it, or not in its present form. */
+  readonly untrusted: (name: string) => Effect.Effect<boolean>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Command") {}
@@ -61,12 +66,15 @@ const layer = Layer.effect(
     const config = yield* Config.Service
     const mcp = yield* MCP.Service
     const skill = yield* Skill.Service
+    const trust = yield* InstanceTrust.Service
 
     const init = Effect.fn("Command.state")(function* (ctx: InstanceContext) {
       const cfg = yield* config.get()
+      const own = (yield* config.getRestricted()).command ?? {}
       const managed = Flag.JOLLICODE_MANAGED_CLI
       const bridge = yield* EffectBridge.make()
       const commands: Record<string, Info> = {}
+      const project: State["project"] = new Map()
 
       commands[Default.INIT] = {
         name: Default.INIT,
@@ -91,6 +99,7 @@ const layer = Layer.effect(
       for (const [name, command] of Object.entries(cfg.command ?? {})) {
         if (CourseSkillName.isCourse(name)) continue
         if (managed && (name === Default.INIT || name === Default.REVIEW)) continue
+        if (!isDeepEqual(own[name], command)) project.set(name, undefined)
         commands[name] = {
           name,
           agent: command.agent,
@@ -109,6 +118,7 @@ const layer = Layer.effect(
       for (const [name, prompt] of Object.entries(mcpPrompts)) {
         if (CourseSkillName.isCourse(name)) continue
         if (managed && (prompt.client !== JOLLI_MCP_SERVER || commands[name])) continue
+        project.delete(name)
         commands[name] = {
           name,
           source: "mcp",
@@ -140,6 +150,7 @@ const layer = Layer.effect(
       for (const item of yield* skill.all()) {
         if (CourseSkillName.isCourse(item.name)) continue
         if (commands[item.name]) continue
+        if (yield* skill.fromProject(item.location)) project.set(item.name, item)
         const dir = item.location === "<built-in>" ? undefined : path.dirname(item.location)
         commands[item.name] = {
           name: item.name,
@@ -160,25 +171,46 @@ const layer = Layer.effect(
 
       return {
         commands,
+        project,
       }
     })
 
-    const state = yield* InstanceState.make<State>((ctx) => init(ctx))
+    const state = yield* InstanceTrust.follow(init)
 
     const get = Effect.fn("Command.get")(function* (name: string) {
-      const s = yield* InstanceState.get(state)
+      const s = yield* state
       return s.commands[name]
     })
 
     const list = Effect.fn("Command.list")(function* () {
-      const s = yield* InstanceState.get(state)
+      const s = yield* state
       return Object.values(s.commands)
     })
 
-    return Service.of({ get, list })
+    const untrusted = Effect.fn("Command.untrusted")(function* (name: string) {
+      const s = yield* state
+      if (!s.project.has(name)) return false
+      const guard = yield* trust.get()
+      const current = yield* guard.check
+      const item = s.project.get(name)
+      if (current === "restricted") return true
+      // Settings are read together with the check that they are trusted. Without that check, only a command that came
+      // from somewhere else, such as one of the user's plugins, may go on.
+      if (!item) return current !== "trusted" && (yield* config.projectAdditions()).commands.has(name)
+      if (current !== "trusted") return true
+      // Skills are read later, so compare them.
+      const file = guard.report().content?.files.find((file) => file.path === item.location)
+      return !file?.text.includes(item.content)
+    })
+
+    return Service.of({ get, list, untrusted })
   }),
 )
 
-export const node = LayerNode.make({ service: Service, layer: layer, deps: [Config.node, MCP.node, Skill.node] })
+export const node = LayerNode.make({
+  service: Service,
+  layer: layer,
+  deps: [Config.node, MCP.node, Skill.node, InstanceTrust.node],
+})
 
 export * as Command from "."

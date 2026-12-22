@@ -32,7 +32,10 @@ const it = testEffect(
       [RuntimeFlags.node, RuntimeFlags.layer({ experimentalWorkspaces: false })],
       [
         InstanceBootstrap.node,
-        Layer.succeed(InstanceBootstrap.Service, InstanceBootstrap.Service.of({ run: Effect.void })),
+        Layer.succeed(
+          InstanceBootstrap.Service,
+          InstanceBootstrap.Service.of({ run: Effect.void, outdated: Effect.never }),
+        ),
       ],
     ],
   ),

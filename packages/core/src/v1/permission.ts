@@ -17,6 +17,11 @@ export function requiresExplicitApproval(request: Partial<Pick<Request, "permiss
   )
 }
 
+/** The request is only made because the user did not trust the project. */
+export function isUntrusted(request: Partial<Pick<Request, "metadata">>) {
+  return request.metadata?.["untrustedProject"] === true
+}
+
 export class RejectedError extends Schema.TaggedErrorClass<RejectedError>()("PermissionRejectedError", {}) {
   override get message() {
     return "The user rejected permission to use this specific tool call."
@@ -43,4 +48,13 @@ export class NotFoundError extends Schema.TaggedErrorClass<NotFoundError>()("Per
   requestID: ID,
 }) {}
 
-export type Error = DeniedError | RejectedError | CorrectedError
+/** Nobody was there to ask, so nobody refused either. */
+export class UnansweredError extends Schema.TaggedErrorClass<UnansweredError>()("PermissionUnansweredError", {
+  reason: Schema.String,
+}) {
+  override get message() {
+    return this.reason
+  }
+}
+
+export type Error = DeniedError | RejectedError | CorrectedError | UnansweredError

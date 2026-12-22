@@ -22,7 +22,7 @@ import path from "path"
 import { Plugin } from "@/plugin"
 import { Skill } from "../skill"
 import { Effect, Context, Layer, Schema } from "effect"
-import { InstanceState } from "@/effect/instance-state"
+import { InstanceTrust } from "@/project/instance-trust"
 import * as Option from "effect/Option"
 import * as OtelTracer from "@effect/opentelemetry/Tracer"
 import { AbsolutePath, type DeepMutable } from "@opencode-ai/core/schema"
@@ -65,6 +65,11 @@ const GeneratedAgent = Schema.Struct({
 export interface Interface {
   readonly get: (agent: string) => Effect.Effect<Info>
   readonly list: () => Effect.Effect<Info[]>
+  /**
+   * The rules of an agent as they apply now. A reply keeps the agent it began with, whose rules may have come from a
+   * project that lost its trust since. An agent that only the project had may do nothing.
+   */
+  readonly rules: (agent: Info | undefined) => Effect.Effect<PermissionV1.Ruleset>
   readonly defaultInfo: () => Effect.Effect<Info>
   readonly defaultAgent: () => Effect.Effect<string>
   readonly generate: (input: {
@@ -80,7 +85,7 @@ export interface Interface {
   >
 }
 
-type State = Omit<Interface, "generate">
+type State = Omit<Interface, "generate" | "rules">
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Agent") {}
 
@@ -95,16 +100,24 @@ const layer = Layer.effect(
     const skill = yield* Skill.Service
     const provider = yield* Provider.Service
     const locations = yield* LocationServiceMap.Service
+    const trust = yield* InstanceTrust.Service
 
-    const state = yield* InstanceState.make<State>(
+    const state = yield* InstanceTrust.follow(
       Effect.fn("Agent.state")(function* (ctx) {
         const cfg = yield* config.get()
+        const guard = yield* trust.get()
+        const location = Location.Ref.make({ directory: AbsolutePath.make(ctx.directory) })
+        // It may have been opened while the project was trusted.
+        if (guard.tightened()) yield* locations.reopen(location)
         const skillDirs = yield* skill.dirs()
-        const referenceDirs = Object.keys(cfg.references ?? cfg.reference ?? {}).length
+        const references = Object.keys(cfg.references ?? cfg.reference ?? {})
+        const referenceDirs = references.length
           ? yield* Effect.gen(function* () {
               yield* (yield* PluginV2.Service).wait(PluginV2.ID.make("core/config-reference"))
-              return (yield* (yield* Reference.Service).list()).map((reference) => reference.path)
-            }).pipe(Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(ctx.directory) }))))
+              return (yield* (yield* Reference.Service).list())
+                .filter((reference) => guard.state() !== "restricted" || references.includes(reference.name))
+                .map((reference) => reference.path)
+            }).pipe(Effect.provide(locations.get(location)))
           : []
         const whitelistedDirs = [
           Truncate.GLOB,
@@ -354,16 +367,21 @@ const layer = Layer.effect(
 
     return Service.of({
       get: Effect.fn("Agent.get")(function* (agent: string) {
-        return yield* InstanceState.useEffect(state, (s) => s.get(agent))
+        return yield* Effect.flatMap(state, (s) => s.get(agent))
       }),
       list: Effect.fn("Agent.list")(function* () {
-        return yield* InstanceState.useEffect(state, (s) => s.list())
+        return yield* Effect.flatMap(state, (s) => s.list())
+      }),
+      rules: Effect.fn("Agent.rules")(function* (agent: Info | undefined) {
+        if (agent && (yield* trust.get()).state() !== "restricted") return agent.permission
+        const now = agent && (yield* Effect.flatMap(state, (s) => s.get(agent.name)))
+        return now?.permission ?? Permission.fromConfig({ "*": "deny" })
       }),
       defaultInfo: Effect.fn("Agent.defaultInfo")(function* () {
-        return yield* InstanceState.useEffect(state, (s) => s.defaultInfo())
+        return yield* Effect.flatMap(state, (s) => s.defaultInfo())
       }),
       defaultAgent: Effect.fn("Agent.defaultAgent")(function* () {
-        return yield* InstanceState.useEffect(state, (s) => s.defaultAgent())
+        return yield* Effect.flatMap(state, (s) => s.defaultAgent())
       }),
       generate: Effect.fn("Agent.generate")(function* (input: {
         description: string
@@ -379,7 +397,7 @@ const layer = Layer.effect(
 
         const system = [PROMPT_GENERATE]
         yield* plugin.trigger("experimental.chat.system.transform", { model: resolved }, { system })
-        const existing = yield* InstanceState.useEffect(state, (s) => s.list())
+        const existing = yield* Effect.flatMap(state, (s) => s.list())
 
         // TODO: clean this up so provider specific logic doesnt bleed over
         const authInfo = yield* auth.get(model.providerID).pipe(Effect.orDie)
@@ -447,7 +465,7 @@ const locationServiceMapNode = LayerNode.make({
 export const node = LayerNode.make({
   service: Service,
   layer: layer,
-  deps: [Config.node, Auth.node, Plugin.node, Skill.node, Provider.node, locationServiceMapNode],
+  deps: [Config.node, Auth.node, InstanceTrust.node, Plugin.node, Skill.node, Provider.node, locationServiceMapNode],
 })
 
 export * as Agent from "./agent"

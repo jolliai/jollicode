@@ -33,6 +33,8 @@ export interface Interface {
         name: string
         version?: string
       }[]
+      /** Use the npm settings of this directory instead, to install somewhere else what belongs there. */
+      settings?: string
     },
   ) => Effect.Effect<void, EffectFlock.LockError | InstallFailedError>
   readonly which: (pkg: string, bin?: string) => Effect.Effect<string | undefined>
@@ -69,6 +71,39 @@ const noop =
       }
     : { npmBin: "/bin/sh", npmInstallCmd: ["-c", ":"] }
 
+const DEPENDENCIES = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]
+
+function names(manifest: unknown) {
+  if (!isRecord(manifest)) return []
+  return DEPENDENCIES.flatMap((field) => Object.entries(isRecord(manifest[field]) ? manifest[field] : {}))
+}
+
+/** Whether a lockfile lacks something that the manifest declares or that is to be added. */
+export function incomplete(manifest: unknown, lock: unknown, add: readonly { name: string }[] = []) {
+  const root = isRecord(lock) && isRecord(lock.packages) ? lock.packages[""] : undefined
+  const locked = new Set(names(root).map(([name]) => name))
+  return [...names(manifest).map(([name]) => name), ...add.map((item) => item.name)].some((name) => !locked.has(name))
+}
+
+/** Whether installing reads other directories of the project, so that it only works where the manifest is. */
+export function local(manifest: unknown, lock: unknown) {
+  if (!isRecord(manifest)) return false
+  if (manifest.workspaces !== undefined || /"(?:file|link|workspace):/.test(JSON.stringify(manifest))) return true
+  if (/"link":true|"resolved":"file:/.test(JSON.stringify(lock) ?? "")) return true
+  return names(manifest).some(([name, spec]) => {
+    if (typeof spec !== "string") return true
+    try {
+      return ["file", "directory", "workspace"].includes(npa.resolve(name, spec).type)
+    } catch {
+      return true
+    }
+  })
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
 interface ArboristNode {
   name: string
   path: string
@@ -86,14 +121,14 @@ const layer = Layer.effect(
     const fs = yield* FileSystem.FileSystem
     const flock = yield* EffectFlock.Service
     const directory = (pkg: string) => path.join(global.cache, "packages", sanitize(pkg))
-    const reify = (input: { dir: string; add?: string[] }) =>
+    const reify = (input: { dir: string; add?: string[]; settings?: string }) =>
       Effect.gen(function* () {
         yield* flock.acquire(`npm-install:${input.dir}`)
         const { Arborist } = yield* Effect.promise(() => import("@npmcli/arborist"))
         // @ts-expect-error npm does not publish types for this internal git API.
         const { default: gitOptions } = yield* Effect.promise(() => import("@npmcli/git/lib/opts.js"))
         const add = input.add ?? []
-        const npmOptions = yield* NpmConfig.load(input.dir)
+        const npmOptions = yield* NpmConfig.load(input.settings ?? input.dir)
         const git = NpmConfig.git(npmOptions)
         const options = {
           ...npmOptions,
@@ -168,7 +203,7 @@ const layer = Layer.effect(
         yield* Effect.gen(function* () {
           const nodeModulesExists = yield* afs.existsSafe(path.join(dir, "node_modules"))
           if (!nodeModulesExists) {
-            yield* reify({ add, dir })
+            yield* reify({ add, dir, settings: input?.settings })
             return true
           }
           return false
@@ -180,30 +215,7 @@ const layer = Layer.effect(
         const pkg = yield* afs.readJson(path.join(dir, "package.json")).pipe(Effect.orElseSucceed(() => ({})))
         const lock = yield* afs.readJson(path.join(dir, "package-lock.json")).pipe(Effect.orElseSucceed(() => ({})))
 
-        const pkgAny = pkg as any
-        const lockAny = lock as any
-        const declared = new Set([
-          ...Object.keys(pkgAny?.dependencies || {}),
-          ...Object.keys(pkgAny?.devDependencies || {}),
-          ...Object.keys(pkgAny?.peerDependencies || {}),
-          ...Object.keys(pkgAny?.optionalDependencies || {}),
-          ...(input?.add || []).map((pkg) => pkg.name),
-        ])
-
-        const root = lockAny?.packages?.[""] || {}
-        const locked = new Set([
-          ...Object.keys(root?.dependencies || {}),
-          ...Object.keys(root?.devDependencies || {}),
-          ...Object.keys(root?.peerDependencies || {}),
-          ...Object.keys(root?.optionalDependencies || {}),
-        ])
-
-        for (const name of declared) {
-          if (!locked.has(name)) {
-            yield* reify({ dir, add })
-            return
-          }
-        }
+        if (incomplete(pkg, lock, input?.add)) yield* reify({ dir, add, settings: input?.settings })
       }).pipe(Effect.withSpan("Npm.checkDirty"))
 
       return

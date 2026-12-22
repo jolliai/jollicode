@@ -62,6 +62,7 @@ const TOP_LEVEL = [
   "pr",
   "session",
   "plugin",
+  "trust",
   "db",
 ] as const
 

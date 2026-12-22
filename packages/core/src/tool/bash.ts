@@ -194,7 +194,15 @@ const layer = Layer.effectDiscard(
                 truncated: result.outputTruncated === true,
                 ...(warnings.length ? { warnings } : {}),
               }
-            }).pipe(Effect.mapError(() => new ToolFailure({ message: `Unable to execute command: ${input.command}` }))),
+            }).pipe(
+              Effect.mapError((error) => {
+                const message = `Unable to execute command: ${input.command}`
+                // Without the reason the agent would only try again.
+                return new ToolFailure({
+                  message: error instanceof PermissionV2.CorrectedError ? `${message}\n${error.feedback}` : message,
+                })
+              }),
+            ),
         }),
       })
       .pipe(Effect.orDie)

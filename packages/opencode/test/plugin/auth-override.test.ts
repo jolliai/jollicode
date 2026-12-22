@@ -8,7 +8,9 @@ import { provideInstance, TestInstance, tmpdirScoped } from "../fixture/fixture"
 import { ProviderAuth } from "@/provider/auth"
 
 import { RuntimeFlags } from "@/effect/runtime-flags"
+import { InstanceTrust } from "@/project/instance-trust"
 import { TestConfig } from "../fixture/config"
+import { TrustTest } from "../fake/trust"
 import { testEffect } from "../lib/effect"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { ProviderV2 } from "@opencode-ai/core/provider"
@@ -19,6 +21,7 @@ const it = testEffect(LayerNode.compile(LayerNode.group([CrossSpawnSpawner.node,
 
 function providerAuthLayer(directory: string, plugins: string[]) {
   return LayerNode.compile(ProviderAuth.node, [
+    [InstanceTrust.node, TrustTest.trusted],
     [
       Config.node,
       TestConfig.layer({
@@ -127,22 +130,19 @@ describe("plugin.auth-managed", () => {
           ].join("\n"),
         )
 
+        // The user's own plugin, so it stays without trust in the project.
+        const spec = pathToFileURL(pluginFile).href
+        const settings = {
+          plugin: [spec],
+          plugin_origins: [{ spec, source: path.join(tmp.directory, "jollicode.json"), scope: "local" as const }],
+        }
         const removed: string[] = []
         const layer = LayerNode.compile(ProviderAuth.node, [
           [
             Config.node,
             TestConfig.layer({
-              get: () =>
-                Effect.succeed({
-                  plugin: [pathToFileURL(pluginFile).href],
-                  plugin_origins: [
-                    {
-                      spec: pathToFileURL(pluginFile).href,
-                      source: path.join(tmp.directory, "jollicode.json"),
-                      scope: "local" as const,
-                    },
-                  ],
-                }),
+              get: () => Effect.succeed(settings),
+              getRestricted: () => Effect.succeed(settings),
               directories: () => Effect.succeed([tmp.directory]),
             }),
           ],

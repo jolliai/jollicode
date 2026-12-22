@@ -387,6 +387,24 @@ Options:
   -f, --force       replace existing plugin version                       [boolean] [default: false]"
 `;
 
+exports[`opencode CLI help-text snapshots every documented command emits stable help text: opencode trust --help 1`] = `
+"jollicode trust [directory]
+
+choose whether a project may run its own code on this computer
+
+Positionals:
+  directory  project directory, the current one by default                                  [string]
+
+Options:
+  -h, --help        show help                                                              [boolean]
+  -v, --version     show version number                                                    [boolean]
+      --print-logs  print logs to stderr                                                   [boolean]
+      --log-level   log level                   [string] [choices: "DEBUG", "INFO", "WARN", "ERROR"]
+      --pure        run without external plugins                                           [boolean]
+      --yes         trust the project without asking                      [boolean] [default: false]
+      --revoke      stop trusting the project                             [boolean] [default: false]"
+`;
+
 exports[`opencode CLI help-text snapshots every documented command emits stable help text: opencode db --help 1`] = `
 "jollicode db
 

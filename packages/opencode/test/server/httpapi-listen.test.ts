@@ -322,15 +322,18 @@ describe("HttpApi Server.listen", () => {
             "",
           ].join("\n"),
         )
-        await Bun.write(
-          path.join(directory, "jollicode.json"),
-          JSON.stringify({ formatter: false, lsp: false, plugin: [pathToFileURL(plugin).href] }),
-        )
-        return { initialized, completed }
+        return { plugin, initialized, completed }
       },
     })
     const previous = process.env.OPENCODE_DISABLE_DEFAULT_PLUGINS
     process.env.OPENCODE_DISABLE_DEFAULT_PLUGINS = "1"
+    // The plugin is the user's own, so that the project needs no trust.
+    const content = process.env.JOLLICODE_CONFIG_CONTENT
+    process.env.JOLLICODE_CONFIG_CONTENT = JSON.stringify({
+      formatter: false,
+      lsp: false,
+      plugin: [pathToFileURL(tmp.extra.plugin).href],
+    })
     let listener: Awaited<ReturnType<typeof startListener>> | undefined
     try {
       listener = await startListener()
@@ -350,6 +353,8 @@ describe("HttpApi Server.listen", () => {
       if (listener) await stop(listener, "timed out cleaning up plugin client listener").catch(() => undefined)
       if (previous === undefined) delete process.env.OPENCODE_DISABLE_DEFAULT_PLUGINS
       else process.env.OPENCODE_DISABLE_DEFAULT_PLUGINS = previous
+      if (content === undefined) delete process.env.JOLLICODE_CONFIG_CONTENT
+      else process.env.JOLLICODE_CONFIG_CONTENT = content
     }
   })
 

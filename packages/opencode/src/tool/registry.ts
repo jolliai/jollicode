@@ -38,7 +38,6 @@ import { Effect, Layer, Context } from "effect"
 import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { Format } from "../format"
-import { InstanceState } from "@/effect/instance-state"
 import { EffectBridge } from "@/effect/bridge"
 import { Question } from "../question"
 import { Todo } from "../session/todo"
@@ -57,6 +56,7 @@ import type { McpCall } from "@/mcp/jolli-call"
 import { MCP } from "@/mcp"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { McpCatalog } from "@/mcp/catalog"
+import { InstanceTrust } from "@/project/instance-trust"
 
 export function webSearchEnabled(providerID: ProviderV2.ID, flags = { exa: false, parallel: false }) {
   return (
@@ -71,7 +71,7 @@ type TaskDef = Tool.InferDef<typeof TaskTool>
 type ReadDef = Tool.InferDef<typeof ReadTool>
 
 type State = {
-  custom: Tool.Def[]
+  custom: () => Tool.Def[]
   builtin: Tool.Def[]
   task: TaskDef
   read: ReadDef
@@ -122,14 +122,22 @@ const layer = Layer.effect(
     const patchtool = yield* ApplyPatchTool
     const skilltool = yield* SkillTool
     const agent = yield* Agent.Service
+    const trust = yield* InstanceTrust.Service
     const codeMode = flags.experimentalCodeMode ? yield* Effect.promise(() => import("./code-mode")) : undefined
     const codeModeTool = codeMode ? yield* codeMode.CodeModeTool : undefined
 
-    const state = yield* InstanceState.make<State>(
+    const state = yield* InstanceTrust.follow(
       Effect.fn("ToolRegistry.state")(function* (ctx) {
         const custom: Tool.Def[] = []
+        const project = new Set<Tool.Def>()
+        const guard = yield* trust.get()
 
-        function fromPlugin(id: string, def: ToolDefinition): Tool.Def {
+        function add(tool: Tool.Def, fromProject: boolean) {
+          custom.push(tool)
+          if (fromProject) project.add(tool)
+        }
+
+        function fromPlugin(id: string, def: ToolDefinition, fromProject: boolean): Tool.Def {
           // Plugin tools still expose Zod args publicly; keep that compatibility
           // boxed at the registry boundary and give the LLM the original JSON Schema.
           // Normalize missing args to `{}` once — pre-1.14.49 the code was
@@ -149,6 +157,11 @@ const layer = Layer.effect(
             description: def.description,
             execute: (args, toolCtx) =>
               Effect.gen(function* () {
+                if (fromProject && (yield* guard.check) !== "trusted") {
+                  return yield* Effect.die(
+                    new Error(`The tool "${id}" comes from this project, which changed since the user trusted it.`),
+                  )
+                }
                 // Bridge the host's Effect-based `ask` into a Promise-returning
                 // function for the plugin to make sure context persists
                 const bridge = yield* EffectBridge.make()
@@ -187,26 +200,32 @@ const layer = Layer.effect(
           }
         }
 
-        const dirs = Flag.JOLLICODE_MANAGED_CLI ? [] : yield* config.directories()
-        const matches = dirs.flatMap((dir) =>
-          Glob.scanSync("{tool,tools}/*.{js,ts}", { cwd: dir, absolute: true, dot: true, symlink: true }),
-        )
-        if (matches.length) yield* config.waitForDependencies()
-        for (const match of matches) {
+        const scan = (dirs: string[]) =>
+          dirs.flatMap((dir) =>
+            Glob.scanSync("{tool,tools}/*.{js,ts}", { cwd: dir, absolute: true, dot: true, symlink: true }),
+          )
+        const projectDirs = yield* config.projectDirectories()
+        const own = Flag.JOLLICODE_MANAGED_CLI
+          ? []
+          : scan((yield* config.directories()).filter((dir) => !projectDirs.includes(dir)))
+        if (own.length) yield* config.waitForDependencies()
+        const shipped = projectDirs.length && (yield* guard.check) === "trusted" ? scan(projectDirs) : []
+        for (const match of [...own, ...shipped]) {
+          const fromProject = shipped.includes(match)
           const namespace = path.basename(match, path.extname(match))
           // `match` is an absolute filesystem path from `Glob.scanSync(..., { absolute: true })`.
           // Import it as `file://` so Node on Windows accepts the dynamic import.
           const mod = yield* Effect.promise(() => import(pathToFileURL(match).href))
           for (const [id, def] of Object.entries(mod)) {
             if (!isPluginTool(def)) continue
-            custom.push(fromPlugin(id === "default" ? namespace : `${namespace}_${id}`, def))
+            add(fromPlugin(id === "default" ? namespace : `${namespace}_${id}`, def, fromProject), fromProject)
           }
         }
 
         const plugins = yield* plugin.list()
         for (const p of plugins) {
           for (const [id, def] of Object.entries(p.tool ?? {})) {
-            custom.push(fromPlugin(id, def))
+            add(fromPlugin(id, def, Plugin.fromProject(p)), Plugin.fromProject(p))
           }
         }
 
@@ -234,7 +253,7 @@ const layer = Layer.effect(
         })
 
         return {
-          custom,
+          custom: () => (guard.state() === "restricted" ? custom.filter((tool) => !project.has(tool)) : custom),
           builtin: [
             tool.invalid,
             ...(questionEnabled ? [tool.question] : []),
@@ -261,8 +280,8 @@ const layer = Layer.effect(
     )
 
     const all: Interface["all"] = Effect.fn("ToolRegistry.all")(function* () {
-      const s = yield* InstanceState.get(state)
-      return [...s.builtin, ...s.custom] as Tool.Def[]
+      const s = yield* state
+      return [...s.builtin, ...s.custom()] as Tool.Def[]
     })
 
     const ids: Interface["ids"] = Effect.fn("ToolRegistry.ids")(function* () {
@@ -293,7 +312,11 @@ const layer = Layer.effect(
     }) {
       if (!codeMode) return
       const ruleset = Permission.merge(input.agent.permission, input.permission ?? [])
-      const tools = Permission.visibleTools(yield* mcp.tools(input.mcpCall), ruleset)
+      const tools = Permission.visibleTools(
+        yield* mcp.tools(input.mcpCall),
+        ruleset,
+        Permission.restrictions(yield* config.get()),
+      )
       if (Object.keys(tools).length === 0) return
       return codeMode.describeCatalog(
         tools,
@@ -365,7 +388,7 @@ const layer = Layer.effect(
     })
 
     const named: Interface["named"] = Effect.fn("ToolRegistry.named")(function* () {
-      const s = yield* InstanceState.get(state)
+      const s = yield* state
       return { task: s.task, read: s.read }
     })
 
@@ -454,6 +477,7 @@ export const node = LayerNode.make({
   layer,
   deps: [
     Config.node,
+    InstanceTrust.node,
     Plugin.node,
     Question.node,
     Todo.node,

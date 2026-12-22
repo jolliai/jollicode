@@ -9,6 +9,7 @@ import { writeHeapSnapshot } from "node:v8"
 import { Heap } from "@/cli/heap"
 import { AppRuntime } from "@/effect/app-runtime"
 import { Effect } from "effect"
+import { Approver } from "@opencode-ai/core/permission/approver"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
 import { JolliToolActivityExit } from "@opencode-ai/core/jolli/tool-activity-exit"
 
@@ -25,6 +26,9 @@ process.on("uncaughtException", onUncaughtException)
 GlobalBus.on("event", (event) => {
   Rpc.emit("global.event", event)
 })
+
+// The terminal shows permission requests for as long as this thread lives.
+Effect.runFork(Effect.scoped(Approver.connect().pipe(Effect.andThen(Effect.never))))
 
 let server: Awaited<ReturnType<typeof Server.listen>> | undefined
 

@@ -6,6 +6,7 @@ import { Effect, Layer } from "effect"
 import path from "path"
 import { resetDatabase } from "../fixture/db"
 import { TestInstance } from "../fixture/fixture"
+import { trustProject, trustStoreLayer } from "../fixture/trust"
 import { markPluginDependenciesReady } from "../fixture/plugin"
 import { testEffect } from "../lib/effect"
 import { httpApiLayer, request } from "./httpapi-layer"
@@ -19,8 +20,12 @@ const testStateLayer = Layer.effectDiscard(
   ),
 )
 
-const it = testEffect(Layer.mergeAll(testStateLayer, LayerNode.compile(FSUtil.node), httpApiLayer))
+const it = testEffect(Layer.mergeAll(testStateLayer, LayerNode.compile(FSUtil.node), trustStoreLayer, httpApiLayer))
 const projectOptions = { config: { formatter: false, lsp: false } }
+const trusted =
+  <E, R>(write: (dir: string) => Effect.Effect<void, E, R>) =>
+  (dir: string) =>
+    write(dir).pipe(Effect.andThen(trustProject(dir)))
 const providerID = "test-oauth-parity"
 const oauthURL = "https://example.com/oauth"
 const oauthInstructions = "Finish OAuth"
@@ -309,7 +314,7 @@ describe("provider HttpApi", () => {
         instructions: oauthInstructions,
       })
     }),
-    { ...projectOptions, init: writeProviderAuthPlugin },
+    { ...projectOptions, init: trusted(writeProviderAuthPlugin) },
     30000,
   )
 
@@ -330,7 +335,7 @@ describe("provider HttpApi", () => {
         data: { field: "token", message: "Token must be ok" },
       })
     }),
-    { ...projectOptions, init: writeProviderAuthValidationPlugin },
+    { ...projectOptions, init: trusted(writeProviderAuthValidationPlugin) },
     30000,
   )
 
@@ -378,7 +383,7 @@ describe("provider HttpApi", () => {
       expect(hasNonZeroModelCost(providerBody, "all", "google")).toBe(true)
       expect(hasNonZeroModelCost(configBody, "providers", "google")).toBe(true)
     }),
-    { ...projectOptions, init: writeFunctionOptionsPlugin },
+    { ...projectOptions, init: trusted(writeFunctionOptionsPlugin) },
   )
 
   it.instance(
@@ -399,7 +404,7 @@ describe("provider HttpApi", () => {
       expect(hasProviderMutationMarker(configBody, "providers", "google")).toBe(false)
       expect(hasNonZeroModelCost(providerBody, "all", "google")).toBe(true)
     }),
-    { ...projectOptions, init: writeProviderModelsMutationPlugin },
+    { ...projectOptions, init: trusted(writeProviderModelsMutationPlugin) },
   )
 
   /**
@@ -577,9 +582,7 @@ describe("connectedProviderIds", () => {
    * connected provider as disconnected.
    */
   test("never filters a provider that is not Jolli's", () => {
-    expect(connectedProviderIds({ resolved: ["anthropic"], stored: [], jolliCredential: false })).toEqual([
-      "anthropic",
-    ])
+    expect(connectedProviderIds({ resolved: ["anthropic"], stored: [], jolliCredential: false })).toEqual(["anthropic"])
   })
 
   /**

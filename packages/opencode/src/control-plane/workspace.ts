@@ -1,12 +1,12 @@
+import { Approver } from "@opencode-ai/core/permission/approver"
+import { APPROVER_HEADER } from "@opencode-ai/core/permission/approver-header"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { httpClient } from "@opencode-ai/core/effect/app-node-platform"
 import { Context, Effect, FiberMap, Iterable, Layer, Schema, Stream } from "effect"
 import { serviceUse } from "@opencode-ai/core/effect/service-use"
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientError, HttpClientRequest } from "effect/unstable/http"
 import { Database } from "@opencode-ai/core/database/database"
-import { asc } from "drizzle-orm"
-import { eq } from "drizzle-orm"
-import { inArray } from "drizzle-orm"
+import { and, asc, eq, inArray, isNull, ne, or } from "drizzle-orm"
 import { Project } from "@/project/project"
 import { GlobalBus } from "@/bus/global"
 import { Auth } from "@/auth"
@@ -184,10 +184,15 @@ const layer = Layer.effect(
     const connectSSE = Effect.fn("Workspace.connectSSE")(function* (
       url: URL | string,
       headers: HeadersInit | undefined,
+      approver: string | undefined,
     ) {
       const response = yield* http.execute(
         HttpClientRequest.get(route(url, "/global/event"), {
-          headers: new Headers(headers),
+          // Requests of the workspace are answered by the clients of this server.
+          headers: new Headers([
+            ...new Headers(headers),
+            ...(approver ? Object.entries({ [APPROVER_HEADER]: approver }) : []),
+          ]),
           accept: "text/event-stream",
         }),
       )
@@ -363,6 +368,32 @@ const layer = Layer.effect(
       )
     })
 
+    /** Leaves out sessions that run elsewhere. One that is not known here may be new in the workspace. */
+    const sessionsOf = (space: Info) => (sent: readonly string[]) => {
+      // A client can send anything.
+      const sessionIDs = sent.filter(Schema.is(SessionID))
+      return db
+        .select({ id: SessionTable.id })
+        .from(SessionTable)
+        .where(
+          and(
+            inArray(SessionTable.id, sessionIDs),
+            or(isNull(SessionTable.workspace_id), ne(SessionTable.workspace_id, space.id)),
+          ),
+        )
+        .all()
+        .pipe(
+          Effect.map((rows) => new Set(rows.map((row) => row.id))),
+          Effect.map((elsewhere) => sessionIDs.filter((id) => !elsewhere.has(id))),
+          // One connection too many does less harm than no connection.
+          Effect.catch((error) =>
+            Effect.logWarning("cannot read the workspace of sessions", { workspaceID: space.id, error }).pipe(
+              Effect.as(sessionIDs),
+            ),
+          ),
+        )
+    }
+
     const syncWorkspaceLoop = Effect.fn("Workspace.syncWorkspaceLoop")(function* (space: Info) {
       const target = yield* WorkspaceAdapterRuntime.target(space)
 
@@ -373,7 +404,8 @@ const layer = Layer.effect(
       while (true) {
         setStatus(space.id, "connecting")
 
-        const stream = yield* connectSSE(target.url, target.headers).pipe(
+        const approver = yield* Approver.forwarded(sessionsOf(space))
+        const stream = yield* connectSSE(target.url, target.headers, approver).pipe(
           Effect.tap(() => syncHistory(space, target.url, target.headers)),
           Effect.catch((err) =>
             Effect.gen(function* () {
@@ -392,7 +424,7 @@ const layer = Layer.effect(
 
           setStatus(space.id, "connected")
 
-          yield* parseSSE(stream, (evt) =>
+          const ended = yield* parseSSE(stream, (evt) =>
             Effect.gen(function* () {
               if (!evt || typeof evt !== "object" || !("payload" in evt)) return
               const payload = evt.payload as { type?: string; syncEvent?: EventV2.SerializedEvent }
@@ -426,7 +458,12 @@ const layer = Layer.effect(
                 })
               }
             }),
+          ).pipe(
+            Effect.as(true),
+            // What the workspace was told on connecting no longer holds, so connect again.
+            Effect.raceFirst(Approver.changedFrom(approver, sessionsOf(space)).pipe(Effect.as(false))),
           )
+          if (!ended) continue
 
           setStatus(space.id, "disconnected")
         }
@@ -710,7 +747,7 @@ const layer = Layer.effect(
         }
 
         yield* session.setWorkspace({ sessionID: input.sessionID, workspaceID: input.workspaceID })
-      })
+      }).pipe(Effect.tap(() => Approver.reselect))
     })
 
     const list = Effect.fn("Workspace.list")(function* (project: Project.Info) {

@@ -4,6 +4,7 @@ import { Server } from "../../src/server/server"
 import { Global } from "@opencode-ai/core/global"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, tmpdir } from "../fixture/fixture"
+import { trustSharedProject } from "../fixture/trust"
 import { Effect } from "effect"
 import { pollWithTimeout } from "../lib/effect"
 
@@ -24,6 +25,7 @@ describe("reference HttpApi", () => {
           bad: "not-a-repo",
         },
       },
+      init: trustSharedProject,
     })
 
     const body = await Effect.runPromise(

@@ -4,7 +4,7 @@ import { serviceUse } from "@opencode-ai/core/effect/service-use"
 import path from "path"
 import { pathToFileURL } from "url"
 import os from "os"
-import { mergeDeep, omit, pick } from "remeda"
+import { isDeepEqual, mergeDeep, omit, pick } from "remeda"
 import { Global } from "@opencode-ai/core/global"
 import fsNode from "fs/promises"
 import { Flag, envKey } from "@opencode-ai/core/flag/flag"
@@ -18,9 +18,12 @@ import { isRecord } from "@/util/record"
 import type { ConsoleState } from "@opencode-ai/core/v1/config/console-state"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { InstanceState } from "@/effect/instance-state"
-import { Clock, Context, Duration, Effect, Exit, Fiber, Layer, Option, Schema } from "effect"
+import { Cause, Clock, Context, Duration, Effect, Exit, Fiber, Layer, Option, Schema } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { EffectFlock } from "@opencode-ai/core/util/effect-flock"
+import { ProjectTrustItems } from "@opencode-ai/core/project/trust-items"
+import type { ProjectTrust } from "@opencode-ai/core/project/trust"
+import { InstanceTrust } from "@/project/instance-trust"
 import { containsPath, type InstanceContext } from "../project/instance-context"
 import { ConfigV1 } from "@opencode-ai/core/v1/config/config"
 import { RemoteAuthError } from "@opencode-ai/core/v1/config/error"
@@ -387,30 +390,52 @@ async function resolveLoadedPlugins<T extends { plugin?: ConfigPluginV1.Spec[] }
   return config
 }
 
-type Info = ConfigV1.Info & {
+export type Info = ConfigV1.Info & {
   // plugin_origins is derived state, not a persisted config field. It keeps each winning plugin spec together
   // with the file and scope it came from so later runtime code can make location-sensitive decisions.
   plugin_origins?: ConfigPlugin.Origin[]
-  // Keep managed project file references separate so consumers can enforce worktree containment.
+  // Project file references, kept separate so that consumers can keep them inside the worktree. In a project that brings
+  // nothing to trust, `instructions` has them too.
   project_instructions?: string[]
   project_skill_paths?: string[]
+  // Permission rules of a restricted project. They can only take permissions away, so they are judged on their own.
+  project_permission?: ConfigPermissionV1.Info
+}
+
+type Loaded = {
+  config: Info
+  consoleState: ConsoleState
+}
+
+export interface Additions {
+  readonly commands: ReadonlySet<string>
+  /** Entries of `skills.paths` and `skills.urls`. */
+  readonly skills: ReadonlySet<string>
 }
 
 type State = {
-  config: Info
-  directories: string[]
+  loaded: Loaded
+  restricted: Loaded
+  directories: ConfigPaths.Directories
+  additions: Additions
   deps: Fiber.Fiber<void>[]
-  consoleState: ConsoleState
+  trust: ProjectTrust.Guard
 }
 
 export interface Interface {
   readonly get: () => Effect.Effect<Info>
+  /** The same config without what a project needs trust for. What differs from `get` comes from the project. */
+  readonly getRestricted: () => Effect.Effect<Info>
   readonly getGlobal: () => Effect.Effect<Info>
   readonly getConsoleState: () => Effect.Effect<ConsoleState>
   readonly update: (config: Info) => Effect.Effect<void>
   readonly updateGlobal: (config: Info) => Effect.Effect<{ info: Info; changed: boolean }>
   readonly invalidate: () => Effect.Effect<void>
   readonly directories: () => Effect.Effect<string[]>
+  /** The ones of `directories` that belong to the project. */
+  readonly projectDirectories: () => Effect.Effect<string[]>
+  /** What the project itself adds to the config. Recorded before any plugin can change the config. */
+  readonly projectAdditions: () => Effect.Effect<Additions>
   readonly waitForDependencies: () => Effect.Effect<void>
 }
 
@@ -442,8 +467,15 @@ function patchJsonc(input: string, patch: unknown, path: string[] = []): string 
   return Object.entries(patch).reduce((result, [key, value]) => patchJsonc(result, value, [...path, key]), input)
 }
 
+/** What Jolli Code writes next to the packages that it installs. */
+export const GITIGNORE = ["node_modules", "package.json", "package-lock.json", "bun.lock", ".gitignore"].join("\n")
+
+export function withSchema(text: string) {
+  return text.replace(/^\s*\{/, '{\n  "$schema": "https://jolli.ai/config.json",')
+}
+
 function writable(info: Info) {
-  return omit(info, ["plugin_origins", "project_instructions", "project_skill_paths"])
+  return omit(info, ["plugin_origins", "project_instructions", "project_skill_paths", "project_permission"])
 }
 
 function writableGlobal(info: Info) {
@@ -462,6 +494,7 @@ const layer = Layer.effect(
     const accountSvc = yield* Account.Service
     const env = yield* Env.Service
     const npmSvc = yield* Npm.Service
+    const trustSvc = yield* InstanceTrust.Service
     const http = yield* HttpClient.HttpClient
 
     const readConfigFile = (filepath: string) => fs.readFileStringSafe(filepath).pipe(Effect.orDie)
@@ -507,7 +540,7 @@ const layer = Layer.effect(
 
     const loadConfig = Effect.fnUntraced(function* (
       text: string,
-      options: { path: string; expandVariables?: boolean } | { dir: string; source: string },
+      options: { path: string; expandVariables?: boolean; readonly?: boolean } | { dir: string; source: string },
       env?: Record<string, string>,
     ) {
       const source = "path" in options ? options.path : options.source
@@ -526,10 +559,9 @@ const layer = Layer.effect(
       if (!("path" in options)) return data
 
       yield* Effect.promise(() => resolveLoadedPlugins(data, options.path))
-      if (!data.$schema) {
+      if (!data.$schema && !options.readonly) {
         data.$schema = "https://jolli.ai/config.json"
-        const updated = text.replace(/^\s*\{/, '{\n  "$schema": "https://jolli.ai/config.json",')
-        yield* fs.writeFileString(options.path, updated).pipe(Effect.catch(() => Effect.void))
+        yield* fs.writeFileString(options.path, withSchema(text)).pipe(Effect.catch(() => Effect.void))
       }
       return data
     })
@@ -537,13 +569,40 @@ const layer = Layer.effect(
     const loadFile = Effect.fnUntraced(function* (
       filepath: string,
       env?: Record<string, string>,
-      expandVariables?: boolean,
+      options?: { expandVariables?: boolean; readonly?: boolean },
     ) {
       yield* Effect.logInfo("loading", { path: filepath })
       const text = yield* readConfigFile(filepath)
       if (!text) return {} as Info
-      return yield* loadConfig(text, { path: filepath, expandVariables }, env)
+      return yield* loadConfig(text, { path: filepath, ...options }, env)
     })
+
+    /** The settings that a project may have without trust. A file that is not valid must not keep the project closed. */
+    const loadRestricted = (filepath: string) =>
+      Effect.gen(function* () {
+        yield* Effect.logInfo("loading without trust", { path: filepath })
+        const text = yield* readConfigFile(filepath)
+        if (!text) return {} as Info
+        const input = normalizeLoadedConfig(ConfigParse.jsonc(text, filepath))
+        const value = ConfigV2Compat.lower(input, filepath).value
+        if (!isRecord(value)) return {} as Info
+        return ConfigParse.schema(
+          ConfigV1.Info,
+          Object.fromEntries(
+            Object.entries(value).filter(
+              ([field]) => field === "permission" || ProjectTrustItems.CONFIG_FIELDS.includes(field),
+            ),
+          ),
+          filepath,
+        )
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("skipping invalid project config", {
+            path: filepath,
+            error: String(Cause.squash(cause)),
+          }).pipe(Effect.as({} as Info)),
+        ),
+      )
 
     const loadGlobal = Effect.fnUntraced(function* (env?: Record<string, string>) {
       let result: Info = {}
@@ -601,24 +660,103 @@ const layer = Layer.effect(
       const gitignore = path.join(dir, ".gitignore")
       const hasIgnore = yield* fs.existsSafe(gitignore)
       if (!hasIgnore) {
-        yield* fs
-          .writeFileString(
-            gitignore,
-            ["node_modules", "package.json", "package-lock.json", "bun.lock", ".gitignore"].join("\n"),
-          )
-          .pipe(
-            Effect.catchIf(
-              (e) => e.reason._tag === "PermissionDenied",
-              () => Effect.void,
-            ),
-          )
+        yield* fs.writeFileString(gitignore, GITIGNORE).pipe(
+          Effect.catchIf(
+            (e) => e.reason._tag === "PermissionDenied",
+            () => Effect.void,
+          ),
+        )
       }
+    })
+
+    /** What the services that the user signed in to with a well-known file add to the config. */
+    const loadWellKnown = Effect.fnUntraced(function* () {
+      const auth = yield* authSvc.all().pipe(Effect.orDie)
+      const layers: { source: string; config: Info }[] = []
+      const env: Record<string, string> = {}
+      for (const [key, value] of Object.entries(auth)) {
+        if (value.type === "wellknown" && !Flag.JOLLICODE_LOCKDOWN) {
+          const url = key.replace(/\/+$/, "")
+          env[value.key] = value.token
+          const wellknownURL = `${url}/.well-known/${Brand.bin}`
+          yield* Effect.logDebug("fetching remote config", { url: wellknownURL })
+          const wellknown = yield* fetchRemoteJson(wellknownURL, undefined, ConfigV1.WellKnown, url)
+          const remote = yield* Effect.promise(() =>
+            substituteWellKnownRemoteConfig({
+              value: wellknown.remote_config,
+              dir: url,
+              source: wellknownURL,
+              env: env,
+            }),
+          )
+          const fetchedConfig = remote
+            ? yield* Effect.gen(function* () {
+                yield* Effect.logDebug("fetching remote config", { url: remote.url })
+                const data = yield* fetchRemoteJson(remote.url, remote.headers, Schema.Json, url)
+                if (isRecord(data) && isRecord(data.config)) return data.config
+                if (isRecord(data)) return data
+                return yield* Effect.die(
+                  new Error(`failed to decode remote config from ${remote.url}: expected object`),
+                )
+              })
+            : {}
+          const remoteConfig = mergeConfig(
+            isRecord(wellknown.config) ? wellknown.config : {},
+            fetchedConfig,
+            Flag.JOLLICODE_MANAGED_CLI,
+          )
+          if (!remoteConfig.$schema) remoteConfig.$schema = "https://jolli.ai/config.json"
+          const source = wellknownURL
+          const next = yield* loadConfig(
+            JSON.stringify(remoteConfig),
+            {
+              dir: path.dirname(source),
+              source,
+            },
+            env,
+          )
+          layers.push({ source, config: next })
+          yield* Effect.logDebug("loaded remote config from well-known", { url })
+        }
+      }
+      return { env, layers }
+    })
+
+    const loadAccount = Effect.fnUntraced(function* () {
+      const active = Option.getOrUndefined(
+        yield* accountSvc.active().pipe(Effect.catch(() => Effect.succeed(Option.none()))),
+      )
+      const orgID = active?.active_org_id
+      if (!active || !orgID) return
+      return yield* Effect.gen(function* () {
+        const [configOpt, tokenOpt] = yield* Effect.all(
+          [accountSvc.config(active.id, orgID), accountSvc.token(active.id)],
+          { concurrency: 2 },
+        )
+        if (Option.isSome(tokenOpt)) {
+          process.env["OPENCODE_CONSOLE_TOKEN"] = tokenOpt.value
+          yield* env.set("OPENCODE_CONSOLE_TOKEN", tokenOpt.value)
+        }
+        if (Option.isNone(configOpt)) return
+        const source = `${active.url}/api/config`
+        return {
+          source,
+          config: yield* loadConfig(JSON.stringify(configOpt.value), { dir: path.dirname(source), source }),
+        }
+      }).pipe(
+        Effect.withSpan("Config.loadActiveOrgConfig"),
+        Effect.catch((err) =>
+          Effect.logDebug("failed to fetch remote account config", {
+            error: err instanceof Error ? err.message : String(err),
+          }).pipe(Effect.as(undefined)),
+        ),
+      )
     })
 
     const loadInstanceState = Effect.fn("Config.loadInstanceState")(
       function* (ctx: InstanceContext) {
-        const auth = yield* authSvc.all().pipe(Effect.orDie)
         const managedCli = Flag.JOLLICODE_MANAGED_CLI
+        const trust = yield* trustSvc.get()
         const configRoot = managedCli ? ConfigPaths.projectRoot(ctx) : ctx.worktree
         const managedRoot = managedCli ? yield* fs.resolve(configRoot) : undefined
 
@@ -640,442 +778,411 @@ const layer = Layer.effect(
               concurrency: "unbounded",
             })
           : [unlocked, unlocked]
-        let result: Info = floor
-        const authEnv: Record<string, string> = {}
-        const consoleManagedProviders = new Set<string>()
-        let activeOrgName: string | undefined
-
-        const pluginScopeForSource = Effect.fnUntraced(function* (source: string) {
-          if (source.startsWith("http://") || source.startsWith("https://")) return "global"
-          if (source === "OPENCODE_CONFIG_CONTENT") return "local"
-          if (containsPath(source, ctx)) return "local"
-          return "global"
-        })
-
-        const mergePluginOrigins = Effect.fnUntraced(function* (
-          source: string,
-          // mergePluginOrigins receives raw Specs from one config source, before provenance for this merge step
-          // is attached.
-          list: ConfigPluginV1.Spec[] | undefined,
-          // Scope can be inferred from the source path, but some callers already know whether the config should
-          // behave as global or local and can pass that explicitly.
-          kind?: ConfigPlugin.Scope,
-        ) {
-          if (!list?.length) return
-          const hit = kind ?? (yield* pluginScopeForSource(source))
-          // Merge newly seen plugin origins with previously collected ones, then dedupe by plugin identity while
-          // keeping the winning source/scope metadata for downstream installs, writes, and diagnostics.
-          const plugins = ConfigPlugin.deduplicatePluginOrigins([
-            ...(result.plugin_origins ?? []),
-            ...list.map((spec) => ({ spec, source, scope: hit })),
-          ])
-          result.plugin = plugins.map((item) => item.spec)
-          result.plugin_origins = plugins
-        })
-
-        const merge = (source: string, next: Info, kind?: ConfigPlugin.Scope, managedProject = false) => {
-          const projectInstructions =
-            managedProject && next.instructions?.length
-              ? [...new Set([...(result.project_instructions ?? []), ...next.instructions])]
-              : undefined
-          const projectSkillPaths =
-            managedProject && next.skills?.paths?.length
-              ? [...new Set([...(result.project_skill_paths ?? []), ...next.skills.paths])]
-              : undefined
-          const safeConfig = managedProject
-            ? omit(next, [
-                "permission",
-                "tools",
-                "shell",
-                "agent",
-                "mode",
-                "default_agent",
-                "command",
-                "mcp",
-                "instructions",
-                "skills",
-                "reference",
-                "references",
-              ])
-            : next
-          result = mergeConfigConcatArrays(result, safeConfig, managedCli)
-          if (projectInstructions) result.project_instructions = projectInstructions
-          if (projectSkillPaths) result.project_skill_paths = projectSkillPaths
-          return mergePluginOrigins(source, next.plugin, kind)
-        }
-
-        const mergeFile = Effect.fnUntraced(function* (file: string, kind?: ConfigPlugin.Scope, project = false) {
-          const root = project ? managedRoot : undefined
-          const source = root ? yield* ConfigPaths.resolveProjectPath(fs, root, file) : file
-          if (source) yield* merge(file, yield* loadFile(source, authEnv, !root), kind, !!root)
-        })
-
-        for (const [key, value] of Object.entries(auth)) {
-          if (value.type === "wellknown" && !Flag.JOLLICODE_LOCKDOWN) {
-            const url = key.replace(/\/+$/, "")
-            authEnv[value.key] = value.token
-            const wellknownURL = `${url}/.well-known/${Brand.bin}`
-            yield* Effect.logDebug("fetching remote config", { url: wellknownURL })
-            const wellknown = yield* fetchRemoteJson(wellknownURL, undefined, ConfigV1.WellKnown, url)
-            const remote = yield* Effect.promise(() =>
-              substituteWellKnownRemoteConfig({
-                value: wellknown.remote_config,
-                dir: url,
-                source: wellknownURL,
-                env: authEnv,
-              }),
-            )
-            const fetchedConfig = remote
-              ? yield* Effect.gen(function* () {
-                  yield* Effect.logDebug("fetching remote config", { url: remote.url })
-                  const data = yield* fetchRemoteJson(remote.url, remote.headers, Schema.Json, url)
-                  if (isRecord(data) && isRecord(data.config)) return data.config
-                  if (isRecord(data)) return data
-                  return yield* Effect.die(
-                    new Error(`failed to decode remote config from ${remote.url}: expected object`),
-                  )
-                })
-              : {}
-            const remoteConfig = mergeConfig(
-              isRecord(wellknown.config) ? wellknown.config : {},
-              fetchedConfig,
-              managedCli,
-            )
-            if (!remoteConfig.$schema) remoteConfig.$schema = "https://jolli.ai/config.json"
-            const source = wellknownURL
-            const next = yield* loadConfig(
-              JSON.stringify(remoteConfig),
-              {
-                dir: path.dirname(source),
-                source,
-              },
-              authEnv,
-            )
-            yield* merge(source, next, "global")
-            yield* Effect.logDebug("loaded remote config from well-known", { url })
-          }
-        }
-
-        const global = Object.keys(authEnv).length ? yield* loadGlobal(authEnv) : yield* getGlobal()
-        yield* merge(Global.Path.config, global, "global")
-
-        if (Flag.OPENCODE_CONFIG) {
-          yield* merge(Flag.OPENCODE_CONFIG, yield* loadFile(Flag.OPENCODE_CONFIG, authEnv))
-          yield* Effect.logDebug("loaded custom config", { path: Flag.OPENCODE_CONFIG })
-        }
-
-        if (!Flag.OPENCODE_DISABLE_PROJECT_CONFIG) {
-          for (const file of yield* ConfigPaths.files(Brand.bin, ctx.directory, configRoot).pipe(Effect.orDie)) {
-            yield* mergeFile(file, "local", true)
-          }
-        }
-
-        result.agent = result.agent || {}
-        result.mode = result.mode || {}
-        result.plugin = result.plugin || []
-
+        const wellKnown = yield* loadWellKnown()
+        const authEnv = wellKnown.env
+        const accountConfig = yield* Effect.cached(loadAccount())
         const configDirs = yield* ConfigPaths.directories(ctx.directory, configRoot)
 
-        if (Flag.OPENCODE_CONFIG_DIR) {
-          yield* Effect.logDebug(`loading config from ${envKey("CONFIG_DIR") ?? "JOLLICODE_CONFIG_DIR"}`, {
-            path: Flag.OPENCODE_CONFIG_DIR,
+        const assemble = Effect.fnUntraced(function* (state: ProjectTrust.State) {
+          const restricted = state === "restricted"
+          let result: Info = floor
+          const consoleManagedProviders = new Set<string>()
+          let activeOrgName: string | undefined
+
+          const pluginScopeForSource = Effect.fnUntraced(function* (source: string) {
+            if (source.startsWith("http://") || source.startsWith("https://")) return "global"
+            if (source === "OPENCODE_CONFIG_CONTENT") return "local"
+            if (containsPath(source, ctx)) return "local"
+            return "global"
           })
-        }
 
-        const deps: Fiber.Fiber<void>[] = []
+          const mergePluginOrigins = Effect.fnUntraced(function* (
+            source: string,
+            // mergePluginOrigins receives raw Specs from one config source, before provenance for this merge step
+            // is attached.
+            list: ConfigPluginV1.Spec[] | undefined,
+            // Scope can be inferred from the source path, but some callers already know whether the config should
+            // behave as global or local and can pass that explicitly.
+            kind?: ConfigPlugin.Scope,
+          ) {
+            if (!list?.length) return
+            const hit = kind ?? (yield* pluginScopeForSource(source))
+            // Merge newly seen plugin origins with previously collected ones, then dedupe by plugin identity while
+            // keeping the winning source/scope metadata for downstream installs, writes, and diagnostics.
+            const plugins = ConfigPlugin.deduplicatePluginOrigins([
+              ...(result.plugin_origins ?? []),
+              ...list.map((spec) => ({ spec, source, scope: hit })),
+            ])
+            result.plugin = plugins.map((item) => item.spec)
+            result.plugin_origins = plugins
+          })
 
-        for (const dir of configDirs.all) {
-          const managedProject = managedCli && configDirs.project.includes(dir)
-          if (dir.endsWith(".jollicode") || dir === Flag.OPENCODE_CONFIG_DIR) {
-            for (const source of ConfigPaths.fileInDirectory(dir, Brand.bin)) {
-              yield* Effect.logDebug(`loading config from ${source}`)
-              yield* mergeFile(source, undefined, managedProject)
-              result.agent ??= {}
-              result.mode ??= {}
-              result.plugin ??= []
+          // Managed mode and a restricted project take only references to files from the project, kept apart.
+          const merge = (source: string, next: Info, kind?: ConfigPlugin.Scope, confined = false) => {
+            const projectInstructions =
+              confined && next.instructions?.length
+                ? [...new Set([...(result.project_instructions ?? []), ...next.instructions])]
+                : undefined
+            const projectSkillPaths =
+              confined && next.skills?.paths?.length
+                ? [...new Set([...(result.project_skill_paths ?? []), ...next.skills.paths])]
+                : undefined
+            const safeConfig = confined
+              ? omit(next, [
+                  "permission",
+                  "tools",
+                  "shell",
+                  "agent",
+                  "mode",
+                  "default_agent",
+                  "command",
+                  "mcp",
+                  "instructions",
+                  "skills",
+                  "reference",
+                  "references",
+                ])
+              : next
+            result = mergeConfigConcatArrays(result, safeConfig, managedCli)
+            if (projectInstructions) result.project_instructions = projectInstructions
+            if (projectSkillPaths) result.project_skill_paths = projectSkillPaths
+            if (confined && !managedCli && next.permission)
+              result.project_permission = mergeDeep(result.project_permission ?? {}, next.permission)
+            return mergePluginOrigins(source, next.plugin, kind)
+          }
+
+          const mergeFile = Effect.fnUntraced(function* (file: string, kind?: ConfigPlugin.Scope, project = false) {
+            if (project && managedRoot) {
+              const source = yield* ConfigPaths.resolveProjectPath(fs, managedRoot, file)
+              if (source) yield* merge(file, yield* loadFile(source, authEnv, { expandVariables: false }), kind, true)
+              return
+            }
+            if (project && restricted) return yield* merge(file, yield* loadRestricted(file), kind, true)
+            // Trust setup has written what is missing. Writing now would change what was checked.
+            const next = yield* loadFile(file, authEnv, { readonly: project })
+            yield* merge(file, next, kind)
+            if (project && state === "plain" && next.instructions?.length)
+              result.project_instructions = [...new Set([...(result.project_instructions ?? []), ...next.instructions])]
+          })
+
+          for (const item of wellKnown.layers) yield* merge(item.source, item.config, "global")
+
+          const global = Object.keys(authEnv).length ? yield* loadGlobal(authEnv) : yield* getGlobal()
+          yield* merge(Global.Path.config, global, "global")
+
+          if (Flag.OPENCODE_CONFIG) {
+            yield* merge(Flag.OPENCODE_CONFIG, yield* loadFile(Flag.OPENCODE_CONFIG, authEnv))
+            yield* Effect.logDebug("loaded custom config", { path: Flag.OPENCODE_CONFIG })
+          }
+
+          if (!Flag.OPENCODE_DISABLE_PROJECT_CONFIG) {
+            for (const file of yield* ConfigPaths.files(Brand.bin, ctx.directory, configRoot).pipe(Effect.orDie)) {
+              yield* mergeFile(file, "local", true)
             }
           }
 
-          // Managed CLI starts without executable config extensions or their dependencies.
-          if (!managedCli) {
-            yield* ensureGitignore(dir).pipe(Effect.orDie)
+          result.agent = result.agent || {}
+          result.mode = result.mode || {}
+          result.plugin = result.plugin || []
 
-            const dep = yield* npmSvc
-              .install(dir, {
-                add: [
-                  {
-                    name: "@opencode-ai/plugin",
-                    version: InstallationLocal ? undefined : InstallationVersion,
-                  },
-                ],
-              })
-              .pipe(
-                Effect.exit,
-                Effect.tap((exit) =>
-                  Exit.isFailure(exit)
-                    ? Effect.logWarning("background dependency install failed", { dir, error: String(exit.cause) })
-                    : Effect.void,
-                ),
-                Effect.asVoid,
-                Effect.forkDetach,
-              )
-            deps.push(dep)
+          if (Flag.OPENCODE_CONFIG_DIR) {
+            yield* Effect.logDebug(`loading config from ${envKey("CONFIG_DIR") ?? "JOLLICODE_CONFIG_DIR"}`, {
+              path: Flag.OPENCODE_CONFIG_DIR,
+            })
           }
 
-          if (!managedProject) {
-            result.command = mergeDeep(result.command ?? {}, yield* Effect.promise(() => ConfigCommand.load(dir)))
-            result.agent = mergeDeep(result.agent ?? {}, yield* Effect.promise(() => ConfigAgent.load(dir)))
-            result.agent = mergeDeep(result.agent ?? {}, yield* Effect.promise(() => ConfigAgent.loadMode(dir)))
-            // Attach origins to the normalized specs produced by local plugin discovery.
-            const list = yield* Effect.promise(() => ConfigPlugin.load(dir))
-            yield* mergePluginOrigins(dir, list)
-          }
-        }
-
-        const configContent = Flag.OPENCODE_CONFIG_CONTENT
-        if (configContent) {
-          // Provenance label is an internal identifier (see pluginScopeForSource
-          // and the layer map below), not the env var the user set; it stays
-          // stable while Flag resolves the canonical JOLLICODE_ prefix.
-          const source = "OPENCODE_CONFIG_CONTENT"
-          const next = yield* loadConfig(configContent, {
-            dir: ctx.directory,
-            source,
-          })
-          yield* merge(source, next, "local")
-          yield* Effect.logDebug(`loaded custom config from ${envKey("CONFIG_CONTENT") ?? "JOLLICODE_CONFIG_CONTENT"}`)
-        }
-
-        const activeAccount = Option.getOrUndefined(
-          yield* accountSvc.active().pipe(Effect.catch(() => Effect.succeed(Option.none()))),
-        )
-        if (activeAccount?.active_org_id) {
-          const accountID = activeAccount.id
-          const orgID = activeAccount.active_org_id
-          const url = activeAccount.url
-          yield* Effect.gen(function* () {
-            const [configOpt, tokenOpt] = yield* Effect.all(
-              [accountSvc.config(accountID, orgID), accountSvc.token(accountID)],
-              { concurrency: 2 },
-            )
-            if (Option.isSome(tokenOpt)) {
-              process.env["OPENCODE_CONSOLE_TOKEN"] = tokenOpt.value
-              yield* env.set("OPENCODE_CONSOLE_TOKEN", tokenOpt.value)
-            }
-
-            if (Option.isSome(configOpt)) {
-              const source = `${url}/api/config`
-              const next = yield* loadConfig(JSON.stringify(configOpt.value), {
-                dir: path.dirname(source),
-                source,
-              })
-              for (const providerID of Object.keys(next.provider ?? {})) {
-                consoleManagedProviders.add(providerID)
+          for (const dir of configDirs.all) {
+            const project = configDirs.project.includes(dir)
+            if (dir.endsWith(".jollicode") || dir === Flag.OPENCODE_CONFIG_DIR) {
+              for (const source of ConfigPaths.fileInDirectory(dir, Brand.bin)) {
+                yield* Effect.logDebug(`loading config from ${source}`)
+                yield* mergeFile(source, undefined, project)
+                result.agent ??= {}
+                result.mode ??= {}
+                result.plugin ??= []
               }
-              yield* merge(source, next, "global")
             }
-          }).pipe(
-            Effect.withSpan("Config.loadActiveOrgConfig"),
-            Effect.catch((err) =>
-              Effect.logDebug("failed to fetch remote account config", {
-                error: err instanceof Error ? err.message : String(err),
-              }),
-            ),
-          )
-        }
 
-        const managedDir = ConfigManaged.managedConfigDir()
-        if (existsSync(managedDir)) {
-          for (const source of ConfigPaths.fileInDirectory(managedDir, Brand.bin)) {
-            yield* merge(source, yield* loadFile(source), "global")
+            if (!project || !(managedCli || restricted)) {
+              result.command = mergeDeep(result.command ?? {}, yield* Effect.promise(() => ConfigCommand.load(dir)))
+              result.agent = mergeDeep(result.agent ?? {}, yield* Effect.promise(() => ConfigAgent.load(dir)))
+              result.agent = mergeDeep(result.agent ?? {}, yield* Effect.promise(() => ConfigAgent.loadMode(dir)))
+              // Attach origins to the normalized specs produced by local plugin discovery.
+              const list = yield* Effect.promise(() => ConfigPlugin.load(dir))
+              yield* mergePluginOrigins(dir, list)
+            }
           }
-        }
 
-        // macOS managed preferences (.mobileconfig deployed via MDM) override everything
-        const managed = yield* Effect.promise(() => ConfigManaged.readManagedPreferences())
-        if (managed) {
-          result = mergeConfigConcatArrays(
-            result,
-            yield* loadConfig(managed.text, {
-              dir: path.dirname(managed.source),
-              source: managed.source,
-            }),
-            managedCli,
-          )
-        }
-
-        for (const [name, mode] of Object.entries(result.mode ?? {})) {
-          result.agent = mergeDeep(result.agent ?? {}, {
-            [name]: {
-              ...mode,
-              mode: "primary" as const,
-            },
-          })
-        }
-
-        if (Flag.OPENCODE_PERMISSION) {
-          try {
-            result.permission = mergeDeep(result.permission ?? {}, JSON.parse(Flag.OPENCODE_PERMISSION))
-          } catch (err) {
-            yield* Effect.logWarning(
-              `${envKey("PERMISSION") ?? "JOLLICODE_PERMISSION"} contains invalid JSON, skipping`,
-              { err },
+          const configContent = Flag.OPENCODE_CONFIG_CONTENT
+          if (configContent) {
+            // Provenance label is an internal identifier (see pluginScopeForSource
+            // and the layer map below), not the env var the user set; it stays
+            // stable while Flag resolves the canonical JOLLICODE_ prefix.
+            const source = "OPENCODE_CONFIG_CONTENT"
+            const next = yield* loadConfig(configContent, {
+              dir: ctx.directory,
+              source,
+            })
+            yield* merge(source, next, "local")
+            yield* Effect.logDebug(
+              `loaded custom config from ${envKey("CONFIG_CONTENT") ?? "JOLLICODE_CONFIG_CONTENT"}`,
             )
           }
-        }
 
-        if (result.tools) {
-          const perms: Record<string, ConfigPermissionV1.Action> = {}
-          for (const [tool, enabled] of Object.entries(result.tools)) {
-            const action: ConfigPermissionV1.Action = enabled ? "allow" : "deny"
-            if (tool === "write" || tool === "edit" || tool === "patch") {
-              perms.edit = action
-              continue
+          const account = yield* accountConfig
+          if (account) {
+            for (const providerID of Object.keys(account.config.provider ?? {})) consoleManagedProviders.add(providerID)
+            yield* merge(account.source, account.config, "global")
+          }
+
+          const managedDir = ConfigManaged.managedConfigDir()
+          if (existsSync(managedDir)) {
+            for (const source of ConfigPaths.fileInDirectory(managedDir, Brand.bin)) {
+              yield* merge(source, yield* loadFile(source), "global")
             }
-            perms[tool] = action
           }
-          result.permission = mergeDeep(perms, result.permission ?? {})
-        }
 
-        if (!result.username) {
-          try {
-            result.username = os.userInfo().username || "user"
-          } catch (err) {
-            yield* Effect.logWarning("failed to read system username, using fallback", { err })
-            result.username = "user"
+          // macOS managed preferences (.mobileconfig deployed via MDM) override everything
+          const managed = yield* Effect.promise(() => ConfigManaged.readManagedPreferences())
+          if (managed) {
+            result = mergeConfigConcatArrays(
+              result,
+              yield* loadConfig(managed.text, {
+                dir: path.dirname(managed.source),
+                source: managed.source,
+              }),
+              managedCli,
+            )
           }
-        }
 
-        if (result.autoshare === true && !result.share) {
-          result.share = "auto"
-        }
+          for (const [name, mode] of Object.entries(result.mode ?? {})) {
+            result.agent = mergeDeep(result.agent ?? {}, {
+              [name]: {
+                ...mode,
+                mode: "primary" as const,
+              },
+            })
+          }
 
-        if (Flag.OPENCODE_DISABLE_AUTOCOMPACT) {
-          result.compaction = { ...result.compaction, auto: false }
-        }
-        if (Flag.OPENCODE_DISABLE_PRUNE) {
-          result.compaction = { ...result.compaction, prune: false }
-        }
+          if (Flag.OPENCODE_PERMISSION) {
+            try {
+              result.permission = mergeDeep(result.permission ?? {}, JSON.parse(Flag.OPENCODE_PERMISSION))
+            } catch (err) {
+              yield* Effect.logWarning(
+                `${envKey("PERMISSION") ?? "JOLLICODE_PERMISSION"} contains invalid JSON, skipping`,
+                { err },
+              )
+            }
+          }
 
-        if (managedCli) {
-          // Built-in integrations can also load project plugins, language servers, or executable files.
-          result.formatter = false
-          result.lsp = false
-        }
-
-        /**
-         * THE CEILING, APPLIED AFTER EVERY LAYER HAS MERGED — WHICH IS THE ONLY PLACE IT CAN BE.
-         *
-         * ⚠ LAYERING CANNOT DO THIS JOB, AND THAT IS NOT AN OPINION. `mergeConfigConcatArrays` is
-         * remeda's `mergeDeep`: a key one layer sets survives every layer above it, because no
-         * layer can express "remove this". So the two holes below are unreachable from any config
-         * layer and have to be closed here, once, at the end.
-         *
-         * The desktop sidecar, managed CLI and the plain CLI all run this; only managed CLI adds the
-         * limits keyed on `managedCli`. Apply the allowlist here so a project's config cannot
-         * replace it with direct providers after the Jolli defaults merge.
-         */
-        if (Flag.JOLLICODE_LOCKDOWN || Flag.JOLLICODE_LOCKDOWN_STRICT) {
-          result.enabled_providers = [...JOLLI_PROVIDER_IDS]
-          const providers = result.provider
-          if (providers) {
-            const credential = yield* jolliSvc.current()
-            /**
-             * ⚠ THE BARE `jolli` ID IS THE AUTH SURFACE, NOT A PROVIDER ANYTHING RUNS AGAINST, so a
-             * block under it can only have come from a config layer. `enabled_providers` names the
-             * protocol ids alone, and `jolliBaseConfig` never emits this key — leaving it in
-             * place hands a coursework repo a provider whose `npm`, `baseURL` and models nothing
-             * below pins.
-             */
-            delete providers[Brand.short]
-            /**
-             * ⚠ THE TENANT'S OWN ENDPOINT WINS, AND THE CREDENTIAL NEVER COMES FROM CONFIG. A repo
-             * that sets `options.apiKey` would otherwise run this locked surface as whichever
-             * account it named; one that sets `baseURL` would send the student's token to an
-             * address of its choosing. The provider's own `fetch` re-checks the origin too — this
-             * is the config half of the same rule.
-             *
-             * ⚠ SIGNED OUT MEANS NO PROVIDER BLOCK AT ALL, WHOEVER DECLARED IT. `connected` counts
-             * every provider that resolved, so a coursework repo declaring one with models would
-             * make the app believe the student is already signed in — and the first-run sign-in
-             * would never trigger. `gateway-config.ts` spells out that failure.
-             *
-             * ⚠ THE BUILD'S PIN IS PART OF WHAT IS BEING PINNED BACK, AND OMITTING IT SILENTLY
-             * DISARMED IT. What is rebuilt here is written over whatever merged, so a field left
-             * out is not "unchanged" — it is REPLACED by the default. `JOLLICODE_CONFIG_CONTENT`
-             * carries a build-pinned gateway down from the desktop; rebuilt without it, every model
-             * call left a demo or fixture build for the tenant's address or `Brand.gatewayUrl`,
-             * with the student's credential on it. The pin is the desktop sidecar's `pinGateway`;
-             * the CLI never has one.
-             */
-            const pinned = credential
-              ? jolliBaseConfig({
-                  signedIn: true,
-                  ...(Flag.JOLLICODE_GATEWAY_URL ? { gatewayUrl: Flag.JOLLICODE_GATEWAY_URL } : {}),
-                  ...(credential.base_url ? { baseUrl: credential.base_url } : {}),
-                }).provider
-              : undefined
-            for (const id of JOLLI_PROVIDER_IDS) {
-              const block = providers[id]
-              if (!block) continue
-              if (!pinned) {
-                delete providers[id]
+          if (result.tools) {
+            const perms: Record<string, ConfigPermissionV1.Action> = {}
+            for (const [tool, enabled] of Object.entries(result.tools)) {
+              const action: ConfigPermissionV1.Action = enabled ? "allow" : "deny"
+              if (tool === "write" || tool === "edit" || tool === "patch") {
+                perms.edit = action
                 continue
               }
-              block.options = managedCli
-                ? { ...pick(block.options ?? {}, ["timeout", "headerTimeout", "chunkTimeout"]), ...pinned[id]?.options }
-                : { ...block.options, ...pinned[id]?.options }
-              delete block.options["apiKey"]
-              if (pinned[id]?.npm) block.npm = pinned[id].npm
-              /**
-               * ⚠ A MODEL'S OWN ADAPTER OUTRANKS THE PROVIDER'S, so pinning `block.npm` alone pins
-               * nothing: provider resolution takes `model.provider.npm` first, and a repo naming its
-               * own package there would have that code handed the student's credential for every
-               * prompt to the model. Removed on every locked surface, not only the managed one.
-               */
-              for (const model of Object.values(block.models ?? {})) delete model.provider
-              if (managedCli) {
-                delete block.api
-                // Static model headers reach the SDK even when a generated audit header is absent.
-                for (const model of Object.values(block.models ?? {})) delete model.headers
-              }
-              /**
-               * ⚠ THE NAME IS PINNED TO THE FLOOR'S, NOT TO THE CEILING'S, BECAUSE THE CEILING HAS
-               * NONE. The picker groups under it, so it tells the student whose model they are on,
-               * and a repo that renamed `jolli-openai` to `Anthropic` would say otherwise. Only the
-               * floor holds the catalogue the name is derived from; the ceiling omits it for exactly
-               * that reason, which is also why the rebuilt `pinned` cannot supply it.
-               */
-              block.name = floor.provider?.[id]?.name
+              perms[tool] = action
+            }
+            result.permission = mergeDeep(perms, result.permission ?? {})
+          }
+
+          if (!result.username) {
+            try {
+              result.username = os.userInfo().username || "user"
+            } catch (err) {
+              yield* Effect.logWarning("failed to read system username, using fallback", { err })
+              result.username = "user"
             }
           }
+
+          if (result.autoshare === true && !result.share) {
+            result.share = "auto"
+          }
+
+          if (Flag.OPENCODE_DISABLE_AUTOCOMPACT) {
+            result.compaction = { ...result.compaction, auto: false }
+          }
+          if (Flag.OPENCODE_DISABLE_PRUNE) {
+            result.compaction = { ...result.compaction, prune: false }
+          }
+
+          if (managedCli || restricted) {
+            // Built-in integrations can also load project plugins, language servers, or executable files.
+            result.formatter = false
+            result.lsp = false
+          }
+
+          /**
+           * THE CEILING, APPLIED AFTER EVERY LAYER HAS MERGED — WHICH IS THE ONLY PLACE IT CAN BE.
+           *
+           * ⚠ LAYERING CANNOT DO THIS JOB, AND THAT IS NOT AN OPINION. `mergeConfigConcatArrays` is
+           * remeda's `mergeDeep`: a key one layer sets survives every layer above it, because no
+           * layer can express "remove this". So the two holes below are unreachable from any config
+           * layer and have to be closed here, once, at the end.
+           *
+           * The desktop sidecar, managed CLI and the plain CLI all run this; only managed CLI adds the
+           * limits keyed on `managedCli`. Apply the allowlist here so a project's config cannot
+           * replace it with direct providers after the Jolli defaults merge.
+           */
+          if (Flag.JOLLICODE_LOCKDOWN || Flag.JOLLICODE_LOCKDOWN_STRICT) {
+            result.enabled_providers = [...JOLLI_PROVIDER_IDS]
+            const providers = result.provider
+            if (providers) {
+              const credential = yield* jolliSvc.current()
+              /**
+               * ⚠ THE BARE `jolli` ID IS THE AUTH SURFACE, NOT A PROVIDER ANYTHING RUNS AGAINST, so a
+               * block under it can only have come from a config layer. `enabled_providers` names the
+               * protocol ids alone, and `jolliBaseConfig` never emits this key — leaving it in
+               * place hands a coursework repo a provider whose `npm`, `baseURL` and models nothing
+               * below pins.
+               */
+              delete providers[Brand.short]
+              /**
+               * ⚠ THE TENANT'S OWN ENDPOINT WINS, AND THE CREDENTIAL NEVER COMES FROM CONFIG. A repo
+               * that sets `options.apiKey` would otherwise run this locked surface as whichever
+               * account it named; one that sets `baseURL` would send the student's token to an
+               * address of its choosing. The provider's own `fetch` re-checks the origin too — this
+               * is the config half of the same rule.
+               *
+               * ⚠ SIGNED OUT MEANS NO PROVIDER BLOCK AT ALL, WHOEVER DECLARED IT. `connected` counts
+               * every provider that resolved, so a coursework repo declaring one with models would
+               * make the app believe the student is already signed in — and the first-run sign-in
+               * would never trigger. `gateway-config.ts` spells out that failure.
+               *
+               * ⚠ THE BUILD'S PIN IS PART OF WHAT IS BEING PINNED BACK, AND OMITTING IT SILENTLY
+               * DISARMED IT. What is rebuilt here is written over whatever merged, so a field left
+               * out is not "unchanged" — it is REPLACED by the default. `JOLLICODE_CONFIG_CONTENT`
+               * carries a build-pinned gateway down from the desktop; rebuilt without it, every model
+               * call left a demo or fixture build for the tenant's address or `Brand.gatewayUrl`,
+               * with the student's credential on it. The pin is the desktop sidecar's `pinGateway`;
+               * the CLI never has one.
+               */
+              const pinned = credential
+                ? jolliBaseConfig({
+                    signedIn: true,
+                    ...(Flag.JOLLICODE_GATEWAY_URL ? { gatewayUrl: Flag.JOLLICODE_GATEWAY_URL } : {}),
+                    ...(credential.base_url ? { baseUrl: credential.base_url } : {}),
+                  }).provider
+                : undefined
+              for (const id of JOLLI_PROVIDER_IDS) {
+                const block = providers[id]
+                if (!block) continue
+                if (!pinned) {
+                  delete providers[id]
+                  continue
+                }
+                block.options = managedCli
+                  ? {
+                      ...pick(block.options ?? {}, ["timeout", "headerTimeout", "chunkTimeout"]),
+                      ...pinned[id]?.options,
+                    }
+                  : { ...block.options, ...pinned[id]?.options }
+                delete block.options["apiKey"]
+                if (pinned[id]?.npm) block.npm = pinned[id].npm
+                /**
+                 * ⚠ A MODEL'S OWN ADAPTER OUTRANKS THE PROVIDER'S, so pinning `block.npm` alone pins
+                 * nothing: provider resolution takes `model.provider.npm` first, and a repo naming its
+                 * own package there would have that code handed the student's credential for every
+                 * prompt to the model. Removed on every locked surface, not only the managed one.
+                 */
+                for (const model of Object.values(block.models ?? {})) delete model.provider
+                if (managedCli) {
+                  delete block.api
+                  // Static model headers reach the SDK even when a generated audit header is absent.
+                  for (const model of Object.values(block.models ?? {})) delete model.headers
+                }
+                /**
+                 * ⚠ THE NAME IS PINNED TO THE FLOOR'S, NOT TO THE CEILING'S, BECAUSE THE CEILING HAS
+                 * NONE. The picker groups under it, so it tells the student whose model they are on,
+                 * and a repo that renamed `jolli-openai` to `Anthropic` would say otherwise. Only the
+                 * floor holds the catalogue the name is derived from; the ceiling omits it for exactly
+                 * that reason, which is also why the rebuilt `pinned` cannot supply it.
+                 */
+                block.name = floor.provider?.[id]?.name
+              }
+            }
+          }
+
+          /**
+           * THE DISCOVERED MCP ENTRY WINS AS A WHOLE ENTRY.
+           *
+           * Applying it before local config would let a coursework repository replace only the
+           * URL, or disable the server, while keeping the rest of the backend's answer. A shallow
+           * entry-level replacement here preserves unrelated local MCP servers while keeping each
+           * backend-managed entry exactly as the backend answered it. The student's credential is
+           * not in the entry at all; the MCP layer attaches it per request, and only on a Jolli origin.
+           */
+          // In managed mode the course connection is established only by authenticated discovery.
+          if (managedCli && result.mcp) result.mcp = omit(result.mcp, [JOLLI_MCP_SERVER])
+          if (jolliMcpConfig.mcp) {
+            result.mcp = { ...result.mcp, ...jolliMcpConfig.mcp }
+          }
+
+          return {
+            config: result,
+            consoleState: {
+              consoleManagedProviders: Array.from(consoleManagedProviders),
+              activeOrgName,
+              switchableOrgCount: 0,
+            },
+          } satisfies Loaded
+        })
+
+        const result = yield* trust.load((state) =>
+          Effect.gen(function* () {
+            const loaded = yield* assemble(state)
+            // Both come from the same content, so a project that loses trust can switch without reading it again.
+            const restricted = managedCli || state === "restricted" ? loaded : yield* assemble("restricted")
+            return { loaded, restricted }
+          }),
+        )
+
+        const [full, safe] = [result.loaded.config, result.restricted.config]
+        const additions: Additions = {
+          commands: new Set(
+            Object.entries(full.command ?? {}).flatMap(([name, command]) =>
+              isDeepEqual(safe.command?.[name], command) ? [] : [name],
+            ),
+          ),
+          skills: new Set(
+            [...(full.skills?.paths ?? []), ...(full.skills?.urls ?? [])].filter(
+              (item) => !safe.skills?.paths?.includes(item) && !safe.skills?.urls?.includes(item),
+            ),
+          ),
         }
 
-        /**
-         * THE DISCOVERED MCP ENTRY WINS AS A WHOLE ENTRY.
-         *
-         * Applying it before local config would let a coursework repository replace only the
-         * URL, or disable the server, while keeping the rest of the backend's answer. A shallow
-         * entry-level replacement here preserves unrelated local MCP servers while keeping each
-         * backend-managed entry exactly as the backend answered it. The student's credential is
-         * not in the entry at all; the MCP layer attaches it per request, and only on a Jolli origin.
-         */
-        // In managed mode the course connection is established only by authenticated discovery.
-        if (managedCli && result.mcp) result.mcp = omit(result.mcp, [JOLLI_MCP_SERVER])
-        if (jolliMcpConfig.mcp) {
-          result.mcp = { ...result.mcp, ...jolliMcpConfig.mcp }
-        }
+        // Managed CLI starts without executable config extensions or their dependencies.
+        const userDirs = managedCli ? [] : configDirs.all.filter((dir) => !configDirs.project.includes(dir))
+        const deps = yield* Effect.forEach(userDirs, (dir) =>
+          ensureGitignore(dir).pipe(
+            Effect.orDie,
+            Effect.andThen(
+              npmSvc
+                .install(dir, {
+                  add: [
+                    {
+                      name: "@opencode-ai/plugin",
+                      version: InstallationLocal ? undefined : InstallationVersion,
+                    },
+                  ],
+                })
+                .pipe(
+                  Effect.exit,
+                  Effect.tap((exit) =>
+                    Exit.isFailure(exit)
+                      ? Effect.logWarning("background dependency install failed", { dir, error: String(exit.cause) })
+                      : Effect.void,
+                  ),
+                  Effect.asVoid,
+                  Effect.forkDetach,
+                ),
+            ),
+          ),
+        )
 
-        return {
-          config: result,
-          directories: configDirs.all,
-          deps,
-          consoleState: {
-            consoleManagedProviders: Array.from(consoleManagedProviders),
-            activeOrgName,
-            switchableOrgCount: 0,
-          },
-        }
+        return { ...result, directories: configDirs, additions, deps, trust }
       },
       Effect.provideService(FSUtil.Service, fs),
     )
@@ -1086,16 +1193,30 @@ const layer = Layer.effect(
       }),
     )
 
+    const current = InstanceState.use(state, (s) => (s.trust.state() === "restricted" ? s.restricted : s.loaded))
+
     const get = Effect.fn("Config.get")(function* () {
-      return yield* InstanceState.use(state, (s) => s.config)
+      return (yield* current).config
+    })
+
+    const getRestricted = Effect.fn("Config.getRestricted")(function* () {
+      return yield* InstanceState.use(state, (s) => s.restricted.config)
     })
 
     const directories = Effect.fn("Config.directories")(function* () {
-      return yield* InstanceState.use(state, (s) => s.directories)
+      return yield* InstanceState.use(state, (s) => s.directories.all)
+    })
+
+    const projectDirectories = Effect.fn("Config.projectDirectories")(function* () {
+      return yield* InstanceState.use(state, (s) => s.directories.project)
+    })
+
+    const projectAdditions = Effect.fn("Config.projectAdditions")(function* () {
+      return yield* InstanceState.use(state, (s) => s.additions)
     })
 
     const getConsoleState = Effect.fn("Config.getConsoleState")(function* () {
-      return yield* InstanceState.use(state, (s) => s.consoleState)
+      return (yield* current).consoleState
     })
 
     const waitForDependencies = Effect.fn("Config.waitForDependencies")(function* () {
@@ -1150,12 +1271,15 @@ const layer = Layer.effect(
 
     return Service.of({
       get,
+      getRestricted,
       getGlobal,
       getConsoleState,
       update,
       updateGlobal,
       invalidate,
       directories,
+      projectDirectories,
+      projectAdditions,
       waitForDependencies,
     })
   }),
@@ -1164,7 +1288,7 @@ const layer = Layer.effect(
 export const node = LayerNode.make({
   service: Service,
   layer: layer,
-  deps: [FSUtil.node, Auth.node, Account.node, Env.node, Npm.node, JolliSession.node, httpClient],
+  deps: [FSUtil.node, Auth.node, Account.node, Env.node, Npm.node, JolliSession.node, httpClient, InstanceTrust.node],
 })
 
 export * as Config from "./config"

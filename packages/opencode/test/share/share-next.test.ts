@@ -18,6 +18,8 @@ import { eq } from "drizzle-orm"
 import { provideTmpdirInstance } from "../fixture/fixture"
 import { resetDatabase } from "../fixture/db"
 import { pollWithTimeout, testEffect } from "../lib/effect"
+import { InstanceTrust } from "../../src/project/instance-trust"
+import { TrustTest } from "../fake/trust"
 
 const env = LayerNode.compile(LayerNode.group([CrossSpawnSpawner.node]))
 const it = testEffect(env)
@@ -35,7 +37,10 @@ const none = HttpClient.make(() => Effect.die("unexpected http call"))
 
 function requestLayer(client: HttpClient.HttpClient) {
   const replacement = [httpClient, Layer.succeed(HttpClient.HttpClient, client)] as const
-  return LayerNode.compile(LayerNode.group([ShareNext.node, AccountRepo.node]), [replacement])
+  return LayerNode.compile(LayerNode.group([ShareNext.node, AccountRepo.node]), [
+    [InstanceTrust.node, TrustTest.trusted],
+    replacement,
+  ])
 }
 
 function integrationLayer(client: HttpClient.HttpClient) {
@@ -49,7 +54,7 @@ function integrationLayer(client: HttpClient.HttpClient) {
       AccountRepo.node,
       Database.node,
     ]),
-    [replacement],
+    [[InstanceTrust.node, TrustTest.trusted], replacement],
   )
 }
 

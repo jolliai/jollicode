@@ -14,9 +14,11 @@ import { Global } from "@opencode-ai/core/global"
 import { Location } from "@opencode-ai/core/location"
 import { Policy } from "@opencode-ai/core/policy"
 import { Project } from "@opencode-ai/core/project"
+import { LocationTrust } from "@opencode-ai/core/project/trust-location"
 import { AbsolutePath } from "@opencode-ai/core/schema"
 import { location } from "../fixture/location"
 import { tmpdir } from "../fixture/tmpdir"
+import { trustLayer } from "../fixture/trust"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(Layer.empty)
@@ -39,6 +41,7 @@ function testLayer(
   return AppNodeBuilder.build(LayerNode.group([Config.node, Policy.node]), [
     [Location.node, locationLayer],
     [Global.node, Global.layerWith({ config: globalDirectory })],
+    [LocationTrust.node, trustLayer("trusted")],
   ])
 }
 

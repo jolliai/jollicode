@@ -3,13 +3,14 @@ import fs from "node:fs/promises"
 import { Effect } from "effect"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { FSUtil } from "@opencode-ai/core/fs-util"
+import { Confinement } from "@opencode-ai/core/project/confinement"
 import { InstanceState } from "@/effect/instance-state"
 import { assertExternalDirectoryEffect, resolveExistingParent, resolvePathSegments } from "./external-directory"
 import type { Tool } from "./tool"
 
 export const assertWritablePath = Effect.fn("Tool.assertWritablePath")(function* (ctx: Tool.Context, target?: string) {
-  if (target && Flag.JOLLICODE_MANAGED_CLI) {
-    const instance = yield* InstanceState.context
+  const instance = yield* InstanceState.context
+  if (target && (Flag.JOLLICODE_MANAGED_CLI || Confinement.confines(instance.directory))) {
     yield* Effect.tryPromise({
       try: async () => {
         const requested = FSUtil.windowsPath(target)
@@ -28,7 +29,9 @@ export const assertWritablePath = Effect.fn("Tool.assertWritablePath")(function*
           [absolute, ...candidates].some(isGitMetadata) ||
           protectedPaths.some((root) => candidates.some((candidate) => FSUtil.contains(root, candidate)))
         ) {
-          throw new Error("Git metadata is read-only for file tools in managed mode")
+          throw new Error(
+            `Git metadata is read-only for file tools in ${Flag.JOLLICODE_MANAGED_CLI ? "managed mode" : "a project you have not trusted"}`,
+          )
         }
       },
       catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),

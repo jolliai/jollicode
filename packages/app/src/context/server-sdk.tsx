@@ -1,3 +1,4 @@
+import { APPROVER_HEADERS } from "@opencode-ai/core/permission/approver-header"
 import type { OpenCodeEvent } from "@opencode-ai/client/promise"
 import type { Event } from "@opencode-ai/sdk/v2/client"
 import { createSimpleContext } from "@opencode-ai/ui/context"
@@ -280,9 +281,13 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
           // (see the header of the `jolli` HttpApi group in groups/jolli.ts).
           const events =
             kind === "v1"
-              ? (await eventSdk.global.event({ signal: attempt.signal, headers: { "x-jolli-client": clientID } }))
-                  .stream
-              : eventApi.event.subscribe({ signal: attempt.signal })
+              ? (
+                  await eventSdk.global.event({
+                    signal: attempt.signal,
+                    headers: { "x-jolli-client": clientID, ...APPROVER_HEADERS },
+                  })
+                ).stream
+              : eventApi.event.subscribe({ signal: attempt.signal, headers: APPROVER_HEADERS })
           let yielded = Date.now()
           for await (const event of events) {
             streamErrorLogged = false

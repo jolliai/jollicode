@@ -15,6 +15,8 @@ import { Flock } from "@opencode-ai/core/util/flock"
 import { isRecord } from "@/util/record"
 
 import { parsePluginSpecifier, readPackageThemes, readPluginPackage, resolvePluginTarget } from "./shared"
+import { TrustEdit } from "@/project/trust-edit"
+import { AbsolutePath } from "@opencode-ai/core/schema"
 
 type Mode = "noop" | "add" | "replace"
 type Kind = "server" | "tui"
@@ -420,6 +422,15 @@ async function patchOne(dir: string, target: Target, spec: string, force: boolea
 }
 
 export async function patchPluginConfig(input: PatchInput, dep: PatchDeps = defaultPatchDeps): Promise<PatchResult> {
+  if (input.global) return patchAll(input, dep)
+  const directory = AbsolutePath.make(input.directory)
+  const worktree = AbsolutePath.make(input.worktree || path.parse(input.directory).root)
+  return TrustEdit.apply({ directory, worktree }, (save) =>
+    patchAll(input, { ...dep, write: (file, text) => save(file, text, dep.write) }),
+  )
+}
+
+async function patchAll(input: PatchInput, dep: PatchDeps): Promise<PatchResult> {
   const dir = patchDir(input)
   const items: PatchItem[] = []
   for (const target of input.targets) {

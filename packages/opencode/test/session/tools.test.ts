@@ -95,6 +95,7 @@ function createLayer(
     Layer.succeed(Plugin.Service, plugin),
     Layer.succeed(Permission.Service, fakePermission),
     Layer.succeed(MCP.Service, mcp),
+    Layer.mock(Agent.Service, { rules: (agent) => Effect.succeed(agent?.permission ?? []) }),
     Layer.succeed(Truncate.Service, fakeTruncate),
     Layer.mock(Session.Service, sessions),
     // Holds only the bundled egress table and fetches no other.
@@ -744,12 +745,16 @@ describe("the hand-in tools", () => {
       Layer.succeed(
         Permission.Service,
         Permission.Service.of({
-          ask: (input) => Effect.sync(() => void asked.push(input.ruleset)),
+          ask: (input) =>
+            Effect.gen(function* () {
+              asked.push(Effect.isEffect(input.ruleset) ? yield* input.ruleset : input.ruleset)
+            }),
           reply: () => Effect.void,
           list: () => Effect.succeed([]),
         }),
       ),
       Layer.succeed(MCP.Service, fakeMcp()),
+      Layer.mock(Agent.Service, { rules: (agent) => Effect.succeed(agent?.permission ?? []) }),
       Layer.succeed(Truncate.Service, fakeTruncate),
       RuntimeFlags.layer(),
       Layer.succeed(
@@ -928,6 +933,7 @@ describe("the egress guard", () => {
       Layer.succeed(Plugin.Service, plugin),
       Layer.succeed(Permission.Service, fakePermission),
       Layer.succeed(MCP.Service, fakeMcp()),
+      Layer.mock(Agent.Service, { rules: (agent) => Effect.succeed(agent?.permission ?? []) }),
       Layer.succeed(Truncate.Service, fakeTruncate),
       // A session with no parent, so its own history is where the student writes.
       Layer.succeed(Session.Service, egressFixture.sessions),
