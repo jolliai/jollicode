@@ -1,9 +1,8 @@
 import { spawn } from "node:child_process"
-import { existsSync } from "node:fs"
-import { join } from "node:path"
 import * as pty from "@lydell/node-pty"
 import type { WslDistroProbe, WslInstalledDistro, WslOnlineDistro, WslRuntimeCheck } from "../../preload/types"
 import { wslTerminalArgs } from "./policy"
+import { system32 } from "../system32"
 import { nativeT } from "../native-translations"
 
 export type WslCommandLine = {
@@ -39,12 +38,12 @@ export function wslArgs(args: string[], distro?: string | null, user?: string | 
 }
 
 export function runWsl(args: string[], opts: RunWslOptions = {}) {
-  return runCommand("wsl", args, opts)
+  return runCommand(system32("wsl.exe"), args, opts)
 }
 
 function runPowerShell(command: string, opts: RunWslOptions = {}) {
   return runCommand(
-    "powershell.exe",
+    system32("WindowsPowerShell", "v1.0", "powershell.exe"),
     ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command],
     opts,
   )
@@ -249,7 +248,8 @@ export async function listOnlineWslDistros(opts?: RunWslOptions) {
 export async function installWslRuntimeElevated(opts?: RunWslOptions) {
   const script = [
     "$ErrorActionPreference = 'Stop'",
-    "$process = Start-Process -FilePath 'wsl.exe' -Verb RunAs -ArgumentList @('--install','--no-distribution') -Wait -PassThru",
+    // By its path here most of all: what this starts runs as an administrator.
+    `$process = Start-Process -FilePath '${system32("wsl.exe").replaceAll("'", "''")}' -Verb RunAs -ArgumentList @('--install','--no-distribution') -Wait -PassThru`,
     "if ($null -ne $process.ExitCode) { exit $process.ExitCode }",
   ].join("; ")
   return runPowerShell(script, withTimeout(opts, DEFAULT_WSL_INSTALL_TIMEOUT_MS))
@@ -257,7 +257,7 @@ export async function installWslRuntimeElevated(opts?: RunWslOptions) {
 
 export async function installWslDistro(name: string, opts?: RunWslOptions) {
   return runInteractiveCommand(
-    resolveSystem32Command("wsl.exe"),
+    system32("wsl.exe"),
     ["--install", "-d", name, "--web-download", "--no-launch"],
     withTimeout(opts, DEFAULT_WSL_INSTALL_TIMEOUT_MS),
     DEFAULT_WSL_INSTALL_TIMEOUT_MS,
@@ -268,7 +268,7 @@ export async function installWslDistro(name: string, opts?: RunWslOptions) {
 export async function installWslJollicode(version: string | undefined, distro: string, opts?: RunWslOptions) {
   const args = version ? ` -s -- --version ${shellEscape(version)}` : ""
   return runInteractiveCommand(
-    resolveSystem32Command("wsl.exe"),
+    system32("wsl.exe"),
     wslArgs(["bash", "-lc", `curl -fsSL https://jolli.ai/install | bash${args}`], distro),
     withTimeout(opts, DEFAULT_WSL_INSTALL_TIMEOUT_MS),
     DEFAULT_WSL_INSTALL_TIMEOUT_MS,
@@ -325,7 +325,7 @@ export async function readWslCommandVersion(command: string, distro: string, opt
 
 export function openWslTerminal(distro?: string | null) {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn("cmd.exe", wslTerminalArgs(distro), {
+    const child = spawn(system32("cmd.exe"), wslTerminalArgs(distro), {
       detached: true,
       stdio: "ignore",
       windowsHide: true,
@@ -387,13 +387,6 @@ export function summarize(value: string) {
 
 export function shellEscape(value: string) {
   return `'${value.replace(/'/g, `'"'"'`)}'`
-}
-
-function resolveSystem32Command(command: string) {
-  const root = process.env.SystemRoot ?? process.env.windir
-  if (!root) return command
-  const resolved = join(root, "System32", command)
-  return existsSync(resolved) ? resolved : command
 }
 
 function withTimeout(opts: RunWslOptions | undefined, timeoutMs: number): RunWslOptions {

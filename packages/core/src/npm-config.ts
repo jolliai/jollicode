@@ -36,8 +36,7 @@ export const load = (dir: string) =>
  * npm's default is the bare name "git", and npm starts it inside a dependency's clone. There, a bare name
  * could find a program that the repository ships.
  */
-export const git = (options: Record<string, unknown>) =>
-  which(typeof options.git === "string" ? options.git : "git", undefined, { strict: true })
+export const git = (options: Record<string, unknown>) => which(typeof options.git === "string" ? options.git : "git")
 
 /**
  * `env` for git, with only the `PATH` entries that name a directory whatever the working directory.

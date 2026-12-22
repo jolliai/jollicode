@@ -168,6 +168,8 @@ const main = Effect.gen(function* () {
   contextMenu({ showSaveImageAs: true, showLookUpSelection: false, showSearchWithGoogle: false })
 
   // on macOS apps run in `/` which can cause issues with ripgrep
+  // It also keeps the project out of the working directory, where Windows looks first for a program started by name.
+  // This process starts Windows' own by path (`system32`), so that does not rest on this succeeding.
   try {
     process.chdir(homedir())
   } catch {}

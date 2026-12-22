@@ -1,15 +1,13 @@
-import { execFile, spawn } from "node:child_process"
+import { spawn } from "node:child_process"
 import { readFile, rm } from "node:fs/promises"
 import { platform, release, tmpdir } from "node:os"
 import path from "node:path"
-import { promisify } from "node:util"
 import { Brand } from "@opencode-ai/core/brand"
 
-const exec = promisify(execFile)
-
-function command(command: string, args: string[] = [], input?: string) {
+export async function command(command: string, args: string[] = [], input?: string) {
+  const { program } = await import("@opencode-ai/core/util/which")
   return new Promise<Buffer>((resolve, reject) => {
-    const child = spawn(command, args, { stdio: [input === undefined ? "ignore" : "pipe", "pipe", "ignore"] })
+    const child = spawn(program(command), args, { stdio: [input === undefined ? "ignore" : "pipe", "pipe", "ignore"] })
     const output: Buffer[] = []
     child.on("error", reject)
     child.stdout?.on("data", (chunk: Buffer) => output.push(chunk))
@@ -32,7 +30,7 @@ export async function read() {
   if (platform() === "darwin") {
     const file = path.join(tmpdir(), `${Brand.bin}-clipboard.png`)
     try {
-      await exec("osascript", [
+      await command("osascript", [
         "-e",
         'set imageData to the clipboard as "PNGf"',
         "-e",

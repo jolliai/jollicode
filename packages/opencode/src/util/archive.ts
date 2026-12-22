@@ -6,7 +6,8 @@ export async function extractZip(zipPath: string, destDir: string) {
     const winZipPath = path.resolve(zipPath)
     const winDestDir = path.resolve(destDir)
     // $global:ProgressPreference suppresses PowerShell's blue progress bar popup
-    const cmd = `$global:ProgressPreference = 'SilentlyContinue'; Expand-Archive -Path '${winZipPath}' -DestinationPath '${winDestDir}' -Force`
+    // Doubled quotes keep a path with an apostrophe (`O'Brien`) from ending the text it is in.
+    const cmd = `$global:ProgressPreference = 'SilentlyContinue'; Expand-Archive -LiteralPath '${winZipPath.replaceAll("'", "''")}' -DestinationPath '${winDestDir.replaceAll("'", "''")}' -Force`
     await Process.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd])
     return
   }

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
+import { existsSync } from "fs"
 import fs from "fs/promises"
 import path from "path"
-import { absoluteEntries, onlyInCwd, which } from "@opencode-ai/core/util/which"
+import { absoluteEntries, onlyInCwd, program, programEnv, which } from "@opencode-ai/core/util/which"
 import { tmpdir } from "../fixture/tmpdir"
 
 async function cmd(dir: string, name: string, exec = true) {
@@ -116,10 +117,10 @@ describe("onlyInCwd", () => {
 })
 
 describe("absoluteEntries", () => {
-  test("keeps only entries that name a directory whatever the working directory, on Windows a drive path", () => {
+  test("keeps only entries that name a directory whatever the working directory", () => {
     expect(absoluteEntries(":/usr/bin:.:bin::/opt/bin:", "linux")).toEqual(["/usr/bin", "/opt/bin"])
     expect(absoluteEntries('C:\\Windows;;.;tools;\\bin;\\\\srv\\share;"C:\\Program Files\\Git\\cmd"', "win32")).toEqual(
-      ["C:\\Windows", '"C:\\Program Files\\Git\\cmd"'],
+      ["C:\\Windows", "\\\\srv\\share", '"C:\\Program Files\\Git\\cmd"'],
     )
   })
 
@@ -128,21 +129,81 @@ describe("absoluteEntries", () => {
   })
 })
 
-describe("which strict", () => {
-  test("skips an empty or relative PATH entry only when strict", async () => {
+describe("a program is never one the working directory supplies", () => {
+  /** Runs `body` with `dir` as the working directory, where an agent could have written a program. */
+  async function inside(dir: string, body: () => void) {
+    const previous = process.cwd()
+    process.chdir(dir)
+    try {
+      body()
+    } finally {
+      process.chdir(previous)
+    }
+  }
+
+  test("skips an empty or relative PATH entry", async () => {
     await using tmp = await tmpdir()
     const bin = path.join(tmp.path, "bin")
     await fs.mkdir(bin)
     const file = await cmd(bin, "strict-probe")
-    // The same directory named from the working directory, which a relative path cannot do across drives on Windows.
-    const previous = process.cwd()
-    process.chdir(tmp.path)
-    try {
-      expect(which("strict-probe", env("bin"), { strict: true })).toBeNull()
-      same(which("strict-probe", env(bin), { strict: true }), file)
-      expect(which("strict-probe", env("bin"))).not.toBeNull()
-    } finally {
-      process.chdir(previous)
-    }
+    await cmd(tmp.path, "strict-probe")
+    await inside(tmp.path, () => {
+      expect(which("strict-probe", env("bin"))).toBeNull()
+      expect(which("strict-probe", env(["", ".", "bin"].join(path.delimiter)))).toBeNull()
+      same(which("strict-probe", env(["", ".", bin].join(path.delimiter))), file)
+    })
+  })
+
+  // Windows, where npm's `which` looks in the working directory before `PATH`, is what this one is for.
+  test("skips the working directory itself, and still finds the one on PATH after it", async () => {
+    await using tmp = await tmpdir()
+    const bin = path.join(tmp.path, "bin")
+    await fs.mkdir(bin)
+    await cmd(tmp.path, "strict-probe")
+    await inside(tmp.path, () => expect(which("strict-probe", env(bin))).toBeNull())
+    const file = await cmd(bin, "strict-probe")
+    await inside(tmp.path, () => same(which("strict-probe", env(bin)), file))
+  })
+
+  test("program gives an absolute path to start, whether or not the program is there", async () => {
+    await using tmp = await tmpdir()
+    const bin = path.join(tmp.path, "bin")
+    await fs.mkdir(bin)
+    await cmd(tmp.path, "strict-probe")
+    await inside(tmp.path, () => {
+      const missing = program("strict-probe", env(["", bin].join(path.delimiter)))
+      expect(path.isAbsolute(missing)).toBe(true)
+      expect(existsSync(missing)).toBe(false)
+    })
+    const file = await cmd(bin, "strict-probe")
+    same(program("strict-probe", env(bin)), file)
+  })
+
+  test("program leaves a name with a directory in it as it is", () => {
+    expect(program("./vendor/bin/pint", env(""))).toBe("./vendor/bin/pint")
+    expect(program("/opt/tool", env(""))).toBe("/opt/tool")
+  })
+})
+
+describe("programEnv", () => {
+  const PATH = { PATH: "C:\\Windows" }
+
+  test("keeps cmd from looking in the working directory for what a script names", () => {
+    for (const file of ["C:\\npm\\prettier.cmd", "C:\\npm\\tool.BAT", "C:\\cache\\.bin\\prettier"])
+      expect(programEnv(file, PATH, "win32")).toEqual({ ...PATH, NoDefaultCurrentDirectoryInExePath: "1" })
+  })
+
+  test("still passes on Jolli Code's own environment when none is given", () => {
+    expect(programEnv("C:\\npm\\prettier.cmd", undefined, "win32")).toEqual({
+      ...process.env,
+      NoDefaultCurrentDirectoryInExePath: "1",
+    })
+  })
+
+  test("leaves a shell, any other executable, and other platforms as they are", () => {
+    expect(programEnv("C:\\Windows\\System32\\cmd.exe", PATH, "win32")).toBe(PATH)
+    expect(programEnv("C:\\Windows\\System32\\more.COM", PATH, "win32")).toBe(PATH)
+    expect(programEnv("/usr/bin/prettier", PATH, "linux")).toBe(PATH)
+    expect(programEnv("/usr/bin/prettier", undefined, "darwin")).toBeUndefined()
   })
 })

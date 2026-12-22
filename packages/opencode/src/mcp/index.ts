@@ -18,6 +18,7 @@ import {
 import { Config } from "@/config/config"
 import { ConfigMCPV1 } from "@opencode-ai/core/v1/config/mcp"
 import { NamedError } from "@opencode-ai/core/util/error"
+import { program, programEnv } from "@opencode-ai/core/util/which"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
 import { withTimeout } from "@/util/timeout"
 import { FSUtil } from "@opencode-ai/core/fs-util"
@@ -505,19 +506,28 @@ const layer = Layer.effect(
       mcp: ConfigMCPV1.Info & { type: "local" },
     ) {
       const [cmd, ...args] = mcp.command
+      // The config allows an empty command. Looking it up would throw, and the student would see that TypeError as the reason.
+      if (!cmd) {
+        return {
+          client: undefined as MCPClient | undefined,
+          status: { status: "failed", error: "No command is configured" } as Status,
+        }
+      }
       const baseDir = yield* InstanceState.directory
       const cwd = mcp.cwd ? path.resolve(baseDir, mcp.cwd) : baseDir
+      const env = {
+        ...process.env,
+        ...(cmd === Brand.bin ? { BUN_BE_BUN: "1" } : {}),
+        ...mcp.environment,
+      }
+      const file = program(cmd, env)
       const transport = new StdioClientTransport({
         stderr: "pipe",
         maxBufferSize: STDIO_MAX_BUFFER_SIZE,
-        command: cmd,
+        command: file,
         args,
         cwd,
-        env: {
-          ...process.env,
-          ...(cmd === Brand.bin ? { BUN_BE_BUN: "1" } : {}),
-          ...mcp.environment,
-        },
+        env: programEnv(file, env),
       })
 
       const connectTimeout = mcp.timeout ?? DEFAULT_TIMEOUT

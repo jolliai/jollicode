@@ -1,3 +1,5 @@
+import fs from "fs/promises"
+import path from "path"
 import { describe, expect } from "bun:test"
 import { Cause, Deferred, Effect, Exit, Layer, Queue } from "effect"
 import { Config } from "@opencode-ai/core/config"
@@ -9,6 +11,7 @@ import { Pty } from "@opencode-ai/core/pty"
 import type { PtyID } from "@opencode-ai/core/pty/schema"
 import { AbsolutePath } from "@opencode-ai/core/schema"
 import { location } from "../fixture/location"
+import { tmpdir } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
 
 type PtyEvent = { type: "created" | "exited" | "deleted"; id: PtyID }
@@ -41,6 +44,11 @@ const subscribePtyEvents = Effect.fn("PtySessionTest.subscribePtyEvents")(functi
   yield* Effect.addFinalizer(() => unsubscribe)
   return events
 })
+
+async function executable(file: string, body: string) {
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(file, body, { mode: 0o755 })
+}
 
 const createPty = Effect.fn("PtySessionTest.createPty")(function* (command: string, args: string[] = []) {
   const pty = yield* Pty.Service
@@ -107,6 +115,32 @@ describe("pty", () => {
         if (Exit.isFailure(result))
           expect(Cause.squash(result.cause)).toMatchObject({ _tag: "Pty.NotFoundError", ptyID: id })
       }
+    }),
+  )
+
+  ptyTest("never starts a program the working directory supplies", () =>
+    Effect.gen(function* () {
+      const tmp = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      )
+      const bin = path.join(tmp.path, "elsewhere")
+      const project = path.join(tmp.path, "project")
+      yield* Effect.promise(async () => {
+        // bun-pty looks in the working directory itself first, on every platform.
+        await executable(path.join(project, "helper"), "#!/bin/sh\nexit 7\n")
+        await executable(path.join(project, "tools", "helper"), "#!/bin/sh\nexit 7\n")
+        await executable(path.join(bin, "helper"), "#!/bin/sh\nexit 3\n")
+      })
+      const pty = yield* Pty.Service
+      const events = yield* subscribePtyEvents()
+      const info = yield* Effect.acquireRelease(
+        pty.create({ command: "helper", cwd: project, env: { PATH: `tools:${bin}` } }),
+        (info) => pty.remove(info.id).pipe(Effect.ignore),
+      )
+      expect(info.command).toBe("helper")
+      expect(yield* waitForEvents(events, info.id, 2)).toEqual(["created", "exited"])
+      expect((yield* pty.get(info.id)).exitCode).toBe(3)
     }),
   )
 

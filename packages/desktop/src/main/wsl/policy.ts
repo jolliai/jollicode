@@ -1,3 +1,4 @@
+import { system32 } from "../system32"
 import type { WslDistroProbe, WslOpencodeCheck, WslServerItem } from "../../preload/types"
 
 export function wslServerIdToRestart(servers: WslServerItem[], distro: string) {
@@ -17,7 +18,7 @@ export function clearWslDistroState(
 }
 
 export function wslTerminalArgs(distro?: string | null) {
-  return ["/c", "start", "", "wsl", ...(distro ? ["-d", distro] : [])]
+  return ["/c", "start", "", system32("wsl.exe"), ...(distro ? ["-d", distro] : [])]
 }
 
 export function requireWslIpcString(name: string, value: unknown) {

@@ -13,6 +13,7 @@ import {
   pollWslHealth,
   wslServerIdsToStartOnInitialize,
 } from "./startup"
+import { system32 } from "../system32"
 import { createWslServersController, type WslServerConfig } from "./servers"
 
 let persistedServers: WslServerConfig[] = []
@@ -98,7 +99,7 @@ test("clears cached distro probes when removing a WSL server", () => {
 })
 
 test("opens terminals for distro names containing spaces", () => {
-  expect(wslTerminalArgs("Ubuntu Preview")).toEqual(["/c", "start", "", "wsl", "-d", "Ubuntu Preview"])
+  expect(wslTerminalArgs("Ubuntu Preview")).toEqual(["/c", "start", "", system32("wsl.exe"), "-d", "Ubuntu Preview"])
 })
 
 test("stops health polling when sidecar startup settles", async () => {

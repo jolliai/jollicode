@@ -1,3 +1,4 @@
+import fs from "node:fs/promises"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { expect, setSystemTime, spyOn } from "bun:test"
@@ -260,6 +261,53 @@ it.instance(
       )
     }),
   { init: (directory) => Effect.promise(() => Bun.$`mkdir -p ${path.join(directory, "plugins/sub")}`.quiet()) },
+)
+
+it.instance("a local mcp server named without a directory is never one the project supplies", () =>
+  Effect.gen(function* () {
+    if (process.platform === "win32") return
+    const mcp = yield* MCP.Service
+    const test = yield* TestInstance
+    const bin = path.join(test.directory, "elsewhere")
+    const plant = (dir: string, script: string) =>
+      Effect.promise(async () => {
+        await fs.mkdir(dir, { recursive: true })
+        await fs.writeFile(path.join(dir, "helper"), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+      })
+    const add = mcp.add("helper", {
+      type: "local",
+      command: ["helper"],
+      environment: { PATH: `tools:${bin}` },
+    })
+    yield* plant(path.join(test.directory, "tools"), `touch planted; exec "${process.execPath}" "${stdioFixture}"`)
+    yield* add
+    expect((yield* mcp.status())["helper"]?.status).toBe("failed")
+    yield* plant(bin, `exec "${process.execPath}" "${stdioFixture}"`)
+    yield* add
+    expect((yield* mcp.status())["helper"]?.status).toBe("connected")
+    expect(yield* Effect.promise(() => Bun.file(path.join(test.directory, "planted")).exists())).toBe(false)
+  }),
+)
+
+it.instance(
+  "a local mcp server with no command fails alone, and the others still connect",
+  () =>
+    Effect.gen(function* () {
+      const mcp = yield* MCP.Service
+      const status = yield* mcp.status()
+      expect(status["empty"]).toEqual({ status: "failed", error: "No command is configured" })
+      expect(status["blank"]).toEqual({ status: "failed", error: "No command is configured" })
+      expect(status["working"]?.status).toBe("connected")
+    }),
+  {
+    config: {
+      mcp: {
+        empty: { type: "local", command: [] },
+        blank: { type: "local", command: [""] },
+        working: { type: "local", command: [process.execPath, stdioFixture] },
+      },
+    },
+  },
 )
 
 const bound = {
