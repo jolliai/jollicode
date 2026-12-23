@@ -465,7 +465,12 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
                   call("list", {}, signal).then((output) => {
                     const decoded = decodeAssignments(output)
 
-                    return Option.isSome(decoded) && "assignments" in decoded.value ? decoded.value.assignments : []
+                    // A list Core could not give is a failure, never an empty list: the sidebar asks again for it.
+                    if (Option.isNone(decoded)) throw new Error("Unreadable course assignment list")
+
+                    if ("error" in decoded.value) throw new Error(decoded.value.error)
+
+                    return decoded.value.assignments
                   }))
               )
             })()}
