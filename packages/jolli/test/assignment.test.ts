@@ -934,14 +934,19 @@ describe("projectAssignment", () => {
 describe("task due dates", () => {
   const due = "2026-10-20T12:00:00Z"
 
-  test("a task is due on its own date, and with the assignment when the gateway sends none", () => {
+  test("a task is due on its own date, and with the assignment when the gateway sends none or null", () => {
     const projected = projectAssignment(
       CS310,
       assignment([part({ dueAt: due }), part({ id: 43 }), filePart({ dueAt: due }), filePart({ id: 45, dueAt: null })]),
       new Map(),
       Date.parse("2026-10-19T12:00:00Z"),
     )
-    expect(projected.tasks.map((task) => task.dueAt)).toEqual([due, "2026-10-24T23:59:00Z", due, null])
+    expect(projected.tasks.map((task) => task.dueAt)).toEqual([
+      due,
+      "2026-10-24T23:59:00Z",
+      due,
+      "2026-10-24T23:59:00Z",
+    ])
     expect(projected.dueAt).toBe("2026-10-24T23:59:00Z")
   })
 

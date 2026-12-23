@@ -193,13 +193,16 @@ export function JolliSidebar(props: {
   const refreshAssignments = () => setAsked((value) => value + 1)
 
   // Core's Jolli plugin loads late on a cold location (AGENTS.md "Plugin Loading"), so the first list can fail while the
-  // section, and its Refresh, stay hidden: ask again once a plugin loads. Keyed by the server's data controller.
+  // section, and its Refresh, stay hidden: ask again once a plugin loads. A list still in flight then may be answered
+  // from before the load, so it is asked again too; the new ask drops the old one. Keyed by the server's data controller.
   createKeyed(
     () => props.server.data,
     (data) =>
       onCleanup(
         data.listen(({ details }) => {
-          if (details.type === "plugin.updated" && assignments.error !== undefined) refreshAssignments()
+          if (details.type !== "plugin.updated") return
+
+          if (assignments.loading || assignments.error !== undefined) refreshAssignments()
         }),
       ),
   )

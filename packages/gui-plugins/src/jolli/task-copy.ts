@@ -38,15 +38,18 @@ export function standingLabel(t: Translate, standing: Standing) {
   return standing.optional ? t("task.optional", { status: words }) : words
 }
 
-/** A task's line, under its title or around it: where it stands, and when it is due for this student. */
+/**
+ * A task's line, under its title or around it: where it stands, and when it is due for this student. The date comes
+ * before the title: the composer cuts a long pill at its end, and the title is the part a student can do without.
+ */
 export function taskLine(
   t: Translate,
   task: { readonly standing?: Standing; readonly title?: string; readonly dueAt?: string | null },
 ) {
   return [
     task.standing && standingLabel(t, task.standing),
-    task.title,
     task.dueAt ? t("assignments.due", { date: shortTime(task.dueAt) }) : undefined,
+    task.title,
   ]
     .filter(Boolean)
     .join(" · ")
