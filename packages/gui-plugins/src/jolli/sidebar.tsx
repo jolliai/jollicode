@@ -175,7 +175,8 @@ export function JolliSidebar(props: {
 }) {
   const ctx = props.ctx
   const courses = props.courses
-  // Assignments live on the gateway: they are asked again on Refresh, a turn-in or a task start, never on session events.
+  // Assignments live on the gateway: they are asked again on Refresh, a turn-in or a task start, never on session events,
+  // and after a failed list once a plugin loads.
   const [asked, setAsked] = createSignal(0)
   // Course folders start open, as in v1; which ones were closed is scratch state, not stored.
   const [closed, setClosed] = createStore<Record<string, boolean>>({})
@@ -189,15 +190,29 @@ export function JolliSidebar(props: {
     async (_, signal) => (await (props.assignmentList?.(signal) ?? [])).filter((item) => !item.turnedInAt),
   )
 
+  const refreshAssignments = () => setAsked((value) => value + 1)
+
+  // Core's Jolli plugin loads late on a cold location (AGENTS.md "Plugin Loading"), so the first list can fail while the
+  // section, and its Refresh, stay hidden: ask again once a plugin loads. Keyed by the server's data controller.
+  createKeyed(
+    () => props.server.data,
+    (data) =>
+      onCleanup(
+        data.listen(({ details }) => {
+          if (details.type === "plugin.updated" && assignments.error !== undefined) refreshAssignments()
+        }),
+      ),
+  )
+
   const status = () => props.navigation.status()
 
+  // The assignments' own Refresh shows only while some are left, so the courses' Refresh asks for them as well.
   const refreshCourses = () => {
     props.navigation.refresh()
     void courses.refresh()
     props.groups?.retry()
+    refreshAssignments()
   }
-
-  const refreshAssignments = () => setAsked((value) => value + 1)
 
   const statusLabel = (value: SessionStatus) => {
     if (value === "all") return ctx.t("sidebar.filter.all")

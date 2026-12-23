@@ -7,7 +7,39 @@ const modules = {
 
 type SidebarHost = {
   calls(): { assignments: number; refreshAssignments: number; search: number; newSession: number; addProject: number }
+  pluginUpdated(): void
   unmount(): void
+}
+
+// Core's course-task RPC is unavailable until its plugin loads on a cold location, so the sidebar's first list fails.
+for (const recovery of ["a plugin loads", "the courses are refreshed"] as const) {
+  story(`Jolli sidebar shows assignments once ${recovery} after a failed first list`, async ({ mount, page }) => {
+    await mount("ui-line-comment--editor")
+
+    const host = await page.evaluateHandle(async (modules) => {
+      const [{ mountJolliSidebar }, { mountPlugins }] = await Promise.all([
+        import(modules.sidebar),
+        import(modules.host),
+      ])
+
+      return mountJolliSidebar(mountPlugins, { failingLists: 1 })
+    }, modules)
+
+    const sidebar = page.getByTestId("jolli-sidebar")
+    const assignments = sidebar.getByRole("region", { name: "Assignments", exact: true })
+
+    await expect.poll(() => host.evaluate((host: SidebarHost) => host.calls().refreshAssignments)).toBe(1)
+    await expect(assignments).toHaveCount(0)
+
+    if (recovery === "a plugin loads") await host.evaluate((host: SidebarHost) => host.pluginUpdated())
+
+    if (recovery === "the courses are refreshed")
+      await sidebar.getByRole("button", { name: "Refresh courses", exact: true }).click()
+
+    await expect(assignments.getByRole("button", { name: "Binary trees Due Dec 13" })).toBeVisible()
+    await expect.poll(() => host.evaluate((host: SidebarHost) => host.calls().refreshAssignments)).toBe(2)
+    await host.evaluate((host: SidebarHost) => host.unmount())
+  })
 }
 
 story("Jolli sidebar keeps v1 assignment marks and actionable header icons", async ({ mount, page }, testInfo) => {

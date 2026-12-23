@@ -1,4 +1,4 @@
-import { OpenCode } from "@opencode/client/promise"
+import { OpenCode, type EventSubscribeOutput } from "@opencode/client/promise"
 import { createData } from "@opencode/client/solid"
 import { BuiltinSlot } from "@opencode/plugin/gui/builtin"
 import type { Plugin } from "@opencode/plugin/gui"
@@ -10,10 +10,19 @@ import { createCourseScope } from "./scope"
 import { createSidebarNavigation, JolliSidebar } from "./sidebar"
 import { JolliSidebarFooter } from "./footer"
 
-/** Renders the shipping sidebar with the real plugin context, stores, UI components and client data. */
+/**
+ * Renders the shipping sidebar with the real plugin context, stores, UI components and client data. The first
+ * `failingLists` assignment lists fail, as Core's course-task RPC does while its plugin still loads on a cold location;
+ * `pluginUpdated` then sends the event Core sends once it has loaded.
+ */
 export function mountJolliSidebar(
   mount: (input: { definitions: readonly Entry[] }) => { release(): void; unmount(): void },
+  options: { readonly failingLists?: number } = {},
 ) {
+  const listeners = new Set<(event: { name: EventSubscribeOutput["type"]; details: EventSubscribeOutput }) => void>()
+  let failing = options.failingLists ?? 0
+  let seq = 0
+
   const [calls, setCalls] = createStore({
     assignments: 0,
     refreshAssignments: 0,
@@ -69,7 +78,14 @@ export function mountJolliSidebar(
     const data = createData({
       api: () => client,
       directory: "/workspace",
-      event: { on: () => () => {}, listen: () => () => {} },
+      event: {
+        on: () => () => {},
+        listen: (handler) => {
+          listeners.add(handler)
+
+          return () => listeners.delete(handler)
+        },
+      },
     })
 
     const server = {
@@ -117,6 +133,11 @@ export function mountJolliSidebar(
             assignmentList={async () => {
               setCalls("refreshAssignments", (count) => count + 1)
 
+              if (failing > 0) {
+                failing -= 1
+                throw new Error("RPC is unavailable: jolli.course-task")
+              }
+
               return [
                 {
                   id: "a1",
@@ -160,5 +181,13 @@ export function mountJolliSidebar(
 
   host.release()
 
-  return { ...host, calls: () => ({ ...calls }) }
+  const pluginUpdated = () => {
+    seq += 1
+
+    const details = { id: `evt_${seq}`, created: seq, type: "plugin.updated" as const, data: {} }
+
+    listeners.forEach((listener) => listener({ name: details.type, details }))
+  }
+
+  return { ...host, calls: () => ({ ...calls }), pluginUpdated }
 }
