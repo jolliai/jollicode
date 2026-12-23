@@ -1253,6 +1253,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "បានប្រគល់ {{date}}",
   "dialog.assignment.task.submitted": "បានប្រគល់ {{date}}",
   "dialog.assignment.task.notOwed": "លែងត្រូវការទៀតហើយ",
+  "dialog.assignment.task.missed": "បានបិទ · មិនបានប្រគល់",
   "dialog.assignment.task.optionalStatus": "ស្រេចចិត្ត · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "ផ្ញើសារក្នុងកិច្ចការស្រេចចិត្តយ៉ាងហោចណាស់មួយ មុនពេលប្រគល់កិច្ចការនេះ។ កិច្ចការនោះនឹងត្រូវចាត់ទុកថាបានប្រគល់ដោយស្វ័យប្រវត្តិ។",

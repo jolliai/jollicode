@@ -1274,6 +1274,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Предадена на {{date}}",
   "dialog.assignment.task.submitted": "Предадена на {{date}}",
   "dialog.assignment.task.notOwed": "Вече не е нужна",
+  "dialog.assignment.task.missed": "Затворена · Непредадена",
   "dialog.assignment.task.optionalStatus": "По избор · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Изпрати съобщение в поне една задача по избор, преди да предадеш това задание. Задачата автоматично се отчита като предадена.",

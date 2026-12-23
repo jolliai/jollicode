@@ -1286,6 +1286,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "سُلّمت في {{date}}",
   "dialog.assignment.task.submitted": "سُلّمت في {{date}}",
   "dialog.assignment.task.notOwed": "لم تعد مطلوبة",
+  "dialog.assignment.task.missed": "مغلقة · لم تُسلَّم",
   "dialog.assignment.task.optionalStatus": "اختياري · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "أرسل رسالة في مهمة اختيارية واحدة على الأقل قبل تسليم هذا الواجب. ستُحسب المهمة على أنها مُسلَّمة تلقائيًا.",

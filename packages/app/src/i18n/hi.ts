@@ -1268,6 +1268,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "{{date}} को जमा किया गया",
   "dialog.assignment.task.submitted": "{{date}} को जमा किया गया",
   "dialog.assignment.task.notOwed": "अब ज़रूरी नहीं",
+  "dialog.assignment.task.missed": "बंद · जमा नहीं किया गया",
   "dialog.assignment.task.optionalStatus": "वैकल्पिक · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "यह असाइनमेंट जमा करने से पहले कम से कम एक वैकल्पिक कार्य में संदेश भेजें। वह कार्य अपने-आप जमा माना जाएगा।",

@@ -4233,6 +4233,7 @@ export type JolliAssignmentTask = {
   completionKind?: "hand_in" | "participation"
   workBlocked?: boolean
   orderWait?: JolliTaskOrderWait
+  dueAt?: string
   handedInAt: string
   handedInSessionID: string
   handedInByClassmate?: true
@@ -4241,6 +4242,7 @@ export type JolliAssignmentTask = {
   groupChatUrl?: string
   sharedCards?: Array<JolliAssignmentSharedCard>
   owed: boolean
+  missed?: true
   optional?: boolean
   local: JolliAssignmentTaskSession
   elsewhere: boolean

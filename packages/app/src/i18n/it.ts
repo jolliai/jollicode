@@ -1281,6 +1281,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Consegnata il {{date}}",
   "dialog.assignment.task.submitted": "Consegnata il {{date}}",
   "dialog.assignment.task.notOwed": "Non più richiesta",
+  "dialog.assignment.task.missed": "Chiusa · Non consegnata",
   "dialog.assignment.task.optionalStatus": "Facoltativo · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Invia un messaggio in almeno un’attività facoltativa prima di consegnare questo compito. L’attività verrà automaticamente considerata consegnata.",

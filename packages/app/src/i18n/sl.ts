@@ -1273,6 +1273,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Oddano {{date}}",
   "dialog.assignment.task.submitted": "Oddano {{date}}",
   "dialog.assignment.task.notOwed": "Ni več potrebno",
+  "dialog.assignment.task.missed": "Zaprto · Ni oddano",
   "dialog.assignment.task.optionalStatus": "Neobvezno · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Preden oddaš to nalogo, pošlji sporočilo v vsaj eni neobvezni nalogi. Ta se bo samodejno štela za oddano.",

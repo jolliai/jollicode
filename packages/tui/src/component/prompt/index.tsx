@@ -1100,7 +1100,9 @@ export function Prompt(props: PromptProps) {
   const taskLine = createMemo(() => {
     if (!props.sessionID) {
       const task = jolli.draft.task
-      return task ? { label: task.label, handedIn: false, submitted: false, workBlocked: false } : undefined
+      return task
+        ? { label: task.label, dueAt: undefined, handedIn: false, submitted: false, workBlocked: false }
+        : undefined
     }
     return taskHeader()
   })
@@ -1833,8 +1835,16 @@ export function Prompt(props: PromptProps) {
                             <text fg={theme.success}>{line().submitted ? "Submitted ·" : "Handed in ·"}</text>
                           </Show>
                           <text fg={theme.text} wrapMode="none">
-                            {Locale.truncate(line().label, Math.max(12, dimensions().width - 60))}
+                            {Locale.truncate(line().label, Math.max(12, dimensions().width - (line().dueAt ? 74 : 60)))}
                           </text>
+                          <Show when={line().dueAt}>
+                            {(dueAt) => (
+                              <text fg={theme.textMuted} wrapMode="none">
+                                · Due{" "}
+                                {new Date(dueAt()).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                              </text>
+                            )}
+                          </Show>
                         </box>
                       )}
                     </Show>

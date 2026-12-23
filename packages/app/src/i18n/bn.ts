@@ -1257,6 +1257,7 @@ export const dict: Record<string, string> = {
   "dialog.assignment.task.handedIn": "{{date}}-এ জমা দেওয়া হয়েছে",
   "dialog.assignment.task.submitted": "{{date}}-এ জমা দেওয়া হয়েছে",
   "dialog.assignment.task.notOwed": "আর প্রয়োজন নেই",
+  "dialog.assignment.task.missed": "বন্ধ · জমা দেওয়া হয়নি",
   "dialog.assignment.task.optionalStatus": "ঐচ্ছিক · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "এই অ্যাসাইনমেন্ট জমা দেওয়ার আগে অন্তত একটি ঐচ্ছিক কাজে একটি বার্তা পাঠান। কাজটি স্বয়ংক্রিয়ভাবে জমা দেওয়া হয়েছে বলে গণ্য হবে।",

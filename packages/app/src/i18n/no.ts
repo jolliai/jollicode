@@ -1368,6 +1368,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Levert {{date}}",
   "dialog.assignment.task.submitted": "Levert {{date}}",
   "dialog.assignment.task.notOwed": "Ikke lenger nødvendig",
+  "dialog.assignment.task.missed": "Stengt · Ikke levert",
   "dialog.assignment.task.optionalStatus": "Valgfri · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Send en melding i minst én valgfri oppgave før du leverer denne innleveringen. Oppgaven regnes automatisk som levert.",

@@ -1269,6 +1269,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Predat {{date}}",
   "dialog.assignment.task.submitted": "Predat {{date}}",
   "dialog.assignment.task.notOwed": "Nu mai este necesar",
+  "dialog.assignment.task.missed": "Închisă · Nepredată",
   "dialog.assignment.task.optionalStatus": "Opțional · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Trimite un mesaj în cel puțin o sarcină opțională înainte de a preda această temă. Sarcina va fi considerată automat predată.",

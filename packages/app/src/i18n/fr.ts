@@ -1304,6 +1304,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Rendue le {{date}}",
   "dialog.assignment.task.submitted": "Rendue le {{date}}",
   "dialog.assignment.task.notOwed": "N'est plus requise",
+  "dialog.assignment.task.missed": "Fermée · Non rendue",
   "dialog.assignment.task.optionalStatus": "Facultatif · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Envoie un message dans au moins une tâche facultative avant de rendre ce devoir. La tâche sera automatiquement comptée comme rendue.",

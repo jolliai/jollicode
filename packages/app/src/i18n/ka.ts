@@ -1260,6 +1260,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "ჩაბარებულია {{date}}",
   "dialog.assignment.task.submitted": "ჩაბარებულია {{date}}",
   "dialog.assignment.task.notOwed": "აღარ არის საჭირო",
+  "dialog.assignment.task.missed": "დახურულია · არ არის ჩაბარებული",
   "dialog.assignment.task.optionalStatus": "არასავალდებულო · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "ამ დავალების ჩაბარებამდე გაგზავნე შეტყობინება სულ მცირე ერთ არასავალდებულო დავალებაში. ის ავტომატურად ჩაითვლება ჩაბარებულად.",

@@ -125,6 +125,12 @@ export function DialogAssignment(props: {
     return standing.optional ? language.t("dialog.assignment.task.optionalStatus", { status }) : status
   }
 
+  /** The line under a task: where it stands, and when it is due for this student. */
+  const lineOf = (task: Jolli.AssignmentTask) =>
+    [statusOf(task), task.dueAt ? language.t("sidebar.assignment.due", { date: when(task.dueAt) }) : undefined]
+      .filter(Boolean)
+      .join(" · ")
+
   /** Begin a new session for the task: a draft bound to it, in the project the student works in. */
   const start = (assignment: Jolli.Assignment, task: Jolli.AssignmentTask, index: number) => {
     const draft = taskDraftOf(assignment, task, taskTitle(index))
@@ -275,7 +281,7 @@ export function DialogAssignment(props: {
                                 "text-v2-text-text-muted": taskStandingOf(task).kind !== "waiting",
                               }}
                             >
-                              {statusOf(task)}
+                              {lineOf(task)}
                             </span>
                           </div>
                           <Show when={taskStandingOf(task).kind === "waiting"}>

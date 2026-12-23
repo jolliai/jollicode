@@ -1274,6 +1274,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Beadva: {{date}}",
   "dialog.assignment.task.submitted": "Beadva: {{date}}",
   "dialog.assignment.task.notOwed": "Már nem szükséges",
+  "dialog.assignment.task.missed": "Lezárva · Nincs beadva",
   "dialog.assignment.task.optionalStatus": "Választható · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Az egész feladatsor beadása előtt küldj üzenetet legalább egy választható feladatban. A feladat automatikusan beadottnak számít.",

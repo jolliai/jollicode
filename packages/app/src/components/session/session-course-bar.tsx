@@ -40,6 +40,15 @@ export function SessionCourseBar(props: { onDone?: () => void; trailing?: JSX.El
     sessionID: binding.sessionID,
   })
   const taskLabel = () => (binding.locked() ? header()?.label : binding.draft.task?.label)
+  /** "Due Oct 24": the day alone, as the sidebar says it; the assignment's dialog gives the time. */
+  const taskDue = () => {
+    const dueAt = binding.locked() ? header()?.dueAt : undefined
+    return dueAt
+      ? language.t("sidebar.assignment.due", {
+          date: new Date(dueAt).toLocaleDateString(language.intl(), { month: "short", day: "numeric" }),
+        })
+      : undefined
+  }
 
   /**
    * ⚠ NOTHING AT ALL WHEN A LIVE SESSION HAS NO COURSE, and that is the one branch worth arguing
@@ -139,6 +148,13 @@ export function SessionCourseBar(props: { onDone?: () => void; trailing?: JSX.El
               <span data-component="session-task" class="min-w-0 truncate">
                 {label()}
               </span>
+              <Show when={taskDue()}>
+                {(due) => (
+                  <span data-component="session-task-due" class="shrink-0">
+                    · {due()}
+                  </span>
+                )}
+              </Show>
             </>
           )}
         </Show>

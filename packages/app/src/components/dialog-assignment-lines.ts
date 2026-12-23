@@ -7,6 +7,7 @@ export const STANDING = {
   submitted: "dialog.assignment.task.submitted",
   "handed-in": "dialog.assignment.task.handedIn",
   "not-owed": "dialog.assignment.task.notOwed",
+  missed: "dialog.assignment.task.missed",
   web: "dialog.assignment.task.web",
   waiting: "dialog.assignment.task.waiting",
   "in-progress": "dialog.assignment.task.inProgress",

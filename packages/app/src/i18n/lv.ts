@@ -1267,6 +1267,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Iesniegts {{date}}",
   "dialog.assignment.task.submitted": "Iesniegts {{date}}",
   "dialog.assignment.task.notOwed": "Vairs nav vajadzīgs",
+  "dialog.assignment.task.missed": "Slēgts · Nav iesniegts",
   "dialog.assignment.task.optionalStatus": "Neobligāts · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Pirms šī darba iesniegšanas nosūti ziņu vismaz vienā neobligātā uzdevumā. Tas automātiski tiks uzskatīts par iesniegtu.",

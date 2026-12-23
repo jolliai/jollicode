@@ -1277,6 +1277,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Παραδόθηκε {{date}}",
   "dialog.assignment.task.submitted": "Παραδόθηκε {{date}}",
   "dialog.assignment.task.notOwed": "Δεν απαιτείται πλέον",
+  "dialog.assignment.task.missed": "Έκλεισε · Δεν παραδόθηκε",
   "dialog.assignment.task.optionalStatus": "Προαιρετικό · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Στείλε ένα μήνυμα σε τουλάχιστον μία προαιρετική εργασία πριν παραδώσεις αυτή την ανάθεση. Η εργασία υπολογίζεται αυτόματα ως παραδομένη.",

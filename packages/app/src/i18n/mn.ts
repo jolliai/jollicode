@@ -1271,6 +1271,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Илгээсэн: {{date}}",
   "dialog.assignment.task.submitted": "Илгээсэн: {{date}}",
   "dialog.assignment.task.notOwed": "Шаардлагагүй болсон",
+  "dialog.assignment.task.missed": "Хаагдсан · Илгээгээгүй",
   "dialog.assignment.task.optionalStatus": "Сонголттой · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Энэ бие даалтыг илгээхээсээ өмнө дор хаяж нэг сонголттой даалгаварт мессеж илгээнэ үү. Тухайн даалгаврыг автоматаар илгээсэнд тооцно.",

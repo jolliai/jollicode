@@ -1279,6 +1279,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Lliurat el {{date}}",
   "dialog.assignment.task.submitted": "Lliurat el {{date}}",
   "dialog.assignment.task.notOwed": "Ja no cal",
+  "dialog.assignment.task.missed": "Tancada · No lliurada",
   "dialog.assignment.task.optionalStatus": "Opcional · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Envia un missatge en almenys una tasca opcional abans de lliurar aquest treball. La tasca es considera lliurada automàticament.",

@@ -1379,6 +1379,7 @@ export const dict = {
   "dialog.assignment.refusal.workModeChanged": "Ha cambiado la forma de trabajar en esta tarea.",
   "dialog.assignment.task.submitted": "Entregado el {{date}}",
   "dialog.assignment.task.notOwed": "Ya no es necesario",
+  "dialog.assignment.task.missed": "Cerrado · Sin enviar",
   "dialog.assignment.task.optionalStatus": "Opcional · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Envía un mensaje en al menos una tarea opcional antes de entregar este trabajo. La tarea contará automáticamente como entregada.",

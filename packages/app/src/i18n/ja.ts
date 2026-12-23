@@ -1275,6 +1275,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "{{date}} に提出済み",
   "dialog.assignment.task.submitted": "{{date}} に提出済み",
   "dialog.assignment.task.notOwed": "不要になりました",
+  "dialog.assignment.task.missed": "受付終了 · 未提出",
   "dialog.assignment.task.optionalStatus": "任意 · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "この課題を提出するには、先に任意タスクを少なくとも1つ選んでメッセージを送信してください。そのタスクは自動的に提出済みになります。",

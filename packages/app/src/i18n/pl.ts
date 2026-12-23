@@ -1293,6 +1293,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Oddane {{date}}",
   "dialog.assignment.task.submitted": "Oddane {{date}}",
   "dialog.assignment.task.notOwed": "Już niepotrzebne",
+  "dialog.assignment.task.missed": "Zamknięte · Nieoddane",
   "dialog.assignment.task.optionalStatus": "Opcjonalne · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Wyślij wiadomość w co najmniej jednym zadaniu opcjonalnym, zanim oddasz całą pracę. Zadanie zostanie automatycznie uznane za oddane.",

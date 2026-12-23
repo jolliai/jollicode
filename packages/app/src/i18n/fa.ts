@@ -1259,6 +1259,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "تحویل داده شده در {{date}}",
   "dialog.assignment.task.submitted": "تحویل داده شده در {{date}}",
   "dialog.assignment.task.notOwed": "دیگر لازم نیست",
+  "dialog.assignment.task.missed": "بسته شده · تحویل داده نشده",
   "dialog.assignment.task.optionalStatus": "اختیاری · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "پیش از تحویل این تکلیف، در دست‌کم یک کار اختیاری پیام بفرست. آن کار به‌طور خودکار تحویل‌شده محسوب می‌شود.",

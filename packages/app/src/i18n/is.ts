@@ -1260,6 +1260,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Skilað {{date}}",
   "dialog.assignment.task.submitted": "Skilað {{date}}",
   "dialog.assignment.task.notOwed": "Ekki lengur þörf",
+  "dialog.assignment.task.missed": "Lokað · Ekki skilað",
   "dialog.assignment.task.optionalStatus": "Valfrjálst · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Sendu skilaboð í að minnsta kosti einu valfrjálsu verkefni áður en þú skilar þessari skilagrein. Verkefnið telst þá sjálfkrafa skilað.",

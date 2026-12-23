@@ -1271,6 +1271,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "{{date}} tarixində təhvil verildi",
   "dialog.assignment.task.submitted": "{{date}} tarixində təhvil verildi",
   "dialog.assignment.task.notOwed": "Artıq lazım deyil",
+  "dialog.assignment.task.missed": "Bağlanıb · Təhvil verilməyib",
   "dialog.assignment.task.optionalStatus": "İstəyə bağlı · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Bu tapşırığı təhvil verməzdən əvvəl ən azı bir istəyə bağlı tapşırıqda mesaj göndər. Həmin tapşırıq avtomatik təhvil verilmiş sayılır.",

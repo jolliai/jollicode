@@ -1260,6 +1260,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Diserahkan {{date}}",
   "dialog.assignment.task.submitted": "Diserahkan {{date}}",
   "dialog.assignment.task.notOwed": "Tidak diperlukan lagi",
+  "dialog.assignment.task.missed": "Ditutup · Tidak diserahkan",
   "dialog.assignment.task.optionalStatus": "Pilihan · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Hantar mesej dalam sekurang-kurangnya satu tugasan pilihan sebelum menyerahkan tugasan ini. Tugasan tersebut dikira telah dihantar secara automatik.",

@@ -55,7 +55,7 @@ const SIDEBAR_MAX_WIDTH = 480
 export function AppSidebar() {
   const layout = useLayout()
   const language = useLanguage()
-  /** The student's TODO assignments, asked for here because the sidebar is always mounted. */
+  /** The student's assignments to do, asked for here because the sidebar is always mounted. */
   const todo = useTodoAssignments()
   const command = useCommand()
   const dialog = useDialog()

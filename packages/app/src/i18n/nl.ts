@@ -1274,6 +1274,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Ingeleverd {{date}}",
   "dialog.assignment.task.submitted": "Ingeleverd {{date}}",
   "dialog.assignment.task.notOwed": "Niet meer nodig",
+  "dialog.assignment.task.missed": "Gesloten · Niet ingeleverd",
   "dialog.assignment.task.optionalStatus": "Optioneel · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Stuur een bericht in minstens één optionele taak voordat je deze opdracht inlevert. Die taak telt automatisch als ingeleverd.",

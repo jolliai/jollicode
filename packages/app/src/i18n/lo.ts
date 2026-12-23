@@ -1250,6 +1250,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "ສົ່ງແລ້ວ {{date}}",
   "dialog.assignment.task.submitted": "ສົ່ງແລ້ວ {{date}}",
   "dialog.assignment.task.notOwed": "ບໍ່ຕ້ອງເຮັດອີກແລ້ວ",
+  "dialog.assignment.task.missed": "ປິດແລ້ວ · ບໍ່ໄດ້ສົ່ງ",
   "dialog.assignment.task.optionalStatus": "ທາງເລືອກ · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "ສົ່ງຂໍ້ຄວາມໃນໜ້າວຽກທາງເລືອກຢ່າງໜ້ອຍໜຶ່ງຢ່າງ ກ່ອນສົ່ງວຽກມອບໝາຍນີ້. ໜ້າວຽກນັ້ນຈະຖືກນັບວ່າສົ່ງແລ້ວໂດຍອັດຕະໂນມັດ.",

@@ -1372,6 +1372,7 @@ export const dict = {
   "dialog.assignment.refusal.workModeChanged": "此作業的完成方式已變更。",
   "dialog.assignment.task.submitted": "{{date}} 已提交",
   "dialog.assignment.task.notOwed": "不再需要",
+  "dialog.assignment.task.missed": "已關閉 · 未提交",
   "dialog.assignment.task.optionalStatus": "選填 · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "先在至少一個選填任務裡傳送訊息，再繳交這份作業；傳送訊息就算提交了該任務。",

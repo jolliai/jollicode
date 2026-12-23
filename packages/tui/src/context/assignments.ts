@@ -178,6 +178,7 @@ export function useTaskHeader(sessionID: () => string | undefined) {
     if (!found) return undefined
     return {
       label: taskLabel(answer.read.assignment.title, found.title),
+      dueAt: found.dueAt,
       handedIn: handedInBy(answer.read.assignment, answer.key.task, answer.key.sessionID),
       submitted: participationSubmitted(found),
       workBlocked: participationWorkBlocked(answer.read.assignment, found),

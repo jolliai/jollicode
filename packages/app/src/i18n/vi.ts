@@ -1272,6 +1272,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Đã nộp lúc {{date}}",
   "dialog.assignment.task.submitted": "Đã nộp lúc {{date}}",
   "dialog.assignment.task.notOwed": "Không còn cần thiết",
+  "dialog.assignment.task.missed": "Đã đóng · Chưa nộp",
   "dialog.assignment.task.optionalStatus": "Không bắt buộc · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Gửi tin nhắn trong ít nhất một nhiệm vụ không bắt buộc trước khi nộp bài tập này. Nhiệm vụ đó sẽ tự động được tính là đã nộp.",
