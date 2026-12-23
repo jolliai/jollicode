@@ -979,11 +979,12 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
       if (heading.access === "workable") return { label: taskLine(ctx.t, heading), run: () => openAssignments() }
 
       const readOnly = heading.access === "read-only"
-      const access = taskAccessLabel(ctx.t, readOnly, heading.reason)
+      // A task that can't be worked still says where it stands and when it was due, as the TUI's header does.
+      const line = `${taskAccessLabel(ctx.t, readOnly, heading.reason)} · ${taskLine(ctx.t, heading)}`
 
       return {
-        label: `${access} · ${heading.title}`,
-        title: `${access} · ${heading.title} · ${ctx.t(readOnly ? "task.readOnly" : "task.unavailable")}`,
+        label: line,
+        title: `${line} · ${ctx.t(readOnly ? "task.readOnly" : "task.unavailable")}`,
         run: () => openAssignments(heading.assignment),
       }
     },

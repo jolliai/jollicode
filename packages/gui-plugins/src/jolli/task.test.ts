@@ -47,10 +47,19 @@ test("carries the task's due date to its line, and says none from a Core that se
 
   const workable = await read({ tasks: [{ ...row, assistantId: "as1", model, dueAt }] })
   const listed = await read({ tasks: [], unavailable: [{ ...row, readOnly: true, dueAt }] })
+
+  const missed = await read({
+    tasks: [],
+    unavailable: [{ ...row, standing: { kind: "not-owed", optional: false, missed: true }, readOnly: true, dueAt }],
+  })
+
   const older = await read({ tasks: [{ ...row, assistantId: "as1", model }] })
 
   expect(workable && taskLine(t, workable)).toBe(`In progress · Proof · Due ${shortTime(dueAt)}`)
   expect(listed?.dueAt).toBe(dueAt)
+  // A missed task is read-only, and its header still says it closed unsubmitted, and when.
+  expect(missed).toMatchObject({ access: "read-only" })
+  expect(missed && taskLine(t, missed)).toBe(`Closed · Not submitted · Proof · Due ${shortTime(dueAt)}`)
   expect(older && taskLine(t, older)).toBe("In progress · Proof")
 })
 
