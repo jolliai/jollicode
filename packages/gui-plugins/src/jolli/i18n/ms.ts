@@ -64,6 +64,7 @@ export default {
   "task.standing.submitted": "Diserahkan",
   "task.standing.handed-in": "Diserahkan",
   "task.standing.not-owed": "Tidak diperlukan lagi",
+  "task.standing.missed": "Ditutup · Tidak diserahkan",
   "task.standing.web": "Buat tugas ini di web",
   "task.standing.in-progress": "Sedang berjalan",
   "task.standing.elsewhere": "Dimulakan di komputer lain",

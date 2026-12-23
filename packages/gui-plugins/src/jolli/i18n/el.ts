@@ -68,6 +68,7 @@ export default {
   "task.standing.submitted": "Παραδόθηκε",
   "task.standing.handed-in": "Παραδόθηκε",
   "task.standing.not-owed": "Δεν απαιτείται πλέον",
+  "task.standing.missed": "Έκλεισε · Δεν παραδόθηκε",
   "task.standing.web": "Κάντε αυτή την άσκηση στον ιστότοπο",
   "task.standing.in-progress": "Σε εξέλιξη",
   "task.standing.elsewhere": "Ξεκίνησε σε άλλον υπολογιστή",

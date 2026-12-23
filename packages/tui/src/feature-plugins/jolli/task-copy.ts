@@ -49,6 +49,7 @@ export function shortTime(instant: string) {
 
 /** Where a task stands, as its row says it: "Optional · Not started" for an optional task not begun. */
 export function standingLabel(standing: Standing, locale?: string, at = shortTime) {
+  if (standing.missed) return "Closed · Not submitted"
   if (standing.kind === "waiting" && standing.orderWait) {
     const copy = taskOrderCopy(standing.orderWait.taskName, locale)
     return standing.optional ? copy.optionalSubmitFirst : copy.submitFirst
@@ -59,6 +60,20 @@ export function standingLabel(standing: Standing, locale?: string, at = shortTim
     : STANDING[standing.kind]
   const words = standing.handedInAt ? `${label} ${at(standing.handedInAt)}` : label
   return standing.optional ? `Optional · ${words}` : words
+}
+
+/** A task's line, under its title or around it: where it stands, and when it is due for this student. */
+export function taskLine(
+  task: { readonly standing?: Standing; readonly title?: string; readonly dueAt?: string | null },
+  at = shortTime,
+) {
+  return [
+    task.standing && standingLabel(task.standing, undefined, at),
+    task.title,
+    task.dueAt ? `Due ${at(task.dueAt)}` : undefined,
+  ]
+    .filter(Boolean)
+    .join(" · ")
 }
 
 /** How much of an assignment is handed in: "1/2 tasks handed in · 0/1 optional", or "1/2 optional tasks handed in". */

@@ -19,6 +19,8 @@ export function shortTime(instant: string) {
 
 /** Where a task stands, as its row says it: "Optional · Not started" for an optional task not begun. */
 export function standingLabel(t: Translate, standing: Standing) {
+  if (standing.missed) return t("task.standing.missed")
+
   // At group work, any member may hand a task in for the group: a classmate's says who, or that a classmate did.
   const kind = !standing.handedInByClassmate
     ? t(`task.standing.${standing.kind}`)
@@ -34,6 +36,20 @@ export function standingLabel(t: Translate, standing: Standing) {
       : at
 
   return standing.optional ? t("task.optional", { status: words }) : words
+}
+
+/** A task's line, under its title or around it: where it stands, and when it is due for this student. */
+export function taskLine(
+  t: Translate,
+  task: { readonly standing?: Standing; readonly title?: string; readonly dueAt?: string | null },
+) {
+  return [
+    task.standing && standingLabel(t, task.standing),
+    task.title,
+    task.dueAt ? t("assignments.due", { date: shortTime(task.dueAt) }) : undefined,
+  ]
+    .filter(Boolean)
+    .join(" · ")
 }
 
 export function taskAccessLabel(

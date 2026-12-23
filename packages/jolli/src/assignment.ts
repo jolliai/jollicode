@@ -252,6 +252,9 @@ export function projectAssignment(
     return { orderWait: { taskId: wait.taskId, taskName } }
   }
   const tasks = assignment.parts.map((part, index): Jolli.AssignmentTask => {
+    // A task without a date of its own is due with the assignment. One with its own stops there too.
+    const dueAt = part.dueAt === undefined ? assignment.dueAt : part.dueAt
+    const closed = stopped || pastStop({ dueAt, stopAtDue: assignment.stopAtDue }, now)
     if (!isAgentPart(part)) {
       return {
         partId: String(part.id),
@@ -260,11 +263,13 @@ export function projectAssignment(
         assistantId: null,
         assistantBlurb: null,
         place: "web",
-        ...(stopped && { workBlocked: true }),
+        ...(closed && { workBlocked: true }),
+        dueAt,
         handedInAt: part.submission?.submittedAt ?? null,
         handedInSessionID: null,
         ...classmateFields(classmateHandIn(assignment.group, part.submission, viewerId)),
         owed: part.owed,
+        ...(part.missed && { missed: true as const }),
         ...(part.optional && { optional: true }),
         ...orderWaitOf(part.orderWait),
         local: null,
@@ -299,16 +304,17 @@ export function projectAssignment(
       assistantId: orgScopedId(org, part.assistantId),
       assistantBlurb: part.assistantBlurb,
       place,
-      ...(!explicit || completionKind === "participation" || stopped || part.assistantStatus !== "live"
+      ...(!explicit || completionKind === "participation" || closed || part.assistantStatus !== "live"
         ? {
             requiresExplicitSubmit: explicit,
             completionKind,
             workBlocked:
-              stopped ||
+              closed ||
               part.assistantStatus !== "live" ||
               (part.submission !== null && (explicit || assignment.progress.turnedInAt !== null)),
           }
         : {}),
+      dueAt,
       handedInAt: part.submission?.submittedAt ?? null,
       handedInSessionID: place === "jolli_code" ? (handedIn?.conversationId ?? null) : null,
       ...classmateFields(classmateHandIn(assignment.group, part.submission, viewerId)),
@@ -331,6 +337,7 @@ export function projectAssignment(
             ),
           }),
       owed: part.owed,
+      ...(part.missed && { missed: true as const }),
       ...(part.optional && { optional: true }),
       ...orderWaitOf(part.orderWait),
       local: here ? { sessionID: here.sessionID, directory: here.directory } : null,
@@ -539,14 +546,19 @@ const MAX_LINE = 300
  *
  * ⚠ THE REFLECTION WHOLE. The student is the last to read it before their teacher does.
  */
-export function handInLines(preview: HandInPreview): string[] {
+export function handInLines(preview: HandInPreview, locale?: string): string[] {
   const chat = preview.includes.summary
     ? preview.summary?.kind === "ready"
       ? "with an AI summary"
       : "without an AI summary (it could not be written)"
     : undefined
   return [
-    `${preview.assignmentTitle} · ${preview.taskTitle} · ${preview.staffLabel}`,
+    [
+      preview.assignmentTitle,
+      preview.taskTitle,
+      ...(preview.dueAt ? [`due ${shortDay(preview.dueAt, locale)}`] : []),
+      preview.staffLabel,
+    ].join(" · "),
     ...(preview.includes.transcript || preview.includes.summary
       ? [
           [`This chat up to now: ${preview.messageCount} ${preview.messageCount === 1 ? "message" : "messages"}`, chat]
@@ -581,6 +593,11 @@ function shownRemote(remote: string) {
     .replace(/^[a-z+]+:\/\//i, "")
     .replace(/^git@([^:]+):/, "$1/")
     .replace(/\.git$/, "")
+}
+
+/** "Oct 24", on this machine's clock. */
+function shortDay(at: string, locale?: string) {
+  return new Date(at).toLocaleDateString(locale, { month: "short", day: "numeric" })
 }
 
 function clip(line: string) {
@@ -619,18 +636,17 @@ function mentionWhere(task: Jolli.AssignmentTask) {
  * Read off the assignment the turn-in names, as the gateway answered it.
  */
 export function turnInLines(assignment: Jolli.Assignment, locale?: string): string[] {
-  const day = (at: string) => new Date(at).toLocaleDateString(locale, { month: "short", day: "numeric" })
   return [
     [
       assignment.title,
-      ...(assignment.dueAt ? [`due ${day(assignment.dueAt)}`] : []),
+      ...(assignment.dueAt ? [`due ${shortDay(assignment.dueAt, locale)}`] : []),
       assignment.authorName ?? "your teacher",
     ].join(" · "),
     ...assignment.tasks
       .filter((task) => task.owed)
       .map((task) =>
         task.handedInAt
-          ? `${task.title} · ${task.name} · submitted ${day(task.handedInAt)}`
+          ? `${task.title} · ${task.name} · submitted ${shortDay(task.handedInAt, locale)}`
           : `${task.title} · ${task.name} · ${isOptional(task) ? "optional, not submitted" : "not submitted"}`,
       ),
   ].map(clip)

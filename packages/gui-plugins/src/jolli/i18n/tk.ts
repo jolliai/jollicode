@@ -64,6 +64,7 @@ export default {
   "task.standing.submitted": "Tabşyryldy",
   "task.standing.handed-in": "Tabşyryldy",
   "task.standing.not-owed": "Indi gerek däl",
+  "task.standing.missed": "Ýapyk · Tabşyrylmady",
   "task.standing.web": "Bu ýumşy webde ýerine ýetir",
   "task.standing.in-progress": "Dowam edýär",
   "task.standing.elsewhere": "Başga kompýuterde başlandy",

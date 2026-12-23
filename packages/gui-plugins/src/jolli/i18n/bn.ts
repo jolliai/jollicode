@@ -64,6 +64,7 @@ export default {
   "task.standing.submitted": "জমা দেওয়া হয়েছে",
   "task.standing.handed-in": "জমা দেওয়া হয়েছে",
   "task.standing.not-owed": "আর প্রয়োজন নেই",
+  "task.standing.missed": "বন্ধ · জমা দেওয়া হয়নি",
   "task.standing.web": "এই কাজটি ওয়েবে করুন",
   "task.standing.in-progress": "চলছে",
   "task.standing.elsewhere": "অন্য কম্পিউটারে শুরু করা হয়েছে",

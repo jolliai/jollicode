@@ -64,6 +64,7 @@ export default {
   "task.standing.submitted": "Odevzdáno",
   "task.standing.handed-in": "Odevzdáno",
   "task.standing.not-owed": "Již není potřeba",
+  "task.standing.missed": "Uzavřeno · Neodevzdáno",
   "task.standing.web": "Tuto úlohu vypracujte na webu",
   "task.standing.in-progress": "Probíhá",
   "task.standing.elsewhere": "Zahájeno na jiném počítači",

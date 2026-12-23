@@ -65,6 +65,7 @@ export default {
   "task.standing.submitted": "बुझाइएको",
   "task.standing.handed-in": "बुझाइएको",
   "task.standing.not-owed": "अब आवश्यक छैन",
+  "task.standing.missed": "बन्द · बुझाइएको छैन",
   "task.standing.web": "यो कार्य वेबमा गर्नुहोस्",
   "task.standing.in-progress": "प्रगतिमा",
   "task.standing.elsewhere": "अर्को कम्प्युटरमा सुरु गरिएको",

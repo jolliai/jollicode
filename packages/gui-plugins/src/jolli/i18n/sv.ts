@@ -64,6 +64,7 @@ export default {
   "task.standing.submitted": "Inlämnad",
   "task.standing.handed-in": "Inlämnad",
   "task.standing.not-owed": "Behövs inte längre",
+  "task.standing.missed": "Stängd · Ej inlämnad",
   "task.standing.web": "Gör den här deluppgiften på webben",
   "task.standing.in-progress": "Pågår",
   "task.standing.elsewhere": "Påbörjad på en annan dator",

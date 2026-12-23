@@ -66,6 +66,7 @@ export default {
   "task.standing.submitted": "已提交",
   "task.standing.handed-in": "已交",
   "task.standing.not-owed": "无需再做",
+  "task.standing.missed": "已关闭 · 未提交",
   "task.standing.web": "请在网页上完成此任务",
   "task.standing.in-progress": "进行中",
   "task.standing.elsewhere": "已在另一台电脑上开始",

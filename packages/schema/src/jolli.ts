@@ -832,6 +832,11 @@ export const AssignmentTask = Schema.Struct({
   workBlocked: optional(Schema.Boolean),
   /** Ordering holds new starts; an accepted session remains available to its owner. */
   orderWait: optional(TaskOrderWait),
+  /**
+   * The student's due date on the task: its own, else the assignment's; null for none. Absent from an older Core, where
+   * the assignment's applies.
+   */
+  dueAt: optional(Schema.NullOr(Schema.String)),
   /** When the student completed it; null while it is not. */
   handedInAt: Schema.NullOr(Schema.String),
   /** The session handed in for it, when that was one of the viewer's own Jolli Code sessions. */
@@ -844,8 +849,10 @@ export const AssignmentTask = Schema.Struct({
   /** That classmate's name, when one is known; a classmate without one is still a classmate. */
   handedInByName: optional(Schema.String),
   ...TaskChatFields,
-  /** Whether the student owes it: a task whose agent was deleted, never handed in, is owed by nobody. */
+  /** Whether the student owes it: a task whose agent was deleted, never handed in, is owed by nobody, nor one they missed. */
   owed: Schema.Boolean,
+  /** It stopped taking the student's work at its own due date before they handed it in. Absent otherwise. */
+  missed: optional(Schema.Literal(true)),
   /** Students may skip it: not needed to turn in. Absent for a required task. */
   optional: optional(Schema.Boolean),
   /**
@@ -891,6 +898,8 @@ export const CourseTaskStanding = Schema.Struct({
     "not-started",
   ]),
   optional: Schema.Boolean,
+  /** On `not-owed`: as `AssignmentTask.missed`. Apart from `kind`, whose values an older client must all know. */
+  missed: optional(Schema.Literal(true)),
   handedInAt: Schema.optionalKey(Schema.String),
   /** As `AssignmentTask.handedInByClassmate`: absent for the viewer's own hand-in. */
   handedInByClassmate: optional(Schema.Literal(true)),
@@ -904,6 +913,8 @@ export const CourseTaskChoice = Schema.Struct({
   model: Schema.Struct({ providerID: Schema.String, id: Schema.String }),
   sessionID: Schema.optionalKey(Schema.String),
   standing: Schema.optionalKey(CourseTaskStanding),
+  /** As `AssignmentTask.dueAt`. */
+  dueAt: optional(Schema.NullOr(Schema.String)),
   /** A participation task with its own session that may also begin a new practice session. */
   restartable: Schema.optionalKey(Schema.Boolean),
   /** Its receipt is a participation, not a hand-in (`AssignmentTask.completionKind`). Absent otherwise. */
@@ -915,6 +926,8 @@ export const CourseTaskListing = Schema.Struct({
   title: Schema.String,
   partId: Schema.String,
   standing: CourseTaskStanding,
+  /** As `AssignmentTask.dueAt`. */
+  dueAt: optional(Schema.NullOr(Schema.String)),
   /** It can no longer be worked on; otherwise it is only unavailable for now (a closed assistant, an order wait). */
   readOnly: Schema.Boolean,
   /** A known closure that explains why the task cannot be worked on here. */

@@ -20,6 +20,8 @@ export type CourseTaskCall = (method: Jolli.CourseTaskMethod, input: CourseTaskI
 export type TaskHeading = {
   readonly title: string
   readonly standing?: typeof Jolli.CourseTaskStanding.Type
+  /** The student's due date on the task. */
+  readonly dueAt?: string | null
   readonly assignment?: typeof Jolli.CourseAssignmentChoice.Type
   readonly reason?: (typeof Jolli.CourseTaskListing.Type)["reason"]
   /**
@@ -80,7 +82,13 @@ export async function readTaskHeading(input: {
       sessionID: input.sessionID,
     })
 
-    return { title: choice.title, standing: choice.standing, access: "workable", ...(share && { share }) }
+    return {
+      title: choice.title,
+      standing: choice.standing,
+      dueAt: choice.dueAt,
+      access: "workable",
+      ...(share && { share }),
+    }
   }
 
   const listing = found.unavailable?.find((item) => item.partId === task.partId)
@@ -89,6 +97,7 @@ export async function readTaskHeading(input: {
     listing && {
       title: listing.title,
       standing: listing.standing,
+      dueAt: listing.dueAt,
       access: listing.readOnly ? "read-only" : "unavailable",
       ...(found.assignment && { assignment: found.assignment }),
       ...(listing.reason && { reason: listing.reason }),

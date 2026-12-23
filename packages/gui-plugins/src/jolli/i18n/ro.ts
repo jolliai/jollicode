@@ -65,6 +65,7 @@ export default {
   "task.standing.submitted": "Predat",
   "task.standing.handed-in": "Predat",
   "task.standing.not-owed": "Nu mai este necesar",
+  "task.standing.missed": "Închisă · Nepredată",
   "task.standing.web": "Fă această sarcină pe web",
   "task.standing.in-progress": "În desfășurare",
   "task.standing.elsewhere": "Început pe alt computer",

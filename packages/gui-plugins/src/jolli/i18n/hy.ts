@@ -65,6 +65,7 @@ export default {
   "task.standing.submitted": "Հանձնված է",
   "task.standing.handed-in": "Հանձնված է",
   "task.standing.not-owed": "Այլևս պետք չէ",
+  "task.standing.missed": "Փակված է · Հանձնված չէ",
   "task.standing.web": "Կատարիր այս խնդիրը վեբում",
   "task.standing.in-progress": "Ընթացքի մեջ է",
   "task.standing.elsewhere": "Սկսվել է այլ համակարգչում",

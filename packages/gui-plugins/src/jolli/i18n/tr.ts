@@ -65,6 +65,7 @@ export default {
   "task.standing.submitted": "Teslim edildi",
   "task.standing.handed-in": "Teslim edildi",
   "task.standing.not-owed": "Artık gerekli değil",
+  "task.standing.missed": "Kapandı · Teslim edilmedi",
   "task.standing.web": "Bu görevi web'de yapın",
   "task.standing.in-progress": "Devam ediyor",
   "task.standing.elsewhere": "Başka bir bilgisayarda başlatıldı",

@@ -65,6 +65,7 @@ export default {
   "task.standing.submitted": "تحویل داده شد",
   "task.standing.handed-in": "تحویل داده شد",
   "task.standing.not-owed": "دیگر لازم نیست",
+  "task.standing.missed": "بسته شده · تحویل داده نشده",
   "task.standing.web": "این بخش را در وب انجام دهید",
   "task.standing.in-progress": "در حال انجام",
   "task.standing.elsewhere": "در رایانهٔ دیگری شروع شده است",

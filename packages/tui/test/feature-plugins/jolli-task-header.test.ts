@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import type { InteractiveCourseTask } from "../../src/context/client"
-import { headingLabel, readTaskHeading } from "../../src/feature-plugins/jolli/task-header"
-import { assignmentDescription, standingLabel, taskOrderCopy } from "../../src/feature-plugins/jolli/task-copy"
+import { readTaskHeading } from "../../src/feature-plugins/jolli/task-header"
+import {
+  assignmentDescription,
+  standingLabel,
+  taskLine,
+  taskOrderCopy,
+} from "../../src/feature-plugins/jolli/task-copy"
 
 const location = { directory: "/work" }
 
@@ -37,7 +42,7 @@ describe("task header", () => {
       standing: { kind: "in-progress", optional: false },
       access: "workable",
     })
-    expect(headingLabel(heading!)).toBe("In progress · Task 1 · Proof")
+    expect(taskLine(heading!)).toBe("In progress · Task 1 · Proof")
     expect(fixture.calls).toEqual(["get", "tasks"])
   })
 
@@ -58,7 +63,7 @@ describe("task header", () => {
     })
     const heading = await readTaskHeading({ request: fixture.call, sessionID: "ses_1", courseId: "org:42", location })
     expect(heading?.access).toBe("read-only")
-    expect(headingLabel(heading!)).toStartWith("Submitted ")
+    expect(taskLine(heading!)).toStartWith("Submitted ")
   })
 
   test("a started task whose assistant closed is unavailable for now, not read-only", async () => {
@@ -109,6 +114,8 @@ describe("task copy", () => {
   test("words each standing, optional tasks and order waits in English and Spanish", () => {
     expect(standingLabel({ kind: "web", optional: false })).toBe("Do this task on the web")
     expect(standingLabel({ kind: "not-started", optional: true })).toBe("Optional · Not started")
+    expect(standingLabel({ kind: "not-owed", optional: false })).toBe("No longer needed")
+    expect(standingLabel({ kind: "not-owed", optional: false, missed: true })).toBe("Closed · Not submitted")
     expect(
       standingLabel({ kind: "waiting", optional: false, orderWait: { taskId: 1, taskName: "Proof 1" } }, "en_US"),
     ).toBe("Submit Proof 1 first")
@@ -119,6 +126,14 @@ describe("task copy", () => {
       "Handed in Oct 12",
     )
     expect(taskOrderCopy("Proof 1", "en").refusal).toBe("Tasks in this assignment go in order. Submit Proof 1 first.")
+  })
+
+  test("a task's line ends with its due date, and says none for a task without one", () => {
+    const at = () => "Feb 12"
+    const task = { standing: { kind: "in-progress", optional: false }, title: "Task 1 · Proof" } as const
+    expect(taskLine({ ...task, dueAt: "x" }, at)).toBe("In progress · Task 1 · Proof · Due Feb 12")
+    expect(taskLine({ ...task, dueAt: null }, at)).toBe("In progress · Task 1 · Proof")
+    expect(taskLine({ dueAt: "x" }, at)).toBe("Due Feb 12")
   })
 
   test("at group work, says which classmate handed a task in, and the viewer's own reads plainly", () => {

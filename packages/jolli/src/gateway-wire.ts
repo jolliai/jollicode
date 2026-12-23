@@ -473,6 +473,13 @@ export const StudentAssignmentAgentPart = Schema.Struct({
   /** Null reads as no wait, so a defensive gateway default does not make the assignment unreadable. */
   orderWait: Schema.optional(Schema.NullOr(Jolli.TaskOrderWait)),
   /**
+   * The student's own date on a task with a due date of its own, never later than their date on the assignment. Absent
+   * when the task is due with the assignment, and from a gateway that predates task due dates.
+   */
+  dueAt: Schema.optional(Schema.NullOr(Schema.String)),
+  /** It stopped taking the student's work at that date before they handed it in, so it is owed no more. */
+  missed: Schema.optional(Schema.Boolean),
+  /**
    * At group work, a Jolli Code task's group chat by its public id; null until a member opens it. Absent on any other
    * task, and from a gateway that predates task chats.
    */
@@ -512,6 +519,13 @@ export const StudentAssignmentOtherPart = Schema.Struct({
   /** Students may skip it: not needed to turn in. Absent from a server that predates optional tasks. */
   optional: Schema.optional(Schema.Boolean),
   orderWait: Schema.optional(Schema.NullOr(Jolli.TaskOrderWait)),
+  /**
+   * The student's own date on a task with a due date of its own, never later than their date on the assignment. Absent
+   * when the task is due with the assignment, and from a gateway that predates task due dates.
+   */
+  dueAt: Schema.optional(Schema.NullOr(Schema.String)),
+  /** It stopped taking the student's work at that date before they handed it in, so it is owed no more. */
+  missed: Schema.optional(Schema.Boolean),
 }).annotate({ identifier: "JolliApi.StudentAssignmentOtherPart" })
 
 export interface StudentAssignmentOtherPart extends Schema.Schema.Type<typeof StudentAssignmentOtherPart> {}
@@ -622,6 +636,8 @@ export const HandInPreview = Schema.Struct({
   group: Schema.optionalKey(AssignmentGroup),
   assignmentTitle: Schema.String,
   taskTitle: Schema.String,
+  /** The student's due date on the task, the assignment's when it has none of its own. Absent from an older gateway. */
+  dueAt: Schema.optional(Schema.NullOr(Schema.String)),
   staffLabel: Schema.String,
   messageCount: Schema.Number,
   throughSeq: Schema.Number,

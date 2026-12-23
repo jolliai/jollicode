@@ -809,6 +809,7 @@ describe("projectAssignment", () => {
       assistantId: null,
       assistantBlurb: null,
       place: "web",
+      dueAt: "2026-10-24T23:59:00Z",
       handedInAt: null,
       handedInSessionID: null,
       owed: true,
@@ -930,6 +931,48 @@ describe("projectAssignment", () => {
   })
 })
 
+describe("task due dates", () => {
+  const due = "2026-10-20T12:00:00Z"
+
+  test("a task is due on its own date, and with the assignment when the gateway sends none", () => {
+    const projected = projectAssignment(
+      CS310,
+      assignment([part({ dueAt: due }), part({ id: 43 }), filePart({ dueAt: due }), filePart({ id: 45, dueAt: null })]),
+      new Map(),
+      Date.parse("2026-10-19T12:00:00Z"),
+    )
+    expect(projected.tasks.map((task) => task.dueAt)).toEqual([due, "2026-10-24T23:59:00Z", due, null])
+    expect(projected.dueAt).toBe("2026-10-24T23:59:00Z")
+  })
+
+  test("a missed task is carried through", () => {
+    const tasks = projectAssignment(
+      CS310,
+      assignment([
+        part({ dueAt: due, missed: true, owed: false }),
+        filePart({ missed: true, owed: false }),
+        part({ id: 43 }),
+      ]),
+      new Map(),
+      Date.parse("2026-10-21T12:00:00Z"),
+    ).tasks
+    expect(tasks.map((task) => task.missed)).toEqual([true, true, undefined])
+  })
+
+  test("a task stops at its own date only where the assignment stops at its due date", () => {
+    const after = Date.parse("2026-10-21T12:00:00Z")
+    const blocked = (stopAtDue: boolean) =>
+      projectAssignment(
+        CS310,
+        assignment([part({ dueAt: due }), part({ id: 43 }), filePart({ dueAt: due })], { stopAtDue }),
+        new Map(),
+        after,
+      ).tasks.map((task) => task.workBlocked === true)
+    expect(blocked(true)).toEqual([true, false, true])
+    expect(blocked(false)).toEqual([false, false, false])
+  })
+})
+
 describe("the hand-in permission", () => {
   test("lists what the gateway would keep, the reflection last and whole", () => {
     const reflection = `the empty list. ${"i kept fixing the loop ".repeat(30)}`
@@ -940,6 +983,13 @@ describe("the hand-in permission", () => {
       "Project: github.com/cs310-fall26/lab4-jordanlee · main · 3 commits (1 not pushed) · PR #3",
       `Reflection: “${reflection}”`,
     ])
+  })
+
+  test("says when the task is due for the student", () => {
+    expect(handInLines({ ...preview, dueAt: "2026-10-12T12:00:00Z" }, "en-US")[0]).toBe(
+      "Lab 4: Linked lists · Task 2 · due Oct 12 · Prof. Okafor and CS 310 staff",
+    )
+    expect(handInLines({ ...preview, dueAt: null })).toEqual(handInLines(preview))
   })
 
   test("says when the summary could not be written, and leaves out what the task does not ask for", () => {

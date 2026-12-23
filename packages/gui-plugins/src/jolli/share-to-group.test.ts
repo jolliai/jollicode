@@ -1,7 +1,13 @@
 import { expect, jest, test } from "bun:test"
 import { Jolli } from "@opencode/schema/jolli"
 import type { Storage } from "@opencode/plugin/gui"
-import { createGroupShares, groupShareFailure, SHARE_REQUESTS_LOAD_MS, shareSessionToGroup } from "./share-to-group"
+import {
+  createGroupShares,
+  groupShareFailure,
+  groupShareTarget,
+  SHARE_REQUESTS_LOAD_MS,
+  shareSessionToGroup,
+} from "./share-to-group"
 import type { GroupResult } from "./group/types"
 
 const CHAT = Jolli.GroupChatID.make("school:math:chat1")
@@ -223,4 +229,33 @@ test("tells a refused share in the plugin's words, the gateway's, or as one to t
   })
   expect(groupShareFailure(undefined)).toEqual({ key: "groupShare.failed" })
   expect(groupShareFailure({ status: "unreachable" })).toEqual({ key: "groupShare.failed" })
+})
+
+test("a task's chat closes at its own due date or the assignment's, whichever is first, and never where work isn't stopped", () => {
+  const dueAt = "2026-12-20T09:00:00.000Z"
+  const own = "2026-12-13T09:00:00.000Z"
+
+  const closesAt = (stopAtDue: boolean, taskDue?: string | null) =>
+    groupShareTarget({
+      assignmentId: "a1",
+      sessionID: "s1",
+      task: { partId: "p1", groupChatID: null, dueAt: taskDue },
+      group: { id: 1, name: "Team 3", members: ["Ana"], lines: [], submitted: [] },
+      assignment: {
+        id: "a1",
+        courseId: "c1",
+        courseCode: "MATH",
+        title: "Practice",
+        dueAt,
+        stopAtDue,
+        tasksHandedIn: 0,
+        tasksTotal: 1,
+      },
+    })?.closesAt
+
+  expect(closesAt(true, own)).toBe(own)
+  expect(closesAt(true)).toBe(dueAt)
+  expect(closesAt(true, null)).toBe(dueAt)
+  expect(closesAt(true, "2026-12-27T09:00:00.000Z")).toBe(dueAt)
+  expect(closesAt(false, own)).toBeNull()
 })

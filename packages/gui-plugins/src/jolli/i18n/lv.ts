@@ -66,6 +66,7 @@ export default {
   "task.standing.submitted": "Iesniegts",
   "task.standing.handed-in": "Iesniegts",
   "task.standing.not-owed": "Vairs nav vajadzīgs",
+  "task.standing.missed": "Slēgts · Nav iesniegts",
   "task.standing.web": "Izpildi šo uzdevumu tīmeklī",
   "task.standing.in-progress": "Procesā",
   "task.standing.elsewhere": "Sākts citā datorā",

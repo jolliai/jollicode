@@ -216,6 +216,7 @@ export default {
   "task.standing.submitted": "Submitted",
   "task.standing.handed-in": "Handed in",
   "task.standing.not-owed": "No longer needed",
+  "task.standing.missed": "Closed · Not submitted",
   "task.standing.web": "Do this task on the web",
   "task.standing.waiting": "Waiting",
   "task.standing.in-progress": "In progress",

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import en from "./i18n/en"
-import { assignmentDescription, standingLabel, taskAccessLabel } from "./task-copy"
+import { assignmentDescription, shortTime, standingLabel, taskAccessLabel, taskLine } from "./task-copy"
 import { readTaskHeading, type CourseTaskCall, type CourseTaskOutput } from "./task"
 
 const t = (key: keyof typeof en, params: Record<string, string | number> = {}) =>
@@ -36,6 +36,22 @@ test("reads a workable task's standing, and an unlisted session as not a task", 
     access: "workable",
   })
   expect(await readTaskHeading({ call: course(null, {}), sessionID: "s1", courseId: "c1" })).toBeNull()
+})
+
+test("carries the task's due date to its line, and says none from a Core that sends none", async () => {
+  const dueAt = "2026-12-20T09:00:00.000Z"
+  const row = { title: "Proof", partId: "p1", standing: { kind: "in-progress", optional: false } }
+
+  const read = (lists: CourseTaskOutput) =>
+    readTaskHeading({ call: course({ assignmentId: "a1", partId: "p1" }, lists), sessionID: "s1", courseId: "c1" })
+
+  const workable = await read({ tasks: [{ ...row, assistantId: "as1", model, dueAt }] })
+  const listed = await read({ tasks: [], unavailable: [{ ...row, readOnly: true, dueAt }] })
+  const older = await read({ tasks: [{ ...row, assistantId: "as1", model }] })
+
+  expect(workable && taskLine(t, workable)).toBe(`In progress · Proof · Due ${shortTime(dueAt)}`)
+  expect(listed?.dueAt).toBe(dueAt)
+  expect(older && taskLine(t, older)).toBe("In progress · Proof")
 })
 
 test("tells a read-only task from one unavailable for now, and rejects an unreadable reply", async () => {
@@ -110,6 +126,8 @@ test("keeps a closed assignment's target and explains its restriction", async ()
 
 test("words standings and progress as the TUI does", () => {
   expect(standingLabel(t, { kind: "not-started", optional: true })).toBe("Optional · Not started")
+  expect(standingLabel(t, { kind: "not-owed", optional: false })).toBe("No longer needed")
+  expect(standingLabel(t, { kind: "not-owed", optional: false, missed: true })).toBe("Closed · Not submitted")
   expect(
     standingLabel(t, {
       kind: "waiting",

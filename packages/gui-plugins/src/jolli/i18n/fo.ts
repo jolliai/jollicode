@@ -65,6 +65,7 @@ export default {
   "task.standing.submitted": "Latið inn",
   "task.standing.handed-in": "Latið inn",
   "task.standing.not-owed": "Ikki longur neyðugt",
+  "task.standing.missed": "Stongt · Ikki latið inn",
   "task.standing.web": "Ger hesa uppgávuna á vevinum",
   "task.standing.in-progress": "Í gongd",
   "task.standing.elsewhere": "Byrjað á aðrari teldu",

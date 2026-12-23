@@ -6,7 +6,7 @@ import { Schema } from "effect"
 import { createEffect, createResource, createSignal, on, onCleanup, Show, type ResourceFetcherInfo } from "solid-js"
 import type { InteractiveCourseTask } from "../../context/client"
 import { useTheme } from "../../context/theme"
-import { standingLabel } from "./task-copy"
+import { taskLine } from "./task-copy"
 
 /** How often an idle task session asks again, so a teacher's change shows without a new message. */
 export const TASK_POLL_MS = 30_000
@@ -24,6 +24,8 @@ const tasks = Schema.decodeUnknownOption(
 export type TaskHeading = {
   readonly title: string
   readonly standing?: typeof Jolli.CourseTaskStanding.Type
+  /** The student's due date on the task. */
+  readonly dueAt?: string | null
   /**
    * `unavailable` is a task Core lists but does not offer for now (a closed assistant, an order wait), `read-only`
    * one that can no longer be worked on.
@@ -49,19 +51,16 @@ export async function readTaskHeading(input: {
   const found = tasks(await call("tasks", { courseId: input.courseId, assignmentId: task.value.assignmentId }))
   if (found._tag === "None") throw new Error("Unreadable course task list")
   const choice = found.value.tasks.find((item) => item.partId === task.value?.partId)
-  if (choice) return { title: choice.title, standing: choice.standing, access: "workable" }
+  if (choice) return { title: choice.title, standing: choice.standing, dueAt: choice.dueAt, access: "workable" }
   const listing = found.value.unavailable?.find((item) => item.partId === task.value?.partId)
   return (
     listing && {
       title: listing.title,
       standing: listing.standing,
+      dueAt: listing.dueAt,
       access: listing.readOnly ? "read-only" : "unavailable",
     }
   )
-}
-
-export function headingLabel(heading: TaskHeading) {
-  return heading.standing ? `${standingLabel(heading.standing)} · ${heading.title}` : heading.title
 }
 
 export function TaskHeader(props: {
@@ -112,7 +111,7 @@ export function TaskHeader(props: {
     <Show when={heading.latest}>
       {(current) => (
         <box flexDirection="column" flexShrink={0} paddingLeft={1}>
-          <text fg={theme.text.muted}>{headingLabel(current())}</text>
+          <text fg={theme.text.muted}>{taskLine(current())}</text>
           <Show when={current().access !== "workable"}>
             <text fg={theme.text.muted} wrapMode="word">
               {current().access === "read-only"

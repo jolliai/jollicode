@@ -65,6 +65,7 @@ export default {
   "task.standing.submitted": "භාර දෙන ලදී",
   "task.standing.handed-in": "භාර දෙන ලදී",
   "task.standing.not-owed": "තවදුරටත් අවශ්‍ය නැත",
+  "task.standing.missed": "වසා ඇත · භාර දී නැත",
   "task.standing.web": "මෙම කාර්යය වෙබයේ කරන්න",
   "task.standing.in-progress": "සිදු වෙමින් පවතී",
   "task.standing.elsewhere": "වෙනත් පරිගණකයක ආරම්භ කරන ලදී",

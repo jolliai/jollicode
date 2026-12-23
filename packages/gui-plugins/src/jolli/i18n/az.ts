@@ -64,6 +64,7 @@ export default {
   "task.standing.submitted": "Təhvil verildi",
   "task.standing.handed-in": "Təhvil verildi",
   "task.standing.not-owed": "Artıq lazım deyil",
+  "task.standing.missed": "Bağlanıb · Təhvil verilməyib",
   "task.standing.web": "Bu məsələni vebdə həll et",
   "task.standing.in-progress": "Davam edir",
   "task.standing.elsewhere": "Başqa kompüterdə başladılıb",

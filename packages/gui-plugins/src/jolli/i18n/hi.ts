@@ -66,6 +66,7 @@ export default {
   "task.standing.submitted": "जमा किया गया",
   "task.standing.handed-in": "जमा किया गया",
   "task.standing.not-owed": "अब ज़रूरी नहीं",
+  "task.standing.missed": "बंद · जमा नहीं किया गया",
   "task.standing.web": "यह कार्य वेब पर करें",
   "task.standing.in-progress": "जारी है",
   "task.standing.elsewhere": "किसी दूसरे कंप्यूटर पर शुरू किया गया",

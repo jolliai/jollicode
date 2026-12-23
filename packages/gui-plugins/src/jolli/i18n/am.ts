@@ -64,6 +64,7 @@ export default {
   "task.standing.submitted": "ገብቷል",
   "task.standing.handed-in": "ገብቷል",
   "task.standing.not-owed": "ከእንግዲህ አያስፈልግም",
+  "task.standing.missed": "ተዘግቷል · አልገባም",
   "task.standing.web": "ይህን ተግባር በድሩ ላይ ይስሩ",
   "task.standing.in-progress": "በሂደት ላይ",
   "task.standing.elsewhere": "በሌላ ኮምፒውተር ላይ ተጀምሯል",
