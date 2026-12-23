@@ -1309,6 +1309,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Հանձնված է {{date}}",
   "dialog.assignment.task.submitted": "Հանձնված է {{date}}",
   "dialog.assignment.task.notOwed": "Այլևս պետք չէ",
+  "dialog.assignment.task.missed": "Փակված է · Հանձնված չէ",
   "dialog.assignment.task.optionalStatus": "Ընտրովի · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Այս հանձնարարությունը հանձնելուց առաջ հաղորդագրություն ուղարկիր առնվազն մեկ ընտրովի առաջադրանքում։ Առաջադրանքն ինքնաբերաբար կհամարվի հանձնված։",

@@ -7,6 +7,7 @@
 - **Jolli models only.** The CLI now reaches models only through your school's Jolli account, as the desktop app does. API keys in environment variables, `jollicode.json` and `jollicode auth login` are no longer used. `auth login` signs you in to Jolli only. Logins you added with `jollicode auth login <url>` no longer apply. If you used the CLI with your own key for projects outside your courses, that no longer works.
 - **Choose a course for `jollicode run` and `--mini`.** Pass `--course` (the course's id or code) and, if you like, `--assistant`; otherwise the course's default assistant is used. Without a course a new session is not started. `--continue` and `--session` keep the course of the session they resume, and `/new` starts the next session in that course too. Sessions started with your own key have no course, so they can no longer be continued; start a new one with `--course`. When the assistant speaks first, its opening message is shown before your prompt is sent.
 - **Not yet with a course: `acp`, `github` and `pr`.** These commands, and clients of `jollicode serve` that do not choose a course, cannot start a session until they can choose one. If you use Jolli Code in an editor through ACP, it stops working with this release.
+- **Task due dates.** When your teacher gives a task its own due date, `/assignment`, the task's chat and the hand-in approval show it. A task without one is due with the assignment. A task you didn't hand in before it closed says "Closed · Not submitted".
 
 ## 0.0.5
 

@@ -188,7 +188,7 @@ export function useTaskHeader(input: {
     })
   })
   // The clock the due date is read against, so what closes then (sharing into the task chat) goes from a page left open
-  // across it. It moves at the due date where the assignment stops there, at every read of the assignment (a due date
+  // across it. It moves at the task's due date where the assignment stops there, at every read of the assignment (a due date
   // moved into the past), and when the window comes back (a timer is late after the machine sleeps).
   const [now, setNow] = createSignal(Date.now())
   createEffect(
@@ -203,8 +203,11 @@ export function useTaskHeader(input: {
   createEffect(() => {
     const answer = watched()?.()
     now()
-    if (answer?.status !== "ok" || !answer.assignment.stopAtDue || answer.assignment.dueAt === null) return
-    const wait = Date.parse(answer.assignment.dueAt) - Date.now()
+    if (answer?.status !== "ok") return
+    const task = answer.assignment.tasks.find((item) => item.partId === input.task()?.partId)
+    const closesAt = task && taskClosesAt(answer.assignment, task)
+    if (!closesAt) return
+    const wait = Date.parse(closesAt) - Date.now()
     if (!(wait > 0)) return
     // A timer waits at most about 24.8 days; a later due date is waited for again from there.
     const timer = setTimeout(() => setNow(Date.now()), Math.min(wait + 1000, 2 ** 31 - 1))
@@ -219,6 +222,7 @@ export function useTaskHeader(input: {
     const sessionID = input.sessionID()
     return {
       label: taskLabel(answer.assignment.title, taskTitle(index)),
+      dueAt: answer.assignment.tasks[index].dueAt,
       handedIn: !!sessionID && handedInBy(answer.assignment, task, sessionID),
       submitted: participationSubmitted(answer.assignment.tasks[index]),
       workBlocked: participationWorkBlocked(answer.assignment, answer.assignment.tasks[index]),
@@ -237,7 +241,7 @@ export type GroupShareTarget = {
   groupChatID: string | null
   groupName: string
   members: readonly string[]
-  /** When the task chat stops taking messages: the assignment's due date where it stops there, else null. */
+  /** When the task chat stops taking messages, as the task stops taking work ({@link taskClosesAt}); null for never. */
   closesAt: string | null
   /**
    * Where the session stands in the chat already: live while a card lets the group read it as it goes on, frozen while
@@ -250,7 +254,7 @@ export type GroupShareTarget = {
 /**
  * The task chat a session at `task` may be shared into, or undefined where there is none to share to: not group work,
  * not a Jolli Code task with a task chat (a gateway that predates task chats names none), a participation task, a
- * task the group has handed in or turned in, or an assignment past a due date it stops at, whose task chat takes no
+ * task the group has handed in or turned in, or a task past a due date the assignment stops at, whose chat takes no
  * more messages. The gateway decides the rest — that the session is the sender's own, at their current group — and
  * refuses anything else.
  *
@@ -265,16 +269,30 @@ export function groupShareTarget(
 ) {
   if (!assignment.group || task.place !== "jolli_code" || task.groupChatID === undefined) return undefined
   if (task.completionKind === "participation" || task.handedInAt !== null || assignment.turnedIn) return undefined
-  if (assignment.stopAtDue && assignment.dueAt !== null && Date.parse(assignment.dueAt) <= now) return undefined
+  const closesAt = taskClosesAt(assignment, task)
+  if (closesAt !== null && Date.parse(closesAt) <= now) return undefined
   return {
     assignmentId: assignment.id,
     partId: task.partId,
     groupChatID: task.groupChatID,
     groupName: assignment.group.name,
     members: assignment.group.members,
-    closesAt: assignment.stopAtDue ? assignment.dueAt : null,
+    closesAt,
     ...cardOf(task, sessionID),
   } satisfies GroupShareTarget
+}
+
+/**
+ * When a task stops taking work, where the assignment stops at its due date: the student's due date on the task or on
+ * the assignment, whichever is first, as `projectAssignment` blocks its work. Null for never.
+ */
+function taskClosesAt(assignment: Jolli.Assignment, task: Jolli.AssignmentTask) {
+  if (!assignment.stopAtDue) return null
+  return (
+    [assignment.dueAt, task.dueAt]
+      .filter((date) => date != null)
+      .toSorted((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null
+  )
 }
 
 /** The session's standing in its task chat: live once any card of it is, else the latest freeze of its cards. */

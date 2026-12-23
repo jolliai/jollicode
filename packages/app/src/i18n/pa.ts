@@ -1308,6 +1308,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "{{date}} نوں جمع کرایا",
   "dialog.assignment.task.submitted": "{{date}} نوں جمع کرایا",
   "dialog.assignment.task.notOwed": "ہن لوڑ نئیں",
+  "dialog.assignment.task.missed": "بند · جمع نہیں کرایا",
   "dialog.assignment.task.optionalStatus": "اختیاری · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "ایہہ اسائنمنٹ جمع کراؤن توں پہلاں گھٹّو گھٹّ اک اختیاری کم وچ پیغام بھیجو۔ اوہ کم آپے جمع ہویا منیا جاوے گا۔",

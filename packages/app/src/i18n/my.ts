@@ -1323,6 +1323,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "{{date}} တွင် တင်သွင်းခဲ့သည်",
   "dialog.assignment.task.submitted": "{{date}} တွင် တင်သွင်းခဲ့သည်",
   "dialog.assignment.task.notOwed": "မလိုအပ်တော့ပါ",
+  "dialog.assignment.task.missed": "ပိတ်ပြီး · မတင်သွင်းရသေးပါ",
   "dialog.assignment.task.optionalStatus": "ရွေးချယ်နိုင်သည် · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "ဤတာဝန်ကို မတင်သွင်းမီ ရွေးချယ်နိုင်သည့် လုပ်ငန်း အနည်းဆုံးတစ်ခုတွင် မက်ဆေ့ချ်ပို့ပါ။ ထိုလုပ်ငန်းကို အလိုအလျောက် တင်သွင်းပြီးဟု သတ်မှတ်မည်ဖြစ်သည်။",

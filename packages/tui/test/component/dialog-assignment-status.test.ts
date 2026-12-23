@@ -41,6 +41,7 @@ test("says an optional task is optional before where it stands", () => {
     "Optional · Handed in 2026-10-21",
   )
   expect(taskStatus(task({ optional: true, owed: false }), when)).toBe("No longer needed")
+  expect(taskStatus(task({ owed: false, missed: true }), when)).toBe("Closed · Not submitted")
 })
 
 test("keeps optional status in complete localized waiting phrases", () => {

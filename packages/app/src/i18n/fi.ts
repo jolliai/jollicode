@@ -1314,6 +1314,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Palautettu {{date}}",
   "dialog.assignment.task.submitted": "Palautettu {{date}}",
   "dialog.assignment.task.notOwed": "Ei enää tarpeen",
+  "dialog.assignment.task.missed": "Suljettu · Ei palautettu",
   "dialog.assignment.task.optionalStatus": "Valinnainen · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Lähetä viesti vähintään yhdessä valinnaisessa tehtävässä ennen tämän tehtäväkokonaisuuden palauttamista. Tehtävä lasketaan automaattisesti palautetuksi.",

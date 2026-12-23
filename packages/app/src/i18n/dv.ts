@@ -1323,6 +1323,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "{{date}} ގައި ހުށަހެޅިއްޖެ",
   "dialog.assignment.task.submitted": "{{date}} ގައި ހުށަހެޅިއްޖެ",
   "dialog.assignment.task.notOwed": "މިހާރު ބޭނުމެއް ނުވޭ",
+  "dialog.assignment.task.missed": "ބަންދުވެއްޖެ · ހުށަހަޅާފައެއް ނެތް",
   "dialog.assignment.task.optionalStatus": "އިޚްތިޔާރީ · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "މި އެސައިންމަންޓް ހުށަހެޅުމުގެ ކުރިން މަދުވެގެން އެއް އިޚްތިޔާރީ މަސައްކަތެއްގައި މެސެޖެއް ފޮނުވާ. އެ މަސައްކަތް އޮޓޮމެޓިކްކޮށް ހުށަހަޅާފައިވާ ގޮތުގައި ބެލޭނެ.",

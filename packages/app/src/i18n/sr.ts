@@ -1310,6 +1310,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Предато {{date}}",
   "dialog.assignment.task.submitted": "Предато {{date}}",
   "dialog.assignment.task.notOwed": "Више није потребно",
+  "dialog.assignment.task.missed": "Затворено · Није предато",
   "dialog.assignment.task.optionalStatus": "Опционо · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Пошаљи поруку у бар једном опционом задатку пре него што предаш овај домаћи рад. Задатак се аутоматски рачуна као предат.",

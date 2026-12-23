@@ -1304,6 +1304,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Inlämnad {{date}}",
   "dialog.assignment.task.submitted": "Inlämnad {{date}}",
   "dialog.assignment.task.notOwed": "Behövs inte längre",
+  "dialog.assignment.task.missed": "Stängd · Ej inlämnad",
   "dialog.assignment.task.optionalStatus": "Valfri · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Skicka ett meddelande i minst en valfri uppgift innan du lämnar in den här inlämningen. Uppgiften räknas automatiskt som inlämnad.",

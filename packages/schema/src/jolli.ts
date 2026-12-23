@@ -738,6 +738,11 @@ export const AssignmentTask = Schema.Struct({
   workBlocked: optional(Schema.Boolean),
   /** Ordering holds new starts; an accepted session remains available to its owner. */
   orderWait: optional(TaskOrderWait),
+  /**
+   * The student's due date on the task: its own, else the assignment's; null for none. Absent from an older sidecar,
+   * where the assignment's applies.
+   */
+  dueAt: optional(Schema.NullOr(Schema.String)),
   /** When the student completed it; null while it is not. */
   handedInAt: Schema.NullOr(Schema.String),
   /** The session handed in for it, when that was a Jolli Code session. */
@@ -763,8 +768,10 @@ export const AssignmentTask = Schema.Struct({
    * any other task, and from a gateway that predates hand-in snapshots.
    */
   sharedCards: optional(Schema.Array(AssignmentSharedCard)),
-  /** Whether the student owes it: a task whose agent was deleted, never handed in, is owed by nobody. */
+  /** Whether the student owes it: a task whose agent was deleted, never handed in, is owed by nobody, nor one they missed. */
   owed: Schema.Boolean,
+  /** It stopped taking the student's work at its own due date before they handed it in. Absent otherwise. */
+  missed: optional(Schema.Literal(true)),
   /** Students may skip it: not needed to turn in. Absent for a required task. */
   optional: optional(Schema.Boolean),
   /**

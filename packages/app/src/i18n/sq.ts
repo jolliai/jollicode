@@ -1310,6 +1310,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Dorëzuar më {{date}}",
   "dialog.assignment.task.submitted": "Dorëzuar më {{date}}",
   "dialog.assignment.task.notOwed": "Nuk nevojitet më",
+  "dialog.assignment.task.missed": "Mbyllur · Nuk është dorëzuar",
   "dialog.assignment.task.optionalStatus": "Opsionale · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Dërgo një mesazh në të paktën një detyrë opsionale përpara se të dorëzosh këtë punë. Detyra do të llogaritet automatikisht si e dorëzuar.",

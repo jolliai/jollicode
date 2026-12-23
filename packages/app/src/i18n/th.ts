@@ -1379,6 +1379,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "ส่งแล้วเมื่อ {{date}}",
   "dialog.assignment.task.submitted": "ส่งแล้วเมื่อ {{date}}",
   "dialog.assignment.task.notOwed": "ไม่จำเป็นต้องทำแล้ว",
+  "dialog.assignment.task.missed": "ปิดแล้ว · ยังไม่ได้ส่ง",
   "dialog.assignment.task.optionalStatus": "ไม่บังคับ · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "ส่งข้อความในงานที่ไม่บังคับอย่างน้อยหนึ่งงานก่อนส่งงานมอบหมายนี้ ระบบจะนับงานนั้นว่าส่งแล้วโดยอัตโนมัติ",

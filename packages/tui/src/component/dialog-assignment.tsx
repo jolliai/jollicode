@@ -56,6 +56,7 @@ const STANDING = {
   submitted: "Submitted",
   "handed-in": "Handed in",
   "not-owed": "No longer needed",
+  missed: "Closed · Not submitted",
   web: "Do this task on the web",
   waiting: "Waiting",
   "in-progress": "In progress",
@@ -119,7 +120,7 @@ export function DialogAssignments() {
   )
   return (
     <DialogSelect
-      title="TODO assignments"
+      title="Assignments"
       options={options()}
       emptyView={
         <box paddingLeft={4} paddingRight={4}>
@@ -184,6 +185,7 @@ export function DialogAssignmentTasks(props: { courseId: string; assignmentId: s
           title: `${task.title} · ${task.name}`,
           description: [
             taskStatus(task, when),
+            task.dueAt ? `Due ${when(task.dueAt)}` : undefined,
             task.requiresExplicitSubmit === false && actions.canContinue ? "Continue practicing" : undefined,
           ]
             .filter(Boolean)

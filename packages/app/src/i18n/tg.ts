@@ -1313,6 +1313,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "{{date}} супорида шуд",
   "dialog.assignment.task.submitted": "{{date}} супорида шуд",
   "dialog.assignment.task.notOwed": "Дигар лозим нест",
+  "dialog.assignment.task.missed": "Баста шуд · Супорида нашудааст",
   "dialog.assignment.task.optionalStatus": "Ихтиёрӣ · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Пеш аз супоридани ин кори таълимӣ, дар ҳадди ақал як супориши ихтиёрӣ паём фирист. Он ба таври худкор супоридашуда ҳисоб мешавад.",

@@ -86,6 +86,26 @@ describe("sharing a session with its group", () => {
     expect(groupShareTarget({ ...assignment, dueAt: past, stopAtDue: false }, task, NOW)?.closesAt).toBeNull()
   })
 
+  test("a task's own due date closes its chat before the assignment's", () => {
+    const stops = { ...assignment, dueAt: "2026-12-09T12:00:00.000Z", stopAtDue: true }
+    expect(groupShareTarget(stops, { ...task, dueAt: "2026-12-07T11:59:00.000Z" }, NOW)).toBeUndefined()
+    expect(groupShareTarget(stops, { ...task, dueAt: "2026-12-07T12:01:00.000Z" }, NOW)?.closesAt).toBe(
+      "2026-12-07T12:01:00.000Z",
+    )
+    expect(groupShareTarget(stops, task, NOW)?.closesAt).toBe(stops.dueAt)
+  })
+
+  test("a task never outlasts the assignment's stop, whatever its own date says", () => {
+    const stops = { ...assignment, dueAt: "2026-12-07T12:01:00.000Z", stopAtDue: true }
+    const later = { ...task, dueAt: "2026-12-10T12:00:00.000Z" }
+    expect(groupShareTarget(stops, later, NOW)?.closesAt).toBe(stops.dueAt)
+    expect(groupShareTarget(stops, { ...task, dueAt: null }, NOW)?.closesAt).toBe(stops.dueAt)
+    const past = { ...stops, dueAt: "2026-12-07T11:59:00.000Z" }
+    expect(groupShareTarget(past, later, NOW)).toBeUndefined()
+    expect(groupShareTarget(past, { ...task, dueAt: null }, NOW)).toBeUndefined()
+    expect(groupShareTarget({ ...past, stopAtDue: false }, later, NOW)?.closesAt).toBeNull()
+  })
+
   test("says where the session on screen stands in the chat: live over frozen, else its latest freeze", () => {
     const shared = (sharedCards: Jolli.AssignmentTask["sharedCards"]) => ({ ...task, sharedCards })
     expect(groupShareTarget(assignment, task, NOW, "ses_a")).not.toHaveProperty("card")

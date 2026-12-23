@@ -40,6 +40,7 @@ export function isParticipation(task: Jolli.AssignmentTask | undefined) {
 export function taskStandingOf(task: Jolli.AssignmentTask) {
   const optional = isOptional(task)
   if (task.handedInAt) return { kind: participationSubmitted(task) ? "submitted" : "handed-in", optional } as const
+  if (task.missed) return { kind: "missed", optional } as const
   if (!task.owed) return { kind: "not-owed", optional } as const
   // A task with its own session can be continued, so an order wait locks only one not yet begun.
   if (task.orderWait && !task.local) return { kind: "waiting", optional } as const
@@ -65,7 +66,9 @@ export function needsFirstHandIn(assignment: Pick<Jolli.Assignment, "tasks">) {
 /** A next step the student can actually take, omitted when none of the optional tasks can be worked. */
 export function firstHandInAction(assignment: Jolli.Assignment) {
   if (assignment.turnedIn || !needsFirstHandIn(assignment)) return undefined
-  const available = openOptionalTasks(assignment).filter((task) => !task.workBlocked && (!task.orderWait || !!task.local))
+  const available = openOptionalTasks(assignment).filter(
+    (task) => !task.workBlocked && (!task.orderWait || !!task.local),
+  )
   if (available.length === 0) return undefined
   return available.every(isParticipation) ? "participate" : "hand-in"
 }

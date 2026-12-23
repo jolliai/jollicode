@@ -1299,6 +1299,7 @@ export const dict: Record<string, string> = {
   "dialog.assignment.task.handedIn": "{{date}} භාර දෙන ලදී",
   "dialog.assignment.task.submitted": "{{date}} භාර දෙන ලදී",
   "dialog.assignment.task.notOwed": "තවදුරටත් අවශ්‍ය නැත",
+  "dialog.assignment.task.missed": "වසා ඇත · භාර දී නැත",
   "dialog.assignment.task.optionalStatus": "විකල්ප · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "මෙම පැවරුම භාර දීමට පෙර අවම වශයෙන් එක් විකල්ප කාර්යයකවත් පණිවිඩයක් යවන්න. එම කාර්යය ස්වයංක්‍රීයව භාර දුන් ලෙස සැලකේ.",

@@ -1415,6 +1415,7 @@ export const dict = {
   "dialog.assignment.refusal.workModeChanged": "此作业的完成方式已更改。",
   "dialog.assignment.task.submitted": "{{date}} 已提交",
   "dialog.assignment.task.notOwed": "无需再做",
+  "dialog.assignment.task.missed": "已关闭 · 未提交",
   "dialog.assignment.task.optionalStatus": "可选 · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "先在至少一个可选任务里发条消息，再交这份作业；发出消息就算提交了该任务。",

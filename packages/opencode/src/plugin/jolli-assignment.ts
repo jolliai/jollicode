@@ -57,7 +57,7 @@ import { SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
 
 const NOT_A_TASK =
-  "This chat wasn't started from an assignment task, so nothing can be handed in from it. Open the task from TODO Assignments (or /assignment in the terminal) and hand it in from that chat."
+  "This chat wasn't started from an assignment task, so nothing can be handed in from it. Open the task from Assignments (or /assignment in the terminal) and hand it in from that chat."
 
 /** What each tool does, as its sentences to the student name it. */
 const HAND_IN = { noun: "hand-in", done: "handed in" } as const
@@ -69,7 +69,7 @@ const declined = (act: Act) =>
   `The student declined. Nothing was ${act.done}. Tell them that's fine, and to say when they're ready.`
 const stopped = (act: Act) => `The student stopped this turn. Nothing was ${act.done}.`
 const unconfirmed = (act: Act) =>
-  `Jolli didn't confirm the ${act.noun}, and couldn't be asked whether it went through. Don't call this tool again yet: ask the student to check the assignment in TODO Assignments (or /assignment in the terminal) first.`
+  `Jolli didn't confirm the ${act.noun}, and couldn't be asked whether it went through. Don't call this tool again yet: ask the student to check the assignment in Assignments (or /assignment in the terminal) first.`
 
 /**
  * A group's task handed in from a classmate's own session while this session's hand-in had no answer. Silent on what

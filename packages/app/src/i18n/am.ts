@@ -1274,6 +1274,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "{{date}} ገብቷል",
   "dialog.assignment.task.submitted": "{{date}} ገብቷል",
   "dialog.assignment.task.notOwed": "ከእንግዲህ አያስፈልግም",
+  "dialog.assignment.task.missed": "ተዘግቷል · አልገባም",
   "dialog.assignment.task.optionalStatus": "አማራጭ · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "ይህን ምደባ ከማስረከብዎ በፊት ቢያንስ በአንድ አማራጭ ተግባር ውስጥ መልዕክት ይላኩ። ተግባሩ በራስ-ሰር እንደገባ ይቆጠራል።",

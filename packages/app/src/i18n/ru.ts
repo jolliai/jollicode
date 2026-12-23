@@ -1412,6 +1412,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Сдано {{date}}",
   "dialog.assignment.task.submitted": "Сдано {{date}}",
   "dialog.assignment.task.notOwed": "Больше не требуется",
+  "dialog.assignment.task.missed": "Закрыто · Не сдано",
   "dialog.assignment.task.optionalStatus": "Необязательно · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Прежде чем сдать эту работу, отправь сообщение хотя бы в одном необязательном задании. Оно автоматически будет считаться сданным.",

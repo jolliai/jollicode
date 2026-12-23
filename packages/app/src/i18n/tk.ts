@@ -1303,6 +1303,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "{{date}} tabşyryldy",
   "dialog.assignment.task.submitted": "{{date}} tabşyryldy",
   "dialog.assignment.task.notOwed": "Indi gerek däl",
+  "dialog.assignment.task.missed": "Ýapyk · Tabşyrylmady",
   "dialog.assignment.task.optionalStatus": "Islege görä · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Bu tabşyrygy tabşyrmazdan öň azyndan bir islege görä ýumuşda habar iber. Ol ýumuş awtomatik ýagdaýda tabşyrylan hasaplanýar.",

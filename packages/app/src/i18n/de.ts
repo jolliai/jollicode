@@ -1333,6 +1333,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Eingereicht am {{date}}",
   "dialog.assignment.task.submitted": "Eingereicht am {{date}}",
   "dialog.assignment.task.notOwed": "Nicht mehr erforderlich",
+  "dialog.assignment.task.missed": "Geschlossen · Nicht eingereicht",
   "dialog.assignment.task.optionalStatus": "Optional · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Sende eine Nachricht in mindestens einer optionalen Aufgabe, bevor du diese Abgabe einreichst. Die Aufgabe gilt dann automatisch als abgegeben.",

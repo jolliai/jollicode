@@ -1327,6 +1327,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Pateikta {{date}}",
   "dialog.assignment.task.submitted": "Pateikta {{date}}",
   "dialog.assignment.task.notOwed": "Nebereikalinga",
+  "dialog.assignment.task.missed": "Uždaryta · Nepateikta",
   "dialog.assignment.task.optionalStatus": "Neprivaloma · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Prieš pateikdamas šį darbą, išsiųsk žinutę bent vienoje neprivalomoje užduotyje. Užduotis bus automatiškai laikoma pateikta.",

@@ -1310,6 +1310,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "{{date}} کو جمع کرایا گیا",
   "dialog.assignment.task.submitted": "{{date}} کو جمع کرایا گیا",
   "dialog.assignment.task.notOwed": "اب ضرورت نہیں",
+  "dialog.assignment.task.missed": "بند · جمع نہیں کرایا گیا",
   "dialog.assignment.task.optionalStatus": "اختیاری · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "یہ اسائنمنٹ جمع کرانے سے پہلے کم از کم ایک اختیاری کام میں پیغام بھیجیں۔ وہ کام خود بخود جمع شدہ شمار ہوگا۔",

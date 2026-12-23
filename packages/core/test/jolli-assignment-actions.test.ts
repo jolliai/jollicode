@@ -149,6 +149,10 @@ describe("taskStandingOf", () => {
     expect(taskStandingOf({ ...open, elsewhere: true }).kind).toBe("elsewhere")
     expect(taskStandingOf({ ...open, place: "web" }).kind).toBe("web")
     expect(taskStandingOf({ ...open, owed: false }).kind).toBe("not-owed")
+    expect(taskStandingOf({ ...open, optional: true, owed: false, missed: true })).toEqual({
+      kind: "missed",
+      optional: false,
+    })
     expect(taskStandingOf({ ...open, handedInAt: "2026-10-26T01:00:00Z" }).kind).toBe("handed-in")
     expect(taskStandingOf({ ...open, completionKind: "participation", handedInAt: "2026-10-26T01:00:00Z" }).kind).toBe(
       "submitted",

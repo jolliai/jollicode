@@ -1317,6 +1317,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Topshirildi: {{date}}",
   "dialog.assignment.task.submitted": "Topshirildi: {{date}}",
   "dialog.assignment.task.notOwed": "Endi kerak emas",
+  "dialog.assignment.task.missed": "Yopilgan · Topshirilmagan",
   "dialog.assignment.task.optionalStatus": "Ixtiyoriy · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Bu topshiriqni topshirishdan oldin kamida bitta ixtiyoriy vazifada xabar yuboring. U avtomatik ravishda topshirilgan hisoblanadi.",

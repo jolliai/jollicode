@@ -1310,6 +1310,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Odovzdané {{date}}",
   "dialog.assignment.task.submitted": "Odovzdané {{date}}",
   "dialog.assignment.task.notOwed": "Už nie je potrebné",
+  "dialog.assignment.task.missed": "Uzavreté · Neodovzdané",
   "dialog.assignment.task.optionalStatus": "Voliteľné · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Pred odovzdaním tohto zadania pošli správu aspoň v jednej voliteľnej úlohe. Úloha sa automaticky započíta ako odovzdaná.",

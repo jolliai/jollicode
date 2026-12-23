@@ -1403,6 +1403,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "{{date}} tarihinde teslim edildi",
   "dialog.assignment.task.submitted": "{{date}} tarihinde teslim edildi",
   "dialog.assignment.task.notOwed": "Artık gerekli değil",
+  "dialog.assignment.task.missed": "Kapandı · Teslim edilmedi",
   "dialog.assignment.task.optionalStatus": "İsteğe bağlı · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Bu ödevi teslim etmeden önce en az bir isteğe bağlı görevde mesaj gönder. Görev otomatik olarak teslim edilmiş sayılır.",

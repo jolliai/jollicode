@@ -2,6 +2,11 @@
 
 <!-- Each release adds a `## MAJOR.MINOR.PATCH` section at the top. The release workflow publishes the top section's version, with that section as the release notes. -->
 
+## 0.0.6
+
+- **Task due dates.** When your teacher gives a task its own due date, the assignment, the task's chat and the hand-in approval show it. A task without one is due with the assignment. A task you didn't hand in before it closed says "Closed · Not submitted".
+- **Assignments.** TODO Assignments in the sidebar is now called Assignments.
+
 ## 0.0.5
 
 - **Windows installers.** The desktop app is available for Windows, on x64 and Arm, and its installers are signed by Jolli, Inc.

@@ -1298,6 +1298,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Esitatud {{date}}",
   "dialog.assignment.task.submitted": "Esitatud {{date}}",
   "dialog.assignment.task.notOwed": "Enam pole vaja",
+  "dialog.assignment.task.missed": "Suletud · Esitamata",
   "dialog.assignment.task.optionalStatus": "Valikuline · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Enne selle töö esitamist saada vähemalt ühes valikulises ülesandes sõnum. Ülesanne loetakse automaatselt esitatuks.",

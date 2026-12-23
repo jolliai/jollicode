@@ -1301,6 +1301,7 @@ export const dict = {
   "dialog.assignment.task.handedIn": "Latið inn {{date}}",
   "dialog.assignment.task.submitted": "Latið inn {{date}}",
   "dialog.assignment.task.notOwed": "Ikki longur neyðugt",
+  "dialog.assignment.task.missed": "Stongt · Ikki latið inn",
   "dialog.assignment.task.optionalStatus": "Valfrítt · {{status}}",
   "dialog.assignment.turnIn.firstParticipation":
     "Send eini boð í minst einari valfríari uppgávu, áðrenn tú letur hesa innlatingina inn. Uppgávan verður sjálvvirkandi roknað sum innlatin.",
