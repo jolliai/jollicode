@@ -976,14 +976,21 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
       if (!current || current.key !== input.session.key) return undefined
       const heading = current.heading
 
-      if (heading.access === "workable") return { label: taskLine(ctx.t, heading), run: () => openAssignments() }
+      // The composer cuts a long pill, so its title carries the whole line.
+      if (heading.access === "workable") {
+        const line = taskLine(ctx.t, heading)
+
+        return { label: line, title: line, run: () => openAssignments() }
+      }
 
       const readOnly = heading.access === "read-only"
-      // A task that can't be worked still says where it stands and when it was due, as the TUI's header does.
-      const line = `${taskAccessLabel(ctx.t, readOnly, heading.reason)} · ${taskLine(ctx.t, heading)}`
+      // A task that can't be worked still says where it stands and when it was due, as the TUI's header does. A missed
+      // task's "Closed · Not submitted" already says it can't be, so its pill leaves the access out to keep the date.
+      const access = taskAccessLabel(ctx.t, readOnly, heading.reason)
+      const line = `${access} · ${taskLine(ctx.t, heading)}`
 
       return {
-        label: line,
+        label: heading.standing?.missed ? taskLine(ctx.t, heading) : line,
         title: `${line} · ${ctx.t(readOnly ? "task.readOnly" : "task.unavailable")}`,
         run: () => openAssignments(heading.assignment),
       }

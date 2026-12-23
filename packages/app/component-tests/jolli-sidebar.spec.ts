@@ -8,8 +8,29 @@ const modules = {
 type SidebarHost = {
   calls(): { assignments: number; refreshAssignments: number; search: number; newSession: number; addProject: number }
   pluginUpdated(): void
+  releaseLists(): void
   unmount(): void
 }
+
+// The plugin may finish loading while the first list is still in flight, to be answered from before the load.
+story("Jolli sidebar asks again when a plugin loads while the first list is in flight", async ({ mount, page }) => {
+  await mount("ui-line-comment--editor")
+
+  const host = await page.evaluateHandle(async (modules) => {
+    const [{ mountJolliSidebar }, { mountPlugins }] = await Promise.all([import(modules.sidebar), import(modules.host)])
+
+    return mountJolliSidebar(mountPlugins, { failingLists: 1, holdLists: true })
+  }, modules)
+
+  const assignments = page.getByTestId("jolli-sidebar").getByRole("region", { name: "Assignments", exact: true })
+
+  await expect.poll(() => host.evaluate((host: SidebarHost) => host.calls().refreshAssignments)).toBe(1)
+  await host.evaluate((host: SidebarHost) => host.pluginUpdated())
+  await expect.poll(() => host.evaluate((host: SidebarHost) => host.calls().refreshAssignments)).toBe(2)
+  await host.evaluate((host: SidebarHost) => host.releaseLists())
+  await expect(assignments.getByRole("button", { name: "Binary trees Due Dec 13" })).toBeVisible()
+  await host.evaluate((host: SidebarHost) => host.unmount())
+})
 
 // Core's course-task RPC is unavailable until its plugin loads on a cold location, so the sidebar's first list fails.
 for (const recovery of ["a plugin loads", "the courses are refreshed"] as const) {

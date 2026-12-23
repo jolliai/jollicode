@@ -55,11 +55,12 @@ test("carries the task's due date to its line, and says none from a Core that se
 
   const older = await read({ tasks: [{ ...row, assistantId: "as1", model }] })
 
-  expect(workable && taskLine(t, workable)).toBe(`In progress · Proof · Due ${shortTime(dueAt)}`)
+  expect(workable && taskLine(t, workable)).toBe(`In progress · Due ${shortTime(dueAt)} · Proof`)
   expect(listed?.dueAt).toBe(dueAt)
-  // A missed task is read-only, and its header still says it closed unsubmitted, and when.
+  // A missed task is read-only, and its header still says it closed unsubmitted, and when: the date before the title,
+  // which the composer cuts first.
   expect(missed).toMatchObject({ access: "read-only" })
-  expect(missed && taskLine(t, missed)).toBe(`Closed · Not submitted · Proof · Due ${shortTime(dueAt)}`)
+  expect(missed && taskLine(t, missed)).toBe(`Closed · Not submitted · Due ${shortTime(dueAt)} · Proof`)
   expect(older && taskLine(t, older)).toBe("In progress · Proof")
 })
 

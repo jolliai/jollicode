@@ -13,15 +13,19 @@ import { JolliSidebarFooter } from "./footer"
 /**
  * Renders the shipping sidebar with the real plugin context, stores, UI components and client data. The first
  * `failingLists` assignment lists fail, as Core's course-task RPC does while its plugin still loads on a cold location;
- * `pluginUpdated` then sends the event Core sends once it has loaded.
+ * `pluginUpdated` then sends the event Core sends once it has loaded. With `holdLists`, every list waits for
+ * `releaseLists`, so the event can arrive while one is in flight.
  */
 export function mountJolliSidebar(
   mount: (input: { definitions: readonly Entry[] }) => { release(): void; unmount(): void },
-  options: { readonly failingLists?: number } = {},
+  options: { readonly failingLists?: number; readonly holdLists?: boolean } = {},
 ) {
   const listeners = new Set<(event: { name: EventSubscribeOutput["type"]; details: EventSubscribeOutput }) => void>()
   let failing = options.failingLists ?? 0
   let seq = 0
+  let releaseLists = () => {}
+
+  const held = options.holdLists ? new Promise<void>((resolve) => (releaseLists = resolve)) : undefined
 
   const [calls, setCalls] = createStore({
     assignments: 0,
@@ -133,10 +137,14 @@ export function mountJolliSidebar(
             assignmentList={async () => {
               setCalls("refreshAssignments", (count) => count + 1)
 
-              if (failing > 0) {
-                failing -= 1
-                throw new Error("RPC is unavailable: jolli.course-task")
-              }
+              // Whether this list fails is settled when it is asked, as Core answers from what has loaded by then.
+              const fails = failing > 0
+
+              if (fails) failing -= 1
+
+              await held
+
+              if (fails) throw new Error("RPC is unavailable: jolli.course-task")
 
               return [
                 {
@@ -189,5 +197,5 @@ export function mountJolliSidebar(
     listeners.forEach((listener) => listener({ name: details.type, details }))
   }
 
-  return { ...host, calls: () => ({ ...calls }), pluginUpdated }
+  return { ...host, calls: () => ({ ...calls }), pluginUpdated, releaseLists: () => releaseLists() }
 }

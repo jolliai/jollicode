@@ -474,7 +474,7 @@ export const StudentAssignmentAgentPart = Schema.Struct({
   orderWait: Schema.optional(Schema.NullOr(Jolli.TaskOrderWait)),
   /**
    * The student's own date on a task with a due date of its own, never later than their date on the assignment. Absent
-   * when the task is due with the assignment, and from a gateway that predates task due dates.
+   * when the task is due with the assignment, and from a gateway that predates task due dates; null is read as absent.
    */
   dueAt: Schema.optional(Schema.NullOr(Schema.String)),
   /** It stopped taking the student's work at that date before they handed it in, so it is owed no more. */
@@ -521,7 +521,7 @@ export const StudentAssignmentOtherPart = Schema.Struct({
   orderWait: Schema.optional(Schema.NullOr(Jolli.TaskOrderWait)),
   /**
    * The student's own date on a task with a due date of its own, never later than their date on the assignment. Absent
-   * when the task is due with the assignment, and from a gateway that predates task due dates.
+   * when the task is due with the assignment, and from a gateway that predates task due dates; null is read as absent.
    */
   dueAt: Schema.optional(Schema.NullOr(Schema.String)),
   /** It stopped taking the student's work at that date before they handed it in, so it is owed no more. */

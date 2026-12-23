@@ -252,8 +252,8 @@ export function projectAssignment(
     return { orderWait: { taskId: wait.taskId, taskName } }
   }
   const tasks = assignment.parts.map((part, index): Jolli.AssignmentTask => {
-    // A task without a date of its own is due with the assignment. One with its own stops there too.
-    const dueAt = part.dueAt === undefined ? assignment.dueAt : part.dueAt
+    // A task without a date of its own, sent absent or null, is due with the assignment. One with its own stops there too.
+    const dueAt = part.dueAt ?? assignment.dueAt
     const closed = stopped || pastStop({ dueAt, stopAtDue: assignment.stopAtDue }, now)
     if (!isAgentPart(part)) {
       return {
