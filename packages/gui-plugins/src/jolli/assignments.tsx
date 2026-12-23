@@ -12,7 +12,7 @@ import { Option, Schema } from "effect"
 import { createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import type definition from "./index"
-import { assignmentDescription, standingLabel, taskAccessLabel } from "./task-copy"
+import { assignmentDescription, taskAccessLabel, taskLine } from "./task-copy"
 import { transitionAssignments, type AssignmentsState } from "./assignments-machine"
 import type { CourseTaskInput, CourseTaskOutput } from "./task"
 import type { AssignmentStarts } from "./assignment-starts"
@@ -403,12 +403,8 @@ export default function AssignmentsDialog(props: {
                         <div class="flex min-h-12 items-center gap-3 px-3 py-2">
                           <span class="flex min-w-0 flex-1 flex-col gap-0.5">
                             <span class="truncate">{task.title}</span>
-                            <Show when={task.standing}>
-                              {(standing) => (
-                                <span class="truncate text-12 text-v2-text-text-tertiary">
-                                  {standingLabel(ctx.t, standing())}
-                                </span>
-                              )}
+                            <Show when={taskLine(ctx.t, { standing: task.standing, dueAt: task.dueAt })}>
+                              {(line) => <span class="truncate text-12 text-v2-text-text-tertiary">{line()}</span>}
                             </Show>
                             <Show when={chatNotice(task)}>
                               {(notice) => (
@@ -474,7 +470,9 @@ export default function AssignmentsDialog(props: {
                             >
                               <span class="text-12">{taskAccessLabel(ctx.t, listing.readOnly, listing.reason)}</span>
                             </Show>
-                            <span class="truncate text-12">{standingLabel(ctx.t, listing.standing)}</span>
+                            <span class="truncate text-12">
+                              {taskLine(ctx.t, { standing: listing.standing, dueAt: listing.dueAt })}
+                            </span>
                             <Show when={chatNotice(listing)}>
                               {(notice) => (
                                 <span role="alert" class="break-words text-12 text-v2-text-text-secondary">

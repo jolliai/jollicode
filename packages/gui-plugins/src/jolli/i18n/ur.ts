@@ -66,6 +66,7 @@ export default {
   "task.standing.submitted": "جمع کرا دیا گیا",
   "task.standing.handed-in": "جمع کرا دیا گیا",
   "task.standing.not-owed": "اب ضرورت نہیں",
+  "task.standing.missed": "بند · جمع نہیں کرایا گیا",
   "task.standing.web": "یہ ٹاسک ویب پر کریں",
   "task.standing.in-progress": "جاری ہے",
   "task.standing.elsewhere": "کسی اور کمپیوٹر پر شروع کیا گیا",

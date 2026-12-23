@@ -62,6 +62,7 @@ export default {
   "task.standing.submitted": "Afleveret",
   "task.standing.handed-in": "Afleveret",
   "task.standing.not-owed": "Ikke længere nødvendig",
+  "task.standing.missed": "Lukket · Ikke afleveret",
   "task.standing.web": "Lav denne delopgave på nettet",
   "task.standing.in-progress": "I gang",
   "task.standing.elsewhere": "Startet på en anden computer",

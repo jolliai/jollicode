@@ -65,6 +65,7 @@ export default {
   "task.standing.submitted": "Esitatud",
   "task.standing.handed-in": "Esitatud",
   "task.standing.not-owed": "Enam pole vaja",
+  "task.standing.missed": "Suletud · Esitamata",
   "task.standing.web": "Tee see ülesanne veebis",
   "task.standing.in-progress": "Pooleli",
   "task.standing.elsewhere": "Alustatud teises arvutis",

@@ -65,6 +65,7 @@ export default {
   "task.standing.submitted": "Sudah dikumpulkan",
   "task.standing.handed-in": "Sudah dikumpulkan",
   "task.standing.not-owed": "Tidak diperlukan lagi",
+  "task.standing.missed": "Ditutup · Belum dikumpulkan",
   "task.standing.web": "Kerjakan subtugas ini di web",
   "task.standing.in-progress": "Sedang dikerjakan",
   "task.standing.elsewhere": "Dimulai di komputer lain",

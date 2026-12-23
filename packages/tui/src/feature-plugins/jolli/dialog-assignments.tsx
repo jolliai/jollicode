@@ -14,7 +14,7 @@ import { useDialog } from "../../ui/dialog"
 import { DialogSelect } from "../../ui/dialog-select"
 import { DialogConfirm } from "../../ui/dialog-confirm"
 import { useToast } from "../../ui/toast"
-import { assignmentDescription, standingLabel } from "./task-copy"
+import { assignmentDescription, taskLine } from "./task-copy"
 
 const error = Schema.Struct({ error: Schema.String })
 const list = Schema.decodeUnknownSync(
@@ -244,7 +244,9 @@ export function DialogCourseAssignments(props: {
           const listings = () => {
             const value = result()
             if (!value || !("tasks" in value) || status()?.status === "submitted") return []
-            return (value.unavailable ?? []).map((listing) => `${listing.title} · ${standingLabel(listing.standing)}`)
+            return (value.unavailable ?? []).map(
+              (listing) => `${listing.title} · ${taskLine({ standing: listing.standing, dueAt: listing.dueAt })}`,
+            )
           }
           const shownListings = () => {
             const rows = Math.max(2, Math.floor(dimensions().height / 4) - 2)
@@ -284,7 +286,7 @@ export function DialogCourseAssignments(props: {
                       value: task.partId,
                       title: task.title,
                       description: [
-                        task.standing ? standingLabel(task.standing) : undefined,
+                        taskLine({ standing: task.standing, dueAt: task.dueAt }),
                         task.sessionID ? (task.restartable ? "Continue practicing" : "Continue") : "Start",
                       ]
                         .filter(Boolean)

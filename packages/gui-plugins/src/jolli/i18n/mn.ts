@@ -65,6 +65,7 @@ export default {
   "task.standing.submitted": "Илгээсэн",
   "task.standing.handed-in": "Илгээсэн",
   "task.standing.not-owed": "Шаардлагагүй болсон",
+  "task.standing.missed": "Хаагдсан · Илгээгээгүй",
   "task.standing.web": "Энэ ажлыг вэб дээр хийнэ үү",
   "task.standing.in-progress": "Хийгдэж байна",
   "task.standing.elsewhere": "Өөр компьютер дээр эхэлсэн",

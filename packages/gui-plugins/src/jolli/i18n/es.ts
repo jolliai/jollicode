@@ -67,6 +67,7 @@ export default {
   "task.standing.submitted": "Entregado",
   "task.standing.handed-in": "Entregado",
   "task.standing.not-owed": "Ya no es necesario",
+  "task.standing.missed": "Cerrado · Sin enviar",
   "task.standing.web": "Haz este ejercicio en la web",
   "task.standing.in-progress": "En curso",
   "task.standing.elsewhere": "Iniciado en otro equipo",

@@ -64,6 +64,7 @@ export default {
   "task.standing.submitted": "تم التسليم",
   "task.standing.handed-in": "تم التسليم",
   "task.standing.not-owed": "لم تعد مطلوبة",
+  "task.standing.missed": "مغلقة · لم تُسلَّم",
   "task.standing.web": "أنجز هذه المهمة على الويب",
   "task.standing.in-progress": "قيد التنفيذ",
   "task.standing.elsewhere": "بدأت على جهاز كمبيوتر آخر",

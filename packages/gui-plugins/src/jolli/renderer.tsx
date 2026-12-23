@@ -36,7 +36,7 @@ import { createMemo, createRoot, createSignal, For, lazy, onCleanup, Show, Suspe
 import { createAccount } from "./account"
 import { createActivityNotice } from "./activity-notice"
 import type { AssignmentTarget } from "./assignments"
-import { standingLabel, taskAccessLabel } from "./task-copy"
+import { taskAccessLabel, taskLine } from "./task-copy"
 import { readTaskHeading, TASK_POLL_MS, type CourseTaskInput } from "./task"
 import { JolliMain } from "./contract"
 import { createCourseStore, JOLLI_INTEGRATION } from "./course-store"
@@ -970,9 +970,8 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
       if (!current || current.key !== input.session.key) return undefined
       const heading = current.heading
-      const label = heading.standing ? `${standingLabel(ctx.t, heading.standing)} · ${heading.title}` : heading.title
 
-      if (heading.access === "workable") return { label, run: () => openAssignments() }
+      if (heading.access === "workable") return { label: taskLine(ctx.t, heading), run: () => openAssignments() }
 
       const readOnly = heading.access === "read-only"
       const access = taskAccessLabel(ctx.t, readOnly, heading.reason)

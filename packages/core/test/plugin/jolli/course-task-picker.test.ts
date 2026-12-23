@@ -194,6 +194,31 @@ describe("course task picker", () => {
     ])
   })
 
+  test("a missed task is listed as missed, apart from one no longer needed", () => {
+    const value = assignment([task("1", { owed: false, missed: true }), task("2", { owed: false })])
+    expect(
+      courseTaskListings(value, [], { catalog, now: NOW, open: true }).map((listing) => [
+        listing.standing,
+        listing.readOnly,
+      ]),
+    ).toEqual([
+      [{ kind: "not-owed", optional: false, missed: true }, true],
+      [{ kind: "not-owed", optional: false }, true],
+    ])
+  })
+
+  test("startable and listed tasks carry the student's due date on them", () => {
+    const value = assignment([
+      task("1", { dueAt: "2026-10-20T23:59:00Z" }),
+      task("2", { place: "web", dueAt: "2026-10-21T23:59:00Z" }),
+    ])
+    const choices = courseTaskChoices(value, catalog, models, undefined, NOW)
+    expect(choices.map((choice) => choice.dueAt)).toEqual(["2026-10-20T23:59:00Z"])
+    expect(
+      courseTaskListings(value, choices, { catalog, now: NOW, open: true }).map((listing) => listing.dueAt),
+    ).toEqual(["2026-10-21T23:59:00Z"])
+  })
+
   test("startable and listed tasks carry the group's task chat and the viewer's cards in it", () => {
     const chat = {
       groupChatID: "school:cs:chat-9",

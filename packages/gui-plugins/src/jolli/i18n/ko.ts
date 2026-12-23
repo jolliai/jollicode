@@ -64,6 +64,7 @@ export default {
   "task.standing.submitted": "제출됨",
   "task.standing.handed-in": "제출됨",
   "task.standing.not-owed": "더 이상 필요 없음",
+  "task.standing.missed": "마감됨 · 제출 안 함",
   "task.standing.web": "이 작업은 웹에서 하세요",
   "task.standing.in-progress": "진행 중",
   "task.standing.elsewhere": "다른 컴퓨터에서 시작됨",

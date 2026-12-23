@@ -65,6 +65,7 @@ export default {
   "task.standing.submitted": "Pateikta",
   "task.standing.handed-in": "Pateikta",
   "task.standing.not-owed": "Nebereikalinga",
+  "task.standing.missed": "Uždaryta · Nepateikta",
   "task.standing.web": "Atlik šią užduotį žiniatinklyje",
   "task.standing.in-progress": "Vykdoma",
   "task.standing.elsewhere": "Pradėta kitame kompiuteryje",

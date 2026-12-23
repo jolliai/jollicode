@@ -92,6 +92,7 @@ export function courseTaskChoices(
         model: model.ref,
         ...(part.local ? { sessionID: part.local.sessionID } : {}),
         standing: courseTaskStanding(part),
+        ...(part.dueAt === undefined ? {} : { dueAt: part.dueAt }),
         ...(taskActionsOf(assignment, part).canRestart ? { restartable: true } : {}),
         ...participation(part),
         ...taskChat(part),
@@ -137,6 +138,7 @@ export function courseTaskListings(
         title: `${part.title} · ${part.name}`,
         partId,
         standing: courseTaskStanding(part),
+        ...(part.dueAt === undefined ? {} : { dueAt: part.dueAt }),
         readOnly,
         ...(reason && { reason }),
         ...participation(part),
@@ -165,6 +167,7 @@ function courseTaskStanding(part: Jolli.AssignmentTask) {
   return {
     kind: standing.kind,
     optional: standing.optional,
+    ...(standing.kind === "not-owed" && part.missed ? { missed: true as const } : {}),
     ...(part.handedInAt ? { handedInAt: part.handedInAt } : {}),
     ...(part.handedInAt && part.handedInByClassmate
       ? { handedInByClassmate: true as const, ...(part.handedInByName ? { handedInByName: part.handedInByName } : {}) }

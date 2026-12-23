@@ -66,6 +66,7 @@ export default {
   "task.standing.submitted": "Dorëzuar",
   "task.standing.handed-in": "Dorëzuar",
   "task.standing.not-owed": "Nuk nevojitet më",
+  "task.standing.missed": "Mbyllur · Nuk është dorëzuar",
   "task.standing.web": "Bëje këtë ushtrim në ueb",
   "task.standing.in-progress": "Në vazhdim",
   "task.standing.elsewhere": "Nisur në një kompjuter tjetër",

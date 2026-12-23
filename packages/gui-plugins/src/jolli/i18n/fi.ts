@@ -66,6 +66,7 @@ export default {
   "task.standing.submitted": "Palautettu",
   "task.standing.handed-in": "Palautettu",
   "task.standing.not-owed": "Ei enää tarpeen",
+  "task.standing.missed": "Suljettu · Ei palautettu",
   "task.standing.web": "Tee tämä osatehtävä verkossa",
   "task.standing.in-progress": "Kesken",
   "task.standing.elsewhere": "Aloitettu toisella tietokoneella",

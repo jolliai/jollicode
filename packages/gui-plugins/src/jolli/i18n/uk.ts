@@ -65,6 +65,7 @@ export default {
   "task.standing.submitted": "Здано",
   "task.standing.handed-in": "Здано",
   "task.standing.not-owed": "Більше не потрібно",
+  "task.standing.missed": "Закрито · Не здано",
   "task.standing.web": "Виконайте це підзавдання у вебверсії",
   "task.standing.in-progress": "Виконується",
   "task.standing.elsewhere": "Розпочато на іншому комп’ютері",

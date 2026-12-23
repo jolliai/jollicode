@@ -66,6 +66,7 @@ export default {
   "task.standing.submitted": "Предадено",
   "task.standing.handed-in": "Предадено",
   "task.standing.not-owed": "Вече не е нужна",
+  "task.standing.missed": "Затворена · Непредадена",
   "task.standing.web": "Изпълнете тази задача в уеб",
   "task.standing.in-progress": "В процес",
   "task.standing.elsewhere": "Започната на друг компютър",

@@ -67,6 +67,7 @@ export default {
   "task.standing.submitted": "ހުށަހެޅިއްޖެ",
   "task.standing.handed-in": "ހުށަހެޅިއްޖެ",
   "task.standing.not-owed": "މިހާރު ބޭނުމެއް ނުވޭ",
+  "task.standing.missed": "ބަންދުވެއްޖެ · ހުށަހަޅާފައެއް ނެތް",
   "task.standing.web": "މި މަސައްކަތް ވެބުގައި ކުރޭ",
   "task.standing.in-progress": "ކުރިއަށް ދަނީ",
   "task.standing.elsewhere": "އެހެން ކޮމްޕިއުޓަރެއްގައި ފަށާފައި",

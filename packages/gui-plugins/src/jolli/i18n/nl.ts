@@ -64,6 +64,7 @@ export default {
   "task.standing.submitted": "Ingeleverd",
   "task.standing.handed-in": "Ingeleverd",
   "task.standing.not-owed": "Niet meer nodig",
+  "task.standing.missed": "Gesloten · Niet ingeleverd",
   "task.standing.web": "Doe deze taak op het web",
   "task.standing.in-progress": "Bezig",
   "task.standing.elsewhere": "Gestart op een andere computer",

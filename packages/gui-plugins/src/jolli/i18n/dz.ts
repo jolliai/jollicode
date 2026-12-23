@@ -66,6 +66,7 @@ export default {
   "task.standing.submitted": "ཕུལ་ཡོདཔ།",
   "task.standing.handed-in": "ཕུལ་ཡོདཔ།",
   "task.standing.not-owed": "ད་ལས་དགོཔ་མེད།",
+  "task.standing.missed": "སྒོ་བསྡམས་ཡོདཔ། · མ་ཕུལ་བས།",
   "task.standing.web": "ལཱ་ཚན་འདི་ ཝེབ་ནང་འབད།",
   "task.standing.in-progress": "འཕྲོ་མཐུད་དོ།",
   "task.standing.elsewhere": "གློག་རིག་གཞན་ཅིག་གུ་འགོ་བཙུགས་ཡོདཔ།",

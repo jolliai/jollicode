@@ -65,6 +65,7 @@ export default {
   "task.standing.submitted": "Skilað",
   "task.standing.handed-in": "Skilað",
   "task.standing.not-owed": "Ekki lengur þörf",
+  "task.standing.missed": "Lokað · Ekki skilað",
   "task.standing.web": "Vinndu þennan verkþátt á vefnum",
   "task.standing.in-progress": "Í vinnslu",
   "task.standing.elsewhere": "Hafið á annarri tölvu",

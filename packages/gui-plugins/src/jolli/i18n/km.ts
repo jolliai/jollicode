@@ -64,6 +64,7 @@ export default {
   "task.standing.submitted": "បានប្រគល់ហើយ",
   "task.standing.handed-in": "បានប្រគល់ហើយ",
   "task.standing.not-owed": "លែងត្រូវការទៀតហើយ",
+  "task.standing.missed": "បានបិទ · មិនបានប្រគល់",
   "task.standing.web": "សូមធ្វើភារកិច្ចនេះនៅលើគេហទំព័រ",
   "task.standing.in-progress": "កំពុងធ្វើ",
   "task.standing.elsewhere": "បានចាប់ផ្តើមនៅលើកុំព្យូទ័រផ្សេង",

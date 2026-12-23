@@ -67,6 +67,7 @@ export default {
   "task.standing.submitted": "Супорида шуд",
   "task.standing.handed-in": "Супорида шуд",
   "task.standing.not-owed": "Дигар лозим нест",
+  "task.standing.missed": "Баста шуд · Супорида нашудааст",
   "task.standing.web": "Ин вазифаро дар веб иҷро кунед",
   "task.standing.in-progress": "Дар ҷараён",
   "task.standing.elsewhere": "Дар компютери дигар оғоз шудааст",

@@ -66,6 +66,7 @@ export default {
   "task.standing.submitted": "Topshirildi",
   "task.standing.handed-in": "Topshirildi",
   "task.standing.not-owed": "Endi kerak emas",
+  "task.standing.missed": "Yopilgan · Topshirilmagan",
   "task.standing.web": "Bu vazifani vebda bajaring",
   "task.standing.in-progress": "Jarayonda",
   "task.standing.elsewhere": "Boshqa kompyuterda boshlangan",

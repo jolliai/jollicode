@@ -64,6 +64,7 @@ export default {
   "task.standing.submitted": "ສົ່ງແລ້ວ",
   "task.standing.handed-in": "ສົ່ງແລ້ວ",
   "task.standing.not-owed": "ບໍ່ຕ້ອງເຮັດອີກແລ້ວ",
+  "task.standing.missed": "ປິດແລ້ວ · ບໍ່ໄດ້ສົ່ງ",
   "task.standing.web": "ເຮັດໜ້າວຽກນີ້ໃນເວັບ",
   "task.standing.in-progress": "ກຳລັງດຳເນີນການ",
   "task.standing.elsewhere": "ເລີ່ມໃນຄອມພິວເຕີເຄື່ອງອື່ນແລ້ວ",

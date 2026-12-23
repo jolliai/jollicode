@@ -18,7 +18,10 @@ export type GroupShareTarget = {
   readonly groupChatID: string | null
   readonly groupName: string
   readonly members: readonly string[]
-  /** When the task chat stops taking messages: the assignment's due date where it stops there, else null. */
+  /**
+   * When the task chat stops taking messages, where the assignment stops at its due date: the student's due date on the
+   * task or on the assignment, whichever is first. Null for never.
+   */
   readonly closesAt: string | null
   /**
    * Where the session stands in the chat already: live while a card lets the group read it as it goes on, frozen while
@@ -29,7 +32,10 @@ export type GroupShareTarget = {
 
 export type GroupShareCard = { readonly state: "live" } | { readonly state: "frozen"; readonly frozenAt?: string }
 
-type TaskRow = Pick<typeof Jolli.CourseTaskListing.Type, "partId" | "groupChatID" | "sharedCards" | "participation"> & {
+type TaskRow = Pick<
+  typeof Jolli.CourseTaskListing.Type,
+  "partId" | "groupChatID" | "sharedCards" | "participation" | "dueAt"
+> & {
   readonly standing?: typeof Jolli.CourseTaskStanding.Type
 }
 
@@ -59,7 +65,12 @@ export function groupShareTarget(input: {
     groupChatID: task.groupChatID,
     groupName: group.name,
     members: group.members,
-    closesAt: input.assignment?.stopAtDue ? input.assignment.dueAt : null,
+    // As `projectAssignment` blocks the task's work. An older Core sends no task date, so the assignment's applies.
+    closesAt: input.assignment?.stopAtDue
+      ? ([input.assignment.dueAt, task.dueAt]
+          .filter((date) => date != null)
+          .toSorted((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null)
+      : null,
     card: cardOf(task.sharedCards ?? [], input.sessionID),
   }
 }

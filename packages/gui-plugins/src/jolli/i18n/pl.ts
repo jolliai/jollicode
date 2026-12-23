@@ -64,6 +64,7 @@ export default {
   "task.standing.submitted": "Oddane",
   "task.standing.handed-in": "Oddane",
   "task.standing.not-owed": "Już niepotrzebne",
+  "task.standing.missed": "Zamknięte · Nieoddane",
   "task.standing.web": "Wykonaj to zadanie w internecie",
   "task.standing.in-progress": "W toku",
   "task.standing.elsewhere": "Rozpoczęte na innym komputerze",

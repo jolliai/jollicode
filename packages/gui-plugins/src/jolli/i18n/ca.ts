@@ -66,6 +66,7 @@ export default {
   "task.standing.submitted": "Lliurat",
   "task.standing.handed-in": "Lliurat",
   "task.standing.not-owed": "Ja no cal",
+  "task.standing.missed": "Tancada · No lliurada",
   "task.standing.web": "Fes aquest exercici al web",
   "task.standing.in-progress": "En curs",
   "task.standing.elsewhere": "Començat en un altre ordinador",

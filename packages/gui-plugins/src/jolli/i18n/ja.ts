@@ -65,6 +65,7 @@ export default {
   "task.standing.submitted": "提出済み",
   "task.standing.handed-in": "提出済み",
   "task.standing.not-owed": "不要になりました",
+  "task.standing.missed": "受付終了 · 未提出",
   "task.standing.web": "このタスクはウェブで取り組んでください",
   "task.standing.in-progress": "進行中",
   "task.standing.elsewhere": "別のコンピューターで開始済み",

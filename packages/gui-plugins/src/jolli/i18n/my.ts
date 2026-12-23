@@ -65,6 +65,7 @@ export default {
   "task.standing.submitted": "တင်သွင်းပြီး",
   "task.standing.handed-in": "တင်သွင်းပြီး",
   "task.standing.not-owed": "မလိုအပ်တော့ပါ",
+  "task.standing.missed": "ပိတ်ပြီး · မတင်သွင်းရသေးပါ",
   "task.standing.web": "ဤလုပ်ငန်းကို ဝဘ်တွင် လုပ်ပါ",
   "task.standing.in-progress": "လုပ်ဆောင်နေဆဲ",
   "task.standing.elsewhere": "အခြားကွန်ပျူတာတွင် စတင်ထားသည်",

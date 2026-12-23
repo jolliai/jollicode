@@ -65,6 +65,7 @@ export default {
   "task.standing.submitted": "ჩაბარებულია",
   "task.standing.handed-in": "ჩაბარებულია",
   "task.standing.not-owed": "აღარ არის საჭირო",
+  "task.standing.missed": "დახურულია · არ არის ჩაბარებული",
   "task.standing.web": "შეასრულე ეს ამოცანა ვებში",
   "task.standing.in-progress": "მიმდინარეობს",
   "task.standing.elsewhere": "დაწყებულია სხვა კომპიუტერზე",

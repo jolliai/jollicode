@@ -66,6 +66,7 @@ export default {
   "task.standing.submitted": "Beadva",
   "task.standing.handed-in": "Beadva",
   "task.standing.not-owed": "Már nem szükséges",
+  "task.standing.missed": "Lezárva · Nincs beadva",
   "task.standing.web": "Ezt a feladatot a weben végezze el",
   "task.standing.in-progress": "Folyamatban",
   "task.standing.elsewhere": "Egy másik számítógépen elkezdve",
