@@ -1327,12 +1327,26 @@ export const dict = {
     "Envia un missatge en almenys una tasca opcional abans de lliurar aquest treball. La tasca es considera lliurada automàticament.",
   "dialog.assignment.turnIn.firstHandIn": "Lliura almenys una tasca opcional abans de lliurar aquest treball.",
   "dialog.assignment.turnIn.optionalLeft": "Tasques opcionals no lliurades: si ho lliures ara, en queden fora:",
+  "dialog.assignment.turnIn.submits": "En lliurar, també s'envien aquests exercicis:",
+  "dialog.assignment.turnIn.newerLeftOut": "Missatges més recents que queden fora: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Xats teus no lliurats, que queden fora: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "També es lliura el que s'ha escrit al xat del grup i les sessions que s'hi han compartit.",
+  "dialog.assignment.turnIn.summaries": "Després es fa un resum amb IA de cada xat.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Alguns exercicis opcionals tenen xats lliurats, però no s'han enviat. Envia'n almenys un abans de lliurar aquest treball.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Alguns exercicis tenen xats lliurats, però també demanen una reflexió. Envia'ls des d'un dels seus xats abans de lliurar aquest treball.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Exercicis opcionals no enviats: si ho lliures ara, els seus xats en queden fora:",
   "dialog.assignment.task.web": "Fes aquest exercici al web",
   "dialog.assignment.task.elsewhere": "Començat en un altre ordinador",
   "dialog.assignment.task.start": "Comença",
   "dialog.assignment.task.continue": "Continua",
   "dialog.assignment.task.open": "Obre",
   "dialog.assignment.task.restart": "Reinicieu",
+  "dialog.assignment.task.newChat": "Xat nou",
+  "dialog.assignment.task.chatsHandedIn": "Xats lliurats: {{count}}",
   "dialog.assignment.task.noProject": "Afegeix un projecte on començar l'exercici",
   "dialog.assignment.turnIn": "Lliura",
   "dialog.assignment.turnedIn": "Lliurada",
@@ -1340,6 +1354,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Vols lliurar aquesta tasca? {{name}} la podrà revisar un cop lliurada.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Envia l'exercici — és definitiu, tret que el teu professor el reobri.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Lliura el xat — no envia l'exercici.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Lliura la tasca — el teu professor la podrà revisar un cop lliurada.",
   "groupChat.preview.loading": "S'està obrint la referència…",

@@ -1,14 +1,9 @@
-import {
-  HAND_IN_PROMPT,
-  isNeverAutoApproved,
-  SUBMIT_TASK_PERMISSION,
-  TURN_IN_PERMISSION,
-} from "@opencode-ai/core/jolli/assignment"
+import { handInPromptOf } from "@opencode-ai/core/jolli/assignment"
 import { createStore } from "solid-js/store"
 import { dirname } from "node:path"
 import { createMemo, For, Match, Show, Switch } from "solid-js"
 import { Portal, useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
-import type { TextareaRenderable } from "@opentui/core"
+import type { BoxRenderable, ScrollBoxRenderable, TextareaRenderable } from "@opentui/core"
 import { useTheme, selectedForeground } from "../../context/theme"
 import type { PermissionRequest } from "@opencode-ai/sdk/v2"
 import { useSDK } from "../../context/sdk"
@@ -152,15 +147,7 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
                * ⚠ A HAND-IN'S "ALWAYS" COVERS ITS ONE TASK, AND STILL ASKS EVERY TIME. What it remembers is
                * a key no later request matches, so saying it "allows" anything would be untrue.
                */}
-              <Match when={isNeverAutoApproved(props.request.permission)}>
-                <TextBody
-                  title={
-                    props.request.permission === SUBMIT_TASK_PERMISSION
-                      ? HAND_IN_PROMPT[SUBMIT_TASK_PERMISSION].always
-                      : HAND_IN_PROMPT[TURN_IN_PERMISSION].always
-                  }
-                />
-              </Match>
+              <Match when={handInPromptOf(props.request)}>{(prompt) => <TextBody title={prompt().always} />}</Match>
               <Match when={props.request.always.length === 1 && props.request.always[0] === "*"}>
                 <TextBody
                   title={"This will allow " + props.request.permission + ` until ${Brand.name} is restarted.`}
@@ -393,10 +380,12 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
              * ⚠ A HAND-IN SHOWS WHAT THE GATEWAY SAID IT WOULD KEEP, LINE BY LINE — the request's lines
              * are built from its preview, never from what the model passed — the reflection last and whole.
              */
-            if (permission === SUBMIT_TASK_PERMISSION || permission === TURN_IN_PERMISSION) {
+            const handIn = handInPromptOf(props.request)
+            if (handIn) {
               return {
                 icon: "↑",
-                title: HAND_IN_PROMPT[permission].title,
+                title: handIn.title,
+                scroll: true,
                 body: (
                   <box paddingLeft={1} gap={0}>
                     <For each={props.request.patterns}>{(line) => <text fg={theme.text}>{line}</text>}</For>
@@ -457,6 +446,7 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
               }}
               escapeKey="reject"
               fullscreen
+              scroll={current.scroll}
               onSelect={(option) => {
                 if (option === "always") {
                   setStore("stage", "always")
@@ -581,6 +571,8 @@ function Prompt<const T extends Record<string, string>>(props: {
   options: T
   escapeKey?: keyof T
   fullscreen?: boolean
+  /** The body may be longer than the box, and every line of it counts: it scrolls, and says when there is more. */
+  scroll?: boolean
   onSelect: (option: keyof T) => void
 }) {
   const { theme } = useTheme()
@@ -590,7 +582,13 @@ function Prompt<const T extends Record<string, string>>(props: {
   const [store, setStore] = createStore({
     selected: keys[0],
     expanded: false,
+    // The body's own height, and the part of it on screen.
+    rows: 1,
+    visible: 1,
   })
+  const refs: { scroll?: ScrollBoxRenderable } = {}
+  const scrollAcceleration = createMemo(() => getScrollAcceleration(tuiConfig))
+  const more = createMemo(() => store.rows > store.visible)
   const narrow = createMemo(() => dimensions().width < 80)
   const fullscreenHint = useCommandShortcut("permission.prompt.fullscreen")
 
@@ -657,6 +655,12 @@ function Prompt<const T extends Record<string, string>>(props: {
           setStore("selected", next)
         },
       },
+      ...(props.scroll
+        ? [
+            { key: "up", desc: "Scroll up", group: "Permission", cmd: () => refs.scroll?.scrollBy(-1) },
+            { key: "down", desc: "Scroll down", group: "Permission", cmd: () => refs.scroll?.scrollBy(1) },
+          ]
+        : []),
       {
         key: "return",
         desc: "Select permission option",
@@ -691,7 +695,7 @@ function Prompt<const T extends Record<string, string>>(props: {
         ? { top: dimensions().height * -1 + 1, bottom: 1, left: 2, right: 2, position: "absolute" }
         : {
             top: 0,
-            maxHeight: 15,
+            maxHeight: props.scroll ? Math.max(15, Math.floor(dimensions().height * 0.6)) : 15,
             bottom: 0,
             left: 0,
             right: 0,
@@ -712,7 +716,41 @@ function Prompt<const T extends Record<string, string>>(props: {
             {props.header}
           </box>
         </Show>
-        {props.body}
+        <Show when={props.scroll} fallback={props.body}>
+          <box flexShrink={1} minHeight={0}>
+            <scrollbox
+              // A basis, not a height: a fixed height keeps it from giving way to the box's own limit.
+              flexBasis={store.rows}
+              flexGrow={0}
+              flexShrink={1}
+              minHeight={1}
+              scrollAcceleration={scrollAcceleration()}
+              ref={(ref: ScrollBoxRenderable) => (refs.scroll = ref)}
+              onSizeChange={function (this: BoxRenderable) {
+                setStore("visible", Math.max(1, this.height))
+              }}
+              verticalScrollbarOptions={{
+                trackOptions: { backgroundColor: theme.background, foregroundColor: theme.borderActive },
+              }}
+            >
+              <box
+                flexShrink={0}
+                onSizeChange={function (this: BoxRenderable) {
+                  setStore("rows", Math.max(1, this.height))
+                }}
+              >
+                {props.body}
+              </box>
+            </scrollbox>
+            <Show when={more()}>
+              <box paddingLeft={1} flexShrink={0}>
+                <text fg={theme.warning}>
+                  {"↑↓"} <span style={{ fg: theme.textMuted }}>scroll to read all of it</span>
+                </text>
+              </box>
+            </Show>
+          </box>
+        </Show>
       </box>
       <box
         flexDirection={narrow() ? "column" : "row"}

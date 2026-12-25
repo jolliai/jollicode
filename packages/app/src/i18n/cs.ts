@@ -1321,12 +1321,25 @@ export const dict = {
     "Než odevzdáš toto zadání, pošli zprávu alespoň v jednom volitelném úkolu. Úkol se automaticky započítá jako odevzdaný.",
   "dialog.assignment.turnIn.firstHandIn": "Než odevzdáš toto zadání, odevzdej alespoň jeden volitelný úkol.",
   "dialog.assignment.turnIn.optionalLeft": "Neodevzdané volitelné úkoly – když odevzdáš teď, nebudou zahrnuty:",
+  "dialog.assignment.turnIn.submits": "Odevzdáním se odešlou i tyto úlohy:",
+  "dialog.assignment.turnIn.newerLeftOut": "Nezahrnuté novější zprávy: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Tvoje neodevzdané chaty, které nebudou zahrnuty: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "Odevzdá se i to, co bylo napsáno ve skupinovém chatu, a relace v něm sdílené.",
+  "dialog.assignment.turnIn.summaries": "Poté se vytvoří AI souhrn každého chatu.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "U některých volitelných úloh jsou odevzdané chaty, ale úlohy samy odeslané nejsou. Než odevzdáš toto zadání, odešli alespoň jednu.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "U některých úloh jsou odevzdané chaty, ale vyžadují i reflexi. Než odevzdáš toto zadání, odešli je z některého z jejich chatů.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Neodeslané volitelné úlohy – když odevzdáš teď, jejich chaty nebudou zahrnuty:",
   "dialog.assignment.task.web": "Tuto úlohu vypracujte na webu",
   "dialog.assignment.task.elsewhere": "Zahájeno na jiném počítači",
   "dialog.assignment.task.start": "Začít",
   "dialog.assignment.task.continue": "Pokračovat",
   "dialog.assignment.task.open": "Otevřít",
   "dialog.assignment.task.restart": "Začít znovu",
+  "dialog.assignment.task.newChat": "Nový chat",
+  "dialog.assignment.task.chatsHandedIn": "Odevzdané chaty: {{count}}",
   "dialog.assignment.task.noProject": "Přidejte projekt, ve kterém úlohu zahájíte",
   "dialog.assignment.turnIn": "Odevzdat",
   "dialog.assignment.turnedIn": "Odevzdáno",
@@ -1334,6 +1347,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Odevzdat tento úkol? {{name}} jej po odevzdání může zkontrolovat.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Odeslat úlohu — je to konečné, pokud ji váš vyučující znovu neotevře.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Odevzdat chat — úloha se tím neodešle.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Odevzdat úkol — váš vyučující jej po odevzdání může zkontrolovat.",
   "groupChat.preview.loading": "Otevírání zdroje…",

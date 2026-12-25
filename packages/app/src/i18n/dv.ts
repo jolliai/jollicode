@@ -1331,12 +1331,26 @@ export const dict = {
     "މި އެސައިންމަންޓް ހުށަހެޅުމުގެ ކުރިން މަދުވެގެން އެއް އިޚްތިޔާރީ މަސައްކަތެއް ހުށަހަޅާ.",
   "dialog.assignment.turnIn.optionalLeft":
     "ހުށަހަޅާފައިނުވާ އިޚްތިޔާރީ މަސައްކަތްތައް — މިހާރު ހުށަހަޅައިފިނަމަ މިއީ ނުހިމެނޭނެ:",
+  "dialog.assignment.turnIn.submits": "ހުށަހެޅުމުން މި މަސައްކަތްތައްވެސް ހުށަހެޅޭނެ:",
+  "dialog.assignment.turnIn.newerLeftOut": "ނުހިމެނޭ އާ މެސެޖު: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "ހުށަހަޅާފައިނުވާ، ނުހިމެނޭ ތިޔަ ޗެޓް: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "ގްރޫޕް ޗެޓުގައި ލިޔެފައިވާ އެއްޗެހި އަދި އެތަނުގައި ޝެއަރކޮށްފައިވާ ސެޝަންތައްވެސް ހުށަހެޅޭނެ.",
+  "dialog.assignment.turnIn.summaries": "އޭގެ ފަހުން ކޮންމެ ޗެޓެއްގެ AI ޚުލާސާއެއް ތައްޔާރުކުރެވޭނެ.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "ބައެއް އިޚްތިޔާރީ މަސައްކަތުގެ ޗެޓް ހުށަހަޅާފައިވޭ، އެކަމަކު މަސައްކަތެއް ހުށަހަޅާފައެއް ނުވޭ. މި އެސައިންމަންޓް ހުށަހެޅުމުގެ ކުރިން މަދުވެގެން އެކެއް ހުށަހަޅާ.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "ބައެއް މަސައްކަތުގެ ޗެޓް ހުށަހަޅާފައިވޭ، އެކަމަކު އުނގެނުމަށް ބަލައި ޚިޔާލުކުރުން ވެސް ބޭނުންވޭ. މި އެސައިންމަންޓް ހުށަހެޅުމުގެ ކުރިން އެ މަސައްކަތެއްގެ ޗެޓަކުން އެ މަސައްކަތް ހުށަހަޅާ.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "ހުށަހަޅާފައިނުވާ އިޚްތިޔާރީ މަސައްކަތްތައް — މިހާރު ހުށަހަޅައިފިނަމަ އޭގެ ޗެޓްތައް ނުހިމެނޭނެ:",
   "dialog.assignment.task.web": "މި މަސައްކަތް ވެބުގައި ކުރޭ",
   "dialog.assignment.task.elsewhere": "އެހެން ކޮމްޕިއުޓަރެއްގައި ފަށާފައި",
   "dialog.assignment.task.start": "ފަށާ",
   "dialog.assignment.task.continue": "ކުރިއަށްގެންދިޔުން",
   "dialog.assignment.task.open": "ހުޅުވުން",
   "dialog.assignment.task.restart": "އަލުން ފަށާށެވެ",
+  "dialog.assignment.task.newChat": "އާ ޗެޓެއް",
+  "dialog.assignment.task.chatsHandedIn": "ހުށަހެޅިފައިވާ ޗެޓް: {{count}}",
   "dialog.assignment.task.noProject": "މަސައްކަތެއް ފެށުމަށް ޕްރޮޖެކްޓެއް އިތުރުކުރޭ",
   "dialog.assignment.turnIn": "ހުށަހަޅާ",
   "dialog.assignment.turnedIn": "ހުށަހެޅިއްޖެ",
@@ -1345,6 +1359,7 @@ export const dict = {
     "މި އެސައިންމަންޓް ހުށަހަޅަންތަ؟ ހުށަހެޅުމަށްފަހު {{name}} އަށް އެ ރިވިއުކުރެވޭނެ.",
   "settings.permissions.tool.jolli_submit_task.description":
     "މަސައްކަތް ހުށަހަޅާ — ޓީޗަރު އަލުން ހުޅުވައިފިނަމަ މެނުވީ މިއީ ފައިނަލް.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "ޗެޓް ހުށަހަޅާ — މަސައްކަތެއް ހުށަހެޅޭކަށް ނެތް.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "އެސައިންމަންޓް ހުށަހަޅާ — ހުށަހެޅުމަށްފަހު ޓީޗަރަށް އެ ރިވިއުކުރެވޭނެ.",
   "groupChat.preview.loading": "ޙަވާލާ ހުޅުވަނީ…",

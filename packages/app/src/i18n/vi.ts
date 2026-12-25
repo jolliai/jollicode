@@ -1320,12 +1320,26 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn": "Nộp ít nhất một nhiệm vụ không bắt buộc trước khi nộp bài tập này.",
   "dialog.assignment.turnIn.optionalLeft":
     "Các nhiệm vụ không bắt buộc chưa nộp — nếu nộp bây giờ, chúng sẽ không được tính:",
+  "dialog.assignment.turnIn.submits": "Khi nộp bài, các nhiệm vụ này cũng được nộp:",
+  "dialog.assignment.turnIn.newerLeftOut": "Tin nhắn mới hơn không được tính: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Cuộc trò chuyện của bạn chưa nộp và không được tính: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Nội dung đã viết trong cuộc trò chuyện nhóm và các phiên được chia sẻ ở đó cũng được nộp.",
+  "dialog.assignment.turnIn.summaries": "Sau đó, bản tóm tắt bằng AI của từng cuộc trò chuyện sẽ được tạo.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Một số nhiệm vụ không bắt buộc đã nộp cuộc trò chuyện nhưng chưa nộp nhiệm vụ. Hãy nộp ít nhất một nhiệm vụ trước khi nộp bài tập này.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Một số nhiệm vụ đã nộp cuộc trò chuyện nhưng còn yêu cầu phần tự suy ngẫm. Hãy nộp các nhiệm vụ đó từ một cuộc trò chuyện của chúng trước khi nộp bài tập này.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Các nhiệm vụ không bắt buộc chưa nộp — nếu nộp bây giờ, cuộc trò chuyện của chúng sẽ không được tính:",
   "dialog.assignment.task.web": "Làm nhiệm vụ này trên web",
   "dialog.assignment.task.elsewhere": "Đã bắt đầu trên máy tính khác",
   "dialog.assignment.task.start": "Bắt đầu",
   "dialog.assignment.task.continue": "Tiếp tục",
   "dialog.assignment.task.open": "Mở",
   "dialog.assignment.task.restart": "Bắt đầu từ đầu",
+  "dialog.assignment.task.newChat": "Cuộc trò chuyện mới",
+  "dialog.assignment.task.chatsHandedIn": "Số cuộc trò chuyện đã nộp: {{count}}",
   "dialog.assignment.task.noProject": "Thêm một dự án để bắt đầu nhiệm vụ",
   "dialog.assignment.turnIn": "Nộp bài",
   "dialog.assignment.turnedIn": "Đã nộp",
@@ -1333,6 +1347,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Nộp bài tập này? {{name}} có thể xem xét sau khi bài được nộp.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Nộp nhiệm vụ — đây là bản cuối cùng trừ khi giảng viên của bạn mở lại.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Nộp cuộc trò chuyện — không nộp nhiệm vụ.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Nộp bài tập — giảng viên của bạn có thể xem xét sau khi bài được nộp.",
   "groupChat.preview.loading": "Đang mở tài liệu tham khảo…",

@@ -1321,12 +1321,25 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn":
     "Palauta vähintään yksi valinnainen tehtävä ennen tämän tehtäväkokonaisuuden palauttamista.",
   "dialog.assignment.turnIn.optionalLeft": "Palauttamattomat valinnaiset tehtävät – jos palautat nyt, ne jäävät pois:",
+  "dialog.assignment.turnIn.submits": "Palautuksen mukana palautetaan myös nämä osatehtävät:",
+  "dialog.assignment.turnIn.newerLeftOut": "Pois jäävät uudemmat viestit: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Palauttamattomat keskustelusi, jotka jäävät pois: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "Myös ryhmäkeskusteluun kirjoitettu ja siellä jaetut istunnot palautetaan.",
+  "dialog.assignment.turnIn.summaries": "Sen jälkeen jokaisesta keskustelusta tehdään tekoäly-yhteenveto.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Joissakin valinnaisissa osatehtävissä on palautettuja keskusteluja, mutta itse osatehtäviä ei ole palautettu. Palauta vähintään yksi ennen tämän tehtävän palauttamista.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Joissakin osatehtävissä on palautettuja keskusteluja, mutta niihin vaaditaan myös pohdinta. Palauta ne jostakin niiden keskustelusta ennen tämän tehtävän palauttamista.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Palauttamattomat valinnaiset osatehtävät – jos palautat nyt, niiden keskustelut jäävät pois:",
   "dialog.assignment.task.web": "Tee tämä osatehtävä verkossa",
   "dialog.assignment.task.elsewhere": "Aloitettu toisella tietokoneella",
   "dialog.assignment.task.start": "Aloita",
   "dialog.assignment.task.continue": "Jatka",
   "dialog.assignment.task.open": "Avaa",
   "dialog.assignment.task.restart": "Aloita alusta",
+  "dialog.assignment.task.newChat": "Uusi keskustelu",
+  "dialog.assignment.task.chatsHandedIn": "Palautetut keskustelut: {{count}}",
   "dialog.assignment.task.noProject": "Lisää projekti, jossa osatehtävän voi aloittaa",
   "dialog.assignment.turnIn": "Palauta",
   "dialog.assignment.turnedIn": "Palautettu",
@@ -1335,6 +1348,7 @@ export const dict = {
     "Palautetaanko tämä tehtävä? {{name}} voi tarkistaa sen, kun se on palautettu.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Palauta osatehtävä — lopullinen, ellei opettajasi avaa sitä uudelleen.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Palauta keskustelu — ei palauta osatehtävää.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Palauta tehtävä — opettajasi voi tarkistaa sen, kun se on palautettu.",
   "groupChat.preview.loading": "Avataan lähdettä…",

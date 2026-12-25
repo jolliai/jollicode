@@ -1316,12 +1316,25 @@ export const dict = {
     "Pirms šī darba iesniegšanas nosūti ziņu vismaz vienā neobligātā uzdevumā. Tas automātiski tiks uzskatīts par iesniegtu.",
   "dialog.assignment.turnIn.firstHandIn": "Pirms šī darba iesniegšanas iesniedz vismaz vienu neobligātu uzdevumu.",
   "dialog.assignment.turnIn.optionalLeft": "Neiesniegti neobligāti uzdevumi — ja iesniegsi tagad, tie netiks iekļauti:",
+  "dialog.assignment.turnIn.submits": "Iesniedzot darbu, tiek iesniegti arī šie uzdevumi:",
+  "dialog.assignment.turnIn.newerLeftOut": "Neiekļautās jaunākās ziņas: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Tavas neiesniegtās tērzēšanas, kas netiks iekļautas: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "Tiek iesniegts arī grupas tērzēšanā rakstītais un tur kopīgotās sesijas.",
+  "dialog.assignment.turnIn.summaries": "Pēc tam tiek izveidots katras tērzēšanas MI kopsavilkums.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Dažiem neobligātiem uzdevumiem tērzēšanas ir iesniegtas, bet paši uzdevumi nav. Pirms šī darba iesniegšanas iesniedz vismaz vienu no tiem.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Dažiem uzdevumiem tērzēšanas ir iesniegtas, bet tiem vajadzīga arī pašrefleksija. Pirms šī darba iesniegšanas iesniedz tos no kādas to tērzēšanas.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Neiesniegti neobligāti uzdevumi — ja iesniegsi tagad, to tērzēšanas netiks iekļautas:",
   "dialog.assignment.task.web": "Izpildi šo uzdevumu tīmeklī",
   "dialog.assignment.task.elsewhere": "Sākts citā datorā",
   "dialog.assignment.task.start": "Sākt",
   "dialog.assignment.task.continue": "Turpināt",
   "dialog.assignment.task.open": "Atvērt",
   "dialog.assignment.task.restart": "Sākt no jauna",
+  "dialog.assignment.task.newChat": "Jauna tērzēšana",
+  "dialog.assignment.task.chatsHandedIn": "Iesniegtās tērzēšanas: {{count}}",
   "dialog.assignment.task.noProject": "Pievieno projektu, kurā sākt uzdevumu",
   "dialog.assignment.turnIn": "Iesniegt",
   "dialog.assignment.turnedIn": "Iesniegts",
@@ -1329,6 +1342,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Iesniegt šo darbu? {{name}} to varēs pārskatīt, kad tas būs iesniegts.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Iesniegt uzdevumu — galīgi, ja vien pasniedzējs to atkārtoti neatver.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Iesniegt tērzēšanu — uzdevums netiek iesniegts.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Iesniegt darbu — pasniedzējs to varēs pārskatīt, kad tas būs iesniegts.",
   "groupChat.preview.loading": "Atver avotu…",

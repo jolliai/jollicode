@@ -1386,12 +1386,25 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn": "ส่งงานที่ไม่บังคับอย่างน้อยหนึ่งงานก่อนส่งงานมอบหมายนี้",
   "dialog.assignment.turnIn.optionalLeft":
     "งานที่ไม่บังคับซึ่งยังไม่ได้ส่ง — หากส่งตอนนี้ งานเหล่านี้จะไม่รวมอยู่ด้วย:",
+  "dialog.assignment.turnIn.submits": "การส่งงานนี้จะส่งงานย่อยเหล่านี้ด้วย:",
+  "dialog.assignment.turnIn.newerLeftOut": "ข้อความใหม่กว่าที่ไม่รวมอยู่ด้วย: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "แชทของคุณที่ยังไม่ได้ส่งและจะไม่รวมอยู่ด้วย: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "ข้อความในแชทกลุ่มและเซสชันที่แชร์ไว้ในนั้นจะถูกส่งไปด้วย",
+  "dialog.assignment.turnIn.summaries": "หลังจากนั้นจะมีการสร้างสรุปโดย AI ของแต่ละแชท",
+  "dialog.assignment.turnIn.firstSubmit":
+    "งานย่อยที่ไม่บังคับบางงานส่งแชทแล้ว แต่ยังไม่ได้ส่งตัวงาน ส่งอย่างน้อยหนึ่งงานก่อนส่งงานมอบหมายนี้",
+  "dialog.assignment.turnIn.reflectFirst":
+    "งานย่อยบางงานส่งแชทแล้ว แต่ต้องมีการสะท้อนคิดด้วย ส่งงานย่อยเหล่านั้นจากแชทใดแชทหนึ่งของงานก่อนส่งงานมอบหมายนี้",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "งานย่อยที่ไม่บังคับซึ่งยังไม่ได้ส่ง — หากส่งตอนนี้ แชทของงานเหล่านี้จะไม่รวมอยู่ด้วย:",
   "dialog.assignment.task.web": "ทำงานย่อยนี้บนเว็บ",
   "dialog.assignment.task.elsewhere": "เริ่มบนคอมพิวเตอร์เครื่องอื่นแล้ว",
   "dialog.assignment.task.start": "เริ่ม",
   "dialog.assignment.task.continue": "ทำต่อ",
   "dialog.assignment.task.open": "เปิด",
   "dialog.assignment.task.restart": "เริ่มต้นใหม่",
+  "dialog.assignment.task.newChat": "แชทใหม่",
+  "dialog.assignment.task.chatsHandedIn": "แชทที่ส่งแล้ว: {{count}}",
   "dialog.assignment.task.noProject": "เพิ่มโปรเจกต์เพื่อเริ่มงานย่อย",
   "dialog.assignment.turnIn": "ส่งงาน",
   "dialog.assignment.turnedIn": "ส่งแล้ว",
@@ -1399,6 +1412,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "ส่งงานนี้หรือไม่? {{name}} จะตรวจได้เมื่อส่งแล้ว",
   "settings.permissions.tool.jolli_submit_task.description":
     "ส่งงานย่อย — ถือเป็นการส่งขั้นสุดท้าย เว้นแต่อาจารย์ของคุณจะเปิดให้แก้ไขอีกครั้ง",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "ส่งแชท — ไม่ได้ส่งงานย่อย",
   "settings.permissions.tool.jolli_turn_in_assignment.description": "ส่งงาน — อาจารย์ของคุณจะตรวจได้เมื่อส่งแล้ว",
   "groupChat.preview.loading": "กำลังเปิดข้อมูลอ้างอิง…",
   "groupChat.preview.failed": "ไม่สามารถแสดงข้อมูลอ้างอิงนี้ได้",

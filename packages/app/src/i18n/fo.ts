@@ -1308,12 +1308,26 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn": "Lat minst eina valfría uppgávu inn, áðrenn tú letur hesa innlatingina inn.",
   "dialog.assignment.turnIn.optionalLeft":
     "Valfríar uppgávur, sum ikki eru latnar inn – letur tú inn nú, verða tær ikki við:",
+  "dialog.assignment.turnIn.submits": "Tá ið tú letur inn, verða hesar uppgávur eisini latnar inn:",
+  "dialog.assignment.turnIn.newerLeftOut": "Nýggjari boð, sum ikki eru við: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Tíni prát, sum ikki eru latin inn og ikki koma við: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Tað, sum er skrivað í bólkapratinum, og seturnar, sum eru deildar har, verða eisini latin inn.",
+  "dialog.assignment.turnIn.summaries": "Síðani verður ein AI-samandráttur gjørdur av hvørjum prati.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Summar valfríar uppgávur hava prát latin inn, men sjálvar uppgávurnar eru ikki latnar inn. Lat minst eina inn, áðrenn tú letur hesa heimauppgávuna inn.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Summar uppgávur hava prát latin inn, men krevja eisini eina eginhugleiðing. Lat tær inn úr einum av teirra práti, áðrenn tú letur hesa heimauppgávuna inn.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Valfríar uppgávur, sum ikki eru latnar inn – letur tú inn nú, koma teirra prát ikki við:",
   "dialog.assignment.task.web": "Ger hesa uppgávuna á vevinum",
   "dialog.assignment.task.elsewhere": "Byrjað á aðrari teldu",
   "dialog.assignment.task.start": "Byrja",
   "dialog.assignment.task.continue": "Halt fram",
   "dialog.assignment.task.open": "Lat upp",
   "dialog.assignment.task.restart": "Endurbyrja",
+  "dialog.assignment.task.newChat": "Nýtt prát",
+  "dialog.assignment.task.chatsHandedIn": "Prát latin inn: {{count}}",
   "dialog.assignment.task.noProject": "Legg eina verkætlan afturat at byrja eina uppgávu í",
   "dialog.assignment.turnIn": "Lat inn",
   "dialog.assignment.turnedIn": "Latið inn",
@@ -1323,6 +1337,7 @@ export const dict = {
     "Lata inn hesa heimauppgávuna? {{name}} kann eftirhyggja hana, tá ið hon er latin inn.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Lat uppgávuna inn — endaligt, uttan so at lærarin tín letur hana upp aftur.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Lat pratið inn — uppgávan verður ikki latin inn.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Lat heimauppgávuna inn — lærarin tín kann eftirhyggja hana, tá ið hon er latin inn.",
   "groupChat.preview.loading": "Opnar keldu…",

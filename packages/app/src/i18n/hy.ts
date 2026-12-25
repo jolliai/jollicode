@@ -1316,12 +1316,25 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn":
     "Այս հանձնարարությունը հանձնելուց առաջ հանձնիր առնվազն մեկ ընտրովի առաջադրանք։",
   "dialog.assignment.turnIn.optionalLeft": "Չհանձնված ընտրովի առաջադրանքներ — եթե հիմա հանձնես, դրանք չեն ներառվի:",
+  "dialog.assignment.turnIn.submits": "Հանձնելիս ներկայացվում են նաև այս խնդիրները՝",
+  "dialog.assignment.turnIn.newerLeftOut": "Չներառված ավելի նոր հաղորդագրություններ՝ {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Քո չհանձնված զրույցները, որոնք չեն ներառվի՝ {{count}}",
+  "dialog.assignment.turnIn.groupToo": "Հանձնվում են նաև խմբի զրույցում գրվածը և այնտեղ կիսված աշխատաշրջանները։",
+  "dialog.assignment.turnIn.summaries": "Դրանից հետո յուրաքանչյուր զրույցի համար ստեղծվում է ԱԲ ամփոփում։",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Որոշ ընտրովի խնդիրների զրույցները հանձնված են, բայց խնդիրները ներկայացված չեն։ Այս առաջադրանքը հանձնելուց առաջ ներկայացրու առնվազն մեկը։",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Որոշ խնդիրների զրույցները հանձնված են, բայց դրանք նաև ինքնանդրադարձ են պահանջում։ Այս առաջադրանքը հանձնելուց առաջ ներկայացրու դրանք իրենց զրույցներից մեկից։",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Չներկայացված ընտրովի խնդիրներ — եթե հիմա հանձնես, դրանց զրույցները չեն ներառվի:",
   "dialog.assignment.task.web": "Կատարիր այս խնդիրը վեբում",
   "dialog.assignment.task.elsewhere": "Սկսվել է այլ համակարգչում",
   "dialog.assignment.task.start": "Սկսել",
   "dialog.assignment.task.continue": "Շարունակել",
   "dialog.assignment.task.open": "Բացել",
   "dialog.assignment.task.restart": "Սկսել նորից",
+  "dialog.assignment.task.newChat": "Նոր զրույց",
+  "dialog.assignment.task.chatsHandedIn": "Հանձնված զրույցներ՝ {{count}}",
   "dialog.assignment.task.noProject": "Ավելացրու նախագիծ, որտեղ կսկսես խնդիրը",
   "dialog.assignment.turnIn": "Հանձնել",
   "dialog.assignment.turnedIn": "Հանձնված է",
@@ -1329,6 +1342,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Հանձնե՞լ այս առաջադրանքը։ Հանձնելուց հետո {{name}} կարող է այն ստուգել։",
   "settings.permissions.tool.jolli_submit_task.description":
     "Ներկայացնել խնդիրը — վերջնական է, եթե դասախոսդ այն նորից չբացի։",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Հանձնել զրույցը — խնդիրը չի ներկայացնում։",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Հանձնել առաջադրանքը — հանձնելուց հետո դասախոսդ կարող է այն ստուգել։",
   "groupChat.preview.loading": "Աղբյուրը բացվում է…",

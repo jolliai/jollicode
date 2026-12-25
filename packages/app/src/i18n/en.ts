@@ -944,12 +944,25 @@ export const dict = {
     "Send a message in at least one optional task before turning in this assignment. It counts as submitted automatically.",
   "dialog.assignment.turnIn.firstHandIn": "Hand in at least one optional task before turning in this assignment.",
   "dialog.assignment.turnIn.optionalLeft": "Optional tasks not handed in — turning in now leaves them out:",
+  "dialog.assignment.turnIn.submits": "Turning in also submits these tasks:",
+  "dialog.assignment.turnIn.newerLeftOut": "Newer messages left out: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Your chats not handed in, left out: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "What was written in the group chat, and the sessions shared there, go in too.",
+  "dialog.assignment.turnIn.summaries": "An AI summary of each chat is made afterwards.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Some optional tasks have chats handed in but aren't submitted. Submit at least one before turning in this assignment.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Some tasks have chats handed in but also ask for a reflection. Submit them from one of their chats before turning in this assignment.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Optional tasks not submitted — turning in now leaves their chats out:",
   "dialog.assignment.task.web": "Do this task on the web",
   "dialog.assignment.task.elsewhere": "Started on another computer",
   "dialog.assignment.task.start": "Start",
   "dialog.assignment.task.continue": "Continue",
   "dialog.assignment.task.open": "Open",
   "dialog.assignment.task.restart": "Restart",
+  "dialog.assignment.task.newChat": "New chat",
+  "dialog.assignment.task.chatsHandedIn": "Chats handed in: {{count}}",
   "dialog.assignment.task.noProject": "Add a project to start a task in",
   "dialog.assignment.turnIn": "Turn in",
   "dialog.assignment.turnedIn": "Turned in",
@@ -1237,6 +1250,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "Doom Loop",
   "settings.permissions.tool.doom_loop.description": "Detect repeated tool calls with identical input",
   "settings.permissions.tool.jolli_submit_task.description": "Submit task — final unless your teacher reopens it.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Hand in chat — doesn't submit the task.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Turn in assignment — your teacher can review it once it's turned in.",
 

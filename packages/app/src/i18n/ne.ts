@@ -1311,12 +1311,25 @@ export const dict: Record<string, string> = {
     "यो असाइनमेन्ट बुझाउनुअघि कम्तीमा एउटा वैकल्पिक कार्यमा सन्देश पठाउनुहोस्। त्यो कार्य स्वतः बुझाइएको मानिन्छ।",
   "dialog.assignment.turnIn.firstHandIn": "यो असाइनमेन्ट बुझाउनुअघि कम्तीमा एउटा वैकल्पिक कार्य बुझाउनुहोस्।",
   "dialog.assignment.turnIn.optionalLeft": "नबुझाइएका वैकल्पिक कार्यहरू — अहिले बुझाउँदा यी समावेश हुने छैनन्:",
+  "dialog.assignment.turnIn.submits": "बुझाउँदा यी कार्यहरू पनि बुझाइन्छन्:",
+  "dialog.assignment.turnIn.newerLeftOut": "समावेश नहुने नयाँ सन्देश: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "तपाईंका नबुझाइएका कुराकानी, जुन समावेश हुने छैनन्: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "समूह कुराकानीमा लेखिएका कुरा र त्यहाँ साझा गरिएका सत्रहरू पनि बुझाइन्छन्।",
+  "dialog.assignment.turnIn.summaries": "त्यसपछि प्रत्येक कुराकानीको AI सारांश बनाइन्छ।",
+  "dialog.assignment.turnIn.firstSubmit":
+    "केही वैकल्पिक कार्यका कुराकानी बुझाइएका छन्, तर कार्यहरू बुझाइएका छैनन्। यो असाइनमेन्ट बुझाउनुअघि कम्तीमा एउटा कार्य बुझाउनुहोस्।",
+  "dialog.assignment.turnIn.reflectFirst":
+    "केही कार्यका कुराकानी बुझाइएका छन्, तर तिनमा आत्मचिन्तन पनि चाहिन्छ। यो असाइनमेन्ट बुझाउनुअघि ती कार्यहरू तिनकै कुनै एक कुराकानीबाट बुझाउनुहोस्।",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "नबुझाइएका वैकल्पिक कार्यहरू — अहिले बुझाउँदा यिनका कुराकानी समावेश हुने छैनन्:",
   "dialog.assignment.task.web": "यो कार्य वेबमा गर्नुहोस्",
   "dialog.assignment.task.elsewhere": "अर्को कम्प्युटरमा सुरु गरिएको",
   "dialog.assignment.task.start": "सुरु गर्नुहोस्",
   "dialog.assignment.task.continue": "जारी राख्नुहोस्",
   "dialog.assignment.task.open": "खोल्नुहोस्",
   "dialog.assignment.task.restart": "पुन: सुरु गर्नुहोस्",
+  "dialog.assignment.task.newChat": "नयाँ कुराकानी",
+  "dialog.assignment.task.chatsHandedIn": "बुझाइएका कुराकानी: {{count}}",
   "dialog.assignment.task.noProject": "कार्य सुरु गर्न एउटा प्रोजेक्ट थप्नुहोस्",
   "dialog.assignment.turnIn": "बुझाउनुहोस्",
   "dialog.assignment.turnedIn": "बुझाइयो",
@@ -1326,6 +1339,7 @@ export const dict: Record<string, string> = {
     "यो असाइनमेन्ट बुझाउने? बुझाइसकेपछि {{name}} ले यसको समीक्षा गर्न सक्नुहुन्छ।",
   "settings.permissions.tool.jolli_submit_task.description":
     "कार्य बुझाउनुहोस् — तपाईंका शिक्षकले फेरि नखोलेसम्म यो अन्तिम हुन्छ।",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "कुराकानी बुझाउनुहोस् — यसले कार्य बुझाउँदैन।",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "असाइनमेन्ट बुझाउनुहोस् — बुझाइसकेपछि तपाईंका शिक्षकले यसको समीक्षा गर्न सक्नुहुन्छ।",
   "groupChat.preview.loading": "सन्दर्भ खोल्दै…",

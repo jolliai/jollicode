@@ -1317,12 +1317,26 @@ export const dict = {
     "Trimite un mesaj în cel puțin o sarcină opțională înainte de a preda această temă. Sarcina va fi considerată automat predată.",
   "dialog.assignment.turnIn.firstHandIn": "Predă cel puțin o sarcină opțională înainte de a preda această temă.",
   "dialog.assignment.turnIn.optionalLeft": "Sarcini opționale nepredate — dacă predai acum, nu vor fi incluse:",
+  "dialog.assignment.turnIn.submits": "Odată cu tema se predau și aceste sarcini:",
+  "dialog.assignment.turnIn.newerLeftOut": "Mesaje mai noi care nu sunt incluse: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Conversațiile tale nepredate, care nu vor fi incluse: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Se predă și ce s-a scris în conversația de grup, împreună cu sesiunile partajate acolo.",
+  "dialog.assignment.turnIn.summaries": "După aceea se face un rezumat AI al fiecărei conversații.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Unele sarcini opționale au conversații predate, dar sarcinile în sine nu sunt predate. Predă cel puțin una înainte de a preda această temă.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Unele sarcini au conversații predate, dar cer și o reflecție. Predă-le dintr-una dintre conversațiile lor înainte de a preda această temă.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Sarcini opționale nepredate — dacă predai acum, conversațiile lor nu vor fi incluse:",
   "dialog.assignment.task.web": "Fă această sarcină pe web",
   "dialog.assignment.task.elsewhere": "Început pe alt computer",
   "dialog.assignment.task.start": "Începe",
   "dialog.assignment.task.continue": "Continuă",
   "dialog.assignment.task.open": "Deschide",
   "dialog.assignment.task.restart": "Începeți de la zero",
+  "dialog.assignment.task.newChat": "Conversație nouă",
+  "dialog.assignment.task.chatsHandedIn": "Conversații predate: {{count}}",
   "dialog.assignment.task.noProject": "Adaugă un proiect în care să începi o sarcină",
   "dialog.assignment.turnIn": "Predă",
   "dialog.assignment.turnedIn": "Predată",
@@ -1330,6 +1344,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Predai această temă? {{name}} o poate verifica după ce este predată.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Predă sarcina — definitiv, cu excepția cazului în care profesorul tău o redeschide.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Predă conversația — nu predă sarcina.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Predă tema — profesorul tău o poate verifica după ce este predată.",
   "groupChat.preview.loading": "Se deschide referința…",

@@ -738,6 +738,7 @@ describe("the hand-in tools", () => {
         return { title: "", metadata: {}, output: "handed in" }
       }),
   } satisfies Tool.Def
+  const handInChatDefinition = { ...handInDefinition, id: "jolli_hand_in_chat" } satisfies Tool.Def
 
   function handInLayer(asked: PermissionV1.Ruleset[]) {
     return Layer.mergeAll(
@@ -760,10 +761,10 @@ describe("the hand-in tools", () => {
       Layer.succeed(
         ToolRegistry.Service,
         ToolRegistry.Service.of({
-          ids: () => Effect.succeed([handInDefinition.id]),
+          ids: () => Effect.succeed([handInDefinition.id, handInChatDefinition.id]),
           all: () => Effect.succeed([]),
           named: () => Effect.die("unused"),
-          tools: () => Effect.succeed([handInDefinition]),
+          tools: () => Effect.succeed([handInDefinition, handInChatDefinition]),
         }),
       ),
     )
@@ -795,10 +796,43 @@ describe("the hand-in tools", () => {
     JolliTaskMode.reset()
   })
 
+  /** The assignment of `TASK`: a participation task unless it asks for the chat, and one chat unless it takes several. */
+  const assignmentOf = (task: { transcript: boolean; chatsHandedIn?: "several" }): StudentAssignment => ({
+    id: 40,
+    courseId: 7,
+    title: "Practice",
+    description: "",
+    opensAt: null,
+    dueAt: null,
+    stopAtDue: false,
+    status: "published",
+    authorName: null,
+    progress: { state: "in_progress", partsSubmitted: 0, partsTotal: 1, turnedInAt: null },
+    parts: [
+      {
+        id: 42,
+        kind: "agent",
+        assistantId: 13,
+        assistantName: "Coach",
+        assistantBlurb: "",
+        assistantStatus: "live",
+        turnIn: { transcript: task.transcript, summary: false, reflection: false },
+        reflectionPrompt: null,
+        workedIn: "jolli_code",
+        attempts: [],
+        submission: null,
+        owed: true,
+        ...(task.chatsHandedIn && { chatsHandedIn: task.chatsHandedIn }),
+      },
+    ],
+  })
+
   /** ⚠ A PLAIN CHAT, A FORK AND A CHILD HAVE NO TASK THE GATEWAY BOUND TO THEM. */
   it.effect("are not offered in a session no task started, a fork's copy included", () =>
     Effect.gen(function* () {
-      expect((yield* resolveFor(undefined, [])).tools.jolli_submit_task).toBeUndefined()
+      const plain = yield* resolveFor(undefined, [])
+      expect(plain.tools.jolli_submit_task).toBeUndefined()
+      expect(plain.tools.jolli_hand_in_chat).toBeUndefined()
       const copy = { jolliTask: { ...TASK.jolliTask, sessionID: "ses_original" } }
       expect((yield* resolveFor(copy, [])).tools.jolli_submit_task).toBeUndefined()
     }),
@@ -807,34 +841,7 @@ describe("the hand-in tools", () => {
   it.effect("uses the cached task mode across provider turns without refreshing credentials or fetching", () =>
     Effect.gen(function* () {
       const metadata = { ...TASK, jolli: { courseId: "7", assistantId: "13" } }
-      const response: StudentAssignment = {
-        id: 40,
-        courseId: 7,
-        title: "Practice",
-        description: "",
-        opensAt: null,
-        dueAt: null,
-        stopAtDue: false,
-        status: "published",
-        authorName: null,
-        progress: { state: "in_progress", partsSubmitted: 0, partsTotal: 1, turnedInAt: null },
-        parts: [
-          {
-            id: 42,
-            kind: "agent",
-            assistantId: 13,
-            assistantName: "Coach",
-            assistantBlurb: "",
-            assistantStatus: "live",
-            turnIn: { transcript: false, summary: false, reflection: false },
-            reflectionPrompt: null,
-            workedIn: "jolli_code",
-            attempts: [],
-            submission: null,
-            owed: true,
-          },
-        ],
-      }
+      const response = assignmentOf({ transcript: false })
       const credential = {
         id: "student-a",
         cache_key: "a",
@@ -876,6 +883,7 @@ describe("the hand-in tools", () => {
       JolliAssignmentCache.keep("a", "7", response, Date.now())
       const warm = yield* Effect.all([resolve(), resolve()], { concurrency: 2 })
       expect(warm.every((result) => result.tools.jolli_submit_task === undefined)).toBe(true)
+      expect(warm.every((result) => result.tools.jolli_hand_in_chat === undefined)).toBe(true)
       expect((yield* resolve()).tools.jolli_submit_task).toBeUndefined()
 
       // Neither another student's entry nor a same-number course in another org applies here.
@@ -896,6 +904,36 @@ describe("the hand-in tools", () => {
     }),
   )
 
+  it.effect("offers handing in a chat only where the task takes several, once the task is read", () =>
+    Effect.gen(function* () {
+      const metadata = { ...TASK, jolli: { courseId: "7", assistantId: "13" } }
+      const credential = {
+        id: "student-a",
+        cache_key: "a",
+        subject: null,
+        email: null,
+        base_url: null,
+        access_token: "jwt",
+        refresh_token: "refresh",
+        token_expiry: 0,
+        time_created: 1,
+        time_updated: 1,
+      } satisfies JolliStore.Row
+      const signedIn = Layer.mock(JolliSession.Service)({
+        current: () => Effect.succeed(credential),
+        request: () => Effect.succeed(undefined),
+      })
+      const offered = (chatsHandedIn?: "several") =>
+        Effect.gen(function* () {
+          JolliAssignmentCache.keep("a", "7", assignmentOf({ transcript: true, chatsHandedIn }), Date.now())
+          return Object.keys((yield* resolveFor(metadata, []).pipe(Effect.provide(signedIn))).tools).sort()
+        })
+
+      expect(yield* offered("several")).toEqual(["jolli_hand_in_chat", "jolli_submit_task"])
+      expect(yield* offered()).toEqual(["jolli_submit_task"])
+    }),
+  )
+
   /** ⚠ AN AGENT AND A SESSION THAT ALLOW EVERYTHING STILL DO NOT ANSWER FOR THE STUDENT. */
   it.effect("are offered in the task's session, and always asked whatever else allows", () =>
     Effect.gen(function* () {
@@ -903,6 +941,7 @@ describe("the hand-in tools", () => {
       const result = yield* resolveFor(TASK, asked)
       const handIn = result.tools.jolli_submit_task
       expect(handIn).toBeDefined()
+      expect(result.tools.jolli_hand_in_chat).toBeDefined()
       yield* Effect.promise(() =>
         Promise.resolve(
           handIn!.execute!({}, { toolCallId: "call-hand-in", messages: [], abortSignal: new AbortController().signal }),
@@ -911,6 +950,7 @@ describe("the hand-in tools", () => {
       const ruleset = asked[0] ?? []
       expect(Permission.evaluate("jolli_submit_task", "Lab 4 · Task 2", ruleset).action).toBe("ask")
       expect(Permission.evaluate("jolli_turn_in_assignment", "Lab 4", ruleset).action).toBe("ask")
+      expect(Permission.evaluate("jolli_hand_in_chat", "Lab 4 · Task 2", ruleset).action).toBe("ask")
       expect(Permission.evaluate("bash", "ls", ruleset).action).toBe("allow")
     }),
   )

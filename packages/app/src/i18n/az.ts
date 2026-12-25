@@ -1321,12 +1321,25 @@ export const dict = {
     "Bu tapşırığı təhvil verməzdən əvvəl ən azı bir istəyə bağlı tapşırığı təhvil ver.",
   "dialog.assignment.turnIn.optionalLeft":
     "Təhvil verilməmiş istəyə bağlı tapşırıqlar — indi təhvil versən, onlar daxil olmayacaq:",
+  "dialog.assignment.turnIn.submits": "Təhvil vermək bu məsələləri də göndərir:",
+  "dialog.assignment.turnIn.newerLeftOut": "Daxil edilməyən yeni mesajlar: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Təhvil verilməyən və daxil edilməyən söhbətlərin: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "Qrup söhbətində yazılanlar və orada paylaşılan sessiyalar da daxil edilir.",
+  "dialog.assignment.turnIn.summaries": "Sonra hər söhbətin süni intellekt xülasəsi hazırlanır.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Bəzi istəyə bağlı məsələlərin söhbətləri təhvil verilib, amma özləri göndərilməyib. Bu tapşırığı təhvil verməzdən əvvəl ən azı birini göndər.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Bəzi məsələlərin söhbətləri təhvil verilib, amma onlar özünütəhlil də tələb edir. Bu tapşırığı təhvil verməzdən əvvəl onları öz söhbətlərindən birində göndər.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Göndərilməmiş istəyə bağlı məsələlər — indi təhvil versən, söhbətləri daxil olmayacaq:",
   "dialog.assignment.task.web": "Bu məsələni vebdə həll et",
   "dialog.assignment.task.elsewhere": "Başqa kompüterdə başladılıb",
   "dialog.assignment.task.start": "Başla",
   "dialog.assignment.task.continue": "Davam et",
   "dialog.assignment.task.open": "Aç",
   "dialog.assignment.task.restart": "Yenidən başlat",
+  "dialog.assignment.task.newChat": "Yeni söhbət",
+  "dialog.assignment.task.chatsHandedIn": "Təhvil verilmiş söhbətlər: {{count}}",
   "dialog.assignment.task.noProject": "Məsələyə başlamaq üçün layihə əlavə et",
   "dialog.assignment.turnIn": "Təhvil ver",
   "dialog.assignment.turnedIn": "Təhvil verildi",
@@ -1336,6 +1349,7 @@ export const dict = {
     "Bu tapşırıq təhvil verilsin? Təhvil verildikdən sonra {{name}} onu yoxlaya bilər.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Məsələni göndər — müəllimin onu yenidən açmasa, bu yekundur.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Söhbəti təhvil ver — məsələni göndərmir.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Tapşırığı təhvil ver — təhvil verildikdən sonra müəllimin onu yoxlaya bilər.",
   "groupChat.preview.loading": "Mənbə açılır…",

@@ -1427,6 +1427,18 @@ export const dict = {
     "Envía un mensaje en al menos una tarea opcional antes de entregar este trabajo. La tarea contará automáticamente como entregada.",
   "dialog.assignment.turnIn.firstHandIn": "Entrega al menos una tarea opcional antes de entregar este trabajo.",
   "dialog.assignment.turnIn.optionalLeft": "Tareas opcionales sin entregar: si entregas ahora, quedan fuera:",
+  "dialog.assignment.turnIn.submits": "Al entregar también se envían estos ejercicios:",
+  "dialog.assignment.turnIn.newerLeftOut": "Mensajes más recientes que quedan fuera: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Tus chats sin entregar, que quedan fuera: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "También se entrega lo escrito en el chat de grupo y las sesiones compartidas en él.",
+  "dialog.assignment.turnIn.summaries": "Después se hace un resumen con IA de cada chat.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Algunos ejercicios opcionales tienen chats entregados, pero no se han enviado. Envía al menos uno antes de entregar esta tarea.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Algunos ejercicios tienen chats entregados, pero también piden una reflexión. Envíalos desde uno de sus chats antes de entregar esta tarea.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Ejercicios opcionales sin enviar: si entregas ahora, sus chats quedan fuera:",
   "dialog.assignment.task.web": "Haz este ejercicio en la web",
   "dialog.assignment.task.waiting": "Envía primero {{task}}",
   "dialog.assignment.task.elsewhere": "Iniciado en otro equipo",
@@ -1434,6 +1446,8 @@ export const dict = {
   "dialog.assignment.task.continue": "Continuar",
   "dialog.assignment.task.open": "Abrir",
   "dialog.assignment.task.restart": "Volver a comenzar",
+  "dialog.assignment.task.newChat": "Nuevo chat",
+  "dialog.assignment.task.chatsHandedIn": "Chats entregados: {{count}}",
   "dialog.assignment.task.noProject": "Añade un proyecto donde empezar el ejercicio",
   "dialog.assignment.turnIn": "Entregar",
   "dialog.assignment.turnedIn": "Entregada",
@@ -1441,6 +1455,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "¿Entregar esta tarea? {{name}} podrá revisarla una vez entregada.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Enviar ejercicio — es definitivo, salvo que tu profesor lo reabra.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Entregar chat — no envía el ejercicio.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Entregar tarea — tu profesor podrá revisarla una vez entregada.",
   "groupChat.preview.loading": "Abriendo la referencia…",

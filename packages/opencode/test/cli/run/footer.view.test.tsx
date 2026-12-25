@@ -32,7 +32,7 @@ import type {
   StreamCommit,
 } from "@/cli/cmd/run/types"
 import { RunQuestionBody } from "@/cli/cmd/run/footer.question"
-import { RejectField } from "@/cli/cmd/run/footer.permission"
+import { RejectField, RunPermissionBody } from "@/cli/cmd/run/footer.permission"
 import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
 
 const tuiConfig = createTuiResolvedConfig()
@@ -1324,6 +1324,66 @@ test("direct permission rejection submits through keymap return binding", async 
     app.renderer.currentFocusedEditor?.blur()
     off?.()
     app.renderer.destroy()
+  }
+})
+
+test("direct permission scrolls a request longer than the footer, and says there is more", async () => {
+  const lines = Array.from({ length: 8 }, (_, index) => `“Chat ${index + 1}” · 42 messages · handed in Oct 21`)
+  const open = async (patterns: string[]) => {
+    const app = await testRender(
+      () => (
+        <box width={100} height={16}>
+          <RunPermissionBody
+            request={{
+              id: "per_hand_in",
+              sessionID: "ses_a",
+              permission: "jolli_turn_in_assignment",
+              patterns,
+              always: [],
+              metadata: {},
+            }}
+            theme={RUN_THEME_FALLBACK.footer}
+            block={RUN_THEME_FALLBACK.block}
+            onReply={() => {}}
+          />
+        </box>
+      ),
+      { width: 100, height: 16, kittyKeyboard: true },
+    )
+    const frame = async () => {
+      for (const _ of Array.from({ length: 4 })) {
+        await app.renderOnce()
+        await Bun.sleep(5)
+      }
+      return app.captureCharFrame()
+    }
+    return { app, frame }
+  }
+
+  const long = await open([...lines, "This chat isn't handed in, so it's left out."])
+  const short = await open(lines.slice(0, 2))
+  try {
+    const first = await long.frame()
+    expect(first).toContain(lines[0])
+    expect(first).toContain("↑↓ scroll to read all of it")
+    expect(first).toContain("Allow once")
+    expect(first).not.toContain("left out")
+
+    const seen = [first]
+    for (const _ of Array.from({ length: 20 })) {
+      long.app.mockInput.pressArrow("down")
+      seen.push(await long.frame())
+    }
+    expect(seen.at(-1)).toContain("This chat isn't handed in, so it's left out.")
+    expect(seen.at(-1)).toContain("Allow once")
+    for (const line of lines) expect(seen.some((shown) => shown.includes(line))).toBe(true)
+
+    const whole = await short.frame()
+    for (const line of lines.slice(0, 2)) expect(whole).toContain(line)
+    expect(whole).not.toContain("↑↓")
+  } finally {
+    long.app.renderer.destroy()
+    short.app.renderer.destroy()
   }
 })
 

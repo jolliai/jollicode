@@ -1320,12 +1320,26 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn": "Пеш аз супоридани ин кори таълимӣ, ҳадди ақал як супориши ихтиёриро супор.",
   "dialog.assignment.turnIn.optionalLeft":
     "Супоришҳои ихтиёрии насупоридашуда — агар ҳозир супорӣ, онҳо дохил намешаванд:",
+  "dialog.assignment.turnIn.submits": "Бо супоридани супориш ин вазифаҳо низ супорида мешаванд:",
+  "dialog.assignment.turnIn.newerLeftOut": "Паёмҳои навтаре, ки дохил намешаванд: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Гуфтугӯҳои супориданашудаи шумо, ки дохил намешаванд: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Он чи дар гуфтугӯи гурӯҳӣ навишта шудааст ва ҷаласаҳои дар он ҷо мубодилашуда низ супорида мешаванд.",
+  "dialog.assignment.turnIn.summaries": "Баъд аз он хулосаи AI-и ҳар як гуфтугӯ тайёр карда мешавад.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Гуфтугӯҳои баъзе вазифаҳои ихтиёрӣ супорида шудаанд, аммо худи вазифаҳо не. Пеш аз супоридани ин супориш ҳадди ақал якеро супор.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Гуфтугӯҳои баъзе вазифаҳо супорида шудаанд, аммо онҳо худандеширо низ талаб мекунанд. Пеш аз супоридани ин супориш онҳоро аз яке аз гуфтугӯҳояшон супор.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Вазифаҳои ихтиёрии супориданашуда — агар ҳозир супорӣ, гуфтугӯҳои онҳо дохил намешаванд:",
   "dialog.assignment.task.web": "Ин вазифаро дар веб иҷро кунед",
   "dialog.assignment.task.elsewhere": "Дар компютери дигар оғоз шудааст",
   "dialog.assignment.task.start": "Оғоз",
   "dialog.assignment.task.continue": "Идома",
   "dialog.assignment.task.open": "Кушодан",
   "dialog.assignment.task.restart": "Оғози дубора",
+  "dialog.assignment.task.newChat": "Гуфтугӯи нав",
+  "dialog.assignment.task.chatsHandedIn": "Гуфтугӯҳои супоридашуда: {{count}}",
   "dialog.assignment.task.noProject": "Барои оғози вазифа лоиҳа илова кунед",
   "dialog.assignment.turnIn": "Супоридан",
   "dialog.assignment.turnedIn": "Супорида шуд",
@@ -1335,6 +1349,7 @@ export const dict = {
     "Ин супоришро супоред? Пас аз супоридан {{name}} онро баррасӣ карда метавонад.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Супоридани вазифа — ниҳоӣ аст, агар муаллими шумо онро аз нав накушояд.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Супоридани гуфтугӯ — вазифаро намесупорад.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Супоридани супориш — пас аз супоридан муаллими шумо онро баррасӣ карда метавонад.",
   "groupChat.preview.loading": "Манбаъ кушода мешавад…",

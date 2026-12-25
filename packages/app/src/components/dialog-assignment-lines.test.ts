@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test"
-import { groupLine, STANDING, standingKey, taskGroupChatFailure } from "./dialog-assignment-lines"
+import type { Jolli } from "@opencode-ai/schema/jolli"
+import {
+  anotherSessionKey,
+  chatLists,
+  groupLine,
+  optionalLeftOut,
+  STANDING,
+  standingKey,
+  taskGroupChatFailure,
+} from "./dialog-assignment-lines"
 
 describe("standingKey", () => {
   test("says which classmate handed a group's task in, on Jolli Code and on the web", () => {
@@ -20,6 +29,93 @@ describe("standingKey", () => {
       STANDING["in-progress"],
     )
   })
+})
+
+test("another session beside a task's own is one more chat where the task takes several, and practice elsewhere", () => {
+  expect(anotherSessionKey({ chatsHandedIn: "several" })).toBe("dialog.assignment.task.newChat")
+  expect(anotherSessionKey({})).toBe("dialog.assignment.task.restart")
+})
+
+test("a task a turn-in submits lists the chats that go in, and what of the student's doesn't", () => {
+  const t = (key: string, params?: Record<string, string | number>) => `${key}=${Object.values(params ?? {}).join()}`
+  const shown = {
+    when: (instant: string) => instant.slice(0, 10),
+    titleOf: (sessionID: string) => ({ ses_b: "Plan" })[sessionID],
+  }
+  const chat = {
+    sessionID: "ses_a",
+    attemptId: 2,
+    throughSeq: 20,
+    handedInAt: "2026-10-20T10:00:00Z",
+    title: "Fix insert",
+    messageCount: 4,
+    newerMessages: 0,
+  }
+  const bens = { ...chat, sessionID: null, title: null, messageCount: null, newerMessages: null, byName: "Ben" }
+
+  expect(chatLists({ handedInChats: [chat] }, t, shown)).toEqual([
+    { text: "dialog.assignment.task.chatsHandedIn=1", chats: ["Fix insert · 2026-10-20"] },
+  ])
+  // Without a title, a chat is known by when it was handed in, and a classmate's by whose it is.
+  expect(chatLists({ handedInChats: [{ ...chat, title: null, newerMessages: 5 }, bens] }, t, shown)).toEqual([
+    { text: "dialog.assignment.task.chatsHandedIn=2", chats: ["2026-10-20", "Ben · 2026-10-20"] },
+    { text: "dialog.assignment.turnIn.newerLeftOut=5", chats: [] },
+  ])
+  // One started on another computer has no title here: the count still says it.
+  expect(chatLists({ handedInChats: [chat], chatsNotHandedIn: ["ses_b", "ses_c"] }, t, shown)[1]).toEqual({
+    text: "dialog.assignment.turnIn.notHandedIn=2",
+    chats: ["Plan"],
+  })
+  // One shared into the group's chat goes in with what was written since.
+  const sharedCards = [{ sessionID: "ses_a", state: "live" as const }]
+  expect(chatLists({ handedInChats: [{ ...chat, newerMessages: 5 }], sharedCards }, t, shown)).toHaveLength(1)
+  // One not handed in, whose shared copy was frozen, goes in no further than that: it is never passed over.
+  const frozen = [
+    { sessionID: "ses_b", state: "frozen" as const, frozenAt: "2026-10-22T09:30:00Z" },
+    { sessionID: "ses_c", state: "frozen" as const },
+  ]
+  expect(chatLists({ handedInChats: [chat], sharedCards: frozen }, t, shown).slice(1)).toEqual([
+    { text: "Plan · session.groupShare.sharedAsOf=2026-10-22", chats: [] },
+    { text: "session.groupShare.sharedFrozen=", chats: [] },
+  ])
+})
+
+test("optional tasks a turn-in leaves out are told apart by whether they hold chats, each with its place", () => {
+  const task: Jolli.AssignmentTask = {
+    partId: "41",
+    title: "Task 1",
+    name: "CS 310 Lab Assistant",
+    assistantId: null,
+    assistantBlurb: null,
+    place: "jolli_code",
+    handedInAt: null,
+    handedInSessionID: null,
+    owed: true,
+    local: null,
+    elsewhere: false,
+  }
+  const untouched = { ...task, optional: true }
+  const holding: Jolli.AssignmentTask = {
+    ...untouched,
+    chatsHandedIn: "several",
+    handedInChats: [
+      {
+        sessionID: "ses_a",
+        attemptId: 2,
+        throughSeq: 20,
+        handedInAt: "2026-10-20T10:00:00Z",
+        title: null,
+        messageCount: 4,
+        newerMessages: 0,
+      },
+    ],
+  }
+
+  expect(optionalLeftOut({ tasks: [task, holding, untouched] })).toEqual([
+    { key: "dialog.assignment.turnIn.optionalLeft", tasks: [{ task: untouched, index: 2 }] },
+    { key: "dialog.assignment.turnIn.optionalNotSubmitted", tasks: [{ task: holding, index: 1 }] },
+  ])
+  expect(optionalLeftOut({ tasks: [task, { ...holding, handedInAt: "2026-10-21T10:00:00Z" }] })).toEqual([])
 })
 
 describe("groupLine", () => {

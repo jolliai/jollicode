@@ -17,7 +17,7 @@
  * know a task was handed in on the web a moment ago.
  */
 
-import { createMemo, createResource, For, Match, Show, Switch } from "solid-js"
+import { createMemo, For, Match, Show, Switch } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { Jolli } from "@opencode-ai/schema/jolli"
 import type { Session } from "@opencode-ai/sdk/v2/client"
@@ -29,20 +29,29 @@ import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
 import { useServerSDK } from "@/context/server-sdk"
 import {
-  isOptional,
   firstHandInAction,
+  submitsWithTurnIn,
   taskActionsOf,
   taskStandingOf,
 } from "@opencode-ai/core/jolli/assignment-actions"
 import { taskDraftOf } from "@opencode-ai/core/jolli/assignment"
 import { AssignmentIntent } from "@/jolli/assignment-intent"
-import { readAssignment, turnIn, useTaskTitle, type AssignmentRead } from "@/jolli/assignments"
+import { readAssignment, turnIn, useTaskTitle } from "@/jolli/assignments"
 import { courseIntentRouteKey } from "@/jolli/course-intent"
-import { groupLine, standingKey } from "./dialog-assignment-lines"
+import {
+  anotherSessionKey,
+  chatLists,
+  FIRST_HAND_IN,
+  groupLine,
+  optionalLeftOut,
+  standingKey,
+} from "./dialog-assignment-lines"
 import { openAssignmentGroupChat } from "./dialog-assignment-chat"
+import { createAssignmentView } from "./dialog-assignment-view"
 import { assignmentsGeneration } from "@/jolli/assignment-refresh"
 import { useGroupChatAccount } from "@/jolli/group-chat"
 import { ServerConnection, useServer } from "@/context/server"
+import { sessionTitle } from "@/utils/session-title"
 import { showToast } from "@/utils/toast"
 import { useNavigate } from "@solidjs/router"
 import type { HomeLocalSessionRecord } from "@/pages/home/home-sessions-controller"
@@ -61,35 +70,14 @@ export function DialogAssignment(props: {
   const navigate = useNavigate()
   const account = useGroupChatAccount()
   const { sessions } = useHomeData()
-  const [state, setState] = createStore<{
-    attempt: number
-    answer?: AssignmentRead
-    confirming: boolean
-    turning: boolean
-    turnInRefusal?: string
-    openingChat?: string
-  }>({ attempt: 0, confirming: false, turning: false })
-  /** Reads begun so far, and how many had begun when the standing turn-in was sent. */
-  let reads = 0
-  let answeredAfter = 0
-  const [read] = createResource(
-    () => ({ attempt: state.attempt, generation: assignmentsGeneration() }),
-    // Annotated because `info.value` would otherwise make the resource's type refer to itself.
-    async (_, info): Promise<Awaited<ReturnType<typeof readAssignment>>> => {
-      const begun = ++reads
-      const result = await readAssignment(serverSDK().client, props.courseId, props.assignmentId, true)
-      // A failed refresh keeps what is on screen; only a read begun after the turn-in supersedes its answer.
-      if (result.status !== "ok") return info.value?.status === "ok" ? info.value : result
-      if (begun > answeredAfter) setState("answer", undefined)
-      return result
-    },
-  )
-  /** The latest word on the assignment: a turn-in's answer once there is one, else the read's. */
-  const current = () => state.answer ?? read.latest ?? { status: "loading" as const }
-  const loaded = () => {
-    const now = current()
-    return now.status === "ok" ? now.assignment : undefined
-  }
+  const [state, setState] = createStore<{ openingChat?: string }>({})
+  const view = createAssignmentView({
+    read: () => readAssignment(serverSDK().client, props.courseId, props.assignmentId, true),
+    turnIn: (shown) => turnIn(serverSDK().client, shown),
+    generation: assignmentsGeneration,
+  })
+  const current = view.current
+  const loaded = view.loaded
   const failure = () => {
     const now = current()
     if (now.status === "refused" && now.message) return now.message
@@ -107,12 +95,19 @@ export function DialogAssignment(props: {
 
   const taskTitle = useTaskTitle()
 
-  /** The optional tasks a turn-in now leaves out, each with its place among the tasks, for its title. */
-  const optionalLeft = createMemo(() => {
-    const found = loaded()
-    if (!found) return []
-    return found.tasks.flatMap((task, index) => (isOptional(task) && !task.handedInAt ? [{ task, index }] : []))
-  })
+  /** A session on this machine, as the recent list holds it: that list is capped, so an older one isn't found. */
+  const recordOf = (sessionID: string) =>
+    sessions.data
+      .searchRecords()
+      .find((item): item is HomeLocalSessionRecord => item.kind !== "groupChat" && item.session.id === sessionID)
+  const titleOfSession = (sessionID: string) => sessionTitle(recordOf(sessionID)?.session.title)
+
+  const optionalLeft = createMemo(() => optionalLeftOut({ tasks: loaded()?.tasks ?? [] }))
+
+  /** The tasks a turn-in submits with it, with the chats handed in, each with its place among the tasks. */
+  const submitted = createMemo(() =>
+    (loaded()?.tasks ?? []).flatMap((task, index) => (submitsWithTurnIn(task) ? [{ task, index }] : [])),
+  )
 
   /** Where a task stands, in the student's language: "Optional · Not started". */
   const statusOf = (task: Jolli.AssignmentTask) => {
@@ -122,7 +117,10 @@ export function DialogAssignment(props: {
       task: task.orderWait?.taskName ?? "",
       name: task.handedInByName ?? "",
     })
-    return standing.optional ? language.t("dialog.assignment.task.optionalStatus", { status }) : status
+    // At a task that takes several chats: how many are handed in, which says the task is still to be submitted.
+    const chats = task.handedInChats?.length
+    const line = chats ? `${status} · ${language.t("dialog.assignment.task.chatsHandedIn", { count: chats })}` : status
+    return standing.optional ? language.t("dialog.assignment.task.optionalStatus", { status: line }) : line
   }
 
   /** The line under a task: where it stands, and when it is due for this student. */
@@ -147,9 +145,7 @@ export function DialogAssignment(props: {
    * opened weeks ago is past it, and opening needs only its id and folder.
    */
   const resume = (local: Jolli.AssignmentTaskSession) => {
-    const record = sessions.data
-      .searchRecords()
-      .find((item): item is HomeLocalSessionRecord => item.kind !== "groupChat" && item.session.id === local.sessionID)
+    const record = recordOf(local.sessionID)
     dialog.close()
     // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion -- `open` reads only the id, the folder and the project id.
     sessions.session.open(record?.session ?? ({ id: local.sessionID, directory: local.directory } as Session))
@@ -190,25 +186,6 @@ export function DialogAssignment(props: {
     }).finally(() => setState("openingChat", undefined))
   }
 
-  const confirmTurnIn = async () => {
-    setState("turning", true)
-    setState("turnInRefusal", undefined)
-    const issued = reads
-    const result = await turnIn(serverSDK().client, props.courseId, props.assignmentId).finally(() =>
-      setState("turning", false),
-    )
-    if (result.status === "ok") {
-      answeredAfter = issued
-      setState("answer", result)
-      setState("confirming", false)
-      return
-    }
-    setState(
-      "turnInRefusal",
-      result.status === "refused" && result.message ? result.message : language.t("dialog.assignment.unreachable"),
-    )
-  }
-
   return (
     <Dialog fit>
       <DialogHeader>
@@ -226,7 +203,7 @@ export function DialogAssignment(props: {
               <p data-component="dialog-assignment-failed" class="min-w-0 flex-1 text-[13px] text-v2-text-text-muted">
                 {failure()}
               </p>
-              <ButtonV2 variant="neutral" size="normal" onClick={() => setState("attempt", (count) => count + 1)}>
+              <ButtonV2 variant="neutral" size="normal" onClick={() => view.again()}>
                 {language.t("dialog.assignment.retry")}
               </ButtonV2>
             </div>
@@ -357,7 +334,7 @@ export function DialogAssignment(props: {
                                 }
                                 onClick={() => start(assignment(), task, index())}
                               >
-                                {language.t("dialog.assignment.task.restart")}
+                                {language.t(anotherSessionKey(task))}
                               </ButtonV2>
                             </Show>
                           </Show>
@@ -369,13 +346,11 @@ export function DialogAssignment(props: {
                 <Show when={firstHandInAction(assignment())}>
                   {(action) => (
                     <p data-component="dialog-assignment-first-hand-in" class="text-[13px] text-v2-text-text-muted">
-                      {action() === "participate"
-                        ? language.t("dialog.assignment.turnIn.firstParticipation")
-                        : language.t("dialog.assignment.turnIn.firstHandIn")}
+                      {language.t(FIRST_HAND_IN[action()])}
                     </p>
                   )}
                 </Show>
-                <Show when={state.confirming}>
+                <Show when={view.confirming() && !assignment().turnedIn}>
                   <div
                     data-component="dialog-assignment-turn-in-confirm"
                     class="flex flex-col gap-1 rounded-lg bg-v2-background-bg-base px-3 py-2.5 text-[13px] leading-5 shadow-[var(--v2-elevation-raised)]"
@@ -385,25 +360,64 @@ export function DialogAssignment(props: {
                         ? language.t("dialog.assignment.turnIn.confirm.named", { name: assignment().authorName! })
                         : language.t("dialog.assignment.turnIn.confirm")}
                     </span>
-                    <Show when={optionalLeft().length > 0}>
+                    <Show when={submitted().length > 0}>
                       <div
-                        data-component="dialog-assignment-turn-in-optional"
+                        data-component="dialog-assignment-turn-in-submits"
                         class="flex flex-col text-v2-text-text-muted"
                       >
-                        <span>{language.t("dialog.assignment.turnIn.optionalLeft")}</span>
-                        <For each={optionalLeft()}>
-                          {(left) => (
-                            <span>
-                              {taskTitle(left.index)} · {left.task.name}
-                            </span>
+                        <span>{language.t("dialog.assignment.turnIn.submits")}</span>
+                        <For each={submitted()}>
+                          {(item) => (
+                            <div class="flex flex-col">
+                              <span>
+                                {taskTitle(item.index)} · {item.task.name}
+                              </span>
+                              <For each={chatLists(item.task, language.t, { when, titleOf: titleOfSession })}>
+                                {(list) => (
+                                  <div class="flex flex-col pl-3">
+                                    <span>{list.text}</span>
+                                    <For each={list.chats}>
+                                      {(chat) => (
+                                        <span data-component="dialog-assignment-turn-in-chat" class="truncate pl-3">
+                                          {chat}
+                                        </span>
+                                      )}
+                                    </For>
+                                  </div>
+                                )}
+                              </For>
+                            </div>
                           )}
                         </For>
+                        <Show when={assignment().group}>
+                          <span>{language.t("dialog.assignment.turnIn.groupToo")}</span>
+                        </Show>
+                        <Show when={submitted().some((item) => item.task.submitMakesSummary)}>
+                          <span>{language.t("dialog.assignment.turnIn.summaries")}</span>
+                        </Show>
                       </div>
                     </Show>
-                    <Show when={state.turnInRefusal}>
-                      {(message) => (
+                    <For each={optionalLeft()}>
+                      {(list) => (
+                        <div
+                          data-component="dialog-assignment-turn-in-optional"
+                          class="flex flex-col text-v2-text-text-muted"
+                        >
+                          <span>{language.t(list.key)}</span>
+                          <For each={list.tasks}>
+                            {(left) => (
+                              <span>
+                                {taskTitle(left.index)} · {left.task.name}
+                              </span>
+                            )}
+                          </For>
+                        </div>
+                      )}
+                    </For>
+                    <Show when={view.refusal()}>
+                      {(refusal) => (
                         <span role="alert" class="text-v2-text-text-muted">
-                          {message()}
+                          {refusal().message || language.t("dialog.assignment.unreachable")}
                         </span>
                       )}
                     </Show>
@@ -437,21 +451,16 @@ export function DialogAssignment(props: {
                   {language.t("common.close")}
                 </ButtonV2>
               </Match>
-              <Match when={state.confirming}>
-                <ButtonV2
-                  variant="neutral"
-                  size="normal"
-                  disabled={state.turning}
-                  onClick={() => setState("confirming", false)}
-                >
+              <Match when={view.confirming()}>
+                <ButtonV2 variant="neutral" size="normal" disabled={view.turning()} onClick={() => view.cancel()}>
                   {language.t("common.cancel")}
                 </ButtonV2>
                 <ButtonV2
                   variant="contrast"
                   size="normal"
                   data-action="dialog-assignment-turn-in-confirm"
-                  disabled={state.turning}
-                  onClick={() => void confirmTurnIn()}
+                  disabled={view.busy()}
+                  onClick={() => void view.turnIn(assignment())}
                 >
                   {language.t("dialog.assignment.turnIn")}
                 </ButtonV2>
@@ -464,7 +473,7 @@ export function DialogAssignment(props: {
                   variant="contrast"
                   size="normal"
                   data-action="dialog-assignment-turn-in"
-                  onClick={() => setState("confirming", true)}
+                  onClick={() => view.ask()}
                 >
                   {language.t("dialog.assignment.turnIn")}
                 </ButtonV2>

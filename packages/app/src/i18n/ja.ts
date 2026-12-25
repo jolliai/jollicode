@@ -1323,18 +1323,33 @@ export const dict = {
     "この課題を提出するには、先に任意タスクを少なくとも1つ選んでメッセージを送信してください。そのタスクは自動的に提出済みになります。",
   "dialog.assignment.turnIn.firstHandIn": "この課題を提出するには、先に任意タスクを少なくとも1つ提出してください。",
   "dialog.assignment.turnIn.optionalLeft": "未提出の任意タスク — 今提出すると、これらは含まれません:",
+  "dialog.assignment.turnIn.submits": "課題を提出すると、次のタスクも提出されます:",
+  "dialog.assignment.turnIn.newerLeftOut": "含まれない新しいメッセージ: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "未提出のため含まれないあなたのチャット: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "グループチャットに書かれた内容と、そこで共有されたセッションも一緒に提出されます。",
+  "dialog.assignment.turnIn.summaries": "提出後、各チャットのAI要約が作成されます。",
+  "dialog.assignment.turnIn.firstSubmit":
+    "チャットは提出済みでも、タスク自体が未提出の任意タスクがあります。この課題を提出するには、先に少なくとも1つを提出してください。",
+  "dialog.assignment.turnIn.reflectFirst":
+    "チャットは提出済みでも、振り返りも必要なタスクがあります。この課題を提出するには、先にそのタスクのチャットのいずれかからタスクを提出してください。",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "タスク自体が未提出の任意タスク — 今提出すると、そのチャットは含まれません:",
   "dialog.assignment.task.web": "このタスクはウェブで取り組んでください",
   "dialog.assignment.task.elsewhere": "別のコンピューターで開始済み",
   "dialog.assignment.task.start": "開始",
   "dialog.assignment.task.continue": "続行",
   "dialog.assignment.task.open": "開く",
   "dialog.assignment.task.restart": "やり直す",
+  "dialog.assignment.task.newChat": "新しいチャット",
+  "dialog.assignment.task.chatsHandedIn": "提出済みのチャット: {{count}}",
   "dialog.assignment.task.noProject": "タスクを開始するプロジェクトを追加してください",
   "dialog.assignment.turnIn": "提出",
   "dialog.assignment.turnedIn": "提出済み",
   "dialog.assignment.turnIn.confirm": "この課題を提出しますか？提出後、担当教員が確認できるようになります。",
   "dialog.assignment.turnIn.confirm.named": "この課題を提出しますか？提出後、{{name}} が確認できるようになります。",
   "settings.permissions.tool.jolli_submit_task.description": "タスクを提出 — 担当教員が再開しない限り確定します。",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "チャットを提出 — タスクは提出されません。",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "課題を提出 — 提出後、担当教員が確認できるようになります。",
   "groupChat.preview.loading": "参照を開いています…",

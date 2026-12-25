@@ -1423,12 +1423,25 @@ export const dict = {
     "Перш ніж здати цю роботу, надішли повідомлення хоча б в одному необов’язковому завданні. Воно автоматично вважатиметься зданим.",
   "dialog.assignment.turnIn.firstHandIn": "Перш ніж здати цю роботу, здай хоча б одне необов’язкове завдання.",
   "dialog.assignment.turnIn.optionalLeft": "Не здані необов'язкові завдання — якщо здати зараз, вони не ввійдуть:",
+  "dialog.assignment.turnIn.submits": "Разом із завданням буде здано й ці підзавдання:",
+  "dialog.assignment.turnIn.newerLeftOut": "Новіші повідомлення, які не ввійдуть: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Твої не здані чати, які не ввійдуть: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "Здається також написане в груповому чаті та сеанси, якими там поділилися.",
+  "dialog.assignment.turnIn.summaries": "Після цього для кожного чату створюється ШІ-підсумок.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Для деяких необов'язкових підзавдань чати здано, але самі підзавдання — ні. Перш ніж здати це завдання, здай хоча б одне з них.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Для деяких підзавдань чати здано, але вони потребують ще й рефлексії. Перш ніж здати це завдання, здай їх з одного з їхніх чатів.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Не здані необов'язкові підзавдання — якщо здати зараз, їхні чати не ввійдуть:",
   "dialog.assignment.task.web": "Виконайте це підзавдання у вебверсії",
   "dialog.assignment.task.elsewhere": "Розпочато на іншому комп’ютері",
   "dialog.assignment.task.start": "Почати",
   "dialog.assignment.task.continue": "Продовжити",
   "dialog.assignment.task.open": "Відкрити",
   "dialog.assignment.task.restart": "Розпочати з початку",
+  "dialog.assignment.task.newChat": "Новий чат",
+  "dialog.assignment.task.chatsHandedIn": "Здано чатів: {{count}}",
   "dialog.assignment.task.noProject": "Додайте проєкт, у якому розпочати підзавдання",
   "dialog.assignment.turnIn": "Здати",
   "dialog.assignment.turnedIn": "Здано",
@@ -1436,6 +1449,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Здати це завдання? {{name}} зможе переглянути його після здачі.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Здати підзавдання — остаточно, якщо викладач не відкриє його знову.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Здати чат — саме підзавдання не здається.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Здати завдання — ваш викладач зможе переглянути його після здачі.",
   "groupChat.preview.loading": "Відкриття джерела…",

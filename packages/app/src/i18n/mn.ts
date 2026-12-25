@@ -1319,18 +1319,32 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn":
     "Энэ бие даалтыг илгээхээсээ өмнө дор хаяж нэг сонголттой даалгавар илгээнэ үү.",
   "dialog.assignment.turnIn.optionalLeft": "Илгээгээгүй сонголттой даалгаврууд — одоо илгээвэл эдгээр орохгүй:",
+  "dialog.assignment.turnIn.submits": "Даалгавраа илгээхэд эдгээр ажил мөн илгээгдэнэ:",
+  "dialog.assignment.turnIn.newerLeftOut": "Орохгүй үлдэх шинэ мессеж: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Таны илгээгээгүй, орохгүй үлдэх чат: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "Бүлгийн чатад бичсэн зүйл болон тэнд хуваалцсан сешнүүд мөн илгээгдэнэ.",
+  "dialog.assignment.turnIn.summaries": "Дараа нь чат бүрийн хиймэл оюуны хураангуй үүсгэнэ.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Зарим сонголттой ажлын чатыг илгээсэн ч ажлыг нь илгээгээгүй байна. Энэ даалгаврыг илгээхээсээ өмнө дор хаяж нэгийг нь илгээнэ үү.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Зарим ажлын чатыг илгээсэн ч эргэцүүлэл бас шаардлагатай. Энэ даалгаврыг илгээхээсээ өмнө тэдгээрийг өөрсдийнх нь аль нэг чатаас илгээнэ үү.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Илгээгээгүй сонголттой ажлууд — одоо илгээвэл тэдгээрийн чат орохгүй:",
   "dialog.assignment.task.web": "Энэ ажлыг вэб дээр хийнэ үү",
   "dialog.assignment.task.elsewhere": "Өөр компьютер дээр эхэлсэн",
   "dialog.assignment.task.start": "Эхлэх",
   "dialog.assignment.task.continue": "Үргэлжлүүлэх",
   "dialog.assignment.task.open": "Нээх",
   "dialog.assignment.task.restart": "Дахин эхлүүлэх",
+  "dialog.assignment.task.newChat": "Шинэ чат",
+  "dialog.assignment.task.chatsHandedIn": "Илгээсэн чат: {{count}}",
   "dialog.assignment.task.noProject": "Ажил эхлүүлэх төсөл нэмнэ үү",
   "dialog.assignment.turnIn": "Илгээх",
   "dialog.assignment.turnedIn": "Илгээсэн",
   "dialog.assignment.turnIn.confirm": "Энэ даалгаврыг илгээх үү? Илгээсний дараа багш тань хянах боломжтой.",
   "dialog.assignment.turnIn.confirm.named": "Энэ даалгаврыг илгээх үү? Илгээсний дараа {{name}} хянах боломжтой.",
   "settings.permissions.tool.jolli_submit_task.description": "Ажил илгээх — багш тань дахин нээхгүй бол эцсийнх болно.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Чат илгээх — ажлыг илгээхгүй.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Даалгавар илгээх — илгээсний дараа багш тань хянах боломжтой.",
   "groupChat.preview.loading": "Эх сурвалжийг нээж байна…",

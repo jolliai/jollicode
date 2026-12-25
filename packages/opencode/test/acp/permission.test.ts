@@ -246,12 +246,13 @@ describe("acp permissions", () => {
 
     for (const [id, permission] of [
       ["perm_submit", "jolli_submit_task"],
+      ["perm_chat", "jolli_hand_in_chat"],
       ["perm_turn_in", "jolli_turn_in_assignment"],
     ] as const) {
       harness.subscription.handle(permissionAsked("ses_a", id, { permission, metadata: {} }))
     }
 
-    await pollUntil(() => harness.replies.length === 2, "the hand-ins were never declined")
+    await pollUntil(() => harness.replies.length === 3, "the hand-ins were never declined")
     expect(harness.requests).toEqual([])
     for (const reply of harness.replies) {
       expect(reply).toMatchObject({ reply: "reject", directory: "/workspace" })

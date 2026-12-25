@@ -16,15 +16,19 @@
 
 import { Jolli } from "@opencode-ai/schema/jolli"
 import {
+  chatsWithTurnIn,
   isParticipation,
   firstHandInAction,
+  frozenShares,
+  holdsChats,
   openOptionalTasks,
+  submitsWithTurnIn,
   taskActionsOf,
   taskMention,
   taskStandingOf,
   type TaskStandingKind,
 } from "@opencode-ai/core/jolli/assignment-actions"
-import { taskDraftOf, toRead } from "@opencode-ai/core/jolli/assignment"
+import { taskDraftOf, toRead, turnInHandIn } from "@opencode-ai/core/jolli/assignment"
 import { parseGroupChatID } from "@opencode-ai/core/jolli/org-scoped-id"
 import { isJolliOriginAllowed } from "@opencode-ai/core/jolli/origin"
 import { Schema } from "effect"
@@ -35,6 +39,7 @@ import { useJolli } from "../context/jolli"
 import { useRoute } from "../context/route"
 import { useSDK } from "../context/sdk"
 import { useSync } from "../context/sync"
+import { Locale } from "../util/locale"
 import { useTheme } from "../context/theme"
 import { DialogConfirm } from "../ui/dialog-confirm"
 import { DialogSelect } from "../ui/dialog-select"
@@ -76,8 +81,97 @@ export function taskStatus(task: Jolli.AssignmentTask, at: (instant: string) => 
     (standing.kind === "handed-in" || standing.kind === "submitted") && task.handedInByClassmate
       ? `Handed in by ${task.handedInByName ?? "a group member"}`
       : STANDING[standing.kind]
-  const words = task.handedInAt ? `${label} ${at(task.handedInAt)}` : label
+  const when = task.handedInAt ? `${label} ${at(task.handedInAt)}` : label
+  // At a task that takes several chats: how many are handed in, which says the task is still to be submitted.
+  const chats = task.handedInChats?.length
+  const words = chats ? `${when} · ${chats} ${chats === 1 ? "chat" : "chats"} handed in` : when
   return standing.optional ? `Optional · ${words}` : words
+}
+
+/** Beginning another session beside a task's own: a new practice session, or one more chat where it takes several. */
+export function anotherSession(task: Pick<Jolli.AssignmentTask, "title" | "name" | "chatsHandedIn">) {
+  if (task.chatsHandedIn === "several")
+    return { title: `New chat · ${task.title} · ${task.name}`, description: "Start another chat for this task" }
+  return { title: `Restart ${task.title} · ${task.name}`, description: "Start a new practice session" }
+}
+
+/** What the student does before the turn-in, where the list of tasks alone doesn't show it. */
+const FIRST_HAND_IN = {
+  reflect:
+    "Some tasks have chats handed in but also ask for a reflection. Submit them before turning in this assignment: ask for it in one of their chats.",
+  submit:
+    "Some optional tasks have chats handed in but aren't submitted. Submit at least one before turning in this assignment: ask for it in one of its chats.",
+  participate:
+    "Send a message in at least one optional task before turning in this assignment. It counts as submitted automatically.",
+  "hand-in": "Hand in at least one optional task before turning in this assignment.",
+} as const satisfies Record<NonNullable<ReturnType<typeof firstHandInAction>>, string>
+
+/** What the Turn in row says of the tasks: which are in, how many it submits itself, and the optional ones left out. */
+export function turnInDescription(assignment: Pick<Jolli.Assignment, "tasks" | "tasksTotal">) {
+  const submits = assignment.tasks.filter(submitsWithTurnIn).length
+  const optional = openOptionalTasks(assignment)
+  const skipped = optional.length
+  const left = `${skipped} optional ${skipped === 1 ? "isn't" : "aren't"} ${optional.some(holdsChats) ? "submitted" : "handed in"}`
+  if (submits > 0)
+    return [
+      `Also submits ${submits} ${submits === 1 ? "task" : "tasks"} with the chats handed in`,
+      ...(skipped > 0 ? [left] : []),
+    ].join(" · ")
+  if (skipped === 0) return "Every task is handed in"
+  // An assignment of optional tasks alone is ready once one of them is in, as the gateway has it.
+  return `${assignment.tasksTotal === 0 ? "No task is required" : "Every required task is handed in"} · ${left}`
+}
+
+/**
+ * The tasks a turn-in submits with it: how many chats go in with each, what of the student's stays out, and what else
+ * goes in — at group work the group chat with what is shared there, a frozen session only up to its freeze, and
+ * afterwards the chats' summaries.
+ */
+export function submitsLine(
+  assignment: Pick<Jolli.Assignment, "tasks" | "group">,
+  titleOf: (sessionID: string) => string | undefined = () => undefined,
+) {
+  const submits = assignment.tasks.filter(submitsWithTurnIn)
+  if (submits.length === 0) return undefined
+  const lines = submits.map((task) => {
+    const { chats, newerMessages, notHandedIn } = chatsWithTurnIn(task)
+    const out = [
+      ...(newerMessages > 0 ? [`${newerMessages} newer ${newerMessages === 1 ? "message" : "messages"}`] : []),
+      ...(notHandedIn > 0
+        ? [
+            `${notHandedIn} of your chats not handed in${named((task.chatsNotHandedIn ?? []).map((id) => quotedTitle(titleOf(id))))}`,
+          ]
+        : []),
+    ]
+    const going = (task.handedInChats ?? []).map((chat) =>
+      chat.byName ? `${chat.byName}'s chat` : quotedTitle(chat.title),
+    )
+    return `${taskMention(task)} with ${chats} ${chats === 1 ? "chat" : "chats"}${named(going)}${out.length > 0 ? `, leaving out ${out.join(" and ")}` : ""}`
+  })
+  const frozen = submits.flatMap(frozenShares)
+  const [are, them] = frozen.length === 1 ? ["is", "it"] : ["are", "them"]
+  return [
+    `This also submits ${lines.join("; ")}.`,
+    ...(assignment.group ? ["What was written in the group chat, and the sessions shared there, go in too."] : []),
+    ...(frozen.length > 0
+      ? [
+          `${frozen.length} of your sessions shared there ${are} frozen${named(frozen.map((chat) => quotedTitle(titleOf(chat.sessionID))))}: what you wrote in ${them} since is left out unless you share ${them} again or hand ${them} in.`,
+        ]
+      : []),
+    ...(submits.some((task) => task.submitMakesSummary) ? ["An AI summary of each chat is made afterwards."] : []),
+  ].join(" ")
+}
+
+function quotedTitle(title: string | null | undefined) {
+  return title ? `“${Locale.truncate(title, 30)}”` : undefined
+}
+
+/** The first chats of a count, by name, and how many more: " (“Plan”, “Fix insert”, Ben's chat and 2 more)". */
+function named(chats: readonly (string | undefined)[]) {
+  const names = chats.filter((name) => name !== undefined).slice(0, 3)
+  if (names.length === 0) return ""
+  const more = chats.length - names.length
+  return ` (${names.join(", ")}${more > 0 ? ` and ${more} more` : ""})`
 }
 
 /** The dialog's title: the assignment, and at group work the group it is the work of ("Lab 3 · Team 3: Ana, Ben"). */
@@ -171,7 +265,8 @@ export function DialogAssignmentTasks(props: { courseId: string; assignmentId: s
 
   const firstHandIn = createMemo(() => {
     const found = assignment()
-    return found ? firstHandInAction(found) : undefined
+    const action = found && firstHandInAction(found)
+    return action && FIRST_HAND_IN[action]
   })
 
   const options = createMemo(() => {
@@ -198,8 +293,7 @@ export function DialogAssignmentTasks(props: { courseId: string; assignmentId: s
           ? [
               {
                 value: { kind: "restart", task } as TaskChoice,
-                title: `Restart ${task.title} · ${task.name}`,
-                description: "Start a new practice session",
+                ...anotherSession(task),
                 disabled: false,
               },
             ]
@@ -217,17 +311,12 @@ export function DialogAssignmentTasks(props: { courseId: string; assignmentId: s
           : []),
       ]
     })
-    const skipped = openOptionalTasks(found).length
     const turnIn = found.readyToTurnIn
       ? [
           {
             value: { kind: "turn-in" } as TaskChoice,
             title: "Turn in",
-            description:
-              skipped === 0
-                ? "Every task is handed in"
-                : // An assignment of optional tasks alone is ready once one of them is in, as the gateway has it.
-                  `${found.tasksTotal === 0 ? "No task is required" : "Every required task is handed in"} · ${skipped} optional ${skipped === 1 ? "isn't" : "aren't"} handed in`,
+            description: turnInDescription(found),
           },
         ]
       : []
@@ -345,23 +434,26 @@ export function DialogAssignmentTasks(props: { courseId: string; assignmentId: s
    * confirmation says what it means, and their answer is the approval.
    */
   const turnIn = async (found: Jolli.Assignment) => {
-    const skipped = openOptionalTasks(found).map(taskMention)
+    const skipped = openOptionalTasks(found)
+    const submits = submitsLine(found, (sessionID) => sync.session.get(sessionID)?.title)
     const ok = await DialogConfirm.show(
       dialog,
       `Turn in ${found.title}?`,
       [
         `${found.authorName ?? "Your teacher"} can review it once it's turned in. You can't hand in more unless they reopen it.`,
+        ...(submits ? [submits] : []),
         ...(skipped.length > 0
-          ? [`Optional, not handed in: ${skipped.join("; ")}. Turning in now leaves them out.`]
+          ? [
+              `Optional, not ${skipped.some(holdsChats) ? "submitted" : "handed in"}: ${skipped.map(taskMention).join("; ")}. Turning in now leaves them out.`,
+            ]
           : []),
       ].join(" "),
-      "Turn in",
     )
     if (!ok) return
     const answer = toRead(
       (
         await sdk.client.jolli
-          .turnIn({ courseId: props.courseId, assignmentId: props.assignmentId })
+          .turnIn({ courseId: props.courseId, assignmentId: props.assignmentId, handIn: turnInHandIn(found) })
           .catch(() => undefined)
       )?.data,
     )
@@ -381,15 +473,7 @@ export function DialogAssignmentTasks(props: { courseId: string; assignmentId: s
       title={titleOf(assignment())}
       options={options()}
       showDisabled
-      footer={
-        firstHandIn() ? (
-          <text fg={theme.textMuted}>
-            {firstHandIn() === "participate"
-              ? "Send a message in at least one optional task before turning in this assignment. It counts as submitted automatically."
-              : "Hand in at least one optional task before turning in this assignment."}
-          </text>
-        ) : undefined
-      }
+      footer={firstHandIn() ? <text fg={theme.textMuted}>{firstHandIn()}</text> : undefined}
       emptyView={
         <box paddingLeft={4} paddingRight={4}>
           <text fg={theme.textMuted}>{read.loading ? "Loading the assignment…" : failure()}</text>

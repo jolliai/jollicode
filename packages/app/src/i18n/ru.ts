@@ -1418,12 +1418,26 @@ export const dict = {
     "Прежде чем сдать эту работу, отправь сообщение хотя бы в одном необязательном задании. Оно автоматически будет считаться сданным.",
   "dialog.assignment.turnIn.firstHandIn": "Прежде чем сдать эту работу, сдай хотя бы одно необязательное задание.",
   "dialog.assignment.turnIn.optionalLeft": "Несданные необязательные задания — если сдать сейчас, они не войдут:",
+  "dialog.assignment.turnIn.submits": "Вместе с заданием будут сданы и эти задачи:",
+  "dialog.assignment.turnIn.newerLeftOut": "Более новые сообщения, которые не войдут: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Твои несданные чаты, которые не войдут: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Сдаётся также то, что написано в групповом чате, и сеансы, которыми там поделились.",
+  "dialog.assignment.turnIn.summaries": "После этого для каждого чата создаётся ИИ-сводка.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "По некоторым необязательным задачам чаты сданы, но сами задачи — нет. Прежде чем сдать это задание, сдай хотя бы одну из них.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "По некоторым задачам чаты сданы, но для них нужна ещё и рефлексия. Прежде чем сдать это задание, сдай их из одного из их чатов.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Несданные необязательные задачи — если сдать сейчас, их чаты не войдут:",
   "dialog.assignment.task.web": "Выполните эту задачу в веб-версии",
   "dialog.assignment.task.elsewhere": "Начато на другом компьютере",
   "dialog.assignment.task.start": "Начать",
   "dialog.assignment.task.continue": "Продолжить",
   "dialog.assignment.task.open": "Открыть",
   "dialog.assignment.task.restart": "Начать сначала",
+  "dialog.assignment.task.newChat": "Новый чат",
+  "dialog.assignment.task.chatsHandedIn": "Сдано чатов: {{count}}",
   "dialog.assignment.task.noProject": "Добавьте проект, чтобы начать в нём задачу",
   "dialog.assignment.turnIn": "Сдать",
   "dialog.assignment.turnedIn": "Сдано",
@@ -1431,6 +1445,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Сдать это задание? После сдачи {{name}} сможет его проверить.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Сдать задачу — окончательно, если преподаватель не откроет её снова.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Сдать чат — сама задача не сдаётся.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Сдать задание — после сдачи преподаватель сможет его проверить.",
   "groupChat.preview.loading": "Открытие источника…",

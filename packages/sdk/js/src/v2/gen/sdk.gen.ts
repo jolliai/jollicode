@@ -94,6 +94,7 @@ import type {
   JolliAssignmentResponses,
   JolliAssignmentsErrors,
   JolliAssignmentsResponses,
+  JolliAssignmentTurnInTask,
   JolliCourseErrors,
   JolliCourseResponses,
   JolliGroupChatAddPeopleErrors,
@@ -2433,12 +2434,13 @@ export class Jolli extends HeyApiClient {
   /**
    * Turn an assignment in
    *
-   * Turns the whole assignment in for the teacher to review. The caller has already had the student confirm it. A refusal answers `refused` with Jolli's own sentence in `message`.
+   * Turns the whole assignment in for the teacher to review. The caller has already had the student confirm it. `handIn` names the tasks taking several chats that are submitted with it, with the chats the student was shown; a task holding others by then is refused. A refusal answers `refused` with Jolli's own sentence in `message`.
    */
   public turnIn<ThrowOnError extends boolean = false>(
     parameters: {
       courseId: string
       assignmentId: string
+      handIn?: Array<JolliAssignmentTurnInTask>
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -2449,6 +2451,7 @@ export class Jolli extends HeyApiClient {
           args: [
             { in: "path", key: "courseId" },
             { in: "path", key: "assignmentId" },
+            { in: "body", key: "handIn" },
           ],
         },
       ],
@@ -2457,6 +2460,11 @@ export class Jolli extends HeyApiClient {
       url: "/jolli/assignment/{courseId}/{assignmentId}/turn-in",
       ...options,
       ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 

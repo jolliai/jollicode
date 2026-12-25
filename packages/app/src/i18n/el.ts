@@ -1327,12 +1327,26 @@ export const dict = {
     "Παράδωσε τουλάχιστον μία προαιρετική εργασία πριν παραδώσεις αυτή την ανάθεση.",
   "dialog.assignment.turnIn.optionalLeft":
     "Προαιρετικές εργασίες που δεν παραδόθηκαν — αν παραδώσεις τώρα, δεν θα συμπεριληφθούν:",
+  "dialog.assignment.turnIn.submits": "Με την παράδοση υποβάλλονται και αυτές οι ασκήσεις:",
+  "dialog.assignment.turnIn.newerLeftOut": "Νεότερα μηνύματα που δεν περιλαμβάνονται: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Συνομιλίες σου που δεν παραδόθηκαν και δεν περιλαμβάνονται: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Παραδίδονται επίσης όσα γράφτηκαν στην ομαδική συνομιλία και οι συνεδρίες που κοινοποιήθηκαν εκεί.",
+  "dialog.assignment.turnIn.summaries": "Στη συνέχεια δημιουργείται μια σύνοψη AI για κάθε συνομιλία.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Σε ορισμένες προαιρετικές ασκήσεις έχουν παραδοθεί συνομιλίες, αλλά οι ασκήσεις δεν έχουν υποβληθεί. Υπόβαλε τουλάχιστον μία πριν παραδώσεις αυτή την εργασία.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Σε ορισμένες ασκήσεις έχουν παραδοθεί συνομιλίες, αλλά ζητείται και αναστοχασμός. Υπόβαλέ τες από μία από τις συνομιλίες τους πριν παραδώσεις αυτή την εργασία.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Προαιρετικές ασκήσεις που δεν υποβλήθηκαν — αν παραδώσεις τώρα, οι συνομιλίες τους δεν θα συμπεριληφθούν:",
   "dialog.assignment.task.web": "Κάντε αυτή την άσκηση στον ιστότοπο",
   "dialog.assignment.task.elsewhere": "Ξεκίνησε σε άλλον υπολογιστή",
   "dialog.assignment.task.start": "Έναρξη",
   "dialog.assignment.task.continue": "Συνέχεια",
   "dialog.assignment.task.open": "Άνοιγμα",
   "dialog.assignment.task.restart": "Ξεκινήστε από την αρχή",
+  "dialog.assignment.task.newChat": "Νέα συνομιλία",
+  "dialog.assignment.task.chatsHandedIn": "Συνομιλίες που παραδόθηκαν: {{count}}",
   "dialog.assignment.task.noProject": "Προσθέστε ένα έργο για να ξεκινήσετε μια άσκηση σε αυτό",
   "dialog.assignment.turnIn": "Παράδοση",
   "dialog.assignment.turnedIn": "Παραδόθηκε",
@@ -1342,6 +1356,7 @@ export const dict = {
     "Παράδοση αυτής της εργασίας; {{name}} μπορεί να την ελέγξει μόλις παραδοθεί.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Υποβολή άσκησης — οριστική, εκτός αν ο καθηγητής σας την ανοίξει ξανά.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Παράδοση συνομιλίας — δεν υποβάλλει την άσκηση.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Παράδοση εργασίας — ο καθηγητής σας μπορεί να την ελέγξει μόλις παραδοθεί.",
   "groupChat.preview.loading": "Άνοιγμα πηγής…",

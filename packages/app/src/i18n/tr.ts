@@ -1410,12 +1410,25 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn": "Bu ödevi teslim etmeden önce en az bir isteğe bağlı görevi teslim et.",
   "dialog.assignment.turnIn.optionalLeft":
     "Teslim edilmemiş isteğe bağlı görevler — şimdi teslim edersen bunlar dahil edilmez:",
+  "dialog.assignment.turnIn.submits": "Teslim ettiğinde şu görevler de gönderilir:",
+  "dialog.assignment.turnIn.newerLeftOut": "Dahil edilmeyen yeni mesajlar: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Teslim edilmemiş ve dahil edilmeyecek sohbetlerin: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "Grup sohbetinde yazılanlar ve orada paylaşılan oturumlar da teslim edilir.",
+  "dialog.assignment.turnIn.summaries": "Ardından her sohbetin yapay zekâ özeti hazırlanır.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Bazı isteğe bağlı görevlerin sohbetleri teslim edildi ama görevlerin kendisi gönderilmedi. Bu ödevi teslim etmeden önce en az birini gönder.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Bazı görevlerin sohbetleri teslim edildi ama bu görevler öz değerlendirme de istiyor. Bu ödevi teslim etmeden önce onları kendi sohbetlerinden birinden gönder.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Gönderilmemiş isteğe bağlı görevler — şimdi teslim edersen sohbetleri dahil edilmez:",
   "dialog.assignment.task.web": "Bu görevi web'de yapın",
   "dialog.assignment.task.elsewhere": "Başka bir bilgisayarda başlatıldı",
   "dialog.assignment.task.start": "Başlat",
   "dialog.assignment.task.continue": "Devam et",
   "dialog.assignment.task.open": "Aç",
   "dialog.assignment.task.restart": "Baştan Başla",
+  "dialog.assignment.task.newChat": "Yeni sohbet",
+  "dialog.assignment.task.chatsHandedIn": "Teslim edilen sohbetler: {{count}}",
   "dialog.assignment.task.noProject": "Görev başlatmak için bir proje ekleyin",
   "dialog.assignment.turnIn": "Teslim et",
   "dialog.assignment.turnedIn": "Teslim edildi",
@@ -1423,6 +1436,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named":
     "Bu ödev teslim edilsin mi? Teslim edildikten sonra {{name}} inceleyebilir.",
   "settings.permissions.tool.jolli_submit_task.description": "Görevi gönder — eğitmeniniz yeniden açmadıkça kesindir.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Sohbeti teslim et — görevi göndermez.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Ödevi teslim et — teslim edildikten sonra eğitmeniniz inceleyebilir.",
   "groupChat.preview.loading": "Kaynak açılıyor…",

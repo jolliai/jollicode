@@ -719,6 +719,37 @@ export const AssignmentSharedCard = Schema.Struct({
 }).annotate({ identifier: "Jolli.AssignmentSharedCard" })
 export interface AssignmentSharedCard extends Schema.Schema.Type<typeof AssignmentSharedCard> {}
 
+/**
+ * One chat handed in at a task that takes several chats, up to where it stood then: the student goes on writing in it,
+ * and nothing written since is the teacher's to read until it is handed in again.
+ */
+export const AssignmentHandedInChat = Schema.Struct({
+  /** The viewer's own session it is, by its local id; null for a classmate's own session at group work. */
+  sessionID: Schema.NullOr(Schema.String),
+  /** With `throughSeq`, what turning the assignment in names it by. */
+  attemptId: Schema.Int,
+  throughSeq: Schema.Int,
+  handedInAt: Schema.String,
+  /** Null for a classmate's own session, whose title and counts stay theirs. */
+  title: Schema.NullOr(Schema.String),
+  messageCount: Schema.NullOr(Schema.Int),
+  /** The messages written since it was handed in, which the teacher can't read. */
+  newerMessages: Schema.NullOr(Schema.Int),
+  /** On a classmate's own session: their name, when one is known. */
+  byName: optional(Schema.String),
+}).annotate({ identifier: "Jolli.AssignmentHandedInChat" })
+export interface AssignmentHandedInChat extends Schema.Schema.Type<typeof AssignmentHandedInChat> {}
+
+/**
+ * One task a turn-in submits with it, a task that takes several chats: every chat the student was shown, where it was
+ * handed in. The gateway refuses the turn-in when the task holds others by then.
+ */
+export const AssignmentTurnInTask = Schema.Struct({
+  partId: Schema.Int,
+  chats: Schema.Array(Schema.Struct({ attemptId: Schema.Int, throughSeq: Schema.Int })),
+}).annotate({ identifier: "Jolli.AssignmentTurnInTask" })
+export interface AssignmentTurnInTask extends Schema.Schema.Type<typeof AssignmentTurnInTask> {}
+
 export interface AssignmentTask extends Schema.Schema.Type<typeof AssignmentTask> {}
 export const AssignmentTask = Schema.Struct({
   partId: Schema.String,
@@ -754,6 +785,26 @@ export const AssignmentTask = Schema.Struct({
    * classmate who can't be named (deactivated, or purged): `handedInByClassmate` still says it was theirs.
    */
   handedInByName: optional(Schema.String),
+  /**
+   * "Chats handed in": present only at a Jolli Code task that takes several chats. There, handing in a chat and
+   * submitting the task are steps of their own, so `handedInAt` says the task is submitted and
+   * `handedInSessionID` stays null.
+   */
+  chatsHandedIn: optional(Schema.Literal("several")),
+  /**
+   * At a task that takes several chats, oldest first: the chats handed in so far, and once the task is submitted the
+   * chats it was submitted with. Absent at any other task, and from an older sidecar.
+   */
+  handedInChats: optional(Schema.Array(AssignmentHandedInChat)),
+  /** At such a task: submitting it asks the student for a reflection, which turning the assignment in cannot bring. */
+  submitNeedsReflection: optional(Schema.Literal(true)),
+  /** At such a task: once it is submitted, an AI summary of each chat is made for the teacher. */
+  submitMakesSummary: optional(Schema.Literal(true)),
+  /**
+   * At such a task not yet submitted: the viewer's own chats, by session, with something of theirs in them, that
+   * submitting the task leaves out: neither handed in nor shared into the group's chat. Absent when there is none.
+   */
+  chatsNotHandedIn: optional(Schema.Array(Schema.String)),
   /**
    * At group work, a Jolli Code task's group chat, where the group talks it over and asks its agent: null until a
    * member opens it (the first to open it makes it). Absent on any other task, and from a gateway that predates

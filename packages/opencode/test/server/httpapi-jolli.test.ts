@@ -917,6 +917,41 @@ describe("jolli HttpApi — an assignment", () => {
     }),
   )
 
+  const turnedIn = gatewayStub((call) =>
+    call.path.endsWith("/assignments/42/turn-in")
+      ? reply({
+          ...STUDENT_ASSIGNMENT,
+          id: 42,
+          progress: { ...STUDENT_ASSIGNMENT.progress, turnedInAt: "2026-10-22T10:00:00Z" },
+        })
+      : reply({}, 404),
+  )
+  signedInAs(turnedIn.fetch).live("turns an assignment in with the chats the student was shown, or with no body", () =>
+    Effect.gen(function* () {
+      const handIn = [{ partId: 42, chats: [{ attemptId: 3, throughSeq: 8 }] }]
+      const path = `${assignmentPath("7", "42")}/turn-in`
+      const sent = () => turnedIn.calls.filter((call) => call.path.endsWith("/turn-in"))
+
+      const several = yield* HttpClientRequest.post(path).pipe(
+        HttpClientRequest.bodyJson({ handIn }),
+        Effect.flatMap(HttpClient.execute),
+      )
+      expect(yield* several.json).toMatchObject({ status: "ok", assignment: { turnedIn: true } })
+      expect(sent().at(-1)?.body).toEqual({ handIn })
+
+      // One with no such task is turned in as it always was, whether the caller names none or sends nothing.
+      for (const request of [
+        HttpClientRequest.post(path),
+        yield* HttpClientRequest.post(path).pipe(HttpClientRequest.bodyJson({ handIn: [] })),
+      ]) {
+        const response = yield* HttpClient.execute(request)
+        expect(yield* response.json).toMatchObject({ status: "ok" })
+        expect(sent().at(-1)).not.toHaveProperty("body")
+      }
+      expect(sent()).toHaveLength(3)
+    }),
+  )
+
   /** ⚠ A 2XX THAT WOULD NOT DECODE WAS TURNED IN; it must not read as a refusal to try again. */
   const garbled = gatewayStub((call) => {
     if (call.path.endsWith("/turn-in")) return reply({ unexpected: true })

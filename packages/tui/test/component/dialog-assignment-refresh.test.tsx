@@ -156,6 +156,7 @@ test("an open modal follows hand-in, refusal refresh, and settlement without sta
     blocked: true,
     webOnly: false,
     taskChat: false,
+    ready: false,
     chatCalls: 0,
     legacyReads: 0,
     chatRefusal: undefined as "missing" | "revoked" | undefined,
@@ -195,7 +196,8 @@ test("an open modal follows hand-in, refusal refresh, and settlement without sta
       state.calls++
       state.active++
       state.maxActive = Math.max(state.maxActive, state.active)
-      const snapshot = answer(state.blocked, state.webOnly, state.taskChat)
+      const read = answer(state.blocked, state.webOnly, state.taskChat)
+      const snapshot = { ...read, assignment: { ...read.assignment, readyToTurnIn: state.ready } }
       if (state.hold) {
         state.hold = false
         await new Promise<void>((resolve) => {
@@ -368,6 +370,18 @@ test("an open modal follows hand-in, refusal refresh, and settlement without sta
     events.emit(toolCompleted("evt_after_close"))
     await wait(() => delivered.has("evt_after_close"))
     expect(state.calls).toBe(7)
+
+    // What backs out of a turn-in never reads "Turn in".
+    state.ready = true
+    dialog.replace(() => <DialogAssignmentTasks courseId="1" assignmentId="3" />)
+    await app.waitFor(() => app.captureCharFrame().includes("Every task is handed in"))
+    const turnInRow = app
+      .captureCharFrame()
+      .split("\n")
+      .findIndex((line) => line.includes("Every task is handed in"))
+    await app.mockMouse.click(30, turnInRow)
+    await app.waitFor(() => app.captureCharFrame().includes("Turn in Ordered practice?"))
+    expect(app.captureCharFrame()).toMatch(/Cancel +Confirm/)
   } finally {
     state.release?.()
     state.releaseChat?.()

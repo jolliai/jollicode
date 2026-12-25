@@ -22,6 +22,7 @@ import {
   handedInBy,
   taskLabel,
   toRead,
+  turnInHandIn,
   type TaskBinding,
 } from "@opencode-ai/core/jolli/assignment"
 import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
@@ -129,13 +130,14 @@ export async function readAssignment(
   return toRead(response?.data)
 }
 
-/** Turn an assignment in through the sidecar; the answer is the assignment as it then stands. */
-export async function turnIn(
-  client: ServerSDK["client"],
-  courseId: string,
-  assignmentId: string,
-): Promise<AssignmentRead> {
-  const response = await client.jolli.turnIn({ courseId, assignmentId }).catch(() => undefined)
+/**
+ * Turn an assignment in through the sidecar, as the student was shown it: the tasks it submits with it go in with the
+ * chats listed there. The answer is the assignment as it then stands.
+ */
+export async function turnIn(client: ServerSDK["client"], shown: Jolli.Assignment): Promise<AssignmentRead> {
+  const response = await client.jolli
+    .turnIn({ courseId: shown.courseId, assignmentId: shown.id, handIn: turnInHandIn(shown) })
+    .catch(() => undefined)
   const read = toRead(response?.data)
   if (read.status === "ok") refreshAssignments()
   return read

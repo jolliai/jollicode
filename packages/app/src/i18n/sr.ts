@@ -1316,12 +1316,25 @@ export const dict = {
     "Пошаљи поруку у бар једном опционом задатку пре него што предаш овај домаћи рад. Задатак се аутоматски рачуна као предат.",
   "dialog.assignment.turnIn.firstHandIn": "Предај бар један опциони задатак пре него што предаш овај домаћи рад.",
   "dialog.assignment.turnIn.optionalLeft": "Непредати опциони задаци — ако предаш сада, неће бити укључени:",
+  "dialog.assignment.turnIn.submits": "Предајом се предају и ови подзадаци:",
+  "dialog.assignment.turnIn.newerLeftOut": "Новије поруке које нису укључене: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Твоја непредата ћаскања која неће бити укључена: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "Предаје се и оно што је написано у групном ћаскању и сесије подељене у њему.",
+  "dialog.assignment.turnIn.summaries": "Након тога се прави AI резиме сваког ћаскања.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "За неке опционе подзадатке ћаскања су предата, али сами подзадаци нису. Предај бар један пре него што предаш овај задатак.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "За неке подзадатке ћаскања су предата, али се тражи и осврт. Предај их из једног од њихових ћаскања пре него што предаш овај задатак.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Непредати опциони подзадаци — ако предаш сада, њихова ћаскања неће бити укључена:",
   "dialog.assignment.task.web": "Урадите овај подзадатак на вебу",
   "dialog.assignment.task.elsewhere": "Започето на другом рачунару",
   "dialog.assignment.task.start": "Започни",
   "dialog.assignment.task.continue": "Настави",
   "dialog.assignment.task.open": "Отвори",
   "dialog.assignment.task.restart": "Почетак изнова",
+  "dialog.assignment.task.newChat": "Ново ћаскање",
+  "dialog.assignment.task.chatsHandedIn": "Предата ћаскања: {{count}}",
   "dialog.assignment.task.noProject": "Додајте пројекат у ком ћете започети подзадатак",
   "dialog.assignment.turnIn": "Предај",
   "dialog.assignment.turnedIn": "Предато",
@@ -1329,6 +1342,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Предати овај задатак? {{name}} може да га прегледа када буде предат.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Предај подзадатак — коначно, осим ако га наставник поново не отвори.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Предај ћаскање — не предаје подзадатак.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Предај задатак — ваш наставник може да га прегледа када буде предат.",
   "groupChat.preview.loading": "Отварање извора…",

@@ -1316,12 +1316,26 @@ export const dict = {
     "Pred odovzdaním tohto zadania pošli správu aspoň v jednej voliteľnej úlohe. Úloha sa automaticky započíta ako odovzdaná.",
   "dialog.assignment.turnIn.firstHandIn": "Pred odovzdaním tohto zadania odovzdaj aspoň jednu voliteľnú úlohu.",
   "dialog.assignment.turnIn.optionalLeft": "Neodovzdané voliteľné úlohy – ak odovzdáš teraz, nebudú zahrnuté:",
+  "dialog.assignment.turnIn.submits": "Odovzdaním sa odošlú aj tieto úlohy:",
+  "dialog.assignment.turnIn.newerLeftOut": "Nezahrnuté novšie správy: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Tvoje neodovzdané chaty, ktoré nebudú zahrnuté: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Odovzdá sa aj to, čo bolo napísané v skupinovom chate, a relácie v ňom zdieľané.",
+  "dialog.assignment.turnIn.summaries": "Potom sa vytvorí AI súhrn každého chatu.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Pri niektorých voliteľných úlohách sú odovzdané chaty, ale samotné úlohy odoslané nie sú. Pred odovzdaním tohto zadania odošli aspoň jednu.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Pri niektorých úlohách sú odovzdané chaty, ale vyžadujú aj reflexiu. Pred odovzdaním tohto zadania ich odošli z niektorého z ich chatov.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Neodoslané voliteľné úlohy – ak odovzdáš teraz, ich chaty nebudú zahrnuté:",
   "dialog.assignment.task.web": "Túto úlohu vypracujte na webe",
   "dialog.assignment.task.elsewhere": "Začaté na inom počítači",
   "dialog.assignment.task.start": "Začať",
   "dialog.assignment.task.continue": "Pokračovať",
   "dialog.assignment.task.open": "Otvoriť",
   "dialog.assignment.task.restart": "Začať odznova",
+  "dialog.assignment.task.newChat": "Nový chat",
+  "dialog.assignment.task.chatsHandedIn": "Odovzdané chaty: {{count}}",
   "dialog.assignment.task.noProject": "Pridajte projekt, v ktorom začnete úlohu",
   "dialog.assignment.turnIn": "Odovzdať",
   "dialog.assignment.turnedIn": "Odovzdané",
@@ -1329,6 +1343,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Odovzdať toto zadanie? Po odovzdaní ho môže {{name}} skontrolovať.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Odoslať úlohu — je to konečné, pokiaľ ju váš vyučujúci znova neotvorí.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Odovzdať chat — úloha sa tým neodošle.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Odovzdať zadanie — po odovzdaní ho môže váš vyučujúci skontrolovať.",
   "groupChat.preview.loading": "Otvára sa zdroj…",

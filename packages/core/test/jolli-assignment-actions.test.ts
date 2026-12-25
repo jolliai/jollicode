@@ -1,12 +1,17 @@
 import { describe, expect, test } from "bun:test"
 import type { Jolli } from "@opencode-ai/schema/jolli"
 import {
+  chatsWithTurnIn,
+  frozenShares,
+  holdsChats,
   isParticipation,
   firstHandInAction,
   needsFirstHandIn,
+  needsReflectionFirst,
   openOptionalTasks,
   participationSubmitted,
   participationWorkBlocked,
+  submitsWithTurnIn,
   taskActionsOf,
   taskStandingOf,
 } from "../src/jolli/assignment-actions"
@@ -202,5 +207,117 @@ describe("firstHandInAction", () => {
     expect(
       firstHandInAction({ ...assignment, tasks: [{ ...participation, handedInAt: "2026-10-26T01:00:00Z" }] }),
     ).toBeUndefined()
+  })
+})
+
+describe("a task that takes several chats", () => {
+  const several: Jolli.AssignmentTask = { ...task, chatsHandedIn: "several", handedInChats: [] }
+  const handedIn = {
+    sessionID: "practice",
+    attemptId: 2,
+    throughSeq: 20,
+    handedInAt: "2026-10-21T16:10:00Z",
+    title: null,
+    messageCount: 4,
+    newerMessages: 0,
+  }
+
+  test("takes another session beside the one here, until it is submitted", () => {
+    expect(taskActionsOf(assignment, several)).toMatchObject({ canContinue: true, canRestart: true, readOnly: false })
+    // A task that takes one chat is continued, never started again beside its session.
+    expect(taskActionsOf(assignment, task).canRestart).toBe(false)
+    expect(taskActionsOf(assignment, { ...several, handedInAt: "2026-10-26T01:00:00Z" })).toMatchObject({
+      canContinue: false,
+      canRestart: false,
+      readOnly: true,
+    })
+    expect(taskActionsOf(assignment, { ...several, orderWait: { taskId: 1, taskName: "Draft" } }).canRestart).toBe(
+      false,
+    )
+  })
+
+  test("is submitted by a turn-in only when required, not submitted and holding a chat", () => {
+    const withChat = { ...several, handedInChats: [handedIn] }
+
+    expect(submitsWithTurnIn(withChat)).toBe(true)
+    expect(submitsWithTurnIn(several)).toBe(false)
+    expect(submitsWithTurnIn({ ...withChat, optional: true })).toBe(false)
+    expect(submitsWithTurnIn({ ...withChat, owed: false })).toBe(false)
+    expect(submitsWithTurnIn({ ...withChat, handedInAt: "2026-10-26T01:00:00Z" })).toBe(false)
+    expect(submitsWithTurnIn({ ...task, handedInChats: [handedIn] })).toBe(false)
+    expect(needsReflectionFirst(withChat)).toBe(false)
+    expect(needsReflectionFirst({ ...withChat, submitNeedsReflection: true })).toBe(true)
+    expect(needsReflectionFirst({ ...several, submitNeedsReflection: true })).toBe(false)
+  })
+
+  test("holds chats until it is submitted, and is then submitted rather than handed in again", () => {
+    const withChat = { ...several, optional: true, handedInChats: [handedIn] }
+
+    expect(holdsChats(withChat)).toBe(true)
+    expect(holdsChats(several)).toBe(false)
+    expect(holdsChats({ ...withChat, handedInAt: "2026-10-26T01:00:00Z" })).toBe(false)
+    expect(holdsChats({ ...task, handedInChats: [handedIn] })).toBe(false)
+
+    // A classmate's chat may be in before the viewer began one of theirs.
+    expect(taskStandingOf({ ...withChat, local: null }).kind).toBe("in-progress")
+    expect(taskStandingOf({ ...several, local: null }).kind).toBe("not-started")
+    expect(taskStandingOf({ ...withChat, local: null, elsewhere: true }).kind).toBe("elsewhere")
+
+    expect(firstHandInAction({ ...assignment, tasks: [{ ...task, optional: true }, withChat] })).toBe("submit")
+    expect(firstHandInAction({ ...assignment, tasks: [{ ...several, optional: true }] })).toBe("hand-in")
+    expect(
+      firstHandInAction({
+        ...assignment,
+        tasks: [
+          { ...task, optional: true },
+          { ...withChat, workBlocked: true },
+        ],
+      }),
+    ).toBe("hand-in")
+  })
+
+  test("a task that holds chats and asks for a reflection is submitted before the turn-in", () => {
+    const reflecting = { ...several, handedInChats: [handedIn], submitNeedsReflection: true as const }
+    const nextOf = (...tasks: Jolli.AssignmentTask[]) => firstHandInAction({ ...assignment, tasks })
+
+    expect(nextOf(task, reflecting)).toBe("reflect")
+    // An optional one is the student's to submit or leave, the reflection with it.
+    expect(nextOf({ ...reflecting, optional: true })).toBe("submit")
+    expect(nextOf(task, { ...reflecting, workBlocked: true })).toBeUndefined()
+    expect(nextOf(task, { ...reflecting, handedInAt: "2026-10-26T01:00:00Z" })).toBeUndefined()
+    expect(nextOf(task, { ...reflecting, handedInChats: [] })).toBeUndefined()
+    expect(firstHandInAction({ ...assignment, turnedIn: true, tasks: [reflecting] })).toBeUndefined()
+  })
+
+  test("a turn-in takes the chats handed in, and leaves out what was written since and the chats that aren't", () => {
+    const chats = [handedIn, { ...handedIn, newerMessages: 5 }, { ...handedIn, newerMessages: null }]
+    expect(chatsWithTurnIn({ handedInChats: chats, chatsNotHandedIn: ["ses_b", "ses_c"] })).toEqual({
+      chats: 3,
+      newerMessages: 5,
+      notHandedIn: 2,
+    })
+    // One shared into the group's chat goes in as the group reads it, what was written since included.
+    const sharedCards = [{ sessionID: chats[1].sessionID, state: "live" as const }]
+    expect(chatsWithTurnIn({ handedInChats: chats, sharedCards }).newerMessages).toBe(0)
+    // Frozen, it goes in only up to the freeze: messages may be left out, so they are still counted.
+    const frozen = [{ ...sharedCards[0], state: "frozen" as const, frozenAt: "2099-01-01T00:00:00Z" }]
+    expect(chatsWithTurnIn({ handedInChats: chats, sharedCards: frozen }).newerMessages).toBe(5)
+    expect(chatsWithTurnIn(several)).toEqual({ chats: 0, newerMessages: 0, notHandedIn: 0 })
+  })
+
+  test("a chat not handed in goes in only up to its latest freeze, unless a card of it is live", () => {
+    const frozen = (sessionID: string, frozenAt: string) => ({ sessionID, state: "frozen" as const, frozenAt })
+    const sharedCards = [
+      frozen("ses_b", "2026-10-20T09:00:00Z"),
+      frozen("ses_b", "2026-10-22T09:00:00Z"),
+      frozen("ses_c", "2026-10-22T09:00:00Z"),
+      { sessionID: "ses_c", state: "live" as const },
+      frozen(handedIn.sessionID, "2026-10-22T09:00:00Z"),
+    ]
+    // The one handed in has its newer messages counted already.
+    expect(frozenShares({ handedInChats: [handedIn], sharedCards })).toEqual([
+      { sessionID: "ses_b", frozenAt: "2026-10-22T09:00:00Z" },
+    ])
+    expect(frozenShares({ handedInChats: [handedIn] })).toEqual([])
   })
 })

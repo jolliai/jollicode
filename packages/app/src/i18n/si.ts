@@ -1305,12 +1305,25 @@ export const dict: Record<string, string> = {
     "මෙම පැවරුම භාර දීමට පෙර අවම වශයෙන් එක් විකල්ප කාර්යයකවත් පණිවිඩයක් යවන්න. එම කාර්යය ස්වයංක්‍රීයව භාර දුන් ලෙස සැලකේ.",
   "dialog.assignment.turnIn.firstHandIn": "මෙම පැවරුම භාර දීමට පෙර අවම වශයෙන් එක් විකල්ප කාර්යයක්වත් භාර දෙන්න.",
   "dialog.assignment.turnIn.optionalLeft": "භාර නොදුන් විකල්ප කාර්ය — දැන් භාර දුන්නොත් මේවා ඇතුළත් නොවේ:",
+  "dialog.assignment.turnIn.submits": "භාර දීමේදී මෙම කාර්යයන් ද ඉදිරිපත් වේ:",
+  "dialog.assignment.turnIn.newerLeftOut": "ඇතුළත් නොවන අලුත් පණිවිඩ: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "භාර නොදුන්, ඇතුළත් නොවන ඔබේ කතාබහ: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "කණ්ඩායම් කතාබහේ ලියූ දේ සහ එහි බෙදාගත් සැසි ද භාර දෙනු ලැබේ.",
+  "dialog.assignment.turnIn.summaries": "ඉන්පසු එක් එක් කතාබහේ AI සාරාංශයක් සාදනු ලැබේ.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "සමහර විකල්ප කාර්යවල කතාබහ භාර දී ඇත, නමුත් කාර්ය ඉදිරිපත් කර නැත. මෙම පැවරුම භාර දීමට පෙර අවම වශයෙන් එකක්වත් ඉදිරිපත් කරන්න.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "සමහර කාර්යවල කතාබහ භාර දී ඇත, නමුත් ඒවාට ඉගෙනුම් ආවර්ජනයක් ද අවශ්‍ය වේ. මෙම පැවරුම භාර දීමට පෙර ඒවා ඒවායේ කතාබහකින් ඉදිරිපත් කරන්න.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "ඉදිරිපත් නොකළ විකල්ප කාර්ය — දැන් භාර දුන්නොත් ඒවායේ කතාබහ ඇතුළත් නොවේ:",
   "dialog.assignment.task.web": "මෙම කාර්යය වෙබයේ කරන්න",
   "dialog.assignment.task.elsewhere": "වෙනත් පරිගණකයක ආරම්භ කරන ලදී",
   "dialog.assignment.task.start": "අරඹන්න",
   "dialog.assignment.task.continue": "දිගටම කරන්න",
   "dialog.assignment.task.open": "විවෘත කරන්න",
   "dialog.assignment.task.restart": "යළි අරඹන්න",
+  "dialog.assignment.task.newChat": "නව කතාබහක්",
+  "dialog.assignment.task.chatsHandedIn": "භාර දුන් කතාබහ: {{count}}",
   "dialog.assignment.task.noProject": "කාර්යයක් ආරම්භ කිරීමට ව්‍යාපෘතියක් එක් කරන්න",
   "dialog.assignment.turnIn": "භාර දෙන්න",
   "dialog.assignment.turnedIn": "භාර දෙන ලදී",
@@ -1318,6 +1331,7 @@ export const dict: Record<string, string> = {
   "dialog.assignment.turnIn.confirm.named": "මෙම පැවරුම භාර දෙන්නද? භාර දුන් පසු {{name}} හට එය සමාලෝචනය කළ හැක.",
   "settings.permissions.tool.jolli_submit_task.description":
     "කාර්යය ඉදිරිපත් කරන්න — ඔබේ ගුරුවරයා එය නැවත විවෘත නොකරන්නේ නම් අවසාන වේ.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "කතාබහ භාර දෙන්න — කාර්යය ඉදිරිපත් නොකෙරේ.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "පැවරුම භාර දෙන්න — භාර දුන් පසු ඔබේ ගුරුවරයාට එය සමාලෝචනය කළ හැක.",
   "groupChat.preview.loading": "යොමුව විවෘත කරමින්…",

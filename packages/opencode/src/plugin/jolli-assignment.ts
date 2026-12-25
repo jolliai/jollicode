@@ -5,7 +5,11 @@
  * it would keep, shows exactly that in the permission request, and hands in only once the student
  * approves. The model chooses when to ask; it cannot choose what is handed in, nor answer for them —
  * `session/tools.ts` puts an "ask" rule after every other, and both renderers refuse to auto-approve
- * these two permissions.
+ * these permissions.
+ *
+ * ⚠ AT A TASK THAT TAKES SEVERAL CHATS, HANDING IN A CHAT AND SUBMITTING THE TASK ARE TWO STEPS. Handing in a chat lets
+ * the teacher read it up to there and leaves the task open; submitting the task hands in every chat as it was last
+ * handed in, and finishes it. Each asks the student on its own.
  *
  * ⚠ ONLY IN A TASK'S OWN SESSION. `session/tools.ts` offers the tools nowhere else, a child session
  * included; the binding read here is the second check, and the gateway, which knows which session the
@@ -15,40 +19,58 @@
  * next step; the tool returns that sentence as its output so the agent can say it, and keep talking.
  * The same goes for the student declining: nothing was handed in, and the chat goes on.
  */
-import type { Hooks, PluginInput } from "@opencode-ai/plugin"
+import type { Hooks, PluginInput, ToolContext } from "@opencode-ai/plugin"
 import { tool } from "@opencode-ai/plugin"
 import {
   failureOf,
   fetchStudentAssignment,
   handIn,
+  handInChat,
   JolliApiError,
   previewHandIn,
+  previewHandInChat,
+  previewSubmitChats,
   scopedRequest,
+  submitChats,
   turnInAssignment,
+  type HandInChatPreview,
   type GatewayRequest,
   type StudentAssignment,
+  type StudentAssignmentAgentPart,
+  type StudentAssignmentPart,
 } from "@opencode-ai/core/jolli/api"
 import {
   assignmentApprovalKey,
+  HAND_IN_CHAT_PERMISSION,
   HAND_IN_ELSEWHERE,
+  handInChatLines,
   handInLines,
   isAgentPart,
   projectAssignment,
   requiresExplicitSubmit,
   SUBMIT_TASK_PERMISSION,
+  submitChatsLines,
   taskApprovalKey,
   taskBindingOf,
   TURN_IN_PERMISSION,
   turnInBlocker,
+  turnInHandIn,
   turnInLines,
 } from "@opencode-ai/core/jolli/assignment"
-import { openOptionalTasks, taskMention } from "@opencode-ai/core/jolli/assignment-actions"
+import {
+  holdsChats,
+  needsReflectionFirst,
+  openOptionalTasks,
+  submitsWithTurnIn,
+  taskMention,
+} from "@opencode-ai/core/jolli/assignment-actions"
 import { JolliAssignmentCache } from "@opencode-ai/core/jolli/assignment-cache"
 import { courseBindingOf } from "@opencode-ai/core/jolli/binding"
+import { assignmentViewer } from "@opencode-ai/core/jolli/group-chat"
 import { parseCourseBinding, type OrgScope } from "@opencode-ai/core/jolli/org-scoped-id"
 import { JolliSession } from "@opencode-ai/core/jolli/session"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
-import { Effect } from "effect"
+import { type Duration, Effect } from "effect"
 import { FetchHttpClient } from "effect/unstable/http"
 import type { EffectBridge } from "@/effect/bridge"
 import { Git } from "@/git"
@@ -61,8 +83,9 @@ const NOT_A_TASK =
 
 /** What each tool does, as its sentences to the student name it. */
 const HAND_IN = { noun: "hand-in", done: "handed in" } as const
+const SUBMIT = { noun: "submit", done: "submitted" } as const
 const TURN_IN = { noun: "turn-in", done: "turned in" } as const
-type Act = typeof HAND_IN | typeof TURN_IN
+type Act = typeof HAND_IN | typeof SUBMIT | typeof TURN_IN
 
 const unreachable = (act: Act) => `Jolli couldn't be reached, so nothing was ${act.done}. Try again in a minute.`
 const declined = (act: Act) =>
@@ -78,6 +101,50 @@ const unconfirmed = (act: Act) =>
 const handedInByClassmate = (name: string | null | undefined) =>
   `The task was already handed in for the group by ${name || "another member of the group"}, from their own session, so this session was not handed in as the group's work. Tell the student, and that their teacher can reopen the task if this session should be handed in instead. Don't call this tool again.`
 
+/** A group's task that takes several chats, submitted by a classmate while this student's own submit had no answer. */
+const submittedByClassmate = (name: string | null | undefined) =>
+  `The task was already submitted for the group by ${name || "another member of the group"}, so this student's submit didn't go in, nor any reflection given with it. Tell the student, and that their teacher can reopen the task if something should be added. Don't call this tool again.`
+
+/** A task submitted while this chat's hand-in had no answer, without what the hand-in would have added. */
+const submittedMeanwhile = (name: string | null | undefined) =>
+  `Nothing was handed in. The task was submitted${name ? ` by ${name}` : ""} before this chat's hand-in went through, so it takes no more chats, and this chat as it stands now isn't in it. Tell the student, and that their teacher can reopen the task if it should be added. Don't call this tool again.`
+
+/** A participation task: its first message submits it, so there is nothing to hand in and nothing to submit. */
+const COUNTS_ON_ITS_OWN =
+  "Nothing to turn in. This task counts as submitted when you send your first message. You can keep working until the assignment is turned in or its work window closes."
+
+/** Whether a part takes several chats: handing in a chat and submitting the task are then two steps. */
+function takesSeveral(part: StudentAssignmentPart | undefined): part is StudentAssignmentAgentPart {
+  return part !== undefined && isAgentPart(part) && part.chatsHandedIn === "several"
+}
+
+/** The chats a task that takes several was submitted with, once it is; a participation receipt is no submit. */
+function submittedChats(part: StudentAssignmentAgentPart) {
+  return part.submission && part.submission.completionKind !== "participation" ? part.submission.chats : undefined
+}
+
+/**
+ * How a part stands once this session's chat was handed in up to where `preview` ended it: whether the chat is in up to
+ * there, how many are, and whether the task is submitted with them by now. A later copy of the chat holds all this one
+ * would, and the gateway keeps it over an earlier hand-in that arrives after it.
+ *
+ * ⚠ `replacedStands`: NOT WHEN THAT COPY IS THE ONE THIS HAND-IN WAS TO REPLACE. The student undid the end of the chat,
+ * so it now ends before its own earlier copy, which holds what they undid. Still there, it says nothing landed.
+ */
+function handedInStanding(part: StudentAssignmentAgentPart, sessionID: string, preview: HandInChatPreview) {
+  const attempt = part.attempts.find((item) => item.conversationId === sessionID)
+  const submitted = submittedChats(part)
+  const chats = submitted ?? part.handedInChats ?? []
+  const copy = chats.find((chat) => chat.attemptId === attempt?.id)
+  return {
+    landed: copy !== undefined && copy.throughSeq >= preview.throughSeq,
+    replacedStands:
+      copy !== undefined && copy.throughSeq > preview.throughSeq && copy.throughSeq === preview.replaces?.throughSeq,
+    count: chats.length,
+    submitted: submitted !== undefined,
+  }
+}
+
 /** What a tool needs of the session it runs in: its course, its task, and when it started. */
 type TaskSession = {
   /** The course as the session is bound to it, an org-scoped id: what approvals and kept copies are filed under. */
@@ -92,7 +159,11 @@ type TaskSession = {
 
 export async function JolliAssignmentPlugin(
   _input: PluginInput,
-  options: { bridge: EffectBridge.Shape },
+  options: {
+    bridge: EffectBridge.Shape
+    /** How long the gateway is given to finish a write it didn't answer, before it is asked a second time. */
+    settle?: Duration.Input
+  },
 ): Promise<Hooks> {
   const run = <A>(effect: Effect.Effect<A, never, Session.Service | JolliSession.Service | Git.Service>) =>
     options.bridge.promise(effect)
@@ -130,6 +201,17 @@ export async function JolliAssignmentPlugin(
         const jolli = yield* JolliSession.Service
         const request = yield* jolli.request()
         return request && scopedRequest(request, task.course.org)
+      }).pipe(Effect.catchCause(() => Effect.succeed(undefined))),
+    )
+  }
+
+  /** The signed-in student's id, which tells their own submit from a classmate's; undefined when it can't be read. */
+  function viewer(request: GatewayRequest) {
+    return run(
+      Effect.gen(function* () {
+        const jolli = yield* JolliSession.Service
+        const current = yield* jolli.current()
+        return yield* Effect.promise(() => assignmentViewer(request, current?.subject))
       }).pipe(Effect.catchCause(() => Effect.succeed(undefined))),
     )
   }
@@ -196,13 +278,35 @@ export async function JolliAssignmentPlugin(
   }
 
   /**
+   * The assignment after a write whose answer never came. The gateway may still be at it when the call gives up, so a
+   * read that doesn't show the write is made once more after a pause, and the later one counts.
+   */
+  async function rereadFor(
+    request: GatewayRequest,
+    task: TaskSession,
+    shows: (now: StudentAssignment, part: StudentAssignmentPart | undefined) => boolean,
+  ) {
+    const now = await reread(request, task)
+    if (
+      !now ||
+      shows(
+        now,
+        now.parts.find((item) => String(item.id) === task.partId),
+      )
+    )
+      return now
+    await run(Effect.sleep(options.settle ?? "4 seconds"))
+    return reread(request, task)
+  }
+
+  /**
    * A HAND-IN WHOSE ANSWER NEVER CAME, SETTLED BY READING THE ASSIGNMENT AGAIN: the hand-in's result
    * when the task's submission is now this session, `classmate` when another member's own session was
    * handed in for the group, undefined when neither, "unknown" when the read fails too — and then the
    * sidecar's copy is dropped, so the student's own look is fresh.
    */
   async function settleHandIn(request: GatewayRequest, task: TaskSession, sessionID: string) {
-    const now = await reread(request, task)
+    const now = await rereadFor(request, task, (_, part) => part?.submission !== null)
     if (!now) {
       JolliAssignmentCache.forget(request.identity, task.courseId, task.assignmentId)
       return "unknown" as const
@@ -222,11 +326,187 @@ export async function JolliAssignmentPlugin(
     return { part, owedCount: now.progress.partsTotal - now.progress.partsSubmitted, now }
   }
 
+  /**
+   * A write whose answer never came, settled by reading the assignment again: the task's part as it now stands. When
+   * that read fails too, undefined, and the sidecar's copy is dropped so the student's own look is fresh.
+   */
+  async function partNow(
+    request: GatewayRequest,
+    task: TaskSession,
+    shows: (part: StudentAssignmentPart | undefined) => boolean,
+  ) {
+    const now = await rereadFor(request, task, (_, part) => shows(part))
+    if (!now) {
+      JolliAssignmentCache.forget(request.identity, task.courseId, task.assignmentId)
+      return undefined
+    }
+    return {
+      part: now.parts.find((item) => String(item.id) === task.partId),
+      owedCount: now.progress.partsTotal - now.progress.partsSubmitted,
+      now,
+    }
+  }
+
+  /**
+   * WHAT A CONFIRMED HAND-IN TELLS THE MODEL: what went in, and what is left of the assignment.
+   *
+   * The hand-in answers only the required count. Once none is left the model offers the turn-in, so it is told which
+   * optional tasks that leaves out, read after the hand-in: the read before may be minutes old by now. A required task
+   * that takes several chats counts until it is submitted, yet with chats handed in the turn-in submits it: it is told
+   * apart too, or the model would send the student back to it. Read only when the earlier read shows such a task
+   * besides this one, or could not tell; a read that fails leaves the note out rather than guessing. This task is
+   * never named, in case the read lags the hand-in. A task added during approval may be missed here; the fresh turn-in
+   * preview remains the fallback, so ordinary hand-ins need not make another request.
+   */
+  async function handedInOutput(input: {
+    request: GatewayRequest
+    task: TaskSession
+    /** The assignment as it was read before the student was asked, when it could be. */
+    current: StudentAssignment | undefined
+    result: { part: StudentAssignmentAgentPart; owedCount: number; now: StudentAssignment | undefined }
+    assignmentTitle: string
+    /** "Handed in Lab 4 · Task 2": the title, and what the output opens with. */
+    said: string
+    abort: AbortSignal
+  }) {
+    const { request, task, result } = input
+    // Publish the confirmed hand-in before an advisory read can delay or interrupt the tool.
+    JolliAssignmentCache.handedIn(request.identity, task.courseId, task.assignmentId, result.part, Date.now())
+    const others = (value: StudentAssignment) =>
+      projectAssignment({ id: task.courseId, code: "" }, value, new Map(), Date.now()).tasks.filter(
+        (item) => item.partId !== task.partId,
+      )
+    const mayMatter = (value: StudentAssignment) =>
+      result.owedCount === 0
+        ? openOptionalTasks({ tasks: others(value) }).length > 0
+        : others(value).some(
+            (item) => item.owed && !item.optional && item.chatsHandedIn === "several" && !item.handedInAt,
+          )
+    const after =
+      !input.current || mayMatter(input.current)
+        ? (result.now ?? (await reread(request, task, input.abort)))
+        : undefined
+    // The hand-in's own part is laid over the read, which may lag it, and the list is dropped either way.
+    if (after) {
+      JolliAssignmentCache.keep(request.identity, task.courseId, after, Date.now())
+      JolliAssignmentCache.handedIn(request.identity, task.courseId, task.assignmentId, result.part, Date.now())
+    }
+    const left = after ? others(after) : []
+    const optional = openOptionalTasks({ tasks: left })
+    const skipped =
+      optional.length > 0
+        ? ` Optional, not ${optional.some(holdsChats) ? "submitted" : "handed in"}: ${optional.map(taskMention).join("; ")}. They are not needed to turn in. Turning in now leaves them out.`
+        : ""
+    const reflecting = left.filter(needsReflectionFirst)
+    const goesIn = left.filter((item) => submitsWithTurnIn(item) && !needsReflectionFirst(item))
+    const submits =
+      goesIn.length > 0
+        ? ` Turning the assignment in also submits, with the chats handed in there: ${goesIn.map(taskMention).join("; ")}.`
+        : ""
+    const reflect =
+      reflecting.length > 0
+        ? ` To submit from its own chat, since it asks for a reflection: ${reflecting.map(taskMention).join("; ")}.`
+        : ""
+    const owedCount = Math.max(0, result.owedCount - goesIn.length)
+    return {
+      title: input.said,
+      output:
+        owedCount === 0
+          ? `${input.said}. No required tasks are left to hand in for ${input.assignmentTitle}: ask the student whether to turn the whole assignment in now.${submits}${skipped}`
+          : `${input.said}. ${owedCount} required ${owedCount === 1 ? "task is" : "tasks are"} still to hand in for ${input.assignmentTitle}.${reflect}${submits}`,
+      metadata: { owedCount },
+    }
+  }
+
+  /**
+   * SUBMITTING A TASK THAT TAKES SEVERAL CHATS: every chat as it was last handed in, and the task's one reflection.
+   * Its preview cuts no chat and writes no summary; the summaries are made after the submit.
+   */
+  async function submitSeveral(input: {
+    request: GatewayRequest
+    task: TaskSession
+    current: StudentAssignment
+    part: StudentAssignmentAgentPart
+    reflection: string | undefined
+    context: ToolContext
+  }) {
+    const { request, task, context } = input
+    if (submittedChats(input.part))
+      return "Nothing was submitted. This task is already submitted, so it takes no more chats unless the teacher reopens it. Tell the student."
+    if ((input.part.handedInChats ?? []).length === 0)
+      return "Nothing was submitted. No chat is handed in at this task yet, so there is nothing to submit. Hand in a chat first with jolli_hand_in_chat when the student asks, then submit the task."
+    if (context.abort.aborted) return stopped(SUBMIT)
+    const ids = {
+      courseId: task.course.id,
+      assignmentId: Number(task.assignmentId),
+      partId: Number(task.partId),
+      publicSessionId: context.sessionID,
+      ...(input.reflection === undefined ? {} : { reflection: input.reflection }),
+    }
+    const preview = await call(
+      request,
+      previewSubmitChats(request, ids).pipe(Effect.provide(FetchHttpClient.layer)),
+      SUBMIT,
+    )
+    if (!preview.ok) return preview.told
+    if (context.abort.aborted) return stopped(SUBMIT)
+
+    const refused = await asked(SUBMIT, () =>
+      context.ask({
+        permission: SUBMIT_TASK_PERMISSION,
+        patterns: submitChatsLines(preview.value, input.part, context.sessionID),
+        always: [taskApprovalKey(task.courseId, task.assignmentId, task.partId)],
+        metadata: {
+          courseId: task.courseId,
+          assignmentId: task.assignmentId,
+          partId: task.partId,
+          // What tells a prompt this submits a task's chats, not one chat.
+          chats: preview.value,
+        },
+      }),
+    )
+    if (refused !== undefined) return refused
+    if (context.abort.aborted) return stopped(SUBMIT)
+
+    const sent = await call(
+      request,
+      submitChats(request, ids, preview.value).pipe(Effect.provide(FetchHttpClient.layer)),
+      SUBMIT,
+      true,
+    )
+    if (!sent.ok && !sent.unsure) return sent.told
+    const answered = sent.ok
+      ? { ...sent.value, now: undefined }
+      : await partNow(request, task, (part) => part?.submission !== null)
+    if (!answered) return unconfirmed(SUBMIT)
+    const part = answered.part
+    const chats = takesSeveral(part) ? submittedChats(part) : undefined
+    if (!takesSeveral(part) || !chats) return unreachable(SUBMIT)
+    // At group work, a submit with no answer may have lost to a classmate's, which the task then reads as submitted by.
+    if (answered.now?.group) {
+      const viewerId = await viewer(request)
+      JolliAssignmentCache.keep(request.identity, task.courseId, answered.now, Date.now())
+      if (viewerId === undefined) return unconfirmed(SUBMIT)
+      if (part.submission?.submittedBy !== viewerId) return submittedByClassmate(part.submission?.submittedByName)
+    }
+    const name = `${preview.value.assignmentTitle} · ${preview.value.taskTitle}`
+    return handedInOutput({
+      request,
+      task,
+      current: input.current,
+      result: { part, owedCount: answered.owedCount, now: answered.now },
+      assignmentTitle: preview.value.assignmentTitle,
+      said: `Submitted ${name} with ${chats.length} ${chats.length === 1 ? "chat" : "chats"}`,
+      abort: context.abort,
+    })
+  }
+
   return {
     tool: {
       [SUBMIT_TASK_PERMISSION]: tool({
         description: [
           "Hand in this assignment task: this chat up to now, with what the task asks for, for the student's teacher to review.",
+          "At a task that takes several chats, it submits the task instead: every chat handed in goes in as it was last handed in, and the task takes no more. Hand in a chat with jolli_hand_in_chat while the student is still working, and submit only when they say they are done.",
           "Call it only when the student asks to hand the task in. Handing in is final unless their teacher reopens it.",
           "If the task asks for a reflection, ask the student the reflection question in the chat first, in your own message (never with the question tool), and wait for their answer. Pass their answer exactly as they typed it, or one passage of it, in `reflection` — never your own words.",
           "Call this tool on its own, not alongside other tools that ask for permission. The student sees exactly what will be handed in and approves it.",
@@ -252,8 +532,10 @@ export async function JolliAssignmentPlugin(
           const part = current?.parts.find((part) => String(part.id) === task.partId)
           if (current) JolliAssignmentCache.keep(request.identity, task.courseId, current, Date.now())
           if (part && isAgentPart(part) && !requiresExplicitSubmit(part)) {
-            return "Nothing to turn in. This task counts as submitted when you send your first message. You can keep working until the assignment is turned in or its work window closes."
+            return COUNTS_ON_ITS_OWN
           }
+          if (current && takesSeveral(part))
+            return submitSeveral({ request, task, current, part, reflection: args.reflection, context })
           if (context.abort.aborted) return stopped(HAND_IN)
           const report = await project(task, context.directory)
           const ids = {
@@ -304,44 +586,115 @@ export async function JolliAssignmentPlugin(
           if (result === "unknown") return unconfirmed(HAND_IN)
           if (result === undefined) return unreachable(HAND_IN)
           if ("kind" in result) return handedInByClassmate(result.name)
-          // Publish the confirmed hand-in before an advisory read can delay or interrupt the tool.
-          JolliAssignmentCache.handedIn(request.identity, task.courseId, task.assignmentId, result.part, Date.now())
-          const name = `${preview.value.assignmentTitle} · ${preview.value.taskTitle}`
-          // The hand-in answers only the required count. Once none is left the model offers the turn-in, so
-          // it is told which optional tasks that leaves out, read after the hand-in: the read before may be
-          // minutes old by now. Read only when that one shows such a task besides this one, or could not
-          // tell; a read that fails leaves the note out rather than guessing. This task is never named, in
-          // case the read lags the hand-in. A task added during approval may be missed here; the fresh
-          // turn-in preview remains the fallback, so ordinary hand-ins need not make another request.
-          const open = (value: StudentAssignment) =>
-            openOptionalTasks(projectAssignment({ id: task.courseId, code: "" }, value, new Map(), Date.now())).filter(
-              (item) => item.partId !== task.partId,
-            )
-          const mayLeave = result.owedCount === 0 && (!current || open(current).length > 0)
-          const after = mayLeave ? (result.now ?? (await reread(request, task, context.abort))) : undefined
-          // The hand-in's own part is laid over the read, which may lag it, and the list is dropped either way.
-          if (after) {
-            JolliAssignmentCache.keep(request.identity, task.courseId, after, Date.now())
-            JolliAssignmentCache.handedIn(request.identity, task.courseId, task.assignmentId, result.part, Date.now())
+          return handedInOutput({
+            request,
+            task,
+            current,
+            result,
+            assignmentTitle: preview.value.assignmentTitle,
+            said: `Handed in ${preview.value.assignmentTitle} · ${preview.value.taskTitle}`,
+            abort: context.abort,
+          })
+        },
+      }),
+      [HAND_IN_CHAT_PERMISSION]: tool({
+        description: [
+          "At an assignment task that takes several chats, hand in this chat up to now, for the student's teacher. It does not submit the task, and handing the same chat in again replaces its earlier copy.",
+          "Call it only when the student asks to hand this chat in. Call this tool on its own, not alongside other tools that ask for permission. The student sees exactly what will be handed in and approves it.",
+          "If the result says nothing was handed in, tell the student why in your own words, with the next step it gives.",
+          "Never tell the student a chat is handed in unless this tool's result or the task's own notes say so.",
+        ].join("\n"),
+        args: {},
+        async execute(_args, context) {
+          const task = await taskSessionOf(context.sessionID)
+          if (!task) return NOT_A_TASK
+          const request = await gateway(task)
+          if (!request) return unreachable(HAND_IN)
+          // A cached tool list may predate a teacher's change: the task as it stands now decides.
+          const current = await reread(request, task)
+          const part = current?.parts.find((part) => String(part.id) === task.partId)
+          if (current) JolliAssignmentCache.keep(request.identity, task.courseId, current, Date.now())
+          if (part && isAgentPart(part) && !requiresExplicitSubmit(part)) return COUNTS_ON_ITS_OWN
+          // A task no longer there is left to the gateway, which says so.
+          if (part && !takesSeveral(part))
+            return "Nothing was handed in. This task takes one chat, which is handed in by submitting the task. Use jolli_submit_task when the student asks to hand it in."
+          if (takesSeveral(part) && submittedChats(part))
+            return "Nothing was handed in. This task is already submitted, so it takes no more chats unless the teacher reopens it. Tell the student."
+          if (context.abort.aborted) return stopped(HAND_IN)
+          const report = await project(task, context.directory)
+          const ids = {
+            courseId: task.course.id,
+            assignmentId: Number(task.assignmentId),
+            partId: Number(task.partId),
+            publicSessionId: context.sessionID,
+            ...(report === undefined ? {} : { project: report }),
           }
-          const optional = after ? open(after).map(taskMention) : []
-          const skipped =
-            optional.length > 0
-              ? ` Optional, not handed in: ${optional.join("; ")}. They are not needed to turn in. Turning in now leaves them out.`
-              : ""
+          const preview = await call(
+            request,
+            previewHandInChat(request, ids).pipe(Effect.provide(FetchHttpClient.layer)),
+            HAND_IN,
+          )
+          if (!preview.ok) return preview.told
+          if (context.abort.aborted) return stopped(HAND_IN)
+
+          const refused = await asked(HAND_IN, () =>
+            context.ask({
+              permission: HAND_IN_CHAT_PERMISSION,
+              // A task that couldn't be read is taken to show the teacher the chat: never less than it may.
+              patterns: handInChatLines(
+                preview.value,
+                takesSeveral(part) ? part.turnIn : { transcript: true, summary: false },
+              ),
+              always: [taskApprovalKey(task.courseId, task.assignmentId, task.partId)],
+              metadata: {
+                courseId: task.courseId,
+                assignmentId: task.assignmentId,
+                partId: task.partId,
+                preview: preview.value,
+              },
+            }),
+          )
+          if (refused !== undefined) return refused
+          if (context.abort.aborted) return stopped(HAND_IN)
+
+          const handed = await call(
+            request,
+            handInChat(request, ids, preview.value).pipe(Effect.provide(FetchHttpClient.layer)),
+            HAND_IN,
+            true,
+          )
+          if (!handed.ok && !handed.unsure) return handed.told
+          const landedIn = (part: StudentAssignmentAgentPart) => {
+            const standing = handedInStanding(part, context.sessionID, preview.value)
+            return standing.landed && (handed.ok || !standing.replacedStands)
+          }
+          const answered = handed.ok
+            ? { ...handed.value, now: undefined }
+            : await partNow(request, task, (part) => !takesSeveral(part) || !!submittedChats(part) || landedIn(part))
+          if (!answered) return unconfirmed(HAND_IN)
+          if (answered.now) JolliAssignmentCache.keep(request.identity, task.courseId, answered.now, Date.now())
+          if (!takesSeveral(answered.part)) return unreachable(HAND_IN)
+          const standing = handedInStanding(answered.part, context.sessionID, preview.value)
+          const by = answered.part.submission?.submittedByName
+          const landed = landedIn(answered.part)
+          if (!landed && standing.submitted) return submittedMeanwhile(by)
+          if (!landed) return handed.ok ? unconfirmed(HAND_IN) : unreachable(HAND_IN)
+          JolliAssignmentCache.handedIn(request.identity, task.courseId, task.assignmentId, answered.part, Date.now())
+          const name = `${preview.value.assignmentTitle} · ${preview.value.taskTitle}`
+          const read = answered.part.turnIn.transcript ? ": the teacher can read it up to this point" : ""
           return {
-            title: `Handed in ${name}`,
-            output:
-              result.owedCount === 0
-                ? `Handed in ${name}. No required tasks are left to hand in for ${preview.value.assignmentTitle}: ask the student whether to turn the whole assignment in now.${skipped}`
-                : `Handed in ${name}. ${result.owedCount} required ${result.owedCount === 1 ? "task is" : "tasks are"} still to hand in for ${preview.value.assignmentTitle}.`,
-            metadata: { owedCount: result.owedCount },
+            title: `Handed in this chat for ${name}`,
+            output: standing.submitted
+              ? `This chat is handed in for ${name}, up to here${read}. The task has been submitted since${by ? ` by ${by}` : ""}, with this chat in it. Chats it was submitted with: ${standing.count}. It takes no more unless the teacher reopens it: tell the student.`
+              : `This chat is handed in for ${name}, up to here${read}. The task is not submitted. Chats handed in at this task: ${standing.count}. Submit the task with jolli_submit_task only when the student says they are done.`,
+            metadata: { chatsHandedIn: standing.count },
           }
         },
       }),
       [TURN_IN_PERMISSION]: tool({
         description: [
           "Turn in the assignment this chat's task belongs to, for the student's teacher to review. It needs every required task handed in first; optional tasks need not be.",
+          "A required task that takes several chats, with chats handed in, is submitted by the turn-in itself, unless it asks for a reflection: that one is submitted from its own chat first.",
           "Call it only after the student said yes to turning the assignment in. The student sees what will be turned in and approves it.",
           "If the result says nothing was turned in, tell the student why in your own words, with the next step it gives.",
         ].join("\n"),
@@ -367,7 +720,8 @@ export async function JolliAssignmentPlugin(
           const refused = await asked(TURN_IN, () =>
             context.ask({
               permission: TURN_IN_PERMISSION,
-              patterns: turnInLines(assignment),
+              // This chat's own task may go in without this chat: the lines say so.
+              patterns: turnInLines(assignment, undefined, { partId: task.partId, sessionID: context.sessionID }),
               always: [assignmentApprovalKey(task.courseId, task.assignmentId)],
               metadata: { courseId: task.courseId, assignmentId: task.assignmentId, assignment },
             }),
@@ -380,13 +734,17 @@ export async function JolliAssignmentPlugin(
             turnInAssignment(request, {
               courseId: task.course.id,
               assignmentId: Number(task.assignmentId),
+              // The tasks the student saw listed as submitted with this turn-in, at the chats shown.
+              handIn: turnInHandIn(assignment),
             }).pipe(Effect.provide(FetchHttpClient.layer)),
             TURN_IN,
             true,
           )
           if (!turned.ok && !turned.unsure) return turned.told
           // A turn-in whose answer never came is settled the same way: read the assignment again.
-          const now = turned.ok ? turned.value : await reread(request, task)
+          const now = turned.ok
+            ? turned.value
+            : await rereadFor(request, task, (assignment) => assignment.progress.turnedInAt !== null)
           if (!now) {
             JolliAssignmentCache.forget(request.identity, task.courseId, task.assignmentId)
             return unconfirmed(TURN_IN)
