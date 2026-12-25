@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import type { CatalogModel, StudentAssignment } from "@opencode/jolli/gateway-wire"
 import type { Jolli } from "@opencode/schema/jolli"
-import { Effect } from "effect"
+import { DateTime, Effect } from "effect"
+import type { VerifiedTask } from "../../../src/plugin/jolli/course-task-binding"
 import {
   assignmentFromGateway,
   courseTaskChoices,
@@ -134,6 +135,80 @@ describe("course task picker", () => {
     expect(await asked()).toEqual(["ses_ana", "ses_ben"])
   })
 
+  test("names a chat left out by its session's own title, never by the one it was created with", async () => {
+    const read: StudentAssignment = {
+      id: 3,
+      courseId: 42,
+      title: "Practice",
+      description: "",
+      opensAt: null,
+      dueAt: null,
+      stopAtDue: false,
+      status: "published",
+      progress: { state: "in_progress", partsSubmitted: 0, partsTotal: 1, turnedInAt: null },
+      authorName: null,
+      parts: [
+        {
+          id: 5,
+          assistantId: 7,
+          assistantName: "Tutor",
+          assistantBlurb: "",
+          assistantStatus: "live",
+          turnIn: { transcript: true, summary: false, reflection: false },
+          reflectionPrompt: null,
+          workedIn: "jolli_code",
+          chatsHandedIn: "several",
+          handedInChats: [],
+          attempts: ["ses_named", "ses_unnamed", "ses_elsewhere"].map((conversationId, index) => ({
+            id: index + 1,
+            conversationId,
+            countedAt: "2026-10-12T10:00:00Z",
+          })),
+          submission: null,
+          owed: true,
+        },
+      ],
+    }
+    const course: Jolli.Course = {
+      id: "42",
+      code: "CS",
+      title: "Practice",
+      kind: "code",
+      accent: 1,
+      assistantIds: ["7"],
+      status: "published",
+      entryState: "open",
+      endsOn: null,
+    }
+    const titles: Record<string, string> = {
+      ses_named: "Plan",
+      ses_unnamed: "New session - 2026-10-12T10:00:00.000Z",
+    }
+    const verified = (id: string) =>
+      Effect.succeed(
+        titles[id] === undefined
+          ? undefined
+          : // SAFETY: the projection reads only these fields of a verified session.
+            ({
+              proof: { courseId: "42" },
+              target: { courseId: 42, assignmentId: 3, partId: 5 },
+              session: {
+                location: { directory: "/work" },
+                time: { updated: DateTime.makeUnsafe(NOW) },
+                title: titles[id],
+              },
+            } as unknown as VerifiedTask),
+      )
+
+    const projected = await Effect.runPromise(assignmentFromGateway(read, course, NOW, verified))
+
+    expect(projected.tasks[0]?.chatsLeftOut).toEqual([
+      { sessionID: "ses_named", title: "Plan" },
+      { sessionID: "ses_unnamed" },
+      { sessionID: "ses_elsewhere" },
+    ])
+  })
+
   test("each startable task says where it stands, and a practice task with a session may restart", () => {
     const choices = courseTaskChoices(
       assignment([
@@ -148,6 +223,45 @@ describe("course task picker", () => {
     expect(choices.map((choice) => [choice.standing, choice.restartable])).toEqual([
       [{ kind: "not-started", optional: true }, undefined],
       [{ kind: "in-progress", optional: false }, true],
+    ])
+  })
+
+  test("a task that takes several chats says how many are handed in, and may start another session", () => {
+    const handedIn = {
+      sessionID: "ses_a",
+      attemptId: 2,
+      throughSeq: 20,
+      handedInAt: "2026-10-12T16:10:00.000Z",
+      title: "Fix insert",
+      messageCount: 42,
+      newerMessages: 0,
+    }
+    const value = assignment([
+      task("1", {
+        chatsHandedIn: "several",
+        handedInChats: [handedIn, { ...handedIn, sessionID: null, attemptId: 3 }],
+        local: { sessionID: "ses_a", directory: "/work" },
+      }),
+      task("2", { chatsHandedIn: "several", handedInChats: [] }),
+      task("3", {
+        chatsHandedIn: "several",
+        handedInChats: [handedIn],
+        handedInAt: "2026-10-13T09:00:00.000Z",
+        workBlocked: true,
+      }),
+    ])
+    const choices = courseTaskChoices(value, catalog, models, undefined, NOW)
+
+    expect(choices.map((choice) => [choice.standing, choice.restartable])).toEqual([
+      [{ kind: "in-progress", optional: false, chatsHandedIn: 2 }, true],
+      [{ kind: "not-started", optional: false, chatsHandedIn: 0 }, undefined],
+    ])
+    // Submitted, it is listed with the chats it was submitted with and can no longer be worked on.
+    expect(courseTaskListings(value, choices, { catalog, now: NOW, open: true })).toMatchObject([
+      {
+        standing: { kind: "handed-in", handedInAt: "2026-10-13T09:00:00.000Z", chatsHandedIn: 1 },
+        readOnly: true,
+      },
     ])
   })
 

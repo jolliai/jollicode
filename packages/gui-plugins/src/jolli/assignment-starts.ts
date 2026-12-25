@@ -16,7 +16,8 @@ export function createAssignmentStarts(signal: AbortSignal) {
           setTasks(entry[0], reconcile(transitionAssignmentStart(entry[1], { type: "observed", id }))),
         )
     },
-    start(key: string, call: (id: SessionID, signal: AbortSignal) => Promise<SessionID>) {
+    /** `restart` begins another session beside the task's own: only one that failed is tried again with its id. */
+    start(key: string, restart: boolean, call: (id: SessionID, signal: AbortSignal) => Promise<SessionID>) {
       if (signal.aborted) return
       const current = state(key)
 
@@ -33,7 +34,14 @@ export function createAssignmentStarts(signal: AbortSignal) {
           if (!signal.aborted)
             setTasks(
               key,
-              reconcile(transitionAssignmentStart(state(key), { type: "started", attempt: next.attempt, id })),
+              reconcile(
+                transitionAssignmentStart(
+                  state(key),
+                  restart
+                    ? { type: "restarted", attempt: next.attempt }
+                    : { type: "started", attempt: next.attempt, id },
+                ),
+              ),
             )
 
           return id

@@ -12,7 +12,7 @@ import { Option, Schema } from "effect"
 import { createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import type definition from "./index"
-import { assignmentDescription, taskAccessLabel, taskLine } from "./task-copy"
+import { assignmentDescription, sessionWords, taskAccessLabel, taskLine } from "./task-copy"
 import { transitionAssignments, type AssignmentsState } from "./assignments-machine"
 import type { CourseTaskInput, CourseTaskOutput } from "./task"
 import type { AssignmentStarts } from "./assignment-starts"
@@ -55,6 +55,12 @@ const answer = Schema.decodeUnknownSync(Jolli.CourseTurnInAnswer)
 const opened = Schema.decodeUnknownSync(Schema.Union([Schema.Struct({ sessionID: Session.ID }), error]))
 
 const groupChatID = Schema.decodeUnknownOption(Jolli.GroupChatID)
+
+/**
+ * How long a turn-in may take. Core reads the assignment before and after it, and waits up to 30 seconds for the
+ * turn-in itself: giving up sooner would report a failure for one that went in, and lose the receipt Core reads back.
+ */
+const TURN_IN_TIMEOUT_MS = 2 * 60_000
 
 /** A task row that names a group's task chat: a chat id, or null until a member opens it. */
 type ChatTask = { readonly partId: string; readonly groupChatID?: string | null }
@@ -103,7 +109,7 @@ export default function AssignmentsDialog(props: {
   // Starting a task and turning one in run to their end even when the dialog closes first: Core makes the session or
   // records the turn-in either way. Closed dialogs refresh the lists, but never change the person's current page.
   const commit = (method: Jolli.CourseTaskMethod, input: CourseTaskInput) =>
-    props.call(method, input, AbortSignal.timeout(30_000))
+    props.call(method, input, AbortSignal.timeout(method === "turnIn" ? TURN_IN_TIMEOUT_MS : 30_000))
 
   function failure(cause: unknown, committed = false) {
     if (ctx.signal.aborted) return
@@ -185,7 +191,7 @@ export default function AssignmentsDialog(props: {
 
     const groupID = current.view.group?.id
 
-    const request = props.starts.start(taskKey(current.item, task, groupID, restart), (sessionID, signal) => {
+    const request = props.starts.start(taskKey(current.item, task, groupID, restart), restart, (sessionID, signal) => {
       const input = {
         sessionID,
         courseId: current.item.courseId,
@@ -337,7 +343,7 @@ export default function AssignmentsDialog(props: {
 
     if (!task.sessionID && started.type !== "started") return ctx.t("task.start")
 
-    return task.restartable ? ctx.t("task.continuePracticing") : ctx.t("task.continue")
+    return sessionWords(ctx.t, task).resume
   }
 
   // A row the student picks: the whole width, its text set apart from the dialog's edges as the app's own lists are.
@@ -434,7 +440,7 @@ export default function AssignmentsDialog(props: {
                               }
                               onClick={() => void start(task, true)}
                             >
-                              {ctx.t("task.restart")}
+                              {sessionWords(ctx.t, task).again}
                             </Button>
                           </Show>
                           <Button

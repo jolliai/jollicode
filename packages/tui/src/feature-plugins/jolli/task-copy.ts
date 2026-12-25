@@ -58,8 +58,25 @@ export function standingLabel(standing: Standing, locale?: string, at = shortTim
   const label = standing.handedInByClassmate
     ? `Handed in by ${standing.handedInByName ?? "a group member"}`
     : STANDING[standing.kind]
-  const words = standing.handedInAt ? `${label} ${at(standing.handedInAt)}` : label
+  const when = standing.handedInAt ? `${label} ${at(standing.handedInAt)}` : label
+  // At a task that takes several chats: how many are handed in, which says the task is still to be submitted.
+  const chats = standing.chatsHandedIn
+  const words = chats ? `${when} · ${chats} ${chats === 1 ? "chat" : "chats"} handed in` : when
   return standing.optional ? `Optional · ${words}` : words
+}
+
+/**
+ * What going on in a task's session, and beginning another beside it, are called: practice at a participation task,
+ * and one more chat at a task that takes several.
+ */
+export function sessionWords(task: Pick<typeof Jolli.CourseTaskChoice.Type, "title" | "standing" | "restartable">) {
+  if (task.standing?.chatsHandedIn !== undefined)
+    return { resume: "Continue", again: `New chat · ${task.title}`, note: "Start another chat for this task" }
+  return {
+    resume: task.restartable ? "Continue practicing" : "Continue",
+    again: `Restart ${task.title}`,
+    note: "Start a new practice session",
+  }
 }
 
 /** A task's line, under its title or around it: where it stands, and when it is due for this student. */

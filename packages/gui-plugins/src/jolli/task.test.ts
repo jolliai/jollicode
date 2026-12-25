@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import en from "./i18n/en"
-import { assignmentDescription, shortTime, standingLabel, taskAccessLabel, taskLine } from "./task-copy"
+import { assignmentDescription, sessionWords, shortTime, standingLabel, taskAccessLabel, taskLine } from "./task-copy"
 import { readTaskHeading, type CourseTaskCall, type CourseTaskOutput } from "./task"
 
 const t = (key: keyof typeof en, params: Record<string, string | number> = {}) =>
@@ -150,6 +150,24 @@ test("words standings and progress as the TUI does", () => {
   expect(standingLabel(t, { ...handedIn, handedInByClassmate: true, handedInByName: "Ben" })).toBe("Handed in by Ben")
   expect(standingLabel(t, { ...handedIn, handedInByClassmate: true })).toBe("Handed in by a group member")
   expect(standingLabel(t, handedIn)).toBe("Handed in")
+  // A task that takes several chats says how many are handed in: the task itself is still to be submitted.
+  expect(standingLabel(t, { kind: "in-progress", optional: false, chatsHandedIn: 2 })).toBe(
+    "In progress · Chats handed in: 2",
+  )
+  expect(standingLabel(t, { kind: "in-progress", optional: true, chatsHandedIn: 1 })).toBe(
+    "Optional · In progress · Chats handed in: 1",
+  )
+  expect(standingLabel(t, { kind: "not-started", optional: false, chatsHandedIn: 0 })).toBe("Not started")
+  // Beside its own session, such a task takes one more chat; a participation task, a new practice session.
+  const begun = { kind: "in-progress", optional: false } as const
+  expect(sessionWords(t, { restartable: true, standing: { ...begun, chatsHandedIn: 0 } })).toEqual({
+    resume: "Continue",
+    again: "New chat",
+  })
+  expect(sessionWords(t, { restartable: true, standing: begun })).toEqual({
+    resume: "Continue practicing",
+    again: "Restart",
+  })
 
   const summary = {
     id: "a1",

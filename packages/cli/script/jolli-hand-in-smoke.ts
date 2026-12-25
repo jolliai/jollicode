@@ -7,8 +7,12 @@ import { randomBytes } from "node:crypto"
 import { JOLLI_CODE_PARTICIPATION_HEADER } from "../../jolli/src/coding-headers"
 
 const submit = "jolli_submit_task"
+const handInChat = "jolli_hand_in_chat"
 const reflection = "I checked the example carefully."
 const submissionTime = "2026-12-03T02:00:00.000Z"
+
+/** One chat of a task that takes several: opened, then handed in up to `throughSeq`. */
+type Chat = { readonly id: number; readonly sessionID: string; throughSeq: number; handedIn: boolean }
 
 type Task = {
   readonly id: number
@@ -18,7 +22,7 @@ type Task = {
   posts: number
   writes: number
   preview?: { token: string; version: number; members: string | undefined }
-  offer: boolean
+  offer?: typeof submit | typeof handInChat
   result?: unknown
   loseReply?: boolean
   turnedInAt?: string
@@ -27,11 +31,13 @@ type Task = {
   reopened?: boolean
   excluded?: boolean
   members?: number[]
+  /** Present at a task that takes several chats, in the order they were opened. */
+  chats?: Chat[]
 }
 
 export function makeHandInFixture() {
   const assignments = new Map(
-    [1, 2, 3, 4].map((id): [number, Task] => [
+    [1, 2, 3, 4, 5, 6].map((id): [number, Task] => [
       id,
       {
         id,
@@ -39,9 +45,9 @@ export function makeHandInFixture() {
         previewCount: 0,
         posts: 0,
         writes: 0,
-        offer: false,
         turnInPosts: 0,
         ...(id <= 3 ? { members: [201, 202] } : {}),
+        ...(id >= 5 ? { chats: [] } : {}),
       },
     ]),
   )
@@ -59,7 +65,34 @@ export function makeHandInFixture() {
     partsTotal: 1,
     turnedInAt: task.turnedInAt ?? null,
   })
-  const parts = (task: Task) => ({
+  const handedIn = (task: Task) =>
+    (task.chats ?? [])
+      .filter((chat) => chat.handedIn)
+      .map((chat) => ({
+        attemptId: chat.id,
+        throughSeq: chat.throughSeq,
+        handedInAt: submissionTime,
+        title: `Chat ${chat.id}`,
+        messageCount: chat.throughSeq / 10,
+        newerMessages: 0,
+      }))
+  const severalParts = (task: Task) => ({
+    id: task.id,
+    kind: "agent",
+    assistantId: 1,
+    assistantName: "Granted tutor",
+    assistantBlurb: "",
+    assistantStatus: "live",
+    workedIn: "jolli_code",
+    turnIn: { transcript: true, summary: true, reflection: false },
+    reflectionPrompt: null,
+    chatsHandedIn: "several",
+    handedInChats: handedIn(task),
+    attempts: (task.chats ?? []).map((chat) => ({ id: chat.id, conversationId: chat.sessionID, countedAt: null })),
+    submission: submitted(task) ? { attemptId: null, submittedAt: submissionTime, chats: handedIn(task) } : null,
+    owed: true,
+  })
+  const oneChatParts = (task: Task) => ({
     id: task.id,
     kind: "agent",
     assistantId: 1,
@@ -73,6 +106,7 @@ export function makeHandInFixture() {
     submission: submitted(task) ? { attemptId: task.id, submittedAt: submissionTime, submittedByName: "Alex" } : null,
     owed: true,
   })
+  const parts = (task: Task) => (task.chats ? severalParts(task) : oneChatParts(task))
   const assignment = (task: Task) => ({
     id: task.id,
     courseId: 1,
@@ -86,6 +120,58 @@ export function makeHandInFixture() {
     progress: progress(task),
     ...(groupOf(task) ? { group: groupOf(task) } : {}),
   })
+
+  /** Handing in a chat and submitting the task, at a task that takes several: two previews, two writes. */
+  const severalChats = (
+    task: Task,
+    call: string,
+    body: { publicSessionId: string; reflection?: string; throughSeq?: number; previewToken?: string },
+  ) => {
+    const chat = task.chats?.find((item) => item.sessionID === body.publicSessionId)
+    assert(chat)
+    assert.equal(body.reflection, undefined)
+    assert.equal(submitted(task), false)
+    const heading = {
+      assignmentTitle: assignment(task).title,
+      taskTitle: "Task 1",
+      dueAt: null,
+      staffLabel: "Fixture teacher",
+    }
+    if (call.endsWith("/preview")) {
+      const token = randomBytes(32).toString("base64url")
+      task.previewCount++
+      task.preview = { token, version: task.version, members: undefined }
+      if (call === "submit/preview")
+        return Response.json({
+          ...heading,
+          previewToken: token,
+          includes: severalParts(task).turnIn,
+          chats: handedIn(task),
+          reflectionPrompt: null,
+          reflection: null,
+        })
+      return Response.json({
+        ...heading,
+        previewToken: token,
+        messageCount: 2,
+        throughSeq: 20,
+        project: null,
+        replaces: handedIn(task).find((item) => item.attemptId === chat.id) ?? null,
+        alreadyHandedIn: handedIn(task).filter((item) => item.attemptId !== chat.id),
+      })
+    }
+    assert.equal(body.previewToken, task.preview?.token)
+    task.posts++
+    if (call === "submit") task.writes++
+    else {
+      assert.equal(call, "chats")
+      assert.equal(body.throughSeq, 20)
+      chat.throughSeq = 20
+      chat.handedIn = true
+    }
+    if (task.loseReply) return new Response(null, { status: 503 })
+    return Response.json({ part: parts(task), owedCount: submitted(task) ? 0 : 1 })
+  }
 
   return {
     assignments,
@@ -116,7 +202,18 @@ export function makeHandInFixture() {
         if (task.excluded) return Response.json({ error: "Not found" }, { status: 404 })
         const group = groupOf(task)
         if (group) assert.deepEqual(await request.json(), { expectedGroup: { id: group.id, memberIds: task.members } })
-        else assert.equal(await request.text(), "")
+        else if (task.chats && !submitted(task)) {
+          // The turn-in submits the task with it, naming every chat handed in and where it was handed in.
+          assert.deepEqual(await request.json(), {
+            handIn: [
+              {
+                partId: task.id,
+                chats: handedIn(task).map((chat) => ({ attemptId: chat.attemptId, throughSeq: chat.throughSeq })),
+              },
+            ],
+          })
+          task.writes++
+        } else assert.equal(await request.text(), "")
         task.turnInPosts++
         if (!submitted(task) && !task.turnedInAt)
           return Response.json(
@@ -127,9 +224,10 @@ export function makeHandInFixture() {
         if (task.loseTurnInReply) return new Response(null, { status: 503 })
         return Response.json({ ...assignment(task), parts: [parts(task)] })
       }
-      const found = /^\/(\d+)\/(?:student-view|parts\/(\d+)\/jolli-code\/(sessions|preview|hand-in))$/.exec(
-        pathname.slice(base.length),
-      )
+      const found =
+        /^\/(\d+)\/(?:student-view|parts\/(\d+)\/jolli-code\/(sessions|preview|hand-in|chats\/preview|chats|submit\/preview|submit))$/.exec(
+          pathname.slice(base.length),
+        )
       assert(found)
       const task = assignments.get(Number(found[1]))
       assert(task)
@@ -147,7 +245,14 @@ export function makeHandInFixture() {
         }),
       )(await request.json())
       if (found[3] === "sessions") {
-        if (task.sessionID) assert.equal(body.publicSessionId, task.sessionID)
+        if (task.chats && !task.chats.some((chat) => chat.sessionID === body.publicSessionId))
+          task.chats.push({
+            id: task.id * 10 + task.chats.length,
+            sessionID: body.publicSessionId,
+            throughSeq: 0,
+            handedIn: false,
+          })
+        else if (task.sessionID) assert.equal(body.publicSessionId, task.sessionID)
         task.sessionID = body.publicSessionId
         return Response.json({
           courseId: 1,
@@ -156,6 +261,7 @@ export function makeHandInFixture() {
           config: { opener: { text: "Open fixture task" } },
         })
       }
+      if (task.chats) return severalChats(task, found[3], body)
       assert.equal(body.publicSessionId, task.sessionID)
       assert.equal(body.reflection, reflection)
       if (found[3] === "preview") {
@@ -188,17 +294,24 @@ export function makeHandInFixture() {
       if (task.loseReply) return new Response(null, { status: 503 })
       return Response.json({ part: parts(task), owedCount: 0 })
     },
-    model(sessionID: string, advertised: boolean, result: unknown) {
-      const task = [...assignments.values()].find((candidate) => candidate.sessionID === sessionID)
+    /** The tools whose calls the fixture reads the results of. */
+    tools: [submit, handInChat] as readonly string[],
+    model(sessionID: string, advertised: readonly string[], result: unknown) {
+      const task = [...assignments.values()].find(
+        (candidate) =>
+          candidate.sessionID === sessionID || candidate.chats?.some((chat) => chat.sessionID === sessionID),
+      )
       if (!task) {
-        assert.equal(advertised, false, "ordinary course sessions cannot see the submission tool")
+        assert.deepEqual(advertised, [], "ordinary course sessions cannot see the hand-in tools")
         return
       }
-      assert(advertised, "the verified Session did not offer the submit tool")
+      assert(advertised.includes(submit), "the verified Session did not offer the submit tool")
+      assert(advertised.includes(handInChat), "the verified Session did not offer the chat hand-in tool")
       if (result !== undefined) task.result = result
-      if (!task.offer) return
-      task.offer = false
-      return { id: `fixture-submit-${crypto.randomUUID()}`, name: submit, args: { reflection } }
+      const name = task.offer
+      if (!name) return
+      task.offer = undefined
+      return { id: `fixture-submit-${crypto.randomUUID()}`, name, args: task.chats ? {} : { reflection } }
     },
   }
 }
@@ -235,18 +348,20 @@ export async function verifyHandIn(input: {
   const answerTurnIn = Schema.decodeUnknownSync(Jolli.CourseTurnInAnswer)
   const open = Schema.decodeUnknownSync(Schema.Struct({ sessionID: Session.ID }))
   const list = readList(visible.output).assignments
-  assert.equal(list.length, 4)
+  assert.equal(list.length, 6)
   const selection = (item: Jolli.AssignmentSummary) => ({ courseId: item.courseId, assignmentId: item.id })
   const getTasks = async (assignment: Jolli.AssignmentSummary) =>
     readTasks((await taskCall("tasks", selection(assignment))).output)
   const getTask = async (assignment: Jolli.AssignmentSummary) => (await getTasks(assignment)).tasks[0]
-  const start = async (id: number) => {
+  const start = async (id: number, beside?: string) => {
     const assignment = list.find((item) => item.id === `school:math:${id}`)
     assert(assignment)
     const view = await getTasks(assignment)
     const task = view.tasks[0]
     assert.equal(task.partId, `school:math:${id}`)
-    assert.equal(task.sessionID, undefined)
+    // Another chat is offered only beside one already here.
+    assert.equal(task.sessionID, beside)
+    assert.equal(task.restartable, beside === undefined ? undefined : true)
     const result = open(
       (
         await taskCall("start", {
@@ -260,19 +375,22 @@ export async function verifyHandIn(input: {
         })
       ).output,
     )
-    assert.equal((await getTask(assignment)).sessionID, result.sessionID)
+    if (beside === undefined) assert.equal((await getTask(assignment)).sessionID, result.sessionID)
     const state = tasks.assignments.get(id)
     assert(state)
     assert.equal(state.sessionID, result.sessionID)
     // A permissive Session rule cannot substitute for the private confirmation.
     await ordinary.session.update({
       sessionID: result.sessionID,
-      permissions: [{ action: submit, resource: "*", effect: "allow" }],
+      permissions: [
+        { action: submit, resource: "*", effect: "allow" },
+        { action: handInChat, resource: "*", effect: "allow" },
+      ],
     })
     return { state, sessionID: result.sessionID, assignment }
   }
-  const offer = async (state: Task, id: string) => {
-    state.offer = true
+  const offer = async (state: Task, id: string, tool: typeof submit | typeof handInChat = submit) => {
+    state.offer = tool
     state.result = undefined
     await signed.session.prompt({
       sessionID: id,
@@ -456,4 +574,88 @@ export async function verifyHandIn(input: {
   assert.equal(recovered.status, "submitted")
   assert.equal(lost.state.turnInPosts, 1)
   record("compiled assignment turn-in rechecks reopened tasks and recovers a lost response without posting again")
+
+  /** The request handing in a chat, or submitting the task, leaves for the student; `lines` are what it must show. */
+  const asked = async (sessionID: string, action: string, lines: readonly RegExp[]) => {
+    const request = await until(
+      async () => (await ordinary.permission.list({ sessionID })).find((pending) => pending.sessionID === sessionID),
+      "compiled signed several-chats preview",
+    )
+    assert.equal(request.action, action)
+    assert.equal(request.experimental?.confirmation, "required")
+    for (const line of lines) assert.match(request.resources.join("\n"), line)
+    return { sessionID, requestID: request.id }
+  }
+  const several = await start(5)
+  await offer(several.state, several.sessionID)
+  await wait(several.sessionID)
+  assert.match(JSON.stringify(several.state.result), /No chat is handed in at this task yet/)
+  assert.equal(several.state.previewCount, 0)
+  record("compiled submit at a task that takes several chats asks nothing before a chat is handed in")
+
+  await offer(several.state, several.sessionID, handInChat)
+  const chat = await asked(several.sessionID, handInChat, [
+    /This chat up to now: 2 messages/,
+    /doesn't submit the task/,
+  ])
+  await assert.rejects(() => ordinary.permission.reply({ ...chat, decision: "once" }))
+  if (forged) await assert.rejects(() => forged.permission.reply({ ...chat, decision: "once" }))
+  assert.equal(several.state.posts, 0)
+  await signed.permission.reply({ ...chat, decision: "once" })
+  await wait(several.sessionID)
+  assert.match(JSON.stringify(several.state.result), /The task is not submitted\. Chats handed in at this task: 1/)
+  assert.equal(several.state.writes, 0)
+  assert.equal((await getTask(several.assignment)).standing?.chatsHandedIn, 1)
+  record("compiled chat hand-in needs its own signed approval and leaves the task open")
+
+  const second = await start(5, several.sessionID)
+  assert.notEqual(second.sessionID, several.sessionID)
+  several.state.loseReply = true
+  await offer(several.state, second.sessionID, handInChat)
+  await signed.permission.reply({
+    ...(await asked(second.sessionID, handInChat, [/Already handed in: 1 chat/])),
+    decision: "once",
+  })
+  await wait(second.sessionID)
+  assert.match(JSON.stringify(several.state.result), /Chats handed in at this task: 2/)
+  several.state.loseReply = false
+  record("compiled second chat of the same task is handed in, and a lost response recovers from the task")
+
+  await offer(several.state, second.sessionID)
+  await signed.permission.reply({
+    ...(await asked(second.sessionID, submit, [/2 chats go in, each as it was handed in/, /Chat 50/, /Chat 51/])),
+    decision: "once",
+  })
+  await wait(second.sessionID)
+  assert.equal(several.state.writes, 1)
+  assert.match(JSON.stringify(several.state.result), /The task is submitted; the course sent a receipt.*with 2 chats/)
+  const posts = several.state.posts
+  await offer(several.state, several.sessionID, handInChat)
+  await wait(several.sessionID)
+  assert.match(JSON.stringify(several.state.result), /it takes no more chats/)
+  assert.equal(several.state.posts, posts)
+  record("compiled submit hands in every chat once, and the task then takes no more")
+
+  const whole = await start(6)
+  assert.equal((await getTasks(whole.assignment)).turnIn.status, "blocked")
+  await offer(whole.state, whole.sessionID, handInChat)
+  await signed.permission.reply({ ...(await asked(whole.sessionID, handInChat, [])), decision: "once" })
+  await wait(whole.sessionID)
+  const oneChat = await previewTurnIn(whole.assignment)
+  const beside = await start(6, whole.sessionID)
+  await offer(whole.state, beside.sessionID, handInChat)
+  await signed.permission.reply({ ...(await asked(beside.sessionID, handInChat, [])), decision: "once" })
+  await wait(beside.sessionID)
+  assert.equal(answerTurnIn((await taskCall("turnIn", { ...oneChat, decision: "confirm" })).output).status, "blocked")
+  assert.equal(whole.state.turnInPosts, 0)
+  const both = (await getTasks(whole.assignment)).turnIn
+  assert.equal(both.status, "ready")
+  assert.match(both.lines.join("\n"), /submitted with this turn-in, 2 chats as handed in:/)
+  const turned = answerTurnIn(
+    (await taskCall("turnIn", { ...(await previewTurnIn(whole.assignment)), decision: "confirm" })).output,
+  )
+  assert.equal(turned.status, "submitted")
+  assert.equal(whole.state.writes, 1)
+  assert.equal(whole.state.turnInPosts, 1)
+  record("compiled assignment turn-in submits the task with its chats, and a chat handed in since asks again")
 }

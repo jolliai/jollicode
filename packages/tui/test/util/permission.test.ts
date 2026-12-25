@@ -22,6 +22,21 @@ test("preserves permission roots and self-contained metadata", () => {
   )
 })
 
+test("a course's hand-in and submit say who reads them, and that they are final, above what goes in", () => {
+  const shown = (action: string, message?: string) =>
+    permissionPresentation({ action, resources: ["Lab 4", "“Plan” · 42 messages"], message, confirmation: true })
+
+  expect(shown("jolli_hand_in_chat", "Once handed in, your teacher can read this chat up to here.")).toEqual({
+    icon: "↑",
+    title: "Hand in chat",
+    lines: ["Once handed in, your teacher can read this chat up to here.", "Lab 4", "“Plan” · 42 messages"],
+  })
+  expect(shown("jolli_submit_task", "Once submitted, this task takes no more chats.").lines[0]).toBe(
+    "Once submitted, this task takes no more chats.",
+  )
+  expect(shown("jolli_submit_task").lines).toEqual(["Lab 4", "“Plan” · 42 messages"])
+})
+
 test("names a course backup model instead of its key", () => {
   expect(
     permissionPresentation(

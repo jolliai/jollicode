@@ -299,10 +299,126 @@ test("course submission shows the preview and uses only the standalone reply", a
     const frame = await panes.app.waitForFrame((frame) => frame.includes("Submit task"))
     expect(frame).toContain("Lab 4")
     expect(frame).not.toContain("Always")
+    expect(frame).not.toContain("↑↓")
     panes.app.mockInput.pressArrow("right")
     panes.app.mockInput.pressEnter()
     expect(confirmations).toEqual([{ sessionID: request.sessionID, requestID: request.id, decision: "once" }])
     expect(panes.replies).toEqual([])
+  } finally {
+    panes.app.renderer.destroy()
+  }
+})
+
+test("a course submission longer than its box says there is more, and the keyboard reaches its last line", async () => {
+  await using tmp = await tmpdir()
+  const chats = Array.from({ length: 12 }, (_, index) => `“Chat ${index + 1}” · 42 messages · handed in Oct 21`)
+  const confirmation = {
+    ...request,
+    action: "jolli_submit_task",
+    resources: ["Lab 4 · Task 2", ...chats, "Reflection: the empty list"],
+    experimental: { confirmation: "required" },
+  } satisfies PermissionRequest
+  const panes = await mountPanes(
+    tmp.path,
+    () => <PermissionPrompt request={confirmation} />,
+    undefined,
+    async () => {},
+  )
+  try {
+    panes.setActive(true)
+    const first = await panes.app.waitForFrame((frame) => frame.includes("↑↓ scroll to read all of it"))
+    expect(first).toContain("Lab 4 · Task 2")
+    expect(first).not.toContain("Reflection:")
+    expect(first).toContain("Submit task")
+
+    const seen = [first]
+    for (const _ of confirmation.resources) {
+      panes.app.mockInput.pressArrow("down")
+      await panes.app.renderOnce()
+      seen.push(panes.app.captureCharFrame())
+    }
+    expect(seen.at(-1)).toContain("Reflection: the empty list")
+    expect(seen.at(-1)).toContain("Submit task")
+    for (const line of confirmation.resources) expect(seen.some((frame) => frame.includes(line))).toBe(true)
+
+    for (const _ of confirmation.resources) panes.app.mockInput.pressArrow("up")
+    await panes.app.waitForFrame((frame) => frame.includes("Lab 4 · Task 2"))
+  } finally {
+    panes.app.renderer.destroy()
+  }
+})
+
+test("a course submission that just fits its box shows its last line, and no hint to scroll", async () => {
+  await using tmp = await tmpdir()
+  const confirmation = (rows: number) =>
+    ({
+      ...request,
+      action: "jolli_submit_task",
+      resources: Array.from({ length: rows }, (_, index) => `Line ${index + 1} of ${rows}`),
+      experimental: { confirmation: "required" },
+    }) satisfies PermissionRequest
+  const [rows, setRows] = createSignal(7)
+  const panes = await mountPanes(
+    tmp.path,
+    () => <PermissionPrompt request={confirmation(rows())} />,
+    undefined,
+    async () => {},
+  )
+  try {
+    panes.setActive(true)
+    const fits = await panes.app.waitForFrame((frame) => frame.includes("Line 1 of 7"))
+    expect(fits).toContain("Line 7 of 7")
+    expect(fits).not.toContain("↑↓")
+
+    setRows(8)
+    const over = await panes.app.waitForFrame((frame) => frame.includes("↑↓ scroll to read all of it"))
+    expect(over).toContain("Line 1 of 8")
+    expect(over).not.toContain("Line 8 of 8")
+  } finally {
+    panes.app.renderer.destroy()
+  }
+})
+
+test("handing in a chat says who can read it before anything else, and only a click on its button approves it", async () => {
+  await using tmp = await tmpdir()
+  const signed: unknown[] = []
+  const chat = {
+    ...request,
+    action: "jolli_hand_in_chat",
+    resources: Array.from({ length: 12 }, (_, index) => `Line ${index + 1}`),
+    message: "Once handed in, your teacher can read this chat up to here.",
+    experimental: { confirmation: "required" },
+  } satisfies PermissionRequest
+  const panes = await mountPanes(
+    tmp.path,
+    () => <PermissionPrompt request={chat} />,
+    undefined,
+    async (reply) => {
+      signed.push(reply)
+    },
+  )
+  try {
+    panes.setActive(true)
+    const shown = await panes.app.waitForFrame((frame) => frame.includes("↑↓ scroll to read all of it"))
+    const rows = shown.split("\n")
+    const at = (text: string) => {
+      const y = rows.findLastIndex((row) => row.includes(text))
+      return { x: rows[y]!.indexOf(text), y }
+    }
+    expect(at("your teacher can read this chat").y).toBeLessThan(at("Line 1").y)
+    // The title, and the button.
+    expect(shown.split("Hand in chat")).toHaveLength(3)
+    const [line, bar, button] = [at("Line 1"), { x: at("█").x, y: at("Line 1").y }, at("Hand in chat")]
+
+    await panes.app.mockMouse.drag(bar.x, bar.y, button.x + 2, button.y)
+    await panes.app.mockMouse.drag(line.x, line.y, button.x + 2, button.y)
+    panes.app.renderer.clearSelection()
+    await panes.app.mockMouse.drag(button.x + 2, button.y, line.x, line.y)
+    expect(signed).toEqual([])
+
+    await panes.app.mockMouse.click(button.x + 2, button.y)
+    await panes.app.waitFor(() => signed.length === 1)
+    expect(signed).toMatchObject([{ requestID: chat.id, decision: "once" }])
   } finally {
     panes.app.renderer.destroy()
   }

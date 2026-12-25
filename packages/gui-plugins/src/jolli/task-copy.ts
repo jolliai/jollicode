@@ -28,7 +28,12 @@ export function standingLabel(t: Translate, standing: Standing) {
       ? t("task.standing.handedInBy", { name: standing.handedInByName })
       : t("task.standing.handedInByMember")
 
-  const at = standing.handedInAt ? `${kind} ${shortTime(standing.handedInAt)}` : kind
+  const when = standing.handedInAt ? `${kind} ${shortTime(standing.handedInAt)}` : kind
+
+  // At a task that takes several chats: how many are handed in, which says the task is still to be submitted.
+  const at = standing.chatsHandedIn
+    ? `${when} · ${t("task.standing.chatsHandedIn", { count: standing.chatsHandedIn })}`
+    : when
 
   const words =
     standing.kind === "waiting" && standing.orderWait
@@ -36,6 +41,16 @@ export function standingLabel(t: Translate, standing: Standing) {
       : at
 
   return standing.optional ? t("task.optional", { status: words }) : words
+}
+
+/**
+ * What going on in a task's session, and beginning another beside it, are called: practice at a participation task,
+ * and one more chat at a task that takes several.
+ */
+export function sessionWords(t: Translate, task: Pick<typeof Jolli.CourseTaskChoice.Type, "standing" | "restartable">) {
+  if (task.standing?.chatsHandedIn !== undefined) return { resume: t("task.continue"), again: t("task.newChat") }
+
+  return { resume: t(task.restartable ? "task.continuePracticing" : "task.continue"), again: t("task.restart") }
 }
 
 /**

@@ -26,7 +26,7 @@ import {
   startTaskSession,
   turnInAssignment,
 } from "./api.js"
-import { assignmentGroupLines, assignmentSummary, todoAssignments } from "@opencode/jolli/assignment"
+import { assignmentGroupLines, assignmentSummary, todoAssignments, turnInHandIn } from "@opencode/jolli/assignment"
 import { projectCatalog, today } from "@opencode/jolli/catalog"
 import { Brand } from "@opencode/util/brand"
 import { JolliCourseTaskBinding } from "./course-task-binding.js"
@@ -228,6 +228,8 @@ export const layer = Layer.effect(
               ...(group
                 ? { expectedGroup: { id: group.id, memberIds: group.members.map((member) => member.id) } }
                 : {}),
+              // The tasks that take several chats, submitted with the chats the confirmation listed.
+              handIn: turnInHandIn(read.projected),
             }),
           )
           yield* auth.assertCurrent(read.identity)

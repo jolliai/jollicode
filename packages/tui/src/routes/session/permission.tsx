@@ -3,7 +3,7 @@ import { Lookup } from "@opencode/jolli/lookup"
 import { createStore } from "solid-js/store"
 import { createMemo, For, Match, Show, Switch } from "solid-js"
 import { Portal, useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
-import type { TextareaRenderable } from "@opentui/core"
+import type { BoxRenderable, ScrollBoxRenderable, TextareaRenderable } from "@opentui/core"
 import { useTheme, useThemes } from "../../context/theme"
 import type { PermissionReply, PermissionRequest } from "@opencode/client"
 import { SplitBorder } from "../../ui/border"
@@ -12,6 +12,7 @@ import { useData } from "../../context/data"
 import { filetype } from "../../util/filetype"
 import { permissionAlwaysLines, permissionOptionLabel, permissionPresentation } from "../../util/permission"
 import { getScrollAcceleration } from "../../util/scroll"
+import { onPress } from "../../util/press"
 import { useConfig, useCursorStyle } from "../../config"
 import { Keymap } from "../../context/keymap"
 import { useInteractivity } from "../../context/interactivity"
@@ -120,7 +121,11 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
   const toast = useToast()
   const [store, setStore] = createStore({
     stage: "permission" as PermissionStage,
+    // The height of a preview the student confirms, and how much of it fits.
+    rows: 1,
+    visible: 1,
   })
+  let scroll: ScrollBoxRenderable | undefined
   const pathFormatter = usePathFormatter()
   const session = createMemo(() => data.session.get(props.request.sessionID))
 
@@ -195,6 +200,7 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
               input: source().input,
               toolMetadata: source().metadata,
               confirmation: requiresConfirmation(),
+              message: props.request.message,
             },
             pathFormatter.format,
             // JOLLI: name a course backup model rather than its opaque key.
@@ -210,15 +216,43 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
             props.request.action === "edit" ? (
               <EditBody file={current.file} diff={current.diff} patch={current.patch} />
             ) : requiresConfirmation() ? (
-              <scrollbox flexGrow={1} minHeight={1} paddingLeft={1}>
-                <For each={current.lines}>
-                  {(line) => (
-                    <text fg={theme.text.base} wrapMode="word">
-                      {line}
+              <box
+                flexGrow={1}
+                minHeight={1}
+                onSizeChange={function (this: BoxRenderable) {
+                  // The hint's row counts as room, or a preview that just fits would scroll to make way for it.
+                  setStore("visible", this.height)
+                }}
+              >
+                <scrollbox
+                  flexGrow={1}
+                  minHeight={1}
+                  paddingLeft={1}
+                  ref={(value: ScrollBoxRenderable) => (scroll = value)}
+                >
+                  <box
+                    flexShrink={0}
+                    onSizeChange={function (this: BoxRenderable) {
+                      setStore("rows", this.height)
+                    }}
+                  >
+                    <For each={current.lines}>
+                      {(line) => (
+                        <text fg={theme.text.base} wrapMode="word">
+                          {line}
+                        </text>
+                      )}
+                    </For>
+                  </box>
+                </scrollbox>
+                <Show when={store.rows > store.visible}>
+                  <box paddingLeft={1} flexShrink={0}>
+                    <text fg={theme.text.base}>
+                      {"↑↓"} <span style={{ fg: theme.text.muted }}>scroll to read all of it</span>
                     </text>
-                  )}
-                </For>
-              </scrollbox>
+                  </box>
+                </Show>
+              </box>
             ) : props.request.action === "external_directory" ? (
               <Show when={current.lines.length > 0}>
                 <box paddingLeft={1} gap={1}>
@@ -290,7 +324,12 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
                   ? client.interactivePermissionReply
                     ? {
                         reject: permissionOptionLabel("reject"),
-                        once: props.request.action === "jolli_submit_task" ? "Submit task" : "Confirm once",
+                        once:
+                          props.request.action === "jolli_submit_task"
+                            ? "Submit task"
+                            : props.request.action === "jolli_hand_in_chat"
+                              ? "Hand in chat"
+                              : "Confirm once",
                       }
                     : { reject: permissionOptionLabel("reject") }
                   : props.request.save?.length
@@ -303,6 +342,7 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
               }
               escapeKey="reject"
               fullscreen
+              onScroll={requiresConfirmation() ? (rows) => scroll?.scrollBy(rows) : undefined}
               onSelect={(option) => {
                 if (option === "always") {
                   reply("always")
@@ -480,6 +520,8 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
   options: T
   escapeKey?: keyof T
   fullscreen?: boolean
+  /** Moves a body that scrolls by this many rows. */
+  onScroll?: (rows: number) => void
   onSelect: (option: keyof T) => void
 }) {
   const theme = useTheme()
@@ -546,6 +588,12 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
                 setStore("selected", keys[(index + 1) % keys.length])
               },
             },
+          ]
+        : []),
+      ...(props.onScroll
+        ? [
+            { bind: "up,k", title: "Scroll up", group: group(), run: () => props.onScroll?.(-1) },
+            { bind: "down,j", title: "Scroll down", group: group(), run: () => props.onScroll?.(1) },
           ]
         : []),
       {
@@ -645,13 +693,14 @@ export function SessionQuestion<const T extends Record<string, string>>(props: {
                     : theme.background.action.primary.base
                 }
                 onMouseMove={() => setStore("selected", option)}
-                onMouseUp={() => {
+                {...onPress(() => {
                   setStore("selected", option)
                   props.onSelect(option)
-                }}
+                })}
               >
                 <text
                   fg={option === store.selected ? theme.text.action.primary.focused : theme.text.action.primary.base}
+                  selectable={false}
                 >
                   {props.options[option]}
                 </text>

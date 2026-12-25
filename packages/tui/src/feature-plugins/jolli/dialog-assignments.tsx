@@ -14,7 +14,7 @@ import { useDialog } from "../../ui/dialog"
 import { DialogSelect } from "../../ui/dialog-select"
 import { DialogConfirm } from "../../ui/dialog-confirm"
 import { useToast } from "../../ui/toast"
-import { assignmentDescription, taskLine } from "./task-copy"
+import { assignmentDescription, sessionWords, taskLine } from "./task-copy"
 
 const error = Schema.Struct({ error: Schema.String })
 const list = Schema.decodeUnknownSync(
@@ -287,7 +287,7 @@ export function DialogCourseAssignments(props: {
                       title: task.title,
                       description: [
                         taskLine({ standing: task.standing, dueAt: task.dueAt }),
-                        task.sessionID ? (task.restartable ? "Continue practicing" : "Continue") : "Start",
+                        task.sessionID ? sessionWords(task).resume : "Start",
                       ]
                         .filter(Boolean)
                         .join(" · "),
@@ -299,8 +299,8 @@ export function DialogCourseAssignments(props: {
                       ? [
                           {
                             value: `${task.partId}:restart`,
-                            title: `Restart ${task.title}`,
-                            description: "Start a new practice session",
+                            title: sessionWords(task).again,
+                            description: sessionWords(task).note,
                             onSelect: () => {
                               void start(selection, task, value.group?.id, true)
                             },

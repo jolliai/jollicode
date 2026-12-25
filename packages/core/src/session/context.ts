@@ -31,7 +31,7 @@ import { Tool } from "../tool.js"
 import { JolliCourseTools } from "../plugin/jolli/course-tools.js"
 import { JolliCourseSkills } from "../plugin/jolli/course-skills.js"
 import { modelTools } from "../tool/model-policy.js"
-import { SUBMIT_TASK_PERMISSION } from "@opencode/jolli/assignment"
+import { HAND_IN_CHAT_PERMISSION, SUBMIT_TASK_PERMISSION } from "@opencode/jolli/assignment"
 import { JolliCourseTaskBinding } from "../plugin/jolli/course-task-binding.js"
 import { WebSearch } from "../websearch.js"
 import { SessionCwd } from "./cwd.js"
@@ -195,6 +195,7 @@ const layer = Layer.effect(
       // Student confirmation is a distinct model tool call, outside Code Mode programs.
       const submitTaskPlacement = (yield* courseTasks(sessionID)) ? placement.direct : placement.hidden
       submitTaskPlacement.add(SUBMIT_TASK_PERMISSION)
+      submitTaskPlacement.add(HAND_IN_CHAT_PERMISSION)
       // JOLLI: course tools remain direct and share the permission gate's allowed set.
       const coursePlacement = yield* courseTools.place(sessionID, placement)
       yield* mcpTools.flush

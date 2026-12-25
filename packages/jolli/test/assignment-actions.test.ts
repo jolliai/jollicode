@@ -4,7 +4,10 @@ import {
   isParticipation,
   firstHandInAction,
   needsFirstHandIn,
+  needsReflectionFirst,
+  submitsWithTurnIn,
   openOptionalTasks,
+  sharedAs,
   participationSubmitted,
   participationWorkBlocked,
   taskActionsOf,
@@ -198,5 +201,63 @@ describe("firstHandInAction", () => {
     expect(
       firstHandInAction({ ...assignment, tasks: [{ ...participation, handedInAt: "2026-10-26T01:00:00Z" }] }),
     ).toBeUndefined()
+  })
+})
+
+describe("sharedAs", () => {
+  const card = (sessionID: string, frozenAt?: string) => ({
+    sessionID,
+    ...(frozenAt === undefined ? { state: "live" as const } : { state: "frozen" as const, frozenAt }),
+  })
+
+  test("a session is live while any of its cards is, and otherwise frozen as of the latest", () => {
+    const early = card("ses_a", "2026-10-21T10:00:00Z")
+    const late = card("ses_a", "2026-10-22T10:00:00Z")
+
+    expect(sharedAs("ses_a", [late, early])).toEqual({ live: false, frozenAt: "2026-10-22T10:00:00Z" })
+    expect(sharedAs("ses_a", [late, card("ses_a"), early])).toEqual({ live: true })
+    expect(sharedAs("ses_a", [card("ses_b")])).toBeUndefined()
+    expect(sharedAs("ses_a", undefined)).toBeUndefined()
+  })
+})
+
+describe("a task that takes several chats", () => {
+  const several: Jolli.AssignmentTask = { ...task, chatsHandedIn: "several", handedInChats: [] }
+  const handedIn = {
+    sessionID: "practice",
+    attemptId: 2,
+    throughSeq: 20,
+    handedInAt: "2026-10-21T16:10:00Z",
+    title: null,
+    messageCount: 4,
+    newerMessages: 0,
+  }
+
+  test("takes another session beside the one here, until it is submitted", () => {
+    expect(taskActionsOf(assignment, several)).toMatchObject({ canContinue: true, canRestart: true, readOnly: false })
+    // A task that takes one chat is continued, never started again beside its session.
+    expect(taskActionsOf(assignment, task).canRestart).toBe(false)
+    expect(taskActionsOf(assignment, { ...several, handedInAt: "2026-10-26T01:00:00Z" })).toMatchObject({
+      canContinue: false,
+      canRestart: false,
+      readOnly: true,
+    })
+    expect(taskActionsOf(assignment, { ...several, orderWait: { taskId: 1, taskName: "Draft" } }).canRestart).toBe(
+      false,
+    )
+  })
+
+  test("is submitted by a turn-in only when required, not submitted and holding a chat", () => {
+    const withChat = { ...several, handedInChats: [handedIn] }
+
+    expect(submitsWithTurnIn(withChat)).toBe(true)
+    expect(submitsWithTurnIn(several)).toBe(false)
+    expect(submitsWithTurnIn({ ...withChat, optional: true })).toBe(false)
+    expect(submitsWithTurnIn({ ...withChat, owed: false })).toBe(false)
+    expect(submitsWithTurnIn({ ...withChat, handedInAt: "2026-10-26T01:00:00Z" })).toBe(false)
+    expect(submitsWithTurnIn({ ...task, handedInChats: [handedIn] })).toBe(false)
+    expect(needsReflectionFirst(withChat)).toBe(false)
+    expect(needsReflectionFirst({ ...withChat, submitNeedsReflection: true })).toBe(true)
+    expect(needsReflectionFirst({ ...several, submitNeedsReflection: true })).toBe(false)
   })
 })

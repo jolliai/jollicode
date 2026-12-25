@@ -813,6 +813,38 @@ const TaskChatFields = {
   sharedCards: optional(Schema.Array(AssignmentSharedCard)),
 }
 
+/**
+ * One chat handed in at a task that takes several chats, up to where it stood then: the student goes on writing in it,
+ * and nothing written since is the teacher's to read until it is handed in again.
+ */
+export const AssignmentHandedInChat = Schema.Struct({
+  /** The viewer's own session it is, by its local id; null for a classmate's own session at group work. */
+  sessionID: Schema.NullOr(Schema.String),
+  /** With `throughSeq`, what turning the assignment in names it by. */
+  attemptId: Schema.Int,
+  throughSeq: Schema.Int,
+  handedInAt: Schema.String,
+  /** Null for a classmate's own session, whose title and counts stay theirs. */
+  title: Schema.NullOr(Schema.String),
+  messageCount: Schema.NullOr(Schema.Int),
+  /** The messages written since it was handed in, which the teacher can't read. */
+  newerMessages: Schema.NullOr(Schema.Int),
+  /** On a classmate's own session: their name, when one is known. */
+  byName: optional(Schema.String),
+}).annotate({ identifier: "Jolli.AssignmentHandedInChat" })
+export interface AssignmentHandedInChat extends Schema.Schema.Type<typeof AssignmentHandedInChat> {}
+
+/** One of the viewer's own chats at such a task that submitting it doesn't take whole. */
+export const AssignmentLeftOutChat = Schema.Struct({
+  sessionID: Schema.String,
+  /** Absent for one on another computer, and for one without a title of its own. */
+  title: optional(Schema.String),
+  /** Shared into the group's chat and frozen there since, so it goes in up to the freeze. Absent when it isn't shared. */
+  frozen: optional(Schema.Literal(true)),
+  frozenAt: optional(Schema.String),
+}).annotate({ identifier: "Jolli.AssignmentLeftOutChat" })
+export interface AssignmentLeftOutChat extends Schema.Schema.Type<typeof AssignmentLeftOutChat> {}
+
 export interface AssignmentTask extends Schema.Schema.Type<typeof AssignmentTask> {}
 export const AssignmentTask = Schema.Struct({
   partId: Schema.String,
@@ -848,6 +880,24 @@ export const AssignmentTask = Schema.Struct({
   handedInByClassmate: optional(Schema.Literal(true)),
   /** That classmate's name, when one is known; a classmate without one is still a classmate. */
   handedInByName: optional(Schema.String),
+  /**
+   * "Chats handed in": present only at a Jolli Code task that takes several chats. There, handing in a chat lets the
+   * teacher read it and submitting the task is a step of its own, so `handedInAt` says the task is submitted and
+   * `handedInSessionID` stays null.
+   */
+  chatsHandedIn: optional(Schema.Literal("several")),
+  /**
+   * At a task that takes several chats, oldest first: the chats handed in so far, and once the task is submitted the
+   * chats it was submitted with. Absent at any other task, and from an older Core.
+   */
+  handedInChats: optional(Schema.Array(AssignmentHandedInChat)),
+  /**
+   * At such a task not yet submitted: the viewer's own chats with something of theirs in them that submitting it leaves
+   * out, or takes only up to where their group's copy was frozen. Absent when there is none.
+   */
+  chatsLeftOut: optional(Schema.Array(AssignmentLeftOutChat)),
+  /** At such a task: submitting it asks the student for a reflection, which turning the assignment in cannot bring. */
+  submitNeedsReflection: optional(Schema.Literal(true)),
   ...TaskChatFields,
   /** Whether the student owes it: a task whose agent was deleted, never handed in, is owed by nobody, nor one they missed. */
   owed: Schema.Boolean,
@@ -904,6 +954,11 @@ export const CourseTaskStanding = Schema.Struct({
   /** As `AssignmentTask.handedInByClassmate`: absent for the viewer's own hand-in. */
   handedInByClassmate: optional(Schema.Literal(true)),
   handedInByName: optional(Schema.String),
+  /**
+   * At a task that takes several chats: how many are handed in, or were submitted with it. Absent at any other task.
+   * Apart from `kind`, whose values an older client must all know.
+   */
+  chatsHandedIn: optional(Schema.Int),
   orderWait: Schema.optionalKey(TaskOrderWait),
 })
 export const CourseTaskChoice = Schema.Struct({
@@ -915,7 +970,10 @@ export const CourseTaskChoice = Schema.Struct({
   standing: Schema.optionalKey(CourseTaskStanding),
   /** As `AssignmentTask.dueAt`. */
   dueAt: optional(Schema.NullOr(Schema.String)),
-  /** A participation task with its own session that may also begin a new practice session. */
+  /**
+   * A task with its own session that may also begin another beside it: a new practice session at a participation task,
+   * another chat at one that takes several (`standing.chatsHandedIn` is present there).
+   */
   restartable: Schema.optionalKey(Schema.Boolean),
   /** Its receipt is a participation, not a hand-in (`AssignmentTask.completionKind`). Absent otherwise. */
   participation: Schema.optionalKey(Schema.Literal(true)),

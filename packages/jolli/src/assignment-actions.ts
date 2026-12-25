@@ -5,12 +5,59 @@ export function taskActionsOf(assignment: Jolli.Assignment, task: Jolli.Assignme
   const participation = task.requiresExplicitSubmit === false
   const blocked = task.workBlocked ?? (!!task.handedInAt && (!participation || assignment.turnedIn))
   const workable = task.place === "jolli_code" && task.owed && !blocked
+  // A task that takes several chats takes another beside the one already here, until it is submitted.
+  const several = task.chatsHandedIn === "several"
   return {
     canStart: workable && !task.orderWait && !task.local && (participation || !task.handedInAt),
     canContinue: workable && !!task.local,
-    canRestart: workable && !task.orderWait && participation && !!task.local,
+    canRestart: workable && !task.orderWait && (participation || several) && !!task.local,
     readOnly: !workable,
   }
+}
+
+type ChatsTask = Pick<
+  Jolli.AssignmentTask,
+  "owed" | "optional" | "handedInAt" | "chatsHandedIn" | "handedInChats" | "submitNeedsReflection"
+>
+
+/**
+ * Whether turning the assignment in submits the task with it: a required task that takes several chats, not yet
+ * submitted, with a chat handed in. As the gateway's own list of them; an optional one is the student's to submit.
+ */
+export function submitsWithTurnIn(task: ChatsTask) {
+  return (
+    task.owed &&
+    task.optional !== true &&
+    task.handedInAt === null &&
+    task.chatsHandedIn === "several" &&
+    (task.handedInChats?.length ?? 0) > 0
+  )
+}
+
+/**
+ * How far a submit takes one of the viewer's sessions as shared into the group's chat: all of it while a card of it is
+ * live, else up to its latest freeze. A submit freezes every card and a reopen unfreezes none, so a chat goes on past
+ * its freeze; shared again, it has a live card beside the frozen one. Undefined when it isn't shared.
+ */
+export function sharedAs(sessionID: string, cards: Jolli.AssignmentTask["sharedCards"]) {
+  const own = (cards ?? []).filter((card) => card.sessionID === sessionID)
+  if (own.length === 0) return undefined
+  if (own.some((card) => card.state === "live")) return { live: true } as const
+  return {
+    live: false,
+    frozenAt: own
+      .flatMap((card) => card.frozenAt ?? [])
+      .toSorted()
+      .at(-1),
+  } as const
+}
+
+/**
+ * Such a task that asks for a reflection: the reflection is the student's own words, which the gateway checks in the
+ * task's own session, so it is submitted from there and never by a turn-in.
+ */
+export function needsReflectionFirst(task: ChatsTask) {
+  return submitsWithTurnIn(task) && task.submitNeedsReflection === true
 }
 
 /**

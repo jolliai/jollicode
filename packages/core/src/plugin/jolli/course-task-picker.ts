@@ -7,6 +7,7 @@ import { orgScopedId, type OrgScope } from "@opencode/jolli/org-scoped-id"
 import type { CatalogModel, StudentAssignment } from "@opencode/jolli/gateway-wire"
 import type { Jolli } from "@opencode/schema/jolli"
 import { Session } from "@opencode/schema/session"
+import { SessionTitleFallback } from "@opencode/util/session-title-fallback"
 import { DateTime, Effect, Schema } from "effect"
 import type { VerifiedTask } from "./course-task-binding.js"
 
@@ -38,6 +39,7 @@ export const assignmentFromGateway = Effect.fnUntraced(function* (
             {
               directory: value.session.location.directory,
               updated: DateTime.toEpochMillis(value.session.time.updated),
+              ...(SessionTitleFallback.isFallbackTitle(value.session.title) ? {} : { title: value.session.title }),
             },
           ] as const
         }),
@@ -172,6 +174,7 @@ function courseTaskStanding(part: Jolli.AssignmentTask) {
     ...(part.handedInAt && part.handedInByClassmate
       ? { handedInByClassmate: true as const, ...(part.handedInByName ? { handedInByName: part.handedInByName } : {}) }
       : {}),
+    ...(part.chatsHandedIn === "several" ? { chatsHandedIn: part.handedInChats?.length ?? 0 } : {}),
     ...(part.orderWait ? { orderWait: part.orderWait } : {}),
   }
 }

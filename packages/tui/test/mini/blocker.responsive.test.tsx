@@ -206,6 +206,7 @@ test("a required course confirmation shows the hand-in preview and offers only o
           ...permission,
           action: "jolli_submit_task",
           resources: ["Group: Studio", "Not shared: Ben"],
+          message: "Once submitted, this task takes no more chats.",
           experimental: { confirmation: "required" },
         }}
         theme={RUN_THEME_FALLBACK.footer}
@@ -220,6 +221,7 @@ test("a required course confirmation shows the hand-in preview and offers only o
     const frame = app.captureCharFrame()
     expect(frame).toContain("Submit course task")
     expect(frame).toContain("Not shared: Ben")
+    expect(frame).toContain("Once submitted, this task takes no more chats.")
     expect(frame).not.toContain("Always allow")
     app.mockInput.pressEnter()
     expect(replies).toEqual([
