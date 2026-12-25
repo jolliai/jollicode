@@ -1317,12 +1317,25 @@ export const dict = {
     "यह असाइनमेंट जमा करने से पहले कम से कम एक वैकल्पिक कार्य में संदेश भेजें। वह कार्य अपने-आप जमा माना जाएगा।",
   "dialog.assignment.turnIn.firstHandIn": "यह असाइनमेंट जमा करने से पहले कम से कम एक वैकल्पिक कार्य जमा करें।",
   "dialog.assignment.turnIn.optionalLeft": "जमा नहीं किए गए वैकल्पिक कार्य — अभी जमा करने पर ये शामिल नहीं होंगे:",
+  "dialog.assignment.turnIn.submits": "जमा करने पर ये कार्य भी जमा होंगे:",
+  "dialog.assignment.turnIn.newerLeftOut": "शामिल नहीं किए गए नए संदेश: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "आपकी जमा नहीं की गई चैट, जो शामिल नहीं होंगी: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "समूह चैट में जो लिखा गया और वहाँ साझा किए गए सत्र भी जमा होंगे।",
+  "dialog.assignment.turnIn.summaries": "इसके बाद हर चैट का AI सारांश बनाया जाता है।",
+  "dialog.assignment.turnIn.firstSubmit":
+    "कुछ वैकल्पिक कार्यों की चैट जमा हो चुकी हैं, लेकिन कार्य जमा नहीं हुए हैं। यह असाइनमेंट जमा करने से पहले कम से कम एक कार्य जमा करें।",
+  "dialog.assignment.turnIn.reflectFirst":
+    "कुछ कार्यों की चैट जमा हो चुकी हैं, लेकिन उनमें आत्मचिंतन भी चाहिए। यह असाइनमेंट जमा करने से पहले उन्हें उनकी किसी एक चैट से जमा करें।",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "जमा नहीं हुए वैकल्पिक कार्य — अभी जमा करने पर इनकी चैट शामिल नहीं होंगी:",
   "dialog.assignment.task.web": "यह कार्य वेब पर करें",
   "dialog.assignment.task.elsewhere": "किसी दूसरे कंप्यूटर पर शुरू किया गया",
   "dialog.assignment.task.start": "शुरू करें",
   "dialog.assignment.task.continue": "जारी रखें",
   "dialog.assignment.task.open": "खोलें",
   "dialog.assignment.task.restart": "पुनः आरंभ करें",
+  "dialog.assignment.task.newChat": "नई चैट",
+  "dialog.assignment.task.chatsHandedIn": "जमा की गई चैट: {{count}}",
   "dialog.assignment.task.noProject": "कार्य शुरू करने के लिए एक प्रोजेक्ट जोड़ें",
   "dialog.assignment.turnIn": "जमा करें",
   "dialog.assignment.turnedIn": "जमा किया गया",
@@ -1330,6 +1343,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "यह असाइनमेंट जमा करें? जमा होने के बाद {{name}} इसकी समीक्षा कर सकते हैं।",
   "settings.permissions.tool.jolli_submit_task.description":
     "कार्य जमा करें — यह अंतिम है, जब तक आपके शिक्षक इसे फिर से न खोलें।",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "चैट जमा करें — इससे कार्य जमा नहीं होता।",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "असाइनमेंट जमा करें — जमा होने के बाद आपके शिक्षक इसकी समीक्षा कर सकते हैं।",
   "groupChat.preview.loading": "संदर्भ खोला जा रहा है…",

@@ -1399,12 +1399,26 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn": "Aflever mindst én valgfri opgave, før du afleverer denne aflevering.",
   "dialog.assignment.turnIn.optionalLeft":
     "Valgfrie opgaver, der ikke er afleveret – afleverer du nu, kommer de ikke med:",
+  "dialog.assignment.turnIn.submits": "Når du afleverer, indsendes disse delopgaver også:",
+  "dialog.assignment.turnIn.newerLeftOut": "Nyere beskeder, der ikke kommer med: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Dine chats, der ikke er afleveret og ikke kommer med: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Det, der er skrevet i gruppechatten, og de sessioner, der er delt der, afleveres også.",
+  "dialog.assignment.turnIn.summaries": "Bagefter laves der et AI-resumé af hver chat.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Nogle valgfrie delopgaver har afleverede chats, men er ikke indsendt. Indsend mindst én, før du afleverer denne aflevering.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Nogle delopgaver har afleverede chats, men kræver også en refleksion. Indsend dem fra en af deres chats, før du afleverer denne aflevering.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Valgfrie delopgaver, der ikke er indsendt – afleverer du nu, kommer deres chats ikke med:",
   "dialog.assignment.task.web": "Lav denne delopgave på nettet",
   "dialog.assignment.task.elsewhere": "Startet på en anden computer",
   "dialog.assignment.task.start": "Start",
   "dialog.assignment.task.continue": "Fortsæt",
   "dialog.assignment.task.open": "Åbn",
   "dialog.assignment.task.restart": "Start forfra",
+  "dialog.assignment.task.newChat": "Ny chat",
+  "dialog.assignment.task.chatsHandedIn": "Afleverede chats: {{count}}",
   "dialog.assignment.task.noProject": "Tilføj et projekt at starte delopgaven i",
   "dialog.assignment.turnIn": "Aflever",
   "dialog.assignment.turnedIn": "Afleveret",
@@ -1412,6 +1426,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Aflever denne opgave? {{name}} kan gennemgå den, når den er afleveret.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Indsend delopgave — endeligt, medmindre din underviser genåbner den.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Aflever chat — indsender ikke delopgaven.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Aflever opgave — din underviser kan gennemgå den, når den er afleveret.",
   "groupChat.preview.loading": "Åbner kilde…",

@@ -1403,12 +1403,26 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn": "Kumpulkan setidaknya satu tugas opsional sebelum mengumpulkan tugas ini.",
   "dialog.assignment.turnIn.optionalLeft":
     "Tugas opsional yang belum dikumpulkan — jika dikumpulkan sekarang, tugas ini tidak ikut:",
+  "dialog.assignment.turnIn.submits": "Mengumpulkan tugas juga mengirim subtugas ini:",
+  "dialog.assignment.turnIn.newerLeftOut": "Pesan lebih baru yang tidak ikut: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Obrolan Anda yang belum dikumpulkan dan tidak ikut: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Yang ditulis di obrolan grup dan sesi yang dibagikan di sana juga ikut dikumpulkan.",
+  "dialog.assignment.turnIn.summaries": "Setelah itu dibuat ringkasan AI untuk setiap obrolan.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Beberapa subtugas opsional sudah memiliki obrolan yang dikumpulkan, tetapi belum dikirim. Kirim setidaknya satu sebelum mengumpulkan tugas ini.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Beberapa subtugas sudah memiliki obrolan yang dikumpulkan, tetapi juga meminta refleksi. Kirim subtugas itu dari salah satu obrolannya sebelum mengumpulkan tugas ini.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Subtugas opsional yang belum dikirim — jika dikumpulkan sekarang, obrolannya tidak ikut:",
   "dialog.assignment.task.web": "Kerjakan subtugas ini di web",
   "dialog.assignment.task.elsewhere": "Dimulai di komputer lain",
   "dialog.assignment.task.start": "Mulai",
   "dialog.assignment.task.continue": "Lanjutkan",
   "dialog.assignment.task.open": "Buka",
   "dialog.assignment.task.restart": "Mulai dari awal",
+  "dialog.assignment.task.newChat": "Obrolan baru",
+  "dialog.assignment.task.chatsHandedIn": "Obrolan yang dikumpulkan: {{count}}",
   "dialog.assignment.task.noProject": "Tambahkan proyek untuk memulai subtugas",
   "dialog.assignment.turnIn": "Kumpulkan",
   "dialog.assignment.turnedIn": "Sudah dikumpulkan",
@@ -1416,6 +1430,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Kumpulkan tugas ini? {{name}} dapat memeriksanya setelah dikumpulkan.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Kirim subtugas — bersifat final kecuali dosen Anda membukanya kembali.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Kumpulkan obrolan — tidak mengirim subtugas.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Kumpulkan tugas — dosen Anda dapat memeriksanya setelah dikumpulkan.",
   "groupChat.preview.loading": "Membuka referensi…",

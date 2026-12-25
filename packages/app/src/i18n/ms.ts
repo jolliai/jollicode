@@ -1312,12 +1312,26 @@ export const dict = {
     "Hantar sekurang-kurangnya satu tugasan pilihan sebelum menyerahkan tugasan ini.",
   "dialog.assignment.turnIn.optionalLeft":
     "Tugasan pilihan yang belum dihantar — jika dihantar sekarang, tugasan ini tidak disertakan:",
+  "dialog.assignment.turnIn.submits": "Penyerahan ini turut menyerahkan tugas berikut:",
+  "dialog.assignment.turnIn.newerLeftOut": "Mesej lebih baharu yang tidak disertakan: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Sembang anda yang belum diserahkan dan tidak disertakan: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Apa yang ditulis dalam sembang kumpulan dan sesi yang dikongsi di situ turut diserahkan.",
+  "dialog.assignment.turnIn.summaries": "Selepas itu, ringkasan AI bagi setiap sembang dibuat.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Sesetengah tugas pilihan mempunyai sembang yang diserahkan tetapi tugasnya belum diserahkan. Serahkan sekurang-kurangnya satu sebelum menyerahkan tugasan ini.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Sesetengah tugas mempunyai sembang yang diserahkan tetapi juga memerlukan refleksi. Serahkan tugas itu daripada salah satu sembangnya sebelum menyerahkan tugasan ini.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Tugas pilihan yang belum diserahkan — jika diserahkan sekarang, sembangnya tidak disertakan:",
   "dialog.assignment.task.web": "Buat tugas ini di web",
   "dialog.assignment.task.elsewhere": "Dimulakan di komputer lain",
   "dialog.assignment.task.start": "Mula",
   "dialog.assignment.task.continue": "Teruskan",
   "dialog.assignment.task.open": "Buka",
   "dialog.assignment.task.restart": "Mulakan semula",
+  "dialog.assignment.task.newChat": "Sembang baharu",
+  "dialog.assignment.task.chatsHandedIn": "Sembang yang diserahkan: {{count}}",
   "dialog.assignment.task.noProject": "Tambah projek untuk memulakan tugas",
   "dialog.assignment.turnIn": "Serahkan",
   "dialog.assignment.turnedIn": "Telah diserahkan",
@@ -1325,6 +1339,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Serahkan tugasan ini? {{name}} boleh menyemaknya selepas ia diserahkan.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Serahkan tugas — muktamad melainkan pensyarah anda membukanya semula.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Serahkan sembang — tidak menyerahkan tugas.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Serahkan tugasan — pensyarah anda boleh menyemaknya selepas ia diserahkan.",
   "groupChat.preview.loading": "Membuka rujukan…",

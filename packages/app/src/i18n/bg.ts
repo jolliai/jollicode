@@ -1324,12 +1324,25 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn": "Предай поне една задача по избор, преди да предадеш това задание.",
   "dialog.assignment.turnIn.optionalLeft":
     "Непредадени задачи по избор — ако предадеш сега, те няма да бъдат включени:",
+  "dialog.assignment.turnIn.submits": "С предаването се предават и тези задачи:",
+  "dialog.assignment.turnIn.newerLeftOut": "По-нови съобщения, които не са включени: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Твои непредадени чатове, които не са включени: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "Предават се и написаното в груповия чат и споделените там сесии.",
+  "dialog.assignment.turnIn.summaries": "След това се прави AI резюме на всеки чат.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "За някои задачи по избор има предадени чатове, но самите задачи не са предадени. Предай поне една, преди да предадеш това задание.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "За някои задачи има предадени чатове, но те изискват и саморефлексия. Предай ги от някой от чатовете им, преди да предадеш това задание.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Непредадени задачи по избор — ако предадеш сега, чатовете им няма да бъдат включени:",
   "dialog.assignment.task.web": "Изпълнете тази задача в уеб",
   "dialog.assignment.task.elsewhere": "Започната на друг компютър",
   "dialog.assignment.task.start": "Старт",
   "dialog.assignment.task.continue": "Продължи",
   "dialog.assignment.task.open": "Отвори",
   "dialog.assignment.task.restart": "Започване начисто",
+  "dialog.assignment.task.newChat": "Нов чат",
+  "dialog.assignment.task.chatsHandedIn": "Предадени чатове: {{count}}",
   "dialog.assignment.task.noProject": "Добавете проект, в който да започнете задачата",
   "dialog.assignment.turnIn": "Предай",
   "dialog.assignment.turnedIn": "Предадено",
@@ -1339,6 +1352,7 @@ export const dict = {
     "Да се предаде ли това задание? {{name}} може да го прегледа, след като бъде предадено.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Предаване на задача — окончателно, освен ако преподавателят ви не я отвори отново.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Предаване на чат — не предава задачата.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Предаване на задание — преподавателят ви може да го прегледа, след като бъде предадено.",
   "groupChat.preview.loading": "Източникът се отваря…",

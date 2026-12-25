@@ -1353,12 +1353,26 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn": "Rends au moins une tâche facultative avant de rendre ce devoir.",
   "dialog.assignment.turnIn.optionalLeft":
     "Tâches facultatives non rendues : si tu rends maintenant, elles ne seront pas incluses :",
+  "dialog.assignment.turnIn.submits": "Rendre le devoir soumet aussi ces tâches :",
+  "dialog.assignment.turnIn.newerLeftOut": "Messages plus récents non inclus : {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Tes discussions non rendues, qui ne seront pas incluses : {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Ce qui a été écrit dans la discussion de groupe et les sessions qui y sont partagées sont aussi rendus.",
+  "dialog.assignment.turnIn.summaries": "Un résumé par IA de chaque discussion est ensuite créé.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Certaines tâches facultatives ont des discussions rendues mais n'ont pas été soumises. Soumets-en au moins une avant de rendre ce devoir.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Certaines tâches ont des discussions rendues mais demandent aussi une réflexion. Soumets-les depuis l'une de leurs discussions avant de rendre ce devoir.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Tâches facultatives non soumises : si tu rends maintenant, leurs discussions ne seront pas incluses :",
   "dialog.assignment.task.web": "Faites cette tâche sur le web",
   "dialog.assignment.task.elsewhere": "Commencée sur un autre ordinateur",
   "dialog.assignment.task.start": "Commencer",
   "dialog.assignment.task.continue": "Continuer",
   "dialog.assignment.task.open": "Ouvrir",
   "dialog.assignment.task.restart": "Recommencer",
+  "dialog.assignment.task.newChat": "Nouvelle discussion",
+  "dialog.assignment.task.chatsHandedIn": "Discussions rendues : {{count}}",
   "dialog.assignment.task.noProject": "Ajoutez un projet dans lequel commencer une tâche",
   "dialog.assignment.turnIn": "Rendre",
   "dialog.assignment.turnedIn": "Rendu",
@@ -1366,6 +1380,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Rendre ce devoir ? {{name}} pourra le consulter une fois rendu.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Soumettre la tâche — définitif, sauf si votre enseignant la rouvre.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Rendre la discussion — ne soumet pas la tâche.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Rendre le devoir — votre enseignant pourra le consulter une fois rendu.",
   "groupChat.preview.loading": "Ouverture de la référence…",

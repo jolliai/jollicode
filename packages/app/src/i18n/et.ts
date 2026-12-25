@@ -1304,12 +1304,25 @@ export const dict = {
     "Enne selle töö esitamist saada vähemalt ühes valikulises ülesandes sõnum. Ülesanne loetakse automaatselt esitatuks.",
   "dialog.assignment.turnIn.firstHandIn": "Enne selle töö esitamist esita vähemalt üks valikuline ülesanne.",
   "dialog.assignment.turnIn.optionalLeft": "Esitamata valikulised ülesanded – kui esitad praegu, jäävad need välja:",
+  "dialog.assignment.turnIn.submits": "Esitamisel esitatakse ka need ülesanded:",
+  "dialog.assignment.turnIn.newerLeftOut": "Välja jäävad uuemad sõnumid: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Sinu esitamata vestlused, mis jäävad välja: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "Esitatakse ka rühmavestluses kirjutatu ja seal jagatud seansid.",
+  "dialog.assignment.turnIn.summaries": "Pärast tehakse igast vestlusest tehisintellekti kokkuvõte.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Mõne valikulise ülesande vestlused on esitatud, kuid ülesanded ise mitte. Enne selle töö esitamist esita vähemalt üks neist.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Mõne ülesande vestlused on esitatud, kuid need nõuavad ka eneserefleksiooni. Enne selle töö esitamist esita need mõnest nende vestlusest.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Esitamata valikulised ülesanded – kui esitad praegu, jäävad nende vestlused välja:",
   "dialog.assignment.task.web": "Tee see ülesanne veebis",
   "dialog.assignment.task.elsewhere": "Alustatud teises arvutis",
   "dialog.assignment.task.start": "Alusta",
   "dialog.assignment.task.continue": "Jätka",
   "dialog.assignment.task.open": "Ava",
   "dialog.assignment.task.restart": "Alusta värskelt",
+  "dialog.assignment.task.newChat": "Uus vestlus",
+  "dialog.assignment.task.chatsHandedIn": "Esitatud vestlused: {{count}}",
   "dialog.assignment.task.noProject": "Lisa projekt, milles ülesannet alustada",
   "dialog.assignment.turnIn": "Esita",
   "dialog.assignment.turnedIn": "Esitatud",
@@ -1317,6 +1330,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named":
     "Kas esitada see kodutöö? {{name}} saab selle üle vaadata, kui see on esitatud.",
   "settings.permissions.tool.jolli_submit_task.description": "Esita ülesanne — lõplik, kui õpetaja seda uuesti ei ava.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Esita vestlus — ülesannet see ei esita.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Esita kodutöö — õpetaja saab selle üle vaadata, kui see on esitatud.",
   "groupChat.preview.loading": "Allika avamine…",

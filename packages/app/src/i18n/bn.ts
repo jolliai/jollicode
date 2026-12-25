@@ -1305,12 +1305,24 @@ export const dict: Record<string, string> = {
     "এই অ্যাসাইনমেন্ট জমা দেওয়ার আগে অন্তত একটি ঐচ্ছিক কাজে একটি বার্তা পাঠান। কাজটি স্বয়ংক্রিয়ভাবে জমা দেওয়া হয়েছে বলে গণ্য হবে।",
   "dialog.assignment.turnIn.firstHandIn": "এই অ্যাসাইনমেন্ট জমা দেওয়ার আগে অন্তত একটি ঐচ্ছিক কাজ জমা দিন।",
   "dialog.assignment.turnIn.optionalLeft": "জমা না দেওয়া ঐচ্ছিক কাজ — এখন জমা দিলে এগুলো বাদ পড়বে:",
+  "dialog.assignment.turnIn.submits": "জমা দিলে এই কাজগুলোও জমা হবে:",
+  "dialog.assignment.turnIn.newerLeftOut": "বাদ পড়া নতুন বার্তা: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "আপনার জমা না দেওয়া চ্যাট, যা বাদ পড়বে: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "গ্রুপ চ্যাটে যা লেখা হয়েছে এবং সেখানে শেয়ার করা সেশনগুলোও জমা হবে।",
+  "dialog.assignment.turnIn.summaries": "এরপর প্রতিটি চ্যাটের একটি AI সারাংশ তৈরি হয়।",
+  "dialog.assignment.turnIn.firstSubmit":
+    "কিছু ঐচ্ছিক কাজের চ্যাট জমা দেওয়া হয়েছে, কিন্তু কাজগুলো জমা হয়নি। এই অ্যাসাইনমেন্ট জমা দেওয়ার আগে অন্তত একটি জমা দিন।",
+  "dialog.assignment.turnIn.reflectFirst":
+    "কিছু কাজের চ্যাট জমা দেওয়া হয়েছে, কিন্তু সেগুলোতে আত্মপর্যালোচনাও লাগবে। এই অ্যাসাইনমেন্ট জমা দেওয়ার আগে সেগুলোর কোনো একটি চ্যাট থেকে কাজগুলো জমা দিন।",
+  "dialog.assignment.turnIn.optionalNotSubmitted": "জমা না হওয়া ঐচ্ছিক কাজ — এখন জমা দিলে এগুলোর চ্যাট বাদ পড়বে:",
   "dialog.assignment.task.web": "এই কাজটি ওয়েবে করুন",
   "dialog.assignment.task.elsewhere": "অন্য কম্পিউটারে শুরু করা হয়েছে",
   "dialog.assignment.task.start": "শুরু করুন",
   "dialog.assignment.task.continue": "চালিয়ে যান",
   "dialog.assignment.task.open": "খুলুন",
   "dialog.assignment.task.restart": "পুনরায় আরম্ভ",
+  "dialog.assignment.task.newChat": "নতুন চ্যাট",
+  "dialog.assignment.task.chatsHandedIn": "জমা দেওয়া চ্যাট: {{count}}",
   "dialog.assignment.task.noProject": "কাজ শুরু করার জন্য একটি প্রজেক্ট যোগ করুন",
   "dialog.assignment.turnIn": "জমা দিন",
   "dialog.assignment.turnedIn": "জমা দেওয়া হয়েছে",
@@ -1319,6 +1331,7 @@ export const dict: Record<string, string> = {
   "dialog.assignment.turnIn.confirm.named":
     "এই অ্যাসাইনমেন্টটি জমা দেবেন? জমা দেওয়ার পর {{name}} এটি পর্যালোচনা করতে পারবেন।",
   "settings.permissions.tool.jolli_submit_task.description": "কাজ জমা দিন — আপনার শিক্ষক আবার না খুললে এটিই চূড়ান্ত।",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "চ্যাট জমা দিন — এতে কাজটি জমা হয় না।",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "অ্যাসাইনমেন্ট জমা দিন — জমা দেওয়ার পর আপনার শিক্ষক এটি পর্যালোচনা করতে পারবেন।",
   "groupChat.preview.loading": "তথ্যসূত্র খোলা হচ্ছে…",

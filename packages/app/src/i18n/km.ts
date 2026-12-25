@@ -1303,12 +1303,26 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn": "ប្រគល់កិច្ចការស្រេចចិត្តយ៉ាងហោចណាស់មួយ មុនពេលប្រគល់កិច្ចការនេះ។",
   "dialog.assignment.turnIn.optionalLeft":
     "កិច្ចការស្រេចចិត្តដែលមិនទាន់ប្រគល់ — បើប្រគល់ឥឡូវនេះ កិច្ចការទាំងនេះនឹងមិនរួមបញ្ចូលទេ៖",
+  "dialog.assignment.turnIn.submits": "ការប្រគល់នេះក៏ដាក់ស្នើភារកិច្ចទាំងនេះដែរ៖",
+  "dialog.assignment.turnIn.newerLeftOut": "សារថ្មីៗដែលមិនរួមបញ្ចូល៖ {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "ការជជែករបស់អ្នកដែលមិនទាន់ប្រគល់ ហើយមិនរួមបញ្ចូល៖ {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "អ្វីដែលបានសរសេរក្នុងការជជែកក្រុម និងវគ្គដែលបានចែករំលែកនៅទីនោះ ក៏ត្រូវបានប្រគល់ដែរ។",
+  "dialog.assignment.turnIn.summaries": "បន្ទាប់មក សេចក្តីសង្ខេប AI នៃការជជែកនីមួយៗនឹងត្រូវបានបង្កើត។",
+  "dialog.assignment.turnIn.firstSubmit":
+    "ភារកិច្ចស្រេចចិត្តខ្លះមានការជជែកដែលបានប្រគល់ ប៉ុន្តែភារកិច្ចមិនទាន់បានដាក់ស្នើទេ។ ដាក់ស្នើយ៉ាងហោចណាស់មួយ មុនពេលប្រគល់កិច្ចការនេះ។",
+  "dialog.assignment.turnIn.reflectFirst":
+    "ភារកិច្ចខ្លះមានការជជែកដែលបានប្រគល់ ប៉ុន្តែក៏ត្រូវការការឆ្លុះបញ្ចាំងលើការរៀនសូត្រដែរ។ ដាក់ស្នើភារកិច្ចទាំងនោះពីការជជែកណាមួយរបស់វា មុនពេលប្រគល់កិច្ចការនេះ។",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "ភារកិច្ចស្រេចចិត្តដែលមិនទាន់ដាក់ស្នើ — បើប្រគល់ឥឡូវនេះ ការជជែករបស់វានឹងមិនរួមបញ្ចូលទេ៖",
   "dialog.assignment.task.web": "សូមធ្វើភារកិច្ចនេះនៅលើគេហទំព័រ",
   "dialog.assignment.task.elsewhere": "បានចាប់ផ្តើមនៅលើកុំព្យូទ័រផ្សេង",
   "dialog.assignment.task.start": "ចាប់ផ្តើម",
   "dialog.assignment.task.continue": "បន្ត",
   "dialog.assignment.task.open": "បើក",
   "dialog.assignment.task.restart": "ចាប់ផ្ដើមឡើងវិញ",
+  "dialog.assignment.task.newChat": "ការជជែកថ្មី",
+  "dialog.assignment.task.chatsHandedIn": "ការជជែកដែលបានប្រគល់៖ {{count}}",
   "dialog.assignment.task.noProject": "សូមបន្ថែមគម្រោងដើម្បីចាប់ផ្តើមភារកិច្ចនៅក្នុងនោះ",
   "dialog.assignment.turnIn": "ប្រគល់",
   "dialog.assignment.turnedIn": "បានប្រគល់ហើយ",
@@ -1316,6 +1330,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "ប្រគល់កិច្ចការនេះមែនទេ? {{name}} អាចពិនិត្យវាបាន នៅពេលវាត្រូវបានប្រគល់។",
   "settings.permissions.tool.jolli_submit_task.description":
     "ដាក់ស្នើភារកិច្ច — ជាចុងក្រោយ លុះត្រាតែគ្រូរបស់អ្នកបើកវាឡើងវិញ។",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "ប្រគល់ការជជែក — មិនដាក់ស្នើភារកិច្ចទេ។",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "ប្រគល់កិច្ចការ — គ្រូរបស់អ្នកអាចពិនិត្យវាបាន នៅពេលវាត្រូវបានប្រគល់។",
   "groupChat.preview.loading": "កំពុងបើកឯកសារយោង…",

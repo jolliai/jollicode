@@ -1308,12 +1308,26 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn": "پیش از تحویل این تکلیف، دست‌کم یک کار اختیاری را تحویل بده.",
   "dialog.assignment.turnIn.optionalLeft":
     "کارهای اختیاری تحویل‌نشده — اگر الان تحویل دهی، این‌ها کنار گذاشته می‌شوند:",
+  "dialog.assignment.turnIn.submits": "با تحویل، این بخش‌ها هم ارسال می‌شوند:",
+  "dialog.assignment.turnIn.newerLeftOut": "پیام‌های جدیدتری که کنار گذاشته می‌شوند: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "گفتگوهای تحویل‌نشده‌ات که کنار گذاشته می‌شوند: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "آنچه در گفتگوی گروه نوشته شده و نشست‌هایی که آنجا به اشتراک گذاشته شده‌اند هم تحویل داده می‌شوند.",
+  "dialog.assignment.turnIn.summaries": "پس از آن، خلاصه‌ای با هوش مصنوعی از هر گفتگو تهیه می‌شود.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "برای بعضی بخش‌های اختیاری گفتگو تحویل داده شده، اما خود بخش ارسال نشده است. پیش از تحویل این تکلیف، دست‌کم یکی را ارسال کن.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "برای بعضی بخش‌ها گفتگو تحویل داده شده، اما خوداندیشی هم لازم دارند. پیش از تحویل این تکلیف، آن‌ها را از یکی از گفتگوهای خودشان ارسال کن.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "بخش‌های اختیاری ارسال‌نشده — اگر الان تحویل دهی، گفتگوهایشان کنار گذاشته می‌شوند:",
   "dialog.assignment.task.web": "این بخش را در وب انجام دهید",
   "dialog.assignment.task.elsewhere": "در رایانهٔ دیگری شروع شده است",
   "dialog.assignment.task.start": "شروع",
   "dialog.assignment.task.continue": "ادامه",
   "dialog.assignment.task.open": "باز کردن",
   "dialog.assignment.task.restart": "شروع دوباره",
+  "dialog.assignment.task.newChat": "گفتگوی جدید",
+  "dialog.assignment.task.chatsHandedIn": "گفتگوهای تحویل داده شده: {{count}}",
   "dialog.assignment.task.noProject": "پروژه‌ای اضافه کنید تا بخش را در آن شروع کنید",
   "dialog.assignment.turnIn": "تحویل",
   "dialog.assignment.turnedIn": "تحویل داده شد",
@@ -1321,6 +1335,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "این تکلیف تحویل داده شود؟ پس از تحویل، {{name}} می‌تواند آن را بررسی کند.",
   "settings.permissions.tool.jolli_submit_task.description":
     "ارسال بخش — نهایی است، مگر اینکه استادتان آن را دوباره باز کند.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "تحویل گفتگو — بخش را ارسال نمی‌کند.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "تحویل تکلیف — پس از تحویل، استادتان می‌تواند آن را بررسی کند.",
   "groupChat.preview.loading": "در حال باز کردن مرجع…",

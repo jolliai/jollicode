@@ -1331,12 +1331,26 @@ export const dict = {
     "ဤတာဝန်ကို မတင်သွင်းမီ ရွေးချယ်နိုင်သည့် လုပ်ငန်း အနည်းဆုံးတစ်ခုကို တင်သွင်းပါ။",
   "dialog.assignment.turnIn.optionalLeft":
     "မတင်သွင်းရသေးသော ရွေးချယ်နိုင်သည့် လုပ်ငန်းများ — ယခု တင်သွင်းပါက ၎င်းတို့ ပါဝင်မည်မဟုတ်ပါ:",
+  "dialog.assignment.turnIn.submits": "တင်သွင်းပါက ဤလုပ်ငန်းများကိုပါ တင်သွင်းမည်:",
+  "dialog.assignment.turnIn.newerLeftOut": "မပါဝင်သော မက်ဆေ့ချ်အသစ်များ - {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "မတင်သွင်းရသေးသဖြင့် မပါဝင်သော သင့်ချတ်များ - {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "အဖွဲ့ချတ်တွင် ရေးထားသည်များနှင့် ထိုနေရာတွင် မျှဝေထားသော ဆက်ရှင်များကိုပါ တင်သွင်းမည်။",
+  "dialog.assignment.turnIn.summaries": "ထို့နောက် ချတ်တစ်ခုစီ၏ AI အနှစ်ချုပ်ကို ပြုလုပ်မည်။",
+  "dialog.assignment.turnIn.firstSubmit":
+    "ရွေးချယ်နိုင်သည့် လုပ်ငန်းအချို့တွင် ချတ်များ တင်သွင်းပြီးသော်လည်း လုပ်ငန်းကို မတင်သွင်းရသေးပါ။ ဤတာဝန်ကို မတင်သွင်းမီ အနည်းဆုံးတစ်ခုကို တင်သွင်းပါ။",
+  "dialog.assignment.turnIn.reflectFirst":
+    "လုပ်ငန်းအချို့တွင် ချတ်များ တင်သွင်းပြီးသော်လည်း မိမိကိုယ်ကို သုံးသပ်ချက်လည်း လိုအပ်ပါသည်။ ဤတာဝန်ကို မတင်သွင်းမီ ၎င်းလုပ်ငန်းများကို ၎င်းတို့၏ ချတ်တစ်ခုမှ တင်သွင်းပါ။",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "မတင်သွင်းရသေးသော ရွေးချယ်နိုင်သည့် လုပ်ငန်းများ — ယခု တင်သွင်းပါက ၎င်းတို့၏ ချတ်များ ပါဝင်မည်မဟုတ်ပါ:",
   "dialog.assignment.task.web": "ဤလုပ်ငန်းကို ဝဘ်တွင် လုပ်ပါ",
   "dialog.assignment.task.elsewhere": "အခြားကွန်ပျူတာတွင် စတင်ထားသည်",
   "dialog.assignment.task.start": "စတင်ရန်",
   "dialog.assignment.task.continue": "ဆက်လုပ်ရန်",
   "dialog.assignment.task.open": "ဖွင့်ရန်",
   "dialog.assignment.task.restart": "ပြန်လည်စတင်ပါ။",
+  "dialog.assignment.task.newChat": "ချတ်အသစ်",
+  "dialog.assignment.task.chatsHandedIn": "တင်သွင်းပြီးသော ချတ်များ - {{count}}",
   "dialog.assignment.task.noProject": "လုပ်ငန်းစတင်ရန် ပရောဂျက်တစ်ခု ထည့်ပါ",
   "dialog.assignment.turnIn": "တင်သွင်းရန်",
   "dialog.assignment.turnedIn": "တင်သွင်းပြီး",
@@ -1344,6 +1358,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "ဤတာဝန်ကို တင်သွင်းမလား။ တင်သွင်းပြီးပါက {{name}} က စစ်ဆေးနိုင်ပါသည်။",
   "settings.permissions.tool.jolli_submit_task.description":
     "လုပ်ငန်း တင်သွင်းရန် — သင့်ဆရာက ပြန်မဖွင့်ပါက နောက်ဆုံးဖြစ်သည်။",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "ချတ် တင်သွင်းရန် — လုပ်ငန်းကို မတင်သွင်းပါ။",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "တာဝန် တင်သွင်းရန် — တင်သွင်းပြီးပါက သင့်ဆရာက စစ်ဆေးနိုင်ပါသည်။",
   "groupChat.preview.loading": "ကိုးကားချက်ကို ဖွင့်နေသည်…",

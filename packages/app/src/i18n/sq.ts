@@ -1316,12 +1316,26 @@ export const dict = {
     "Dërgo një mesazh në të paktën një detyrë opsionale përpara se të dorëzosh këtë punë. Detyra do të llogaritet automatikisht si e dorëzuar.",
   "dialog.assignment.turnIn.firstHandIn": "Dorëzo të paktën një detyrë opsionale përpara se të dorëzosh këtë punë.",
   "dialog.assignment.turnIn.optionalLeft": "Detyra opsionale të padorëzuara — nëse dorëzon tani, ato nuk përfshihen:",
+  "dialog.assignment.turnIn.submits": "Dorëzimi dorëzon edhe këto ushtrime:",
+  "dialog.assignment.turnIn.newerLeftOut": "Mesazhe më të reja që nuk përfshihen: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Bisedat e tua të padorëzuara, që nuk përfshihen: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Dorëzohet edhe ajo që është shkruar në bisedën e grupit dhe sesionet e ndara atje.",
+  "dialog.assignment.turnIn.summaries": "Më pas bëhet një përmbledhje me IA e çdo bisede.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Disa ushtrime opsionale kanë biseda të dorëzuara, por vetë ushtrimet nuk janë dorëzuar. Dorëzo të paktën një para se të dorëzosh këtë detyrë.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Disa ushtrime kanë biseda të dorëzuara, por kërkojnë edhe një reflektim. Dorëzoji nga një prej bisedave të tyre para se të dorëzosh këtë detyrë.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Ushtrime opsionale të padorëzuara — nëse dorëzon tani, bisedat e tyre nuk përfshihen:",
   "dialog.assignment.task.web": "Bëje këtë ushtrim në ueb",
   "dialog.assignment.task.elsewhere": "Nisur në një kompjuter tjetër",
   "dialog.assignment.task.start": "Nis",
   "dialog.assignment.task.continue": "Vazhdo",
   "dialog.assignment.task.open": "Hap",
   "dialog.assignment.task.restart": "Rinis",
+  "dialog.assignment.task.newChat": "Bisedë e re",
+  "dialog.assignment.task.chatsHandedIn": "Biseda të dorëzuara: {{count}}",
   "dialog.assignment.task.noProject": "Shto një projekt për të nisur një ushtrim",
   "dialog.assignment.turnIn": "Dorëzo",
   "dialog.assignment.turnedIn": "Dorëzuar",
@@ -1329,6 +1343,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Ta dorëzosh këtë detyrë? {{name}} mund ta shqyrtojë pasi të dorëzohet.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Dorëzo ushtrimin — përfundimtare, përveç nëse mësuesi yt e rihap.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Dorëzo bisedën — nuk e dorëzon ushtrimin.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Dorëzo detyrën — mësuesi yt mund ta shqyrtojë pasi të dorëzohet.",
   "groupChat.preview.loading": "Po hapet referenca…",

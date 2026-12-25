@@ -1,7 +1,7 @@
 import { useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { batch, createContext, createEffect, onCleanup, Show, useContext, type JSX, type ParentProps } from "solid-js"
 import { useTheme } from "../context/theme"
-import { MouseButton, Renderable, RGBA } from "@opentui/core"
+import { MouseButton, Renderable, RGBA, type BoxRenderable, type MouseEvent } from "@opentui/core"
 import { createStore } from "solid-js/store"
 import { useToast } from "./toast"
 import { Flag } from "@opencode-ai/core/flag/flag"
@@ -27,14 +27,13 @@ export function Dialog(
 
   return (
     <box
-      onMouseDown={() => {
-        dismiss = !!renderer.getSelection()
+      onMouseDown={function (this: BoxRenderable, event: MouseEvent) {
+        // A press inside the dialog that is released out here, like a drag of its scrollbar, keeps it open.
+        dismiss = event.target === this && !renderer.getSelection()
       }}
       onMouseUp={() => {
-        if (dismiss) {
-          dismiss = false
-          return
-        }
+        if (!dismiss) return
+        dismiss = false
         props.onClose?.()
       }}
       width={dimensions().width}

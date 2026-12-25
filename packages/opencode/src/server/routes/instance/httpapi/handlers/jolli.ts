@@ -544,6 +544,7 @@ export const jolliHandlers = HttpApiBuilder.group(RootHttpApi, "jolli", (handler
 
     const turnIn = Effect.fn("JolliHttpApi.turnIn")(function* (ctx: {
       params: { courseId: string; assignmentId: string }
+      payload: { readonly handIn: readonly Jolli.AssignmentTurnInTask[] } | void
     }) {
       const target = yield* assignmentTarget(ctx.params)
       if (!target) return UNREACHABLE_ASSIGNMENT
@@ -551,6 +552,8 @@ export const jolliHandlers = HttpApiBuilder.group(RootHttpApi, "jolli", (handler
       return yield* turnInAssignment(request, {
         courseId: target.courseId,
         assignmentId: Number(ctx.params.assignmentId),
+        // ⚠ AS THE STUDENT WAS SHOWN THEM, NEVER READ AGAIN HERE: a chat handed in since would go in unseen.
+        handIn: ctx.payload?.handIn,
       }).pipe(
         Effect.tap((read) =>
           Effect.sync(() => JolliAssignmentCache.turnedIn(request.identity, ctx.params.courseId, read, Date.now())),

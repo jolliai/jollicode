@@ -24,7 +24,12 @@ import { ModelV2 } from "@opencode-ai/core/model"
 import { isRecord } from "@/util/record"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { courseToolRules, inStoredTaskSession, listMcpTools } from "@/plugin/jolli-mcp-tools"
-import { HAND_IN_PERMISSIONS, SUBMIT_TASK_PERMISSION, taskBindingOf } from "@opencode-ai/core/jolli/assignment"
+import {
+  HAND_IN_CHAT_PERMISSION,
+  HAND_IN_PERMISSIONS,
+  SUBMIT_TASK_PERMISSION,
+  taskBindingOf,
+} from "@opencode-ai/core/jolli/assignment"
 import { JolliTaskMode } from "@opencode-ai/core/jolli/task-mode"
 import { JolliMcpCall } from "@/mcp/jolli-call"
 import { JolliEgressRuleStore } from "@opencode-ai/core/jolli/egress-rule-store"
@@ -258,7 +263,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
    */
   const task = taskBindingOf(input.session)
   const handsIn = task !== undefined
-  const explicit = task && binding ? yield* JolliTaskMode.explicitSubmit(binding, task) : true
+  const mode = task && binding ? yield* JolliTaskMode.read(binding, task) : undefined
 
   for (const item of yield* registry.tools({
     modelID: ModelV2.ID.make(input.model.api.id),
@@ -270,7 +275,11 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     turnID,
   })) {
     if (HAND_IN_PERMISSIONS.has(item.id) && !handsIn) continue
-    if (item.id === SUBMIT_TASK_PERMISSION && !explicit) continue
+    // A participation task is submitted by its first message: it has no chat to hand in and nothing to submit.
+    if ((item.id === SUBMIT_TASK_PERMISSION || item.id === HAND_IN_CHAT_PERMISSION) && mode?.explicit === false)
+      continue
+    // One that takes a single chat is handed in by submitting it. The gateway says so too, unless it is an older one.
+    if (item.id === HAND_IN_CHAT_PERMISSION && mode?.several === false) continue
     const schema = ProviderTransform.schema(input.model, ToolJsonSchema.fromTool(item))
     tools[item.id] = tool({
       description: item.description,

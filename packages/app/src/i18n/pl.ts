@@ -1342,12 +1342,26 @@ export const dict = {
     "Wyślij wiadomość w co najmniej jednym zadaniu opcjonalnym, zanim oddasz całą pracę. Zadanie zostanie automatycznie uznane za oddane.",
   "dialog.assignment.turnIn.firstHandIn": "Oddaj co najmniej jedno zadanie opcjonalne, zanim oddasz całą pracę.",
   "dialog.assignment.turnIn.optionalLeft": "Nieoddane zadania opcjonalne — jeśli oddasz teraz, zostaną pominięte:",
+  "dialog.assignment.turnIn.submits": "Razem z pracą zostaną oddane też te zadania:",
+  "dialog.assignment.turnIn.newerLeftOut": "Pominięte nowsze wiadomości: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Twoje nieoddane czaty, które zostaną pominięte: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Oddane zostanie też to, co napisano na czacie grupowym, i udostępnione tam sesje.",
+  "dialog.assignment.turnIn.summaries": "Potem powstaje podsumowanie AI każdego czatu.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Przy niektórych zadaniach opcjonalnych oddano czaty, ale same zadania nie są oddane. Oddaj co najmniej jedno, zanim oddasz tę pracę.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Przy niektórych zadaniach oddano czaty, ale wymagają one też refleksji. Oddaj te zadania z jednego z ich czatów, zanim oddasz tę pracę.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Nieoddane zadania opcjonalne — jeśli oddasz teraz, ich czaty zostaną pominięte:",
   "dialog.assignment.task.web": "Wykonaj to zadanie w internecie",
   "dialog.assignment.task.elsewhere": "Rozpoczęte na innym komputerze",
   "dialog.assignment.task.start": "Rozpocznij",
   "dialog.assignment.task.continue": "Kontynuuj",
   "dialog.assignment.task.open": "Otwórz",
   "dialog.assignment.task.restart": "Zacznij od początku",
+  "dialog.assignment.task.newChat": "Nowy czat",
+  "dialog.assignment.task.chatsHandedIn": "Oddane czaty: {{count}}",
   "dialog.assignment.task.noProject": "Dodaj projekt, w którym rozpoczniesz zadanie",
   "dialog.assignment.turnIn": "Oddaj",
   "dialog.assignment.turnedIn": "Oddano",
@@ -1355,6 +1369,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Oddać tę pracę? Po oddaniu {{name}} może ją sprawdzić.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Oddaj zadanie — ostatecznie, chyba że prowadzący ponownie je otworzy.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Oddaj czat — nie oddaje zadania.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Oddaj pracę — po oddaniu prowadzący może ją sprawdzić.",
   "groupChat.preview.loading": "Otwieranie źródła…",

@@ -1324,12 +1324,25 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn":
     "Bu topshiriqni topshirishdan oldin kamida bitta ixtiyoriy vazifani topshiring.",
   "dialog.assignment.turnIn.optionalLeft": "Topshirilmagan ixtiyoriy vazifalar — hozir topshirsangiz, ular kirmaydi:",
+  "dialog.assignment.turnIn.submits": "Topshirilganda bu vazifalar ham yuboriladi:",
+  "dialog.assignment.turnIn.newerLeftOut": "Kirmaydigan yangiroq xabarlar: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Topshirilmagan va kirmaydigan suhbatlaringiz: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "Guruh suhbatida yozilganlar va u yerda ulashilgan seanslar ham topshiriladi.",
+  "dialog.assignment.turnIn.summaries": "Shundan so‘ng har bir suhbatning AI xulosasi tayyorlanadi.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Ba’zi ixtiyoriy vazifalarning suhbatlari topshirilgan, lekin vazifalarning o‘zi yuborilmagan. Bu topshiriqni topshirishdan oldin kamida bittasini yuboring.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Ba’zi vazifalarning suhbatlari topshirilgan, lekin ular o‘z-o‘zini tahlil qilishni ham talab qiladi. Bu topshiriqni topshirishdan oldin ularni o‘z suhbatlaridan biridan yuboring.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Yuborilmagan ixtiyoriy vazifalar — hozir topshirsangiz, ularning suhbatlari kirmaydi:",
   "dialog.assignment.task.web": "Bu vazifani vebda bajaring",
   "dialog.assignment.task.elsewhere": "Boshqa kompyuterda boshlangan",
   "dialog.assignment.task.start": "Boshlash",
   "dialog.assignment.task.continue": "Davom etish",
   "dialog.assignment.task.open": "Ochish",
   "dialog.assignment.task.restart": "Qayta boshlash",
+  "dialog.assignment.task.newChat": "Yangi suhbat",
+  "dialog.assignment.task.chatsHandedIn": "Topshirilgan suhbatlar: {{count}}",
   "dialog.assignment.task.noProject": "Vazifani boshlash uchun loyiha qo‘shing",
   "dialog.assignment.turnIn": "Topshirish",
   "dialog.assignment.turnedIn": "Topshirildi",
@@ -1339,6 +1352,7 @@ export const dict = {
     "Bu topshiriq topshirilsinmi? Topshirilgach, {{name}} uni ko‘rib chiqishi mumkin.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Vazifani yuborish — o‘qituvchingiz uni qayta ochmasa, yakuniy hisoblanadi.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Suhbatni topshirish — vazifani yubormaydi.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Topshiriqni topshirish — topshirilgach, o‘qituvchingiz uni ko‘rib chiqishi mumkin.",
   "groupChat.preview.loading": "Manba ochilmoqda…",

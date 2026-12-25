@@ -1314,12 +1314,25 @@ export const dict = {
     "ایہہ اسائنمنٹ جمع کراؤن توں پہلاں گھٹّو گھٹّ اک اختیاری کم وچ پیغام بھیجو۔ اوہ کم آپے جمع ہویا منیا جاوے گا۔",
   "dialog.assignment.turnIn.firstHandIn": "ایہہ اسائنمنٹ جمع کراؤن توں پہلاں گھٹّو گھٹّ اک اختیاری کم جمع کراؤ۔",
   "dialog.assignment.turnIn.optionalLeft": "جمع نہ کرائے گئے اختیاری کم — ہن جمع کراؤن نال ایہہ شامل نئیں ہون گے:",
+  "dialog.assignment.turnIn.submits": "جمع کراؤن نال ایہہ کم وی جمع ہو جان گے:",
+  "dialog.assignment.turnIn.newerLeftOut": "شامل نہ ہون والے نویں سنیہے: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "تہاڈیاں جمع نہ کرائیاں چیٹاں جیہڑیاں شامل نئیں ہون گیاں: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "گروپ چیٹ وچ لکھیا ہویا تے اوتھے سانجھے کیتے سیشن وی جمع ہو جان گے۔",
+  "dialog.assignment.turnIn.summaries": "ایہدے مگروں ہر چیٹ دا AI خلاصہ بنایا جاندا اے۔",
+  "dialog.assignment.turnIn.firstSubmit":
+    "کجھ اختیاری کماں دیاں چیٹاں جمع نیں، پر کم آپ جمع نئیں ہوئے۔ ایہہ اسائنمنٹ جمع کراؤن توں پہلاں گھٹّو گھٹّ اک کم جمع کراؤ۔",
+  "dialog.assignment.turnIn.reflectFirst":
+    "کجھ کماں دیاں چیٹاں جمع نیں، پر اوہناں لئی سیکھن اُتے غور وی لوڑیندا اے۔ ایہہ اسائنمنٹ جمع کراؤن توں پہلاں اوہناں نوں اوہناں دی کسے اک چیٹ توں جمع کراؤ۔",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "جمع نہ ہوئے اختیاری کم — ہن جمع کراؤن نال ایہناں دیاں چیٹاں شامل نئیں ہون گیاں:",
   "dialog.assignment.task.web": "ایہہ کم ویب اُتے کرو",
   "dialog.assignment.task.elsewhere": "کسے ہور کمپیوٹر تے شروع کیتا گیا",
   "dialog.assignment.task.start": "شروع کرو",
   "dialog.assignment.task.continue": "جاری رکھو",
   "dialog.assignment.task.open": "کھولو",
   "dialog.assignment.task.restart": "دوبارہ شروع کرو",
+  "dialog.assignment.task.newChat": "نویں چیٹ",
+  "dialog.assignment.task.chatsHandedIn": "جمع کرائیاں چیٹاں: {{count}}",
   "dialog.assignment.task.noProject": "کم شروع کرن لئی کوئی پروجیکٹ شامل کرو",
   "dialog.assignment.turnIn": "جمع کراؤ",
   "dialog.assignment.turnedIn": "جمع کرا دتی",
@@ -1327,6 +1340,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "ایہہ اسائنمنٹ جمع کرانی اے؟ جمع ہون مگروں {{name}} ایہنوں ویکھ سکدے نیں۔",
   "settings.permissions.tool.jolli_submit_task.description":
     "کم جمع کراؤ — جدوں تک تہاڈا استاد ایہنوں دوبارہ نہ کھولے، ایہہ آخری اے۔",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "چیٹ جمع کراؤ — ایہدے نال کم جمع نئیں ہوندا۔",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "اسائنمنٹ جمع کراؤ — جمع ہون مگروں تہاڈا استاد ایہنوں ویکھ سکدا اے۔",
   "groupChat.preview.loading": "حوالہ کھولیا جا رہیا اے…",

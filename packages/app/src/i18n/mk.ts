@@ -1321,12 +1321,25 @@ export const dict = {
     "Испрати порака во барем една изборна задача пред да ја предадеш оваа домашна работа. Задачата автоматски се смета за предадена.",
   "dialog.assignment.turnIn.firstHandIn": "Предај барем една изборна задача пред да ја предадеш оваа домашна работа.",
   "dialog.assignment.turnIn.optionalLeft": "Непредадени изборни задачи — ако предадеш сега, нема да бидат вклучени:",
+  "dialog.assignment.turnIn.submits": "Со предавањето се предаваат и овие задачи:",
+  "dialog.assignment.turnIn.newerLeftOut": "Понови пораки што не се вклучени: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Твои непредадени разговори што нема да бидат вклучени: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "Се предава и напишаното во групниот разговор и сесиите споделени таму.",
+  "dialog.assignment.turnIn.summaries": "Потоа се прави AI-резиме на секој разговор.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "За некои изборни задачи разговорите се предадени, но самите задачи не се. Предај барем една пред да го предадеш ова задолжение.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "За некои задачи разговорите се предадени, но се бара и осврт. Предај ги од некој од нивните разговори пред да го предадеш ова задолжение.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Непредадени изборни задачи — ако предадеш сега, нивните разговори нема да бидат вклучени:",
   "dialog.assignment.task.web": "Направете ја оваа задача на веб",
   "dialog.assignment.task.elsewhere": "Започнато на друг компјутер",
   "dialog.assignment.task.start": "Започни",
   "dialog.assignment.task.continue": "Продолжи",
   "dialog.assignment.task.open": "Отвори",
   "dialog.assignment.task.restart": "Почни од почеток",
+  "dialog.assignment.task.newChat": "Нов разговор",
+  "dialog.assignment.task.chatsHandedIn": "Предадени разговори: {{count}}",
   "dialog.assignment.task.noProject": "Додајте проект во кој ќе ја започнете задачата",
   "dialog.assignment.turnIn": "Предај",
   "dialog.assignment.turnedIn": "Предадено",
@@ -1336,6 +1349,7 @@ export const dict = {
     "Да се предаде ова задолжение? {{name}} може да го прегледа откако ќе биде предадено.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Предај задача — конечно, освен ако вашиот наставник повторно не ја отвори.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Предај разговор — не ја предава задачата.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Предај задолжение — вашиот наставник може да го прегледа откако ќе биде предадено.",
   "groupChat.preview.loading": "Се отвора изворот…",

@@ -5,12 +5,89 @@ export function taskActionsOf(assignment: Jolli.Assignment, task: Jolli.Assignme
   const participation = task.requiresExplicitSubmit === false
   const blocked = task.workBlocked ?? (!!task.handedInAt && (!participation || assignment.turnedIn))
   const workable = task.place === "jolli_code" && task.owed && !blocked
+  // A task that takes several chats takes another beside the one already here, until it is submitted.
+  const several = task.chatsHandedIn === "several"
   return {
     canStart: workable && !task.orderWait && !task.local && (participation || !task.handedInAt),
     canContinue: workable && !!task.local,
-    canRestart: workable && !task.orderWait && participation && !!task.local,
+    canRestart: workable && !task.orderWait && (participation || several) && !!task.local,
     readOnly: !workable,
   }
+}
+
+type ChatsTask = Pick<
+  Jolli.AssignmentTask,
+  "owed" | "optional" | "handedInAt" | "chatsHandedIn" | "handedInChats" | "submitNeedsReflection"
+>
+
+/** Whether chats are handed in at a task that takes several, which is still to be submitted with them. */
+export function holdsChats(task: Pick<Jolli.AssignmentTask, "handedInAt" | "chatsHandedIn" | "handedInChats">) {
+  return task.handedInAt === null && task.chatsHandedIn === "several" && (task.handedInChats?.length ?? 0) > 0
+}
+
+/**
+ * Whether turning the assignment in submits the task with it: a required task that takes several chats, not yet
+ * submitted, with a chat handed in. As the gateway's own list of them; an optional one is the student's to submit.
+ */
+export function submitsWithTurnIn(task: ChatsTask) {
+  return task.owed && task.optional !== true && holdsChats(task)
+}
+
+/**
+ * How far a submit takes one of the viewer's sessions as shared into the group's chat: all of it while a card of it is
+ * live, else up to its latest freeze. A submit freezes every card and a reopen unfreezes none, so a chat goes on past
+ * its freeze; shared again, it has a live card beside the frozen one. Undefined when it isn't shared.
+ */
+export function sharedAs(sessionID: string | null, cards: Jolli.AssignmentTask["sharedCards"]) {
+  const own = (cards ?? []).filter((card) => card.sessionID === sessionID)
+  if (own.length === 0) return undefined
+  if (own.some((card) => card.state === "live")) return { live: true } as const
+  return {
+    live: false,
+    frozenAt: own
+      .flatMap((card) => card.frozenAt ?? [])
+      .sort()
+      .at(-1),
+  } as const
+}
+
+/**
+ * The viewer's chats a submit takes only as their group's copy was frozen: shared, not handed in, and with no live card.
+ * What was written in one since the freeze stays out; how much that is isn't told.
+ */
+export function frozenShares(task: Pick<Jolli.AssignmentTask, "handedInChats" | "sharedCards">) {
+  return [...new Set((task.sharedCards ?? []).map((card) => card.sessionID))].flatMap((sessionID) => {
+    const shared = sharedAs(sessionID, task.sharedCards)
+    if (!shared || shared.live || task.handedInChats?.some((chat) => chat.sessionID === sessionID)) return []
+    return [{ sessionID, frozenAt: shared.frozenAt }]
+  })
+}
+
+/**
+ * What a turn-in submits of such a task: how many chats go in, how many messages written in them since stay out, and
+ * how many of the student's chats there stay out whole.
+ */
+export function chatsWithTurnIn(
+  task: Pick<Jolli.AssignmentTask, "handedInChats" | "chatsNotHandedIn" | "sharedCards">,
+) {
+  const chats = task.handedInChats ?? []
+  return {
+    chats: chats.length,
+    // A classmate's own chat says nothing of its messages, and one shared live goes in with them. A frozen one goes in
+    // with those up to its freeze, but how many those are isn't told: all are counted, never fewer than are left out.
+    newerMessages: chats
+      .filter((chat) => !sharedAs(chat.sessionID, task.sharedCards)?.live)
+      .reduce((total, chat) => total + (chat.newerMessages ?? 0), 0),
+    notHandedIn: task.chatsNotHandedIn?.length ?? 0,
+  }
+}
+
+/**
+ * Such a task that asks for a reflection: the reflection is the student's own words, which the gateway checks in the
+ * task's own session, so it is submitted from there and never by a turn-in.
+ */
+export function needsReflectionFirst(task: ChatsTask) {
+  return submitsWithTurnIn(task) && task.submitNeedsReflection === true
 }
 
 /**
@@ -47,6 +124,8 @@ export function taskStandingOf(task: Jolli.AssignmentTask) {
   if (task.place === "web") return { kind: "web", optional } as const
   if (task.local) return { kind: "in-progress", optional } as const
   if (task.elsewhere) return { kind: "elsewhere", optional } as const
+  // At group work a classmate's chat may be handed in before the viewer began one: the task is under way.
+  if (holdsChats(task)) return { kind: "in-progress", optional } as const
   return { kind: "not-started", optional } as const
 }
 
@@ -63,13 +142,22 @@ export function needsFirstHandIn(assignment: Pick<Jolli.Assignment, "tasks">) {
   return owed.length > 0 && owed.every((task) => isOptional(task) && !task.handedInAt)
 }
 
-/** A next step the student can actually take, omitted when none of the optional tasks can be worked. */
-export function firstHandInAction(assignment: Jolli.Assignment) {
-  if (assignment.turnedIn || !needsFirstHandIn(assignment)) return undefined
+/**
+ * A next step the student can take before the turn-in, where the list of tasks alone doesn't show it: a task that holds
+ * chats waits for their reflection, or every task is optional and none is in. Omitted when it can't be worked.
+ */
+export function firstHandInAction(
+  assignment: Jolli.Assignment,
+): "reflect" | "submit" | "participate" | "hand-in" | undefined {
+  if (assignment.turnedIn) return undefined
+  if (assignment.tasks.some((task) => needsReflectionFirst(task) && !task.workBlocked)) return "reflect"
+  if (!needsFirstHandIn(assignment)) return undefined
   const available = openOptionalTasks(assignment).filter(
     (task) => !task.workBlocked && (!task.orderWait || !!task.local),
   )
   if (available.length === 0) return undefined
+  // One with chats handed in is a step from done: it is submitted, not handed in again.
+  if (available.some(holdsChats)) return "submit"
   return available.every(isParticipation) ? "participate" : "hand-in"
 }
 

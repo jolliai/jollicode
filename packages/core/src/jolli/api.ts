@@ -35,6 +35,11 @@
  *   POST /:assignmentId/parts/:partId/jolli-code/sessions    start a task's session, idempotent by id
  *   POST /:assignmentId/parts/:partId/jolli-code/preview     what handing the session in would hand in
  *   POST /:assignmentId/parts/:partId/jolli-code/hand-in     hand it in, up to where the preview ended it
+ *   POST /:assignmentId/parts/:partId/jolli-code/chats/preview   at a task that takes several chats: what handing in
+ *                                                                this chat would let the teacher read
+ *   POST /:assignmentId/parts/:partId/jolli-code/chats           hand the chat in; the task is not submitted by it
+ *   POST /:assignmentId/parts/:partId/jolli-code/submit/preview  what submitting such a task would hand in
+ *   POST /:assignmentId/parts/:partId/jolli-code/submit          submit it, with the chats its preview listed
  *   POST /:assignmentId/turn-in                              turn the whole assignment in
  * A refusal answers `{ code, error }`, `error` being the sentence the student is to read.
  */
@@ -471,10 +476,36 @@ const StudentAssignmentAttempt = Schema.Struct({
   startedBy: Schema.optional(Schema.NullOr(Schema.Number)),
 })
 
+/**
+ * One chat handed in at a task that takes several chats, up to where it stood then. jolliedu `StudentHandedInChat`,
+ * trimmed.
+ *
+ * ⚠ ANOTHER MEMBER'S OWN SESSION SAYS ONLY WHOSE IT IS AND WHEN. At group work its title and counts are null.
+ */
+export const StudentHandedInChat = Schema.Struct({
+  attemptId: Schema.Number,
+  /** The last sequence it holds: with `attemptId`, what a turn-in names it by. */
+  throughSeq: Schema.Number,
+  handedInAt: Schema.String,
+  ownerId: Schema.optional(Schema.NullOr(Schema.Number)),
+  ownerName: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Read only as `true`: anything else says nothing. */
+  othersSession: Schema.optional(Schema.Boolean),
+  title: Schema.NullOr(Schema.String),
+  /** The messages it was handed in with; null for another member's. */
+  messageCount: Schema.NullOr(Schema.Number),
+  /** The messages written since, which the teacher can't read; null for another member's. */
+  newerMessages: Schema.NullOr(Schema.Number),
+}).annotate({ identifier: "JolliApi.StudentHandedInChat" })
+export interface StudentHandedInChat extends Schema.Schema.Type<typeof StudentHandedInChat> {}
+
 /** What a student handed in for a part. jolliedu `StudentAssignmentSubmission`, trimmed. */
 const StudentAssignmentSubmission = Schema.Struct({
   completionKind: Schema.optional(Schema.Literals(["hand_in", "participation"])),
-  attemptId: Schema.Number,
+  /** The chat handed in; null when the task was submitted with several, which `chats` lists. */
+  attemptId: Schema.NullOr(Schema.Number),
+  /** The chats a task that takes several was submitted with, oldest first. Absent from a submission of one chat. */
+  chats: Schema.optional(Schema.Array(StudentHandedInChat)),
   submittedAt: Schema.String,
   /** The member who handed it in, at group work; null once they are gone. Absent at an individual's. */
   submittedBy: Schema.optional(Schema.NullOr(Schema.Number)),
@@ -510,6 +541,16 @@ export const StudentAssignmentAgentPart = Schema.Struct({
   reflectionPrompt: Schema.NullOr(Schema.String),
   /** Optional for the reason `tasks` is: absent reads as a web task. */
   workedIn: Schema.optional(Schema.String),
+  /**
+   * "Chats handed in": `several` at a task that takes several chats. Open, and absent — from a task that takes one,
+   * and from a gateway that predates the setting — reads as one.
+   */
+  chatsHandedIn: Schema.optional(Schema.String),
+  /**
+   * At a task that takes several chats, the chats handed in now, oldest first: what submitting the task hands in.
+   * Absent at a task that takes one.
+   */
+  handedInChats: Schema.optional(Schema.Array(StudentHandedInChat)),
   attempts: Schema.Array(StudentAssignmentAttempt),
   submission: Schema.NullOr(StudentAssignmentSubmission),
   owed: Schema.Boolean,
@@ -686,6 +727,51 @@ export const HandInPreview = Schema.Struct({
   notShared: Schema.optional(Schema.Array(Schema.Number)),
 }).annotate({ identifier: "JolliApi.HandInPreview" })
 export interface HandInPreview extends Schema.Schema.Type<typeof HandInPreview> {}
+
+/** The token a preview answers with, which the write it previews must send back. */
+const PreviewToken = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/))
+
+/**
+ * jolliedu `HandInChatPreview`: what handing in one chat, at a task that takes several, would let the teacher read.
+ * Handing it in does not submit the task.
+ */
+export const HandInChatPreview = Schema.Struct({
+  previewToken: PreviewToken,
+  group: Schema.optional(StudentAssignmentGroup),
+  assignmentTitle: Schema.String,
+  taskTitle: Schema.String,
+  dueAt: Schema.NullOr(Schema.String),
+  staffLabel: Schema.String,
+  messageCount: Schema.Number,
+  throughSeq: Schema.Number,
+  project: Schema.NullOr(HandedInProject),
+  /** The copy of this chat handed in before, which this one replaces; null when there is none. */
+  replaces: Schema.NullOr(StudentHandedInChat),
+  /** The task's other chats already handed in. */
+  alreadyHandedIn: Schema.Array(StudentHandedInChat),
+}).annotate({ identifier: "JolliApi.HandInChatPreview" })
+export interface HandInChatPreview extends Schema.Schema.Type<typeof HandInChatPreview> {}
+
+/**
+ * jolliedu `SubmitChatsPreview`: what submitting a task that takes several chats would hand in — every chat as it
+ * was last handed in, and the task's one reflection.
+ */
+export const SubmitChatsPreview = Schema.Struct({
+  previewToken: PreviewToken,
+  group: Schema.optional(StudentAssignmentGroup),
+  assignmentTitle: Schema.String,
+  taskTitle: Schema.String,
+  dueAt: Schema.NullOr(Schema.String),
+  staffLabel: Schema.String,
+  includes: AssignmentTurnIn,
+  chats: Schema.Array(StudentHandedInChat),
+  reflectionPrompt: Schema.NullOr(Schema.String),
+  reflection: Schema.NullOr(Schema.String),
+  /** As on `HandInPreview`: absent is not empty. */
+  sharedSessions: Schema.optional(Schema.Array(HandInSharedSession)),
+  notShared: Schema.optional(Schema.Array(Schema.Number)),
+}).annotate({ identifier: "JolliApi.SubmitChatsPreview" })
+export interface SubmitChatsPreview extends Schema.Schema.Type<typeof SubmitChatsPreview> {}
 
 /**
  * jolliedu `JolliCodeHandInResult`: the part as it now stands, and how many required tasks are still to
@@ -1341,9 +1427,119 @@ export const handIn = (request: GatewayRequest, input: HandInInput & { readonly 
     { [JOLLI_CODE_PARTICIPATION_HEADER]: JOLLI_CODE_PARTICIPATION_VERSION },
   )
 
-/** Turn the whole assignment in. The answer is the assignment as it now stands. */
-export const turnInAssignment = (request: GatewayRequest, input: { courseId: number; assignmentId: number }) =>
-  send(request, "POST", `${assignmentsOf(input.courseId)}/${input.assignmentId}/turn-in`, StudentAssignment)
+/** What handing in one chat names, at a task that takes several: the session, and the project as this machine read it. */
+export interface HandInChatInput {
+  readonly courseId: number
+  readonly assignmentId: number
+  readonly partId: number
+  readonly publicSessionId: string
+  readonly project?: ProjectReport
+}
+
+const chatBody = (input: HandInChatInput) => ({
+  publicSessionId: input.publicSessionId,
+  ...(input.project === undefined ? {} : { project: input.project }),
+})
+
+/**
+ * WHAT HANDING IN THIS CHAT WOULD LET THE TEACHER READ, AT A TASK THAT TAKES SEVERAL CHATS.
+ *
+ * ⚠ NO SUMMARY IS WRITTEN, so `send`'s own timeout stands: summaries are made after the task is submitted.
+ */
+export const previewHandInChat = (request: GatewayRequest, input: HandInChatInput) =>
+  send(
+    request,
+    "POST",
+    `${partOf(input.courseId, input.assignmentId, input.partId)}/jolli-code/chats/preview`,
+    HandInChatPreview,
+    chatBody(input),
+    undefined,
+    { [JOLLI_CODE_PARTICIPATION_HEADER]: JOLLI_CODE_PARTICIPATION_VERSION },
+  )
+
+/**
+ * HAND THE CHAT IN, UP TO WHERE ITS PREVIEW ENDED IT. THE TASK IS NOT SUBMITTED BY IT.
+ *
+ * ⚠ NOT RETRIED HERE. Sent again at the same cut the gateway answers it as the first; the tool reads the task
+ * instead, which says what stands.
+ */
+export const handInChat = (request: GatewayRequest, input: HandInChatInput, approved: HandInChatPreview) =>
+  send(
+    request,
+    "POST",
+    `${partOf(input.courseId, input.assignmentId, input.partId)}/jolli-code/chats`,
+    HandInResult,
+    { ...chatBody(input), throughSeq: approved.throughSeq, previewToken: approved.previewToken },
+    "30 seconds",
+    { [JOLLI_CODE_PARTICIPATION_HEADER]: JOLLI_CODE_PARTICIPATION_VERSION },
+  )
+
+/** What submitting such a task names: the session the student asks from, and their reflection. */
+export interface SubmitChatsInput {
+  readonly courseId: number
+  readonly assignmentId: number
+  readonly partId: number
+  readonly publicSessionId: string
+  readonly reflection?: string
+}
+
+const submitBody = (input: SubmitChatsInput) => ({
+  publicSessionId: input.publicSessionId,
+  ...(input.reflection === undefined ? {} : { reflection: input.reflection }),
+})
+
+/** What submitting a task that takes several chats would hand in: every chat as it was last handed in. */
+export const previewSubmitChats = (request: GatewayRequest, input: SubmitChatsInput) =>
+  send(
+    request,
+    "POST",
+    `${partOf(input.courseId, input.assignmentId, input.partId)}/jolli-code/submit/preview`,
+    SubmitChatsPreview,
+    submitBody(input),
+    undefined,
+    { [JOLLI_CODE_PARTICIPATION_HEADER]: JOLLI_CODE_PARTICIPATION_VERSION },
+  )
+
+/**
+ * SUBMIT THE TASK WITH THE CHATS ITS PREVIEW LISTED.
+ *
+ * ⚠ NOT RETRIED, as a hand-in is not: one that timed out may have landed, and the gateway answers a second as the
+ * first only while it can still recognise it.
+ */
+export const submitChats = (request: GatewayRequest, input: SubmitChatsInput, approved: SubmitChatsPreview) =>
+  send(
+    request,
+    "POST",
+    `${partOf(input.courseId, input.assignmentId, input.partId)}/jolli-code/submit`,
+    HandInResult,
+    { ...submitBody(input), previewToken: approved.previewToken },
+    "30 seconds",
+    { [JOLLI_CODE_PARTICIPATION_HEADER]: JOLLI_CODE_PARTICIPATION_VERSION },
+  )
+
+/**
+ * Turn the whole assignment in. The answer is the assignment as it now stands.
+ *
+ * `handIn` names the tasks it submits with it — each that takes several chats, with every chat handed in and where it
+ * was handed in. Sent only when there is one, so an assignment without any is turned in as it always was; with one it
+ * writes what a submit of each would, and has as long to answer.
+ */
+export const turnInAssignment = (
+  request: GatewayRequest,
+  input: {
+    courseId: number
+    assignmentId: number
+    handIn?: ReadonlyArray<Jolli.AssignmentTurnInTask>
+  },
+) =>
+  send(
+    request,
+    "POST",
+    `${assignmentsOf(input.courseId)}/${input.assignmentId}/turn-in`,
+    StudentAssignment,
+    input.handIn?.length ? { handIn: input.handIn } : undefined,
+    input.handIn?.length ? "30 seconds" : undefined,
+  )
 
 /** Whether the school collects tool activity, and the `since` that dates it; `since` is null while off. */
 export const ToolEventSettings = Schema.Struct({ enabled: Schema.Boolean, since: Schema.NullOr(Schema.String) })

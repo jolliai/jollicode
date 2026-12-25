@@ -1330,12 +1330,26 @@ export const dict = {
     "Invia un messaggio in almeno un’attività facoltativa prima di consegnare questo compito. L’attività verrà automaticamente considerata consegnata.",
   "dialog.assignment.turnIn.firstHandIn": "Consegna almeno un’attività facoltativa prima di consegnare questo compito.",
   "dialog.assignment.turnIn.optionalLeft": "Attività facoltative non consegnate: se consegni ora, restano escluse:",
+  "dialog.assignment.turnIn.submits": "Con la consegna vengono inviate anche queste attività:",
+  "dialog.assignment.turnIn.newerLeftOut": "Messaggi più recenti esclusi: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Le tue chat non consegnate, che restano escluse: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Vengono consegnati anche i messaggi scritti nella chat di gruppo e le sessioni condivise lì.",
+  "dialog.assignment.turnIn.summaries": "In seguito viene creato un riassunto IA di ogni chat.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Alcune attività facoltative hanno chat consegnate ma non sono state inviate. Inviane almeno una prima di consegnare questo compito.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Alcune attività hanno chat consegnate ma richiedono anche una riflessione. Inviale da una delle loro chat prima di consegnare questo compito.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Attività facoltative non inviate: se consegni ora, le loro chat restano escluse:",
   "dialog.assignment.task.web": "Svolgi questa attività sul web",
   "dialog.assignment.task.elsewhere": "Iniziata su un altro computer",
   "dialog.assignment.task.start": "Inizia",
   "dialog.assignment.task.continue": "Continua",
   "dialog.assignment.task.open": "Apri",
   "dialog.assignment.task.restart": "Ricomincia",
+  "dialog.assignment.task.newChat": "Nuova chat",
+  "dialog.assignment.task.chatsHandedIn": "Chat consegnate: {{count}}",
   "dialog.assignment.task.noProject": "Aggiungi un progetto in cui avviare un'attività",
   "dialog.assignment.turnIn": "Consegna",
   "dialog.assignment.turnedIn": "Consegnato",
@@ -1343,6 +1357,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Consegnare questo compito? {{name}} potrà esaminarlo dopo la consegna.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Invia attività — definitivo, a meno che il tuo docente non la riapra.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Consegna chat — non invia l'attività.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Consegna compito — il tuo docente potrà esaminarlo dopo la consegna.",
   "groupChat.preview.loading": "Apertura della fonte…",

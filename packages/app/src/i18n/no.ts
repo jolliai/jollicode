@@ -1416,12 +1416,25 @@ export const dict = {
     "Send en melding i minst én valgfri oppgave før du leverer denne innleveringen. Oppgaven regnes automatisk som levert.",
   "dialog.assignment.turnIn.firstHandIn": "Lever minst én valgfri oppgave før du leverer denne innleveringen.",
   "dialog.assignment.turnIn.optionalLeft": "Valgfrie oppgaver som ikke er levert – leverer du nå, blir de ikke med:",
+  "dialog.assignment.turnIn.submits": "Når du leverer, leveres også disse deloppgavene:",
+  "dialog.assignment.turnIn.newerLeftOut": "Nyere meldinger som ikke blir med: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Chattene dine som ikke er levert og ikke blir med: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "Det som er skrevet i gruppechatten, og øktene som er delt der, leveres også.",
+  "dialog.assignment.turnIn.summaries": "Etterpå lages det et KI-sammendrag av hver chat.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Noen valgfrie deloppgaver har leverte chatter, men selve deloppgavene er ikke levert. Lever minst én før du leverer denne oppgaven.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Noen deloppgaver har leverte chatter, men krever også en refleksjon. Lever dem fra en av chattene deres før du leverer denne oppgaven.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Valgfrie deloppgaver som ikke er levert – leverer du nå, blir ikke chattene deres med:",
   "dialog.assignment.task.web": "Gjør denne deloppgaven på nettet",
   "dialog.assignment.task.elsewhere": "Startet på en annen datamaskin",
   "dialog.assignment.task.start": "Start",
   "dialog.assignment.task.continue": "Fortsett",
   "dialog.assignment.task.open": "Åpne",
   "dialog.assignment.task.restart": "Start på nytt",
+  "dialog.assignment.task.newChat": "Ny chat",
+  "dialog.assignment.task.chatsHandedIn": "Leverte chatter: {{count}}",
   "dialog.assignment.task.noProject": "Legg til et prosjekt å starte en deloppgave i",
   "dialog.assignment.turnIn": "Lever",
   "dialog.assignment.turnedIn": "Levert",
@@ -1429,6 +1442,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Levere denne oppgaven? {{name}} kan se gjennom den når den er levert.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Lever deloppgave — endelig med mindre foreleseren din åpner den igjen.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Lever chat — leverer ikke deloppgaven.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Lever oppgave — foreleseren din kan se gjennom den når den er levert.",
   "groupChat.preview.loading": "Åpner kilden…",

@@ -1324,12 +1324,25 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn":
     "Az egész feladatsor beadása előtt adj be legalább egy választható feladatot.",
   "dialog.assignment.turnIn.optionalLeft": "Be nem adott választható feladatok – ha most beadod, ezek kimaradnak:",
+  "dialog.assignment.turnIn.submits": "A beadással ezeket a feladatokat is leadod:",
+  "dialog.assignment.turnIn.newerLeftOut": "Kimaradó újabb üzenetek: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Be nem adott csevegéseid, amelyek kimaradnak: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "A csoportos csevegésben írtak és az ott megosztott munkamenetek is bekerülnek.",
+  "dialog.assignment.turnIn.summaries": "Ezután minden csevegésről MI-összefoglaló készül.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Néhány választható feladatnál vannak beadott csevegések, de maguk a feladatok nincsenek leadva. A beadandó beadása előtt adj le legalább egyet.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Néhány feladatnál vannak beadott csevegések, de önreflexió is szükséges hozzájuk. A beadandó beadása előtt add le őket valamelyik csevegésükből.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Le nem adott választható feladatok – ha most beadod, a csevegéseik kimaradnak:",
   "dialog.assignment.task.web": "Ezt a feladatot a weben végezze el",
   "dialog.assignment.task.elsewhere": "Egy másik számítógépen elkezdve",
   "dialog.assignment.task.start": "Indítás",
   "dialog.assignment.task.continue": "Folytatás",
   "dialog.assignment.task.open": "Megnyitás",
   "dialog.assignment.task.restart": "Újrakezdés",
+  "dialog.assignment.task.newChat": "Új csevegés",
+  "dialog.assignment.task.chatsHandedIn": "Beadott csevegések: {{count}}",
   "dialog.assignment.task.noProject": "Adjon hozzá egy projektet, amelyben elindíthatja a feladatot",
   "dialog.assignment.turnIn": "Beadás",
   "dialog.assignment.turnedIn": "Beadva",
@@ -1337,6 +1350,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Beadja ezt a beadandót? A beadás után {{name}} átnézheti.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Feladat leadása — végleges, hacsak az oktatója újra meg nem nyitja.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Csevegés beadása — a feladatot nem adja le.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Beadandó beadása — a beadás után az oktatója átnézheti.",
   "groupChat.preview.loading": "Forrás megnyitása…",

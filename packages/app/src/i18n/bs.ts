@@ -1412,12 +1412,26 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn": "Predaj barem jedan neobavezni zadatak prije nego što predaš ovu zadaću.",
   "dialog.assignment.turnIn.optionalLeft":
     "Neobavezni zadaci koji nisu predani — ako sada predaš, neće biti uključeni:",
+  "dialog.assignment.turnIn.submits": "Predajom se predaju i ovi zadaci:",
+  "dialog.assignment.turnIn.newerLeftOut": "Novije poruke koje nisu uključene: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Tvoji razgovori koji nisu predani i neće biti uključeni: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Predaje se i ono što je napisano u grupnom razgovoru i sesije podijeljene u njemu.",
+  "dialog.assignment.turnIn.summaries": "Nakon toga se pravi AI sažetak svakog razgovora.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Za neke neobavezne zadatke razgovori su predani, ali sami zadaci nisu. Predaj barem jedan prije nego što predaš ovu zadaću.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Za neke zadatke razgovori su predani, ali se traži i osvrt. Predaj ih iz jednog od njihovih razgovora prije nego što predaš ovu zadaću.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Neobavezni zadaci koji nisu predani — ako sada predaš, njihovi razgovori neće biti uključeni:",
   "dialog.assignment.task.web": "Uradi ovaj zadatak na webu",
   "dialog.assignment.task.elsewhere": "Započeto na drugom računaru",
   "dialog.assignment.task.start": "Započni",
   "dialog.assignment.task.continue": "Nastavi",
   "dialog.assignment.task.open": "Otvori",
   "dialog.assignment.task.restart": "Započni ponovo",
+  "dialog.assignment.task.newChat": "Novi razgovor",
+  "dialog.assignment.task.chatsHandedIn": "Predani razgovori: {{count}}",
   "dialog.assignment.task.noProject": "Dodaj projekat u kojem ćeš započeti zadatak",
   "dialog.assignment.turnIn": "Predaj",
   "dialog.assignment.turnedIn": "Predano",
@@ -1425,6 +1439,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Predati ovu zadaću? {{name}} je može pregledati nakon predaje.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Predaj zadatak — konačno je, osim ako ga tvoj nastavnik ponovo ne otvori.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Predaj razgovor — ne predaje zadatak.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Predaj zadaću — tvoj nastavnik je može pregledati nakon predaje.",
   "groupChat.preview.loading": "Otvaranje izvora…",

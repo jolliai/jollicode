@@ -174,5 +174,14 @@ describe("run permission shared", () => {
     ])
     const turnIn = req({ permission: "jolli_turn_in_assignment", patterns: ["Lab 4 · due Oct 24 · Prof. Okafor"] })
     expect(permissionInfo(turnIn).title).toStartWith("Turn in assignment")
+    const chat = req({ permission: "jolli_hand_in_chat", patterns: lines, always: ["course 7 assignment 40 task 42"] })
+    expect(permissionInfo(chat)).toEqual({
+      icon: "↑",
+      title: "Hand in chat — doesn't submit the task.",
+      lines,
+    })
+    expect(permissionAlwaysLines(chat)).toEqual([
+      "This applies to this task only. You'll still be asked each time a chat is handed in.",
+    ])
   })
 })

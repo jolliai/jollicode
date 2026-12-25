@@ -1311,12 +1311,26 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn": "Lämna in minst en valfri uppgift innan du lämnar in den här inlämningen.",
   "dialog.assignment.turnIn.optionalLeft":
     "Valfria uppgifter som inte lämnats in – lämnar du in nu kommer de inte med:",
+  "dialog.assignment.turnIn.submits": "När du lämnar in skickas även dessa deluppgifter in:",
+  "dialog.assignment.turnIn.newerLeftOut": "Nyare meddelanden som inte kommer med: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Dina chattar som inte lämnats in och inte kommer med: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Det som skrivits i gruppchatten och de sessioner som delats där lämnas också in.",
+  "dialog.assignment.turnIn.summaries": "Därefter görs en AI-sammanfattning av varje chatt.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Vissa valfria deluppgifter har inlämnade chattar, men själva deluppgifterna är inte inskickade. Skicka in minst en innan du lämnar in den här uppgiften.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Vissa deluppgifter har inlämnade chattar men kräver också en reflektion. Skicka in dem från en av deras chattar innan du lämnar in den här uppgiften.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Valfria deluppgifter som inte skickats in – lämnar du in nu kommer deras chattar inte med:",
   "dialog.assignment.task.web": "Gör den här deluppgiften på webben",
   "dialog.assignment.task.elsewhere": "Påbörjad på en annan dator",
   "dialog.assignment.task.start": "Starta",
   "dialog.assignment.task.continue": "Fortsätt",
   "dialog.assignment.task.open": "Öppna",
   "dialog.assignment.task.restart": "Starta om",
+  "dialog.assignment.task.newChat": "Ny chatt",
+  "dialog.assignment.task.chatsHandedIn": "Inlämnade chattar: {{count}}",
   "dialog.assignment.task.noProject": "Lägg till ett projekt att starta deluppgiften i",
   "dialog.assignment.turnIn": "Lämna in",
   "dialog.assignment.turnedIn": "Inlämnad",
@@ -1325,6 +1339,7 @@ export const dict = {
     "Lämna in den här uppgiften? {{name}} kan granska den när den har lämnats in.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Skicka in deluppgift — slutgiltigt om inte din lärare öppnar den igen.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Lämna in chatt — skickar inte in deluppgiften.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Lämna in uppgift — din lärare kan granska den när den har lämnats in.",
   "groupChat.preview.loading": "Öppnar källan…",

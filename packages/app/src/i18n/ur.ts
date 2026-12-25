@@ -1316,12 +1316,25 @@ export const dict = {
     "یہ اسائنمنٹ جمع کرانے سے پہلے کم از کم ایک اختیاری کام میں پیغام بھیجیں۔ وہ کام خود بخود جمع شدہ شمار ہوگا۔",
   "dialog.assignment.turnIn.firstHandIn": "یہ اسائنمنٹ جمع کرانے سے پہلے کم از کم ایک اختیاری کام جمع کرائیں۔",
   "dialog.assignment.turnIn.optionalLeft": "جمع نہ کیے گئے اختیاری کام — ابھی جمع کرنے پر یہ شامل نہیں ہوں گے:",
+  "dialog.assignment.turnIn.submits": "جمع کرانے پر یہ ٹاسک بھی جمع ہو جائیں گے:",
+  "dialog.assignment.turnIn.newerLeftOut": "شامل نہ ہونے والے نئے پیغامات: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "آپ کی جمع نہ کرائی گئی چیٹس جو شامل نہیں ہوں گی: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "گروپ چیٹ میں لکھی گئی باتیں اور وہاں شیئر کیے گئے سیشن بھی جمع ہوں گے۔",
+  "dialog.assignment.turnIn.summaries": "اس کے بعد ہر چیٹ کا AI خلاصہ بنایا جاتا ہے۔",
+  "dialog.assignment.turnIn.firstSubmit":
+    "کچھ اختیاری ٹاسک کی چیٹس جمع ہو چکی ہیں لیکن ٹاسک خود جمع نہیں ہوئے۔ یہ اسائنمنٹ جمع کرانے سے پہلے کم از کم ایک ٹاسک جمع کرائیں۔",
+  "dialog.assignment.turnIn.reflectFirst":
+    "کچھ ٹاسک کی چیٹس جمع ہو چکی ہیں لیکن ان کے لیے سیکھنے پر غور و فکر بھی درکار ہے۔ یہ اسائنمنٹ جمع کرانے سے پہلے انہیں ان کی کسی ایک چیٹ سے جمع کرائیں۔",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "جمع نہ ہونے والے اختیاری ٹاسک — ابھی جمع کرانے پر ان کی چیٹس شامل نہیں ہوں گی:",
   "dialog.assignment.task.web": "یہ ٹاسک ویب پر کریں",
   "dialog.assignment.task.elsewhere": "کسی اور کمپیوٹر پر شروع کیا گیا",
   "dialog.assignment.task.start": "شروع کریں",
   "dialog.assignment.task.continue": "جاری رکھیں",
   "dialog.assignment.task.open": "کھولیں",
   "dialog.assignment.task.restart": "دوبارہ شروع کریں۔",
+  "dialog.assignment.task.newChat": "نئی چیٹ",
+  "dialog.assignment.task.chatsHandedIn": "جمع کرائی گئی چیٹس: {{count}}",
   "dialog.assignment.task.noProject": "ٹاسک شروع کرنے کے لیے ایک پروجیکٹ شامل کریں",
   "dialog.assignment.turnIn": "جمع کرائیں",
   "dialog.assignment.turnedIn": "جمع کرا دی گئی",
@@ -1329,6 +1342,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "یہ اسائنمنٹ جمع کرائیں؟ جمع ہونے کے بعد {{name}} اس کا جائزہ لے سکتے ہیں۔",
   "settings.permissions.tool.jolli_submit_task.description":
     "ٹاسک جمع کرائیں — یہ حتمی ہے جب تک آپ کے استاد اسے دوبارہ نہ کھولیں۔",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "چیٹ جمع کرائیں — اس سے ٹاسک جمع نہیں ہوتا۔",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "اسائنمنٹ جمع کرائیں — جمع ہونے کے بعد آپ کے استاد اس کا جائزہ لے سکتے ہیں۔",
   "groupChat.preview.loading": "حوالہ کھولا جا رہا ہے…",

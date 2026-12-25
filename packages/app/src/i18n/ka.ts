@@ -1307,12 +1307,25 @@ export const dict = {
     "ამ დავალების ჩაბარებამდე გაგზავნე შეტყობინება სულ მცირე ერთ არასავალდებულო დავალებაში. ის ავტომატურად ჩაითვლება ჩაბარებულად.",
   "dialog.assignment.turnIn.firstHandIn": "ამ დავალების ჩაბარებამდე ჩააბარე სულ მცირე ერთი არასავალდებულო დავალება.",
   "dialog.assignment.turnIn.optionalLeft": "ჩაუბარებელი არასავალდებულო დავალებები — თუ ახლა ჩააბარებ, ისინი არ შევა:",
+  "dialog.assignment.turnIn.submits": "ჩაბარებისას ეს ამოცანებიც გაიგზავნება:",
+  "dialog.assignment.turnIn.newerLeftOut": "უფრო ახალი შეტყობინებები, რომლებიც არ შევა: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "შენი ჩაუბარებელი ჩატები, რომლებიც არ შევა: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "ბარდება აგრეთვე ჯგუფურ ჩატში დაწერილი და იქ გაზიარებული სესიები.",
+  "dialog.assignment.turnIn.summaries": "ამის შემდეგ თითოეული ჩატის AI შეჯამება იქმნება.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "ზოგიერთი არასავალდებულო ამოცანის ჩატები ჩაბარებულია, მაგრამ თავად ამოცანები არ არის გაგზავნილი. ამ დავალების ჩაბარებამდე გაგზავნე სულ მცირე ერთი.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "ზოგიერთი ამოცანის ჩატები ჩაბარებულია, მაგრამ ისინი თვითრეფლექსიასაც მოითხოვს. ამ დავალების ჩაბარებამდე გაგზავნე ისინი მათი ერთ-ერთი ჩატიდან.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "გაუგზავნელი არასავალდებულო ამოცანები — თუ ახლა ჩააბარებ, მათი ჩატები არ შევა:",
   "dialog.assignment.task.web": "შეასრულე ეს ამოცანა ვებში",
   "dialog.assignment.task.elsewhere": "დაწყებულია სხვა კომპიუტერზე",
   "dialog.assignment.task.start": "დაწყება",
   "dialog.assignment.task.continue": "გაგრძელება",
   "dialog.assignment.task.open": "გახსნა",
   "dialog.assignment.task.restart": "თავიდან დაწყება",
+  "dialog.assignment.task.newChat": "ახალი ჩატი",
+  "dialog.assignment.task.chatsHandedIn": "ჩაბარებული ჩატები: {{count}}",
   "dialog.assignment.task.noProject": "დაამატე პროექტი, რომელშიც ამოცანას დაიწყებ",
   "dialog.assignment.turnIn": "ჩაბარება",
   "dialog.assignment.turnedIn": "ჩაბარებულია",
@@ -1320,6 +1333,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "ჩავაბარო ეს დავალება? ჩაბარების შემდეგ {{name}} შეძლებს მის განხილვას.",
   "settings.permissions.tool.jolli_submit_task.description":
     "ამოცანის გაგზავნა — საბოლოოა, თუ ლექტორი მას ხელახლა არ გახსნის.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "ჩატის ჩაბარება — ამოცანას არ აგზავნის.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "დავალების ჩაბარება — ჩაბარების შემდეგ ლექტორს შეეძლება მისი განხილვა.",
   "groupChat.preview.loading": "წყარო იხსნება…",

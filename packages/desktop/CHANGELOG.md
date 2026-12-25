@@ -5,6 +5,7 @@
 ## 0.0.6
 
 - **Task due dates.** When your teacher gives a task its own due date, the assignment, the task's chat and the hand-in approval show it. A task without one is due with the assignment. A task you didn't hand in before it closed says "Closed · Not submitted".
+- **Several chats for one task.** When your teacher lets a task take several chats, ask the assistant to hand in each chat as you go, then to submit the task when you're done. The assignment shows how many chats are handed in, and New chat starts another. You approve each hand-in and the submit separately. Turning in the assignment also submits such a task with the chats you handed in, unless it asks for a reflection: submit that one from its own chat first.
 - **Assignments.** TODO Assignments in the sidebar is now called Assignments.
 
 ## 0.0.5

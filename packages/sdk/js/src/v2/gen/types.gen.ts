@@ -4275,6 +4275,17 @@ export type JolliTaskOrderWait = {
   taskName: string
 }
 
+export type JolliAssignmentHandedInChat = {
+  sessionID: string | null
+  attemptId: number
+  throughSeq: number
+  handedInAt: string
+  title: string | null
+  messageCount: number | null
+  newerMessages: number | null
+  byName?: string
+}
+
 export type JolliAssignmentSharedCard = {
   sessionID: string
   state: "live" | "frozen"
@@ -4302,6 +4313,11 @@ export type JolliAssignmentTask = {
   handedInSessionID: string
   handedInByClassmate?: true
   handedInByName?: string
+  chatsHandedIn?: "several"
+  handedInChats?: Array<JolliAssignmentHandedInChat>
+  submitNeedsReflection?: true
+  submitMakesSummary?: true
+  chatsNotHandedIn?: Array<string>
   groupChatID?: string | null
   groupChatUrl?: string
   sharedCards?: Array<JolliAssignmentSharedCard>
@@ -4338,6 +4354,14 @@ export type JolliAssignmentAnswer = {
   status: JolliAssignmentStatus
   assignment?: JolliAssignment
   message?: string
+}
+
+export type JolliAssignmentTurnInTask = {
+  partId: number
+  chats: Array<{
+    attemptId: number
+    throughSeq: number
+  }>
 }
 
 export type ProjectDirectories = Array<{
@@ -11132,7 +11156,9 @@ export type JolliAssignmentResponses = {
 export type JolliAssignmentResponse = JolliAssignmentResponses[keyof JolliAssignmentResponses]
 
 export type JolliTurnInData = {
-  body?: never
+  body?: {
+    handIn: Array<JolliAssignmentTurnInTask>
+  }
   path: {
     courseId: string
     assignmentId: string

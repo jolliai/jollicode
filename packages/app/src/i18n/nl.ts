@@ -1324,12 +1324,26 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn": "Lever minstens één optionele taak in voordat je deze opdracht inlevert.",
   "dialog.assignment.turnIn.optionalLeft":
     "Niet ingeleverde optionele taken — als je nu inlevert, worden ze niet meegenomen:",
+  "dialog.assignment.turnIn.submits": "Met het inleveren worden ook deze taken ingeleverd:",
+  "dialog.assignment.turnIn.newerLeftOut": "Nieuwere berichten die niet meegaan: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Je niet-ingeleverde chats die niet meegaan: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Wat in de groepschat is geschreven en de sessies die daar zijn gedeeld, worden ook ingeleverd.",
+  "dialog.assignment.turnIn.summaries": "Daarna wordt van elke chat een AI-samenvatting gemaakt.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Bij sommige optionele taken zijn chats ingeleverd, maar de taken zelf niet. Lever er minstens één in voordat je deze opdracht inlevert.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Bij sommige taken zijn chats ingeleverd, maar ze vragen ook om een reflectie. Lever ze in vanuit een van hun chats voordat je deze opdracht inlevert.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Optionele taken die niet zijn ingeleverd — als je nu inlevert, gaan hun chats niet mee:",
   "dialog.assignment.task.web": "Doe deze taak op het web",
   "dialog.assignment.task.elsewhere": "Gestart op een andere computer",
   "dialog.assignment.task.start": "Starten",
   "dialog.assignment.task.continue": "Doorgaan",
   "dialog.assignment.task.open": "Openen",
   "dialog.assignment.task.restart": "Opnieuw beginnen",
+  "dialog.assignment.task.newChat": "Nieuwe chat",
+  "dialog.assignment.task.chatsHandedIn": "Ingeleverde chats: {{count}}",
   "dialog.assignment.task.noProject": "Voeg een project toe om een taak in te starten",
   "dialog.assignment.turnIn": "Inleveren",
   "dialog.assignment.turnedIn": "Ingeleverd",
@@ -1339,6 +1353,7 @@ export const dict = {
     "Deze opdracht inleveren? {{name}} kan de opdracht beoordelen zodra die is ingeleverd.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Taak inleveren — definitief, tenzij je docent de taak heropent.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Chat inleveren — levert de taak niet in.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Opdracht inleveren — je docent kan de opdracht beoordelen zodra die is ingeleverd.",
   "groupChat.preview.loading": "Bron wordt geopend…",

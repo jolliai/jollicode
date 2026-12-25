@@ -80,7 +80,13 @@ function setup(reply: (request: Request) => Response | Promise<Response>) {
     renewals: () => renewals,
     signIn: (value: string) => (identity = value),
     read: (course = binding) =>
-      Effect.runPromise(JolliTaskMode.explicitSubmit(course, task).pipe(Effect.provide(layer))),
+      Effect.runPromise(
+        JolliTaskMode.read(course, task).pipe(
+          Effect.map((mode) => mode.explicit),
+          Effect.provide(layer),
+        ),
+      ),
+    mode: () => Effect.runPromise(JolliTaskMode.read(binding, task).pipe(Effect.provide(layer))),
   }
 }
 
@@ -111,6 +117,20 @@ test("headless cold reads discover participation, coalesce, and refresh after TT
   setSystemTime(now + 60_001)
   expect(await gateway.read()).toBe(false)
   await until(() => gateway.reads.length === 2)
+})
+
+test("reads whether a task takes several chats, and says it may until it is read", async () => {
+  const several = assignment(true)
+  const parts = several.parts.map((part) => ({ ...part, chatsHandedIn: "several" }))
+  expect(await setup(() => json({ ...several, parts })).mode()).toEqual({ explicit: true, several: true })
+
+  JolliAssignmentCache.reset()
+  JolliTaskMode.reset()
+  expect(await setup(() => json(several)).mode()).toEqual({ explicit: true, several: false })
+
+  JolliAssignmentCache.reset()
+  JolliTaskMode.reset()
+  expect(await setup(() => new Response("offline", { status: 503 })).mode()).toEqual({ explicit: true, several: true })
 })
 
 test("failed refresh retains participation policy and throttles retries", async () => {

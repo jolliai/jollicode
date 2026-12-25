@@ -1310,12 +1310,26 @@ export const dict = {
     "Skilaðu að minnsta kosti einu valfrjálsu verkefni áður en þú skilar þessari skilagrein.",
   "dialog.assignment.turnIn.optionalLeft":
     "Valfrjáls verkefni sem hafa ekki verið skiluð – ef þú skilar núna verða þau ekki með:",
+  "dialog.assignment.turnIn.submits": "Þegar þú skilar er þessum verkþáttum líka skilað:",
+  "dialog.assignment.turnIn.newerLeftOut": "Nýrri skilaboð sem fylgja ekki með: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Spjöllin þín sem ekki hefur verið skilað og fylgja ekki með: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Því sem var skrifað í hópspjallinu og lotunum sem var deilt þar er líka skilað.",
+  "dialog.assignment.turnIn.summaries": "Síðan er gerð gervigreindarsamantekt á hverju spjalli.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Spjöllum hefur verið skilað fyrir suma valfrjálsa verkþætti en verkþáttunum sjálfum ekki. Skilaðu að minnsta kosti einum áður en þú skilar þessu skilaverkefni.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Spjöllum hefur verið skilað fyrir suma verkþætti en þeir krefjast líka ígrundunar. Skilaðu þeim úr einhverju spjalli þeirra áður en þú skilar þessu skilaverkefni.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Valfrjálsir verkþættir sem hefur ekki verið skilað – ef þú skilar núna fylgja spjöll þeirra ekki með:",
   "dialog.assignment.task.web": "Vinndu þennan verkþátt á vefnum",
   "dialog.assignment.task.elsewhere": "Hafið á annarri tölvu",
   "dialog.assignment.task.start": "Hefja",
   "dialog.assignment.task.continue": "Halda áfram",
   "dialog.assignment.task.open": "Opna",
   "dialog.assignment.task.restart": "Byrja aftur",
+  "dialog.assignment.task.newChat": "Nýtt spjall",
+  "dialog.assignment.task.chatsHandedIn": "Spjöll sem hefur verið skilað: {{count}}",
   "dialog.assignment.task.noProject": "Bættu við verkefni til að hefja verkþátt í",
   "dialog.assignment.turnIn": "Skila",
   "dialog.assignment.turnedIn": "Skilað",
@@ -1325,6 +1339,7 @@ export const dict = {
     "Skila þessu skilaverkefni? {{name}} getur farið yfir það þegar því hefur verið skilað.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Skila verkþætti — endanlegt nema kennarinn þinn opni hann aftur.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Skila spjalli — skilar ekki verkþættinum.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Skila skilaverkefni — kennarinn þinn getur farið yfir það þegar því hefur verið skilað.",
   "groupChat.preview.loading": "Opnar heimild…",

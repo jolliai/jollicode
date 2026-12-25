@@ -145,7 +145,7 @@ describe("the hand-in permissions", () => {
       [`${base64Encode(directory)}/*`]: true,
       root: true,
     }
-    for (const asked of ["jolli_submit_task", "jolli_turn_in_assignment"]) {
+    for (const asked of ["jolli_submit_task", "jolli_hand_in_chat", "jolli_turn_in_assignment"]) {
       for (const sessionID of ["root", "child"]) {
         expect(autoRespondsPermission(autoAccept, sessions, { sessionID, permission: asked }, directory)).toBe(false)
         expect(sessionAutoAccept(autoAccept, sessions, { sessionID, permission: asked }, directory)).toBe(false)

@@ -281,6 +281,13 @@ function applyLegacySchemaOverrides(spec: OpenApiSpec) {
   }
   const assignmentTask = schemas.JolliAssignmentTask?.properties
   if (assignmentTask?.groupChatID) assignmentTask.groupChatID = nullable(assignmentTask.groupChatID)
+  // A classmate's own chat names no session, title or counts, and an untitled one no title.
+  const handedInChat = schemas.JolliAssignmentHandedInChat?.properties
+  if (handedInChat) {
+    for (const field of ["sessionID", "title", "messageCount", "newerMessages"]) {
+      if (handedInChat[field]) handedInChat[field] = nullable(handedInChat[field])
+    }
+  }
   const providerOptions = schemas.ProviderConfig?.properties?.options
   if (providerOptions) providerOptions.additionalProperties = {}
   const model = schemas.ProviderConfig?.properties?.models?.additionalProperties

@@ -1,5 +1,12 @@
 import type { Jolli } from "@opencode-ai/schema/jolli"
-import type { TaskStandingKind } from "@opencode-ai/core/jolli/assignment-actions"
+import {
+  chatsWithTurnIn,
+  frozenShares,
+  holdsChats,
+  openOptionalTasks,
+  type firstHandInAction,
+  type TaskStandingKind,
+} from "@opencode-ai/core/jolli/assignment-actions"
 import { groupChatRefusal } from "@/jolli/group-chat"
 
 /** The words for each standing a task can be in, by translation key. */
@@ -26,6 +33,86 @@ export function standingKey(
 ) {
   if ((kind !== "handed-in" && kind !== "submitted") || !task.handedInByClassmate) return STANDING[kind]
   return task.handedInByName ? "dialog.assignment.task.handedInBy" : "dialog.assignment.task.handedInByMember"
+}
+
+/** Beginning another session beside a task's own: a new practice session, or one more chat where it takes several. */
+export function anotherSessionKey(task: Pick<Jolli.AssignmentTask, "chatsHandedIn">) {
+  return task.chatsHandedIn === "several" ? "dialog.assignment.task.newChat" : "dialog.assignment.task.restart"
+}
+
+/** What the student does before the turn-in, where the list of tasks alone doesn't show it, by translation key. */
+export const FIRST_HAND_IN = {
+  reflect: "dialog.assignment.turnIn.reflectFirst",
+  participate: "dialog.assignment.turnIn.firstParticipation",
+  submit: "dialog.assignment.turnIn.firstSubmit",
+  "hand-in": "dialog.assignment.turnIn.firstHandIn",
+} as const satisfies Record<NonNullable<ReturnType<typeof firstHandInAction>>, string>
+
+/**
+ * The optional tasks a turn-in now leaves out, each with its place among the tasks, under the heading for how they
+ * stand: one with chats handed in is not "not handed in", it was never submitted.
+ */
+export function optionalLeftOut(assignment: Pick<Jolli.Assignment, "tasks">) {
+  const open = openOptionalTasks(assignment).map((task) => ({ task, index: assignment.tasks.indexOf(task) }))
+  return [
+    { key: "dialog.assignment.turnIn.optionalLeft" as const, tasks: open.filter((left) => !holdsChats(left.task)) },
+    {
+      key: "dialog.assignment.turnIn.optionalNotSubmitted" as const,
+      tasks: open.filter((left) => holdsChats(left.task)),
+    },
+  ].filter((list) => list.tasks.length > 0)
+}
+
+/**
+ * What a turn-in submits of a task that takes several chats: the chats that go in, then what of the student's doesn't.
+ * Each count has its chats under it: one that goes in by its title, or whose it is, and when it was handed in; one left
+ * out by its title, where this machine has it. A chat that goes in only as the group's copy was frozen has a line of its
+ * own, in the share panel's words.
+ */
+export function chatLists(
+  task: Pick<Jolli.AssignmentTask, "handedInChats" | "chatsNotHandedIn" | "sharedCards">,
+  t: (
+    key:
+      | "dialog.assignment.task.chatsHandedIn"
+      | "dialog.assignment.turnIn.newerLeftOut"
+      | "dialog.assignment.turnIn.notHandedIn"
+      | "session.groupShare.sharedAsOf"
+      | "session.groupShare.sharedFrozen",
+    params?: Record<string, string | number>,
+  ) => string,
+  shown: { when: (instant: string) => string; titleOf: (sessionID: string) => string | undefined },
+): { text: string; chats: string[] }[] {
+  const { chats, newerMessages, notHandedIn } = chatsWithTurnIn(task)
+  return [
+    {
+      text: t("dialog.assignment.task.chatsHandedIn", { count: chats }),
+      chats: (task.handedInChats ?? []).map((chat) =>
+        [chat.title ?? chat.byName, shown.when(chat.handedInAt)].filter(Boolean).join(" · "),
+      ),
+    },
+    ...(newerMessages > 0
+      ? [{ text: t("dialog.assignment.turnIn.newerLeftOut", { count: newerMessages }), chats: [] }]
+      : []),
+    ...(notHandedIn > 0
+      ? [
+          {
+            text: t("dialog.assignment.turnIn.notHandedIn", { count: notHandedIn }),
+            chats: (task.chatsNotHandedIn ?? []).flatMap((sessionID) => shown.titleOf(sessionID) ?? []),
+          },
+        ]
+      : []),
+    ...frozenShares(task).map((chat) => ({
+      text: [
+        shown.titleOf(chat.sessionID),
+        chat.frozenAt
+          ? t("session.groupShare.sharedAsOf", { time: shown.when(chat.frozenAt) })
+          : t("session.groupShare.sharedFrozen"),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      chats: [],
+    })),
+  ]
 }
 
 /** The group line under the title, "Team 3: Ana, Ben"; the group's name alone when none of its members is named. */

@@ -1333,12 +1333,26 @@ export const dict = {
     "Prieš pateikdamas šį darbą, išsiųsk žinutę bent vienoje neprivalomoje užduotyje. Užduotis bus automatiškai laikoma pateikta.",
   "dialog.assignment.turnIn.firstHandIn": "Prieš pateikdamas šį darbą, pateik bent vieną neprivalomą užduotį.",
   "dialog.assignment.turnIn.optionalLeft": "Nepateiktos neprivalomos užduotys – pateikus dabar, jos nebus įtrauktos:",
+  "dialog.assignment.turnIn.submits": "Pateikus darbą, pateikiamos ir šios užduotys:",
+  "dialog.assignment.turnIn.newerLeftOut": "Neįtrauktos naujesnės žinutės: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Tavo nepateikti pokalbiai, kurie nebus įtraukti: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Taip pat pateikiama tai, kas parašyta grupės pokalbyje, ir ten pasidalyti seansai.",
+  "dialog.assignment.turnIn.summaries": "Po to parengiama kiekvieno pokalbio DI santrauka.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Kai kurių neprivalomų užduočių pokalbiai pateikti, bet pačios užduotys – ne. Prieš pateikdamas šį darbą, pateik bent vieną iš jų.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Kai kurių užduočių pokalbiai pateikti, bet joms reikia ir refleksijos. Prieš pateikdamas šį darbą, pateik jas iš vieno iš jų pokalbių.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Nepateiktos neprivalomos užduotys – pateikus dabar, jų pokalbiai nebus įtraukti:",
   "dialog.assignment.task.web": "Atlik šią užduotį žiniatinklyje",
   "dialog.assignment.task.elsewhere": "Pradėta kitame kompiuteryje",
   "dialog.assignment.task.start": "Pradėti",
   "dialog.assignment.task.continue": "Tęsti",
   "dialog.assignment.task.open": "Atidaryti",
   "dialog.assignment.task.restart": "Pradėti iš naujo",
+  "dialog.assignment.task.newChat": "Naujas pokalbis",
+  "dialog.assignment.task.chatsHandedIn": "Pateikti pokalbiai: {{count}}",
   "dialog.assignment.task.noProject": "Pridėk projektą, kuriame pradėsi užduotį",
   "dialog.assignment.turnIn": "Pateikti",
   "dialog.assignment.turnedIn": "Pateikta",
@@ -1346,6 +1360,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Pateikti šį darbą? Pateikus {{name}} galės jį peržiūrėti.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Pateikti užduotį — galutinai, nebent dėstytojas ją vėl atvers.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Pateikti pokalbį — užduotis nepateikiama.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Pateikti darbą — pateikus dėstytojas galės jį peržiūrėti.",
   "groupChat.preview.loading": "Atidaromas šaltinis…",

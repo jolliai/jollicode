@@ -401,6 +401,8 @@ export const JolliApi = HttpApi.make("jolli").add(
     .add(
       HttpApiEndpoint.post("turnIn", JolliPaths.turnIn, {
         params: AssignmentParams,
+        // No body submits no task with it: every task is in already.
+        payload: [HttpApiSchema.NoContent, Schema.Struct({ handIn: Schema.Array(Jolli.AssignmentTurnInTask) })],
         success: described(Jolli.AssignmentAnswer, "The assignment as it stands after the turn-in"),
       }).annotateMerge(
         OpenApi.annotations({
@@ -408,7 +410,9 @@ export const JolliApi = HttpApi.make("jolli").add(
           summary: "Turn an assignment in",
           description:
             "Turns the whole assignment in for the teacher to review. The caller has already had the " +
-            "student confirm it. A refusal answers `refused` with Jolli's own sentence in `message`.",
+            "student confirm it. `handIn` names the tasks taking several chats that are submitted with it, " +
+            "with the chats the student was shown; a task holding others by then is refused. " +
+            "A refusal answers `refused` with Jolli's own sentence in `message`.",
         }),
       ),
     )

@@ -1334,12 +1334,25 @@ export const dict: Record<string, string> = {
     "ལཱ་ཁག་འདི་མ་ཕུལ་བའི་ཧེ་མ་ གདམ་ཁ་ཅན་གྱི་ལཱ་ཚན་ ཉུང་མཐའ་གཅིག་ནང་ འཕྲིན་དོན་ཅིག་གཏང་། ལཱ་ཚན་དེ་རང་བཞིན་གྱིས་ཕུལ་ཡོདཔ་སྦེ་རྩིཝ་ཨིན།",
   "dialog.assignment.turnIn.firstHandIn": "ལཱ་ཁག་འདི་མ་ཕུལ་བའི་ཧེ་མ་ གདམ་ཁ་ཅན་གྱི་ལཱ་ཚན་ ཉུང་མཐའ་གཅིག་ཕུལ་དགོ།",
   "dialog.assignment.turnIn.optionalLeft": "མ་ཕུལ་བའི་གདམ་ཁ་ཅན་གྱི་ལཱ་ — ད་ལྟ་ཕུལ་པ་ཅིན་ དེ་ཚུ་མི་ཚུདཔ་ཨིན།",
+  "dialog.assignment.turnIn.submits": "ཕུལ་བའི་སྐབས་ ལཱ་ཚན་འདི་ཚུ་ཡང་ཕུལ་འོང་།",
+  "dialog.assignment.turnIn.newerLeftOut": "མ་ཚུད་པའི་འཕྲིན་དོན་གསརཔ། {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "མ་ཕུལ་བའི་ མི་ཚུད་པའི་ཁྱོད་ཀྱི་ཁ་སླབ། {{count}}",
+  "dialog.assignment.turnIn.groupToo": "སྡེ་ཚན་གྱི་ཁ་སླབ་ནང་བྲིས་མི་དང་ དེ་ནང་བགོ་བཤའ་རྐྱབ་མི་ལཱ་ཡུན་ཚུ་ཡང་ཕུལ་འོང་།",
+  "dialog.assignment.turnIn.summaries": "དེའི་ཤུལ་ལས་ ཁ་སླབ་རེ་རེའི་ AI བཅུད་བསྡུས་བཟོ་འོང་།",
+  "dialog.assignment.turnIn.firstSubmit":
+    "གདམ་ཁ་ཅན་གྱི་ལཱ་ཚན་ལ་ལུའི་ཁ་སླབ་ཕུལ་ཡོད་རུང་ ལཱ་ཚན་མ་ཕུལ་བས། ལཱ་ཁག་འདི་མ་ཕུལ་བའི་ཧེ་མ་ ཉུང་མཐའ་གཅིག་ཕུལ་དགོ།",
+  "dialog.assignment.turnIn.reflectFirst":
+    "ལཱ་ཚན་ལ་ལུའི་ཁ་སླབ་ཕུལ་ཡོད་རུང་ རང་བསམ་ཞིབ་འབད་ནི་ཡང་དགོཔ་ཨིན། ལཱ་ཁག་འདི་མ་ཕུལ་བའི་ཧེ་མ་ ལཱ་ཚན་དེའི་ཁ་སླབ་གཅིག་ནང་ལས་ཕུལ།",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "མ་ཕུལ་བའི་གདམ་ཁ་ཅན་གྱི་ལཱ་ཚན་ — ད་ལྟ་ཕུལ་པ་ཅིན་ དེ་ཚུའི་ཁ་སླབ་མི་ཚུད།",
   "dialog.assignment.task.web": "ལཱ་ཚན་འདི་ ཝེབ་ནང་འབད།",
   "dialog.assignment.task.elsewhere": "གློག་རིག་གཞན་ཅིག་གུ་འགོ་བཙུགས་ཡོདཔ།",
   "dialog.assignment.task.start": "འགོ་བཙུགས།",
   "dialog.assignment.task.continue": "འཕྲོ༌མཐུད",
   "dialog.assignment.task.open": "ཕྱེ།",
   "dialog.assignment.task.restart": "ལོག་འགོ་བཙུགས།",
+  "dialog.assignment.task.newChat": "ཁ་སླབ་གསརཔ།",
+  "dialog.assignment.task.chatsHandedIn": "ཕུལ་ཡོད་པའི་ཁ་སླབ། {{count}}",
   "dialog.assignment.task.noProject": "ལཱ་ཚན་འགོ་བཙུགས་ནི་ལུ་ ལས་འགུལ་ཅིག་ཁ་སྐོང་འབད།",
   "dialog.assignment.turnIn": "ཕུལ།",
   "dialog.assignment.turnedIn": "ཕུལ་ཡོདཔ།",
@@ -1347,6 +1360,7 @@ export const dict: Record<string, string> = {
   "dialog.assignment.turnIn.confirm.named": "ལཱ་ཁག་འདི་ཕུལ་ནི་ཨིན་ན? ཕུལ་ཞིནམ་ལས་ {{name}} གིས་བལྟ་ཞིབ་འབད་ཚུགས།",
   "settings.permissions.tool.jolli_submit_task.description":
     "ལཱ་ཚན་ཕུལ — ཁྱོད་ཀྱི་སློབ་དཔོན་གྱིས་ལོག་སྟེ་མ་ཕྱེ་བ་ཅིན་ མཇུག་བསྡུའི་ཨིན།",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "ཁ་སླབ་ཕུལ — ལཱ་ཚན་མི་ཕུལ།",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "ལཱ་ཁག་ཕུལ — ཕུལ་ཞིནམ་ལས་ ཁྱོད་ཀྱི་སློབ་དཔོན་གྱིས་བལྟ་ཞིབ་འབད་ཚུགས།",
   "groupChat.preview.loading": "གཞི་རྟེན་ཁ་ཕྱེ་དོ…",

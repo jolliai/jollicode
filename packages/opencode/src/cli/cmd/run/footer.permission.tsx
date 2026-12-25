@@ -7,11 +7,11 @@
 //   always     → confirmation step before granting permanent access
 //   reject     → text field for the rejection message
 //
-// Keyboard: left/right to select, enter to confirm, esc to reject.
+// Keyboard: left/right to select, up/down to scroll the request, enter to confirm, esc to reject.
 // The diff view (when available) uses the same diff component as scrollback
 // tool snapshots.
 /** @jsxImportSource @opentui/solid */
-import type { TextareaRenderable } from "@opentui/core"
+import type { BoxRenderable, ScrollBoxRenderable, TextareaRenderable } from "@opentui/core"
 import { Brand } from "@opencode-ai/core/brand"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from "solid-js"
@@ -146,6 +146,11 @@ export function RunPermissionBody(props: {
   const onceOnly = createMemo(() => PermissionV1.requiresExplicitApproval(props.request))
   const opts = createMemo(() => permissionOptions(state().stage, onceOnly()))
   const busy = createMemo(() => state().submitting)
+  const refs: { scroll?: ScrollBoxRenderable } = {}
+  // The request's own height, and the part of it on screen: the footer's height is fixed, and it may hold more.
+  const [rows, setRows] = createSignal(0)
+  const [visible, setVisible] = createSignal(0)
+  const more = createMemo(() => state().stage === "permission" && rows() > visible())
   const title = createMemo(() => {
     if (state().stage === "always") {
       return "Always allow"
@@ -241,6 +246,12 @@ export function RunPermissionBody(props: {
 
     if (event.name === "right" || event.name === "l") {
       shift(1)
+      event.preventDefault()
+      return
+    }
+
+    if (cur.stage === "permission" && (event.name === "up" || event.name === "down")) {
+      refs.scroll?.scrollBy(event.name === "up" ? -1 : 1)
       event.preventDefault()
       return
     }
@@ -345,12 +356,24 @@ export function RunPermissionBody(props: {
           </box>
         }
       >
-        <box width="100%" flexGrow={1} flexShrink={1} paddingLeft={1} paddingRight={3} paddingBottom={1}>
+        <box
+          width="100%"
+          flexGrow={1}
+          flexShrink={1}
+          minHeight={0}
+          paddingLeft={1}
+          paddingRight={3}
+          paddingBottom={more() ? 0 : 1}
+        >
           <Switch>
             <Match when={state().stage === "permission"}>
               <scrollbox
                 width="100%"
                 height="100%"
+                ref={(item: ScrollBoxRenderable) => (refs.scroll = item)}
+                onSizeChange={function (this: BoxRenderable) {
+                  setVisible(this.height)
+                }}
                 verticalScrollbarOptions={{
                   trackOptions: {
                     backgroundColor: props.theme.surface,
@@ -358,7 +381,15 @@ export function RunPermissionBody(props: {
                   },
                 }}
               >
-                <box width="100%" flexDirection="column" gap={1}>
+                <box
+                  width="100%"
+                  flexDirection="column"
+                  flexShrink={0}
+                  gap={1}
+                  onSizeChange={function (this: BoxRenderable) {
+                    setRows(this.height)
+                  }}
+                >
                   <Show
                     when={info().diff}
                     fallback={
@@ -425,6 +456,14 @@ export function RunPermissionBody(props: {
             </Match>
           </Switch>
         </box>
+
+        <Show when={more()}>
+          <box paddingLeft={2} flexShrink={0}>
+            <text fg={props.theme.warning}>
+              {"↑↓"} <span style={{ fg: props.theme.muted }}>scroll to read all of it</span>
+            </text>
+          </box>
+        </Show>
 
         <box
           flexDirection={narrow() ? "column" : "row"}

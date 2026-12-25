@@ -1321,12 +1321,26 @@ export const dict = {
     "Preden oddaš to nalogo, pošlji sporočilo v vsaj eni neobvezni nalogi. Ta se bo samodejno štela za oddano.",
   "dialog.assignment.turnIn.firstHandIn": "Preden oddaš to nalogo, oddaj vsaj eno neobvezno nalogo.",
   "dialog.assignment.turnIn.optionalLeft": "Neoddane neobvezne naloge – če oddaš zdaj, ne bodo vključene:",
+  "dialog.assignment.turnIn.submits": "Z oddajo se oddajo tudi ta opravila:",
+  "dialog.assignment.turnIn.newerLeftOut": "Novejša sporočila, ki niso vključena: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Tvoji neoddani klepeti, ki ne bodo vključeni: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Odda se tudi, kar je bilo napisano v skupinskem klepetu, in seje, deljene v njem.",
+  "dialog.assignment.turnIn.summaries": "Nato se za vsak klepet izdela povzetek z UI.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Pri nekaterih neobveznih opravilih so klepeti oddani, opravila sama pa ne. Preden oddaš to nalogo, oddaj vsaj eno.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Pri nekaterih opravilih so klepeti oddani, zahtevajo pa tudi razmislek. Preden oddaš to nalogo, jih oddaj iz enega od njihovih klepetov.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Neoddana neobvezna opravila – če oddaš zdaj, njihovi klepeti ne bodo vključeni:",
   "dialog.assignment.task.web": "To opravilo opravi na spletu",
   "dialog.assignment.task.elsewhere": "Začeto na drugem računalniku",
   "dialog.assignment.task.start": "Začni",
   "dialog.assignment.task.continue": "Nadaljuj",
   "dialog.assignment.task.open": "Odpri",
   "dialog.assignment.task.restart": "Začnite znova",
+  "dialog.assignment.task.newChat": "Nov klepet",
+  "dialog.assignment.task.chatsHandedIn": "Oddani klepeti: {{count}}",
   "dialog.assignment.task.noProject": "Dodaj projekt za začetek opravila",
   "dialog.assignment.turnIn": "Oddaj",
   "dialog.assignment.turnedIn": "Oddano",
@@ -1334,6 +1348,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "Želiš oddati to nalogo? Ko jo oddaš, jo lahko {{name}} pregleda.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Oddaj opravilo — dokončno, razen če ga tvoj učitelj znova odpre.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Oddaj klepet — opravila ne odda.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Oddaj nalogo — ko jo oddaš, jo lahko tvoj učitelj pregleda.",
   "groupChat.preview.loading": "Odpiranje vira…",

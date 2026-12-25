@@ -1309,12 +1309,25 @@ export const dict = {
     "Bu tabşyrygy tabşyrmazdan öň azyndan bir islege görä ýumuşda habar iber. Ol ýumuş awtomatik ýagdaýda tabşyrylan hasaplanýar.",
   "dialog.assignment.turnIn.firstHandIn": "Bu tabşyrygy tabşyrmazdan öň azyndan bir islege görä ýumşy tabşyr.",
   "dialog.assignment.turnIn.optionalLeft": "Tabşyrylmadyk islege görä ýumuşlar — häzir tabşyrsaň, olar goşulmaz:",
+  "dialog.assignment.turnIn.submits": "Tabşyrylanda şu ýumuşlar hem iberiler:",
+  "dialog.assignment.turnIn.newerLeftOut": "Goşulmaýan täze habarlar: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Tabşyrylmadyk we goşulmaýan söhbetleriň: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "Topar söhbetinde ýazylanlar we ol ýerde paýlaşylan sessiýalar hem tabşyrylýar.",
+  "dialog.assignment.turnIn.summaries": "Soňra her söhbetiň emeli aň gysgaça mazmuny taýýarlanýar.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Käbir islege görä ýumuşlaryň söhbetleri tabşyrylan, ýöne ýumuşlaryň özi iberilmedi. Bu tabşyrygy tabşyrmazdan öň azyndan birini iber.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Käbir ýumuşlaryň söhbetleri tabşyrylan, ýöne olar özüňe baha bermegi hem talap edýär. Bu tabşyrygy tabşyrmazdan öň olary öz söhbetleriniň birinden iber.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Iberilmedik islege görä ýumuşlar — häzir tabşyrsaň, olaryň söhbetleri goşulmaz:",
   "dialog.assignment.task.web": "Bu ýumşy webde ýerine ýetir",
   "dialog.assignment.task.elsewhere": "Başga kompýuterde başlandy",
   "dialog.assignment.task.start": "Başla",
   "dialog.assignment.task.continue": "Dowam et",
   "dialog.assignment.task.open": "Aç",
   "dialog.assignment.task.restart": "Täzeden başla",
+  "dialog.assignment.task.newChat": "Täze söhbet",
+  "dialog.assignment.task.chatsHandedIn": "Tabşyrylan söhbetler: {{count}}",
   "dialog.assignment.task.noProject": "Ýumşy başlamak üçin taslama goş",
   "dialog.assignment.turnIn": "Tabşyr",
   "dialog.assignment.turnedIn": "Tabşyryldy",
@@ -1324,6 +1337,7 @@ export const dict = {
     "Bu tabşyrygy tabşyrmalymy? Tabşyrylandan soň {{name}} ony gözden geçirip biler.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Ýumşy ibermek — mugallymyň ony täzeden açmasa, bu soňky netije.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Söhbeti tabşyrmak — ýumşy ibermeýär.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Tabşyrygy tabşyrmak — tabşyrylandan soň mugallymyň ony gözden geçirip biler.",
   "groupChat.preview.loading": "Çeşme açylýar…",

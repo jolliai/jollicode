@@ -1340,12 +1340,26 @@ export const dict = {
   "dialog.assignment.turnIn.firstHandIn": "Gib mindestens eine optionale Aufgabe ab, bevor du diese Abgabe einreichst.",
   "dialog.assignment.turnIn.optionalLeft":
     "Nicht abgegebene optionale Aufgaben – wenn du jetzt abgibst, sind sie nicht dabei:",
+  "dialog.assignment.turnIn.submits": "Mit der Abgabe werden auch diese Teilaufgaben eingereicht:",
+  "dialog.assignment.turnIn.newerLeftOut": "Neuere Nachrichten, die nicht dabei sind: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "Deine nicht eingereichten Chats, die nicht dabei sind: {{count}}",
+  "dialog.assignment.turnIn.groupToo":
+    "Was im Gruppenchat geschrieben wurde und die dort geteilten Sitzungen werden ebenfalls abgegeben.",
+  "dialog.assignment.turnIn.summaries": "Danach wird von jedem Chat eine KI-Zusammenfassung erstellt.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "Bei einigen optionalen Teilaufgaben sind Chats eingereicht, die Teilaufgaben selbst aber nicht. Reiche mindestens eine ein, bevor du diese Aufgabe abgibst.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "Bei einigen Teilaufgaben sind Chats eingereicht, sie verlangen aber auch eine Reflexion. Reiche sie aus einem ihrer Chats ein, bevor du diese Aufgabe abgibst.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "Nicht eingereichte optionale Teilaufgaben – wenn du jetzt abgibst, sind ihre Chats nicht dabei:",
   "dialog.assignment.task.web": "Bearbeite diese Teilaufgabe im Web",
   "dialog.assignment.task.elsewhere": "Auf einem anderen Computer begonnen",
   "dialog.assignment.task.start": "Starten",
   "dialog.assignment.task.continue": "Fortsetzen",
   "dialog.assignment.task.open": "Öffnen",
   "dialog.assignment.task.restart": "Neu beginnen",
+  "dialog.assignment.task.newChat": "Neuer Chat",
+  "dialog.assignment.task.chatsHandedIn": "Eingereichte Chats: {{count}}",
   "dialog.assignment.task.noProject": "Füge ein Projekt hinzu, um eine Teilaufgabe darin zu starten",
   "dialog.assignment.turnIn": "Abgeben",
   "dialog.assignment.turnedIn": "Abgegeben",
@@ -1355,6 +1369,7 @@ export const dict = {
     "Diese Aufgabe abgeben? {{name}} kann sie prüfen, sobald sie abgegeben ist.",
   "settings.permissions.tool.jolli_submit_task.description":
     "Teilaufgabe einreichen — endgültig, es sei denn, deine Lehrkraft öffnet sie wieder.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "Chat einreichen — reicht die Teilaufgabe nicht ein.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Aufgabe abgeben — deine Lehrkraft kann sie prüfen, sobald sie abgegeben ist.",
   "groupChat.preview.loading": "Quelle wird geöffnet…",

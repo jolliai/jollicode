@@ -1298,12 +1298,25 @@ export const dict = {
     "ສົ່ງຂໍ້ຄວາມໃນໜ້າວຽກທາງເລືອກຢ່າງໜ້ອຍໜຶ່ງຢ່າງ ກ່ອນສົ່ງວຽກມອບໝາຍນີ້. ໜ້າວຽກນັ້ນຈະຖືກນັບວ່າສົ່ງແລ້ວໂດຍອັດຕະໂນມັດ.",
   "dialog.assignment.turnIn.firstHandIn": "ສົ່ງໜ້າວຽກທາງເລືອກຢ່າງໜ້ອຍໜຶ່ງຢ່າງ ກ່ອນສົ່ງວຽກມອບໝາຍນີ້.",
   "dialog.assignment.turnIn.optionalLeft": "ໜ້າວຽກທາງເລືອກທີ່ຍັງບໍ່ໄດ້ສົ່ງ — ຖ້າສົ່ງຕອນນີ້ ໜ້າວຽກເຫຼົ່ານີ້ຈະບໍ່ຖືກລວມ:",
+  "dialog.assignment.turnIn.submits": "ການສົ່ງນີ້ຈະສົ່ງໜ້າວຽກເຫຼົ່ານີ້ນຳ:",
+  "dialog.assignment.turnIn.newerLeftOut": "ຂໍ້ຄວາມໃໝ່ກວ່າທີ່ບໍ່ຖືກລວມ: {{count}}",
+  "dialog.assignment.turnIn.notHandedIn": "ການສົນທະນາຂອງທ່ານທີ່ຍັງບໍ່ໄດ້ສົ່ງ ແລະ ບໍ່ຖືກລວມ: {{count}}",
+  "dialog.assignment.turnIn.groupToo": "ສິ່ງທີ່ຂຽນໃນການສົນທະນາກຸ່ມ ແລະ ເຊດຊັນທີ່ແບ່ງປັນຢູ່ນັ້ນ ກໍຈະຖືກສົ່ງນຳ.",
+  "dialog.assignment.turnIn.summaries": "ຫຼັງຈາກນັ້ນ ຈະສ້າງບົດສະຫຼຸບ AI ຂອງແຕ່ລະການສົນທະນາ.",
+  "dialog.assignment.turnIn.firstSubmit":
+    "ບາງໜ້າວຽກທາງເລືອກມີການສົນທະນາທີ່ສົ່ງແລ້ວ ແຕ່ຍັງບໍ່ໄດ້ສົ່ງໜ້າວຽກ. ສົ່ງຢ່າງໜ້ອຍໜຶ່ງໜ້າວຽກ ກ່ອນສົ່ງວຽກມອບໝາຍນີ້.",
+  "dialog.assignment.turnIn.reflectFirst":
+    "ບາງໜ້າວຽກມີການສົນທະນາທີ່ສົ່ງແລ້ວ ແຕ່ຍັງຕ້ອງມີການທົບທວນການຮຽນຮູ້ນຳ. ສົ່ງໜ້າວຽກເຫຼົ່ານັ້ນຈາກການສົນທະນາໃດໜຶ່ງຂອງມັນ ກ່ອນສົ່ງວຽກມອບໝາຍນີ້.",
+  "dialog.assignment.turnIn.optionalNotSubmitted":
+    "ໜ້າວຽກທາງເລືອກທີ່ຍັງບໍ່ໄດ້ສົ່ງ — ຖ້າສົ່ງຕອນນີ້ ການສົນທະນາຂອງມັນຈະບໍ່ຖືກລວມ:",
   "dialog.assignment.task.web": "ເຮັດໜ້າວຽກນີ້ໃນເວັບ",
   "dialog.assignment.task.elsewhere": "ເລີ່ມໃນຄອມພິວເຕີເຄື່ອງອື່ນແລ້ວ",
   "dialog.assignment.task.start": "ເລີ່ມ",
   "dialog.assignment.task.continue": "ສືບຕໍ່",
   "dialog.assignment.task.open": "ເປີດ",
   "dialog.assignment.task.restart": "ເລີ່ມໃໝ່",
+  "dialog.assignment.task.newChat": "ການສົນທະນາໃໝ່",
+  "dialog.assignment.task.chatsHandedIn": "ການສົນທະນາທີ່ສົ່ງແລ້ວ: {{count}}",
   "dialog.assignment.task.noProject": "ເພີ່ມໂປຣເຈັກເພື່ອເລີ່ມໜ້າວຽກ",
   "dialog.assignment.turnIn": "ສົ່ງ",
   "dialog.assignment.turnedIn": "ສົ່ງແລ້ວ",
@@ -1311,6 +1324,7 @@ export const dict = {
   "dialog.assignment.turnIn.confirm.named": "ສົ່ງວຽກມອບໝາຍນີ້ບໍ? {{name}} ສາມາດກວດໄດ້ເມື່ອສົ່ງແລ້ວ.",
   "settings.permissions.tool.jolli_submit_task.description":
     "ສົ່ງໜ້າວຽກ — ຖືເປັນທີ່ສຸດ ເວັ້ນເສຍແຕ່ອາຈານຂອງທ່ານເປີດຄືນ.",
+  "settings.permissions.tool.jolli_hand_in_chat.description": "ສົ່ງການສົນທະນາ — ບໍ່ໄດ້ສົ່ງໜ້າວຽກ.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "ສົ່ງວຽກມອບໝາຍ — ອາຈານຂອງທ່ານສາມາດກວດໄດ້ເມື່ອສົ່ງແລ້ວ.",
   "groupChat.preview.loading": "ກຳລັງເປີດແຫຼ່ງອ້າງອີງ…",
