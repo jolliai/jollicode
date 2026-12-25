@@ -19,6 +19,8 @@ export type PermissionPresentationInput = {
   input?: unknown
   toolMetadata?: unknown
   confirmation?: boolean
+  /** Why the request asks, which a course's hand-in and submit show above what goes in. */
+  message?: string
 }
 
 export function permissionPresentation(
@@ -138,8 +140,16 @@ export function permissionPresentation(
     }
   }
 
+  // JOLLI: the message says who can read what goes in, and that a submit is final.
+  const preview = [...(source.message ? [source.message] : []), ...resources]
+
   if (action === "jolli_submit_task" && source.confirmation) {
-    return { icon: "↑", title: "Submit course task", lines: resources }
+    return { icon: "↑", title: "Submit course task", lines: preview }
+  }
+
+  // JOLLI: at a task that takes several chats, one chat goes to the teacher and the task is still to be submitted.
+  if (action === "jolli_hand_in_chat" && source.confirmation) {
+    return { icon: "↑", title: "Hand in chat", lines: preview }
   }
 
   // JOLLI: the course gateway offers a backup model when the course's own is unavailable.

@@ -3,6 +3,7 @@ import type { InteractiveCourseTask } from "../../src/context/client"
 import { readTaskHeading } from "../../src/feature-plugins/jolli/task-header"
 import {
   assignmentDescription,
+  sessionWords,
   standingLabel,
   taskLine,
   taskOrderCopy,
@@ -125,7 +126,33 @@ describe("task copy", () => {
     expect(standingLabel({ kind: "handed-in", optional: false, handedInAt: "x" }, "en", () => "Oct 12")).toBe(
       "Handed in Oct 12",
     )
+    // A task that takes several chats says how many are handed in: the task itself is still to be submitted.
+    expect(standingLabel({ kind: "in-progress", optional: false, chatsHandedIn: 2 })).toBe(
+      "In progress · 2 chats handed in",
+    )
+    expect(standingLabel({ kind: "in-progress", optional: true, chatsHandedIn: 1 })).toBe(
+      "Optional · In progress · 1 chat handed in",
+    )
+    expect(standingLabel({ kind: "not-started", optional: false, chatsHandedIn: 0 })).toBe("Not started")
+    expect(
+      standingLabel({ kind: "handed-in", optional: false, handedInAt: "x", chatsHandedIn: 2 }, "en", () => "Oct 12"),
+    ).toBe("Handed in Oct 12 · 2 chats handed in")
     expect(taskOrderCopy("Proof 1", "en").refusal).toBe("Tasks in this assignment go in order. Submit Proof 1 first.")
+  })
+
+  test("another session beside a task's own is practice, or one more chat where the task takes several", () => {
+    const task = { title: "Task 1", standing: { kind: "in-progress", optional: false } } as const
+    expect(sessionWords(task).resume).toBe("Continue")
+    expect(sessionWords({ ...task, restartable: true })).toEqual({
+      resume: "Continue practicing",
+      again: "Restart Task 1",
+      note: "Start a new practice session",
+    })
+    expect(sessionWords({ ...task, restartable: true, standing: { ...task.standing, chatsHandedIn: 0 } })).toEqual({
+      resume: "Continue",
+      again: "New chat · Task 1",
+      note: "Start another chat for this task",
+    })
   })
 
   test("a task's line ends with its due date, and says none for a task without one", () => {

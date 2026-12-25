@@ -1,6 +1,6 @@
 export * as JolliCourseAssignmentTurnIn from "./course-assignment-turn-in.js"
 
-import { assignmentGroupLines, turnInBlocker, turnInLines } from "@opencode/jolli/assignment"
+import { assignmentGroupLines, isAgentPart, turnInBlocker, turnInLines } from "@opencode/jolli/assignment"
 import type { StudentAssignment } from "@opencode/jolli/gateway-wire"
 import { parseOrgScopedId, sameOrg } from "@opencode/jolli/org-scoped-id"
 import { Brand } from "@opencode/util/brand"
@@ -36,19 +36,63 @@ function receipt(assignment: StudentAssignment): typeof Jolli.CourseTurnInReceip
     return { status: "submitted", turnedInAt, ...(assignment.group ? { groupName: assignment.group.name } : {}) }
 }
 
+function linesOf(read: Read) {
+  return [
+    ...turnInLines(read.projected, read.assignment.group !== undefined),
+    ...(read.assignment.group ? assignmentGroupLines(read.assignment.group) : []),
+  ]
+}
+
 function snapshot(read: Read) {
   return {
-    lines: [
-      ...turnInLines(read.projected),
-      ...(read.assignment.group ? assignmentGroupLines(read.assignment.group) : []),
-    ],
+    lines: linesOf({ ...read, projected: settled(read.projected) }),
     groupID: read.assignment.group?.id,
     memberIDs: read.assignment.group?.members.map((member) => member.id).toSorted((left, right) => left - right),
     dueAt: read.assignment.dueAt,
     stopAtDue: read.assignment.stopAtDue,
     // Attempt activity may change while the student reads. Only the work being sent for review belongs in the confirmation.
-    tasks: read.assignment.parts.map((part) => [part.id, part.owed, part.optional, part.submission]),
+    tasks: read.assignment.parts.map((part) => [
+      part.id,
+      part.owed,
+      part.optional,
+      submissionOf(part.submission),
+      // The chats a task that takes several is submitted with by this turn-in: handed in again, or one more handed in,
+      // the student reviews it again.
+      isAgentPart(part) ? cutsOf(part.handedInChats) : undefined,
+    ]),
   }
+}
+
+/**
+ * What the lines say of a chat that moves as the student writes on in it, and of the chats that aren't handed in, left
+ * out: a turn-in submits none of it.
+ */
+function settled(assignment: Jolli.Assignment): Jolli.Assignment {
+  return {
+    ...assignment,
+    tasks: assignment.tasks.map((task) =>
+      task.handedInChats
+        ? {
+            ...task,
+            handedInChats: task.handedInChats.map((chat) => ({ ...chat, title: null, newerMessages: null })),
+            chatsLeftOut: undefined,
+          }
+        : task,
+    ),
+  }
+}
+
+type Chats = ReadonlyArray<{ readonly attemptId: number; readonly throughSeq: number }> | undefined
+
+/** Each chat by what a turn-in names it by: which, and where it was handed in. Never how much was written since. */
+function cutsOf(chats: Chats) {
+  return chats?.map((chat) => [chat.attemptId, chat.throughSeq])
+}
+
+/** A submission as the confirmation holds it: its chats by their cuts alone, since what is written after moves. */
+function submissionOf(submission: StudentAssignment["parts"][number]["submission"]) {
+  if (!submission || !("chats" in submission) || submission.chats === undefined) return submission
+  return { ...submission, chats: cutsOf(submission.chats) }
 }
 
 export const make = Effect.fn("JolliCourseAssignmentTurnIn.make")(function* (options: {
@@ -120,7 +164,7 @@ export const make = Effect.fn("JolliCourseAssignmentTurnIn.make")(function* (opt
         expiresAt: kept ? existing.expiresAt : now + 10 * 60 * 1000,
       }
       pending.set(key, state)
-      return { status: "ready", confirmationID: state.id, lines: state.snapshot.lines }
+      return { status: "ready", confirmationID: state.id, lines: linesOf(read) }
     }),
     reply: Effect.fn("JolliCourseAssignmentTurnIn.reply")(function* (
       input: Reply,

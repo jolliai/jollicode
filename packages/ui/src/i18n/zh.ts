@@ -212,6 +212,7 @@ export const dict = {
   "ui.tool.skill": "技能",
   "ui.basicTool.called": "调用了 `{{tool}}`",
   "ui.tool.jolliTaskSubmission": "任务提交",
+  "ui.tool.jolliChatHandIn": "提交对话",
   "ui.toolErrorCard.failed": "失败",
   "ui.toolErrorCard.copyError": "复制错误",
   "ui.message.duration.seconds": "{{count}} 秒",

@@ -199,3 +199,137 @@ test("polling keeps a preview's confirmation, but not past ten minutes from when
   expect(result.stale).toMatchObject({ status: "blocked" })
   expect(setup.gateway.sent).toBe(0)
 })
+
+// A task that takes several chats is submitted by the turn-in itself, with the chats as they were handed in.
+function severalChats(
+  chats: { attemptId: number; throughSeq: number; newerMessages?: number; title?: string }[],
+): StudentAssignment {
+  const base = assignment("2026-10-21T10:00:00Z")
+  const part = base.parts[0]
+  if (!part || !("assistantId" in part)) throw new Error("Expected an agent part")
+  return {
+    ...base,
+    progress: { ...base.progress, partsSubmitted: 0 },
+    parts: [
+      {
+        ...part,
+        submission: null,
+        chatsHandedIn: "several",
+        handedInChats: chats.map((chat) => ({
+          handedInAt: "2026-10-21T16:10:00Z",
+          title: "Fix insert",
+          messageCount: 42,
+          newerMessages: 0,
+          ...chat,
+        })),
+      },
+    ],
+  }
+}
+
+test("a task that takes several chats is listed with its chats, and what is written since keeps the confirmation", async () => {
+  const setup = fixture()
+  setup.gateway.current = severalChats([{ attemptId: 2, throughSeq: 20 }])
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const turnIn = yield* setup.make
+      const first = yield* turnIn.status(selection, read(setup.gateway.current))
+      // The student writes on in the chat, which is renamed: nothing of what the turn-in submits has moved.
+      setup.gateway.current = severalChats([{ attemptId: 2, throughSeq: 20, newerMessages: 6, title: "Fix delete" }])
+      const written = yield* turnIn.status(selection, read(setup.gateway.current))
+
+      return { first, written }
+    }),
+  )
+
+  expect(result.first).toMatchObject({ status: "ready" })
+  if (result.first.status !== "ready") throw new Error("Expected a turn-in ready to confirm")
+  expect(result.first.lines).toContain(
+    "Task 1 · CS 310 Lab Assistant · submitted with this turn-in, 1 chat as handed in:",
+  )
+  expect(confirmationOf(result.written)).toBe(confirmationOf(result.first))
+  // The confirmation stands, and what it shows now is how much of the chat stays out.
+  if (result.written.status !== "ready") throw new Error("Expected a turn-in ready to confirm")
+  expect(result.written.lines).toContainEqual(
+    expect.stringMatching(/^“Fix delete” · .+ · 6 newer messages are left out unless you hand it in again$/),
+  )
+})
+
+test("another chat begun, not handed in, is shown as left out and keeps the confirmation", async () => {
+  const setup = fixture()
+  const value = severalChats([{ attemptId: 2, throughSeq: 20 }])
+  const part = value.parts[0]
+  if (!part || !("assistantId" in part)) throw new Error("Expected an agent part")
+  setup.gateway.current = value
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const turnIn = yield* setup.make
+      const first = yield* turnIn.status(selection, read(setup.gateway.current))
+      const begun = { id: 7, conversationId: "ses_begun", countedAt: "2026-10-21T17:00:00Z" }
+      setup.gateway.current = { ...value, parts: [{ ...part, attempts: [...part.attempts, begun] }] }
+      const second = yield* turnIn.status(selection, read(setup.gateway.current))
+      const answer = yield* turnIn.reply({ ...selection, confirmationID: confirmationOf(first), decision: "confirm" })
+
+      return { first, second, answer }
+    }),
+  )
+
+  expect(confirmationOf(result.second)).toBe(confirmationOf(result.first))
+  if (result.first.status !== "ready" || result.second.status !== "ready")
+    throw new Error("Expected a turn-in ready to confirm")
+  const leftOut = "1 chat of yours isn't handed in, so it's left out"
+  expect(result.first.lines).not.toContain(leftOut)
+  expect(result.second.lines).toContain(leftOut)
+  expect(setup.gateway.sent).toBe(1)
+})
+
+test("a chat handed in again, or one more handed in, asks the student to review the turn-in again", async () => {
+  const setup = fixture()
+  setup.gateway.current = severalChats([{ attemptId: 2, throughSeq: 20 }])
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const turnIn = yield* setup.make
+      const shown = confirmationOf(yield* turnIn.status(selection, read(setup.gateway.current)))
+      setup.gateway.current = severalChats([{ attemptId: 2, throughSeq: 31 }])
+      const again = confirmationOf(yield* turnIn.status(selection, read(setup.gateway.current)))
+      setup.gateway.current = severalChats([
+        { attemptId: 2, throughSeq: 31 },
+        { attemptId: 3, throughSeq: 8 },
+      ])
+      const more = confirmationOf(yield* turnIn.status(selection, read(setup.gateway.current)))
+      const stale = yield* turnIn.reply({ ...selection, confirmationID: shown, decision: "confirm" })
+
+      return { shown, again, more, stale }
+    }),
+  )
+
+  expect(result.again).not.toBe(result.shown)
+  expect(result.more).not.toBe(result.again)
+  expect(result.stale).toMatchObject({ status: "blocked" })
+  expect(setup.gateway.sent).toBe(0)
+})
+
+test("a task that takes several chats and asks for a reflection is submitted from its own session first", async () => {
+  const setup = fixture()
+  const value = severalChats([{ attemptId: 2, throughSeq: 20 }])
+  const part = value.parts[0]
+  if (!part || !("assistantId" in part)) throw new Error("Expected an agent part")
+  setup.gateway.current = {
+    ...value,
+    parts: [{ ...part, turnIn: { transcript: true, summary: false, reflection: true } }],
+  }
+
+  const status = await Effect.runPromise(
+    Effect.gen(function* () {
+      const turnIn = yield* setup.make
+      return yield* turnIn.status(selection, read(setup.gateway.current))
+    }),
+  )
+
+  expect(status).toMatchObject({ status: "blocked" })
+  if (status.status !== "blocked") throw new Error("Expected a blocked turn-in")
+  expect(status.message).toContain("Submit these from their own sessions first, since each asks for your reflection")
+})

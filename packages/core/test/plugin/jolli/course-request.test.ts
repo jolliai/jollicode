@@ -11,6 +11,7 @@ import {
 } from "@opencode/ai/effect"
 import { AnthropicMessages, Gemini, OpenAIChat, OpenAIResponses } from "@opencode/ai/protocols"
 import { Auth, RequestExecutor } from "@opencode/ai/route"
+import { CHAT_LEFT_OUT } from "@opencode/jolli/assignment"
 import { JolliSources } from "@opencode/jolli/sources"
 import { JolliCourseToolRules } from "@opencode/jolli/course-tools"
 import { EGRESS_HEADER } from "@opencode/jolli/egress-step"
@@ -3049,7 +3050,7 @@ const verifySubmitPermission = Effect.fn(function* (
   })
   let rejection: Permission.CorrectedError | Permission.BlockedError | Permission.DeclinedError | undefined = corrected
   const calls: string[] = []
-  const turnIn = { transcript: true, summary: false, reflection: false }
+  let turnIn = { transcript: true, summary: false, reflection: false }
   const submittedAt = "2026-12-04T00:00:00.000Z"
   let attemptSessionID = session.id
   // A group's task: the group both reads name, the gateway's current submission, what the preview discloses, and how
@@ -3058,7 +3059,23 @@ const verifySubmitPermission = Effect.fn(function* (
   let submission: unknown = null
   let disclosure: Record<string, unknown> = {}
   let lostHandIn: { readonly next: unknown } | undefined
-  const asked: { resources: readonly string[]; key: string | undefined }[] = []
+  // A task that takes several chats: its setting, the chats handed in, and what its two previews say.
+  let chatsHandedIn: string | undefined
+  let handedInChats: Record<string, unknown>[] | undefined
+  let chatPreview: Record<string, unknown> = {}
+  // Who started this session, at group work, and the submission a submit with no answer leaves standing.
+  let startedBy: number | undefined
+  let lostSubmit: { readonly next: unknown } | undefined
+  const chatOf = (attemptId: number, throughSeq: number, fields: Record<string, unknown> = {}) => ({
+    attemptId,
+    throughSeq,
+    handedInAt: "2026-12-01T10:00:00.000Z",
+    title: "Parser",
+    messageCount: 42,
+    newerMessages: 0,
+    ...fields,
+  })
+  const asked: { resources: readonly string[]; key: string | undefined; message: string | undefined }[] = []
   const directory = HttpClient.make((request) =>
     Effect.sync(() => {
       const pathname = new URL(request.url).pathname
@@ -3073,9 +3090,69 @@ const verifySubmitPermission = Effect.fn(function* (
         turnIn,
         reflectionPrompt: null,
         workedIn: "jolli_code",
-        attempts: [{ id: 1, conversationId: attemptSessionID, countedAt: null }],
+        attempts: [
+          {
+            id: 1,
+            conversationId: attemptSessionID,
+            countedAt: null,
+            ...(startedBy === undefined ? {} : { startedBy }),
+          },
+        ],
         submission,
         owed: true,
+        ...(chatsHandedIn === undefined ? {} : { chatsHandedIn }),
+        ...(handedInChats === undefined ? {} : { handedInChats }),
+      }
+      const heading = {
+        previewToken: "b".repeat(43),
+        assignmentTitle: "Assignment",
+        taskTitle: "Task",
+        staffLabel: "Teacher",
+        dueAt: null,
+        ...(group ? { group } : {}),
+      }
+      if (pathname.endsWith("/jolli-code/chats/preview"))
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json({
+            ...heading,
+            messageCount: 27,
+            throughSeq: 30,
+            project: null,
+            replaces: null,
+            alreadyHandedIn: handedInChats ?? [],
+            ...chatPreview,
+          }),
+        )
+      if (pathname.endsWith("/jolli-code/chats")) {
+        // This session's chat as it now stands handed in, replacing its earlier copy.
+        handedInChats = [...(handedInChats ?? []).filter((chat) => chat.attemptId !== 1), chatOf(1, 30)]
+        return HttpClientResponse.fromWeb(request, Response.json({ part: { ...part, handedInChats }, owedCount: 1 }))
+      }
+      if (pathname.endsWith("/jolli-code/submit/preview"))
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json({
+            ...heading,
+            includes: { ...turnIn, summary: true },
+            chats: handedInChats ?? [],
+            reflectionPrompt: null,
+            reflection: null,
+          }),
+        )
+      if (pathname.endsWith("/jolli-code/submit") && lostSubmit) {
+        submission = lostSubmit.next
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json({ error: "This task has already been submitted" }, { status: 409 }),
+        )
+      }
+      if (pathname.endsWith("/jolli-code/submit")) {
+        submission = { attemptId: null, submittedAt, chats: handedInChats ?? [] }
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json({ part: { ...part, submission, owed: false }, owedCount: 0 }),
+        )
       }
       if (pathname.endsWith("/hand-in") && lostHandIn) {
         submission = lostHandIn.next
@@ -3135,6 +3212,7 @@ const verifySubmitPermission = Effect.fn(function* (
           asked.push({
             resources: request.resources,
             key: execution?.type === "course-submit" ? execution.key : undefined,
+            message: execution?.type === "course-submit" ? execution.message : undefined,
           })
           if (!rejection) return
           if (rejection instanceof Permission.DeclinedError) return yield* Effect.die(rejection)
@@ -3155,14 +3233,21 @@ const verifySubmitPermission = Effect.fn(function* (
     }),
     Effect.provideService(HttpClient.HttpClient, directory),
   )
-  const tools = yield* registry.snapshot(undefined, { tools: { direct: new Set(["jolli_submit_task"]) } })
-  const execute = (origin: SessionRequestEnvelope, target: Session.ID, assistantID: SessionMessage.ID) =>
+  const tools = yield* registry.snapshot(undefined, {
+    tools: { direct: new Set(["jolli_submit_task", "jolli_hand_in_chat"]) },
+  })
+  const execute = (
+    origin: SessionRequestEnvelope,
+    target: Session.ID,
+    assistantID: SessionMessage.ID,
+    name = "jolli_submit_task",
+  ) =>
     tools
       .execute({
         sessionID: target,
         agent: Agent.ID.make("build"),
         messageID: assistantID,
-        call: { type: "tool-call", id: "submit-feedback", name: "jolli_submit_task", input: {} },
+        call: { type: "tool-call", id: "submit-feedback", name, input: {} },
       })
       .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, origin))
   for (const denied of [corrected, blocked]) {
@@ -3281,6 +3366,172 @@ const verifySubmitPermission = Effect.fn(function* (
   submission = null
   disclosure = {}
   yield* bindTask(session)
+
+  // A task that takes one chat is handed in by submitting it: there is no chat to hand in ahead of that.
+  calls.length = 0
+  expect((yield* execute(envelope, session.id, messageID, "jolli_hand_in_chat").pipe(Effect.flip)).message).toStartWith(
+    "This task takes one chat, which is handed in by submitting the task.",
+  )
+  expect(calls).toEqual(["GET /api/courses/7/assignments/1/student-view"])
+
+  // A task that takes several chats: handing in a chat and submitting the task are two steps, each confirmed.
+  chatsHandedIn = "several"
+  handedInChats = []
+  // With no chat handed in there is nothing to submit, and nothing is asked of the student.
+  calls.length = 0
+  asked.length = 0
+  expect((yield* execute(envelope, session.id, messageID).pipe(Effect.flip)).message).toStartWith(
+    "No chat is handed in at this task yet, so there is nothing to submit.",
+  )
+  expect(calls).toEqual(["GET /api/courses/7/assignments/1/student-view"])
+  expect(asked).toEqual([])
+
+  // Handing in this chat beside one already in: the preview's lines, its own endpoints, and the task not submitted.
+  handedInChats = [chatOf(9, 12)]
+  calls.length = 0
+  const handed = yield* execute(envelope, session.id, messageID, "jolli_hand_in_chat")
+  expect(handed).toMatchObject({ output: { handedInAt: "2026-12-01T10:00:00.000Z", chatsHandedIn: 2 } })
+  expect(JSON.stringify(handed)).toContain("the teacher can read it up to that point")
+  expect(asked[0]?.message).toContain("your teacher can read this chat up to here")
+  expect(asked[0]?.message).toEndWith("The task is not submitted.")
+  expect(calls).toEqual([
+    "GET /api/courses/7/assignments/1/student-view",
+    "POST /api/courses/7/assignments/1/parts/3/jolli-code/chats/preview",
+    "POST /api/courses/7/assignments/1/parts/3/jolli-code/chats",
+  ])
+  expect(asked[0]?.resources).toEqual([
+    "Assignment · Task · Teacher",
+    "This chat up to now: 27 messages",
+    "Already handed in: 1 chat",
+    "This doesn't submit the task: submit it when you're done.",
+  ])
+  expect(asked[0]?.key).toBeString()
+  expect(submission).toBeNull()
+
+  // Handed in again, it replaces the earlier copy, and the request says so; declined, nothing is written.
+  chatPreview = { replaces: chatOf(1, 30), alreadyHandedIn: [chatOf(9, 12)] }
+  rejection = corrected
+  calls.length = 0
+  asked.length = 0
+  expect((yield* execute(envelope, session.id, messageID, "jolli_hand_in_chat").pipe(Effect.flip)).message).toBe(
+    corrected.message,
+  )
+  expect(asked[0]?.resources[2]).toMatch(
+    /^This chat was handed in .+ with 42 messages\. Handing it in again replaces that copy with all 27\.$/,
+  )
+  expect(calls.at(-1)).toBe("POST /api/courses/7/assignments/1/parts/3/jolli-code/chats/preview")
+  rejection = undefined
+  chatPreview = {}
+
+  // A task that asks for no transcript never says the teacher reads the chat, when asked or once it is in.
+  turnIn = { transcript: false, summary: true, reflection: false }
+  handedInChats = []
+  asked.length = 0
+  const unread = yield* execute(envelope, session.id, messageID, "jolli_hand_in_chat")
+  expect(asked[0]?.message).toContain("the task doesn't ask for its transcript")
+  expect(asked[0]?.message).not.toContain("can read")
+  expect(JSON.stringify(unread)).toContain("don't say the teacher can read it")
+  turnIn = { transcript: true, summary: false, reflection: false }
+
+  // Submitted from a chat that is not handed in, the student is told it stays out before they confirm.
+  handedInChats = [chatOf(9, 12)]
+  rejection = corrected
+  asked.length = 0
+  yield* execute(envelope, session.id, messageID).pipe(Effect.flip)
+  expect(asked[0]?.resources).toContain(CHAT_LEFT_OUT)
+  rejection = undefined
+
+  // Submitting the task lists every chat that goes in, each as it was handed in, and what it leaves out.
+  handedInChats = [chatOf(1, 30, { title: null, messageCount: 27, newerMessages: 3 }), chatOf(9, 12)]
+  calls.length = 0
+  asked.length = 0
+  expect(yield* execute(envelope, session.id, messageID)).toMatchObject({ output: { submittedAt, owedCount: 0 } })
+  expect(calls).toEqual([
+    "GET /api/courses/7/assignments/1/student-view",
+    "POST /api/courses/7/assignments/1/parts/3/jolli-code/submit/preview",
+    "POST /api/courses/7/assignments/1/parts/3/jolli-code/submit",
+  ])
+  expect(asked[0]?.resources).toEqual([
+    "Assignment · Task · Teacher",
+    "2 chats go in, each as it was handed in:",
+    expect.stringMatching(
+      /^Untitled chat · 27 messages · handed in .+ · 3 newer messages are left out unless you hand it in again$/,
+    ),
+    expect.stringMatching(/^“Parser” · 42 messages · handed in .+$/),
+    "Your teacher can read each chat up to where it was handed in.",
+    "An AI summary of each chat is made after you submit.",
+  ])
+
+  // Once it is submitted, the receipt stands for whichever session asks, and it takes no more chats.
+  calls.length = 0
+  asked.length = 0
+  expect(yield* execute(envelope, session.id, messageID)).toMatchObject({ output: { submittedAt, owedCount: 1 } })
+  expect((yield* execute(envelope, session.id, messageID, "jolli_hand_in_chat").pipe(Effect.flip)).message).toStartWith(
+    `This task was submitted at ${submittedAt}, so it takes no more chats unless the teacher reopens it.`,
+  )
+  expect(calls).toEqual(Array.from({ length: 2 }, () => "GET /api/courses/7/assignments/1/student-view"))
+  expect(asked).toEqual([])
+
+  // At group work, a submit refused because the task was just submitted is only this student's when they made it.
+  group = {
+    id: 3,
+    name: "Team 3",
+    members: [
+      { id: 1, name: "Ana" },
+      { id: 2, name: "Ben" },
+    ],
+  }
+  yield* kv.set(JolliCourseTaskBinding.key(session.id), {
+    task: { assignmentId: "shared:math:1", partId: "shared:math:3" },
+    ...binding,
+    owner: JolliCourseOwner.fingerprint(identity),
+    createdAt: DateTime.toEpochMillis(session.time.created),
+    groupID: 3,
+  })
+  // Handing in a chat there says up front that the group can submit it, before the lines that may need a scroll.
+  submission = null
+  rejection = corrected
+  asked.length = 0
+  yield* execute(envelope, session.id, messageID, "jolli_hand_in_chat").pipe(Effect.flip)
+  expect(asked[0]?.message).toEndWith("The task is not submitted; anyone in your group can submit it with this chat.")
+  expect(asked[0]?.resources.slice(-3)).toEqual([
+    "Group: Team 3",
+    "Members (2): Ana, Ben",
+    "This doesn't submit the task: any of you can submit it, with this chat in it.",
+  ])
+  rejection = undefined
+  const settle = (by: Record<string, unknown>) => {
+    submission = null
+    lostSubmit = { next: { attemptId: null, submittedAt, chats: handedInChats ?? [], ...by } }
+    return execute(envelope, session.id, messageID).pipe(Effect.result)
+  }
+  startedBy = 1
+  const beaten = yield* settle({ submittedBy: 2, submittedByName: "Ben" })
+  expect(beaten._tag).toBe("Failure")
+  if (beaten._tag === "Failure")
+    expect(beaten.failure.message).toStartWith(
+      "The task was already submitted for the group by Ben, so this student's submit didn't go in, nor any reflection",
+    )
+  // A member who is gone since is still not this student.
+  const gone = yield* settle({ submittedBy: null, submittedByName: null })
+  if (gone._tag !== "Failure") return yield* Effect.die("Expected a classmate's submit")
+  expect(gone.failure.message).toContain("for the group by another member of the group")
+  // Their own, whose answer was lost, is confirmed.
+  expect(yield* settle({ submittedBy: 1, submittedByName: "Ana" })).toMatchObject({
+    _tag: "Success",
+    success: { output: { submittedAt } },
+  })
+  // Where the gateway doesn't say who started this session, nobody's receipt is called this student's.
+  startedBy = undefined
+  const unsure = yield* settle({ submittedBy: 1, submittedByName: "Ana" })
+  if (unsure._tag !== "Failure") return yield* Effect.die("Expected an unconfirmed submit")
+  expect(unsure.failure.message).not.toContain("is submitted")
+  lostSubmit = undefined
+  group = undefined
+  yield* bindTask(session)
+  chatsHandedIn = undefined
+  handedInChats = undefined
+  submission = null
 
   const forked = yield* sessions.fork({ sessionID: session.id })
   const child = yield* sessions.create({ parentID: session.id })

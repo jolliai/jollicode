@@ -423,10 +423,37 @@ export const StudentAssignmentAttempt = Schema.Struct({
   startedBy: Schema.optionalKey(Schema.NullOr(Schema.Number)),
 })
 
+/**
+ * One chat handed in at a task that takes several chats, up to where it stood then. jolliedu `StudentHandedInChat`,
+ * trimmed.
+ *
+ * ⚠ ANOTHER MEMBER'S OWN SESSION SAYS ONLY WHOSE IT IS AND WHEN. At group work its title and counts are null.
+ */
+export const StudentHandedInChat = Schema.Struct({
+  attemptId: Schema.Number,
+  /** The last sequence it holds: with `attemptId`, what a turn-in names it by. */
+  throughSeq: Schema.Number,
+  handedInAt: Schema.String,
+  ownerId: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  ownerName: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** Read only as `true`: anything else says nothing. */
+  othersSession: Schema.optionalKey(Schema.Boolean),
+  title: Schema.NullOr(Schema.String),
+  /** The messages it was handed in with; null for another member's. */
+  messageCount: Schema.NullOr(Schema.Number),
+  /** The messages written since, which the teacher can't read; null for another member's. */
+  newerMessages: Schema.NullOr(Schema.Number),
+}).annotate({ identifier: "JolliApi.StudentHandedInChat" })
+
+export interface StudentHandedInChat extends Schema.Schema.Type<typeof StudentHandedInChat> {}
+
 /** What a student handed in for a part. jolliedu `StudentAssignmentSubmission`, trimmed. */
 export const StudentAssignmentSubmission = Schema.Struct({
   completionKind: Schema.optional(Schema.Literals(["hand_in", "participation"])),
-  attemptId: Schema.Number,
+  /** The chat handed in; null when the task was submitted with several, which `chats` lists. */
+  attemptId: Schema.NullOr(Schema.Number),
+  /** The chats a task that takes several was submitted with, oldest first. Absent from a submission of one chat. */
+  chats: Schema.optionalKey(Schema.Array(StudentHandedInChat)),
   submittedAt: Schema.String,
   /** The member who handed it in, at group work; null once they are gone. Absent at an individual's task. */
   submittedBy: Schema.optionalKey(Schema.NullOr(Schema.Number)),
@@ -465,6 +492,16 @@ export const StudentAssignmentAgentPart = Schema.Struct({
   reflectionPrompt: Schema.NullOr(Schema.String),
   /** Optional for the reason `tasks` is: absent reads as a web task. */
   workedIn: Schema.optional(Schema.String),
+  /**
+   * "Chats handed in": `several` at a task that takes several chats. Open, and absent — from a task that takes one,
+   * and from a gateway that predates the setting — reads as one.
+   */
+  chatsHandedIn: Schema.optional(Schema.String),
+  /**
+   * At a task that takes several chats, the chats handed in now, oldest first: what submitting the task hands in.
+   * Absent at a task that takes one.
+   */
+  handedInChats: Schema.optional(Schema.Array(StudentHandedInChat)),
   attempts: Schema.Array(StudentAssignmentAttempt),
   submission: Schema.NullOr(StudentAssignmentSubmission),
   owed: Schema.Boolean,
@@ -661,6 +698,50 @@ export const HandInPreview = Schema.Struct({
 export interface HandInPreview extends Schema.Schema.Type<typeof HandInPreview> {}
 
 /**
+ * jolliedu `HandInChatPreview`: what handing in one chat, at a task that takes several, would let the teacher read.
+ * Handing it in does not submit the task.
+ */
+export const HandInChatPreview = Schema.Struct({
+  previewToken: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/)),
+  group: Schema.optionalKey(AssignmentGroup),
+  assignmentTitle: Schema.String,
+  taskTitle: Schema.String,
+  dueAt: Schema.NullOr(Schema.String),
+  staffLabel: Schema.String,
+  messageCount: Schema.Number,
+  throughSeq: Schema.Number,
+  project: Schema.NullOr(HandedInProject),
+  /** The copy of this chat handed in before, which this one replaces; null when there is none. */
+  replaces: Schema.NullOr(StudentHandedInChat),
+  /** The task's other chats already handed in. */
+  alreadyHandedIn: Schema.Array(StudentHandedInChat),
+}).annotate({ identifier: "JolliApi.HandInChatPreview" })
+
+export interface HandInChatPreview extends Schema.Schema.Type<typeof HandInChatPreview> {}
+
+/**
+ * jolliedu `SubmitChatsPreview`: what submitting a task that takes several chats would hand in — every chat as it
+ * was last handed in, and the task's one reflection.
+ */
+export const SubmitChatsPreview = Schema.Struct({
+  previewToken: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/)),
+  group: Schema.optionalKey(AssignmentGroup),
+  assignmentTitle: Schema.String,
+  taskTitle: Schema.String,
+  dueAt: Schema.NullOr(Schema.String),
+  staffLabel: Schema.String,
+  includes: AssignmentTurnIn,
+  chats: Schema.Array(StudentHandedInChat),
+  reflectionPrompt: Schema.NullOr(Schema.String),
+  reflection: Schema.NullOr(Schema.String),
+  /** As on `HandInPreview`: absent is not empty. */
+  sharedSessions: Schema.optionalKey(Schema.Array(HandInSharedSession)),
+  notShared: Schema.optionalKey(Schema.Array(Schema.Number)),
+}).annotate({ identifier: "JolliApi.SubmitChatsPreview" })
+
+export interface SubmitChatsPreview extends Schema.Schema.Type<typeof SubmitChatsPreview> {}
+
+/**
  * jolliedu `JolliCodeHandInResult`: the part as it now stands, and how many required tasks are still to
  * hand in. An optional task is never counted: none left means the assignment can be turned in.
  */
@@ -840,6 +921,24 @@ export interface CatalogModel extends AgentModel {
    * that fallback the group would be labelled with its provider id.
    */
   readonly vendor?: string
+}
+
+/** What handing in one chat names, at a task that takes several: the session, and the project as this machine read it. */
+export interface HandInChatInput {
+  readonly courseId: number
+  readonly assignmentId: number
+  readonly partId: number
+  readonly publicSessionId: string
+  readonly project?: ProjectReport
+}
+
+/** What submitting such a task names: the session the student asks from, and their reflection. */
+export interface SubmitChatsInput {
+  readonly courseId: number
+  readonly assignmentId: number
+  readonly partId: number
+  readonly publicSessionId: string
+  readonly reflection?: string
 }
 
 /** What a task's hand-in names: the session, the student's reflection, the project as this machine read it. */

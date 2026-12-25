@@ -14,12 +14,21 @@ import {
 } from "solid-js"
 import { Keymap } from "../context/keymap"
 import { ThemeContextProvider, useTheme } from "../context/theme"
-import { InputRenderable, MouseButton, Renderable, RGBA, TextAttributes } from "@opentui/core"
+import {
+  InputRenderable,
+  MouseButton,
+  Renderable,
+  RGBA,
+  TextAttributes,
+  type BoxRenderable,
+  type MouseEvent,
+} from "@opentui/core"
 import { createStore } from "solid-js/store"
 import { useToast } from "./toast"
 import { useClipboard } from "../context/clipboard"
 import { useConfig, useNewDesigns } from "../config"
 import { copy, copyOnSelectRelease } from "../util/selection"
+import { onPress } from "../util/press"
 
 export type DialogSize = "medium" | "large" | "xlarge"
 
@@ -48,14 +57,13 @@ export function Dialog(
   return (
     <ThemeContextProvider context="dialog">
       <box
-        onMouseDown={() => {
-          dismiss = !!renderer.getSelection()
+        onMouseDown={function (this: BoxRenderable, event: MouseEvent) {
+          // A press inside the dialog that is released out here, like a drag of its scrollbar, keeps it open.
+          dismiss = event.target === this && !renderer.getSelection()
         }}
         onMouseUp={() => {
-          if (dismiss) {
-            dismiss = false
-            return
-          }
+          if (!dismiss) return
+          dismiss = false
           props.onClose?.()
         }}
         width={dimensions().width}
@@ -224,10 +232,14 @@ export function DialogButtons(props: {
               paddingLeft={1}
               paddingRight={1}
               backgroundColor={props.active === index() ? theme.background.action.primary.focused : undefined}
-              onMouseOver={() => props.onActive?.(index())}
-              onMouseUp={() => button.run()}
+              // Not `onMouseOver`: a button drawn under a mouse at rest gets that too, and Enter would then press it.
+              onMouseMove={() => props.onActive?.(index())}
+              {...onPress(() => button.run())}
             >
-              <text fg={props.active === index() ? theme.text.action.primary.focused : theme.text.muted}>
+              <text
+                fg={props.active === index() ? theme.text.action.primary.focused : theme.text.muted}
+                selectable={false}
+              >
                 {button.label}
               </text>
             </box>

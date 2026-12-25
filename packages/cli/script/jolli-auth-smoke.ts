@@ -1663,10 +1663,11 @@ async function handleFixture(request: Request) {
       const image = parts.find((part) => part.inlineData)?.inlineData
       if (handInFixture && kind === "primary" && url.pathname.includes("fixture-upstream-google")) {
         assert.equal(request.headers.get("x-jolli-assignment-participation"), "2")
-        const advertised =
-          body.tools?.some((group) => group.functionDeclarations?.some((tool) => tool.name === "jolli_submit_task")) ??
-          false
-        const result = parts.findLast((part) => part.functionResponse?.name === "jolli_submit_task")?.functionResponse
+        const handInTools = new Set(handInFixture.tools)
+        const advertised = (body.tools ?? [])
+          .flatMap((group) => group.functionDeclarations ?? [])
+          .flatMap((tool) => (tool.name && handInTools.has(tool.name) ? [tool.name] : []))
+        const result = parts.findLast((part) => handInTools.has(part.functionResponse?.name ?? ""))?.functionResponse
           ?.response
         const call = handInFixture.model(courseSession, advertised, result)
         if (call) {

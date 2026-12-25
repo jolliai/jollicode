@@ -51,6 +51,7 @@ export function permissionInfo(request: MiniPermissionRequest, directory?: strin
     {
       action: request.action,
       confirmation: request.experimental?.confirmation === "required",
+      message: request.message,
       resources: request.resources,
       metadata: request.metadata,
       input: state?.status === "streaming" ? undefined : state?.input,

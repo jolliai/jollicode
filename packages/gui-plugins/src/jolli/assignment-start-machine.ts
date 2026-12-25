@@ -9,6 +9,8 @@ export type AssignmentStartState =
 type Event =
   | { readonly type: "start"; readonly id: Session.ID }
   | { readonly type: "started"; readonly attempt: number; readonly id: Session.ID }
+  /** A session begun beside the task's own is there: the next one asked for is another, never this one again. */
+  | { readonly type: "restarted"; readonly attempt: number }
   | { readonly type: "failed"; readonly attempt: number }
   | { readonly type: "observed"; readonly id: string }
 
@@ -28,6 +30,8 @@ export function transitionAssignmentStart(state: AssignmentStartState, event: Ev
   }
 
   if (state.type !== "starting" || state.attempt !== event.attempt) return state
+
+  if (event.type === "restarted") return { type: "idle", attempt: state.attempt }
 
   if (event.type === "started")
     return state.observed

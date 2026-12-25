@@ -28,6 +28,8 @@ import {
   StudentAssignment,
   HandInPreview,
   HandInResult,
+  HandInChatPreview,
+  SubmitChatsPreview,
   refusalOf,
   type SkillInvocationSource,
   ForkedSkillReference,
@@ -36,6 +38,8 @@ import {
   EgressSessionMode,
   type CatalogModel,
   type HandInInput,
+  type HandInChatInput,
+  type SubmitChatsInput,
 } from "@opencode/jolli/gateway-wire"
 
 export {
@@ -639,18 +643,111 @@ export const handIn = (request: GatewayRequest, input: HandInInput, approved: Ha
   )
 }
 
-/** Turn the whole assignment in. The answer is the assignment as it now stands. */
+const chatBody = (input: HandInChatInput) => ({
+  publicSessionId: input.publicSessionId,
+  ...(input.project === undefined ? {} : { project: input.project }),
+})
+
+/**
+ * WHAT HANDING IN THIS CHAT WOULD LET THE TEACHER READ, AT A TASK THAT TAKES SEVERAL CHATS.
+ *
+ * ⚠ NO SUMMARY IS WRITTEN, so `send`'s own timeout stands: summaries are made after the task is submitted.
+ */
+export const previewHandInChat = (request: GatewayRequest, input: HandInChatInput) =>
+  send(
+    request,
+    "POST",
+    `${partOf(input.courseId, input.assignmentId, input.partId)}/jolli-code/chats/preview`,
+    HandInChatPreview,
+    chatBody(input),
+    undefined,
+    { [JOLLI_CODE_PARTICIPATION_HEADER]: JOLLI_CODE_PARTICIPATION_VERSION },
+  )
+
+/**
+ * HAND THE CHAT IN, UP TO WHERE ITS PREVIEW ENDED IT. THE TASK IS NOT SUBMITTED BY IT.
+ *
+ * ⚠ NOT RETRIED HERE. Sent again at the same cut the gateway answers it as the first; the tool reads the task
+ * instead, which says what stands.
+ */
+export const handInChat = (request: GatewayRequest, input: HandInChatInput, approved: HandInChatPreview) =>
+  send(
+    request,
+    "POST",
+    `${partOf(input.courseId, input.assignmentId, input.partId)}/jolli-code/chats`,
+    HandInResult,
+    { ...chatBody(input), throughSeq: approved.throughSeq, previewToken: approved.previewToken },
+    "30 seconds",
+    { [JOLLI_CODE_PARTICIPATION_HEADER]: JOLLI_CODE_PARTICIPATION_VERSION },
+  )
+
+const submitBody = (input: SubmitChatsInput) => ({
+  publicSessionId: input.publicSessionId,
+  ...(input.reflection === undefined ? {} : { reflection: input.reflection }),
+})
+
+/** What submitting a task that takes several chats would hand in: every chat as it was last handed in. */
+export const previewSubmitChats = (request: GatewayRequest, input: SubmitChatsInput) =>
+  send(
+    request,
+    "POST",
+    `${partOf(input.courseId, input.assignmentId, input.partId)}/jolli-code/submit/preview`,
+    SubmitChatsPreview,
+    submitBody(input),
+    undefined,
+    { [JOLLI_CODE_PARTICIPATION_HEADER]: JOLLI_CODE_PARTICIPATION_VERSION },
+  )
+
+/**
+ * SUBMIT THE TASK WITH THE CHATS ITS PREVIEW LISTED.
+ *
+ * ⚠ NOT RETRIED, as a hand-in is not: one that timed out may have landed, and the gateway answers a second as the
+ * first only while it can still recognise it.
+ */
+export const submitChats = (request: GatewayRequest, input: SubmitChatsInput, approved: SubmitChatsPreview) =>
+  send(
+    request,
+    "POST",
+    `${partOf(input.courseId, input.assignmentId, input.partId)}/jolli-code/submit`,
+    HandInResult,
+    { ...submitBody(input), previewToken: approved.previewToken },
+    "30 seconds",
+    { [JOLLI_CODE_PARTICIPATION_HEADER]: JOLLI_CODE_PARTICIPATION_VERSION },
+  )
+
+/**
+ * Turn the whole assignment in. The answer is the assignment as it now stands.
+ *
+ * `handIn` names the tasks it submits with it — each that takes several chats, with every chat handed in and where it
+ * was handed in. Sent only when there is one, so an assignment without any is turned in as it always was; with one it
+ * writes what a submit of each would, and has as long to answer.
+ */
 export const turnInAssignment = (
   request: GatewayRequest,
-  input: { courseId: number; assignmentId: number; expectedGroup?: { id: number; memberIds: readonly number[] } },
-) =>
-  send(
+  input: {
+    courseId: number
+    assignmentId: number
+    expectedGroup?: { id: number; memberIds: readonly number[] }
+    handIn?: ReadonlyArray<{
+      partId: number
+      chats: ReadonlyArray<{ attemptId: number; throughSeq: number }>
+    }>
+  },
+) => {
+  const submits = input.handIn !== undefined && input.handIn.length > 0
+  const body = {
+    ...(input.expectedGroup ? { expectedGroup: input.expectedGroup } : {}),
+    ...(submits ? { handIn: input.handIn } : {}),
+  }
+  return send(
     request,
     "POST",
     `${assignmentsOf(input.courseId)}/${input.assignmentId}/turn-in`,
     StudentAssignment,
-    input.expectedGroup ? { expectedGroup: input.expectedGroup } : undefined,
+    Object.keys(body).length > 0 ? body : undefined,
+    submits ? "30 seconds" : undefined,
   )
+}
 
 /** Whether the school collects tool activity, and the `since` that dates it; `since` is null while off. */
 export const ToolEventSettings = Schema.Struct({ enabled: Schema.Boolean, since: Schema.NullOr(Schema.String) })

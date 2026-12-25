@@ -276,6 +276,57 @@ test("shows the missing tasks and requires an explicit choice to turn in an assi
   expect(outcomes()).toHaveLength(2)
 })
 
+test("a turn-in longer than a short terminal says there is more, and the keyboard reaches its last line", async () => {
+  const ready = {
+    id: "school:math:3",
+    courseId: "school:math:1",
+    courseCode: "Math",
+    title: "Ready project",
+    dueAt: null,
+    stopAtDue: false,
+    tasksHandedIn: 1,
+    tasksTotal: 1,
+  }
+  const lines = Array.from({ length: 20 }, (_, index) => `“Chat ${index + 1}” · 42 messages`)
+  await using setup = await createAppFixture({
+    width: 80,
+    height: 24,
+    interactiveCourseTask: async (call) => {
+      if (call.method === "list") return { output: { assignments: [ready] } }
+      if (call.method === "tasks")
+        return { output: { tasks: [], turnIn: { status: "ready", confirmationID: "preview-1", lines } } }
+      return { output: { status: "rejected" } }
+    },
+    fetch: jolliFlags,
+  })
+  const waitForPicker = (label: string) =>
+    setup.waitForFrame(
+      (frame) => frame.includes(label) && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+    )
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("ctrl+p commands"))
+  setup.mockInput.pressKey("p", { ctrl: true })
+  await waitForPicker("Commands")
+  await setup.mockInput.typeText("Course assignments")
+  await waitForPicker("Course assignments")
+  setup.mockInput.pressEnter()
+  await waitForPicker(ready.title)
+  setup.mockInput.pressEnter()
+  await waitForPicker("Turn in assignment")
+  setup.mockInput.pressEnter()
+
+  const first = await setup.waitForFrame((frame) => frame.includes("scroll ↑↓"))
+  expect(first).toContain("“Chat 1” ·")
+  expect(first).not.toContain("“Chat 20” ·")
+  expect(first).toMatch(/Cancel +Turn In/)
+
+  for (const _ of lines) setup.mockInput.pressArrow("down")
+  const last = await setup.waitForFrame((frame) => frame.includes("“Chat 20” ·"))
+  expect(last).toMatch(/Cancel +Turn In/)
+  for (const _ of lines) setup.mockInput.pressArrow("up")
+  await setup.waitForFrame((frame) => frame.includes("“Chat 1” ·"))
+})
+
 test("a long list of tasks that cannot start here is cut short and counted, so the choices stay on a short terminal", async () => {
   const courseId = "school:math:1"
   const assignment = {

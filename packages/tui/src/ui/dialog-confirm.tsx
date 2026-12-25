@@ -1,3 +1,4 @@
+import type { BoxRenderable, ScrollBoxRenderable } from "@opentui/core"
 import { Keymap } from "../context/keymap"
 import { useTerminalDimensions } from "@opentui/solid"
 import { useTheme } from "../context/theme"
@@ -29,7 +30,12 @@ export function DialogConfirm(props: DialogConfirmProps) {
   const dimensions = useTerminalDimensions()
   const [store, setStore] = createStore({
     active: props.initial ?? "confirm",
+    // With `scroll`: the message's own height, and how much of it fits.
+    rows: 1,
+    visible: 1,
   })
+  let scroll: ScrollBoxRenderable | undefined
+  const maxHeight = () => Math.max(1, Math.floor(dimensions().height * 0.75) - 7)
 
   const choose = (key: "confirm" | "cancel") => {
     if (key === "confirm") props.onConfirm?.()
@@ -51,6 +57,14 @@ export function DialogConfirm(props: DialogConfirmProps) {
       ...(newDesigns() || props.onClose
         ? [{ bind: "escape", title: "Cancel", group: "Dialog", run: () => choose("cancel") }]
         : []),
+      ...(props.scroll
+        ? [
+            { bind: "up,k", title: "Scroll up", group: "Dialog", run: () => scroll?.scrollBy(-1) },
+            { bind: "down,j", title: "Scroll down", group: "Dialog", run: () => scroll?.scrollBy(1) },
+            { bind: "pageup", title: "Previous page", group: "Dialog", run: () => scroll?.scrollBy(-maxHeight()) },
+            { bind: "pagedown", title: "Next page", group: "Dialog", run: () => scroll?.scrollBy(maxHeight()) },
+          ]
+        : []),
     ],
   }))
   return (
@@ -61,14 +75,28 @@ export function DialogConfirm(props: DialogConfirmProps) {
           buttons={keys.map((key) => ({ label: Locale.titlecase(props.label?.[key] ?? key), run: () => choose(key) }))}
           active={keys.indexOf(store.active)}
           onActive={(index) => setStore("active", keys[index]!)}
+          hints={store.rows > store.visible ? [{ key: "↑↓", title: "scroll" }] : undefined}
         />
       }
     >
       {props.scroll ? (
-        <scrollbox maxHeight={Math.max(1, Math.floor(dimensions().height * 0.75) - 7)}>
-          <text fg={theme.text.muted} wrapMode="word">
-            {props.message}
-          </text>
+        <scrollbox
+          maxHeight={maxHeight()}
+          ref={(value: ScrollBoxRenderable) => (scroll = value)}
+          onSizeChange={function (this: BoxRenderable) {
+            setStore("visible", this.height)
+          }}
+        >
+          <box
+            flexShrink={0}
+            onSizeChange={function (this: BoxRenderable) {
+              setStore("rows", this.height)
+            }}
+          >
+            <text fg={theme.text.muted} wrapMode="word">
+              {props.message}
+            </text>
+          </box>
         </scrollbox>
       ) : (
         <text fg={theme.text.muted}>{props.message}</text>

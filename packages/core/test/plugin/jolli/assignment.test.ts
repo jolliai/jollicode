@@ -2,6 +2,7 @@ import { isAgentPart } from "@opencode/jolli/assignment"
 import { describe, expect, test } from "bun:test"
 import { Effect, Layer } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { TestClock } from "effect/testing"
 import {
   fetchStudentAssignment,
   fetchStudentAssignments,
@@ -295,5 +296,29 @@ describe("the assignment calls", () => {
     await Effect.runPromise(turnInAssignment(REQUEST, { courseId: 7, assignmentId: 40 }).pipe(Effect.provide(h.layer)))
     expect(h.seen[0]?.url).toBe("https://acme.jolli.ai/api/courses/7/assignments/40/turn-in")
     expect(h.seen[0]?.method).toBe("POST")
+  })
+
+  test("a turn-in that submits tasks has as long to answer as a submit does", async () => {
+    const silent = Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.never),
+    )
+    const answered = (handIn: { partId: number; chats: { attemptId: number; throughSeq: number }[] }[]) =>
+      Effect.gen(function* () {
+        const call = yield* turnInAssignment(REQUEST, { courseId: 7, assignmentId: 40, handIn }).pipe(
+          Effect.exit,
+          Effect.forkChild,
+        )
+        yield* TestClock.adjust("16 seconds")
+        const early = call.pollUnsafe() !== undefined
+        yield* TestClock.adjust("15 seconds")
+        return { early, late: call.pollUnsafe() !== undefined }
+      }).pipe(Effect.provide(Layer.merge(silent, TestClock.layer())), Effect.runPromise)
+
+    expect(await answered([])).toEqual({ early: true, late: true })
+    expect(await answered([{ partId: 42, chats: [{ attemptId: 2, throughSeq: 20 }] }])).toEqual({
+      early: false,
+      late: true,
+    })
   })
 })
