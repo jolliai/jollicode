@@ -1340,9 +1340,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Aloita alusta",
   "dialog.assignment.task.newChat": "Uusi keskustelu",
   "dialog.assignment.task.chatsHandedIn": "Palautetut keskustelut: {{count}}",
+  "dialog.assignment.task.everyChat": "Kaikki keskustelusi palautetaan, kun palautat osatehtävän",
+  "dialog.assignment.task.everyChatGroup": "Koko ryhmän keskustelut palautetaan, kun joku teistä palauttaa osatehtävän",
+  "dialog.assignment.turnIn.messages": "Viestit: {{count}}",
   "dialog.assignment.task.noProject": "Lisää projekti, jossa osatehtävän voi aloittaa",
   "dialog.assignment.turnIn": "Palauta",
   "dialog.assignment.turnedIn": "Palautettu",
+  "dialog.assignment.ready.names": "Valmiina: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Ei vielä valmiina: {{names}}",
+  "dialog.assignment.ready.last": "Olet viimeinen, joten tämä palauttaa tehtävän ryhmän {{group}} puolesta.",
+  "dialog.assignment.ready.said": "Olet valmis. Tehtävä palautetaan, kun kaikki ryhmässäsi ovat valmiita.",
   "dialog.assignment.turnIn.confirm": "Palautetaanko tämä tehtävä? Opettajasi voi tarkistaa sen, kun se on palautettu.",
   "dialog.assignment.turnIn.confirm.named":
     "Palautetaanko tämä tehtävä? {{name}} voi tarkistaa sen, kun se on palautettu.",
@@ -1351,6 +1358,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Palauta keskustelu — ei palauta osatehtävää.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Palauta tehtävä — opettajasi voi tarkistaa sen, kun se on palautettu.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Palauta tehtävä — se palautetaan ryhmäsi puolesta, kun kaikki ovat valmiita.",
   "groupChat.preview.loading": "Avataan lähdettä…",
   "groupChat.preview.failed": "Tätä lähdettä ei voitu näyttää.",
   "groupChat.preview.unavailable": "Tämä lähde ei ole enää käytettävissäsi.",

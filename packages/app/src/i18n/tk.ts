@@ -1328,9 +1328,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Täzeden başla",
   "dialog.assignment.task.newChat": "Täze söhbet",
   "dialog.assignment.task.chatsHandedIn": "Tabşyrylan söhbetler: {{count}}",
+  "dialog.assignment.task.everyChat": "Ýumşy iberseň, ähli söhbetleriň tabşyrylýar",
+  "dialog.assignment.task.everyChatGroup": "Biriňiz ýumşy iberende, tutuş toparyň söhbetleri tabşyrylýar",
+  "dialog.assignment.turnIn.messages": "Habarlar: {{count}}",
   "dialog.assignment.task.noProject": "Ýumşy başlamak üçin taslama goş",
   "dialog.assignment.turnIn": "Tabşyr",
   "dialog.assignment.turnedIn": "Tabşyryldy",
+  "dialog.assignment.ready.names": "Taýýar: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Entek taýýar däl: {{names}}",
+  "dialog.assignment.ready.last": "Diňe siz galdyňyz, şonuň üçin bu ony {{group}} adyndan tabşyrýar.",
+  "dialog.assignment.ready.said": "Siz taýýar. Toparyňyzda hemmeler taýýar bolanda tabşyrylýar.",
   "dialog.assignment.turnIn.confirm":
     "Bu tabşyrygy tabşyrmalymy? Tabşyrylandan soň mugallymyň ony gözden geçirip biler.",
   "dialog.assignment.turnIn.confirm.named":
@@ -1340,6 +1347,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Söhbeti tabşyrmak — ýumşy ibermeýär.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Tabşyrygy tabşyrmak — tabşyrylandan soň mugallymyň ony gözden geçirip biler.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Tabşyrygy tabşyrmak — hemmeler taýýar bolanda toparyňyz üçin tabşyrylýar.",
   "groupChat.preview.loading": "Çeşme açylýar…",
   "groupChat.preview.failed": "Bu çeşmäni görkezip bolmady.",
   "groupChat.preview.unavailable": "Bu çeşme indi saňa elýeterli däl.",

@@ -952,6 +952,58 @@ describe("jolli HttpApi — an assignment", () => {
     }),
   )
 
+  const AT = "2026-10-22T10:00:00Z"
+  const team = (ada: string | null) => ({
+    ...STUDENT_ASSIGNMENT,
+    id: 43,
+    group: {
+      id: 5,
+      name: "Team 5",
+      members: [
+        { id: 1, name: "Ada" },
+        { id: 2, name: "Ben" },
+      ],
+      ready: [
+        { id: 1, readyAt: ada },
+        { id: 2, readyAt: null },
+      ],
+    },
+  })
+  const saidReady = gatewayStub((call) => {
+    if (call.path.endsWith("/43/turn-in")) return reply(team(AT))
+    if (call.path.endsWith("/43/student-view")) return reply(team(null))
+    return reply({}, 404)
+  })
+  const token = fakeToken({ email: "ada@jolli.ai" })
+  testEffect(
+    apiLayer(
+      { baseUrl: "https://acme.jolli.ai", token, subject: "1" },
+      undefined,
+      saidReady.fetch,
+      [],
+      // An account of their own: a viewer once known is remembered for it, and a case below needs one that isn't.
+      { origin: "https://acme.jolli.ai", token, identity: "student-in-a-group" },
+    ),
+  ).live("says a group member is ready with what they were shown, and leaves the assignment to be turned in", () =>
+    Effect.gen(function* () {
+      const read = yield* HttpClientRequest.get(assignmentPath("7", "43")).pipe(HttpClient.execute)
+      const confirm = { id: 5, memberIds: [1, 2], turnsIn: false }
+      expect(yield* read.json).toMatchObject({
+        assignment: { readyToTurnIn: true, group: { ready: { said: false, waitingOn: ["Ben"], confirm } } },
+      })
+
+      const response = yield* HttpClientRequest.post(`${assignmentPath("7", "43")}/turn-in`).pipe(
+        HttpClientRequest.bodyJson({ handIn: [], expectedGroup: confirm }),
+        Effect.flatMap(HttpClient.execute),
+      )
+      expect(saidReady.calls.at(-1)?.body).toEqual({ expectedGroup: confirm })
+      expect(yield* response.json).toMatchObject({
+        status: "ok",
+        assignment: { turnedIn: false, group: { ready: { said: true, waitingOn: ["Ben"] } } },
+      })
+    }),
+  )
+
   /** ⚠ A 2XX THAT WOULD NOT DECODE WAS TURNED IN; it must not read as a refusal to try again. */
   const garbled = gatewayStub((call) => {
     if (call.path.endsWith("/turn-in")) return reply({ unexpected: true })

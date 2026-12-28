@@ -496,6 +496,8 @@ export const StudentHandedInChat = Schema.Struct({
   messageCount: Schema.NullOr(Schema.Number),
   /** The messages written since, which the teacher can't read; null for another member's. */
   newerMessages: Schema.NullOr(Schema.Number),
+  /** When it last had a turn: only on a chat a submit now would hand in, at a task that takes every chat. */
+  lastActivityAt: Schema.optional(Schema.NullOr(Schema.String)),
 }).annotate({ identifier: "JolliApi.StudentHandedInChat" })
 export interface StudentHandedInChat extends Schema.Schema.Type<typeof StudentHandedInChat> {}
 
@@ -542,15 +544,21 @@ export const StudentAssignmentAgentPart = Schema.Struct({
   /** Optional for the reason `tasks` is: absent reads as a web task. */
   workedIn: Schema.optional(Schema.String),
   /**
-   * "Chats handed in": `several` at a task that takes several chats. Open, and absent — from a task that takes one,
-   * and from a gateway that predates the setting — reads as one.
+   * "Chats handed in": `several` at a task that takes several chats, `every` at one whose submit takes every chat
+   * started from it. Open, and absent — from a task that takes one, and from a gateway that predates the setting —
+   * reads as one.
    */
   chatsHandedIn: Schema.optional(Schema.String),
   /**
-   * At a task that takes several chats, the chats handed in now, oldest first: what submitting the task hands in.
-   * Absent at a task that takes one.
+   * At a task that takes several chats, the chats handed in now, oldest first: what submitting the task hands in, but
+   * at one that takes every chat only those handed in early. Absent at a task that takes one.
    */
   handedInChats: Schema.optional(Schema.Array(StudentHandedInChat)),
+  /**
+   * At a task that takes every chat, until it is submitted: each chat submitting it now would hand in, as it stands —
+   * at group work every member's, whether shared or not. Absent at any other task.
+   */
+  chatsToSubmit: Schema.optional(Schema.Array(StudentHandedInChat)),
   attempts: Schema.Array(StudentAssignmentAttempt),
   submission: Schema.NullOr(StudentAssignmentSubmission),
   owed: Schema.Boolean,
@@ -623,6 +631,11 @@ const StudentAssignmentGroup = Schema.Struct({
   id: Schema.Number,
   name: Schema.String,
   members: Schema.Array(Schema.Struct({ id: Schema.Number, name: Schema.NullOr(Schema.String) })),
+  /**
+   * Where the work is turned in only once every member has said it's ready: each member who has to, and when they did.
+   * Absent where one member turns in for everyone, and from a gateway that predates it.
+   */
+  ready: Schema.optional(Schema.Array(Schema.Struct({ id: Schema.Number, readyAt: Schema.NullOr(Schema.String) }))),
 })
 
 /**
@@ -729,7 +742,7 @@ export const HandInPreview = Schema.Struct({
 export interface HandInPreview extends Schema.Schema.Type<typeof HandInPreview> {}
 
 /** The token a preview answers with, which the write it previews must send back. */
-const PreviewToken = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/))
+const PreviewToken = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}(?:\.\d+-\d+)*$/))
 
 /**
  * jolliedu `HandInChatPreview`: what handing in one chat, at a task that takes several, would let the teacher read.
@@ -754,7 +767,7 @@ export interface HandInChatPreview extends Schema.Schema.Type<typeof HandInChatP
 
 /**
  * jolliedu `SubmitChatsPreview`: what submitting a task that takes several chats would hand in — every chat as it
- * was last handed in, and the task's one reflection.
+ * was last handed in, or as it stands now at a task that takes every chat, and the task's one reflection.
  */
 export const SubmitChatsPreview = Schema.Struct({
   previewToken: PreviewToken,
@@ -764,7 +777,10 @@ export const SubmitChatsPreview = Schema.Struct({
   dueAt: Schema.NullOr(Schema.String),
   staffLabel: Schema.String,
   includes: AssignmentTurnIn,
-  chats: Schema.Array(StudentHandedInChat),
+  /** With the project each of the student's own reports: at a task that takes every chat it goes in with this submit. */
+  chats: Schema.Array(
+    Schema.Struct({ ...StudentHandedInChat.fields, project: Schema.optional(Schema.NullOr(HandedInProject)) }),
+  ),
   reflectionPrompt: Schema.NullOr(Schema.String),
   reflection: Schema.NullOr(Schema.String),
   /** As on `HandInPreview`: absent is not empty. */
@@ -1474,21 +1490,29 @@ export const handInChat = (request: GatewayRequest, input: HandInChatInput, appr
     { [JOLLI_CODE_PARTICIPATION_HEADER]: JOLLI_CODE_PARTICIPATION_VERSION },
   )
 
-/** What submitting such a task names: the session the student asks from, and their reflection. */
+/**
+ * What submitting such a task names: the session the student asks from, and their reflection. At one that takes every
+ * chat, this one goes in as it stands, so the project as this machine read it too.
+ */
 export interface SubmitChatsInput {
   readonly courseId: number
   readonly assignmentId: number
   readonly partId: number
   readonly publicSessionId: string
   readonly reflection?: string
+  readonly project?: ProjectReport
 }
 
 const submitBody = (input: SubmitChatsInput) => ({
   publicSessionId: input.publicSessionId,
   ...(input.reflection === undefined ? {} : { reflection: input.reflection }),
+  ...(input.project === undefined ? {} : { project: input.project }),
 })
 
-/** What submitting a task that takes several chats would hand in: every chat as it was last handed in. */
+/**
+ * What submitting a task that takes several chats would hand in: every chat as it was last handed in, or as it stands
+ * now at a task that takes every chat.
+ */
 export const previewSubmitChats = (request: GatewayRequest, input: SubmitChatsInput) =>
   send(
     request,
@@ -1521,8 +1545,13 @@ export const submitChats = (request: GatewayRequest, input: SubmitChatsInput, ap
  * Turn the whole assignment in. The answer is the assignment as it now stands.
  *
  * `handIn` names the tasks it submits with it — each that takes several chats, with every chat handed in and where it
- * was handed in. Sent only when there is one, so an assignment without any is turned in as it always was; with one it
- * writes what a submit of each would, and has as long to answer.
+ * was handed in, or every chat and where it ends at one that takes them all. Sent only when there is one, so an
+ * assignment without any is turned in as it always was; with one it writes what a submit of each would, and has as long
+ * to answer.
+ *
+ * `expectedGroup` is what the student was told where a group's work waits for every member to say it's ready: who is in
+ * the group, and whether this turns the work in or only says they are ready. The gateway refuses it when either has
+ * changed by then.
  */
 export const turnInAssignment = (
   request: GatewayRequest,
@@ -1530,6 +1559,7 @@ export const turnInAssignment = (
     courseId: number
     assignmentId: number
     handIn?: ReadonlyArray<Jolli.AssignmentTurnInTask>
+    expectedGroup?: Jolli.AssignmentExpectedGroup
   },
 ) =>
   send(
@@ -1537,7 +1567,12 @@ export const turnInAssignment = (
     "POST",
     `${assignmentsOf(input.courseId)}/${input.assignmentId}/turn-in`,
     StudentAssignment,
-    input.handIn?.length ? { handIn: input.handIn } : undefined,
+    input.handIn?.length || input.expectedGroup
+      ? {
+          ...(input.handIn?.length ? { handIn: input.handIn } : {}),
+          ...(input.expectedGroup ? { expectedGroup: input.expectedGroup } : {}),
+        }
+      : undefined,
     input.handIn?.length ? "30 seconds" : undefined,
   )
 

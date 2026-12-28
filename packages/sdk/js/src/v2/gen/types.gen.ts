@@ -4268,6 +4268,20 @@ export type JolliAssignmentList = {
 
 export type JolliAssignmentStatus = "ok" | "refused" | "unreachable"
 
+export type JolliAssignmentExpectedGroup = {
+  id: number
+  memberIds: Array<number>
+  turnsIn: boolean
+}
+
+export type JolliAssignmentGroupReady = {
+  said: boolean
+  ready: Array<string>
+  waitingOn: Array<string>
+  workLeft?: true
+  confirm: JolliAssignmentExpectedGroup
+}
+
 export type JolliAssignmentTaskPlace = "jolli_code" | "web"
 
 export type JolliTaskOrderWait = {
@@ -4284,6 +4298,7 @@ export type JolliAssignmentHandedInChat = {
   messageCount: number | null
   newerMessages: number | null
   byName?: string
+  lastActivityAt?: string
 }
 
 export type JolliAssignmentSharedCard = {
@@ -4315,6 +4330,8 @@ export type JolliAssignmentTask = {
   handedInByName?: string
   chatsHandedIn?: "several"
   handedInChats?: Array<JolliAssignmentHandedInChat>
+  everyChat?: true
+  chatsToSubmit?: Array<JolliAssignmentHandedInChat>
   submitNeedsReflection?: true
   submitMakesSummary?: true
   chatsNotHandedIn?: Array<string>
@@ -4344,6 +4361,8 @@ export type JolliAssignment = {
   group?: {
     name: string
     members: Array<string>
+    ready?: JolliAssignmentGroupReady
+    readyUnknown?: true
   }
   turnedIn: boolean
   readyToTurnIn: boolean
@@ -11158,6 +11177,7 @@ export type JolliAssignmentResponse = JolliAssignmentResponses[keyof JolliAssign
 export type JolliTurnInData = {
   body?: {
     handIn: Array<JolliAssignmentTurnInTask>
+    expectedGroup?: JolliAssignmentExpectedGroup
   }
   path: {
     courseId: string

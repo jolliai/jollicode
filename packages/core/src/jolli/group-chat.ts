@@ -189,16 +189,20 @@ async function groupHome(request: GatewayRequest, signal?: AbortSignal) {
   return (await knownGroupHome(request)) ?? (await groupEnvironment(request, signal)).home
 }
 
+/** Who is signed in as far as is known without asking the gateway: undefined until {@link groupViewer} has asked. */
+export function knownViewer(request: GatewayRequest, subject?: string | null) {
+  return subject && /^[1-9]\d*$/.test(subject) && Number.isSafeInteger(Number(subject))
+    ? Number(subject)
+    : viewers.get(request.identity)
+}
+
 /**
  * Who is signed in, for telling one's own messages apart: the credential's subject when it is a user
  * id, otherwise `/api/profile`, asked once per sign-in.
  */
 export async function groupViewer(request: GatewayRequest, subject?: string | null, signal?: AbortSignal) {
-  const claimed =
-    subject && /^[1-9]\d*$/.test(subject) && Number.isSafeInteger(Number(subject)) ? Number(subject) : undefined
   const viewer =
-    claimed ??
-    viewers.get(request.identity) ??
+    knownViewer(request, subject) ??
     Schema.decodeUnknownSync(Schema.Struct({ userId: Schema.Int }))(
       await groupJson(await fetchGroupResource(request, "/api/profile", "GET", undefined, signal), "/api/profile"),
     ).userId

@@ -1335,9 +1335,16 @@ export const dict = {
   "dialog.assignment.task.restart": "دوبارہ شروع کریں۔",
   "dialog.assignment.task.newChat": "نئی چیٹ",
   "dialog.assignment.task.chatsHandedIn": "جمع کرائی گئی چیٹس: {{count}}",
+  "dialog.assignment.task.everyChat": "ٹاسک جمع کرانے پر آپ کی تمام چیٹس جمع ہو جاتی ہیں",
+  "dialog.assignment.task.everyChatGroup": "آپ میں سے کسی ایک کے ٹاسک جمع کرانے پر پورے گروپ کی چیٹس جمع ہو جاتی ہیں",
+  "dialog.assignment.turnIn.messages": "پیغامات: {{count}}",
   "dialog.assignment.task.noProject": "ٹاسک شروع کرنے کے لیے ایک پروجیکٹ شامل کریں",
   "dialog.assignment.turnIn": "جمع کرائیں",
   "dialog.assignment.turnedIn": "جمع کرا دی گئی",
+  "dialog.assignment.ready.names": "تیار: {{names}}",
+  "dialog.assignment.ready.waitingOn": "ابھی تیار نہیں: {{names}}",
+  "dialog.assignment.ready.last": "صرف آپ باقی ہیں، اس لیے اس سے یہ {{group}} کی طرف سے جمع ہو جائے گی۔",
+  "dialog.assignment.ready.said": "آپ تیار ہیں۔ آپ کے گروپ میں سب کے تیار ہونے پر یہ جمع ہوگی۔",
   "dialog.assignment.turnIn.confirm": "یہ اسائنمنٹ جمع کرائیں؟ جمع ہونے کے بعد آپ کے استاد اس کا جائزہ لے سکتے ہیں۔",
   "dialog.assignment.turnIn.confirm.named": "یہ اسائنمنٹ جمع کرائیں؟ جمع ہونے کے بعد {{name}} اس کا جائزہ لے سکتے ہیں۔",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1345,6 +1352,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "چیٹ جمع کرائیں — اس سے ٹاسک جمع نہیں ہوتا۔",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "اسائنمنٹ جمع کرائیں — جمع ہونے کے بعد آپ کے استاد اس کا جائزہ لے سکتے ہیں۔",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "اسائنمنٹ جمع کرائیں — سب کے تیار ہونے پر آپ کے گروپ کی طرف سے جمع ہوگی۔",
   "groupChat.preview.loading": "حوالہ کھولا جا رہا ہے…",
   "groupChat.preview.failed": "یہ حوالہ دکھایا نہیں جا سکا۔",
   "groupChat.preview.unavailable": "یہ حوالہ اب آپ کے لیے دستیاب نہیں ہے۔",

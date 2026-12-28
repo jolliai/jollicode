@@ -1326,9 +1326,16 @@ export const dict = {
   "dialog.assignment.task.restart": "თავიდან დაწყება",
   "dialog.assignment.task.newChat": "ახალი ჩატი",
   "dialog.assignment.task.chatsHandedIn": "ჩაბარებული ჩატები: {{count}}",
+  "dialog.assignment.task.everyChat": "ამოცანის გაგზავნისას შენი ყველა ჩატი ბარდება",
+  "dialog.assignment.task.everyChatGroup": "როცა რომელიმე თქვენგანი ამოცანას გაგზავნის, მთელი ჯგუფის ჩატები ბარდება",
+  "dialog.assignment.turnIn.messages": "შეტყობინებები: {{count}}",
   "dialog.assignment.task.noProject": "დაამატე პროექტი, რომელშიც ამოცანას დაიწყებ",
   "dialog.assignment.turnIn": "ჩაბარება",
   "dialog.assignment.turnedIn": "ჩაბარებულია",
+  "dialog.assignment.ready.names": "მზად არიან: {{names}}",
+  "dialog.assignment.ready.waitingOn": "ჯერ მზად არ არიან: {{names}}",
+  "dialog.assignment.ready.last": "მხოლოდ თქვენ დარჩით, ამიტომ ეს დავალებას {{group}}-ის სახელით ჩააბარებს.",
+  "dialog.assignment.ready.said": "თქვენ მზად ხართ. დავალება ჩაბარდება, როცა თქვენს ჯგუფში ყველა მზად იქნება.",
   "dialog.assignment.turnIn.confirm": "ჩავაბარო ეს დავალება? ჩაბარების შემდეგ ლექტორს შეეძლება მისი განხილვა.",
   "dialog.assignment.turnIn.confirm.named": "ჩავაბარო ეს დავალება? ჩაბარების შემდეგ {{name}} შეძლებს მის განხილვას.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1336,6 +1343,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "ჩატის ჩაბარება — ამოცანას არ აგზავნის.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "დავალების ჩაბარება — ჩაბარების შემდეგ ლექტორს შეეძლება მისი განხილვა.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "დავალების ჩაბარება — ბარდება თქვენი ჯგუფის სახელით, როცა ყველა მზად იქნება.",
   "groupChat.preview.loading": "წყარო იხსნება…",
   "groupChat.preview.failed": "ამ წყაროს ჩვენება ვერ მოხერხდა.",
   "groupChat.preview.unavailable": "ეს წყარო შენთვის აღარ არის ხელმისაწვდომი.",

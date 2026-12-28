@@ -1343,9 +1343,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Qayta boshlash",
   "dialog.assignment.task.newChat": "Yangi suhbat",
   "dialog.assignment.task.chatsHandedIn": "Topshirilgan suhbatlar: {{count}}",
+  "dialog.assignment.task.everyChat": "Vazifani yuborganingizda barcha suhbatlaringiz topshiriladi",
+  "dialog.assignment.task.everyChatGroup": "Biringiz vazifani yuborganda butun guruhning suhbatlari topshiriladi",
+  "dialog.assignment.turnIn.messages": "Xabarlar: {{count}}",
   "dialog.assignment.task.noProject": "Vazifani boshlash uchun loyiha qo‘shing",
   "dialog.assignment.turnIn": "Topshirish",
   "dialog.assignment.turnedIn": "Topshirildi",
+  "dialog.assignment.ready.names": "Tayyor: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Hali tayyor emas: {{names}}",
+  "dialog.assignment.ready.last": "Faqat siz qoldingiz, shuning uchun bu uni {{group}} nomidan topshiradi.",
+  "dialog.assignment.ready.said": "Siz tayyorsiz. Guruhingizdagi hamma tayyor bo‘lganda topshiriladi.",
   "dialog.assignment.turnIn.confirm":
     "Bu topshiriq topshirilsinmi? Topshirilgach, o‘qituvchingiz uni ko‘rib chiqishi mumkin.",
   "dialog.assignment.turnIn.confirm.named":
@@ -1355,6 +1362,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Suhbatni topshirish — vazifani yubormaydi.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Topshiriqni topshirish — topshirilgach, o‘qituvchingiz uni ko‘rib chiqishi mumkin.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Topshiriqni topshirish — hamma tayyor bo‘lganda guruhingiz nomidan topshiriladi.",
   "groupChat.preview.loading": "Manba ochilmoqda…",
   "groupChat.preview.failed": "Bu manbani koʻrsatib boʻlmadi.",
   "groupChat.preview.unavailable": "Bu manba endi siz uchun mavjud emas.",

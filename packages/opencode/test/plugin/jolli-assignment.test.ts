@@ -87,6 +87,12 @@ const assignment = {
   parts: [part],
 }
 
+/** What the gateway answers a turn-in that landed: the assignment as it then stands. */
+const turnedIn = <T extends { progress: object }>(value: T) => ({
+  ...value,
+  progress: { ...value.progress, turnedInAt: "2026-10-23T10:00:00Z" },
+})
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
 
@@ -99,6 +105,8 @@ function harness(
   metadata: Record<string, unknown> = TASK_SESSION.metadata,
   /** The signed-in student's id, as their credential names it. */
   subject?: string,
+  /** The sign-in. Who it belongs to is remembered once read, so a case where that isn't known has one of its own. */
+  signIn: Partial<GatewayRequest> = {},
 ) {
   const sent: { url: string; body: unknown }[] = []
   const projectReads: string[] = []
@@ -123,7 +131,7 @@ function harness(
     }),
     Layer.mock(JolliSession.Service)({
       current: () => Effect.succeed(subject === undefined ? undefined : { ...CREDENTIAL, subject }),
-      request: () => Effect.succeed(REQUEST),
+      request: () => Effect.succeed({ ...REQUEST, ...signIn }),
       refused: (token: string) => Effect.succeed(token),
     }),
     Layer.mock(Git.Service)({
@@ -169,6 +177,9 @@ async function tools(h: ReturnType<typeof harness>) {
   return hooks.tool!
 }
 
+/** A sign-in of its own, whose profile can't be read: nothing listens there. */
+const unread = (identity: string) => ({ identity, origin: "http://127.0.0.1:1" })
+
 /** The gateway for a hand-in: the assignment, the preview, then the hand-in's answer with nothing left owed. */
 const answerHandIn = (url: string) =>
   url.endsWith("/student-view")
@@ -200,6 +211,119 @@ describe("plugin.jolli-assignment: handing a task in", () => {
     expect(asked).toEqual([])
     expect(h.projectReads).toEqual([])
     expect(h.sent.map((item) => item.url)).toEqual(["https://acme.jolli.ai/api/courses/7/assignments/40/student-view"])
+  })
+
+  test("with nothing left at a group's work that waits for every member, asks whether the student is ready", async () => {
+    const group = {
+      id: 5,
+      name: "Team 5",
+      members: [
+        { id: 1, name: "Ana" },
+        { id: 2, name: "Ben" },
+      ],
+      ready: [
+        { id: 1, readyAt: null },
+        { id: 2, readyAt: null },
+      ],
+    }
+    const saidFor = async (...reads: [object, (object | undefined)?]) => {
+      const left = reads.length > 1 ? [...reads] : [reads[0], reads[0]]
+      const h = harness(
+        (url) => {
+          if (!url.endsWith("/student-view")) return answerHandIn(url)
+          const read = left.shift()
+          return read ? json(read) : json({}, 503)
+        },
+        undefined,
+        "1",
+      )
+      return output(
+        await (
+          await tools(h)
+        )[SUBMIT_TASK_PERMISSION].execute(
+          {},
+          context(async () => {}),
+        ),
+      )
+    }
+    expect(await saidFor({ ...assignment, group })).toContain(
+      "ask the student whether they're ready to turn the whole assignment in: it is turned in once everyone in their group says so.",
+    )
+    // Once the others are ready, the student's word is the last: it isn't put as one more to wait for.
+    const benReady = {
+      ...assignment,
+      group: {
+        ...group,
+        ready: [
+          { id: 1, readyAt: null },
+          { id: 2, readyAt: "2026-10-22T10:00:00Z" },
+        ],
+      },
+    }
+    const last = await saidFor(benReady)
+    expect(last).toContain(
+      "ask the student whether to turn the whole assignment in now: everyone else in their group is ready, so it is turned in at once.",
+    )
+    expect(last).not.toContain("once everyone in their group says so")
+    // Ben took it back while the student read the approval, or that can't be read: it isn't said to go in at once.
+    expect(await saidFor(benReady, { ...assignment, group })).toContain("once everyone in their group says so")
+    expect(await saidFor(benReady, undefined)).toContain("once everyone in their group says so")
+    expect(await saidFor(assignment)).toContain("ask the student whether to turn the whole assignment in now.")
+
+    // Ana said so already, with work left then: she is told whom it waits for, never asked again.
+    const anaReady = {
+      ...assignment,
+      group: {
+        ...group,
+        ready: [
+          { id: 1, readyAt: "2026-10-22T10:00:00Z" },
+          { id: 2, readyAt: null },
+        ],
+      },
+    }
+    const said = await saidFor(anaReady)
+    expect(said).toContain(
+      "the student has already said they're ready, so don't ask them again. Tell them: You're ready. Lab 4: Linked lists is turned in once Ben says ready too. They can take that back on the web until then.",
+    )
+    expect(said).not.toContain("ask the student")
+    // Closed since, it no longer waits for anyone.
+    const closed = await saidFor(anaReady, { ...anaReady, status: "closed" })
+    expect(closed).toStartWith("Handed in")
+    expect(closed).toEndWith(
+      "Tell the student: You're marked as ready, but Lab 4: Linked lists isn't turned in, and it isn't taking submissions now. Ask your teacher.",
+    )
+  })
+
+  test("a hand-in never asks the gateway who the student is only to word its answer", async () => {
+    const asked: string[] = []
+    using server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        asked.push(new URL(request.url).pathname)
+        return json({}, 503)
+      },
+    })
+    const group = {
+      id: 5,
+      name: "Team 5",
+      members: [{ id: 1, name: "Ana" }],
+      ready: [{ id: 1, readyAt: null }],
+    }
+    const h = harness(
+      (url) => (url.endsWith("/student-view") ? json({ ...assignment, group }) : answerHandIn(url)),
+      undefined,
+      undefined,
+      { identity: "student-never-read", origin: server.url.origin },
+    )
+    const result = await (
+      await tools(h)
+    )[SUBMIT_TASK_PERMISSION].execute(
+      {},
+      context(async () => {}),
+    )
+    // Not knowing, it says what holds either way.
+    expect(output(result)).toContain("it is turned in once everyone in their group says so")
+    expect(asked).toEqual([])
   })
 
   test("asks the student with the gateway's preview, then hands in up to where the preview ended", async () => {
@@ -635,7 +759,7 @@ describe("plugin.jolli-assignment: handing a task in", () => {
 
 describe("plugin.jolli-assignment: turning the assignment in", () => {
   test("asks with the assignment and its tasks, then turns it in", async () => {
-    const h = harness(() => json(assignment))
+    const h = harness((url) => json(url.endsWith("/turn-in") ? turnedIn(assignment) : assignment))
     const asked: Parameters<ToolContext["ask"]>[0][] = []
     const result = await (
       await tools(h)
@@ -673,11 +797,7 @@ describe("plugin.jolli-assignment: turning the assignment in", () => {
     const h = harness((url) => {
       if (url.endsWith("/turn-in")) return json({}, 504)
       reads += 1
-      return json(
-        reads === 1
-          ? assignment
-          : { ...assignment, progress: { ...assignment.progress, turnedInAt: "2026-10-23T10:00:00Z" } },
-      )
+      return json(reads === 1 ? assignment : turnedIn(assignment))
     })
     const result = await (
       await tools(h)
@@ -869,8 +989,7 @@ describe("plugin.jolli-assignment: a task that takes several chats", () => {
     expect((await settle(holding(withChat), holding(submitted, 1), SUBMIT_TASK_PERMISSION)).said).toStartWith(
       "Submitted Lab 4: Linked lists · Task 1 with 2 chats.",
     )
-    const turnedIn = holding(submitted, 1)
-    const done = { ...turnedIn, progress: { ...turnedIn.progress, turnedInAt: "2026-10-22T11:00:00Z" } }
+    const done = turnedIn(holding(submitted, 1))
     expect((await settle(holding(withChat), done, TURN_IN_PERMISSION)).said).toBe("Turned in Lab 4: Linked lists.")
   })
 
@@ -1016,8 +1135,8 @@ describe("plugin.jolli-assignment: a task that takes several chats", () => {
   })
 
   /** Two tasks: this session's, which is submitted here, and another beside it. */
-  async function submitBeside(beside: object, owedCount: number) {
-    const both = (task: object) => ({ ...holding(task), parts: [task, beside] })
+  async function submitBeside(beside: object, owedCount: number, group?: object) {
+    const both = (task: object) => ({ ...holding(task), parts: [task, beside], ...(group && { group }) })
     const reads = [both(withChat), both(submitted)]
     return run(
       harness((url) => {
@@ -1063,6 +1182,31 @@ describe("plugin.jolli-assignment: a task that takes several chats", () => {
     const { said } = await submitBeside({ ...second, optional: true }, 0)
     expect(said).toContain("Optional, not submitted: Task 2 (Report Coach).")
     expect(said).not.toContain("Optional, not handed in")
+  })
+
+  test("where a group waits for every member, says what goes in once they are ready, not with the student's word", async () => {
+    const group = {
+      id: 5,
+      name: "Team 5",
+      members: [
+        { id: 1, name: "Ana" },
+        { id: 2, name: "Ben" },
+      ],
+      ready: [
+        { id: 1, readyAt: null },
+        { id: 2, readyAt: null },
+      ],
+    }
+    const required = await submitBeside(second, 1, group)
+    expect(required.said).toContain("ask the student whether they're ready to turn the whole assignment in")
+    expect(required.said).toContain(
+      "Once everyone in their group is ready, turning it in also submits, with the chats handed in there: Task 2 (Report Coach).",
+    )
+    expect(required.said).not.toContain("Turning the assignment in")
+
+    const optional = await submitBeside({ ...second, optional: true }, 0, group)
+    expect(optional.said).toContain("Any still open when it is turned in is left out.")
+    expect(optional.said).not.toContain("Turning in now")
   })
 
   test("submitting the task sends every chat handed in, and no transcript of this one", async () => {
@@ -1233,8 +1377,144 @@ describe("plugin.jolli-assignment: a task that takes several chats", () => {
     })
   })
 
+  describe("a group's work that waits for every member to say it's ready", () => {
+    const AT = "2026-10-22T10:00:00Z"
+    const team = (task: object, said: { ana?: boolean; ben?: boolean }, turnedInAt: string | null = null) => ({
+      ...holding(task),
+      progress: { ...assignment.progress, turnedInAt },
+      group: {
+        id: 5,
+        name: "Team 5",
+        members: [
+          { id: 1, name: "Ana" },
+          { id: 2, name: "Ben" },
+        ],
+        ready: [
+          { id: 1, readyAt: said.ana ? AT : null },
+          { id: 2, readyAt: said.ben ? AT : null },
+        ],
+      },
+    })
+    /** Ana's turn-in: what each read answers in turn, and how the turn-in does. */
+    const turnIn = async (
+      reads: object[],
+      write: () => Response,
+      student: { subject?: string; signIn?: Partial<GatewayRequest> } = { subject: "1" },
+    ) => {
+      const left = [...reads]
+      const h = harness(
+        (url) => {
+          if (url.endsWith("/student-view")) return json(left.length > 1 ? left.shift() : left[0])
+          if (url.endsWith("/turn-in")) return write()
+          return json({}, 404)
+        },
+        undefined,
+        student.subject,
+        student.signIn,
+      )
+      return { ...(await run(h, TURN_IN_PERMISSION)), sent: h.sent }
+    }
+    const waiting =
+      "Nothing is turned in yet. Tell the student: You're ready. Lab 4: Linked lists is turned in once Ben says ready too. They can take that back on the web until then."
+
+    test("says one who isn't the last is ready, submitting nothing, and that it isn't turned in yet", async () => {
+      const { asked, said, sent } = await turnIn([team(withChat, {})], () => json(team(withChat, { ana: true })))
+      expect(asked[0]?.metadata).toMatchObject({ groupReady: true })
+      expect(asked[0]?.patterns.slice(1)).toEqual([
+        "Task 1 · CS 310 Lab Assistant · not submitted",
+        "Not yet: Ben",
+        "This says you're ready. It's turned in for Team 5 once Ben says ready too.",
+      ])
+      expect(sent.at(-1)?.body).toEqual({ expectedGroup: { id: 5, memberIds: [1, 2], turnsIn: false } })
+      expect(said).toBe(waiting)
+      // It is still to be turned in, with the student's word kept.
+      const kept = JolliAssignmentCache.assignment(REQUEST.identity, "7", "40", Date.now())
+      expect(kept?.progress.turnedInAt).toBeNull()
+      expect(kept?.group?.ready?.[0]?.readyAt).toBe(AT)
+    })
+
+    test("turns it in for the last one, with the tasks it submits", async () => {
+      const { asked, said, sent } = await turnIn([team(withChat, { ben: true })], () =>
+        json(team(submitted, { ana: true, ben: true }, AT)),
+      )
+      expect(asked[0]?.patterns.at(-1)).toBe("Ready: Ben · you're the last one")
+      expect(sent.at(-1)?.body).toMatchObject({
+        handIn: [{ partId: 42 }],
+        expectedGroup: { id: 5, memberIds: [1, 2], turnsIn: true },
+      })
+      expect(said).toBe("Turned in Lab 4: Linked lists.")
+    })
+
+    test("asks nothing of a student who has said so already", async () => {
+      const { asked, said, paths } = await turnIn([team(withChat, { ana: true })], () => json({}, 500))
+      expect(asked).toEqual([])
+      expect(said).toBe(waiting)
+      expect(paths).toEqual(["/student-view"])
+    })
+
+    test("settles a turn-in with no answer by the student's own word", async () => {
+      const landed = await turnIn([team(withChat, {}), team(withChat, { ana: true })], () => json({}, 504))
+      expect(landed.said).toBe(waiting)
+      // The first read after it already shows the student's word, so there is no second.
+      expect(landed.paths).toEqual(["/student-view", "/turn-in", "/student-view"])
+      const lost = await turnIn([team(withChat, {})], () => json({}, 504))
+      expect(lost.said).not.toContain("You're ready")
+    })
+
+    test("never says it is turned in when only the student's word was kept", async () => {
+      // The group began to wait for every member while the student read the approval, so nothing was said of it there.
+      const before = { ...holding(withChat), group: { id: 5, name: "Team 5", members: [{ id: 1, name: "Ana" }] } }
+      const meanwhile = await turnIn([before], () => json(team(withChat, { ana: true })))
+      expect(meanwhile.asked[0]?.metadata).not.toHaveProperty("groupReady")
+      expect(meanwhile.sent.at(-1)?.body).not.toHaveProperty("expectedGroup")
+      expect(meanwhile.said).toBe(waiting)
+      expect(JolliAssignmentCache.assignment(REQUEST.identity, "7", "40", Date.now())?.progress.turnedInAt).toBeNull()
+
+      // Nor when whose word it was can't be read.
+      const unknown = await turnIn([before], () => json(team(withChat, { ana: true })), {
+        signIn: unread("student-unread"),
+      })
+      expect(unknown.said).toBe(
+        "Nothing is turned in yet. Tell the student: You're marked as ready, but Lab 4: Linked lists isn't turned in. Check on the web who still has to say so.",
+      )
+    })
+
+    test("doesn't say it waits for the others once it has closed", async () => {
+      const closed = { ...team(withChat, { ana: true }), status: "closed" }
+      const late =
+        "Nothing is turned in. Tell the student: You're marked as ready, but Lab 4: Linked lists isn't turned in, and it isn't taking submissions now. Ask your teacher."
+      expect((await turnIn([team(withChat, {})], () => json(closed))).said).toBe(late)
+      // Nor with no answer, when the read after shows it.
+      const unanswered = await turnIn([team(withChat, {}), closed], () => json({}, 504))
+      expect(unanswered.said).toBe(late)
+      expect(unanswered.paths).toEqual(["/student-view", "/turn-in", "/student-view"])
+      // Closed from the start, there is nothing to approve or send.
+      const before = await turnIn([closed], () => json({}, 500))
+      expect(before.said).toBe(late)
+      expect(before.asked).toEqual([])
+      expect(before.paths).toEqual(["/student-view"])
+    })
+
+    test("with no answer and no telling whose word was kept, has the student look before trying again", async () => {
+      const before = { ...holding(withChat), group: { id: 5, name: "Team 5", members: [{ id: 1, name: "Ana" }] } }
+      const { said } = await turnIn([before, team(withChat, { ana: true })], () => json({}, 504), {
+        signIn: unread("student-unread-no-answer"),
+      })
+      expect(said).toStartWith("Jolli didn't confirm the turn-in")
+      expect(said).toContain("Don't call this tool again yet")
+    })
+
+    test("tells an earlier member of work still to submit, when asking and after", async () => {
+      const left = "There is still work to submit before it can be turned in."
+      const empty = { ...open, handedInChats: [] }
+      const { asked, said } = await turnIn([team(empty, {})], () => json(team(empty, { ana: true })))
+      expect(asked[0]?.patterns.at(-1)).toBe(left)
+      expect(said).toBe(`${waiting} ${left}`)
+    })
+  })
+
   test("turning the assignment in submits the task with it, naming each chat at its cut", async () => {
-    const h = gateway([holding(withChat)], () => json(holding(submitted, 1)))
+    const h = gateway([holding(withChat)], () => json(turnedIn(holding(submitted, 1))))
     const { asked, said } = await run(h, TURN_IN_PERMISSION)
     expect(asked[0]?.patterns.slice(1, 4)).toEqual([
       "Task 1 · CS 310 Lab Assistant · 2 chats handed in, submitted with this turn-in",
@@ -1253,6 +1533,86 @@ describe("plugin.jolli-assignment: a task that takes several chats", () => {
       ],
     })
     expect(said).toBe("Turned in Lab 4: Linked lists.")
+  })
+
+  describe("and every one of them", () => {
+    const lastActivityAt = "2026-10-22T12:00:00Z"
+    const every = {
+      ...open,
+      chatsHandedIn: "every",
+      handedInChats: [],
+      chatsToSubmit: [
+        { ...other, lastActivityAt },
+        { ...chat, lastActivityAt },
+      ],
+    }
+    // The token carries where each chat the preview listed ends.
+    const token = `${TOKEN}.3-8.2-77`
+    const everyPreview = { ...submitPreview, previewToken: token, chats: every.chatsToSubmit }
+    const submittedEvery = { ...submitted, chatsHandedIn: "every", handedInChats: [] }
+
+    test("submitting sends them all with none handed in, this one's project too, and the token as it came", async () => {
+      const h = harness((url) => {
+        if (url.endsWith("/student-view")) return json(holding(every))
+        if (url.endsWith("/submit/preview")) return json(everyPreview)
+        return json({ part: submittedEvery, owedCount: 0 })
+      })
+      const { asked, said } = await run(h, SUBMIT_TASK_PERMISSION)
+
+      expect(asked[0]?.patterns).toEqual([
+        "Lab 4: Linked lists · Task 1 · Prof. Okafor and CS 310 staff",
+        "Every chat you started from this task goes in as it stands now: 2 chats",
+        expect.stringMatching(/^“Plan” · 4 messages · last active Oct 2[123]$/),
+        expect.stringMatching(/^“Fix insert” · 38 messages · last active Oct 2[123]$/),
+        "Your teacher can read each chat up to now.",
+        "An AI summary of each chat is made after you submit.",
+      ])
+      // What a terminal's title says goes in.
+      expect(asked[0]?.metadata).toMatchObject({ chats: everyPreview, everyChat: true })
+      expect(h.projectReads).not.toEqual([])
+      expect(h.sent.at(-1)?.body).toEqual({ publicSessionId: "ses_a", previewToken: token })
+      expect(said).toStartWith("Submitted Lab 4: Linked lists · Task 1 with 2 chats.")
+    })
+
+    test("handing one in early says the submit takes them all", async () => {
+      const { said } = await run(
+        gateway([holding(every)], () => json({ part: { ...every, handedInChats: [chat] }, owedCount: 1 })),
+        HAND_IN_CHAT_PERMISSION,
+      )
+      expect(said).toContain("Chats handed in at this task: 1. Submitting it hands in every chat started from it")
+    })
+
+    test("turning the assignment in names where each ends now", async () => {
+      const h = gateway([holding(every)], () => json(turnedIn(holding(submittedEvery, 1))))
+      const { asked } = await run(h, TURN_IN_PERMISSION)
+
+      expect(asked[0]?.patterns[1]).toBe(
+        "Task 1 · CS 310 Lab Assistant · submitted with this turn-in. Every chat you started from this task goes in as it stands now: 2 chats",
+      )
+      expect(asked[0]?.patterns.join()).not.toContain("left out")
+      expect(h.sent.at(-1)?.body).toEqual({
+        handIn: [
+          {
+            partId: 42,
+            chats: [
+              { attemptId: 3, throughSeq: 8 },
+              { attemptId: 2, throughSeq: 77 },
+            ],
+          },
+        ],
+      })
+    })
+
+    test("after a submit, another such task is said to go in with the turn-in, handed in or not", async () => {
+      const { said } = await submitBeside(
+        { ...second, chatsHandedIn: "every", handedInChats: [], chatsToSubmit: second.handedInChats },
+        1,
+      )
+      expect(said).toContain("No required tasks are left to hand in for Lab 4: Linked lists")
+      expect(said).toContain(
+        "Turning the assignment in also submits, with every chat started there, handed in or not: Task 2 (Report Coach).",
+      )
+    })
   })
 
   test("a task that asks for a reflection is submitted from its own chat before the turn-in", async () => {

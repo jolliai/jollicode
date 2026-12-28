@@ -1341,9 +1341,17 @@ export const dict = {
   "dialog.assignment.task.restart": "Začnite znova",
   "dialog.assignment.task.newChat": "Nov klepet",
   "dialog.assignment.task.chatsHandedIn": "Oddani klepeti: {{count}}",
+  "dialog.assignment.task.everyChat": "Ko oddaš opravilo, se oddajo vsi tvoji klepeti",
+  "dialog.assignment.task.everyChatGroup": "Ko nekdo od vas odda opravilo, se oddajo klepeti celotne skupine",
+  "dialog.assignment.turnIn.messages": "Sporočila: {{count}}",
   "dialog.assignment.task.noProject": "Dodaj projekt za začetek opravila",
   "dialog.assignment.turnIn": "Oddaj",
   "dialog.assignment.turnedIn": "Oddano",
+  "dialog.assignment.ready.names": "Pripravljeni: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Še niso pripravljeni: {{names}}",
+  "dialog.assignment.ready.last": "Manjkaš samo še ti, zato se s tem naloga odda za {{group}}.",
+  "dialog.assignment.ready.said":
+    "Tvoja pripravljenost je zabeležena. Naloga se odda, ko so pripravljeni vsi v skupini.",
   "dialog.assignment.turnIn.confirm": "Želiš oddati to nalogo? Ko jo oddaš, jo lahko tvoj učitelj pregleda.",
   "dialog.assignment.turnIn.confirm.named": "Želiš oddati to nalogo? Ko jo oddaš, jo lahko {{name}} pregleda.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1351,6 +1359,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Oddaj klepet — opravila ne odda.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Oddaj nalogo — ko jo oddaš, jo lahko tvoj učitelj pregleda.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Oddaj nalogo — odda se za tvojo skupino, ko so vsi pripravljeni.",
   "groupChat.preview.loading": "Odpiranje vira…",
   "groupChat.preview.failed": "Tega vira ni bilo mogoče prikazati.",
   "groupChat.preview.unavailable": "Ta vir ti ni več na voljo.",

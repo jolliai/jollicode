@@ -1353,9 +1353,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Pradėti iš naujo",
   "dialog.assignment.task.newChat": "Naujas pokalbis",
   "dialog.assignment.task.chatsHandedIn": "Pateikti pokalbiai: {{count}}",
+  "dialog.assignment.task.everyChat": "Pateikus užduotį pateikiami visi tavo pokalbiai",
+  "dialog.assignment.task.everyChatGroup": "Kai vienas iš jūsų pateikia užduotį, pateikiami visos grupės pokalbiai",
+  "dialog.assignment.turnIn.messages": "Žinutės: {{count}}",
   "dialog.assignment.task.noProject": "Pridėk projektą, kuriame pradėsi užduotį",
   "dialog.assignment.turnIn": "Pateikti",
   "dialog.assignment.turnedIn": "Pateikta",
+  "dialog.assignment.ready.names": "Pasiruošę: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Dar nepasiruošę: {{names}}",
+  "dialog.assignment.ready.last": "Trūksta tik jūsų, todėl taip darbas bus pateiktas {{group}} vardu.",
+  "dialog.assignment.ready.said": "Jūs pasiruošę. Darbas pateikiamas, kai pasiruošę visi jūsų grupėje.",
   "dialog.assignment.turnIn.confirm": "Pateikti šį darbą? Pateikus dėstytojas galės jį peržiūrėti.",
   "dialog.assignment.turnIn.confirm.named": "Pateikti šį darbą? Pateikus {{name}} galės jį peržiūrėti.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1363,6 +1370,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Pateikti pokalbį — užduotis nepateikiama.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Pateikti darbą — pateikus dėstytojas galės jį peržiūrėti.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Pateikti darbą — jis pateikiamas jūsų grupės vardu, kai visi pasiruošę.",
   "groupChat.preview.loading": "Atidaromas šaltinis…",
   "groupChat.preview.failed": "Nepavyko parodyti šio šaltinio.",
   "groupChat.preview.unavailable": "Šis šaltinis tau nebepasiekiamas.",

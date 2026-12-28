@@ -1340,9 +1340,18 @@ export const dict = {
   "dialog.assignment.task.restart": "Почни од почеток",
   "dialog.assignment.task.newChat": "Нов разговор",
   "dialog.assignment.task.chatsHandedIn": "Предадени разговори: {{count}}",
+  "dialog.assignment.task.everyChat": "Сите твои разговори се предаваат кога ќе ја предадеш задачата",
+  "dialog.assignment.task.everyChatGroup":
+    "Разговорите на целата група се предаваат кога некој од вас ќе ја предаде задачата",
+  "dialog.assignment.turnIn.messages": "Пораки: {{count}}",
   "dialog.assignment.task.noProject": "Додајте проект во кој ќе ја започнете задачата",
   "dialog.assignment.turnIn": "Предај",
   "dialog.assignment.turnedIn": "Предадено",
+  "dialog.assignment.ready.names": "Подготвени: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Сѐ уште не се подготвени: {{names}}",
+  "dialog.assignment.ready.last": "Само вие недостасувате, па со ова се предава за {{group}}.",
+  "dialog.assignment.ready.said":
+    "Подготвени сте. Задолжението се предава кога сите во вашата група ќе бидат подготвени.",
   "dialog.assignment.turnIn.confirm":
     "Да се предаде ова задолжение? Вашиот наставник може да го прегледа откако ќе биде предадено.",
   "dialog.assignment.turnIn.confirm.named":
@@ -1352,6 +1361,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Предај разговор — не ја предава задачата.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Предај задолжение — вашиот наставник може да го прегледа откако ќе биде предадено.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Предај задолжение — се предава за вашата група кога сите ќе бидат подготвени.",
   "groupChat.preview.loading": "Се отвора изворот…",
   "groupChat.preview.failed": "Овој извор не може да се прикаже.",
   "groupChat.preview.unavailable": "Овој извор повеќе не ви е достапен.",

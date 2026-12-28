@@ -1442,9 +1442,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Розпочати з початку",
   "dialog.assignment.task.newChat": "Новий чат",
   "dialog.assignment.task.chatsHandedIn": "Здано чатів: {{count}}",
+  "dialog.assignment.task.everyChat": "Під час здавання підзавдання здаються всі ваші чати",
+  "dialog.assignment.task.everyChatGroup": "Коли хтось із вас здає підзавдання, здаються чати всієї групи",
+  "dialog.assignment.turnIn.messages": "Повідомлень: {{count}}",
   "dialog.assignment.task.noProject": "Додайте проєкт, у якому розпочати підзавдання",
   "dialog.assignment.turnIn": "Здати",
   "dialog.assignment.turnedIn": "Здано",
+  "dialog.assignment.ready.names": "Готові: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Ще не готові: {{names}}",
+  "dialog.assignment.ready.last": "Залишилися тільки ви, тож завдання буде здано за {{group}}.",
+  "dialog.assignment.ready.said": "Ви готові. Завдання здається, коли будуть готові всі у вашій групі.",
   "dialog.assignment.turnIn.confirm": "Здати це завдання? Ваш викладач зможе переглянути його після здачі.",
   "dialog.assignment.turnIn.confirm.named": "Здати це завдання? {{name}} зможе переглянути його після здачі.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1452,6 +1459,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Здати чат — саме підзавдання не здається.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Здати завдання — ваш викладач зможе переглянути його після здачі.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Здати завдання — воно здається за вашу групу, коли всі будуть готові.",
   "groupChat.preview.loading": "Відкриття джерела…",
   "groupChat.preview.failed": "Не вдалося показати це джерело.",
   "groupChat.preview.unavailable": "Це джерело вам більше недоступне.",

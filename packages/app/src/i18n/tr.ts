@@ -1429,9 +1429,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Baştan Başla",
   "dialog.assignment.task.newChat": "Yeni sohbet",
   "dialog.assignment.task.chatsHandedIn": "Teslim edilen sohbetler: {{count}}",
+  "dialog.assignment.task.everyChat": "Görevi gönderdiğinde tüm sohbetlerin teslim edilir",
+  "dialog.assignment.task.everyChatGroup": "Biriniz görevi gönderdiğinde tüm grubun sohbetleri teslim edilir",
+  "dialog.assignment.turnIn.messages": "Mesajlar: {{count}}",
   "dialog.assignment.task.noProject": "Görev başlatmak için bir proje ekleyin",
   "dialog.assignment.turnIn": "Teslim et",
   "dialog.assignment.turnedIn": "Teslim edildi",
+  "dialog.assignment.ready.names": "Hazır: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Henüz hazır değil: {{names}}",
+  "dialog.assignment.ready.last": "Son kişi sizsiniz, bu yüzden bu işlem ödevi {{group}} adına teslim eder.",
+  "dialog.assignment.ready.said": "Hazırsınız. Ödev, grubunuzdaki herkes hazır olduğunda teslim edilir.",
   "dialog.assignment.turnIn.confirm": "Bu ödev teslim edilsin mi? Teslim edildikten sonra eğitmeniniz inceleyebilir.",
   "dialog.assignment.turnIn.confirm.named":
     "Bu ödev teslim edilsin mi? Teslim edildikten sonra {{name}} inceleyebilir.",
@@ -1439,6 +1446,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Sohbeti teslim et — görevi göndermez.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Ödevi teslim et — teslim edildikten sonra eğitmeniniz inceleyebilir.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Ödevi teslim et — herkes hazır olduğunda grubunuz adına teslim edilir.",
   "groupChat.preview.loading": "Kaynak açılıyor…",
   "groupChat.preview.failed": "Bu kaynak görüntülenemedi.",
   "groupChat.preview.unavailable": "Bu kaynağa artık erişiminiz yok.",

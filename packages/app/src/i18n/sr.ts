@@ -1335,9 +1335,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Почетак изнова",
   "dialog.assignment.task.newChat": "Ново ћаскање",
   "dialog.assignment.task.chatsHandedIn": "Предата ћаскања: {{count}}",
+  "dialog.assignment.task.everyChat": "Сва твоја ћаскања се предају када предаш подзадатак",
+  "dialog.assignment.task.everyChatGroup": "Ћаскања целе групе се предају када неко од вас преда подзадатак",
+  "dialog.assignment.turnIn.messages": "Поруке: {{count}}",
   "dialog.assignment.task.noProject": "Додајте пројекат у ком ћете започети подзадатак",
   "dialog.assignment.turnIn": "Предај",
   "dialog.assignment.turnedIn": "Предато",
+  "dialog.assignment.ready.names": "Спремни: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Још нису спремни: {{names}}",
+  "dialog.assignment.ready.last": "Само ви недостајете, па се овим задатак предаје за {{group}}.",
+  "dialog.assignment.ready.said": "Спремни сте. Задатак се предаје када сви у вашој групи буду спремни.",
   "dialog.assignment.turnIn.confirm": "Предати овај задатак? Ваш наставник може да га прегледа када буде предат.",
   "dialog.assignment.turnIn.confirm.named": "Предати овај задатак? {{name}} може да га прегледа када буде предат.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1345,6 +1352,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Предај ћаскање — не предаје подзадатак.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Предај задатак — ваш наставник може да га прегледа када буде предат.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Предај задатак — предаје се за вашу групу када сви буду спремни.",
   "groupChat.preview.loading": "Отварање извора…",
   "groupChat.preview.failed": "Овај извор није могуће приказати.",
   "groupChat.preview.unavailable": "Овај извор вам више није доступан.",

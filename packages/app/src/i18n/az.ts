@@ -1340,9 +1340,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Yenidən başlat",
   "dialog.assignment.task.newChat": "Yeni söhbət",
   "dialog.assignment.task.chatsHandedIn": "Təhvil verilmiş söhbətlər: {{count}}",
+  "dialog.assignment.task.everyChat": "Məsələni göndərəndə bütün söhbətlərin təhvil verilir",
+  "dialog.assignment.task.everyChatGroup": "Biriniz məsələni göndərəndə bütün qrupun söhbətləri təhvil verilir",
+  "dialog.assignment.turnIn.messages": "Mesajlar: {{count}}",
   "dialog.assignment.task.noProject": "Məsələyə başlamaq üçün layihə əlavə et",
   "dialog.assignment.turnIn": "Təhvil ver",
   "dialog.assignment.turnedIn": "Təhvil verildi",
+  "dialog.assignment.ready.names": "Hazırdır: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Hələ hazır deyil: {{names}}",
+  "dialog.assignment.ready.last": "Sonuncu sizsiniz, ona görə bu, tapşırığı {{group}} adından təhvil verir.",
+  "dialog.assignment.ready.said": "Siz hazırsınız. Qrupunuzda hamı hazır olanda təhvil verilir.",
   "dialog.assignment.turnIn.confirm":
     "Bu tapşırıq təhvil verilsin? Təhvil verildikdən sonra müəllimin onu yoxlaya bilər.",
   "dialog.assignment.turnIn.confirm.named":
@@ -1352,6 +1359,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Söhbəti təhvil ver — məsələni göndərmir.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Tapşırığı təhvil ver — təhvil verildikdən sonra müəllimin onu yoxlaya bilər.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Tapşırığı təhvil ver — hamı hazır olanda qrupunuz adından təhvil verilir.",
   "groupChat.preview.loading": "Mənbə açılır…",
   "groupChat.preview.failed": "Bu mənbəni göstərmək alınmadı.",
   "groupChat.preview.unavailable": "Bu mənbə artıq sənin üçün əlçatan deyil.",

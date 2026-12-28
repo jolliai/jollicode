@@ -1343,9 +1343,18 @@ export const dict = {
   "dialog.assignment.task.restart": "Újrakezdés",
   "dialog.assignment.task.newChat": "Új csevegés",
   "dialog.assignment.task.chatsHandedIn": "Beadott csevegések: {{count}}",
+  "dialog.assignment.task.everyChat": "A feladat leadásakor az összes csevegésed beadásra kerül",
+  "dialog.assignment.task.everyChatGroup":
+    "Amikor valamelyikőtök leadja a feladatot, az egész csoport csevegései beadásra kerülnek",
+  "dialog.assignment.turnIn.messages": "Üzenetek: {{count}}",
   "dialog.assignment.task.noProject": "Adjon hozzá egy projektet, amelyben elindíthatja a feladatot",
   "dialog.assignment.turnIn": "Beadás",
   "dialog.assignment.turnedIn": "Beadva",
+  "dialog.assignment.ready.names": "Készen áll: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Még nem áll készen: {{names}}",
+  "dialog.assignment.ready.last": "Már csak Ön hiányzik, ezért ezzel beadja a(z) {{group}} nevében.",
+  "dialog.assignment.ready.said":
+    "Ön készen áll. A beadandó akkor kerül beadásra, amikor a csoportjában mindenki készen áll.",
   "dialog.assignment.turnIn.confirm": "Beadja ezt a beadandót? A beadás után az oktatója átnézheti.",
   "dialog.assignment.turnIn.confirm.named": "Beadja ezt a beadandót? A beadás után {{name}} átnézheti.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1353,6 +1362,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Csevegés beadása — a feladatot nem adja le.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Beadandó beadása — a beadás után az oktatója átnézheti.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Beadandó beadása — a csoportja nevében kerül beadásra, amint mindenki készen áll.",
   "groupChat.preview.loading": "Forrás megnyitása…",
   "groupChat.preview.failed": "Ezt a forrást nem sikerült megjeleníteni.",
   "groupChat.preview.unavailable": "Ez a forrás már nem érhető el az Ön számára.",

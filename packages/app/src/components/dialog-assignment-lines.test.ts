@@ -3,11 +3,17 @@ import type { Jolli } from "@opencode-ai/schema/jolli"
 import {
   anotherSessionKey,
   chatLists,
+  everyChatKey,
   groupLine,
+  offersTurnIn,
   optionalLeftOut,
+  readyLines,
+  readyNotes,
+  refusalNote,
   STANDING,
   standingKey,
   taskGroupChatFailure,
+  waitsForGroup,
 } from "./dialog-assignment-lines"
 
 describe("standingKey", () => {
@@ -29,6 +35,86 @@ describe("standingKey", () => {
       STANDING["in-progress"],
     )
   })
+})
+
+test("at a group's work that waits for every member, lists who is ready and whom it still waits for", () => {
+  const t = (key: string, params: Record<string, string> = {}) =>
+    `${key.split(".").at(-1)}: ${Object.values(params).join()}`
+  const team = (ready: { said: boolean; ready: string[]; waitingOn: string[]; workLeft?: true }) => ({
+    name: "Team 5",
+    members: ["Ana", "Ben", "Cy"],
+    ready: { ...ready, confirm: { id: 5, memberIds: [1, 2, 3], turnsIn: ready.waitingOn.length === 0 } },
+  })
+  const first = team({ said: false, ready: ["Ben"], waitingOn: ["Cy"] })
+  expect(readyLines(first, t)).toEqual(["names: Ben", "waitingOn: Cy"])
+  expect(waitsForGroup({ readyToTurnIn: true, group: first })).toBe(false)
+
+  const last = team({ said: false, ready: ["Ben", "Cy"], waitingOn: [] })
+  expect(readyLines(last, t)).toEqual(["names: Ben, Cy", "last: Team 5"])
+
+  const said = team({ said: true, ready: ["Ben"], waitingOn: ["Cy"] })
+  expect(waitsForGroup({ readyToTurnIn: true, group: said })).toBe(true)
+  expect(waitsForGroup({ readyToTurnIn: false, group: said })).toBe(false)
+  // Everyone has said so, but it couldn't be turned in: it is for the student to do, as at any other assignment.
+  const everyone = team({ said: true, ready: ["Ben", "Cy"], waitingOn: [] })
+  expect(waitsForGroup({ readyToTurnIn: true, group: everyone })).toBe(false)
+  expect(readyLines(everyone, t)).toEqual(["names: Ben, Cy"])
+
+  expect(readyLines({ name: "Team 5", members: [] }, t)).toEqual([])
+  expect(waitsForGroup({ readyToTurnIn: true })).toBe(false)
+
+  // Under the tasks, a student who is ready is also told how to take that back.
+  expect(readyNotes({ turnedIn: false, readyToTurnIn: true, group: said }, t)).toEqual([
+    "said: ",
+    "takeBack: ",
+    "names: Ben",
+    "waitingOn: Cy",
+  ])
+  // "Until then" is until everyone is ready, never until the work is in.
+  const saidWithWorkLeft = team({ said: true, ready: [], waitingOn: ["Ben", "Cy"], workLeft: true })
+  expect(readyNotes({ turnedIn: false, readyToTurnIn: true, group: saidWithWorkLeft }, t)).toEqual([
+    "said: ",
+    "takeBack: ",
+    "waitingOn: Ben, Cy",
+    "workLeft: ",
+  ])
+  // Closed before the others were ready, it no longer waits for them; turned in, there is nothing to say.
+  expect(readyNotes({ turnedIn: false, readyToTurnIn: false, group: said }, t)).toEqual(["closed: "])
+  expect(readyNotes({ turnedIn: true, readyToTurnIn: false, group: said }, t)).toEqual([])
+  // "Try again" isn't said beside it, with nothing left to press; the gateway's own words are.
+  const closed = { turnedIn: false, readyToTurnIn: false, group: said }
+  expect(refusalNote(closed, {}, t)).toBeUndefined()
+  expect(refusalNote(closed, { message: "This assignment is closed." }, t)).toBe("This assignment is closed.")
+  expect(refusalNote({ ...closed, readyToTurnIn: true, group: first }, {}, t)).toBe("unreachable: ")
+  // It went through after all: the student is down as ready, or the work is turned in.
+  expect(refusalNote({ ...closed, readyToTurnIn: true }, {}, t)).toBeUndefined()
+  expect(refusalNote({ ...closed, turnedIn: true }, {}, t)).toBeUndefined()
+  expect(refusalNote({ ...closed, readyToTurnIn: true, group: first }, undefined, t)).toBeUndefined()
+  expect(offersTurnIn({ readyToTurnIn: true, group: said })).toBe(false)
+  // The confirmation says these of one who can still turn it in, or say they're ready.
+  expect(readyNotes({ turnedIn: false, readyToTurnIn: true, group: first }, t)).toEqual([])
+  expect(readyNotes({ turnedIn: false, readyToTurnIn: true, group: last }, t)).toEqual([])
+  expect(offersTurnIn({ readyToTurnIn: true, group: last })).toBe(true)
+
+  // Work still to submit takes the last member's turn-in away: the others' word is said, never that this turns it in.
+  const held = {
+    turnedIn: false,
+    readyToTurnIn: false,
+    group: team({ said: false, ready: ["Ben", "Cy"], waitingOn: [], workLeft: true }),
+  }
+  expect(offersTurnIn(held)).toBe(false)
+  expect(readyNotes(held, t)).toEqual(["names: Ben, Cy", "workLeft: "])
+  // An earlier member can still say they're ready, and is told of it there.
+  expect(readyLines(team({ said: false, ready: [], waitingOn: ["Ben", "Cy"], workLeft: true }), t)).toEqual([
+    "waitingOn: Ben, Cy",
+    "workLeft: ",
+  ])
+  // Alone in the group, there is nobody's word to tell of.
+  expect(readyLines(team({ said: false, ready: [], waitingOn: [], workLeft: true }), t)).toEqual([])
+
+  const unread = { name: "Team 5", members: ["Ana", "Ben"], readyUnknown: true as const }
+  expect(readyNotes({ turnedIn: false, readyToTurnIn: false, group: unread }, t)).toEqual(["unknown: "])
+  expect(readyNotes({ turnedIn: false, readyToTurnIn: true }, t)).toEqual([])
 })
 
 test("another session beside a task's own is one more chat where the task takes several, and practice elsewhere", () => {
@@ -56,9 +142,12 @@ test("a task a turn-in submits lists the chats that go in, and what of the stude
   expect(chatLists({ handedInChats: [chat] }, t, shown)).toEqual([
     { text: "dialog.assignment.task.chatsHandedIn=1", chats: ["Fix insert · 2026-10-20"] },
   ])
-  // Without a title, a chat is known by when it was handed in, and a classmate's by whose it is.
+  // A chat without a title says so, and a classmate's is known by whose it is.
   expect(chatLists({ handedInChats: [{ ...chat, title: null, newerMessages: 5 }, bens] }, t, shown)).toEqual([
-    { text: "dialog.assignment.task.chatsHandedIn=2", chats: ["2026-10-20", "Ben · 2026-10-20"] },
+    {
+      text: "dialog.assignment.task.chatsHandedIn=2",
+      chats: ["dialog.assignment.turnIn.untitledChat= · 2026-10-20", "Ben · 2026-10-20"],
+    },
     { text: "dialog.assignment.turnIn.newerLeftOut=5", chats: [] },
   ])
   // One started on another computer has no title here: the count still says it.
@@ -78,6 +167,46 @@ test("a task a turn-in submits lists the chats that go in, and what of the stude
     { text: "Plan · session.groupShare.sharedAsOf=2026-10-22", chats: [] },
     { text: "session.groupShare.sharedFrozen=", chats: [] },
   ])
+})
+
+test("a task that takes every chat lists them all, with how much each holds and when it was last active", () => {
+  const t = (key: string, params?: Record<string, string | number>) => `${key}=${Object.values(params ?? {}).join()}`
+  const shown = { when: (instant: string) => instant.slice(0, 10), titleOf: () => undefined }
+  const chat = {
+    sessionID: "ses_a",
+    attemptId: 2,
+    throughSeq: 20,
+    handedInAt: "2026-10-20T10:00:00Z",
+    title: "Fix insert",
+    messageCount: 4,
+    newerMessages: 0,
+    lastActivityAt: "2026-10-22T10:00:00Z",
+  }
+  const bens = { ...chat, sessionID: null, title: null, newerMessages: null, byName: "Ben", lastActivityAt: null }
+  const every = { everyChat: true as const, handedInChats: [chat] }
+
+  expect(chatLists({ ...every, chatsToSubmit: [chat, { ...chat, title: null }] }, t, shown)).toEqual([
+    {
+      text: "dialog.assignment.task.everyChat=",
+      chats: [
+        "Fix insert · dialog.assignment.turnIn.messages=4 · 2026-10-22",
+        "dialog.assignment.turnIn.untitledChat= · dialog.assignment.turnIn.messages=4 · 2026-10-22",
+      ],
+    },
+  ])
+  // A classmate's goes in too, by whose it is alone; one shared and frozen has nothing left out of it to say.
+  const sharedCards = [{ sessionID: "ses_a", state: "frozen" as const, frozenAt: "2026-10-22T09:30:00Z" }]
+  const unnamed = { ...bens, byName: undefined }
+  expect(chatLists({ ...every, groupChatID: null, sharedCards, chatsToSubmit: [bens, unnamed] }, t, shown)).toEqual([
+    {
+      text: "dialog.assignment.task.everyChatGroup=",
+      chats: [
+        "Ben · dialog.assignment.turnIn.messages=4",
+        "dialog.assignment.turnIn.memberChat= · dialog.assignment.turnIn.messages=4",
+      ],
+    },
+  ])
+  expect(everyChatKey({ groupChatID: "gch_a" })).toBe("dialog.assignment.task.everyChatGroup")
 })
 
 test("optional tasks a turn-in leaves out are told apart by whether they hold chats, each with its place", () => {

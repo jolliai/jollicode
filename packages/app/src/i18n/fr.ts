@@ -1373,9 +1373,18 @@ export const dict = {
   "dialog.assignment.task.restart": "Recommencer",
   "dialog.assignment.task.newChat": "Nouvelle discussion",
   "dialog.assignment.task.chatsHandedIn": "Discussions rendues : {{count}}",
+  "dialog.assignment.task.everyChat": "Toutes tes discussions sont rendues quand tu soumets la tâche",
+  "dialog.assignment.task.everyChatGroup":
+    "Les discussions de tout le groupe sont rendues quand l'un de vous soumet la tâche",
+  "dialog.assignment.turnIn.messages": "Messages : {{count}}",
   "dialog.assignment.task.noProject": "Ajoutez un projet dans lequel commencer une tâche",
   "dialog.assignment.turnIn": "Rendre",
   "dialog.assignment.turnedIn": "Rendu",
+  "dialog.assignment.ready.names": "Prêts : {{names}}",
+  "dialog.assignment.ready.waitingOn": "Pas encore prêts : {{names}}",
+  "dialog.assignment.ready.last": "Il ne manque plus que vous : ceci rend le devoir pour {{group}}.",
+  "dialog.assignment.ready.said":
+    "Vous êtes prêt. Le devoir est rendu une fois que tout le monde l'est dans votre groupe.",
   "dialog.assignment.turnIn.confirm": "Rendre ce devoir ? Votre enseignant pourra le consulter une fois rendu.",
   "dialog.assignment.turnIn.confirm.named": "Rendre ce devoir ? {{name}} pourra le consulter une fois rendu.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1383,6 +1392,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Rendre la discussion — ne soumet pas la tâche.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Rendre le devoir — votre enseignant pourra le consulter une fois rendu.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Rendre le devoir — il est rendu pour votre groupe une fois que tout le monde est prêt.",
   "groupChat.preview.loading": "Ouverture de la référence…",
   "groupChat.preview.failed": "Impossible d'afficher cette référence.",
   "groupChat.preview.unavailable": "Vous n'avez plus accès à cette référence.",

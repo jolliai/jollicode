@@ -2,12 +2,16 @@ import { createResource } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { Jolli } from "@opencode-ai/schema/jolli"
 import type { AssignmentRead, readAssignment } from "@/jolli/assignments"
+import { offersTurnIn } from "./dialog-assignment-lines"
 
 /**
  * ONE ASSIGNMENT AS ITS DIALOG SHOWS IT, AND THE TURN-IN MADE FROM WHAT IT SHOWS.
  *
  * ⚠ A TURN-IN SENDS THE CHATS THE STUDENT WAS SHOWN. One that didn't go through is followed by a fresh read, and the
  * next waits for it: something changed since the list was read, and sending the same again would be refused again.
+ *
+ * ⚠ A READ THAT TAKES THE TURN-IN AWAY ENDS THE CONFIRMATION, which would otherwise come back on its own once the
+ * assignment can be turned in again. Why the last one was refused stays until then.
  */
 export function createAssignmentView(input: {
   read: () => ReturnType<typeof readAssignment>
@@ -34,7 +38,13 @@ export function createAssignmentView(input: {
       const result = await input.read()
       // A failed refresh keeps what is on screen; only a read begun after the turn-in supersedes its answer.
       if (result.status !== "ok") return info.value?.status === "ok" ? info.value : result
-      if (begun > answeredAfter) setState("answer", undefined)
+      if (begun <= answeredAfter) return result
+      setState("answer", undefined)
+      if (!offersTurnIn(result.assignment)) {
+        setState("confirming", false)
+        return result
+      }
+      if (!state.confirming) setState("refusal", undefined)
       return result
     },
   )
@@ -54,8 +64,8 @@ export function createAssignmentView(input: {
     turning: () => state.turning,
     /** A turn-in is out, or what the next would send is being read. */
     busy: () => state.turning || read.loading,
-    ask: () => setState("confirming", true),
-    cancel: () => setState("confirming", false),
+    ask: () => setState({ confirming: true, refusal: undefined }),
+    cancel: () => setState({ confirming: false, refusal: undefined }),
     async turnIn(shown: Jolli.Assignment) {
       setState({ turning: true, refusal: undefined })
       const issued = reads

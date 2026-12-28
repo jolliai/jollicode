@@ -1323,9 +1323,16 @@ export const dict: Record<string, string> = {
   "dialog.assignment.task.restart": "পুনরায় আরম্ভ",
   "dialog.assignment.task.newChat": "নতুন চ্যাট",
   "dialog.assignment.task.chatsHandedIn": "জমা দেওয়া চ্যাট: {{count}}",
+  "dialog.assignment.task.everyChat": "কাজটি জমা দিলে আপনার সব চ্যাট জমা পড়বে",
+  "dialog.assignment.task.everyChatGroup": "আপনাদের কেউ কাজটি জমা দিলে পুরো দলের চ্যাট জমা পড়বে",
+  "dialog.assignment.turnIn.messages": "বার্তা: {{count}}",
   "dialog.assignment.task.noProject": "কাজ শুরু করার জন্য একটি প্রজেক্ট যোগ করুন",
   "dialog.assignment.turnIn": "জমা দিন",
   "dialog.assignment.turnedIn": "জমা দেওয়া হয়েছে",
+  "dialog.assignment.ready.names": "প্রস্তুত: {{names}}",
+  "dialog.assignment.ready.waitingOn": "এখনও প্রস্তুত নয়: {{names}}",
+  "dialog.assignment.ready.last": "আপনিই শেষ জন, তাই এতে {{group}}-এর পক্ষে জমা হয়ে যাবে।",
+  "dialog.assignment.ready.said": "আপনি প্রস্তুত। আপনার দলের সবাই প্রস্তুত হলে এটি জমা হবে।",
   "dialog.assignment.turnIn.confirm":
     "এই অ্যাসাইনমেন্টটি জমা দেবেন? জমা দেওয়ার পর আপনার শিক্ষক এটি পর্যালোচনা করতে পারবেন।",
   "dialog.assignment.turnIn.confirm.named":
@@ -1334,6 +1341,8 @@ export const dict: Record<string, string> = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "চ্যাট জমা দিন — এতে কাজটি জমা হয় না।",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "অ্যাসাইনমেন্ট জমা দিন — জমা দেওয়ার পর আপনার শিক্ষক এটি পর্যালোচনা করতে পারবেন।",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "অ্যাসাইনমেন্ট জমা দিন — সবাই প্রস্তুত হলে আপনার দলের পক্ষে জমা হবে।",
   "groupChat.preview.loading": "তথ্যসূত্র খোলা হচ্ছে…",
   "groupChat.preview.failed": "এই তথ্যসূত্রটি দেখানো যায়নি।",
   "groupChat.preview.unavailable": "এই তথ্যসূত্রটি আর আপনার জন্য উপলব্ধ নেই।",

@@ -1330,9 +1330,16 @@ export const dict: Record<string, string> = {
   "dialog.assignment.task.restart": "पुन: सुरु गर्नुहोस्",
   "dialog.assignment.task.newChat": "नयाँ कुराकानी",
   "dialog.assignment.task.chatsHandedIn": "बुझाइएका कुराकानी: {{count}}",
+  "dialog.assignment.task.everyChat": "कार्य बुझाउँदा तपाईंका सबै कुराकानी बुझाइन्छन्",
+  "dialog.assignment.task.everyChatGroup": "तपाईंहरूमध्ये एक जनाले कार्य बुझाउँदा पूरै समूहका कुराकानी बुझाइन्छन्",
+  "dialog.assignment.turnIn.messages": "सन्देशहरू: {{count}}",
   "dialog.assignment.task.noProject": "कार्य सुरु गर्न एउटा प्रोजेक्ट थप्नुहोस्",
   "dialog.assignment.turnIn": "बुझाउनुहोस्",
   "dialog.assignment.turnedIn": "बुझाइयो",
+  "dialog.assignment.ready.names": "तयार: {{names}}",
+  "dialog.assignment.ready.waitingOn": "अझै तयार छैनन्: {{names}}",
+  "dialog.assignment.ready.last": "तपाईं मात्र बाँकी हुनुहुन्छ, त्यसैले यसले {{group}} को तर्फबाट बुझाउँछ।",
+  "dialog.assignment.ready.said": "तपाईं तयार हुनुहुन्छ। तपाईंको समूहका सबै तयार भएपछि यो बुझाइन्छ।",
   "dialog.assignment.turnIn.confirm":
     "यो असाइनमेन्ट बुझाउने? बुझाइसकेपछि तपाईंका शिक्षकले यसको समीक्षा गर्न सक्नुहुन्छ।",
   "dialog.assignment.turnIn.confirm.named":
@@ -1342,6 +1349,8 @@ export const dict: Record<string, string> = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "कुराकानी बुझाउनुहोस् — यसले कार्य बुझाउँदैन।",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "असाइनमेन्ट बुझाउनुहोस् — बुझाइसकेपछि तपाईंका शिक्षकले यसको समीक्षा गर्न सक्नुहुन्छ।",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "असाइनमेन्ट बुझाउनुहोस् — सबै तयार भएपछि तपाईंको समूहको तर्फबाट बुझाइन्छ।",
   "groupChat.preview.loading": "सन्दर्भ खोल्दै…",
   "groupChat.preview.failed": "यो सन्दर्भ देखाउन सकिएन।",
   "groupChat.preview.unavailable": "यो सन्दर्भ अब तपाईंका लागि उपलब्ध छैन।",

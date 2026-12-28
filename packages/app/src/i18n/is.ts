@@ -1330,9 +1330,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Byrja aftur",
   "dialog.assignment.task.newChat": "Nýtt spjall",
   "dialog.assignment.task.chatsHandedIn": "Spjöll sem hefur verið skilað: {{count}}",
+  "dialog.assignment.task.everyChat": "Öllum spjöllunum þínum er skilað þegar þú skilar verkþættinum",
+  "dialog.assignment.task.everyChatGroup": "Spjöllum alls hópsins er skilað þegar eitthvert ykkar skilar verkþættinum",
+  "dialog.assignment.turnIn.messages": "Skilaboð: {{count}}",
   "dialog.assignment.task.noProject": "Bættu við verkefni til að hefja verkþátt í",
   "dialog.assignment.turnIn": "Skila",
   "dialog.assignment.turnedIn": "Skilað",
+  "dialog.assignment.ready.names": "Tilbúin: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Ekki tilbúin enn: {{names}}",
+  "dialog.assignment.ready.last": "Aðeins þú ert eftir, svo þetta skilar því fyrir {{group}}.",
+  "dialog.assignment.ready.said": "Þú ert til. Verkefninu er skilað þegar allir í hópnum þínum eru tilbúnir.",
   "dialog.assignment.turnIn.confirm":
     "Skila þessu skilaverkefni? Kennarinn þinn getur farið yfir það þegar því hefur verið skilað.",
   "dialog.assignment.turnIn.confirm.named":
@@ -1342,6 +1349,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Skila spjalli — skilar ekki verkþættinum.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Skila skilaverkefni — kennarinn þinn getur farið yfir það þegar því hefur verið skilað.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Skila skilaverkefni — því er skilað fyrir hópinn þinn þegar allir eru tilbúnir.",
   "groupChat.preview.loading": "Opnar heimild…",
   "groupChat.preview.failed": "Ekki tókst að birta þessa heimild.",
   "groupChat.preview.unavailable": "Þessi heimild er ekki lengur aðgengileg þér.",

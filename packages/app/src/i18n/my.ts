@@ -1351,9 +1351,17 @@ export const dict = {
   "dialog.assignment.task.restart": "ပြန်လည်စတင်ပါ။",
   "dialog.assignment.task.newChat": "ချတ်အသစ်",
   "dialog.assignment.task.chatsHandedIn": "တင်သွင်းပြီးသော ချတ်များ - {{count}}",
+  "dialog.assignment.task.everyChat": "လုပ်ငန်းကို တင်သွင်းသောအခါ သင့်ချတ်များအားလုံး ပါဝင်တင်သွင်းမည်",
+  "dialog.assignment.task.everyChatGroup":
+    "သင်တို့ထဲမှ တစ်ဦးက လုပ်ငန်းကို တင်သွင်းသောအခါ အဖွဲ့တစ်ခုလုံး၏ ချတ်များ ပါဝင်တင်သွင်းမည်",
+  "dialog.assignment.turnIn.messages": "မက်ဆေ့ချ်များ - {{count}}",
   "dialog.assignment.task.noProject": "လုပ်ငန်းစတင်ရန် ပရောဂျက်တစ်ခု ထည့်ပါ",
   "dialog.assignment.turnIn": "တင်သွင်းရန်",
   "dialog.assignment.turnedIn": "တင်သွင်းပြီး",
+  "dialog.assignment.ready.names": "အသင့်ဖြစ်ပြီ - {{names}}",
+  "dialog.assignment.ready.waitingOn": "အသင့်မဖြစ်သေး - {{names}}",
+  "dialog.assignment.ready.last": "သင်သည် နောက်ဆုံးတစ်ဦးဖြစ်သောကြောင့် ဤသည်က {{group}} အတွက် တင်သွင်းပါမည်။",
+  "dialog.assignment.ready.said": "သင် အသင့်ဖြစ်ပါပြီ။ သင့်အဖွဲ့ရှိ အားလုံး အသင့်ဖြစ်သောအခါ တင်သွင်းပါမည်။",
   "dialog.assignment.turnIn.confirm": "ဤတာဝန်ကို တင်သွင်းမလား။ တင်သွင်းပြီးပါက သင့်ဆရာက စစ်ဆေးနိုင်ပါသည်။",
   "dialog.assignment.turnIn.confirm.named": "ဤတာဝန်ကို တင်သွင်းမလား။ တင်သွင်းပြီးပါက {{name}} က စစ်ဆေးနိုင်ပါသည်။",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1361,6 +1369,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "ချတ် တင်သွင်းရန် — လုပ်ငန်းကို မတင်သွင်းပါ။",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "တာဝန် တင်သွင်းရန် — တင်သွင်းပြီးပါက သင့်ဆရာက စစ်ဆေးနိုင်ပါသည်။",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "တာဝန် တင်သွင်းရန် — အားလုံး အသင့်ဖြစ်သောအခါ သင့်အဖွဲ့အတွက် တင်သွင်းမည်။",
   "groupChat.preview.loading": "ကိုးကားချက်ကို ဖွင့်နေသည်…",
   "groupChat.preview.failed": "ဤကိုးကားချက်ကို ပြသ၍ မရပါ။",
   "groupChat.preview.unavailable": "ဤကိုးကားချက်ကို သင် မကြည့်နိုင်တော့ပါ။",

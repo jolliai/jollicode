@@ -1355,9 +1355,18 @@ export const dict = {
   "dialog.assignment.task.restart": "Recomeçar",
   "dialog.assignment.task.newChat": "Nova conversa",
   "dialog.assignment.task.chatsHandedIn": "Conversas entregues: {{count}}",
+  "dialog.assignment.task.everyChat": "Todas as suas conversas são entregues quando você envia a tarefa",
+  "dialog.assignment.task.everyChatGroup":
+    "As conversas do grupo inteiro são entregues quando um de vocês envia a tarefa",
+  "dialog.assignment.turnIn.messages": "Mensagens: {{count}}",
   "dialog.assignment.task.noProject": "Adicione um projeto para iniciar uma tarefa nele",
   "dialog.assignment.turnIn": "Entregar",
   "dialog.assignment.turnedIn": "Entregue",
+  "dialog.assignment.ready.names": "Prontos: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Ainda não prontos: {{names}}",
+  "dialog.assignment.ready.last": "Só falta você, então isto entrega a atividade por {{group}}.",
+  "dialog.assignment.ready.said":
+    "Você está pronto. A atividade é entregue quando todos do seu grupo estiverem prontos.",
   "dialog.assignment.turnIn.confirm": "Entregar esta atividade? Seu professor poderá revisá-la depois de entregue.",
   "dialog.assignment.turnIn.confirm.named": "Entregar esta atividade? {{name}} poderá revisá-la depois de entregue.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1365,6 +1374,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Entregar conversa — não envia a tarefa.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Entregar atividade — seu professor poderá revisá-la depois de entregue.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Entregar atividade — é entregue pelo seu grupo quando todos estiverem prontos.",
   "groupChat.preview.loading": "Abrindo referência…",
   "groupChat.preview.failed": "Não foi possível exibir esta referência.",
   "groupChat.preview.unavailable": "Você não tem mais acesso a esta referência.",

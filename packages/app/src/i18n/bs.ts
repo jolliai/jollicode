@@ -1432,9 +1432,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Započni ponovo",
   "dialog.assignment.task.newChat": "Novi razgovor",
   "dialog.assignment.task.chatsHandedIn": "Predani razgovori: {{count}}",
+  "dialog.assignment.task.everyChat": "Svi tvoji razgovori se predaju kada predaš zadatak",
+  "dialog.assignment.task.everyChatGroup": "Razgovori cijele grupe se predaju kada neko od vas preda zadatak",
+  "dialog.assignment.turnIn.messages": "Poruke: {{count}}",
   "dialog.assignment.task.noProject": "Dodaj projekat u kojem ćeš započeti zadatak",
   "dialog.assignment.turnIn": "Predaj",
   "dialog.assignment.turnedIn": "Predano",
+  "dialog.assignment.ready.names": "Spremni: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Još nisu spremni: {{names}}",
+  "dialog.assignment.ready.last": "Još samo ti nedostaješ, pa se ovim zadaća predaje za {{group}}.",
+  "dialog.assignment.ready.said": "Tvoja spremnost je zabilježena. Zadaća se predaje kada svi u grupi budu spremni.",
   "dialog.assignment.turnIn.confirm": "Predati ovu zadaću? Tvoj nastavnik je može pregledati nakon predaje.",
   "dialog.assignment.turnIn.confirm.named": "Predati ovu zadaću? {{name}} je može pregledati nakon predaje.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1442,6 +1449,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Predaj razgovor — ne predaje zadatak.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Predaj zadaću — tvoj nastavnik je može pregledati nakon predaje.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Predaj zadaću — predaje se za tvoju grupu kada svi budu spremni.",
   "groupChat.preview.loading": "Otvaranje izvora…",
   "groupChat.preview.failed": "Ovaj izvor nije moguće prikazati.",
   "groupChat.preview.unavailable": "Ovaj ti izvor više nije dostupan.",

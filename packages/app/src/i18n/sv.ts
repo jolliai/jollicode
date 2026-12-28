@@ -1331,9 +1331,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Starta om",
   "dialog.assignment.task.newChat": "Ny chatt",
   "dialog.assignment.task.chatsHandedIn": "Inlämnade chattar: {{count}}",
+  "dialog.assignment.task.everyChat": "Alla dina chattar lämnas in när du skickar in deluppgiften",
+  "dialog.assignment.task.everyChatGroup": "Hela gruppens chattar lämnas in när en av er skickar in deluppgiften",
+  "dialog.assignment.turnIn.messages": "Meddelanden: {{count}}",
   "dialog.assignment.task.noProject": "Lägg till ett projekt att starta deluppgiften i",
   "dialog.assignment.turnIn": "Lämna in",
   "dialog.assignment.turnedIn": "Inlämnad",
+  "dialog.assignment.ready.names": "Klara: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Inte klara än: {{names}}",
+  "dialog.assignment.ready.last": "Du är den sista, så det här lämnar in uppgiften för {{group}}.",
+  "dialog.assignment.ready.said": "Du är klar. Uppgiften lämnas in när alla i din grupp är klara.",
   "dialog.assignment.turnIn.confirm": "Lämna in den här uppgiften? Din lärare kan granska den när den har lämnats in.",
   "dialog.assignment.turnIn.confirm.named":
     "Lämna in den här uppgiften? {{name}} kan granska den när den har lämnats in.",
@@ -1342,6 +1349,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Lämna in chatt — skickar inte in deluppgiften.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Lämna in uppgift — din lärare kan granska den när den har lämnats in.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Lämna in uppgift — den lämnas in för din grupp när alla är klara.",
   "groupChat.preview.loading": "Öppnar källan…",
   "groupChat.preview.failed": "Den här källan kunde inte visas.",
   "groupChat.preview.unavailable": "Den här källan är inte längre tillgänglig för dig.",

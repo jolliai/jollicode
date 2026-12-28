@@ -402,7 +402,13 @@ export const JolliApi = HttpApi.make("jolli").add(
       HttpApiEndpoint.post("turnIn", JolliPaths.turnIn, {
         params: AssignmentParams,
         // No body submits no task with it: every task is in already.
-        payload: [HttpApiSchema.NoContent, Schema.Struct({ handIn: Schema.Array(Jolli.AssignmentTurnInTask) })],
+        payload: [
+          HttpApiSchema.NoContent,
+          Schema.Struct({
+            handIn: Schema.Array(Jolli.AssignmentTurnInTask),
+            expectedGroup: Schema.optional(Jolli.AssignmentExpectedGroup),
+          }),
+        ],
         success: described(Jolli.AssignmentAnswer, "The assignment as it stands after the turn-in"),
       }).annotateMerge(
         OpenApi.annotations({
@@ -412,7 +418,9 @@ export const JolliApi = HttpApi.make("jolli").add(
             "Turns the whole assignment in for the teacher to review. The caller has already had the " +
             "student confirm it. `handIn` names the tasks taking several chats that are submitted with it, " +
             "with the chats the student was shown; a task holding others by then is refused. " +
-            "A refusal answers `refused` with Jolli's own sentence in `message`.",
+            "Where a group's work waits for every member to say it's ready, this says the student is, and turns " +
+            "it in only when they are the last; `expectedGroup` is the assignment's own `group.ready.confirm`, " +
+            "as the student was shown it. A refusal answers `refused` with Jolli's own sentence in `message`.",
         }),
       ),
     )

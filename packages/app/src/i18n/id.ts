@@ -1423,9 +1423,17 @@ export const dict = {
   "dialog.assignment.task.restart": "Mulai dari awal",
   "dialog.assignment.task.newChat": "Obrolan baru",
   "dialog.assignment.task.chatsHandedIn": "Obrolan yang dikumpulkan: {{count}}",
+  "dialog.assignment.task.everyChat": "Semua obrolanmu ikut dikumpulkan saat kamu mengirim subtugas",
+  "dialog.assignment.task.everyChatGroup":
+    "Obrolan seluruh kelompok ikut dikumpulkan saat salah satu dari kalian mengirim subtugas",
+  "dialog.assignment.turnIn.messages": "Pesan: {{count}}",
   "dialog.assignment.task.noProject": "Tambahkan proyek untuk memulai subtugas",
   "dialog.assignment.turnIn": "Kumpulkan",
   "dialog.assignment.turnedIn": "Sudah dikumpulkan",
+  "dialog.assignment.ready.names": "Siap: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Belum siap: {{names}}",
+  "dialog.assignment.ready.last": "Anda yang terakhir, jadi ini mengumpulkannya untuk {{group}}.",
+  "dialog.assignment.ready.said": "Anda siap. Tugas dikumpulkan setelah semua orang di kelompok Anda siap.",
   "dialog.assignment.turnIn.confirm": "Kumpulkan tugas ini? Dosen Anda dapat memeriksanya setelah dikumpulkan.",
   "dialog.assignment.turnIn.confirm.named": "Kumpulkan tugas ini? {{name}} dapat memeriksanya setelah dikumpulkan.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1433,6 +1441,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Kumpulkan obrolan — tidak mengirim subtugas.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Kumpulkan tugas — dosen Anda dapat memeriksanya setelah dikumpulkan.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Kumpulkan tugas — dikumpulkan untuk kelompok Anda setelah semua orang siap.",
   "groupChat.preview.loading": "Membuka referensi…",
   "groupChat.preview.failed": "Referensi ini tidak dapat ditampilkan.",
   "groupChat.preview.unavailable": "Referensi ini tidak lagi tersedia untuk Anda.",

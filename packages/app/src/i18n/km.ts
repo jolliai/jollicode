@@ -1323,9 +1323,16 @@ export const dict = {
   "dialog.assignment.task.restart": "ចាប់ផ្ដើមឡើងវិញ",
   "dialog.assignment.task.newChat": "ការជជែកថ្មី",
   "dialog.assignment.task.chatsHandedIn": "ការជជែកដែលបានប្រគល់៖ {{count}}",
+  "dialog.assignment.task.everyChat": "ការជជែកទាំងអស់របស់អ្នកនឹងត្រូវប្រគល់ នៅពេលអ្នកដាក់ស្នើភារកិច្ច",
+  "dialog.assignment.task.everyChatGroup": "ការជជែករបស់ក្រុមទាំងមូលនឹងត្រូវប្រគល់ នៅពេលសមាជិកម្នាក់ដាក់ស្នើភារកិច្ច",
+  "dialog.assignment.turnIn.messages": "សារ៖ {{count}}",
   "dialog.assignment.task.noProject": "សូមបន្ថែមគម្រោងដើម្បីចាប់ផ្តើមភារកិច្ចនៅក្នុងនោះ",
   "dialog.assignment.turnIn": "ប្រគល់",
   "dialog.assignment.turnedIn": "បានប្រគល់ហើយ",
+  "dialog.assignment.ready.names": "រួចរាល់៖ {{names}}",
+  "dialog.assignment.ready.waitingOn": "មិនទាន់រួចរាល់៖ {{names}}",
+  "dialog.assignment.ready.last": "អ្នកជាមនុស្សចុងក្រោយ ដូច្នេះវានឹងប្រគល់កិច្ចការជំនួស {{group}}។",
+  "dialog.assignment.ready.said": "អ្នករួចរាល់ហើយ។ កិច្ចការនឹងត្រូវប្រគល់ នៅពេលគ្រប់គ្នាក្នុងក្រុមរបស់អ្នករួចរាល់។",
   "dialog.assignment.turnIn.confirm": "ប្រគល់កិច្ចការនេះមែនទេ? គ្រូរបស់អ្នកអាចពិនិត្យវាបាន នៅពេលវាត្រូវបានប្រគល់។",
   "dialog.assignment.turnIn.confirm.named": "ប្រគល់កិច្ចការនេះមែនទេ? {{name}} អាចពិនិត្យវាបាន នៅពេលវាត្រូវបានប្រគល់។",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1333,6 +1340,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "ប្រគល់ការជជែក — មិនដាក់ស្នើភារកិច្ចទេ។",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "ប្រគល់កិច្ចការ — គ្រូរបស់អ្នកអាចពិនិត្យវាបាន នៅពេលវាត្រូវបានប្រគល់។",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "ប្រគល់កិច្ចការ — នឹងត្រូវប្រគល់ជំនួសក្រុមរបស់អ្នក នៅពេលគ្រប់គ្នារួចរាល់។",
   "groupChat.preview.loading": "កំពុងបើកឯកសារយោង…",
   "groupChat.preview.failed": "មិនអាចបង្ហាញឯកសារយោងនេះបានទេ។",
   "groupChat.preview.unavailable": "អ្នកលែងអាចចូលមើលឯកសារយោងនេះបានទៀតហើយ។",

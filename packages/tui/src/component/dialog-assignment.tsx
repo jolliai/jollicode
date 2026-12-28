@@ -16,10 +16,12 @@
 
 import { Jolli } from "@opencode-ai/schema/jolli"
 import {
+  chatsToSubmitOf,
   chatsWithTurnIn,
   isParticipation,
   firstHandInAction,
   frozenShares,
+  goesInWhole,
   holdsChats,
   openOptionalTasks,
   submitsWithTurnIn,
@@ -28,7 +30,16 @@ import {
   taskStandingOf,
   type TaskStandingKind,
 } from "@opencode-ai/core/jolli/assignment-actions"
-import { taskDraftOf, toRead, turnInHandIn } from "@opencode-ai/core/jolli/assignment"
+import { taskDraftOf, toRead, turnInGroup, turnInHandIn } from "@opencode-ai/core/jolli/assignment"
+import {
+  groupReadyLines,
+  READY_UNKNOWN,
+  readyMessage,
+  readyOnlyMessage,
+  readyTooLate,
+  readyTooLateMessage,
+  WORK_LEFT,
+} from "@opencode-ai/core/jolli/group-ready"
 import { parseGroupChatID } from "@opencode-ai/core/jolli/org-scoped-id"
 import { isJolliOriginAllowed } from "@opencode-ai/core/jolli/origin"
 import { Schema } from "effect"
@@ -83,8 +94,16 @@ export function taskStatus(task: Jolli.AssignmentTask, at: (instant: string) => 
       : STANDING[standing.kind]
   const when = task.handedInAt ? `${label} ${at(task.handedInAt)}` : label
   // At a task that takes several chats: how many are handed in, which says the task is still to be submitted.
-  const chats = task.handedInChats?.length
-  const words = chats ? `${when} · ${chats} ${chats === 1 ? "chat" : "chats"} handed in` : when
+  // At one that takes every chat, that submitting it hands in all of them, said before the first is begun.
+  const count = task.handedInChats?.length
+  const chats = goesInWhole(task)
+    ? task.groupChatID === undefined
+      ? "All your chats go in when you submit"
+      : "The whole group's chats go in when one of you submits"
+    : count
+      ? `${count} ${count === 1 ? "chat" : "chats"} handed in`
+      : undefined
+  const words = chats ? `${when} · ${chats}` : when
   return standing.optional ? `Optional · ${words}` : words
 }
 
@@ -98,7 +117,7 @@ export function anotherSession(task: Pick<Jolli.AssignmentTask, "title" | "name"
 /** What the student does before the turn-in, where the list of tasks alone doesn't show it. */
 const FIRST_HAND_IN = {
   reflect:
-    "Some tasks have chats handed in but also ask for a reflection. Submit them before turning in this assignment: ask for it in one of their chats.",
+    "Some tasks have chats to submit but also ask for a reflection. Submit them before turning in this assignment: ask for it in one of their chats.",
   submit:
     "Some optional tasks have chats handed in but aren't submitted. Submit at least one before turning in this assignment: ask for it in one of its chats.",
   participate:
@@ -106,15 +125,19 @@ const FIRST_HAND_IN = {
   "hand-in": "Hand in at least one optional task before turning in this assignment.",
 } as const satisfies Record<NonNullable<ReturnType<typeof firstHandInAction>>, string>
 
-/** What the Turn in row says of the tasks: which are in, how many it submits itself, and the optional ones left out. */
-export function turnInDescription(assignment: Pick<Jolli.Assignment, "tasks" | "tasksTotal">) {
-  const submits = assignment.tasks.filter(submitsWithTurnIn).length
+/**
+ * What the Turn in row says of the tasks: which are in, how many it submits itself, and the optional ones left out. Or,
+ * while others in the student's group still have to say they're ready, when it is turned in.
+ */
+export function turnInDescription(assignment: Pick<Jolli.Assignment, "tasks" | "tasksTotal" | "group">) {
+  if (assignment.group?.ready?.confirm.turnsIn === false) return "Turns it in for your group once everyone is ready"
+  const submits = assignment.tasks.filter(submitsWithTurnIn)
   const optional = openOptionalTasks(assignment)
   const skipped = optional.length
   const left = `${skipped} optional ${skipped === 1 ? "isn't" : "aren't"} ${optional.some(holdsChats) ? "submitted" : "handed in"}`
-  if (submits > 0)
+  if (submits.length > 0)
     return [
-      `Also submits ${submits} ${submits === 1 ? "task" : "tasks"} with the chats handed in`,
+      `Also submits ${submits.length} ${submits.length === 1 ? "task" : "tasks"} with ${submits.some((task) => task.everyChat) ? "their chats" : "the chats handed in"}`,
       ...(skipped > 0 ? [left] : []),
     ].join(" · ")
   if (skipped === 0) return "Every task is handed in"
@@ -143,9 +166,9 @@ export function submitsLine(
           ]
         : []),
     ]
-    const going = (task.handedInChats ?? []).map((chat) =>
-      chat.byName ? `${chat.byName}'s chat` : quotedTitle(chat.title),
-    )
+    const going = chatsToSubmitOf(task).map((chat) => (chat.byName ? `${chat.byName}'s chat` : quotedTitle(chat.title)))
+    if (task.everyChat)
+      return `${taskMention(task)} with every chat ${assignment.group ? "your group" : "you"} started from it, ${assignment.group ? "shared with the group or not" : "handed in or not"}: ${chats} ${chats === 1 ? "chat" : "chats"}${named(going)}, ${messagesOf(task)}`
     return `${taskMention(task)} with ${chats} ${chats === 1 ? "chat" : "chats"}${named(going)}${out.length > 0 ? `, leaving out ${out.join(" and ")}` : ""}`
   })
   const frozen = submits.flatMap(frozenShares)
@@ -160,6 +183,80 @@ export function submitsLine(
       : []),
     ...(submits.some((task) => task.submitMakesSummary) ? ["An AI summary of each chat is made afterwards."] : []),
   ].join(" ")
+}
+
+/** What the student is asked before turning in: what it does, what it submits with it, and what it leaves out. */
+export function turnInConfirmation(
+  assignment: Jolli.Assignment,
+  titleOf: (sessionID: string) => string | undefined = () => undefined,
+) {
+  const ready = assignment.group?.ready
+  const who = assignment.group && ready ? groupReadyLines(assignment.group, ready) : []
+  // One who isn't the last in their group only says they're ready: nothing is submitted, or left out, by it.
+  if (ready?.confirm.turnsIn === false) return [who.join(". "), ...(ready.workLeft ? [WORK_LEFT] : [])].join(" ")
+  const skipped = openOptionalTasks(assignment)
+  const submits = submitsLine(assignment, titleOf)
+  return [
+    ...who.map((line) => `${line}.`),
+    `${assignment.authorName ?? "Your teacher"} can review it once it's turned in. You can't hand in more unless they reopen it.`,
+    ...(submits ? [submits] : []),
+    ...(skipped.length > 0
+      ? [
+          `Optional, not ${skipped.some(holdsChats) ? "submitted" : "handed in"}: ${skipped.map(taskMention).join("; ")}. Turning in now leaves them out.`,
+        ]
+      : []),
+  ].join(" ")
+}
+
+/**
+ * What a student who has said they're ready is told while others in their group haven't; undefined otherwise, and once
+ * the assignment can't be turned in any more.
+ */
+export function waitingLine(assignment: Pick<Jolli.Assignment, "title" | "readyToTurnIn" | "group">) {
+  const ready = assignment.group?.ready
+  if (!assignment.readyToTurnIn || !ready?.said || ready.waitingOn.length === 0) return undefined
+  return [
+    readyMessage(assignment.title, ready.waitingOn),
+    "You can take that back on the web until then.",
+    ...(ready.workLeft ? [WORK_LEFT] : []),
+  ].join(" ")
+}
+
+/**
+ * What the dialog says under the tasks: how a group's turn-in stands, or what the student does before turning in. The
+ * last member is told that the others are ready when work still holds the turn-in up, as no Turn in row is there to say.
+ */
+export function footerLine(assignment: Jolli.Assignment) {
+  if (assignment.group?.readyUnknown) return READY_UNKNOWN
+  if (readyTooLate(assignment)) return readyTooLateMessage(assignment.title)
+  const waiting = waitingLine(assignment)
+  if (waiting) return waiting
+  const action = firstHandInAction(assignment)
+  const hint = action && FIRST_HAND_IN[action]
+  const ready = assignment.group?.ready
+  if (!assignment.group || !ready?.workLeft || ready.waitingOn.length > 0 || ready.ready.length === 0) return hint
+  return [...groupReadyLines(assignment.group, ready).map((line) => `${line}.`), hint ?? WORK_LEFT].join(" ")
+}
+
+/**
+ * What the student is told once a turn-in went through. Only an assignment that reads as turned in is said to be: at a
+ * group's work it may be that no more than their word was kept.
+ */
+export function turnInOutcome(assignment: Pick<Jolli.Assignment, "title" | "turnedIn" | "readyToTurnIn" | "group">) {
+  if (assignment.turnedIn) return { message: `Turned in ${assignment.title}.`, variant: "success" as const }
+  const waiting = waitingLine(assignment)
+  if (waiting) return { message: waiting, variant: "success" as const, duration: 8000 }
+  return {
+    message: readyTooLate(assignment) ? readyTooLateMessage(assignment.title) : readyOnlyMessage(assignment.title),
+    variant: "warning" as const,
+    duration: 8000,
+  }
+}
+
+/** What the chats a submit takes hold together: "140 messages". */
+function messagesOf(task: Jolli.AssignmentTask) {
+  const count = chatsToSubmitOf(task).reduce((total, chat) => total + (chat.messageCount ?? 0), 0)
+  return `${count} ${count === 1 ? "message" : "messages"}`
 }
 
 function quotedTitle(title: string | null | undefined) {
@@ -263,10 +360,9 @@ export function DialogAssignmentTasks(props: { courseId: string; assignmentId: s
   /** The folder this terminal works in: where a task's session can be continued, and a new one starts. */
   const here = () => sync.path.directory || sdk.directory
 
-  const firstHandIn = createMemo(() => {
+  const footer = createMemo(() => {
     const found = assignment()
-    const action = found && firstHandInAction(found)
-    return action && FIRST_HAND_IN[action]
+    return found && footerLine(found)
   })
 
   const options = createMemo(() => {
@@ -311,15 +407,17 @@ export function DialogAssignmentTasks(props: { courseId: string; assignmentId: s
           : []),
       ]
     })
-    const turnIn = found.readyToTurnIn
-      ? [
-          {
-            value: { kind: "turn-in" } as TaskChoice,
-            title: "Turn in",
-            description: turnInDescription(found),
-          },
-        ]
-      : []
+    const turnIn =
+      found.readyToTurnIn && !waitingLine(found)
+        ? [
+            {
+              value: { kind: "turn-in" } as TaskChoice,
+              title: "Turn in",
+              description: turnInDescription(found),
+              descriptionBelow: true,
+            },
+          ]
+        : []
     return [...tasks, ...turnIn]
   })
 
@@ -434,31 +532,26 @@ export function DialogAssignmentTasks(props: { courseId: string; assignmentId: s
    * confirmation says what it means, and their answer is the approval.
    */
   const turnIn = async (found: Jolli.Assignment) => {
-    const skipped = openOptionalTasks(found)
-    const submits = submitsLine(found, (sessionID) => sync.session.get(sessionID)?.title)
     const ok = await DialogConfirm.show(
       dialog,
       `Turn in ${found.title}?`,
-      [
-        `${found.authorName ?? "Your teacher"} can review it once it's turned in. You can't hand in more unless they reopen it.`,
-        ...(submits ? [submits] : []),
-        ...(skipped.length > 0
-          ? [
-              `Optional, not ${skipped.some(holdsChats) ? "submitted" : "handed in"}: ${skipped.map(taskMention).join("; ")}. Turning in now leaves them out.`,
-            ]
-          : []),
-      ].join(" "),
+      turnInConfirmation(found, (sessionID) => sync.session.get(sessionID)?.title),
     )
     if (!ok) return
     const answer = toRead(
       (
         await sdk.client.jolli
-          .turnIn({ courseId: props.courseId, assignmentId: props.assignmentId, handIn: turnInHandIn(found) })
+          .turnIn({
+            courseId: props.courseId,
+            assignmentId: props.assignmentId,
+            handIn: turnInHandIn(found),
+            expectedGroup: turnInGroup(found),
+          })
           .catch(() => undefined)
       )?.data,
     )
     if (answer.status === "ok") {
-      toast.show({ message: `Turned in ${found.title}.`, variant: "success" })
+      toast.show(turnInOutcome(answer.assignment))
       return
     }
     toast.show({
@@ -473,7 +566,7 @@ export function DialogAssignmentTasks(props: { courseId: string; assignmentId: s
       title={titleOf(assignment())}
       options={options()}
       showDisabled
-      footer={firstHandIn() ? <text fg={theme.textMuted}>{firstHandIn()}</text> : undefined}
+      footer={footer() ? <text fg={theme.textMuted}>{footer()}</text> : undefined}
       emptyView={
         <box paddingLeft={4} paddingRight={4}>
           <text fg={theme.textMuted}>{read.loading ? "Loading the assignment…" : failure()}</text>

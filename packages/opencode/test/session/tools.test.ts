@@ -797,7 +797,7 @@ describe("the hand-in tools", () => {
   })
 
   /** The assignment of `TASK`: a participation task unless it asks for the chat, and one chat unless it takes several. */
-  const assignmentOf = (task: { transcript: boolean; chatsHandedIn?: "several" }): StudentAssignment => ({
+  const assignmentOf = (task: { transcript: boolean; chatsHandedIn?: "several" | "every" }): StudentAssignment => ({
     id: 40,
     courseId: 7,
     title: "Practice",
@@ -923,13 +923,14 @@ describe("the hand-in tools", () => {
         current: () => Effect.succeed(credential),
         request: () => Effect.succeed(undefined),
       })
-      const offered = (chatsHandedIn?: "several") =>
+      const offered = (chatsHandedIn?: "several" | "every") =>
         Effect.gen(function* () {
           JolliAssignmentCache.keep("a", "7", assignmentOf({ transcript: true, chatsHandedIn }), Date.now())
           return Object.keys((yield* resolveFor(metadata, []).pipe(Effect.provide(signedIn))).tools).sort()
         })
 
       expect(yield* offered("several")).toEqual(["jolli_hand_in_chat", "jolli_submit_task"])
+      expect(yield* offered("every")).toEqual(["jolli_hand_in_chat", "jolli_submit_task"])
       expect(yield* offered()).toEqual(["jolli_submit_task"])
     }),
   )

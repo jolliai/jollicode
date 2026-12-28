@@ -1317,9 +1317,16 @@ export const dict = {
   "dialog.assignment.task.restart": "ເລີ່ມໃໝ່",
   "dialog.assignment.task.newChat": "ການສົນທະນາໃໝ່",
   "dialog.assignment.task.chatsHandedIn": "ການສົນທະນາທີ່ສົ່ງແລ້ວ: {{count}}",
+  "dialog.assignment.task.everyChat": "ການສົນທະນາທັງໝົດຂອງເຈົ້າຈະຖືກສົ່ງ ເມື່ອເຈົ້າສົ່ງໜ້າວຽກ",
+  "dialog.assignment.task.everyChatGroup": "ການສົນທະນາຂອງໝົດກຸ່ມຈະຖືກສົ່ງ ເມື່ອຄົນໜຶ່ງໃນພວກເຈົ້າສົ່ງໜ້າວຽກ",
+  "dialog.assignment.turnIn.messages": "ຂໍ້ຄວາມ: {{count}}",
   "dialog.assignment.task.noProject": "ເພີ່ມໂປຣເຈັກເພື່ອເລີ່ມໜ້າວຽກ",
   "dialog.assignment.turnIn": "ສົ່ງ",
   "dialog.assignment.turnedIn": "ສົ່ງແລ້ວ",
+  "dialog.assignment.ready.names": "ພ້ອມແລ້ວ: {{names}}",
+  "dialog.assignment.ready.waitingOn": "ຍັງບໍ່ທັນພ້ອມ: {{names}}",
+  "dialog.assignment.ready.last": "ທ່ານເປັນຄົນສຸດທ້າຍ, ສະນັ້ນນີ້ຈະສົ່ງວຽກໃນນາມ {{group}}.",
+  "dialog.assignment.ready.said": "ທ່ານພ້ອມແລ້ວ. ວຽກຈະຖືກສົ່ງເມື່ອທຸກຄົນໃນກຸ່ມຂອງທ່ານພ້ອມ.",
   "dialog.assignment.turnIn.confirm": "ສົ່ງວຽກມອບໝາຍນີ້ບໍ? ອາຈານຂອງທ່ານສາມາດກວດໄດ້ເມື່ອສົ່ງແລ້ວ.",
   "dialog.assignment.turnIn.confirm.named": "ສົ່ງວຽກມອບໝາຍນີ້ບໍ? {{name}} ສາມາດກວດໄດ້ເມື່ອສົ່ງແລ້ວ.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1327,6 +1334,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "ສົ່ງການສົນທະນາ — ບໍ່ໄດ້ສົ່ງໜ້າວຽກ.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "ສົ່ງວຽກມອບໝາຍ — ອາຈານຂອງທ່ານສາມາດກວດໄດ້ເມື່ອສົ່ງແລ້ວ.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "ສົ່ງວຽກມອບໝາຍ — ຈະຖືກສົ່ງໃນນາມກຸ່ມຂອງທ່ານ ເມື່ອທຸກຄົນພ້ອມແລ້ວ.",
   "groupChat.preview.loading": "ກຳລັງເປີດແຫຼ່ງອ້າງອີງ…",
   "groupChat.preview.failed": "ບໍ່ສາມາດສະແດງແຫຼ່ງອ້າງອີງນີ້ໄດ້.",
   "groupChat.preview.unavailable": "ທ່ານບໍ່ສາມາດເຂົ້າເຖິງແຫຼ່ງອ້າງອີງນີ້ໄດ້ອີກຕໍ່ໄປ.",

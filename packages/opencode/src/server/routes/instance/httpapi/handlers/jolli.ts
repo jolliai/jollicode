@@ -544,7 +544,10 @@ export const jolliHandlers = HttpApiBuilder.group(RootHttpApi, "jolli", (handler
 
     const turnIn = Effect.fn("JolliHttpApi.turnIn")(function* (ctx: {
       params: { courseId: string; assignmentId: string }
-      payload: { readonly handIn: readonly Jolli.AssignmentTurnInTask[] } | void
+      payload: {
+        readonly handIn: readonly Jolli.AssignmentTurnInTask[]
+        readonly expectedGroup?: Jolli.AssignmentExpectedGroup
+      } | void
     }) {
       const target = yield* assignmentTarget(ctx.params)
       if (!target) return UNREACHABLE_ASSIGNMENT
@@ -554,9 +557,15 @@ export const jolliHandlers = HttpApiBuilder.group(RootHttpApi, "jolli", (handler
         assignmentId: Number(ctx.params.assignmentId),
         // ⚠ AS THE STUDENT WAS SHOWN THEM, NEVER READ AGAIN HERE: a chat handed in since would go in unseen.
         handIn: ctx.payload?.handIn,
+        expectedGroup: ctx.payload?.expectedGroup,
       }).pipe(
         Effect.tap((read) =>
-          Effect.sync(() => JolliAssignmentCache.turnedIn(request.identity, ctx.params.courseId, read, Date.now())),
+          Effect.sync(() =>
+            // A group member's word that they're ready may leave the work not turned in: it stays on the list.
+            read.progress.turnedInAt === null
+              ? JolliAssignmentCache.keep(request.identity, ctx.params.courseId, read, Date.now())
+              : JolliAssignmentCache.turnedIn(request.identity, ctx.params.courseId, read, Date.now()),
+          ),
         ),
         Effect.flatMap((read) => answerFor(course, read, request)),
         /**

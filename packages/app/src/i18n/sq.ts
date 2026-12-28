@@ -1336,9 +1336,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Rinis",
   "dialog.assignment.task.newChat": "Bisedë e re",
   "dialog.assignment.task.chatsHandedIn": "Biseda të dorëzuara: {{count}}",
+  "dialog.assignment.task.everyChat": "Të gjitha bisedat e tua dorëzohen kur dorëzon ushtrimin",
+  "dialog.assignment.task.everyChatGroup": "Bisedat e gjithë grupit dorëzohen kur njëri prej jush dorëzon ushtrimin",
+  "dialog.assignment.turnIn.messages": "Mesazhe: {{count}}",
   "dialog.assignment.task.noProject": "Shto një projekt për të nisur një ushtrim",
   "dialog.assignment.turnIn": "Dorëzo",
   "dialog.assignment.turnedIn": "Dorëzuar",
+  "dialog.assignment.ready.names": "Gati: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Ende jo gati: {{names}}",
+  "dialog.assignment.ready.last": "Mungon vetëm ti, prandaj kjo e dorëzon për {{group}}.",
+  "dialog.assignment.ready.said": "Je gati. Detyra dorëzohet kur të gjithë në grupin tënd të jenë gati.",
   "dialog.assignment.turnIn.confirm": "Ta dorëzosh këtë detyrë? Mësuesi yt mund ta shqyrtojë pasi të dorëzohet.",
   "dialog.assignment.turnIn.confirm.named": "Ta dorëzosh këtë detyrë? {{name}} mund ta shqyrtojë pasi të dorëzohet.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1346,6 +1353,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Dorëzo bisedën — nuk e dorëzon ushtrimin.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Dorëzo detyrën — mësuesi yt mund ta shqyrtojë pasi të dorëzohet.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Dorëzo detyrën — dorëzohet për grupin tënd kur të gjithë të jenë gati.",
   "groupChat.preview.loading": "Po hapet referenca…",
   "groupChat.preview.failed": "Kjo referencë nuk mund të shfaqej.",
   "groupChat.preview.unavailable": "Kjo referencë nuk është më e disponueshme për ty.",

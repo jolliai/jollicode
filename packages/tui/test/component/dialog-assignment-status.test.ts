@@ -2,11 +2,15 @@ import { expect, test } from "bun:test"
 import type { Jolli } from "@opencode-ai/schema/jolli"
 import {
   anotherSession,
+  footerLine,
   submitsLine,
   taskCount,
   taskStatus,
   titleOf,
+  turnInConfirmation,
   turnInDescription,
+  turnInOutcome,
+  waitingLine,
 } from "../../src/component/dialog-assignment"
 
 function task(overrides: Partial<Jolli.AssignmentTask> = {}): Jolli.AssignmentTask {
@@ -81,6 +85,16 @@ test("says how many chats are handed in at a task that takes several, and offers
     "Handed in 2026-10-21 · 2 chats handed in",
   )
 
+  // One that takes every chat says so before the first is begun, and whose, not how many are handed in.
+  const every = { ...several, everyChat: true as const }
+  expect(taskStatus(every, when)).toBe("Not started · All your chats go in when you submit")
+  expect(taskStatus({ ...every, handedInChats: [chat], groupChatID: null }, when)).toBe(
+    "Not started · The whole group's chats go in when one of you submits",
+  )
+  expect(taskStatus({ ...every, handedInChats: [chat, chat], handedInAt: "2026-10-21T10:00:00Z" }, when)).toBe(
+    "Handed in 2026-10-21 · 2 chats handed in",
+  )
+
   expect(anotherSession(several)).toEqual({
     title: "New chat · Task 1 · CS 310 Lab Assistant",
     description: "Start another chat for this task",
@@ -128,6 +142,39 @@ test("says which tasks turning in submits, and the messages it leaves out", () =
   expect(submitsLine({ tasks: [handed, optional] })).toBeUndefined()
   expect(submitsLine({ tasks: [handed, several, { ...several, title: "Task 4", handedInChats: [chat] }] })).toBe(
     "This also submits Task 2 (CS 310 Lab Assistant) with 2 chats, leaving out 12 newer messages; Task 4 (CS 310 Lab Assistant) with 1 chat.",
+  )
+})
+
+test("says that turning in submits every chat of a task that takes them all, and how much they hold", () => {
+  const chat = {
+    sessionID: "ses_a",
+    attemptId: 2,
+    throughSeq: 20,
+    handedInAt: "2026-10-20T10:00:00Z",
+    title: "Fix insert",
+    messageCount: 4,
+    newerMessages: 0,
+  }
+  const every = task({ chatsHandedIn: "several", everyChat: true, handedInChats: [], chatsToSubmit: [chat] })
+  const bens = { ...chat, sessionID: null, title: null, byName: "Ben", messageCount: 6 }
+
+  expect(turnInDescription({ tasks: [every], tasksTotal: 1 })).toBe("Also submits 1 task with their chats")
+  expect(submitsLine({ tasks: [every] })).toBe(
+    "This also submits Task 1 (CS 310 Lab Assistant) with every chat you started from it, handed in or not: 1 chat (“Fix insert”), 4 messages.",
+  )
+  expect(
+    submitsLine({
+      tasks: [
+        {
+          ...every,
+          chatsToSubmit: [chat, bens],
+          sharedCards: [{ sessionID: "ses_a", state: "frozen", frozenAt: "2026-10-22T09:30:00Z" }],
+        },
+      ],
+      group: { name: "Team 5", members: ["Ana", "Ben"] },
+    }),
+  ).toBe(
+    "This also submits Task 1 (CS 310 Lab Assistant) with every chat your group started from it, shared with the group or not: 2 chats (“Fix insert”, Ben's chat), 10 messages. What was written in the group chat, and the sessions shared there, go in too.",
   )
 })
 
@@ -228,4 +275,128 @@ test("at group work, says who handed a task in, and names the group in the title
     "Lab 3 · Team 3: Ana, Ben",
   )
   expect(titleOf(undefined)).toBe("Assignment")
+})
+
+test("at a group's work that waits for every member, says whose word is left and what turning in does", () => {
+  const team = (ready: { said: boolean; ready: string[]; waitingOn: string[] }): Jolli.Assignment => ({
+    id: "40",
+    courseId: "7",
+    courseCode: "CS 310",
+    title: "Lab 4",
+    description: "",
+    dueAt: null,
+    stopAtDue: false,
+    authorName: "Prof. Okafor",
+    tasksHandedIn: 0,
+    tasksTotal: 0,
+    turnedIn: false,
+    readyToTurnIn: true,
+    tasks: [task({ optional: true })],
+    group: {
+      name: "Team 5",
+      members: ["Ana", "Ben", "Cy"],
+      ready: { ...ready, confirm: { id: 5, memberIds: [1, 2, 3], turnsIn: ready.waitingOn.length === 0 } },
+    },
+  })
+
+  const first = team({ said: false, ready: ["Ben"], waitingOn: ["Cy"] })
+  expect(turnInDescription(first)).toBe("Turns it in for your group once everyone is ready")
+  // Nothing is submitted or left out by it, so nothing is said of the tasks.
+  expect(turnInConfirmation(first)).toBe(
+    "Ready: Ben · Not yet: Cy. This says you're ready. It's turned in for Team 5 once Cy says ready too.",
+  )
+  expect(waitingLine(first)).toBeUndefined()
+
+  const last = team({ said: false, ready: ["Ben", "Cy"], waitingOn: [] })
+  expect(turnInConfirmation(last)).toStartWith(
+    "Ready: Ben, Cy · you're the last one. Prof. Okafor can review it once it's turned in.",
+  )
+  expect(turnInConfirmation(last)).toContain("Optional, not handed in: Task 1")
+
+  const said = team({ said: true, ready: ["Ben"], waitingOn: ["Cy"] })
+  expect(waitingLine(said)).toBe(
+    "You're ready. Lab 4 is turned in once Cy says ready too. You can take that back on the web until then.",
+  )
+  expect(waitingLine({ ...said, readyToTurnIn: false })).toBeUndefined()
+
+  // Only an assignment that reads as turned in is said to be.
+  expect(turnInOutcome({ ...last, turnedIn: true, readyToTurnIn: false })).toEqual({
+    message: "Turned in Lab 4.",
+    variant: "success",
+  })
+  expect(turnInOutcome(said).message).toStartWith("You're ready. Lab 4 is turned in once Cy says ready too.")
+  expect(turnInOutcome(said)).toMatchObject({ variant: "success", duration: 8000 })
+  // It closed meanwhile: no one left can say they're ready.
+  expect(turnInOutcome({ ...said, readyToTurnIn: false })).toMatchObject({
+    message:
+      "You're marked as ready, but Lab 4 isn't turned in, and it isn't taking submissions now. Ask your teacher.",
+    variant: "warning",
+  })
+  // Or who the student is couldn't be read.
+  expect(
+    turnInOutcome({ ...said, readyToTurnIn: false, group: { name: "Team 5", members: ["Ana", "Ben", "Cy"] } }),
+  ).toMatchObject({
+    message: "You're marked as ready, but Lab 4 isn't turned in. Check on the web who still has to say so.",
+    variant: "warning",
+  })
+})
+
+test("under a group's tasks, says how the turn-in stands where no Turn in row does", () => {
+  const team = (
+    ready: { said: boolean; ready: string[]; waitingOn: string[]; workLeft?: true } | undefined,
+    overrides: Partial<Jolli.Assignment> = {},
+  ): Jolli.Assignment => ({
+    id: "40",
+    courseId: "7",
+    courseCode: "CS 310",
+    title: "Lab 4",
+    description: "",
+    dueAt: null,
+    stopAtDue: false,
+    authorName: null,
+    tasksHandedIn: 0,
+    tasksTotal: 1,
+    turnedIn: false,
+    readyToTurnIn: false,
+    tasks: [task()],
+    group: {
+      name: "Team 5",
+      members: ["Ana", "Ben", "Cy"],
+      ...(ready
+        ? { ready: { ...ready, confirm: { id: 5, memberIds: [1, 2, 3], turnsIn: ready.waitingOn.length === 0 } } }
+        : { readyUnknown: true as const }),
+    },
+    ...overrides,
+  })
+  const left = "There is still work to submit before it can be turned in."
+
+  // The others wait for the last member, whose Turn in row is gone until the work is in.
+  const last = team({ said: false, ready: ["Ben", "Cy"], waitingOn: [], workLeft: true })
+  expect(footerLine(last)).toBe(`Ready: Ben, Cy · you're the last one. ${left}`)
+  // Where what to do first is known, that is said instead.
+  expect(footerLine({ ...last, tasks: [task({ optional: true })] })).toBe(
+    "Ready: Ben, Cy · you're the last one. Hand in at least one optional task before turning in this assignment.",
+  )
+  // With the work in, the Turn in row says the rest.
+  expect(
+    footerLine(team({ said: false, ready: ["Ben", "Cy"], waitingOn: [] }, { readyToTurnIn: true })),
+  ).toBeUndefined()
+
+  // An earlier member can say they're ready, so isn't asked for work first, but hears that some is left.
+  const first = team({ said: false, ready: [], waitingOn: ["Ben", "Cy"], workLeft: true }, { readyToTurnIn: true })
+  expect(footerLine({ ...first, tasks: [task({ optional: true })] })).toBeUndefined()
+  expect(turnInConfirmation(first)).toEndWith(`once Ben and Cy say ready too. ${left}`)
+  const said = team({ said: true, ready: [], waitingOn: ["Ben", "Cy"], workLeft: true }, { readyToTurnIn: true })
+  expect(footerLine(said)).toBe(
+    `You're ready. Lab 4 is turned in once Ben and Cy say ready too. You can take that back on the web until then. ${left}`,
+  )
+
+  // Closed before the others were ready, it no longer waits for them.
+  expect(footerLine(team({ said: true, ready: [], waitingOn: ["Ben", "Cy"] }))).toBe(
+    "You're marked as ready, but Lab 4 isn't turned in, and it isn't taking submissions now. Ask your teacher.",
+  )
+
+  expect(footerLine(team(undefined))).toBe(
+    "Couldn't check who in your group is ready. Try again in a minute, or turn it in on the web.",
+  )
 })

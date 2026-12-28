@@ -1324,9 +1324,16 @@ export const dict: Record<string, string> = {
   "dialog.assignment.task.restart": "යළි අරඹන්න",
   "dialog.assignment.task.newChat": "නව කතාබහක්",
   "dialog.assignment.task.chatsHandedIn": "භාර දුන් කතාබහ: {{count}}",
+  "dialog.assignment.task.everyChat": "ඔබ කාර්යය ඉදිරිපත් කරන විට ඔබේ සියලු කතාබහ භාර දෙනු ලැබේ",
+  "dialog.assignment.task.everyChatGroup": "ඔබෙන් කෙනෙක් කාර්යය ඉදිරිපත් කරන විට මුළු කණ්ඩායමේම කතාබහ භාර දෙනු ලැබේ",
+  "dialog.assignment.turnIn.messages": "පණිවිඩ: {{count}}",
   "dialog.assignment.task.noProject": "කාර්යයක් ආරම්භ කිරීමට ව්‍යාපෘතියක් එක් කරන්න",
   "dialog.assignment.turnIn": "භාර දෙන්න",
   "dialog.assignment.turnedIn": "භාර දෙන ලදී",
+  "dialog.assignment.ready.names": "සූදානම්: {{names}}",
+  "dialog.assignment.ready.waitingOn": "තවම සූදානම් නැත: {{names}}",
+  "dialog.assignment.ready.last": "ඉතිරිව සිටින්නේ ඔබ පමණි, එබැවින් මෙය {{group}} වෙනුවෙන් භාර දෙයි.",
+  "dialog.assignment.ready.said": "ඔබ සූදානම්. ඔබේ කණ්ඩායමේ සියලු දෙනා සූදානම් වූ විට පැවරුම භාර දෙනු ලැබේ.",
   "dialog.assignment.turnIn.confirm": "මෙම පැවරුම භාර දෙන්නද? භාර දුන් පසු ඔබේ ගුරුවරයාට එය සමාලෝචනය කළ හැක.",
   "dialog.assignment.turnIn.confirm.named": "මෙම පැවරුම භාර දෙන්නද? භාර දුන් පසු {{name}} හට එය සමාලෝචනය කළ හැක.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1334,6 +1341,8 @@ export const dict: Record<string, string> = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "කතාබහ භාර දෙන්න — කාර්යය ඉදිරිපත් නොකෙරේ.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "පැවරුම භාර දෙන්න — භාර දුන් පසු ඔබේ ගුරුවරයාට එය සමාලෝචනය කළ හැක.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "පැවරුම භාර දෙන්න — සියලු දෙනා සූදානම් වූ විට ඔබේ කණ්ඩායම වෙනුවෙන් භාර දෙනු ලැබේ.",
   "groupChat.preview.loading": "යොමුව විවෘත කරමින්…",
   "groupChat.preview.failed": "මෙම යොමුව පෙන්විය නොහැකි විය.",
   "groupChat.preview.unavailable": "මෙම යොමුව තවදුරටත් ඔබට ලබා ගත නොහැක.",

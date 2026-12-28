@@ -1344,9 +1344,17 @@ export const dict = {
   "dialog.assignment.task.restart": "Opnieuw beginnen",
   "dialog.assignment.task.newChat": "Nieuwe chat",
   "dialog.assignment.task.chatsHandedIn": "Ingeleverde chats: {{count}}",
+  "dialog.assignment.task.everyChat": "Al je chats worden ingeleverd als je de taak inlevert",
+  "dialog.assignment.task.everyChatGroup":
+    "De chats van de hele groep worden ingeleverd zodra een van jullie de taak inlevert",
+  "dialog.assignment.turnIn.messages": "Berichten: {{count}}",
   "dialog.assignment.task.noProject": "Voeg een project toe om een taak in te starten",
   "dialog.assignment.turnIn": "Inleveren",
   "dialog.assignment.turnedIn": "Ingeleverd",
+  "dialog.assignment.ready.names": "Klaar: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Nog niet klaar: {{names}}",
+  "dialog.assignment.ready.last": "Jij bent de laatste, dus hiermee wordt de opdracht ingeleverd voor {{group}}.",
+  "dialog.assignment.ready.said": "Je bent klaar. De opdracht wordt ingeleverd zodra iedereen in je groep klaar is.",
   "dialog.assignment.turnIn.confirm":
     "Deze opdracht inleveren? Je docent kan de opdracht beoordelen zodra die is ingeleverd.",
   "dialog.assignment.turnIn.confirm.named":
@@ -1356,6 +1364,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Chat inleveren — levert de taak niet in.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Opdracht inleveren — je docent kan de opdracht beoordelen zodra die is ingeleverd.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Opdracht inleveren — wordt voor je groep ingeleverd zodra iedereen klaar is.",
   "groupChat.preview.loading": "Bron wordt geopend…",
   "groupChat.preview.failed": "Deze bron kan niet worden weergegeven.",
   "groupChat.preview.unavailable": "Deze bron is niet meer voor je beschikbaar.",
