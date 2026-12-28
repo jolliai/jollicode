@@ -23,6 +23,7 @@ import {
   frozenShares,
   goesInWhole,
   holdsChats,
+  everyChatTasks,
   openOptionalTasks,
   submitsWithTurnIn,
   taskActionsOf,
@@ -33,6 +34,7 @@ import {
 import { taskDraftOf, toRead, turnInGroup, turnInHandIn } from "@opencode-ai/core/jolli/assignment"
 import {
   groupReadyLines,
+  groupTurnInLines,
   READY_UNKNOWN,
   readyMessage,
   readyOnlyMessage,
@@ -171,10 +173,14 @@ export function submitsLine(
       return `${taskMention(task)} with every chat ${assignment.group ? "your group" : "you"} started from it, ${assignment.group ? "shared with the group or not" : "handed in or not"}: ${chats} ${chats === 1 ? "chat" : "chats"}${named(going)}, ${messagesOf(task)}`
     return `${taskMention(task)} with ${chats} ${chats === 1 ? "chat" : "chats"}${named(going)}${out.length > 0 ? `, leaving out ${out.join(" and ")}` : ""}`
   })
+  const projects = submits
+    .flatMap((task) => (task.everyChat ? chatsToSubmitOf(task) : []))
+    .flatMap((chat) => (chat.project ? [`${quotedTitle(chat.title) ?? "an untitled chat"}, ${chat.project}`] : []))
   const frozen = submits.flatMap(frozenShares)
   const [are, them] = frozen.length === 1 ? ["is", "it"] : ["are", "them"]
   return [
     `This also submits ${lines.join("; ")}.`,
+    ...(projects.length > 0 ? [`The project of each chat of yours goes in with it: ${projects.join("; ")}.`] : []),
     ...(assignment.group ? ["What was written in the group chat, and the sessions shared there, go in too."] : []),
     ...(frozen.length > 0
       ? [
@@ -191,13 +197,20 @@ export function turnInConfirmation(
   titleOf: (sessionID: string) => string | undefined = () => undefined,
 ) {
   const ready = assignment.group?.ready
-  const who = assignment.group && ready ? groupReadyLines(assignment.group, ready) : []
+  const who =
+    assignment.group && ready
+      ? groupTurnInLines(
+          assignment.group,
+          ready,
+          everyChatTasks(assignment).map((task) => task.title),
+        ).map((line) => (line.endsWith(".") ? line : `${line}.`))
+      : []
   // One who isn't the last in their group only says they're ready: nothing is submitted, or left out, by it.
-  if (ready?.confirm.turnsIn === false) return [who.join(". "), ...(ready.workLeft ? [WORK_LEFT] : [])].join(" ")
+  if (ready?.confirm.turnsIn === false) return [...who, ...(ready.workLeft ? [WORK_LEFT] : [])].join(" ")
   const skipped = openOptionalTasks(assignment)
   const submits = submitsLine(assignment, titleOf)
   return [
-    ...who.map((line) => `${line}.`),
+    ...who,
     `${assignment.authorName ?? "Your teacher"} can review it once it's turned in. You can't hand in more unless they reopen it.`,
     ...(submits ? [submits] : []),
     ...(skipped.length > 0

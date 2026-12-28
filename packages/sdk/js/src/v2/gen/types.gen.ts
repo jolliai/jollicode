@@ -4297,8 +4297,10 @@ export type JolliAssignmentHandedInChat = {
   title: string | null
   messageCount: number | null
   newerMessages: number | null
+  othersSession?: true
   byName?: string
   lastActivityAt?: string
+  project?: string
 }
 
 export type JolliAssignmentSharedCard = {

@@ -22,11 +22,11 @@ import type {
   StudentAssignmentAgentPart,
   StudentAssignmentList,
   StudentAssignmentPart,
-  StudentHandedInChat,
   SubmitChatsPreview,
 } from "./api"
 import {
   chatsToSubmitOf,
+  everyChatTasks,
   isOptional,
   isParticipation,
   needsFirstHandIn,
@@ -36,7 +36,7 @@ import {
   submitsWithTurnIn,
   taskMention,
 } from "./assignment-actions"
-import { groupReadyLines, groupReadyOf, readyUnknown, WORK_LEFT } from "./group-ready"
+import { groupReadyOf, groupTurnInLines, readyUnknown, WORK_LEFT } from "./group-ready"
 import { groupChatWebUrl, orgScopedId, parseOrgScopedId } from "./org-scoped-id"
 
 // ── A task's session ─────────────────────────────────────────────────────────────────────────────
@@ -457,7 +457,7 @@ function sharedCardsOf(part: Pick<StudentAssignmentAgentPart, "myCards">) {
  * own named by its local session, a classmate's own at group work by whose it is alone.
  */
 function handedInChatOf(
-  chat: StudentHandedInChat,
+  chat: SubmitChatsPreview["chats"][number],
   part: StudentAssignmentAgentPart,
   viewerId: number | undefined,
 ): Jolli.AssignmentHandedInChat {
@@ -465,6 +465,7 @@ function handedInChatOf(
   const own = others
     ? undefined
     : part.attempts.find((attempt) => attempt.id === chat.attemptId && isOwnAttempt(attempt, viewerId))
+  const project = !others && chat.project ? projectLine(chat.project) : ""
   return {
     sessionID: own?.conversationId ?? null,
     attemptId: chat.attemptId,
@@ -473,8 +474,10 @@ function handedInChatOf(
     title: chat.title,
     messageCount: chat.messageCount,
     newerMessages: chat.newerMessages,
+    ...(others && { othersSession: true as const }),
     ...(others && chat.ownerName ? { byName: chat.ownerName } : {}),
-    ...(chat.lastActivityAt === undefined ? {} : { lastActivityAt: chat.lastActivityAt }),
+    ...(chat.lastActivityAt ? { lastActivityAt: chat.lastActivityAt } : {}),
+    ...(project && { project }),
   }
 }
 
@@ -852,9 +855,7 @@ export function handInChatLines(
  */
 function chatLine(chat: Jolli.AssignmentHandedInChat, cards: Jolli.AssignmentTask["sharedCards"], locale?: string) {
   const when = `handed in ${shortDay(chat.handedInAt, locale)}`
-  // Only a classmate's own chat says nothing of what it holds.
-  if (chat.sessionID === null && chat.messageCount === null)
-    return `${chat.byName || "A group member"}'s chat · ${when}`
+  if (chat.othersSession) return `${chat.byName || "A group member"}'s chat · ${when}`
   const newer = chat.newerMessages ?? 0
   return [
     chat.title ? quoted(chat.title) : "Untitled chat",
@@ -869,9 +870,12 @@ function chatLine(chat: Jolli.AssignmentHandedInChat, cards: Jolli.AssignmentTas
  * active. Another member's says whose it is, and never its title.
  */
 function chatAsItStandsLine(chat: Jolli.AssignmentHandedInChat, locale?: string) {
-  const own = chat.sessionID !== null || chat.title !== null
   return [
-    own ? (chat.title ? quoted(chat.title) : "Untitled chat") : `${chat.byName || "A group member"}'s chat`,
+    chat.othersSession
+      ? `${chat.byName || "A group member"}'s chat`
+      : chat.title
+        ? quoted(chat.title)
+        : "Untitled chat",
     ...(chat.messageCount === null ? [] : [countOf(chat.messageCount, "message", "messages")]),
     ...(chat.lastActivityAt ? [`last active ${shortDay(chat.lastActivityAt, locale)}`] : []),
   ].join(" · ")
@@ -1010,12 +1014,9 @@ export function submitEveryChatLines(
   const lines = [
     headingLine(preview, locale),
     everyChatLine(preview.chats.length, preview.group !== undefined),
-    ...preview.chats.flatMap((chat) => {
-      const project = chat.project && projectLine(chat.project)
-      return [
-        chatAsItStandsLine(handedInChatOf(chat, part, undefined), locale),
-        ...(project ? [`- Its project: ${project}`] : []),
-      ]
+    ...preview.chats.flatMap((item) => {
+      const chat = handedInChatOf(item, part, undefined)
+      return [chatAsItStandsLine(chat, locale), ...(chat.project ? [`- Its project: ${chat.project}`] : [])]
     }),
     preview.includes.transcript
       ? "Your teacher can read each chat up to now."
@@ -1133,7 +1134,10 @@ export function turnInLines(
           if (task.everyChat)
             return [
               `${task.title} · ${task.name} · submitted with this turn-in. ${everyChatLine(chats.length, assignment.group !== undefined)}`,
-              ...chats.map((chat) => `- ${chatAsItStandsLine(chat, locale)}`),
+              ...chats.flatMap((chat) => [
+                `- ${chatAsItStandsLine(chat, locale)}`,
+                ...(chat.project ? [`  Its project: ${chat.project}`] : []),
+              ]),
             ]
           // The one asked from has a line of its own, below the tasks.
           const others = (task.chatsNotHandedIn ?? []).filter((id) => task !== asked || id !== asking?.sessionID).length
@@ -1174,7 +1178,13 @@ export function turnInLines(
       : []),
     // None newer: that message handed the chat in too, and went in with it.
     ...(asked && !asked.everyChat && askedChat?.newerMessages ? askingSinceLines(askedChat, asked.sharedCards) : []),
-    ...(assignment.group?.ready ? groupReadyLines(assignment.group, assignment.group.ready) : []),
+    ...(assignment.group?.ready
+      ? groupTurnInLines(
+          assignment.group,
+          assignment.group.ready,
+          everyChatTasks(assignment).map((task) => task.title),
+        )
+      : []),
     ...(assignment.group?.ready?.workLeft ? [WORK_LEFT] : []),
   ].map(clip)
 }

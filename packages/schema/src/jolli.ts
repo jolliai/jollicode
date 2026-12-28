@@ -730,15 +730,23 @@ export const AssignmentHandedInChat = Schema.Struct({
   attemptId: Schema.Int,
   throughSeq: Schema.Int,
   handedInAt: Schema.String,
-  /** Null for a classmate's own session, whose title and counts stay theirs. */
+  /** Null for a classmate's own session, whose title stays theirs. */
   title: Schema.NullOr(Schema.String),
+  /** Null for a classmate's own session, but on a chat in `AssignmentTask.chatsToSubmit`, where it goes in whole. */
   messageCount: Schema.NullOr(Schema.Int),
   /** The messages written since it was handed in, which the teacher can't read. */
   newerMessages: Schema.NullOr(Schema.Int),
+  /** Another group member's own session. A chat of the viewer's own can lack a `sessionID` too, begun since the read. */
+  othersSession: optional(Schema.Literal(true)),
   /** On a classmate's own session: their name, when one is known. */
   byName: optional(Schema.String),
-  /** On a chat in `AssignmentTask.chatsToSubmit`: when it last had a turn. */
-  lastActivityAt: optional(Schema.NullOr(Schema.String)),
+  /** On a chat in `AssignmentTask.chatsToSubmit`: when it last had a turn. Absent when it has had none. */
+  lastActivityAt: optional(Schema.String),
+  /**
+   * On a chat of the viewer's own in `AssignmentTask.chatsToSubmit`: the project that goes in with it, in one line as
+   * the approvals word it: its repository, branch, commits and pull requests. Absent when there is none.
+   */
+  project: optional(Schema.String),
 }).annotate({ identifier: "Jolli.AssignmentHandedInChat" })
 export interface AssignmentHandedInChat extends Schema.Schema.Type<typeof AssignmentHandedInChat> {}
 

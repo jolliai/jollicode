@@ -32,7 +32,12 @@ export function AppSidebarSection(props: {
    */
   collapseLabel?: string
   expandLabel?: string
-  /** Takes the height the other sections leave behind, and scrolls inside it. At most one section. */
+  /**
+   * Takes the height the other sections leave behind, and scrolls inside it. At most one section.
+   *
+   * ⚠ WITH A FLOOR. The other sections do not shrink, so on a short window they can leave nothing;
+   * the floor keeps a few rows in view and makes the column scroll instead.
+   */
   grow?: boolean
   /** A control that belongs to the section rather than to any row: add-project, new-session. */
   action?: JSX.Element
@@ -52,7 +57,7 @@ export function AppSidebarSection(props: {
       data-component="app-sidebar-section"
       data-section={props.id}
       class="flex min-w-0 flex-col gap-1"
-      classList={{ "min-h-0 flex-1": props.grow, "shrink-0": !props.grow }}
+      classList={{ "min-h-40 flex-1": props.grow, "shrink-0": !props.grow }}
       aria-label={props.label}
     >
       <div class="flex h-7 min-w-0 shrink-0 items-center gap-1 pl-1.5 pr-1">

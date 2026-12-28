@@ -81,6 +81,23 @@ export function groupReadyLines(group: Pick<Group, "name">, ready: GroupReady) {
   return [`Ready: ${ready.ready.join(", ")} · ${ready.said ? "everyone is ready" : "you're the last one"}`]
 }
 
+/**
+ * What confirming a turn-in does, over who is ready: it turns the work in now, or only says the student is ready.
+ *
+ * `everyChat` names the tasks still to submit that take every chat. A member who only says they're ready is told here
+ * that theirs go in: the last member's turn-in submits them without asking this one again.
+ */
+export function groupTurnInLines(group: Pick<Group, "name">, ready: GroupReady, everyChat: readonly string[]) {
+  return [
+    ...groupReadyLines(group, ready),
+    ...(ready.waitingOn.length > 0
+      ? everyChat.map(
+          (task) => `When it's turned in, every chat you started from ${task} goes in too, handed in or not.`,
+        )
+      : [`This turns it in for ${group.name} now.`]),
+  ]
+}
+
 function onceReady(names: readonly string[]) {
   if (names.length === 1) return `${names[0]} says ready too`
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)} say ready too`

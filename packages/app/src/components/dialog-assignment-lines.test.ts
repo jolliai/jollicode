@@ -4,6 +4,7 @@ import {
   anotherSessionKey,
   chatLists,
   everyChatKey,
+  everyChatLater,
   groupLine,
   offersTurnIn,
   optionalLeftOut,
@@ -58,7 +59,9 @@ test("at a group's work that waits for every member, lists who is ready and whom
   // Everyone has said so, but it couldn't be turned in: it is for the student to do, as at any other assignment.
   const everyone = team({ said: true, ready: ["Ben", "Cy"], waitingOn: [] })
   expect(waitsForGroup({ readyToTurnIn: true, group: everyone })).toBe(false)
-  expect(readyLines(everyone, t)).toEqual(["names: Ben, Cy"])
+  expect(readyLines(everyone, t)).toEqual(["names: Ben, Cy", "turnsIn: Team 5"])
+  // So it does with nobody else in the group to say it.
+  expect(readyLines(team({ said: false, ready: [], waitingOn: [] }), t)).toEqual(["turnsIn: Team 5"])
 
   expect(readyLines({ name: "Team 5", members: [] }, t)).toEqual([])
   expect(waitsForGroup({ readyToTurnIn: true })).toBe(false)
@@ -182,14 +185,35 @@ test("a task that takes every chat lists them all, with how much each holds and 
     newerMessages: 0,
     lastActivityAt: "2026-10-22T10:00:00Z",
   }
-  const bens = { ...chat, sessionID: null, title: null, newerMessages: null, byName: "Ben", lastActivityAt: null }
+  const bens = {
+    ...chat,
+    sessionID: null,
+    title: null,
+    newerMessages: null,
+    othersSession: true as const,
+    byName: "Ben",
+    lastActivityAt: undefined,
+  }
   const every = { everyChat: true as const, handedInChats: [chat] }
 
-  expect(chatLists({ ...every, chatsToSubmit: [chat, { ...chat, title: null }] }, t, shown)).toEqual([
+  const project = "github.com/ana/lab-4 · main · PR #7"
+  expect(
+    chatLists(
+      {
+        ...every,
+        chatsToSubmit: [
+          { ...chat, project },
+          { ...chat, title: null },
+        ],
+      },
+      t,
+      shown,
+    ),
+  ).toEqual([
     {
       text: "dialog.assignment.task.everyChat=",
       chats: [
-        "Fix insert · dialog.assignment.turnIn.messages=4 · 2026-10-22",
+        "Fix insert · dialog.assignment.turnIn.messages=4 · 2026-10-22 · github.com/ana/lab-4 · main · PR #7",
         "dialog.assignment.turnIn.untitledChat= · dialog.assignment.turnIn.messages=4 · 2026-10-22",
       ],
     },
@@ -207,6 +231,46 @@ test("a task that takes every chat lists them all, with how much each holds and 
     },
   ])
   expect(everyChatKey({ groupChatID: "gch_a" })).toBe("dialog.assignment.task.everyChatGroup")
+  // The student's own begun since this device last read it has no session here yet, and is still theirs.
+  const begun = { ...chat, sessionID: null, title: null, lastActivityAt: undefined }
+  expect(chatLists({ ...every, groupChatID: "gch_a", chatsToSubmit: [begun] }, t, shown)[0]?.chats).toEqual([
+    "dialog.assignment.turnIn.untitledChat= · dialog.assignment.turnIn.messages=4",
+  ])
+})
+
+test("a member who only says they're ready is told which tasks take every chat once it is turned in", () => {
+  const t = (key: string, params: { task: string }) => `${key.split(".").at(-1)}: ${params.task}`
+  const titleOf = (index: number) => `Task ${index + 1}`
+  const task: Jolli.AssignmentTask = {
+    partId: "41",
+    title: "Task 1",
+    name: "CS 310 Lab Assistant",
+    assistantId: null,
+    assistantBlurb: null,
+    place: "jolli_code",
+    handedInAt: null,
+    handedInSessionID: null,
+    owed: true,
+    local: null,
+    elsewhere: false,
+  }
+  const every = { ...task, everyChat: true as const }
+  const tasks = [task, every, { ...every, optional: true }, { ...every, handedInAt: "2026-10-21T10:00:00Z" }]
+  const team = (turnsIn: boolean) => ({
+    name: "Team 5",
+    members: ["Ana", "Ben"],
+    ready: {
+      said: false,
+      ready: turnsIn ? ["Ben"] : [],
+      waitingOn: turnsIn ? [] : ["Ben"],
+      confirm: { id: 5, memberIds: [1, 2], turnsIn },
+    },
+  })
+
+  expect(everyChatLater({ tasks, group: team(false) }, t, titleOf)).toEqual(["everyChat: Task 2"])
+  // The last member's own turn-in lists the chats.
+  expect(everyChatLater({ tasks, group: team(true) }, t, titleOf)).toEqual([])
+  expect(everyChatLater({ tasks }, t, titleOf)).toEqual([])
 })
 
 test("optional tasks a turn-in leaves out are told apart by whether they hold chats, each with its place", () => {

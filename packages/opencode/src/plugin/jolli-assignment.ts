@@ -820,7 +820,8 @@ export async function JolliAssignmentPlugin(
                 courseId: task.courseId,
                 assignmentId: task.assignmentId,
                 assignment,
-                ...(assignment.group?.ready && { groupReady: true }),
+                // The last member's word turns the work in, so theirs is asked as any turn-in is.
+                ...(assignment.group?.ready?.confirm.turnsIn === false && { groupReady: true }),
               },
             }),
           )

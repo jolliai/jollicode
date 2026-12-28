@@ -1209,6 +1209,7 @@ describe("a task that takes several chats", () => {
         title: null,
         messageCount: null,
         newerMessages: null,
+        othersSession: true,
         byName: "Ben",
       },
     ])
@@ -1457,6 +1458,43 @@ describe("a task that takes several chats", () => {
           ],
         },
       ])
+    })
+
+    test("a turn-in names the project of each of the student's own chats, and never a classmate's", () => {
+      const project = {
+        remoteUrl: null,
+        branch: null,
+        commits: [],
+        pullRequests: [{ number: 12, url: "https://github.com/cs310/lab4/pull/12" }],
+      }
+      const nothing = { ...project, pullRequests: [] }
+      const projected = projectedOf(
+        every({
+          chatsToSubmit: [
+            { ...chat({ lastActivityAt }), project },
+            { ...chat({ attemptId: 3, title: null, messageCount: 1 }), project: nothing },
+            { ...bens, project },
+          ],
+        }),
+      )
+
+      expect(turnInLines(projected, "en-US").slice(2, 6)).toEqual([
+        "- “Fix insert” · 42 messages · last active Oct 22",
+        "  Its project: PR #12 (github.com/cs310/lab4)",
+        "- Untitled chat · 1 message",
+        "- Ben's chat · 6 messages",
+      ])
+      expect(projected.tasks[0]?.chatsToSubmit?.[2]).not.toHaveProperty("project")
+    })
+
+    test("a chat of the student's own begun since the read is never listed as a classmate's", () => {
+      const begun = chat({ attemptId: 77, title: null, messageCount: 1 })
+      expect(turnInLines(projectedOf(every({ chatsToSubmit: [begun] })), "en-US")[2]).toBe(
+        "- Untitled chat · 1 message",
+      )
+      expect(
+        turnInLines(projectedOf(several({ handedInChats: [{ ...begun, messageCount: null }] })), "en-US")[2],
+      ).toMatch(/^- Untitled chat · handed in/)
     })
 
     test("a group's turn-in says a classmate's chat goes in too, and never its title", () => {
@@ -2301,7 +2339,10 @@ describe("a group's work that waits for every member to say it's ready", () => {
     })
     expect(last.readyToTurnIn).toBe(true)
     expect(turnInGroup(last)).toEqual({ id: 5, memberIds: [1, 2], turnsIn: true })
-    expect(turnInLines(last, "en-US").at(-1)).toBe("Ready: Ben · you're the last one")
+    expect(turnInLines(last, "en-US").slice(-2)).toEqual([
+      "Ready: Ben · you're the last one",
+      "This turns it in for Team 5 now.",
+    ])
 
     const left = ready({ ben: true }, [part()])
     expect(left.readyToTurnIn).toBe(false)

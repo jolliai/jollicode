@@ -43,6 +43,7 @@ import {
   anotherSessionKey,
   chatLists,
   everyChatKey,
+  everyChatLater,
   FIRST_HAND_IN,
   groupLine,
   offersTurnIn,
@@ -208,7 +209,8 @@ export function DialogAssignment(props: {
       <DialogHeader>
         <DialogTitle>{props.title}</DialogTitle>
       </DialogHeader>
-      <DialogBody class="flex max-h-[min(560px,calc(100vh-160px))] w-[min(560px,calc(100vw-48px))] flex-col gap-4 overflow-y-auto px-4 pt-2 pb-2">
+      {/* ⚠ `!`: the dialog's own stylesheet hides what overflows its body, and being in no layer it wins over a utility. */}
+      <DialogBody class="flex max-h-[min(560px,calc(100vh-160px))] w-[min(560px,calc(100vw-48px))] flex-col gap-4 overflow-y-auto! px-4 pt-2 pb-2">
         <Switch>
           <Match when={current().status === "loading"}>
             <p data-component="dialog-assignment-loading" class="text-[13px] text-v2-text-text-muted">
@@ -378,7 +380,9 @@ export function DialogAssignment(props: {
                   </div>
                 </Show>
                 <Show when={view.confirming() && offersTurnIn(assignment())}>
+                  {/* Brought into view: below a long assignment only the footer would change, and its button says the same. */}
                   <div
+                    ref={(element) => queueMicrotask(() => element.scrollIntoView({ block: "nearest" }))}
                     data-component="dialog-assignment-turn-in-confirm"
                     class="flex flex-col gap-1 rounded-lg bg-v2-background-bg-base px-3 py-2.5 text-[13px] leading-5 shadow-[var(--v2-elevation-raised)]"
                   >
@@ -389,7 +393,12 @@ export function DialogAssignment(props: {
                           ? language.t("dialog.assignment.turnIn.confirm.named", { name: assignment().authorName! })
                           : language.t("dialog.assignment.turnIn.confirm")}
                     </span>
-                    <For each={readyLines(assignment().group, language.t)}>
+                    <For
+                      each={[
+                        ...readyLines(assignment().group, language.t),
+                        ...everyChatLater(assignment(), language.t, taskTitle),
+                      ]}
+                    >
                       {(line) => <span class="text-v2-text-text-muted">{line}</span>}
                     </For>
                     <Show when={submitted().length > 0}>
@@ -406,11 +415,14 @@ export function DialogAssignment(props: {
                               </span>
                               <For each={chatLists(item.task, language.t, { when, titleOf: titleOfSession })}>
                                 {(list) => (
-                                  <div class="flex flex-col pl-3">
+                                  <div class="flex flex-col ps-3">
                                     <span>{list.text}</span>
                                     <For each={list.chats}>
                                       {(chat) => (
-                                        <span data-component="dialog-assignment-turn-in-chat" class="truncate pl-3">
+                                        <span
+                                          data-component="dialog-assignment-turn-in-chat"
+                                          class="break-words ps-6 -indent-3"
+                                        >
                                           {chat}
                                         </span>
                                       )}

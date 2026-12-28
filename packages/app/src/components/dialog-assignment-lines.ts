@@ -2,6 +2,7 @@ import type { Jolli } from "@opencode-ai/schema/jolli"
 import {
   chatsToSubmitOf,
   chatsWithTurnIn,
+  everyChatTasks,
   frozenShares,
   holdsChats,
   openOptionalTasks,
@@ -77,8 +78,8 @@ export function optionalLeftOut(assignment: Pick<Jolli.Assignment, "tasks">) {
  * out by its title, where this machine has it. A chat that goes in only as the group's copy was frozen has a line of its
  * own, in the share panel's words.
  *
- * At a task that takes every chat, all of them: each by its title, or whose it is, how much it holds and when it was
- * last active.
+ * At a task that takes every chat, all of them: each by its title, or whose it is, how much it holds, when it was last
+ * active, and the project of the student's own that goes in with it.
  *
  * A chat with no title says so, and a classmate's whose name isn't known that it is a group member's.
  */
@@ -102,15 +103,10 @@ export function chatLists(
   ) => string,
   shown: { when: (instant: string) => string; titleOf: (sessionID: string) => string | undefined },
 ): { text: string; chats: string[] }[] {
-  // Only at group work can a chat with no session here be another's.
   const nameOf = (chat: Jolli.AssignmentHandedInChat) =>
     chat.title ||
     chat.byName ||
-    t(
-      chat.sessionID === null && task.groupChatID !== undefined
-        ? "dialog.assignment.turnIn.memberChat"
-        : "dialog.assignment.turnIn.untitledChat",
-    )
+    t(chat.othersSession ? "dialog.assignment.turnIn.memberChat" : "dialog.assignment.turnIn.untitledChat")
   if (task.everyChat)
     return [
       {
@@ -120,6 +116,7 @@ export function chatLists(
             nameOf(chat),
             t("dialog.assignment.turnIn.messages", { count: chat.messageCount ?? 0 }),
             chat.lastActivityAt ? shown.when(chat.lastActivityAt) : undefined,
+            chat.project,
           ]
             .filter(Boolean)
             .join(" · "),
@@ -179,8 +176,8 @@ export function offersTurnIn(assignment: Pick<Jolli.Assignment, "readyToTurnIn" 
 }
 
 /**
- * Where a group's work is turned in once every member has said it's ready: who else has, who still has to, and that the
- * student is the last one when they are — or that work still has to be submitted first, whoever is ready.
+ * Where a group's work is turned in once every member has said it's ready: who else has, who still has to, and that this
+ * turns it in now, when it waits for nobody else — or that work still has to be submitted first, whoever is ready.
  */
 export function readyLines(
   group: Jolli.Assignment["group"],
@@ -189,19 +186,38 @@ export function readyLines(
       | "dialog.assignment.ready.names"
       | "dialog.assignment.ready.waitingOn"
       | "dialog.assignment.ready.last"
+      | "dialog.assignment.ready.turnsIn"
       | "dialog.assignment.ready.workLeft",
     params?: Record<string, string>,
   ) => string,
 ) {
   if (!group?.ready) return []
   const { said, ready, waitingOn, workLeft } = group.ready
-  if (ready.length === 0 && waitingOn.length === 0) return []
+  const alone = ready.length === 0 && waitingOn.length === 0
+  if (alone && workLeft) return []
+  // The last one is told so; a student who said it before, or has no one else in the group, only what this does.
+  const now = said || alone ? "dialog.assignment.ready.turnsIn" : "dialog.assignment.ready.last"
   return [
     ...(ready.length > 0 ? [t("dialog.assignment.ready.names", { names: ready.join(", ") })] : []),
     ...(waitingOn.length > 0 ? [t("dialog.assignment.ready.waitingOn", { names: waitingOn.join(", ") })] : []),
     ...(workLeft ? [t("dialog.assignment.ready.workLeft")] : []),
-    ...(!workLeft && !said && waitingOn.length === 0 ? [t("dialog.assignment.ready.last", { group: group.name })] : []),
+    ...(!workLeft && waitingOn.length === 0 ? [t(now, { group: group.name })] : []),
   ]
+}
+
+/**
+ * What a student who only says they're ready is told of the tasks that take every chat: the last member's turn-in hands
+ * all of theirs in without asking them again. Nothing for the last one, whose turn-in lists the chats.
+ */
+export function everyChatLater(
+  assignment: Pick<Jolli.Assignment, "tasks" | "group">,
+  t: (key: "dialog.assignment.ready.everyChat", params: { task: string }) => string,
+  titleOf: (index: number) => string,
+) {
+  if (assignment.group?.ready?.confirm.turnsIn !== false) return []
+  return everyChatTasks(assignment).map((task) =>
+    t("dialog.assignment.ready.everyChat", { task: titleOf(assignment.tasks.indexOf(task)) }),
+  )
 }
 
 /**
