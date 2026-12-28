@@ -1437,7 +1437,11 @@ describe("plugin.jolli-assignment: a task that takes several chats", () => {
       const { asked, said, sent } = await turnIn([team(withChat, { ben: true })], () =>
         json(team(submitted, { ana: true, ben: true }, AT)),
       )
-      expect(asked[0]?.patterns.at(-1)).toBe("Ready: Ben · you're the last one")
+      expect(asked[0]?.patterns.slice(-2)).toEqual([
+        "Ready: Ben · you're the last one",
+        "This turns it in for Team 5 now.",
+      ])
+      expect(asked[0]?.metadata).not.toHaveProperty("groupReady")
       expect(sent.at(-1)?.body).toMatchObject({
         handIn: [{ partId: 42 }],
         expectedGroup: { id: 5, memberIds: [1, 2], turnsIn: true },

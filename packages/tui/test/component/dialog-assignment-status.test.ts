@@ -156,9 +156,16 @@ test("says that turning in submits every chat of a task that takes them all, and
     newerMessages: 0,
   }
   const every = task({ chatsHandedIn: "several", everyChat: true, handedInChats: [], chatsToSubmit: [chat] })
-  const bens = { ...chat, sessionID: null, title: null, byName: "Ben", messageCount: 6 }
+  const bens = { ...chat, sessionID: null, title: null, othersSession: true as const, byName: "Ben", messageCount: 6 }
 
   expect(turnInDescription({ tasks: [every], tasksTotal: 1 })).toBe("Also submits 1 task with their chats")
+  // The project of each, however many chats there are to name.
+  const pull = (number: number) => ({ ...chat, project: `PR #${number} (github.com/cs310/lab4)` })
+  expect(
+    submitsLine({ tasks: [{ ...every, chatsToSubmit: [pull(12), chat, chat, { ...pull(15), title: null }] }] }),
+  ).toEndWith(
+    "The project of each chat of yours goes in with it: “Fix insert”, PR #12 (github.com/cs310/lab4); an untitled chat, PR #15 (github.com/cs310/lab4).",
+  )
   expect(submitsLine({ tasks: [every] })).toBe(
     "This also submits Task 1 (CS 310 Lab Assistant) with every chat you started from it, handed in or not: 1 chat (“Fix insert”), 4 messages.",
   )
@@ -306,10 +313,15 @@ test("at a group's work that waits for every member, says whose word is left and
     "Ready: Ben · Not yet: Cy. This says you're ready. It's turned in for Team 5 once Cy says ready too.",
   )
   expect(waitingLine(first)).toBeUndefined()
+  // But for the chats of theirs that go in when the last member turns it in, without them being asked again.
+  const every = task({ chatsHandedIn: "several", everyChat: true, chatsToSubmit: [] })
+  expect(turnInConfirmation({ ...first, tasks: [every] })).toEndWith(
+    "once Cy says ready too. When it's turned in, every chat you started from Task 1 goes in too, handed in or not.",
+  )
 
   const last = team({ said: false, ready: ["Ben", "Cy"], waitingOn: [] })
   expect(turnInConfirmation(last)).toStartWith(
-    "Ready: Ben, Cy · you're the last one. Prof. Okafor can review it once it's turned in.",
+    "Ready: Ben, Cy · you're the last one. This turns it in for Team 5 now. Prof. Okafor can review it once it's turned in.",
   )
   expect(turnInConfirmation(last)).toContain("Optional, not handed in: Task 1")
 

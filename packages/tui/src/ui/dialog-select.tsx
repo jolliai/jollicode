@@ -25,6 +25,7 @@ export interface DialogSelectProps<T> {
   titleView?: JSX.Element
   placeholder?: string
   footer?: JSX.Element
+  /** Shown when there are no options. A filter that matches none of them says so itself. */
   emptyView?: JSX.Element
   options: DialogSelectOption<T>[]
   /** Keep unavailable choices readable in sequence while skipping them during navigation and selection. */
@@ -697,9 +698,9 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       </box>
       <box flexGrow={1} flexShrink={1}>
         <Show
-          when={grouped().length > 0}
+          when={flat().length > 0}
           fallback={
-            props.emptyView ?? (
+            (store.filter.length > 0 && props.options.length > 0 ? undefined : props.emptyView) ?? (
               <box paddingLeft={4} paddingRight={4} paddingTop={1}>
                 <text fg={theme.textMuted}>No results found</text>
               </box>

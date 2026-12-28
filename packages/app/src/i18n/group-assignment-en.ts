@@ -8,7 +8,10 @@ export const GROUP_ASSIGNMENT_ENGLISH = {
   "dialog.assignment.group": "{{group}}: {{members}}",
   "dialog.assignment.turnIn.untitledChat": "Untitled chat",
   "dialog.assignment.turnIn.memberChat": "A group member's chat",
+  "dialog.assignment.ready.turnsIn": "This turns it in for {{group}} now.",
   "dialog.assignment.ready.workLeft": "There is still work to submit before it can be turned in.",
+  "dialog.assignment.ready.everyChat":
+    "When it's turned in, every chat you started from {{task}} goes in too, handed in or not.",
   "dialog.assignment.ready.takeBack": "You can take that back on the web until then.",
   "dialog.assignment.ready.closed":
     "You're marked as ready, but the assignment isn't turned in, and it isn't taking submissions now. Ask your teacher.",

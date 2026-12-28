@@ -1425,7 +1425,7 @@ export const dict = {
   "dialog.assignment.turnIn.firstSubmit":
     "有些選填任務已經繳交對話，但任務本身還沒繳交。至少繳交一個這樣的任務後，才能繳交這份作業。",
   "dialog.assignment.turnIn.reflectFirst":
-    "有些任務已經繳交對話，但還要求寫反思。先從這些任務的某個對話裡繳交任務，才能繳交這份作業。",
+    "有些任務有對話要繳交，但還要求寫反思。先從這些任務的某個對話裡繳交任務，才能繳交這份作業。",
   "dialog.assignment.turnIn.optionalNotSubmitted": "以下選填任務還沒繳交——現在繳交作業，它們的對話就不會算在內：",
   "dialog.assignment.task.web": "請在網頁上完成此任務",
   "dialog.assignment.task.elsewhere": "已在另一台電腦上開始",
@@ -1446,7 +1446,9 @@ export const dict = {
   "dialog.assignment.ready.names": "已準備好：{{names}}",
   "dialog.assignment.ready.waitingOn": "還沒準備好：{{names}}",
   "dialog.assignment.ready.last": "只差你了，這次會替{{group}}繳交作業。",
+  "dialog.assignment.ready.turnsIn": "這次會替{{group}}繳交作業。",
   "dialog.assignment.ready.said": "你已準備好。等小組所有人都準備好，作業就會繳交。",
+  "dialog.assignment.ready.everyChat": "作業繳交時，你從{{task}}開始的所有對話都會一併繳交，不管之前有沒有交過。",
   "dialog.assignment.ready.takeBack": "在那之前，你可以在網頁上撤回。",
   "dialog.assignment.ready.workLeft": "還有任務要先提交，之後才能繳交作業。",
   "dialog.assignment.ready.closed": "你已標記為準備好，但作業沒有繳交，而且目前無法繳交。請聯絡老師。",

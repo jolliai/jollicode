@@ -1429,7 +1429,7 @@ export const dict = {
   "dialog.assignment.turnIn.firstSubmit":
     "有些可选任务已经交了对话，但任务本身还没交。至少交一个这样的任务后，才能交这份作业。",
   "dialog.assignment.turnIn.reflectFirst":
-    "有些任务已经交了对话，但还要求写反思。先从这些任务的某个对话里提交任务，才能交这份作业。",
+    "有些任务有对话要提交，但还要求写反思。先从这些任务的某个对话里提交任务，才能交这份作业。",
   "dialog.assignment.turnIn.optionalNotSubmitted": "以下可选任务还没交——现在交作业，它们的对话就不会算在内：",
   "dialog.assignment.task.web": "请在网页上完成此任务",
   "dialog.assignment.task.elsewhere": "已在另一台电脑上开始",
@@ -1450,7 +1450,9 @@ export const dict = {
   "dialog.assignment.ready.names": "已准备好：{{names}}",
   "dialog.assignment.ready.waitingOn": "还没准备好：{{names}}",
   "dialog.assignment.ready.last": "只差你了，这次会替{{group}}交上作业。",
+  "dialog.assignment.ready.turnsIn": "这次会替{{group}}交上作业。",
   "dialog.assignment.ready.said": "你已准备好。等小组所有人都准备好，作业就会交上。",
+  "dialog.assignment.ready.everyChat": "作业交上时，你从{{task}}开始的所有对话都会一起交上，不管之前交没交过。",
   "dialog.assignment.ready.takeBack": "在那之前，你可以在网页上撤回。",
   "dialog.assignment.ready.workLeft": "还有任务要先提交，之后才能交上作业。",
   "dialog.assignment.ready.closed": "你已标记为准备好，但作业没有交上，而且目前不接受提交。请联系老师。",

@@ -216,7 +216,16 @@ export function AppSidebar() {
         "padding-inline-start": "env(safe-area-inset-left, 0px)",
       }}
     >
-      <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-4 pl-2 pr-1 pt-2">
+      {/*
+       * ⚠ THE SECTIONS SCROLL AS A COLUMN WHEN THEY ARE TALLER THAN IT, AND THE ACCOUNT ROW DOES NOT.
+       * Only Recent sessions gives up height, so without this the rest painted over the account row
+       * and Projects ended up below the window. The scroller is this element rather than a wrapper
+       * around it: `grow` needs a parent of definite height to have any leftover height to take.
+       */}
+      <div
+        data-slot="app-sidebar-sections"
+        class="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto no-scrollbar pl-2 pr-1 pt-2"
+      >
         {/*
          * ⚠ THE WHOLE SECTION IS GATED ON HAVING COURSES, HEADER INCLUDED. A "Courses" label over
          * nothing is worse than no label: the desktop refuses to open at all without an enrolment

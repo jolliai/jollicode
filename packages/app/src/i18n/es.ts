@@ -1436,7 +1436,7 @@ export const dict = {
   "dialog.assignment.turnIn.firstSubmit":
     "Algunos ejercicios opcionales tienen chats entregados, pero no se han enviado. Envía al menos uno antes de entregar esta tarea.",
   "dialog.assignment.turnIn.reflectFirst":
-    "Algunos ejercicios tienen chats entregados, pero también piden una reflexión. Envíalos desde uno de sus chats antes de entregar esta tarea.",
+    "Algunos ejercicios tienen chats por enviar, pero también piden una reflexión. Envíalos desde uno de sus chats antes de entregar esta tarea.",
   "dialog.assignment.turnIn.optionalNotSubmitted":
     "Ejercicios opcionales sin enviar: si entregas ahora, sus chats quedan fuera:",
   "dialog.assignment.task.web": "Haz este ejercicio en la web",
@@ -1460,7 +1460,10 @@ export const dict = {
   "dialog.assignment.ready.names": "Listos: {{names}}",
   "dialog.assignment.ready.waitingOn": "Aún no están listos: {{names}}",
   "dialog.assignment.ready.last": "Solo faltas tú, así que esto la entrega por {{group}}.",
+  "dialog.assignment.ready.turnsIn": "Esto la entrega ahora por {{group}}.",
   "dialog.assignment.ready.said": "Ya has indicado que estás listo. Se entrega cuando todos los de tu grupo lo estén.",
+  "dialog.assignment.ready.everyChat":
+    "Cuando se entregue, también se entregarán todos los chats que empezaste desde {{task}}, los hayas entregado o no.",
   "dialog.assignment.ready.takeBack": "Hasta entonces, puedes deshacerlo en la web.",
   "dialog.assignment.ready.workLeft": "Aún queda trabajo por enviar antes de poder entregarla.",
   "dialog.assignment.ready.closed":

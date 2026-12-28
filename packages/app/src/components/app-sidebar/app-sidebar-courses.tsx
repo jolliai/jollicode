@@ -47,9 +47,9 @@ import { AppSidebarConversationRow } from "./app-sidebar-sessions"
 
 /**
  * ⚠ THE TREE IS CAPPED IN HEIGHT AND SCROLLS INSIDE THAT CAP. This section is `shrink-0` in the
- * column, so several courses expanded at once would not overflow — they would squeeze the Sessions
- * section below to nothing, taking the search box with it. This bounds the section however many
- * folders are open; `COURSE_SESSION_LIMIT` bounds each folder on its own.
+ * column, so several courses expanded at once would squeeze the Sessions section to its floor and
+ * push the rest down, where the whole column has to scroll to reach them. This bounds the section
+ * however many folders are open; `COURSE_SESSION_LIMIT` bounds each folder on its own.
  */
 const COURSE_TREE_MAX_HEIGHT = "max-h-[40vh]"
 

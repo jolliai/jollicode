@@ -40,6 +40,13 @@ export function goesInWhole(task: Pick<Jolli.AssignmentTask, "everyChat" | "owed
   return task.everyChat === true && task.owed && task.handedInAt === null && !task.workBlocked
 }
 
+/** The required tasks still to submit that take every chat: whoever turns the assignment in, all the student's go in. */
+export function everyChatTasks(assignment: Pick<Jolli.Assignment, "tasks">) {
+  return assignment.tasks.filter(
+    (task) => task.everyChat === true && task.owed && task.optional !== true && task.handedInAt === null,
+  )
+}
+
 /** Whether a task that takes several chats, still to be submitted, has one to submit. */
 export function holdsChats(
   task: Pick<ChatsTask, "handedInAt" | "chatsHandedIn" | "handedInChats" | "everyChat" | "chatsToSubmit">,

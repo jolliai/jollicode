@@ -952,7 +952,7 @@ export const dict = {
   "dialog.assignment.turnIn.firstSubmit":
     "Some optional tasks have chats handed in but aren't submitted. Submit at least one before turning in this assignment.",
   "dialog.assignment.turnIn.reflectFirst":
-    "Some tasks have chats handed in but also ask for a reflection. Submit them from one of their chats before turning in this assignment.",
+    "Some tasks have chats to submit but also ask for a reflection. Submit them from one of their chats before turning in this assignment.",
   "dialog.assignment.turnIn.optionalNotSubmitted":
     "Optional tasks not submitted — turning in now leaves their chats out:",
   "dialog.assignment.task.web": "Do this task on the web",

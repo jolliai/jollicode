@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { groupReadyLines, groupReadyOf, readyMessage, readyUnknown } from "../src/jolli/group-ready"
+import { groupReadyLines, groupReadyOf, groupTurnInLines, readyMessage, readyUnknown } from "../src/jolli/group-ready"
 
 const ANA = { id: 1, name: "Ana Ruiz" }
 const JORDAN = { id: 2, name: "Jordan Lee" }
@@ -67,6 +67,21 @@ describe("groupReadyLines", () => {
     expect(linesFor(team({ 1: AT, 2: AT }, [ANA, JORDAN]), 1)).toEqual(["Ready: Jordan Lee · everyone is ready"])
     expect(linesFor(team({}, [ANA]), 1)).toEqual([])
   })
+})
+
+test("a turn-in says that it turns the work in now, or what of the student's goes in when the last member does", () => {
+  const lines = (ready: Record<number, string | null>, members = [ANA, JORDAN, SAM]) => {
+    const group = team(ready, members)
+    const standing = groupReadyOf(group, 1)
+    if (!standing) throw new Error("Expected a group that waits for every member")
+    return groupTurnInLines(group, standing, ["Task 2"]).slice(groupReadyLines(group, standing).length)
+  }
+  const now = ["This turns it in for Team Hashmap now."]
+  expect(lines({ 2: AT, 3: AT })).toEqual(now)
+  expect(lines({}, [ANA])).toEqual(now)
+  expect(lines({ 2: AT })).toEqual([
+    "When it's turned in, every chat you started from Task 2 goes in too, handed in or not.",
+  ])
 })
 
 test("a student who is ready is told whom it still waits for", () => {

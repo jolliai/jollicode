@@ -9,6 +9,8 @@
 - **Every chat for one task.** When your teacher sets a task to take every chat, submitting it hands in every chat you started from it, whether or not you handed it in early, and at group work every member's. The assignment says so before you start, and the approval lists each chat that goes in.
 - **Group work, turned in when everyone is ready.** Where your school turns this on, a group's assignment is turned in once every member says they're ready. Turn in assignment then says that you are, and shows who isn't yet. If you're the last one, it turns the assignment in. You can take it back on the web until then.
 - **Assignments.** TODO Assignments in the sidebar is now called Assignments.
+- **A sidebar that fits many assignments.** A long list of assignments scrolls in place, and no longer runs under your account or pushes Recent sessions and Projects out of view.
+- **Long assignments scroll.** An assignment too long for its window can be scrolled to the end, and Turn in assignment brings what goes in into view before you confirm it.
 
 ## 0.0.5
 
