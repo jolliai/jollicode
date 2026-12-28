@@ -574,6 +574,71 @@ describe("where a group is turned in once every member says it's ready", () => {
     expect(setup.gateway.handIns).toEqual([[]])
   })
 
+  test("a member who only says they're ready keeps their confirmation while the group's work goes on", async () => {
+    const working = (
+      chats: Parameters<typeof everyChat>[0],
+      options: { every?: boolean; submitted?: boolean; optional?: boolean } = {},
+    ) => {
+      const base = team([], options)
+      const [part] = everyChat(chats).parts
+      if (options.submitted || part?.kind !== "agent") return base
+      return {
+        ...base,
+        parts: [
+          {
+            ...part,
+            ...(options.every === false && { chatsHandedIn: "several" as const, chatsToSubmit: [] }),
+            ...(options.optional && { optional: true }),
+          },
+        ],
+      }
+    }
+    const run = (before: StudentAssignment, after: StudentAssignment) => {
+      const setup = gatewayOf(before, { ...after, group: team([ANA]).group }, ANA)
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const turnIn = yield* setup.make
+          const shown = yield* turnIn.status(selection, readBy(before, ANA))
+          setup.gateway.current = after
+          const answer = yield* turnIn.reply({
+            ...selection,
+            confirmationID: confirmationOf(shown),
+            decision: "confirm",
+          })
+          return { shown, answer: answer.status, handIns: setup.gateway.handIns }
+        }),
+      )
+    }
+    const one = working([{ attemptId: 2, throughSeq: 20 }])
+
+    // A classmate begins a chat of their own, or submits the task: nothing this student agreed to.
+    const begun = await run(
+      one,
+      working([
+        { attemptId: 2, throughSeq: 20 },
+        { attemptId: 3, throughSeq: 8 },
+      ]),
+    )
+    expect(begun).toMatchObject({ answer: "waiting", handIns: [[]] })
+    expect(begun.shown.status === "ready" && begun.shown.lines).toContain(
+      "When it's turned in, every chat you started from Task 1 goes in too, handed in or not.",
+    )
+    expect(await run(team([]), team([], { submitted: true }))).toMatchObject({ answer: "waiting" })
+    // Taking every chat, which the task didn't when the student read it, would take chats they were not told of.
+    expect(await run(working([{ attemptId: 2, throughSeq: 20 }], { every: false }), one)).toMatchObject({
+      answer: "blocked",
+      handIns: [],
+    })
+    // So would one that was optional, or submitted, as they read it: neither was named.
+    const optional = await run(working([{ attemptId: 2, throughSeq: 20 }], { optional: true }), one)
+    expect(optional).toMatchObject({ answer: "blocked", handIns: [] })
+    expect(optional.shown.status === "ready" && optional.shown.lines.join("\n")).not.toContain("every chat you started")
+    // One made optional since takes less than they were told.
+    expect(await run(one, working([{ attemptId: 2, throughSeq: 20 }], { optional: true }))).toMatchObject({
+      answer: "waiting",
+    })
+  })
+
   test("the last member turns it in, and needs the required tasks in as any turn-in does", async () => {
     const setup = gatewayOf(
       team([2, 3], { submitted: true }),
@@ -596,7 +661,10 @@ describe("where a group is turned in once every member says it's ready", () => {
     )
 
     expect(result.missing).toMatchObject({ status: "blocked", message: expect.stringContaining("Still to hand in") })
-    expect(result.shown).toMatchObject({ lines: expect.arrayContaining(["Ready: Ben, Chen · you're the last one"]) })
+    expect(result.shown.status === "ready" && result.shown.lines.slice(1, 3)).toEqual([
+      "Ready: Ben, Chen · you're the last one",
+      "This turns it in for Team 3 now.",
+    ])
     expect(result.answer).toMatchObject({ status: "submitted", groupName: "Team 3" })
   })
 

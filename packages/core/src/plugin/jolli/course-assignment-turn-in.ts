@@ -1,6 +1,13 @@
 export * as JolliCourseAssignmentTurnIn from "./course-assignment-turn-in.js"
 
-import { assignmentGroupLines, isAgentPart, turnInBlocker, turnInHandIn, turnInLines } from "@opencode/jolli/assignment"
+import {
+  assignmentGroupLines,
+  isAgentPart,
+  isRequired,
+  turnInBlocker,
+  turnInHandIn,
+  turnInLines,
+} from "@opencode/jolli/assignment"
 import type { StudentAssignment } from "@opencode/jolli/gateway-wire"
 import { groupReadyLines, groupReadyOf, READY_UNKNOWN, readyMessage, readyUnknown } from "@opencode/jolli/group-ready"
 import { parseOrgScopedId, sameOrg } from "@opencode/jolli/org-scoped-id"
@@ -32,7 +39,8 @@ export function target(input: Selection) {
 }
 
 // JOLLI: shown as is in the assignments dialog and the TUI, in English like the course's other permission messages.
-const reopen = "Open the assignment again, check where it stands, then confirm the turn-in."
+const REOPEN = "Open the assignment again, check where it stands, then confirm the turn-in."
+const UNCONFIRMED = "Couldn't confirm whether the assignment was turned in. Open it again to check for a receipt."
 const blocked = (message: string) => ({ status: "blocked" as const, message })
 
 function receipt(assignment: StudentAssignment): typeof Jolli.CourseTurnInReceipt.Type | undefined {
@@ -52,7 +60,7 @@ function waiting(read: Read): { status: "waiting"; message: string } | undefined
 }
 
 /** Whether the turn-in turns the work in; false when it only says the student is ready, which submits nothing. */
-function turnsIn(read: Read) {
+export function turnsIn(read: Read) {
   return !groupReadyOf(read.assignment.group, read.viewerId)?.waitingOn.length
 }
 
@@ -67,17 +75,33 @@ function linesOf(read: Read) {
 /** Who is ready, beside the confirmation's own lines: another member saying so changes nothing the student agreed to. */
 function readyLines(read: Read) {
   const ready = groupReadyOf(read.assignment.group, read.viewerId)
-  return read.assignment.group && ready ? groupReadyLines(read.assignment.group, ready) : []
+  if (!read.assignment.group || !ready) return []
+  return groupReadyLines(
+    read.assignment.group,
+    ready,
+    everyChatTasks(read).map((task) => task.title),
+  )
+}
+
+/** The tasks still to submit whose chats all go in once the last member turns the work in. */
+function everyChatTasks(read: Read) {
+  return read.projected.tasks.filter((task) => task.everyChat && isRequired(task) && !task.handedInAt)
 }
 
 function snapshot(read: Read) {
-  return {
-    lines: linesOf({ ...read, projected: settled(read.projected) }),
+  const agreed = {
     turnsIn: turnsIn(read),
     groupID: read.assignment.group?.id,
     memberIDs: read.assignment.group?.members.map((member) => member.id).toSorted((left, right) => left - right),
     dueAt: read.assignment.dueAt,
     stopAtDue: read.assignment.stopAtDue,
+  }
+  // The student's word alone submits nothing, so the group's work may go on while they read: a classmate's submit or new
+  // chat changes nothing they agreed to.
+  if (!agreed.turnsIn) return { ...agreed, everyChat: everyChatTasks(read).map((task) => task.partId) }
+  return {
+    ...agreed,
+    lines: linesOf({ ...read, projected: settled(read.projected) }),
     // Attempt activity may change while the student reads. Only the work being sent for review belongs in the confirmation.
     tasks: read.assignment.parts.map((part) => [
       part.id,
@@ -92,6 +116,19 @@ function snapshot(read: Read) {
       isAgentPart(part) ? part.chatsToSubmit?.map((chat) => chat.attemptId) : undefined,
     ]),
   }
+}
+
+/**
+ * Whether a confirmation still says what it would now. One for the student's word alone does while it names every task
+ * their chats go in with: a classmate may have submitted one since, but a task it doesn't name would take chats they
+ * were never told of.
+ */
+function stillStands(confirmed: ReturnType<typeof snapshot>, current: ReturnType<typeof snapshot>) {
+  if (!("everyChat" in confirmed) || !("everyChat" in current)) return isDeepStrictEqual(confirmed, current)
+  return (
+    current.everyChat.every((partID) => confirmed.everyChat.includes(partID)) &&
+    isDeepStrictEqual({ ...confirmed, everyChat: [] }, { ...current, everyChat: [] })
+  )
 }
 
 /**
@@ -138,7 +175,10 @@ export const make = Effect.fn("JolliCourseAssignmentTurnIn.make")(function* (opt
   readonly read: (selection: Selection) => Effect.Effect<Read | undefined>
   readonly isCurrent: (identity: AccountIdentity) => Effect.Effect<boolean>
   readonly send: (selection: Selection, read: Read, handIn: HandIn) => Effect.Effect<StudentAssignment | undefined>
+  /** What a confirmation that no longer stands says, before anything is sent; the dialog's own words when left out. */
+  readonly reopen?: string
 }) {
+  const reopen = options.reopen ?? REOPEN
   const locks = yield* KeyedMutex.make<string>()
   const pending = new Map<
     string,
@@ -199,7 +239,7 @@ export const make = Effect.fn("JolliCourseAssignmentTurnIn.make")(function* (opt
         existing &&
         existing.expiresAt > now &&
         isDeepStrictEqual(existing.identity, read.identity) &&
-        isDeepStrictEqual(existing.snapshot, current)
+        stillStands(existing.snapshot, current)
       const shown = new Map(kept ? existing.shown : [])
       const handIn = turnsIn(read) ? turnInHandIn(read.projected) : []
       const id = Array.from(shown).find(([, chats]) => isDeepStrictEqual(chats, handIn))?.[0] ?? randomUUID()
@@ -237,7 +277,7 @@ export const make = Effect.fn("JolliCourseAssignmentTurnIn.make")(function* (opt
           if (previous && confirmation.snapshot.groupID === current.assignment.group?.id) return previous
           const reason = description(current)
           if (reason) return blocked(reason)
-          if (!isDeepStrictEqual(snapshot(current), confirmation.snapshot) || !(yield* options.enabled))
+          if (!stillStands(confirmation.snapshot, snapshot(current)) || !(yield* options.enabled))
             return blocked(reopen)
 
           const result = yield* options.send(input, current, handIn)
@@ -252,15 +292,8 @@ export const make = Effect.fn("JolliCourseAssignmentTurnIn.make")(function* (opt
             confirmation.snapshot.groupID !== after.assignment.group?.id ||
             !(yield* options.isCurrent(confirmation.identity))
           )
-            return blocked(reopen)
-          return (
-            receipt(after.assignment) ??
-            waiting(after) ??
-            blocked(
-              description(after) ??
-                "Couldn't confirm whether the assignment was turned in. Open it again to check for a receipt.",
-            )
-          )
+            return blocked(UNCONFIRMED)
+          return receipt(after.assignment) ?? waiting(after) ?? blocked(description(after) ?? UNCONFIRMED)
         }),
       )
     }),

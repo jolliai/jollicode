@@ -479,7 +479,7 @@ function handedInChatOf(
 }
 
 /** Whether the student must hand a task in before turning the assignment in: owed, and not optional. */
-function isRequired(task: Pick<Jolli.AssignmentTask, "owed" | "optional">) {
+export function isRequired(task: Pick<Jolli.AssignmentTask, "owed" | "optional">) {
   return task.owed && task.optional !== true
 }
 
@@ -738,8 +738,10 @@ function countOf(count: number, one: string, many: string) {
  *
  * ⚠ IT SAYS THE TASK IS NOT SUBMITTED BY IT. The student approves one chat going to their teacher; the task is still
  * theirs to submit. At a group's task any member can submit it, and this chat goes in with it.
+ *
+ * `every` is a task whose submit takes every chat: handing this one in doesn't choose it over the others.
  */
-export function handInChatLines(preview: HandInChatPreview, locale?: string): string[] {
+export function handInChatLines(preview: HandInChatPreview, locale?: string, every = false): string[] {
   const replaced = preview.replaces
   const already = preview.alreadyHandedIn.length
   return [
@@ -758,6 +760,11 @@ export function handInChatLines(preview: HandInChatPreview, locale?: string): st
     preview.group
       ? "This doesn't submit the task: any of you can submit it, with this chat in it."
       : "This doesn't submit the task: submit it when you're done.",
+    ...(every
+      ? [
+          `Submitting it hands in every chat ${preview.group ? "your group" : "you"} started from it, handed in before or not.`,
+        ]
+      : []),
   ].map(clip)
 }
 

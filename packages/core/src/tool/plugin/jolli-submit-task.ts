@@ -148,9 +148,9 @@ function showChatsReceipt(output: NonNullable<ReturnType<typeof chatsReceipt>>, 
   }
 }
 
-function chatConfirmationLines(preview: HandInChatPreview) {
+function chatConfirmationLines(preview: HandInChatPreview, every: boolean) {
   return [
-    ...handInChatLines(preview),
+    ...handInChatLines(preview, undefined, every),
     ...(preview.project?.commits.map((commit) => `${commit.shortSha}  ${commit.subject}`) ?? []),
   ]
 }
@@ -160,7 +160,8 @@ function showTurnIn(
   already: boolean,
 ) {
   if (answer.status === "waiting")
-    return { output: {}, content: `Nothing is turned in yet. Tell the student: ${answer.message}` }
+    // The student reads this on the tool's card, and the model passes it on: it speaks to the student.
+    return { output: {}, content: `Nothing is turned in yet. ${answer.message}` }
   return {
     output: { turnedInAt: answer.turnedInAt },
     content: `The assignment ${already ? "was already" : "is"} turned in${answer.groupName ? ` for ${answer.groupName}` : ""}, at ${answer.turnedInAt}. It takes no more work unless the teacher reopens it.`,
@@ -593,7 +594,7 @@ export const Plugin = define<
                 })
               yield* approve(
                 HAND_IN_CHAT_PERMISSION,
-                chatConfirmationLines(preview),
+                chatConfirmationLines(preview, takesEvery(before.part)),
                 [payload, preview],
                 [
                   before.part.turnIn.transcript
@@ -634,7 +635,7 @@ export const Plugin = define<
       editor.add({
         name: TURN_IN_PERMISSION,
         description:
-          "Turn in the assignment this session's task belongs to, for the student's teacher to review. Call it when the student asks to turn it in or says they are ready, without asking them again: they are shown what it does and confirm it themselves. It needs every required task submitted first, except that a task that takes several chats or every chat is submitted by the turn-in itself unless it asks for a reflection; optional tasks need not be. Where currentAssignment has groupReady, this says the student is ready, and turns the group's work in only when they are the last to say so: while others still have to, it submits no task and needs none submitted. After a submit that leaves no required task, ask the student whether to turn the assignment in, and call this only if they say yes.",
+          "Turn in the assignment this session's task belongs to, for the student's teacher to review. Call it when the student asks to turn it in or says they are ready, without asking them again: they are shown what it does and confirm it themselves. It needs every required task submitted first, except that a task that takes several chats or every chat is submitted by the turn-in itself unless it asks for a reflection; optional tasks need not be. Where currentAssignment has groupReady, this says the student is ready, and turns the group's work in only when they are the last to say so: while others still have to, it submits no task and needs none submitted, and the result is worded to the student: tell them what it says. After a submit that leaves no required task, ask the student whether to turn the assignment in, and call this only if they say yes.",
         input: turnInInput,
         output: turnInOutputSchema,
         execute: (_values, call) =>
@@ -642,12 +643,13 @@ export const Plugin = define<
             Effect.gen(function* () {
               const { task, valid, before, commit, approve } = yield* prepare(call, "turn-in")
               const assignment = { courseId: task.proof.courseId, assignmentId: task.proof.task.assignmentId }
-              const status = yield* entry.toolTurnIn.status({ ...assignment, askedFrom: call.sessionID })
-              if (!status || !(yield* valid))
+              const read = yield* entry.toolTurnIn.status({ ...assignment, askedFrom: call.sessionID })
+              if (!read || !(yield* valid))
                 return yield* new ToolFailure({
                   message:
                     "Couldn't read where the assignment stands, so nothing was turned in. Try again in a minute.",
                 })
+              const status = read.standing
               if (status.status === "blocked")
                 return yield* new ToolFailure({ message: `Nothing was turned in. ${status.message}` })
               if (status.status !== "ready") return showTurnIn(status, true)
@@ -656,7 +658,9 @@ export const Plugin = define<
                 [...status.lines],
                 status,
                 before.details.group?.ready
-                  ? "Check this yourself. It turns the assignment in for your group once everyone is ready."
+                  ? read.turnsIn
+                    ? "Check this yourself. It turns the assignment in for your group now. Your teacher can then review your group's work, and it takes no more unless they reopen it."
+                    : "Check this yourself. It says you're ready. The assignment is turned in for your group once everyone is."
                   : before.details.group
                     ? "Check this yourself. Once turned in, your teacher can review your group's work, and it takes no more unless they reopen it."
                     : "Check this yourself. Once turned in, your teacher can review your work, and it takes no more unless they reopen it.",

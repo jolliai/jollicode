@@ -1528,6 +1528,26 @@ describe("a task that takes several chats", () => {
     ])
   })
 
+  test("handing in a chat at a task that takes every chat says the others go in with the submit too", () => {
+    const fresh: HandInChatPreview = {
+      ...heading,
+      messageCount: 27,
+      throughSeq: 30,
+      project: null,
+      replaces: null,
+      alreadyHandedIn: [],
+    }
+    const group = { id: 3, name: "Team 3", members: [{ id: 1, name: "Ana" }] }
+
+    expect(handInChatLines(fresh, "en-US", true).slice(-2)).toEqual([
+      "This doesn't submit the task: submit it when you're done.",
+      "Submitting it hands in every chat you started from it, handed in before or not.",
+    ])
+    expect(handInChatLines({ ...fresh, group }, "en-US", true).at(-1)).toBe(
+      "Submitting it hands in every chat your group started from it, handed in before or not.",
+    )
+  })
+
   test("handing the same chat in again says it replaces the earlier copy, and with what", () => {
     const again: HandInChatPreview = {
       ...heading,
