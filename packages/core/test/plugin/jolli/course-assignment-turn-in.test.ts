@@ -67,21 +67,23 @@ function fixture() {
     handIns: new Array<ReturnType<typeof turnInHandIn>>(),
   }
 
-  const make = JolliCourseAssignmentTurnIn.make({
-    enabled: Effect.succeed(true),
-    read: () => Effect.succeed(read(gateway.current)),
-    isCurrent: () => Effect.succeed(true),
-    send: (_selection, _read, handIn) =>
-      Effect.sync(() => {
-        gateway.sent += 1
-        gateway.handIns.push(handIn)
-        gateway.current = assignment("2026-10-21T10:00:00Z", "2026-10-22T12:30:00Z")
+  const makeWith = (options: Partial<Parameters<typeof JolliCourseAssignmentTurnIn.make>[0]>) =>
+    JolliCourseAssignmentTurnIn.make({
+      enabled: Effect.succeed(true),
+      read: () => Effect.succeed(read(gateway.current)),
+      isCurrent: () => Effect.succeed(true),
+      send: (_selection, _read, handIn) =>
+        Effect.sync(() => {
+          gateway.sent += 1
+          gateway.handIns.push(handIn)
+          gateway.current = assignment("2026-10-21T10:00:00Z", "2026-10-22T12:30:00Z")
 
-        return gateway.current
-      }),
-  })
+          return gateway.current
+        }),
+      ...options,
+    })
 
-  return { gateway, make }
+  return { gateway, make: makeWith({}), makeWith }
 }
 
 const confirmationOf = (status: { readonly status: string; readonly confirmationID?: string }) => {
@@ -224,6 +226,58 @@ test("asked again after a declined approval, the assistant's turn-in has its who
   )
 
   expect(result).toMatchObject({ status: "submitted" })
+  expect(setup.gateway.sent).toBe(1)
+})
+
+test("a confirmation given too late, or for a changed assignment, says what the tool words it as and sends nothing", async () => {
+  const setup = fixture()
+  const words = { reopen: "Ask to turn it in again.", check: "Ask again to see." }
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const turnIn = yield* setup.makeWith({ words })
+      const asked = () => Effect.map(turnIn.status(selection, read(setup.gateway.current)), confirmationOf)
+      const late = yield* asked()
+      yield* TestClock.adjust("11 minutes")
+      const expired = yield* turnIn.reply({ ...selection, confirmationID: late, decision: "confirm" })
+      const shown = yield* asked()
+      setup.gateway.current = assignment("2026-10-22T09:00:00Z")
+      const stale = yield* turnIn.reply({ ...selection, confirmationID: shown, decision: "confirm" })
+
+      return { expired, stale }
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+
+  expect(result).toEqual({
+    expired: { status: "blocked", message: words.reopen },
+    stale: { status: "blocked", message: words.reopen },
+  })
+  expect(setup.gateway.sent).toBe(0)
+})
+
+test("a turn-in whose answer and re-read are both lost says so, never that nothing was turned in", async () => {
+  const setup = fixture()
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const turnIn = yield* setup.makeWith({
+        read: () => Effect.sync(() => (setup.gateway.sent ? undefined : read(setup.gateway.current))),
+        send: () =>
+          Effect.sync(() => {
+            setup.gateway.sent += 1
+            return undefined
+          }),
+      })
+      const shown = confirmationOf(yield* turnIn.status(selection, read(setup.gateway.current)))
+
+      return yield* turnIn.reply({ ...selection, confirmationID: shown, decision: "confirm" })
+    }),
+  )
+
+  expect(result).toEqual({
+    status: "blocked",
+    message: "Couldn't confirm whether the assignment was turned in. Open the assignment again to see where it stands.",
+  })
   expect(setup.gateway.sent).toBe(1)
 })
 
@@ -682,6 +736,33 @@ describe("where a group is turned in once every member says it's ready", () => {
 
     expect(answer).toMatchObject({ status: "blocked" })
     expect(setup.gateway.handIns).toEqual([])
+  })
+
+  test("a member whose word can't be confirmed is told that, and one with work left that nothing was turned in", async () => {
+    const setup = gatewayOf(team([]), undefined, ANA)
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const turnIn = yield* setup.make
+        const ask = () => Effect.map(turnIn.status(selection, readBy(setup.gateway.current, ANA)), confirmationOf)
+        const lost = yield* turnIn.reply({ ...selection, confirmationID: yield* ask(), decision: "confirm" })
+        const shown = yield* ask()
+        // Everyone else said so meanwhile, so this would turn in work that isn't submitted yet.
+        setup.gateway.current = team([2, 3])
+        const missing = yield* turnIn.reply({ ...selection, confirmationID: shown, decision: "confirm" })
+        return { lost, missing }
+      }),
+    )
+
+    expect(result.lost).toEqual({
+      status: "blocked",
+      message: "Couldn't confirm whether you were marked as ready. Open the assignment again to see where it stands.",
+    })
+    expect(result.missing).toMatchObject({
+      status: "blocked",
+      message: expect.stringMatching(/^Nothing was turned in\. .*Still to hand in/),
+    })
+    expect(setup.gateway.handIns).toEqual([[]])
   })
 
   test("a member who can't be told apart from the others is asked to try again", async () => {
