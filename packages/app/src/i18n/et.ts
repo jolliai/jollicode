@@ -1323,9 +1323,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Alusta värskelt",
   "dialog.assignment.task.newChat": "Uus vestlus",
   "dialog.assignment.task.chatsHandedIn": "Esitatud vestlused: {{count}}",
+  "dialog.assignment.task.everyChat": "Ülesande esitamisel esitatakse kõik sinu vestlused",
+  "dialog.assignment.task.everyChatGroup": "Kui keegi teist ülesande esitab, esitatakse kogu rühma vestlused",
+  "dialog.assignment.turnIn.messages": "Sõnumid: {{count}}",
   "dialog.assignment.task.noProject": "Lisa projekt, milles ülesannet alustada",
   "dialog.assignment.turnIn": "Esita",
   "dialog.assignment.turnedIn": "Esitatud",
+  "dialog.assignment.ready.names": "Valmis: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Pole veel valmis: {{names}}",
+  "dialog.assignment.ready.last": "Sina oled viimane, seega esitab see töö rühma {{group}} eest.",
+  "dialog.assignment.ready.said": "Sa oled valmis. Töö esitatakse, kui kõik sinu rühmas on valmis.",
   "dialog.assignment.turnIn.confirm": "Kas esitada see kodutöö? Õpetaja saab selle üle vaadata, kui see on esitatud.",
   "dialog.assignment.turnIn.confirm.named":
     "Kas esitada see kodutöö? {{name}} saab selle üle vaadata, kui see on esitatud.",
@@ -1333,6 +1340,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Esita vestlus — ülesannet see ei esita.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Esita kodutöö — õpetaja saab selle üle vaadata, kui see on esitatud.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Esita kodutöö — see esitatakse sinu rühma eest, kui kõik on valmis.",
   "groupChat.preview.loading": "Allika avamine…",
   "groupChat.preview.failed": "Seda allikat ei õnnestunud kuvada.",
   "groupChat.preview.unavailable": "See allikas pole sulle enam saadaval.",

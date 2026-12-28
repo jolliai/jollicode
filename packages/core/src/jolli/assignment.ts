@@ -26,6 +26,7 @@ import type {
   SubmitChatsPreview,
 } from "./api"
 import {
+  chatsToSubmitOf,
   isOptional,
   isParticipation,
   needsFirstHandIn,
@@ -35,6 +36,7 @@ import {
   submitsWithTurnIn,
   taskMention,
 } from "./assignment-actions"
+import { groupReadyLines, groupReadyOf, readyUnknown, WORK_LEFT } from "./group-ready"
 import { groupChatWebUrl, orgScopedId, parseOrgScopedId } from "./org-scoped-id"
 
 // ── A task's session ─────────────────────────────────────────────────────────────────────────────
@@ -309,13 +311,14 @@ export function projectAssignment(
         : null
     // A task that takes several chats: those handed in, and once it is submitted those it was submitted with. Each of
     // the viewer's own is named by its session, so a session's header can say it is handed in.
-    const several = place === "jolli_code" && part.chatsHandedIn === "several"
+    const several = place === "jolli_code" && takesSeveralChats(part)
+    const every = several && part.chatsHandedIn === "every"
     const chats = several
       ? (part.submission?.chats ?? part.handedInChats ?? []).map((chat) => handedInChatOf(chat, part, viewerId))
       : undefined
     const sharedCards = sharedCardsOf(part)
     const notHandedIn =
-      several && part.submission === null
+      several && !every && part.submission === null
         ? part.attempts
             .filter(
               (attempt) =>
@@ -357,6 +360,11 @@ export function projectAssignment(
             ...(part.turnIn.reflection && { submitNeedsReflection: true as const }),
             ...(part.turnIn.summary && { submitMakesSummary: true as const }),
             ...(notHandedIn.length > 0 && { chatsNotHandedIn: notHandedIn }),
+            ...(every && { everyChat: true as const }),
+            ...(every &&
+              part.submission === null && {
+                chatsToSubmit: (part.chatsToSubmit ?? []).map((chat) => handedInChatOf(chat, part, viewerId)),
+              }),
           }),
       // The group's task chat, named in the course's org as every chat is. One whose org can't be named reads as not
       // opened yet: opening it asks the gateway, which answers the chat that is there.
@@ -374,6 +382,15 @@ export function projectAssignment(
   const required = tasks.filter(isRequired)
   const optional = tasks.filter(isOptional)
   const turnedIn = assignment.progress.turnedInAt !== null
+  const ready = groupReadyOf(assignment.group, viewerId)
+  // ⚠ AS THE GATEWAY'S `turnInNeedsMet`: an assignment of optional tasks alone needs one of them in, so
+  // turning in is never offered with nothing done. One with no task at all, a reading, needs nothing.
+  // A task that takes several chats, with chats handed in, is submitted by the turn-in itself — unless it asks for a
+  // reflection, which only its own session can bring.
+  const needsMet =
+    required.every((task) => task.handedInAt !== null || (submitsWithTurnIn(task) && !needsReflectionFirst(task))) &&
+    !needsFirstHandIn({ tasks })
+  const open = !turnedIn && !stopped
   return {
     id: String(assignment.id),
     courseId: course.id,
@@ -388,6 +405,18 @@ export function projectAssignment(
           group: {
             name: assignment.group.name,
             members: assignment.group.members.flatMap((member) => (member.name ? [member.name] : [])),
+            ...(ready && {
+              ready: {
+                ...ready,
+                ...(open && !needsMet && { workLeft: true as const }),
+                confirm: {
+                  id: assignment.group.id,
+                  memberIds: assignment.group.members.map((member) => member.id),
+                  turnsIn: ready.waitingOn.length === 0,
+                },
+              },
+            }),
+            ...(open && readyUnknown(assignment.group, viewerId) && { readyUnknown: true as const }),
           },
         }
       : {}),
@@ -397,15 +426,12 @@ export function projectAssignment(
       ? { optionalHandedIn: optional.filter((task) => task.handedInAt !== null).length, optionalTotal: optional.length }
       : {}),
     turnedIn,
-    // ⚠ AS THE GATEWAY'S `turnInNeedsMet`: an assignment of optional tasks alone needs one of them in, so
-    // turning in is never offered with nothing done. One with no task at all, a reading, needs nothing.
-    // A task that takes several chats, with chats handed in, is submitted by the turn-in itself — unless it asks for a
-    // reflection, which only its own session can bring.
+    // Where a group waits for every member, one who isn't the last only says they're ready, whatever is left to submit;
+    // whether they have already is `group.ready`'s to say.
     readyToTurnIn:
-      !turnedIn &&
-      !stopped &&
-      required.every((task) => task.handedInAt !== null || (submitsWithTurnIn(task) && !needsReflectionFirst(task))) &&
-      !needsFirstHandIn({ tasks }),
+      open &&
+      !readyUnknown(assignment.group, viewerId) &&
+      ((ready !== undefined && ready.waitingOn.length > 0) || needsMet),
     tasks,
   }
 }
@@ -427,8 +453,8 @@ function sharedCardsOf(part: Pick<StudentAssignmentAgentPart, "myCards">) {
 }
 
 /**
- * One chat handed in at a task that takes several, as every surface reads it: the viewer's own named by its local
- * session, a classmate's own at group work by whose it is alone.
+ * One chat handed in at a task that takes several, or still to be submitted, as every surface reads it: the viewer's
+ * own named by its local session, a classmate's own at group work by whose it is alone.
  */
 function handedInChatOf(
   chat: StudentHandedInChat,
@@ -448,6 +474,7 @@ function handedInChatOf(
     messageCount: chat.messageCount,
     newerMessages: chat.newerMessages,
     ...(others && chat.ownerName ? { byName: chat.ownerName } : {}),
+    ...(chat.lastActivityAt === undefined ? {} : { lastActivityAt: chat.lastActivityAt }),
   }
 }
 
@@ -477,6 +504,14 @@ function isOwnAttempt(attempt: { readonly startedBy?: number | null }, viewerId:
     attempt.startedBy === null ||
     attempt.startedBy === viewerId
   )
+}
+
+/**
+ * Whether a part takes several chats, handing in a chat and submitting the task being two steps: also when submitting
+ * it takes every chat started from it, handed in before or not.
+ */
+export function takesSeveralChats(part: Pick<StudentAssignmentAgentPart, "chatsHandedIn">) {
+  return part.chatsHandedIn === "several" || part.chatsHandedIn === "every"
 }
 
 /** The current task mode comes from its delivery settings, independently of a prior receipt. */
@@ -572,18 +607,28 @@ export const HAND_IN_PROMPT = {
 
 /**
  * A hand-in request's words in a terminal, or undefined for any other request. At a task that takes several chats a
- * submit sends the chats already handed in, which its request carries as `chats`, and the title says so.
+ * submit sends the chats already handed in, which its request carries as `chats`, and the title says so — or, at one that
+ * takes every chat, with `everyChat`, each one started from it. A turn-in with `groupReady` is one member's word at a
+ * group's work that waits for all of them.
  */
 export function handInPromptOf(request: { permission: string; metadata?: Record<string, unknown> }) {
   if (request.permission === SUBMIT_TASK_PERMISSION)
     return request.metadata?.chats
       ? {
           ...HAND_IN_PROMPT[SUBMIT_TASK_PERMISSION],
-          title: "Submit task — submits the chats handed in. Final unless your teacher reopens it.",
+          title: request.metadata.everyChat
+            ? "Submit task — submits every chat started from it. Final unless your teacher reopens it."
+            : "Submit task — submits the chats handed in. Final unless your teacher reopens it.",
         }
       : HAND_IN_PROMPT[SUBMIT_TASK_PERMISSION]
   if (request.permission === HAND_IN_CHAT_PERMISSION) return HAND_IN_PROMPT[HAND_IN_CHAT_PERMISSION]
-  if (request.permission === TURN_IN_PERMISSION) return HAND_IN_PROMPT[TURN_IN_PERMISSION]
+  if (request.permission === TURN_IN_PERMISSION)
+    return request.metadata?.groupReady
+      ? {
+          ...HAND_IN_PROMPT[TURN_IN_PERMISSION],
+          title: "Turn in assignment — turns it in for your group once everyone is ready.",
+        }
+      : HAND_IN_PROMPT[TURN_IN_PERMISSION]
   return undefined
 }
 
@@ -716,6 +761,10 @@ function shownInstant(iso: string) {
 /** "github.com/cs310/lab4 · main · 3 commits (1 not pushed) · PR #3". */
 export function projectLine(project: NonNullable<HandInPreview["project"]>) {
   const unpushed = project.commits.filter((commit) => !commit.pushed).length
+  // With no remote reported, the link alone says which repository a pull request is in. Each repository is named once:
+  // the line is cut when it runs long, and what the student approves must not be cut off with it.
+  const repositoryOf = (pull: { url: string }) =>
+    project.remoteUrl ? "" : shownRemote(pull.url).replace(/(\/-)?\/[^/]+\/\d+$/, "")
   return [
     ...(project.remoteUrl ? [shownRemote(project.remoteUrl)] : []),
     ...(project.branch ? [project.branch] : []),
@@ -725,7 +774,12 @@ export function projectLine(project: NonNullable<HandInPreview["project"]>) {
             (unpushed > 0 ? ` (${unpushed} not pushed)` : ""),
         ]
       : []),
-    ...project.pullRequests.map((pull) => `PR #${pull.number}`),
+    ...[...new Set(project.pullRequests.map(repositoryOf))].map((repository) => {
+      const numbers = project.pullRequests.flatMap((pull) =>
+        repositoryOf(pull) === repository ? [`#${pull.number}`] : [],
+      )
+      return `PR ${numbers.join(", ")}${repository && ` (${repository})`}`
+    }),
   ].join(" · ")
 }
 
@@ -792,9 +846,9 @@ export function handInChatLines(
 }
 
 /**
- * One chat as a submit or a turn-in lists it: its title, what it held and when, and what became of what was written
- * since. The gateway counts the assistant's answers among the newer messages, the one to the hand-in itself included,
- * so the line doesn't send the student to hand it in again for them.
+ * One chat as a submit or a turn-in lists it: its title, what it held and when, and what became of what the student
+ * wrote since. An older gateway counts the assistant's answers among the newer messages, the one to the hand-in itself
+ * included, so the line doesn't send the student to hand it in again for them.
  */
 function chatLine(chat: Jolli.AssignmentHandedInChat, cards: Jolli.AssignmentTask["sharedCards"], locale?: string) {
   const when = `handed in ${shortDay(chat.handedInAt, locale)}`
@@ -810,12 +864,39 @@ function chatLine(chat: Jolli.AssignmentHandedInChat, cards: Jolli.AssignmentTas
   ].join(" · ")
 }
 
+/**
+ * One chat as a submit or a turn-in lists it at a task that takes every chat: what it holds now, and when it was last
+ * active. Another member's says whose it is, and never its title.
+ */
+function chatAsItStandsLine(chat: Jolli.AssignmentHandedInChat, locale?: string) {
+  const own = chat.sessionID !== null || chat.title !== null
+  return [
+    own ? (chat.title ? quoted(chat.title) : "Untitled chat") : `${chat.byName || "A group member"}'s chat`,
+    ...(chat.messageCount === null ? [] : [countOf(chat.messageCount, "message", "messages")]),
+    ...(chat.lastActivityAt ? [`last active ${shortDay(chat.lastActivityAt, locale)}`] : []),
+  ].join(" · ")
+}
+
+/** Whose chats go in at a task that takes every chat, over the chats themselves. */
+function everyChatLine(count: number, group: boolean) {
+  return group
+    ? `Every chat your group started from this task goes in as it stands now, shared with the group or not: ${countOf(count, "chat", "chats")}`
+    : `Every chat you started from this task goes in as it stands now: ${countOf(count, "chat", "chats")}`
+}
+
 /** What becomes of the messages written since a chat was handed in: left out, but for what the group's copy holds. */
 function newerLine(chat: Jolli.AssignmentHandedInChat, newer: number, shared: ReturnType<typeof sharedAs>) {
   if (shared?.live) return "what was written since goes in too, as it's shared with your group"
-  if (shared?.frozenAt && Date.parse(shared.frozenAt) > Date.parse(chat.handedInAt))
-    return `what was written since goes in only up to ${shownInstant(shared.frozenAt)}, when your group's copy was frozen`
+  const frozenAt = frozenSince(chat, shared)
+  if (frozenAt)
+    return `what was written since goes in only up to ${shownInstant(frozenAt)}, when your group's copy was frozen`
   return `${countOf(newer, "newer message isn't", "newer messages aren't")} included`
+}
+
+/** When the group's copy of a chat was frozen, if that was after the chat was handed in: it goes in up to there. */
+function frozenSince(chat: Jolli.AssignmentHandedInChat, shared: ReturnType<typeof sharedAs>) {
+  if (!shared?.frozenAt || Date.parse(shared.frozenAt) <= Date.parse(chat.handedInAt)) return undefined
+  return shared.frozenAt
 }
 
 /** Said where a submit or a turn-in is asked from a chat that is not among those going in. */
@@ -824,6 +905,27 @@ export const CHAT_LEFT_OUT = "This chat isn't handed in, so it's left out. To in
 /** The same of a chat shared into the group's chat, whose sessions go in with the group's work. */
 export const CHAT_SHARED =
   "This chat isn't handed in on its own, but it's shared with your group, so it goes in with what the group shared."
+
+/**
+ * Said of a turn-in asked from a chat that goes in as it was handed in before. ⚠ NEVER OUTRIGHT THAT THE MESSAGE THAT
+ * ASKED IS LEFT OUT: it may have handed the chat in too, with an older gateway counting the answer to it as newer.
+ */
+export const ASKING_LEFT_OUT =
+  "This chat goes in as it was handed in. A message sent since, like one asking for this turn-in, isn't included."
+
+/**
+ * What a turn-in says of a chat it is asked from that was handed in before, with something written since. Nothing where
+ * that goes in too, as the chat is shared with the group.
+ */
+function askingSinceLines(chat: Jolli.AssignmentHandedInChat, cards: Jolli.AssignmentTask["sharedCards"]) {
+  const shared = sharedAs(chat.sessionID, cards)
+  if (shared?.live) return []
+  const frozenAt = frozenSince(chat, shared)
+  if (!frozenAt) return [ASKING_LEFT_OUT]
+  return [
+    `This chat goes in only up to ${shownInstant(frozenAt)}, when your group's copy was frozen. A message sent since, like one asking for this turn-in, isn't included.`,
+  ]
+}
 
 /** What a submit or a turn-in says of the chat it is asked from: nothing when that chat is handed in. */
 function askingChatLines(
@@ -891,6 +993,39 @@ export function submitChatsLines(
   return preview.reflection === null ? lines : [...lines, `Reflection: “${preview.reflection}”`]
 }
 
+/**
+ * THE SAME, AT A TASK THAT TAKES EVERY CHAT: each chat started from it goes in as it stands, at group work every
+ * member's, so none is left out and there is nothing more to say of the sessions shared with the group.
+ *
+ * ⚠ IT SAYS SO OF THE CHATS NEVER HANDED IN OR SHARED. The student approves all of them going to their teacher, a
+ * classmate's too, each named with what it holds. So does the project of each chat of the student's own, listed under
+ * it: the one this chat reports, and what the gateway has of the others, a pull request opened in one never handed in
+ * among it. It says nothing of a classmate's.
+ */
+export function submitEveryChatLines(
+  preview: SubmitChatsPreview,
+  part: StudentAssignmentAgentPart,
+  locale?: string,
+): string[] {
+  const lines = [
+    headingLine(preview, locale),
+    everyChatLine(preview.chats.length, preview.group !== undefined),
+    ...preview.chats.flatMap((chat) => {
+      const project = chat.project && projectLine(chat.project)
+      return [
+        chatAsItStandsLine(handedInChatOf(chat, part, undefined), locale),
+        ...(project ? [`- Its project: ${project}`] : []),
+      ]
+    }),
+    preview.includes.transcript
+      ? "Your teacher can read each chat up to now."
+      : "This task doesn't ask for the chats themselves, so submitting it doesn't show them to your teacher.",
+    ...(preview.includes.summary ? ["An AI summary of each chat is made after you submit."] : []),
+    ...groupLines({ group: preview.group, sharedSessions: preview.sharedSessions }),
+  ].map(clip)
+  return preview.reflection === null ? lines : [...lines, `Reflection: “${preview.reflection}”`]
+}
+
 /** A remote as a person reads it: no scheme, no `git@`, no `.git`. */
 function shownRemote(remote: string) {
   return remote
@@ -922,9 +1057,12 @@ function clip(line: string) {
  *
  * ⚠ A CLOSED OR PAST-DUE ASSIGNMENT WITH EVERY TASK IN IS LEFT TO THE GATEWAY, which words that refusal
  * with the assignment's own dates.
+ *
+ * ⚠ NOTHING IS LEFT TO A GROUP MEMBER WHILE OTHERS STILL HAVE TO SAY THEY'RE READY: they only say they are.
  */
 export function turnInBlocker(assignment: Jolli.Assignment): string | undefined {
   if (assignment.turnedIn) return `${assignment.title} is already turned in.`
+  if (onlySaysReady(assignment)) return undefined
   // A task that takes several chats, with chats handed in, is submitted by the turn-in itself.
   const left = assignment.tasks.filter(
     (task) => isRequired(task) && task.handedInAt === null && !submitsWithTurnIn(task),
@@ -945,8 +1083,14 @@ export function turnInBlocker(assignment: Jolli.Assignment): string | undefined 
   return `${assignment.title} can't be turned in yet. Every task here is optional: hand at least one in first: ${optional.map(mentionWhere).join("; ")}.`
 }
 
+/** The turn-in turns nothing in yet, and submits nothing: others in the group still have to say they're ready. */
+function onlySaysReady(assignment: Pick<Jolli.Assignment, "group">) {
+  return assignment.group?.ready?.confirm.turnsIn === false
+}
+
 function mentionWhere(task: Jolli.AssignmentTask) {
-  if (holdsChats(task)) return `${taskMention(task)}, which has chats handed in and only needs submitting`
+  if (holdsChats(task))
+    return `${taskMention(task)}, which ${task.everyChat ? "" : "has chats handed in and "}only needs submitting`
   return taskMention(task) + (task.place === "web" ? ", which is done on the web" : "")
 }
 
@@ -954,20 +1098,25 @@ function mentionWhere(task: Jolli.AssignmentTask) {
  * The lines turning an assignment in shows: what it is, who reads it, and when each task went in.
  * Read off the assignment the turn-in names, as the gateway answered it.
  *
- * ⚠ A TASK THE TURN-IN SUBMITS TAKES WITH IT WHAT ITS OWN SUBMIT WOULD: each chat listed under it, at group work the
- * group chat and the sessions shared into it, and afterwards the chats' summaries. No preview names what is shared here,
- * so the lines say only that it goes in.
+ * ⚠ A TASK THE TURN-IN SUBMITS TAKES WITH IT WHAT ITS OWN SUBMIT WOULD: each chat listed under it — at one that takes
+ * every chat all of them, a classmate's too — at group work the group chat and the sessions shared into it, and
+ * afterwards the chats' summaries. No preview names what is shared here, so the lines say only that it goes in.
  *
- * `asking` is the task and the session it is asked from: when the turn-in submits that task without that chat, the last
- * line says so.
+ * `asking` is the task and the session it is asked from: when the turn-in submits that task without that chat, a line
+ * below the tasks says so ({@link CHAT_LEFT_OUT}, {@link CHAT_SHARED}). The message that asked is the newest the student
+ * wrote there: it isn't counted among those left out, and a line of its own says what becomes of it.
+ *
+ * ⚠ WHERE A GROUP WAITS FOR EVERY MEMBER, who is ready is listed, and one who isn't the last is told that this only says
+ * they are: nothing is submitted with it.
  */
 export function turnInLines(
   assignment: Jolli.Assignment,
   locale?: string,
   asking?: { readonly partId: string; readonly sessionID: string },
 ): string[] {
-  const submits = assignment.tasks.filter(submitsWithTurnIn)
+  const submits = onlySaysReady(assignment) ? [] : assignment.tasks.filter(submitsWithTurnIn)
   const asked = submits.find((task) => task.partId === asking?.partId)
+  const askedChat = asked?.handedInChats?.find((chat) => chat.sessionID === asking?.sessionID)
   return [
     [
       assignment.title,
@@ -979,9 +1128,14 @@ export function turnInLines(
       .flatMap((task) => {
         if (task.handedInAt) return [`${task.title} · ${task.name} · submitted ${shortDay(task.handedInAt, locale)}`]
         // Submitted by the turn-in itself, with the chats as they were handed in: what was written since stays out.
-        if (submitsWithTurnIn(task)) {
-          const chats = task.handedInChats ?? []
-          // The one asked from has a line of its own, at the end.
+        if (submits.includes(task)) {
+          const chats = chatsToSubmitOf(task)
+          if (task.everyChat)
+            return [
+              `${task.title} · ${task.name} · submitted with this turn-in. ${everyChatLine(chats.length, assignment.group !== undefined)}`,
+              ...chats.map((chat) => `- ${chatAsItStandsLine(chat, locale)}`),
+            ]
+          // The one asked from has a line of its own, below the tasks.
           const others = (task.chatsNotHandedIn ?? []).filter((id) => task !== asked || id !== asking?.sessionID).length
           return [
             [
@@ -994,7 +1148,11 @@ export function turnInLines(
                   ]
                 : []),
             ].join(" · "),
-            ...chats.map((chat) => `- ${chatLine(chat, task.sharedCards, locale)}`),
+            ...chats.map((chat) => {
+              const newerMessages =
+                chat.newerMessages && chat.sessionID === asking?.sessionID ? chat.newerMessages - 1 : chat.newerMessages
+              return `- ${chatLine({ ...chat, newerMessages }, task.sharedCards, locale)}`
+            }),
           ]
         }
         return [`${task.title} · ${task.name} · ${isOptional(task) ? "optional, not submitted" : "not submitted"}`]
@@ -1005,26 +1163,40 @@ export function turnInLines(
     ...(assignment.group && submits.length > 0
       ? [
           `For your group: ${assignment.group.name}${assignment.group.members.length > 0 ? ` (${assignment.group.members.join(", ")})` : ""}`,
-          "With each task submitted with this turn-in: what was written in its group chat, and the sessions shared there, a frozen one only as it stood when it was frozen",
+          // At a task that takes every chat, the sessions shared are among those listed, each as it stands.
+          submits.every((task) => task.everyChat)
+            ? "With each task submitted with this turn-in: what was written in its group chat"
+            : "With each task submitted with this turn-in: what was written in its group chat, and the sessions shared there, a frozen one only as it stood when it was frozen",
         ]
       : []),
-    ...(asked && asking
-      ? askingChatLines(
-          asked.handedInChats?.some((chat) => chat.sessionID === asking.sessionID) === true,
-          asked.sharedCards,
-          asking.sessionID,
-        )
+    ...(asked && asking && !asked.everyChat
+      ? askingChatLines(askedChat !== undefined, asked.sharedCards, asking.sessionID)
       : []),
+    // None newer: that message handed the chat in too, and went in with it.
+    ...(asked && !asked.everyChat && askedChat?.newerMessages ? askingSinceLines(askedChat, asked.sharedCards) : []),
+    ...(assignment.group?.ready ? groupReadyLines(assignment.group, assignment.group.ready) : []),
+    ...(assignment.group?.ready?.workLeft ? [WORK_LEFT] : []),
   ].map(clip)
 }
 
 /**
  * What a turn-in sends for the tasks it submits with it: each task that takes several chats, with every chat handed
- * in and where it was handed in. The gateway refuses the turn-in when a task holds others by then.
+ * in and where it was handed in — at one that takes every chat, each and where it ends. The gateway refuses the turn-in
+ * when a task holds others by then. Nothing, while others in the student's group still have to say they're ready.
  */
-export function turnInHandIn(assignment: Pick<Jolli.Assignment, "tasks">) {
+export function turnInHandIn(assignment: Pick<Jolli.Assignment, "tasks" | "group">) {
+  if (onlySaysReady(assignment)) return []
   return assignment.tasks.filter(submitsWithTurnIn).map((task) => ({
     partId: Number(task.partId),
-    chats: (task.handedInChats ?? []).map((chat) => ({ attemptId: chat.attemptId, throughSeq: chat.throughSeq })),
+    chats: chatsToSubmitOf(task).map((chat) => ({ attemptId: chat.attemptId, throughSeq: chat.throughSeq })),
   }))
+}
+
+/**
+ * What a turn-in sends of a group whose work waits for every member to say it's ready: who is in it, and whether this
+ * turns the work in, as the student was shown it. Undefined for any other assignment.
+ */
+export function turnInGroup(assignment: Pick<Jolli.Assignment, "group">) {
+  const confirm = assignment.group?.ready?.confirm
+  return confirm && { ...confirm, memberIds: [...confirm.memberIds] }
 }

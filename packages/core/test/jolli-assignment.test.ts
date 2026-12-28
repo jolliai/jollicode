@@ -27,6 +27,7 @@ import {
   type SubmitChatsPreview,
 } from "../src/jolli/api"
 import {
+  ASKING_LEFT_OUT,
   CHAT_LEFT_OUT,
   CHAT_SHARED,
   HAND_IN_CHAT_PERMISSION,
@@ -39,6 +40,7 @@ import {
   projectAssignment,
   SUBMIT_TASK_PERMISSION,
   submitChatsLines,
+  submitEveryChatLines,
   inTaskSession,
   taskApprovalKey,
   taskDraftOf,
@@ -47,6 +49,7 @@ import {
   todoAssignments,
   TURN_IN_PERMISSION,
   turnInBlocker,
+  turnInGroup,
   turnInHandIn,
   turnInLines,
 } from "../src/jolli/assignment"
@@ -1336,6 +1339,242 @@ describe("a task that takes several chats", () => {
     expect(linesOf("ses_b", { optional: true })).not.toContain(CHAT_LEFT_OUT)
   })
 
+  test("a turn-in doesn't count the message that asked for it as work left out", () => {
+    const linesOf = (newerMessages: number, sessionID: string) =>
+      turnInLines(
+        projectAssignment(CS310, assignment([several({ handedInChats: [chat({ newerMessages })] })]), new Map(), NOW),
+        "en-US",
+        { partId: "42", sessionID },
+      )[2]
+
+    expect(linesOf(1, "ses_a")).toMatch(/^- “Fix insert” · 42 messages · handed in Oct 2[12]$/)
+    expect(linesOf(3, "ses_a")).toEndWith(" · 2 newer messages aren't included")
+    expect(linesOf(0, "ses_a")).toMatch(/^- “Fix insert” · 42 messages · handed in Oct 2[12]$/)
+    // Asked from another chat, what was written in this one is all the student's work.
+    expect(linesOf(1, "ses_b")).toEndWith(" · 1 newer message isn't included")
+  })
+
+  test("a turn-in says what was sent since the asking chat was handed in isn't included", () => {
+    const linesOf = (part: Partial<StudentAssignmentAgentPart>, sessionID = "ses_a") =>
+      turnInLines(projectAssignment(CS310, assignment([several(part)]), new Map(), NOW), "en-US", {
+        partId: "42",
+        sessionID,
+      })
+    const asks = { handedInChats: [chat({ newerMessages: 1 })] }
+
+    expect(linesOf(asks).at(-1)).toBe(ASKING_LEFT_OUT)
+    // Handed in with that very message, or asked from another chat, there is nothing to say of it.
+    expect(linesOf({ handedInChats: [chat({ newerMessages: 0 })] })).not.toContain(ASKING_LEFT_OUT)
+    expect(linesOf(asks, "ses_b")).not.toContain(ASKING_LEFT_OUT)
+    // Shared with the group, it goes in up to where the group's copy was frozen, or as it stands while that is live.
+    const shared = (state: "live" | "frozen", frozenAt?: string) =>
+      linesOf({ ...asks, groupChatId: "gch_a", myCards: [{ publicSessionId: "ses_a", state, frozenAt }] })
+    const frozenLater = shared("frozen", "2026-10-22T09:30:00Z")
+    expect(frozenLater).not.toContain(ASKING_LEFT_OUT)
+    expect(frozenLater.at(-1)).toMatch(
+      /^This chat goes in only up to Oct 2[123], \d+:\d\d [AP]M, when your group's copy was frozen\. A message sent since, like one asking for this turn-in, isn't included\.$/,
+    )
+    // Frozen before it was handed in, the copy holds nothing more than the hand-in does.
+    expect(shared("frozen", "2026-10-21T09:00:00Z").at(-1)).toBe(ASKING_LEFT_OUT)
+    expect(shared("live").join()).not.toContain("A message sent since")
+    // Where every chat goes in as it stands, so does the message.
+    expect(linesOf({ ...asks, chatsHandedIn: "every", chatsToSubmit: asks.handedInChats })).not.toContain(
+      ASKING_LEFT_OUT,
+    )
+  })
+
+  describe("and every one of them", () => {
+    const lastActivityAt = "2026-10-22T12:00:00Z"
+    const bens = chat({
+      attemptId: 9,
+      othersSession: true,
+      ownerId: 7,
+      ownerName: "Ben",
+      title: null,
+      messageCount: 6,
+      newerMessages: null,
+    })
+    const toSubmit = [
+      chat({ throughSeq: 31, lastActivityAt }),
+      chat({ attemptId: 3, throughSeq: 4, title: null, messageCount: 1, lastActivityAt }),
+    ]
+    const every = (overrides: Partial<StudentAssignmentAgentPart> = {}) =>
+      several({ chatsHandedIn: "every", handedInChats: [chat()], chatsToSubmit: toSubmit, ...overrides })
+    const projectedOf = (part: StudentAssignmentAgentPart, overrides = {}) =>
+      projectAssignment(CS310, assignment([part], overrides), new Map(), NOW)
+
+    test("reads as one that takes several, with every chat a submit would take, and none left out", () => {
+      const projected = projectedOf(every())
+
+      expect(projected.tasks[0]).toMatchObject({
+        chatsHandedIn: "several",
+        everyChat: true,
+        handedInChats: [{ attemptId: 2, throughSeq: 20 }],
+        chatsToSubmit: [
+          { sessionID: "ses_a", attemptId: 2, throughSeq: 31, lastActivityAt },
+          { sessionID: "ses_b", attemptId: 3, throughSeq: 4 },
+        ],
+      })
+      expect(projected.tasks[0]).not.toHaveProperty("chatsNotHandedIn")
+      expect(projected.readyToTurnIn).toBe(true)
+      expect(turnInBlocker(projectedOf(every({ chatsToSubmit: [] })))).toContain("Still to hand in: Task 1")
+      expect(projectedOf(several()).tasks[0]).not.toHaveProperty("everyChat")
+
+      // Once submitted nothing is left to submit, and its sessions are handed in.
+      const submission = { attemptId: null, submittedAt: "2026-10-23T10:00:00Z", chats: toSubmit }
+      const submitted = projectedOf(every({ submission, chatsToSubmit: undefined }))
+      expect(submitted.tasks[0]).not.toHaveProperty("chatsToSubmit")
+      expect(handedInBy(submitted, TASK, "ses_b")).toBe(true)
+    })
+
+    test("reads what a submit would take through the gateway's schema", async () => {
+      const decoded = await Effect.runPromise(
+        Schema.decodeUnknownEffect(StudentAssignment)(assignment([every({ chatsToSubmit: [...toSubmit, bens] })])),
+      )
+
+      expect(decoded.parts[0]).toMatchObject({
+        chatsHandedIn: "every",
+        chatsToSubmit: [{ throughSeq: 31, lastActivityAt }, { throughSeq: 4 }, { ownerName: "Ben" }],
+      })
+    })
+
+    test("a turn-in lists each as it stands, and names where each ends", () => {
+      const projected = projectedOf(every())
+
+      // Asked from one of them, there is nothing more to say of it: it goes in with the rest.
+      expect(turnInLines(projected, "en-US", { partId: "42", sessionID: "ses_b" }).slice(1)).toEqual([
+        "Task 1 · CS 310 Lab Assistant · submitted with this turn-in. Every chat you started from this task goes in as it stands now: 2 chats",
+        "- “Fix insert” · 42 messages · last active Oct 22",
+        "- Untitled chat · 1 message · last active Oct 22",
+        "An AI summary of each chat is made after you turn in.",
+      ])
+      expect(turnInHandIn(projected)).toEqual([
+        {
+          partId: 42,
+          chats: [
+            { attemptId: 2, throughSeq: 31 },
+            { attemptId: 3, throughSeq: 4 },
+          ],
+        },
+      ])
+    })
+
+    test("a group's turn-in says a classmate's chat goes in too, and never its title", () => {
+      const group = { id: 5, name: "Team 5", members: [{ id: 7, name: "Ben" }] }
+      const projected = projectedOf(every({ chatsToSubmit: [chat({ lastActivityAt }), bens] }), { group })
+
+      expect(turnInLines(projected, "en-US").slice(1)).toEqual([
+        "Task 1 · CS 310 Lab Assistant · submitted with this turn-in. Every chat your group started from this task goes in as it stands now, shared with the group or not: 2 chats",
+        "- “Fix insert” · 42 messages · last active Oct 22",
+        "- Ben's chat · 6 messages",
+        "An AI summary of each chat is made after you turn in.",
+        "For your group: Team 5 (Ben)",
+        "With each task submitted with this turn-in: what was written in its group chat",
+      ])
+    })
+
+    test("a submit names the pull requests of the student's other chats, one never handed in among them", () => {
+      const pull = (number: number) => ({
+        remoteUrl: null,
+        branch: null,
+        commits: [],
+        pullRequests: [{ number, url: `https://github.com/cs310/lab4/pull/${number}` }],
+      })
+      const lines = submitEveryChatLines(
+        {
+          ...heading,
+          includes: { transcript: true, summary: false, reflection: false },
+          chats: [
+            { ...chat({ lastActivityAt }), project: pull(12) },
+            { ...chat({ attemptId: 3, title: null }), project: pull(15) },
+            { ...bens, project: null },
+          ],
+          reflectionPrompt: null,
+          reflection: null,
+        },
+        every(),
+        "en-US",
+      )
+      // Each is under its own chat, titled or not, and in the repository its link names.
+      expect(lines.slice(2, 7)).toEqual([
+        "“Fix insert” · 42 messages · last active Oct 22",
+        "- Its project: PR #12 (github.com/cs310/lab4)",
+        expect.stringMatching(/^Untitled chat · /),
+        "- Its project: PR #15 (github.com/cs310/lab4)",
+        "Ben's chat · 6 messages",
+      ])
+    })
+
+    test("a submit names every pull request of a chat, however many, with each repository once", () => {
+      const pulls = (repository: string, numbers: number[]) =>
+        numbers.map((number) => ({ number, url: `https://github.com/${repository}/pull/${number}` }))
+      const projectOf = (remoteUrl: string | null, pullRequests: ReturnType<typeof pulls>) =>
+        submitEveryChatLines(
+          {
+            ...heading,
+            includes: { transcript: true, summary: false, reflection: false },
+            chats: [{ ...chat({ lastActivityAt }), project: { remoteUrl, branch: null, commits: [], pullRequests } }],
+            reflectionPrompt: null,
+            reflection: null,
+          },
+          every(),
+          "en-US",
+        )[3]
+      const lab = "cs310-fall26/lab4-jordanlee"
+      const many = Array.from({ length: 20 }, (_, index) => index + 101)
+
+      expect(projectOf(null, pulls(lab, many))).toBe(
+        `- Its project: PR ${many.map((number) => `#${number}`).join(", ")} (github.com/${lab})`,
+      )
+      expect(projectOf(null, [...pulls(lab, [12]), ...pulls("cs310/notes", [3]), ...pulls(lab, [13])])).toBe(
+        `- Its project: PR #12, #13 (github.com/${lab}) · PR #3 (github.com/cs310/notes)`,
+      )
+      expect(projectOf(`https://github.com/${lab}.git`, pulls(lab, [12, 13]))).toBe(
+        `- Its project: github.com/${lab} · PR #12, #13`,
+      )
+    })
+
+    test("a submit lists every one as it stands, the project this one reports, and the reflection last", () => {
+      const project = {
+        remoteUrl: "https://github.com/cs310/lab4.git",
+        branch: "main",
+        commits: [],
+        pullRequests: [],
+      }
+      const submit: SubmitChatsPreview = {
+        ...heading,
+        includes: { transcript: true, summary: true, reflection: true },
+        chats: [{ ...chat({ lastActivityAt }), project }, bens],
+        reflectionPrompt: "What was the hardest bug?",
+        reflection: "the empty list",
+      }
+
+      expect(submitEveryChatLines(submit, every(), "en-US").slice(1)).toEqual([
+        "Every chat you started from this task goes in as it stands now: 2 chats",
+        "“Fix insert” · 42 messages · last active Oct 22",
+        "- Its project: github.com/cs310/lab4 · main",
+        "Ben's chat · 6 messages",
+        "Your teacher can read each chat up to now.",
+        "An AI summary of each chat is made after you submit.",
+        "Reflection: “the empty list”",
+      ])
+
+      const group = { id: 5, name: "Team 5", members: [{ id: 7, name: "Ben" }] }
+      const lines = submitEveryChatLines(
+        { ...submit, group, sharedSessions: [], notShared: [], reflection: null },
+        every(),
+        "en-US",
+      )
+      expect(lines[1]).toBe(
+        "Every chat your group started from this task goes in as it stands now, shared with the group or not: 2 chats",
+      )
+      expect(lines.slice(-2)).toEqual([
+        "For your group: Team 5 (Ben)",
+        "With it, as it stands when it is handed in: what was written in the group chat",
+      ])
+    })
+  })
+
   describe("a chat shared into the group's chat", () => {
     const group = { id: 5, name: "Team 5", members: [{ id: 1, name: "Ana" }] }
     const live = (publicSessionId: string) => ({ publicSessionId, state: "live" as const })
@@ -1742,6 +1981,19 @@ describe("a task that takes several chats", () => {
     expect(seen[1]?.body._tag).toBe("Empty")
   })
 
+  test("a turn-in where every member says they're ready sends what the student was shown", async () => {
+    const { seen, layer } = stub(() => json(assignment([several()])))
+    const expectedGroup = { id: 5, memberIds: [1, 2], turnsIn: false }
+
+    await Effect.runPromise(
+      turnInAssignment(REQUEST, { courseId: 7, assignmentId: 40, handIn: [], expectedGroup }).pipe(
+        Effect.provide(layer),
+      ),
+    )
+
+    expect(bodyOf(seen[0])).toEqual({ expectedGroup })
+  })
+
   test("a turn-in that submits tasks has as long to answer as a submit does", async () => {
     const silent = Layer.succeed(
       HttpClient.HttpClient,
@@ -1773,10 +2025,18 @@ describe("a task that takes several chats", () => {
     expect(handInPromptOf({ permission: SUBMIT_TASK_PERMISSION, metadata: { chats: {} } })?.title).toBe(
       "Submit task — submits the chats handed in. Final unless your teacher reopens it.",
     )
+    expect(
+      handInPromptOf({ permission: SUBMIT_TASK_PERMISSION, metadata: { chats: {}, everyChat: true } })?.title,
+    ).toBe("Submit task — submits every chat started from it. Final unless your teacher reopens it.")
     expect(handInPromptOf({ permission: SUBMIT_TASK_PERMISSION, metadata: { preview: {} } })?.title).toBe(
       "Submit task — final unless your teacher reopens it.",
     )
-    expect(handInPromptOf({ permission: TURN_IN_PERMISSION })?.title).toStartWith("Turn in assignment")
+    expect(handInPromptOf({ permission: TURN_IN_PERMISSION })?.title).toBe(
+      "Turn in assignment — your teacher can review it once it's turned in.",
+    )
+    expect(handInPromptOf({ permission: TURN_IN_PERMISSION, metadata: { groupReady: true } })?.title).toBe(
+      "Turn in assignment — turns it in for your group once everyone is ready.",
+    )
     expect(handInPromptOf({ permission: "bash", metadata: { chats: {} } })).toBeUndefined()
   })
 })
@@ -2003,5 +2263,89 @@ describe("turnInBlocker", () => {
     expect(turnInBlocker(projectAssignment(CS310, turned, new Map(), NOW))).toBe(
       "Lab 4: Linked lists is already turned in.",
     )
+  })
+})
+
+describe("a group's work that waits for every member to say it's ready", () => {
+  const AT = "2026-10-21T10:00:00Z"
+  const handed = part({ submission: { attemptId: 2, submittedAt: AT } })
+  const ready = (said: { ana?: boolean; ben?: boolean }, parts = [handed], viewer: { id?: number } = { id: 1 }) =>
+    projectAssignment(
+      CS310,
+      assignment(parts, {
+        group: {
+          id: 5,
+          name: "Team 5",
+          members: [
+            { id: 1, name: "Ana" },
+            { id: 2, name: "Ben" },
+          ],
+          ready: [
+            { id: 1, readyAt: said.ana ? AT : null },
+            { id: 2, readyAt: said.ben ? AT : null },
+          ],
+        },
+      }),
+      new Map(),
+      NOW,
+      viewer.id,
+    )
+
+  test("the last member's turn-in turns it in, and needs every required task as any other does", () => {
+    const last = ready({ ben: true })
+    expect(last.group?.ready).toEqual({
+      said: false,
+      ready: ["Ben"],
+      waitingOn: [],
+      confirm: { id: 5, memberIds: [1, 2], turnsIn: true },
+    })
+    expect(last.readyToTurnIn).toBe(true)
+    expect(turnInGroup(last)).toEqual({ id: 5, memberIds: [1, 2], turnsIn: true })
+    expect(turnInLines(last, "en-US").at(-1)).toBe("Ready: Ben · you're the last one")
+
+    const left = ready({ ben: true }, [part()])
+    expect(left.readyToTurnIn).toBe(false)
+    expect(turnInBlocker(left)).toContain("Still to hand in: Task 1")
+    // So the last member can be told that the others wait for them, and what for.
+    expect(left.group?.ready).toMatchObject({ ready: ["Ben"], waitingOn: [], workLeft: true })
+  })
+
+  test("says work is left to an earlier member too, and never once nothing can be submitted any more", () => {
+    expect(ready({}, [part()]).group?.ready?.workLeft).toBe(true)
+    expect(ready({}, [part({ optional: true })]).group?.ready?.workLeft).toBe(true)
+    expect(ready({}).group?.ready).not.toHaveProperty("workLeft")
+    const closed = projectAssignment(
+      CS310,
+      assignment([part()], {
+        status: "closed",
+        group: { id: 5, name: "Team 5", members: [{ id: 1, name: "Ana" }], ready: [{ id: 1, readyAt: null }] },
+      }),
+      new Map(),
+      NOW,
+      1,
+    )
+    expect(closed.group?.ready).not.toHaveProperty("workLeft")
+  })
+
+  test("one who isn't the last only says they're ready: whatever is left, and submitting nothing", () => {
+    const chat = { attemptId: 2, throughSeq: 20, handedInAt: AT, title: "Plan", messageCount: 4, newerMessages: 0 }
+    const first = ready({}, [part({ chatsHandedIn: "several", handedInChats: [chat] }), part({ id: 43 })])
+    expect(first.readyToTurnIn).toBe(true)
+    expect(turnInBlocker(first)).toBeUndefined()
+    expect(turnInHandIn(first)).toEqual([])
+    expect(turnInGroup(first)?.turnsIn).toBe(false)
+    expect(turnInLines(first, "en-US").slice(1)).toEqual([
+      "Task 1 · CS 310 Lab Assistant · not submitted",
+      "Task 2 · CS 310 Lab Assistant · not submitted",
+      "Not yet: Ben",
+      "This says you're ready. It's turned in for Team 5 once Ben says ready too.",
+      "There is still work to submit before it can be turned in.",
+    ])
+  })
+
+  test("nothing is offered when whose word it is can't be told", () => {
+    const unknown = ready({ ben: true }, [handed], {})
+    expect(unknown.group).toEqual({ name: "Team 5", members: ["Ana", "Ben"], readyUnknown: true })
+    expect(unknown.readyToTurnIn).toBe(false)
   })
 })

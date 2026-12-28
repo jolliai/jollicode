@@ -1435,9 +1435,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Start på nytt",
   "dialog.assignment.task.newChat": "Ny chat",
   "dialog.assignment.task.chatsHandedIn": "Leverte chatter: {{count}}",
+  "dialog.assignment.task.everyChat": "Alle chattene dine leveres når du leverer deloppgaven",
+  "dialog.assignment.task.everyChatGroup": "Chattene til hele gruppen leveres når en av dere leverer deloppgaven",
+  "dialog.assignment.turnIn.messages": "Meldinger: {{count}}",
   "dialog.assignment.task.noProject": "Legg til et prosjekt å starte en deloppgave i",
   "dialog.assignment.turnIn": "Lever",
   "dialog.assignment.turnedIn": "Levert",
+  "dialog.assignment.ready.names": "Klare: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Ikke klare ennå: {{names}}",
+  "dialog.assignment.ready.last": "Du er den siste, så dette leverer den for {{group}}.",
+  "dialog.assignment.ready.said": "Du er klar. Oppgaven leveres når alle i gruppen din er klare.",
   "dialog.assignment.turnIn.confirm": "Levere denne oppgaven? Foreleseren din kan se gjennom den når den er levert.",
   "dialog.assignment.turnIn.confirm.named": "Levere denne oppgaven? {{name}} kan se gjennom den når den er levert.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1445,6 +1452,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Lever chat — leverer ikke deloppgaven.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Lever oppgave — foreleseren din kan se gjennom den når den er levert.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Lever oppgave — den leveres for gruppen din når alle er klare.",
   "groupChat.preview.loading": "Åpner kilden…",
   "groupChat.preview.failed": "Denne kilden kunne ikke vises.",
   "groupChat.preview.unavailable": "Denne kilden er ikke lenger tilgjengelig for deg.",

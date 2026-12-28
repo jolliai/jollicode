@@ -1347,9 +1347,17 @@ export const dict = {
   "dialog.assignment.task.restart": "Ξεκινήστε από την αρχή",
   "dialog.assignment.task.newChat": "Νέα συνομιλία",
   "dialog.assignment.task.chatsHandedIn": "Συνομιλίες που παραδόθηκαν: {{count}}",
+  "dialog.assignment.task.everyChat": "Όλες οι συνομιλίες σου παραδίδονται όταν υποβάλεις την άσκηση",
+  "dialog.assignment.task.everyChatGroup":
+    "Οι συνομιλίες όλης της ομάδας παραδίδονται όταν κάποιος από εσάς υποβάλει την άσκηση",
+  "dialog.assignment.turnIn.messages": "Μηνύματα: {{count}}",
   "dialog.assignment.task.noProject": "Προσθέστε ένα έργο για να ξεκινήσετε μια άσκηση σε αυτό",
   "dialog.assignment.turnIn": "Παράδοση",
   "dialog.assignment.turnedIn": "Παραδόθηκε",
+  "dialog.assignment.ready.names": "Έτοιμοι: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Όχι ακόμη έτοιμοι: {{names}}",
+  "dialog.assignment.ready.last": "Απομένετε μόνο εσείς, οπότε έτσι παραδίδεται για την ομάδα {{group}}.",
+  "dialog.assignment.ready.said": "Δηλώσατε έτοιμοι. Η εργασία παραδίδεται μόλις είναι έτοιμοι όλοι στην ομάδα σας.",
   "dialog.assignment.turnIn.confirm":
     "Παράδοση αυτής της εργασίας; Ο καθηγητής σας μπορεί να την ελέγξει μόλις παραδοθεί.",
   "dialog.assignment.turnIn.confirm.named":
@@ -1359,6 +1367,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Παράδοση συνομιλίας — δεν υποβάλλει την άσκηση.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Παράδοση εργασίας — ο καθηγητής σας μπορεί να την ελέγξει μόλις παραδοθεί.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Παράδοση εργασίας — παραδίδεται για την ομάδα σας μόλις είναι όλοι έτοιμοι.",
   "groupChat.preview.loading": "Άνοιγμα πηγής…",
   "groupChat.preview.failed": "Δεν ήταν δυνατή η εμφάνιση αυτής της πηγής.",
   "groupChat.preview.unavailable": "Αυτή η πηγή δεν είναι πλέον διαθέσιμη για εσάς.",

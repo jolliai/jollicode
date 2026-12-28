@@ -22,6 +22,7 @@ import {
   handedInBy,
   taskLabel,
   toRead,
+  turnInGroup,
   turnInHandIn,
   type TaskBinding,
 } from "@opencode-ai/core/jolli/assignment"
@@ -136,7 +137,12 @@ export async function readAssignment(
  */
 export async function turnIn(client: ServerSDK["client"], shown: Jolli.Assignment): Promise<AssignmentRead> {
   const response = await client.jolli
-    .turnIn({ courseId: shown.courseId, assignmentId: shown.id, handIn: turnInHandIn(shown) })
+    .turnIn({
+      courseId: shown.courseId,
+      assignmentId: shown.id,
+      handIn: turnInHandIn(shown),
+      expectedGroup: turnInGroup(shown),
+    })
     .catch(() => undefined)
   const read = toRead(response?.data)
   if (read.status === "ok") refreshAssignments()

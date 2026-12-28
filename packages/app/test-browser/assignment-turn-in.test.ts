@@ -130,3 +130,44 @@ test("a turn-in with no answer reads the assignment again, which shows it went t
   expect(view.loaded()?.turnedIn).toBe(true)
   dispose()
 })
+
+test("a refusal outlives the turn-in it was for, and neither comes back once the assignment can be turned in again", async () => {
+  const stands = assignment([chat(2, 20)])
+  const { view, dispose } = open({
+    reads: [ok(stands), ok({ ...stands, readyToTurnIn: false }), ok(stands)],
+    turnIns: [() => Promise.resolve({ status: "refused", message: "Task 1 changed. Submit it again first." })],
+  })
+  await settle()
+  view.ask()
+  await view.turnIn(stands)
+  await settle()
+
+  // With no turn-in to confirm there is no Cancel either: only why it didn't go through is left.
+  expect(view.confirming()).toBe(false)
+  expect(view.refusal()?.message).toBe("Task 1 changed. Submit it again first.")
+
+  view.again()
+  await settle()
+  expect(view.loaded()?.readyToTurnIn).toBe(true)
+  expect(view.confirming()).toBe(false)
+  expect(view.refusal()).toBeUndefined()
+  dispose()
+})
+
+test("a cancelled turn-in takes its refusal with it", async () => {
+  const stands = assignment([chat(2, 20)])
+  const { view, dispose } = open({
+    reads: [ok(stands)],
+    turnIns: [() => Promise.resolve({ status: "refused", message: "Look again." })],
+  })
+  await settle()
+  view.ask()
+  await view.turnIn(stands)
+  await settle()
+  expect(view.confirming()).toBe(true)
+  expect(view.refusal()?.message).toBe("Look again.")
+
+  view.cancel()
+  expect(view.refusal()).toBeUndefined()
+  dispose()
+})

@@ -1351,9 +1351,17 @@ export const dict = {
   "dialog.assignment.task.restart": "އަލުން ފަށާށެވެ",
   "dialog.assignment.task.newChat": "އާ ޗެޓެއް",
   "dialog.assignment.task.chatsHandedIn": "ހުށަހެޅިފައިވާ ޗެޓް: {{count}}",
+  "dialog.assignment.task.everyChat": "މަސައްކަތް ހުށަހަޅާއިރު ތިބާގެ ހުރިހާ ޗެޓެއް ހުށަހެޅޭނެ",
+  "dialog.assignment.task.everyChatGroup":
+    "ތިޔަ މީހުންގެ ތެރެއިން މީހަކު މަސައްކަތް ހުށަހަޅާއިރު މުޅި ގްރޫޕްގެ ޗެޓްތައް ހުށަހެޅޭނެ",
+  "dialog.assignment.turnIn.messages": "މެސެޖް: {{count}}",
   "dialog.assignment.task.noProject": "މަސައްކަތެއް ފެށުމަށް ޕްރޮޖެކްޓެއް އިތުރުކުރޭ",
   "dialog.assignment.turnIn": "ހުށަހަޅާ",
   "dialog.assignment.turnedIn": "ހުށަހެޅިއްޖެ",
+  "dialog.assignment.ready.names": "ތައްޔާރު: {{names}}",
+  "dialog.assignment.ready.waitingOn": "އަދި ތައްޔާރެއް ނޫން: {{names}}",
+  "dialog.assignment.ready.last": "އެންމެ ފަހު މީހަކީ ތިޔަ، އެހެންވެ މިއިން {{group}}ގެ ނަމުގައި ހުށަހެޅޭނެ.",
+  "dialog.assignment.ready.said": "ތިޔަ ތައްޔާރު. ގްރޫޕްގެ އެންމެން ތައްޔާރުވުމުން ހުށަހެޅޭނެ.",
   "dialog.assignment.turnIn.confirm": "މި އެސައިންމަންޓް ހުށަހަޅަންތަ؟ ހުށަހެޅުމަށްފަހު ޓީޗަރަށް އެ ރިވިއުކުރެވޭނެ.",
   "dialog.assignment.turnIn.confirm.named":
     "މި އެސައިންމަންޓް ހުށަހަޅަންތަ؟ ހުށަހެޅުމަށްފަހު {{name}} އަށް އެ ރިވިއުކުރެވޭނެ.",
@@ -1362,6 +1370,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "ޗެޓް ހުށަހަޅާ — މަސައްކަތެއް ހުށަހެޅޭކަށް ނެތް.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "އެސައިންމަންޓް ހުށަހަޅާ — ހުށަހެޅުމަށްފަހު ޓީޗަރަށް އެ ރިވިއުކުރެވޭނެ.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "އެސައިންމަންޓް ހުށަހަޅާ — އެންމެން ތައްޔާރުވުމުން ތިޔަ ގްރޫޕުގެ ނަމުގައި ހުށަހެޅޭނެ.",
   "groupChat.preview.loading": "ޙަވާލާ ހުޅުވަނީ…",
   "groupChat.preview.failed": "މި ޙަވާލާ ދައްކައެއް ނުލެވުނު.",
   "groupChat.preview.unavailable": "މި ޙަވާލާ ތިބާއަށް މިހާރު ނުލިބޭނެ.",

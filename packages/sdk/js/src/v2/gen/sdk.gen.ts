@@ -91,6 +91,7 @@ import type {
   InstanceDisposeErrors,
   InstanceDisposeResponses,
   JolliAssignmentErrors,
+  JolliAssignmentExpectedGroup,
   JolliAssignmentResponses,
   JolliAssignmentsErrors,
   JolliAssignmentsResponses,
@@ -2434,13 +2435,14 @@ export class Jolli extends HeyApiClient {
   /**
    * Turn an assignment in
    *
-   * Turns the whole assignment in for the teacher to review. The caller has already had the student confirm it. `handIn` names the tasks taking several chats that are submitted with it, with the chats the student was shown; a task holding others by then is refused. A refusal answers `refused` with Jolli's own sentence in `message`.
+   * Turns the whole assignment in for the teacher to review. The caller has already had the student confirm it. `handIn` names the tasks taking several chats that are submitted with it, with the chats the student was shown; a task holding others by then is refused. Where a group's work waits for every member to say it's ready, this says the student is, and turns it in only when they are the last; `expectedGroup` is the assignment's own `group.ready.confirm`, as the student was shown it. A refusal answers `refused` with Jolli's own sentence in `message`.
    */
   public turnIn<ThrowOnError extends boolean = false>(
     parameters: {
       courseId: string
       assignmentId: string
       handIn?: Array<JolliAssignmentTurnInTask>
+      expectedGroup?: JolliAssignmentExpectedGroup
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -2452,6 +2454,7 @@ export class Jolli extends HeyApiClient {
             { in: "path", key: "courseId" },
             { in: "path", key: "assignmentId" },
             { in: "body", key: "handIn" },
+            { in: "body", key: "expectedGroup" },
           ],
         },
       ],

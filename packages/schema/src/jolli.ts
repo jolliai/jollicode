@@ -737,6 +737,8 @@ export const AssignmentHandedInChat = Schema.Struct({
   newerMessages: Schema.NullOr(Schema.Int),
   /** On a classmate's own session: their name, when one is known. */
   byName: optional(Schema.String),
+  /** On a chat in `AssignmentTask.chatsToSubmit`: when it last had a turn. */
+  lastActivityAt: optional(Schema.NullOr(Schema.String)),
 }).annotate({ identifier: "Jolli.AssignmentHandedInChat" })
 export interface AssignmentHandedInChat extends Schema.Schema.Type<typeof AssignmentHandedInChat> {}
 
@@ -796,6 +798,14 @@ export const AssignmentTask = Schema.Struct({
    * chats it was submitted with. Absent at any other task, and from an older sidecar.
    */
   handedInChats: optional(Schema.Array(AssignmentHandedInChat)),
+  /**
+   * At such a task that takes every chat (`chatsHandedIn` stays "several", the one value an older client knows):
+   * submitting it hands in every chat started from it, handed in before or not — at group work every member's, shared
+   * or not. `handedInChats` are then only those handed in early.
+   */
+  everyChat: optional(Schema.Literal(true)),
+  /** At a task that takes every chat, until it is submitted: what submitting it now would hand in, as it stands. */
+  chatsToSubmit: optional(Schema.Array(AssignmentHandedInChat)),
   /** At such a task: submitting it asks the student for a reflection, which turning the assignment in cannot bring. */
   submitNeedsReflection: optional(Schema.Literal(true)),
   /** At such a task: once it is submitted, an AI summary of each chat is made for the teacher. */
@@ -869,6 +879,28 @@ export const AssignmentList = Schema.Struct({
   assignments: Schema.Array(AssignmentSummary),
 }).annotate({ identifier: "Jolli.AssignmentList" })
 
+/**
+ * Whom a turn-in was confirmed for, where a group's work waits for every member to say it's ready, and whether it turns
+ * the work in or, while others still have to say so, only says the student is ready. Sent back as it was shown.
+ */
+export interface AssignmentExpectedGroup extends Schema.Schema.Type<typeof AssignmentExpectedGroup> {}
+export const AssignmentExpectedGroup = Schema.Struct({
+  id: Schema.Int,
+  memberIds: Schema.Array(Schema.Int),
+  turnsIn: Schema.Boolean,
+}).annotate({ identifier: "Jolli.AssignmentExpectedGroup" })
+
+/** Whether the student has said their group's work is ready, and the other members who have and who still have to. */
+export interface AssignmentGroupReady extends Schema.Schema.Type<typeof AssignmentGroupReady> {}
+export const AssignmentGroupReady = Schema.Struct({
+  said: Schema.Boolean,
+  ready: Schema.Array(Schema.String),
+  waitingOn: Schema.Array(Schema.String),
+  /** Work is still to be submitted before the group's assignment can be turned in, whoever is ready. */
+  workLeft: optional(Schema.Literal(true)),
+  confirm: AssignmentExpectedGroup,
+}).annotate({ identifier: "Jolli.AssignmentGroupReady" })
+
 export interface Assignment extends Schema.Schema.Type<typeof Assignment> {}
 export const Assignment = Schema.Struct({
   ...AssignmentSummary.fields,
@@ -877,12 +909,24 @@ export const Assignment = Schema.Struct({
   authorName: Schema.NullOr(Schema.String),
   /**
    * The student's group, at group work: the work is the group's, each member works in their own sessions, and any
-   * member hands a task in for all. Absent at an individual's assignment.
+   * member hands a task in for all. Absent at an individual's assignment. `ready` is there only where the assignment is
+   * turned in once every member has said it's ready.
    */
-  group: optional(Schema.Struct({ name: Schema.String, members: Schema.Array(Schema.String) })),
+  group: optional(
+    Schema.Struct({
+      name: Schema.String,
+      members: Schema.Array(Schema.String),
+      ready: optional(AssignmentGroupReady),
+      /** Every member has to say it's ready, but who the viewer is couldn't be read, so no turn-in is offered. */
+      readyUnknown: optional(Schema.Literal(true)),
+    }),
+  ),
   /** Turned in: nothing more is handed in from here. */
   turnedIn: Schema.Boolean,
-  /** Every required task is handed in and the assignment is not yet turned in; optional ones need not be. */
+  /**
+   * Every required task is handed in and the assignment is not yet turned in; optional ones need not be. Where a group's
+   * work waits for every member to say it's ready, it is so whatever is left while others still have to.
+   */
   readyToTurnIn: Schema.Boolean,
   tasks: Schema.Array(AssignmentTask),
 }).annotate({ identifier: "Jolli.Assignment" })

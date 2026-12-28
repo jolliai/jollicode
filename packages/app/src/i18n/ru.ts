@@ -1438,9 +1438,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Начать сначала",
   "dialog.assignment.task.newChat": "Новый чат",
   "dialog.assignment.task.chatsHandedIn": "Сдано чатов: {{count}}",
+  "dialog.assignment.task.everyChat": "При сдаче задачи сдаются все ваши чаты",
+  "dialog.assignment.task.everyChatGroup": "Когда кто-то из вас сдаёт задачу, сдаются чаты всей группы",
+  "dialog.assignment.turnIn.messages": "Сообщений: {{count}}",
   "dialog.assignment.task.noProject": "Добавьте проект, чтобы начать в нём задачу",
   "dialog.assignment.turnIn": "Сдать",
   "dialog.assignment.turnedIn": "Сдано",
+  "dialog.assignment.ready.names": "Готовы: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Ещё не готовы: {{names}}",
+  "dialog.assignment.ready.last": "Остались только вы, поэтому задание будет сдано за {{group}}.",
+  "dialog.assignment.ready.said": "Вы готовы. Задание сдаётся, когда будут готовы все в вашей группе.",
   "dialog.assignment.turnIn.confirm": "Сдать это задание? После сдачи преподаватель сможет его проверить.",
   "dialog.assignment.turnIn.confirm.named": "Сдать это задание? После сдачи {{name}} сможет его проверить.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1448,6 +1455,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Сдать чат — сама задача не сдаётся.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Сдать задание — после сдачи преподаватель сможет его проверить.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Сдать задание — оно сдаётся за вашу группу, когда все будут готовы.",
   "groupChat.preview.loading": "Открытие источника…",
   "groupChat.preview.failed": "Не удалось показать этот источник.",
   "groupChat.preview.unavailable": "Этот источник вам больше недоступен.",

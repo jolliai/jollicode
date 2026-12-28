@@ -1332,9 +1332,17 @@ export const dict = {
   "dialog.assignment.task.restart": "Mulakan semula",
   "dialog.assignment.task.newChat": "Sembang baharu",
   "dialog.assignment.task.chatsHandedIn": "Sembang yang diserahkan: {{count}}",
+  "dialog.assignment.task.everyChat": "Semua sembang anda diserahkan apabila anda menyerahkan tugas",
+  "dialog.assignment.task.everyChatGroup":
+    "Sembang seluruh kumpulan diserahkan apabila salah seorang daripada anda menyerahkan tugas",
+  "dialog.assignment.turnIn.messages": "Mesej: {{count}}",
   "dialog.assignment.task.noProject": "Tambah projek untuk memulakan tugas",
   "dialog.assignment.turnIn": "Serahkan",
   "dialog.assignment.turnedIn": "Telah diserahkan",
+  "dialog.assignment.ready.names": "Bersedia: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Belum bersedia: {{names}}",
+  "dialog.assignment.ready.last": "Anda yang terakhir, jadi ini menyerahkannya bagi pihak {{group}}.",
+  "dialog.assignment.ready.said": "Anda bersedia. Tugasan diserahkan apabila semua orang dalam kumpulan anda bersedia.",
   "dialog.assignment.turnIn.confirm": "Serahkan tugasan ini? Pensyarah anda boleh menyemaknya selepas ia diserahkan.",
   "dialog.assignment.turnIn.confirm.named": "Serahkan tugasan ini? {{name}} boleh menyemaknya selepas ia diserahkan.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1342,6 +1350,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Serahkan sembang — tidak menyerahkan tugas.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Serahkan tugasan — pensyarah anda boleh menyemaknya selepas ia diserahkan.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Serahkan tugasan — diserahkan bagi pihak kumpulan anda apabila semua orang bersedia.",
   "groupChat.preview.loading": "Membuka rujukan…",
   "groupChat.preview.failed": "Rujukan ini tidak dapat dipaparkan.",
   "groupChat.preview.unavailable": "Rujukan ini tidak lagi tersedia untuk anda.",

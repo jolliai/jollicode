@@ -1335,9 +1335,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Սկսել նորից",
   "dialog.assignment.task.newChat": "Նոր զրույց",
   "dialog.assignment.task.chatsHandedIn": "Հանձնված զրույցներ՝ {{count}}",
+  "dialog.assignment.task.everyChat": "Խնդիրը ներկայացնելիս հանձնվում են քո բոլոր զրույցները",
+  "dialog.assignment.task.everyChatGroup": "Երբ ձեզնից մեկը ներկայացնում է խնդիրը, հանձնվում են ամբողջ խմբի զրույցները",
+  "dialog.assignment.turnIn.messages": "Հաղորդագրություններ՝ {{count}}",
   "dialog.assignment.task.noProject": "Ավելացրու նախագիծ, որտեղ կսկսես խնդիրը",
   "dialog.assignment.turnIn": "Հանձնել",
   "dialog.assignment.turnedIn": "Հանձնված է",
+  "dialog.assignment.ready.names": "Պատրաստ են՝ {{names}}",
+  "dialog.assignment.ready.waitingOn": "Դեռ պատրաստ չեն՝ {{names}}",
+  "dialog.assignment.ready.last": "Մնացել ես միայն դու, ուստի սա այն կհանձնի {{group}} խմբի անունից։",
+  "dialog.assignment.ready.said": "Դու պատրաստ ես։ Առաջադրանքը կհանձնվի, երբ խմբումդ բոլորը պատրաստ լինեն։",
   "dialog.assignment.turnIn.confirm": "Հանձնե՞լ այս առաջադրանքը։ Հանձնելուց հետո դասախոսդ կարող է այն ստուգել։",
   "dialog.assignment.turnIn.confirm.named": "Հանձնե՞լ այս առաջադրանքը։ Հանձնելուց հետո {{name}} կարող է այն ստուգել։",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1345,6 +1352,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Հանձնել զրույցը — խնդիրը չի ներկայացնում։",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Հանձնել առաջադրանքը — հանձնելուց հետո դասախոսդ կարող է այն ստուգել։",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Հանձնել առաջադրանքը — հանձնվում է խմբիդ անունից, երբ բոլորը պատրաստ են։",
   "groupChat.preview.loading": "Աղբյուրը բացվում է…",
   "groupChat.preview.failed": "Չհաջողվեց ցուցադրել այս աղբյուրը։",
   "groupChat.preview.unavailable": "Այս աղբյուրն այլևս հասանելի չէ քեզ։",

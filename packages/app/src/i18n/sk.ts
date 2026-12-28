@@ -1336,9 +1336,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Začať odznova",
   "dialog.assignment.task.newChat": "Nový chat",
   "dialog.assignment.task.chatsHandedIn": "Odovzdané chaty: {{count}}",
+  "dialog.assignment.task.everyChat": "Po odoslaní úlohy sa odovzdajú všetky tvoje chaty",
+  "dialog.assignment.task.everyChatGroup": "Keď úlohu niekto z vás odošle, odovzdajú sa chaty celej skupiny",
+  "dialog.assignment.turnIn.messages": "Správy: {{count}}",
   "dialog.assignment.task.noProject": "Pridajte projekt, v ktorom začnete úlohu",
   "dialog.assignment.turnIn": "Odovzdať",
   "dialog.assignment.turnedIn": "Odovzdané",
+  "dialog.assignment.ready.names": "Pripravení: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Ešte nie sú pripravení: {{names}}",
+  "dialog.assignment.ready.last": "Chýbate už len vy, takže sa tým zadanie odovzdá za {{group}}.",
+  "dialog.assignment.ready.said": "Ste pripravení. Zadanie sa odovzdá, keď budú pripravení všetci vo vašej skupine.",
   "dialog.assignment.turnIn.confirm": "Odovzdať toto zadanie? Po odovzdaní ho môže váš vyučujúci skontrolovať.",
   "dialog.assignment.turnIn.confirm.named": "Odovzdať toto zadanie? Po odovzdaní ho môže {{name}} skontrolovať.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1346,6 +1353,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Odovzdať chat — úloha sa tým neodošle.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Odovzdať zadanie — po odovzdaní ho môže váš vyučujúci skontrolovať.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Odovzdať zadanie — odovzdá sa za vašu skupinu, keď budú všetci pripravení.",
   "groupChat.preview.loading": "Otvára sa zdroj…",
   "groupChat.preview.failed": "Tento zdroj sa nepodarilo zobraziť.",
   "groupChat.preview.unavailable": "Tento zdroj už pre vás nie je dostupný.",

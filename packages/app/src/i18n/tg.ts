@@ -1340,9 +1340,17 @@ export const dict = {
   "dialog.assignment.task.restart": "Оғози дубора",
   "dialog.assignment.task.newChat": "Гуфтугӯи нав",
   "dialog.assignment.task.chatsHandedIn": "Гуфтугӯҳои супоридашуда: {{count}}",
+  "dialog.assignment.task.everyChat": "Ҳангоми супоридани вазифа ҳамаи гуфтугӯҳои шумо супорида мешаванд",
+  "dialog.assignment.task.everyChatGroup":
+    "Вақте яке аз шумо вазифаро месупорад, гуфтугӯҳои тамоми гурӯҳ супорида мешаванд",
+  "dialog.assignment.turnIn.messages": "Паёмҳо: {{count}}",
   "dialog.assignment.task.noProject": "Барои оғози вазифа лоиҳа илова кунед",
   "dialog.assignment.turnIn": "Супоридан",
   "dialog.assignment.turnedIn": "Супорида шуд",
+  "dialog.assignment.ready.names": "Омода: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Ҳанӯз омода нестанд: {{names}}",
+  "dialog.assignment.ready.last": "Танҳо шумо мондаед, бинобар ин супориш аз номи {{group}} супорида мешавад.",
+  "dialog.assignment.ready.said": "Шумо омодаед. Супориш вақте супорида мешавад, ки ҳама дар гурӯҳи шумо омода бошанд.",
   "dialog.assignment.turnIn.confirm":
     "Ин супоришро супоред? Пас аз супоридан муаллими шумо онро баррасӣ карда метавонад.",
   "dialog.assignment.turnIn.confirm.named":
@@ -1352,6 +1360,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Супоридани гуфтугӯ — вазифаро намесупорад.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Супоридани супориш — пас аз супоридан муаллими шумо онро баррасӣ карда метавонад.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Супоридани супориш — вақте ҳама омода мешаванд, аз номи гурӯҳи шумо супорида мешавад.",
   "groupChat.preview.loading": "Манбаъ кушода мешавад…",
   "groupChat.preview.failed": "Ин манбаъро намоиш додан муяссар нашуд.",
   "groupChat.preview.unavailable": "Ин манбаъ дигар барои шумо дастрас нест.",

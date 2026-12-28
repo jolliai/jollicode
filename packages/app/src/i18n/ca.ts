@@ -1347,9 +1347,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Reinicieu",
   "dialog.assignment.task.newChat": "Xat nou",
   "dialog.assignment.task.chatsHandedIn": "Xats lliurats: {{count}}",
+  "dialog.assignment.task.everyChat": "Tots els teus xats es lliuren quan envies l'exercici",
+  "dialog.assignment.task.everyChatGroup": "Els xats de tot el grup es lliuren quan algú de vosaltres envia l'exercici",
+  "dialog.assignment.turnIn.messages": "Missatges: {{count}}",
   "dialog.assignment.task.noProject": "Afegeix un projecte on començar l'exercici",
   "dialog.assignment.turnIn": "Lliura",
   "dialog.assignment.turnedIn": "Lliurada",
+  "dialog.assignment.ready.names": "A punt: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Encara no estan a punt: {{names}}",
+  "dialog.assignment.ready.last": "Només hi faltes tu, així que això la lliura en nom de {{group}}.",
+  "dialog.assignment.ready.said": "Ja estàs a punt. Es lliurarà quan tothom del teu grup ho estigui.",
   "dialog.assignment.turnIn.confirm": "Vols lliurar aquesta tasca? El teu professor la podrà revisar un cop lliurada.",
   "dialog.assignment.turnIn.confirm.named": "Vols lliurar aquesta tasca? {{name}} la podrà revisar un cop lliurada.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1357,6 +1364,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Lliura el xat — no envia l'exercici.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Lliura la tasca — el teu professor la podrà revisar un cop lliurada.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Lliura la tasca — es lliura en nom del teu grup quan tothom estigui a punt.",
   "groupChat.preview.loading": "S'està obrint la referència…",
   "groupChat.preview.failed": "No s'ha pogut mostrar aquesta referència.",
   "groupChat.preview.unavailable": "Ja no tens accés a aquesta referència.",

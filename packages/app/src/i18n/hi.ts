@@ -1336,9 +1336,16 @@ export const dict = {
   "dialog.assignment.task.restart": "पुनः आरंभ करें",
   "dialog.assignment.task.newChat": "नई चैट",
   "dialog.assignment.task.chatsHandedIn": "जमा की गई चैट: {{count}}",
+  "dialog.assignment.task.everyChat": "कार्य जमा करने पर आपकी सभी चैट जमा हो जाती हैं",
+  "dialog.assignment.task.everyChatGroup": "आपमें से किसी एक के कार्य जमा करने पर पूरे समूह की चैट जमा हो जाती हैं",
+  "dialog.assignment.turnIn.messages": "संदेश: {{count}}",
   "dialog.assignment.task.noProject": "कार्य शुरू करने के लिए एक प्रोजेक्ट जोड़ें",
   "dialog.assignment.turnIn": "जमा करें",
   "dialog.assignment.turnedIn": "जमा किया गया",
+  "dialog.assignment.ready.names": "तैयार: {{names}}",
+  "dialog.assignment.ready.waitingOn": "अभी तैयार नहीं: {{names}}",
+  "dialog.assignment.ready.last": "सिर्फ़ आप बाकी हैं, इसलिए इससे यह {{group}} की ओर से जमा हो जाएगा।",
+  "dialog.assignment.ready.said": "आप तैयार हैं। आपके समूह में सभी के तैयार होने पर यह जमा होगा।",
   "dialog.assignment.turnIn.confirm": "यह असाइनमेंट जमा करें? जमा होने के बाद आपके शिक्षक इसकी समीक्षा कर सकते हैं।",
   "dialog.assignment.turnIn.confirm.named": "यह असाइनमेंट जमा करें? जमा होने के बाद {{name}} इसकी समीक्षा कर सकते हैं।",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1346,6 +1353,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "चैट जमा करें — इससे कार्य जमा नहीं होता।",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "असाइनमेंट जमा करें — जमा होने के बाद आपके शिक्षक इसकी समीक्षा कर सकते हैं।",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "असाइनमेंट जमा करें — सभी के तैयार होने पर आपके समूह की ओर से जमा होता है।",
   "groupChat.preview.loading": "संदर्भ खोला जा रहा है…",
   "groupChat.preview.failed": "यह संदर्भ दिखाया नहीं जा सका।",
   "groupChat.preview.unavailable": "यह संदर्भ अब आपके लिए उपलब्ध नहीं है।",

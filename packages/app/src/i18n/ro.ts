@@ -1337,9 +1337,17 @@ export const dict = {
   "dialog.assignment.task.restart": "Începeți de la zero",
   "dialog.assignment.task.newChat": "Conversație nouă",
   "dialog.assignment.task.chatsHandedIn": "Conversații predate: {{count}}",
+  "dialog.assignment.task.everyChat": "Toate conversațiile tale se predau când trimiți sarcina",
+  "dialog.assignment.task.everyChatGroup":
+    "Conversațiile întregului grup se predau când unul dintre voi trimite sarcina",
+  "dialog.assignment.turnIn.messages": "Mesaje: {{count}}",
   "dialog.assignment.task.noProject": "Adaugă un proiect în care să începi o sarcină",
   "dialog.assignment.turnIn": "Predă",
   "dialog.assignment.turnedIn": "Predată",
+  "dialog.assignment.ready.names": "Gata: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Încă nu sunt gata: {{names}}",
+  "dialog.assignment.ready.last": "Mai lipsești doar tu, așa că astfel se predă pentru {{group}}.",
+  "dialog.assignment.ready.said": "Ești gata. Tema se predă când toată lumea din grupul tău este gata.",
   "dialog.assignment.turnIn.confirm": "Predai această temă? Profesorul tău o poate verifica după ce este predată.",
   "dialog.assignment.turnIn.confirm.named": "Predai această temă? {{name}} o poate verifica după ce este predată.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1347,6 +1355,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Predă conversația — nu predă sarcina.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Predă tema — profesorul tău o poate verifica după ce este predată.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Predă tema — se predă pentru grupul tău când toată lumea este gata.",
   "groupChat.preview.loading": "Se deschide referința…",
   "groupChat.preview.failed": "Această referință nu a putut fi afișată.",
   "groupChat.preview.unavailable": "Nu mai ai acces la această referință.",

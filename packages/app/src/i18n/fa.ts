@@ -1328,9 +1328,17 @@ export const dict = {
   "dialog.assignment.task.restart": "شروع دوباره",
   "dialog.assignment.task.newChat": "گفتگوی جدید",
   "dialog.assignment.task.chatsHandedIn": "گفتگوهای تحویل داده شده: {{count}}",
+  "dialog.assignment.task.everyChat": "با ارسال این بخش، همهٔ گفتگوهایت تحویل داده می‌شوند",
+  "dialog.assignment.task.everyChatGroup":
+    "وقتی یکی از شما این بخش را ارسال کند، گفتگوهای همهٔ گروه تحویل داده می‌شوند",
+  "dialog.assignment.turnIn.messages": "پیام‌ها: {{count}}",
   "dialog.assignment.task.noProject": "پروژه‌ای اضافه کنید تا بخش را در آن شروع کنید",
   "dialog.assignment.turnIn": "تحویل",
   "dialog.assignment.turnedIn": "تحویل داده شد",
+  "dialog.assignment.ready.names": "آماده: {{names}}",
+  "dialog.assignment.ready.waitingOn": "هنوز آماده نیستند: {{names}}",
+  "dialog.assignment.ready.last": "شما آخرین نفر هستید، پس با این کار برای {{group}} تحویل داده می‌شود.",
+  "dialog.assignment.ready.said": "شما آماده‌اید. وقتی همهٔ اعضای گروهتان آماده باشند، تحویل داده می‌شود.",
   "dialog.assignment.turnIn.confirm": "این تکلیف تحویل داده شود؟ پس از تحویل، استادتان می‌تواند آن را بررسی کند.",
   "dialog.assignment.turnIn.confirm.named": "این تکلیف تحویل داده شود؟ پس از تحویل، {{name}} می‌تواند آن را بررسی کند.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1338,6 +1346,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "تحویل گفتگو — بخش را ارسال نمی‌کند.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "تحویل تکلیف — پس از تحویل، استادتان می‌تواند آن را بررسی کند.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "تحویل تکلیف — وقتی همه آماده باشند، برای گروهتان تحویل داده می‌شود.",
   "groupChat.preview.loading": "در حال باز کردن مرجع…",
   "groupChat.preview.failed": "نمایش این مرجع ممکن نشد.",
   "groupChat.preview.unavailable": "این مرجع دیگر در دسترس شما نیست.",

@@ -963,9 +963,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Restart",
   "dialog.assignment.task.newChat": "New chat",
   "dialog.assignment.task.chatsHandedIn": "Chats handed in: {{count}}",
+  "dialog.assignment.task.everyChat": "All your chats go in when you submit",
+  "dialog.assignment.task.everyChatGroup": "The whole group's chats go in when one of you submits",
+  "dialog.assignment.turnIn.messages": "Messages: {{count}}",
   "dialog.assignment.task.noProject": "Add a project to start a task in",
   "dialog.assignment.turnIn": "Turn in",
   "dialog.assignment.turnedIn": "Turned in",
+  "dialog.assignment.ready.names": "Ready: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Not yet ready: {{names}}",
+  "dialog.assignment.ready.last": "You're the last one, so this turns it in for {{group}}.",
+  "dialog.assignment.ready.said": "You're ready. It's turned in once everyone in your group is.",
   "dialog.assignment.turnIn.confirm": "Turn in this assignment? Your teacher can review it once it's turned in.",
   "dialog.assignment.turnIn.confirm.named": "Turn in this assignment? {{name}} can review it once it's turned in.",
   "sidebar.projects.collapse": "Collapse projects",
@@ -1253,6 +1260,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Hand in chat — doesn't submit the task.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Turn in assignment — your teacher can review it once it's turned in.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Turn in assignment — turns it in for your group once everyone is ready.",
 
   "session.delete.failed.title": "Failed to delete session",
   "session.delete.title": "Delete session",

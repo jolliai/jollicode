@@ -3,6 +3,7 @@ import type { Jolli } from "@opencode-ai/schema/jolli"
 import {
   chatsWithTurnIn,
   frozenShares,
+  goesInWhole,
   holdsChats,
   isParticipation,
   firstHandInAction,
@@ -208,6 +209,22 @@ describe("firstHandInAction", () => {
       firstHandInAction({ ...assignment, tasks: [{ ...participation, handedInAt: "2026-10-26T01:00:00Z" }] }),
     ).toBeUndefined()
   })
+
+  test("asks for nothing while a group member only says they're ready, and again once they are the last", () => {
+    const group = (waitingOn: string[]) => ({
+      name: "Team 5",
+      members: ["Ana", "Ben"],
+      ready: {
+        said: false,
+        ready: [],
+        waitingOn,
+        confirm: { id: 5, memberIds: [1, 2], turnsIn: waitingOn.length === 0 },
+      },
+    })
+    const tasks = [{ ...task, optional: true }]
+    expect(firstHandInAction({ ...assignment, tasks, group: group(["Ben"]) })).toBeUndefined()
+    expect(firstHandInAction({ ...assignment, tasks, group: group([]) })).toBe("hand-in")
+  })
 })
 
 describe("a task that takes several chats", () => {
@@ -319,5 +336,38 @@ describe("a task that takes several chats", () => {
       { sessionID: "ses_b", frozenAt: "2026-10-22T09:00:00Z" },
     ])
     expect(frozenShares({ handedInChats: [handedIn] })).toEqual([])
+  })
+
+  describe("and every one of them", () => {
+    const every = { ...several, everyChat: true as const, chatsToSubmit: [handedIn] }
+
+    test("is submitted by a turn-in once it has a chat, handed in or not", () => {
+      expect(submitsWithTurnIn(every)).toBe(true)
+      expect(submitsWithTurnIn({ ...every, chatsToSubmit: [], handedInChats: [handedIn] })).toBe(false)
+      expect(needsReflectionFirst({ ...every, submitNeedsReflection: true })).toBe(true)
+      // Its optional tasks have nothing handed in until a chat is: a submit is the first hand-in there.
+      const nextOf = (task: Jolli.AssignmentTask) => firstHandInAction({ ...assignment, tasks: [task] })
+      expect(nextOf({ ...every, optional: true })).toBe("hand-in")
+      expect(nextOf({ ...every, optional: true, handedInChats: [handedIn] })).toBe("submit")
+    })
+
+    test("goes in whole while the student can still submit it", () => {
+      expect(goesInWhole(every)).toBe(true)
+      expect(goesInWhole(several)).toBe(false)
+      expect(goesInWhole({ ...every, owed: false })).toBe(false)
+      expect(goesInWhole({ ...every, workBlocked: true })).toBe(false)
+      expect(goesInWhole({ ...every, handedInAt: "2026-10-26T01:00:00Z" })).toBe(false)
+    })
+
+    test("leaves nothing out of a turn-in, a frozen share neither", () => {
+      const sharedCards = [{ sessionID: "ses_b", state: "frozen" as const, frozenAt: "2026-10-22T09:00:00Z" }]
+      const chatsToSubmit = [handedIn, { ...handedIn, sessionID: "ses_b", attemptId: 3 }]
+      expect(chatsWithTurnIn({ ...every, chatsToSubmit, sharedCards })).toEqual({
+        chats: 2,
+        newerMessages: 0,
+        notHandedIn: 0,
+      })
+      expect(frozenShares({ ...every, sharedCards })).toEqual([])
+    })
   })
 })

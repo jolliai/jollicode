@@ -1328,9 +1328,17 @@ export const dict = {
   "dialog.assignment.task.restart": "Endurbyrja",
   "dialog.assignment.task.newChat": "Nýtt prát",
   "dialog.assignment.task.chatsHandedIn": "Prát latin inn: {{count}}",
+  "dialog.assignment.task.everyChat": "Øll tíni prát verða latin inn, tá tú letur uppgávuna inn",
+  "dialog.assignment.task.everyChatGroup":
+    "Prátini hjá øllum bólkinum verða latin inn, tá ein av tykkum letur uppgávuna inn",
+  "dialog.assignment.turnIn.messages": "Boð: {{count}}",
   "dialog.assignment.task.noProject": "Legg eina verkætlan afturat at byrja eina uppgávu í",
   "dialog.assignment.turnIn": "Lat inn",
   "dialog.assignment.turnedIn": "Latið inn",
+  "dialog.assignment.ready.names": "Klár: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Ikki klár enn: {{names}}",
+  "dialog.assignment.ready.last": "Tú ert tann seinasti, so hetta letur hana inn fyri {{group}}.",
+  "dialog.assignment.ready.said": "Tú ert klár/ur. Hon verður latin inn, tá ið øll í bólkinum eru klár.",
   "dialog.assignment.turnIn.confirm":
     "Lata inn hesa heimauppgávuna? Lærarin tín kann eftirhyggja hana, tá ið hon er latin inn.",
   "dialog.assignment.turnIn.confirm.named":
@@ -1340,6 +1348,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Lat pratið inn — uppgávan verður ikki latin inn.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Lat heimauppgávuna inn — lærarin tín kann eftirhyggja hana, tá ið hon er latin inn.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Lat heimauppgávuna inn — hon verður latin inn fyri bólkin hjá tær, tá ið øll eru klár.",
   "groupChat.preview.loading": "Opnar keldu…",
   "groupChat.preview.failed": "Hendan keldan kundi ikki vísast.",
   "groupChat.preview.unavailable": "Hendan keldan er ikki longur tøk hjá tær.",

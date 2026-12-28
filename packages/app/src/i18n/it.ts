@@ -1350,9 +1350,18 @@ export const dict = {
   "dialog.assignment.task.restart": "Ricomincia",
   "dialog.assignment.task.newChat": "Nuova chat",
   "dialog.assignment.task.chatsHandedIn": "Chat consegnate: {{count}}",
+  "dialog.assignment.task.everyChat": "Tutte le tue chat vengono consegnate quando invii l'attività",
+  "dialog.assignment.task.everyChatGroup":
+    "Le chat di tutto il gruppo vengono consegnate quando uno di voi invia l'attività",
+  "dialog.assignment.turnIn.messages": "Messaggi: {{count}}",
   "dialog.assignment.task.noProject": "Aggiungi un progetto in cui avviare un'attività",
   "dialog.assignment.turnIn": "Consegna",
   "dialog.assignment.turnedIn": "Consegnato",
+  "dialog.assignment.ready.names": "Pronti: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Non ancora pronti: {{names}}",
+  "dialog.assignment.ready.last": "Manchi solo tu, quindi così viene consegnato per {{group}}.",
+  "dialog.assignment.ready.said":
+    "Hai confermato di essere pronto. Il compito viene consegnato quando lo sono tutti nel tuo gruppo.",
   "dialog.assignment.turnIn.confirm": "Consegnare questo compito? Il tuo docente potrà esaminarlo dopo la consegna.",
   "dialog.assignment.turnIn.confirm.named": "Consegnare questo compito? {{name}} potrà esaminarlo dopo la consegna.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1360,6 +1369,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Consegna chat — non invia l'attività.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Consegna compito — il tuo docente potrà esaminarlo dopo la consegna.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Consegna compito — viene consegnato per il tuo gruppo quando tutti sono pronti.",
   "groupChat.preview.loading": "Apertura della fonte…",
   "groupChat.preview.failed": "Impossibile visualizzare questa fonte.",
   "groupChat.preview.unavailable": "Non hai più accesso a questa fonte.",

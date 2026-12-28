@@ -1353,9 +1353,16 @@ export const dict: Record<string, string> = {
   "dialog.assignment.task.restart": "ལོག་འགོ་བཙུགས།",
   "dialog.assignment.task.newChat": "ཁ་སླབ་གསརཔ།",
   "dialog.assignment.task.chatsHandedIn": "ཕུལ་ཡོད་པའི་ཁ་སླབ། {{count}}",
+  "dialog.assignment.task.everyChat": "ལཱ་ཚན་ཕུལ་བའི་སྐབས་ ཁྱོད་ཀྱི་ཁ་སླབ་ཆ་མཉམ་ཕུལ་འོང་།",
+  "dialog.assignment.task.everyChatGroup": "ཁྱེད་ལས་གཅིག་གིས་ལཱ་ཚན་ཕུལ་བའི་སྐབས་ སྡེ་ཚན་ཡོངས་ཀྱི་ཁ་སླབ་ཆ་མཉམ་ཕུལ་འོང་།",
+  "dialog.assignment.turnIn.messages": "འཕྲིན་དོན། {{count}}",
   "dialog.assignment.task.noProject": "ལཱ་ཚན་འགོ་བཙུགས་ནི་ལུ་ ལས་འགུལ་ཅིག་ཁ་སྐོང་འབད།",
   "dialog.assignment.turnIn": "ཕུལ།",
   "dialog.assignment.turnedIn": "ཕུལ་ཡོདཔ།",
+  "dialog.assignment.ready.names": "གྲ་སྒྲིག་ཡོདཔ: {{names}}",
+  "dialog.assignment.ready.waitingOn": "ད་ལྟོ་གྲ་སྒྲིག་མེདཔ: {{names}}",
+  "dialog.assignment.ready.last": "ཁྱོད་མཐའ་མཇུག་ཨིནམ་ལས་ འདི་གིས་ {{group}} གི་དོན་ལུ་ཕུལ་འོང་།",
+  "dialog.assignment.ready.said": "ཁྱོད་གྲ་སྒྲིག་ཡོད། ཁྱོད་ཀྱི་སྡེ་ཚན་ནང་ག་ར་གྲ་སྒྲིག་ཚར་བའི་སྐབས་ ཕུལ་འོང་།",
   "dialog.assignment.turnIn.confirm": "ལཱ་ཁག་འདི་ཕུལ་ནི་ཨིན་ན? ཕུལ་ཞིནམ་ལས་ ཁྱོད་ཀྱི་སློབ་དཔོན་གྱིས་བལྟ་ཞིབ་འབད་ཚུགས།",
   "dialog.assignment.turnIn.confirm.named": "ལཱ་ཁག་འདི་ཕུལ་ནི་ཨིན་ན? ཕུལ་ཞིནམ་ལས་ {{name}} གིས་བལྟ་ཞིབ་འབད་ཚུགས།",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1363,6 +1370,8 @@ export const dict: Record<string, string> = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "ཁ་སླབ་ཕུལ — ལཱ་ཚན་མི་ཕུལ།",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "ལཱ་ཁག་ཕུལ — ཕུལ་ཞིནམ་ལས་ ཁྱོད་ཀྱི་སློབ་དཔོན་གྱིས་བལྟ་ཞིབ་འབད་ཚུགས།",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "ལཱ་ཁག་ཕུལ — ག་ར་གྲ་སྒྲིག་ཚར་བའི་སྐབས་ ཁྱོད་ཀྱི་སྡེ་ཚན་གྱི་དོན་ལུ་ཕུལ་འོང་།",
   "groupChat.preview.loading": "གཞི་རྟེན་ཁ་ཕྱེ་དོ…",
   "groupChat.preview.failed": "གཞི་རྟེན་འདི་སྟོན་མ་ཚུགས།",
   "groupChat.preview.unavailable": "གཞི་རྟེན་འདི་ ཁྱོད་ལུ་ད་ལས་ཕར་ཐོབ་མི་ཚུགས།",

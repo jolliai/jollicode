@@ -14,7 +14,8 @@ export function SessionPermissionDock(props: {
   const language = useLanguage()
 
   const toolDescription = () => {
-    const key = `settings.permissions.tool.${props.request.permission}.description`
+    // A turn-in at a group's work that waits for every member to say it's ready turns it in only then.
+    const key = `settings.permissions.tool.${props.request.permission}${props.request.metadata?.groupReady ? ".group" : ""}.description`
     const value = language.t(key as Parameters<typeof language.t>[0])
     if (value === key) return ""
     return value

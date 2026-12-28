@@ -9,6 +9,8 @@
 - **Not yet with a course: `acp`, `github` and `pr`.** These commands, and clients of `jollicode serve` that do not choose a course, cannot start a session until they can choose one. If you use Jolli Code in an editor through ACP, it stops working with this release.
 - **Task due dates.** When your teacher gives a task its own due date, `/assignment`, the task's chat and the hand-in approval show it. A task without one is due with the assignment. A task you didn't hand in before it closed says "Closed · Not submitted".
 - **Several chats for one task.** When your teacher lets a task take several chats, ask the assistant to hand in each chat as you go, then to submit the task when you're done. `/assignment` shows how many chats are handed in, and New chat starts another. You approve each hand-in and the submit separately. Turning in the assignment also submits such a task with the chats you handed in, unless it asks for a reflection: submit that one from its own chat first.
+- **Every chat for one task.** When your teacher sets a task to take every chat, submitting it hands in every chat you started from it, whether or not you handed it in early, and at group work every member's. `/assignment` says so before you start, and the approval lists each chat that goes in.
+- **Group work, turned in when everyone is ready.** Where your school turns this on, a group's assignment is turned in once every member says they're ready. Turn in assignment then says that you are, and shows who isn't yet. If you're the last one, it turns the assignment in. You can take it back on the web until then.
 
 ## 0.0.5
 

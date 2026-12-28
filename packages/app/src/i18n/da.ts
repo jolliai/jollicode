@@ -1419,9 +1419,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Start forfra",
   "dialog.assignment.task.newChat": "Ny chat",
   "dialog.assignment.task.chatsHandedIn": "Afleverede chats: {{count}}",
+  "dialog.assignment.task.everyChat": "Alle dine chats afleveres, når du indsender delopgaven",
+  "dialog.assignment.task.everyChatGroup": "Hele gruppens chats afleveres, når en af jer indsender delopgaven",
+  "dialog.assignment.turnIn.messages": "Beskeder: {{count}}",
   "dialog.assignment.task.noProject": "Tilføj et projekt at starte delopgaven i",
   "dialog.assignment.turnIn": "Aflever",
   "dialog.assignment.turnedIn": "Afleveret",
+  "dialog.assignment.ready.names": "Klar: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Ikke klar endnu: {{names}}",
+  "dialog.assignment.ready.last": "Du er den sidste, så dette afleverer den for {{group}}.",
+  "dialog.assignment.ready.said": "Du er klar. Den afleveres, når alle i din gruppe er klar.",
   "dialog.assignment.turnIn.confirm": "Aflever denne opgave? Din underviser kan gennemgå den, når den er afleveret.",
   "dialog.assignment.turnIn.confirm.named": "Aflever denne opgave? {{name}} kan gennemgå den, når den er afleveret.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1429,6 +1436,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Aflever chat — indsender ikke delopgaven.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Aflever opgave — din underviser kan gennemgå den, når den er afleveret.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Aflever opgave — den afleveres for din gruppe, når alle er klar.",
   "groupChat.preview.loading": "Åbner kilde…",
   "groupChat.preview.failed": "Denne kilde kunne ikke vises.",
   "groupChat.preview.unavailable": "Denne kilde er ikke længere tilgængelig for dig.",

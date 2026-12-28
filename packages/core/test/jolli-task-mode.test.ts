@@ -121,11 +121,12 @@ test("headless cold reads discover participation, coalesce, and refresh after TT
 
 test("reads whether a task takes several chats, and says it may until it is read", async () => {
   const several = assignment(true)
-  const parts = several.parts.map((part) => ({ ...part, chatsHandedIn: "several" }))
-  expect(await setup(() => json({ ...several, parts })).mode()).toEqual({ explicit: true, several: true })
-
-  JolliAssignmentCache.reset()
-  JolliTaskMode.reset()
+  for (const chatsHandedIn of ["several", "every"]) {
+    const parts = several.parts.map((part) => ({ ...part, chatsHandedIn }))
+    expect(await setup(() => json({ ...several, parts })).mode()).toEqual({ explicit: true, several: true })
+    JolliAssignmentCache.reset()
+    JolliTaskMode.reset()
+  }
   expect(await setup(() => json(several)).mode()).toEqual({ explicit: true, several: false })
 
   JolliAssignmentCache.reset()

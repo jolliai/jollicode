@@ -1448,9 +1448,25 @@ export const dict = {
   "dialog.assignment.task.restart": "Volver a comenzar",
   "dialog.assignment.task.newChat": "Nuevo chat",
   "dialog.assignment.task.chatsHandedIn": "Chats entregados: {{count}}",
+  "dialog.assignment.task.everyChat": "Todos tus chats se entregan cuando envías el ejercicio",
+  "dialog.assignment.task.everyChatGroup":
+    "Los chats de todo el grupo se entregan cuando alguien del grupo envía el ejercicio",
+  "dialog.assignment.turnIn.messages": "Mensajes: {{count}}",
+  "dialog.assignment.turnIn.untitledChat": "Chat sin título",
+  "dialog.assignment.turnIn.memberChat": "Chat de un integrante del grupo",
   "dialog.assignment.task.noProject": "Añade un proyecto donde empezar el ejercicio",
   "dialog.assignment.turnIn": "Entregar",
   "dialog.assignment.turnedIn": "Entregada",
+  "dialog.assignment.ready.names": "Listos: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Aún no están listos: {{names}}",
+  "dialog.assignment.ready.last": "Solo faltas tú, así que esto la entrega por {{group}}.",
+  "dialog.assignment.ready.said": "Ya has indicado que estás listo. Se entrega cuando todos los de tu grupo lo estén.",
+  "dialog.assignment.ready.takeBack": "Hasta entonces, puedes deshacerlo en la web.",
+  "dialog.assignment.ready.workLeft": "Aún queda trabajo por enviar antes de poder entregarla.",
+  "dialog.assignment.ready.closed":
+    "Consta que estás listo, pero la tarea no se ha entregado y ahora no acepta envíos. Consulta con tu profesor.",
+  "dialog.assignment.ready.unknown":
+    "No se pudo comprobar quién está listo en tu grupo. Inténtalo de nuevo en un minuto o entrégala en la web.",
   "dialog.assignment.turnIn.confirm": "¿Entregar esta tarea? Tu profesor podrá revisarla una vez entregada.",
   "dialog.assignment.turnIn.confirm.named": "¿Entregar esta tarea? {{name}} podrá revisarla una vez entregada.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1458,6 +1474,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Entregar chat — no envía el ejercicio.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Entregar tarea — tu profesor podrá revisarla una vez entregada.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Entregar tarea — se entrega por tu grupo cuando todos estén listos.",
   "groupChat.preview.loading": "Abriendo la referencia…",
   "groupChat.preview.failed": "No se pudo mostrar esta referencia.",
   "groupChat.preview.unavailable": "Ya no tienes acceso a esta referencia.",

@@ -1340,9 +1340,17 @@ export const dict = {
   "dialog.assignment.task.restart": "Bắt đầu từ đầu",
   "dialog.assignment.task.newChat": "Cuộc trò chuyện mới",
   "dialog.assignment.task.chatsHandedIn": "Số cuộc trò chuyện đã nộp: {{count}}",
+  "dialog.assignment.task.everyChat": "Khi bạn nộp nhiệm vụ, tất cả cuộc trò chuyện của bạn đều được nộp",
+  "dialog.assignment.task.everyChatGroup":
+    "Khi một người trong nhóm nộp nhiệm vụ, cuộc trò chuyện của cả nhóm đều được nộp",
+  "dialog.assignment.turnIn.messages": "Tin nhắn: {{count}}",
   "dialog.assignment.task.noProject": "Thêm một dự án để bắt đầu nhiệm vụ",
   "dialog.assignment.turnIn": "Nộp bài",
   "dialog.assignment.turnedIn": "Đã nộp",
+  "dialog.assignment.ready.names": "Đã sẵn sàng: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Chưa sẵn sàng: {{names}}",
+  "dialog.assignment.ready.last": "Bạn là người cuối cùng, nên thao tác này sẽ nộp bài cho {{group}}.",
+  "dialog.assignment.ready.said": "Bạn đã sẵn sàng. Bài được nộp khi mọi người trong nhóm của bạn đều sẵn sàng.",
   "dialog.assignment.turnIn.confirm": "Nộp bài tập này? Giảng viên của bạn có thể xem xét sau khi bài được nộp.",
   "dialog.assignment.turnIn.confirm.named": "Nộp bài tập này? {{name}} có thể xem xét sau khi bài được nộp.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1350,6 +1358,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Nộp cuộc trò chuyện — không nộp nhiệm vụ.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Nộp bài tập — giảng viên của bạn có thể xem xét sau khi bài được nộp.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Nộp bài tập — bài được nộp thay cho nhóm của bạn khi mọi người đã sẵn sàng.",
   "groupChat.preview.loading": "Đang mở tài liệu tham khảo…",
   "groupChat.preview.failed": "Không thể hiển thị tài liệu tham khảo này.",
   "groupChat.preview.unavailable": "Bạn không còn quyền xem tài liệu tham khảo này.",

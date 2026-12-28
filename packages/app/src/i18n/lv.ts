@@ -1335,9 +1335,17 @@ export const dict = {
   "dialog.assignment.task.restart": "Sākt no jauna",
   "dialog.assignment.task.newChat": "Jauna tērzēšana",
   "dialog.assignment.task.chatsHandedIn": "Iesniegtās tērzēšanas: {{count}}",
+  "dialog.assignment.task.everyChat": "Iesniedzot uzdevumu, tiek iesniegtas visas tavas tērzēšanas",
+  "dialog.assignment.task.everyChatGroup":
+    "Kad kāds no jums iesniedz uzdevumu, tiek iesniegtas visas grupas tērzēšanas",
+  "dialog.assignment.turnIn.messages": "Ziņas: {{count}}",
   "dialog.assignment.task.noProject": "Pievieno projektu, kurā sākt uzdevumu",
   "dialog.assignment.turnIn": "Iesniegt",
   "dialog.assignment.turnedIn": "Iesniegts",
+  "dialog.assignment.ready.names": "Gatavi: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Vēl nav gatavi: {{names}}",
+  "dialog.assignment.ready.last": "Trūkst tikai jūsu, tāpēc šādi darbs tiks iesniegts {{group}} vārdā.",
+  "dialog.assignment.ready.said": "Jūs esat gatavs. Darbs tiek iesniegts, kad gatavi ir visi jūsu grupā.",
   "dialog.assignment.turnIn.confirm": "Iesniegt šo darbu? Pasniedzējs to varēs pārskatīt, kad tas būs iesniegts.",
   "dialog.assignment.turnIn.confirm.named": "Iesniegt šo darbu? {{name}} to varēs pārskatīt, kad tas būs iesniegts.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1345,6 +1353,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Iesniegt tērzēšanu — uzdevums netiek iesniegts.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Iesniegt darbu — pasniedzējs to varēs pārskatīt, kad tas būs iesniegts.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Iesniegt darbu — tas tiek iesniegts jūsu grupas vārdā, kad visi ir gatavi.",
   "groupChat.preview.loading": "Atver avotu…",
   "groupChat.preview.failed": "Šo avotu nevarēja parādīt.",
   "groupChat.preview.unavailable": "Šis avots tev vairs nav pieejams.",

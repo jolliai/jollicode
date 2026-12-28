@@ -6,6 +6,8 @@
 
 - **Task due dates.** When your teacher gives a task its own due date, the assignment, the task's chat and the hand-in approval show it. A task without one is due with the assignment. A task you didn't hand in before it closed says "Closed · Not submitted".
 - **Several chats for one task.** When your teacher lets a task take several chats, ask the assistant to hand in each chat as you go, then to submit the task when you're done. The assignment shows how many chats are handed in, and New chat starts another. You approve each hand-in and the submit separately. Turning in the assignment also submits such a task with the chats you handed in, unless it asks for a reflection: submit that one from its own chat first.
+- **Every chat for one task.** When your teacher sets a task to take every chat, submitting it hands in every chat you started from it, whether or not you handed it in early, and at group work every member's. The assignment says so before you start, and the approval lists each chat that goes in.
+- **Group work, turned in when everyone is ready.** Where your school turns this on, a group's assignment is turned in once every member says they're ready. Turn in assignment then says that you are, and shows who isn't yet. If you're the last one, it turns the assignment in. You can take it back on the web until then.
 - **Assignments.** TODO Assignments in the sidebar is now called Assignments.
 
 ## 0.0.5

@@ -1333,9 +1333,16 @@ export const dict = {
   "dialog.assignment.task.restart": "دوبارہ شروع کرو",
   "dialog.assignment.task.newChat": "نویں چیٹ",
   "dialog.assignment.task.chatsHandedIn": "جمع کرائیاں چیٹاں: {{count}}",
+  "dialog.assignment.task.everyChat": "کم جمع کراؤن تے تہاڈیاں ساریاں چیٹاں جمع ہو جان گیاں",
+  "dialog.assignment.task.everyChatGroup": "تہاڈے وچوں کسے اک دے کم جمع کراؤن تے پورے گروپ دیاں چیٹاں جمع ہو جان گیاں",
+  "dialog.assignment.turnIn.messages": "سنیہے: {{count}}",
   "dialog.assignment.task.noProject": "کم شروع کرن لئی کوئی پروجیکٹ شامل کرو",
   "dialog.assignment.turnIn": "جمع کراؤ",
   "dialog.assignment.turnedIn": "جمع کرا دتی",
+  "dialog.assignment.ready.names": "تیار: {{names}}",
+  "dialog.assignment.ready.waitingOn": "اجے تیار نہیں: {{names}}",
+  "dialog.assignment.ready.last": "صرف تسیں باقی او، ایس لئی ایہہ {{group}} ولوں جمع ہو جائے گی۔",
+  "dialog.assignment.ready.said": "تسیں تیار او۔ تہاڈے گروپ وچ سب دے تیار ہون تے ایہہ جمع ہو جائے گی۔",
   "dialog.assignment.turnIn.confirm": "ایہہ اسائنمنٹ جمع کرانی اے؟ جمع ہون مگروں تہاڈا استاد ایہنوں ویکھ سکدا اے۔",
   "dialog.assignment.turnIn.confirm.named": "ایہہ اسائنمنٹ جمع کرانی اے؟ جمع ہون مگروں {{name}} ایہنوں ویکھ سکدے نیں۔",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1343,6 +1350,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "چیٹ جمع کراؤ — ایہدے نال کم جمع نئیں ہوندا۔",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "اسائنمنٹ جمع کراؤ — جمع ہون مگروں تہاڈا استاد ایہنوں ویکھ سکدا اے۔",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "اسائنمنٹ جمع کراؤ — سب دے تیار ہون تے تہاڈے گروپ ولوں جمع ہو جائے گی۔",
   "groupChat.preview.loading": "حوالہ کھولیا جا رہیا اے…",
   "groupChat.preview.failed": "ایہہ حوالہ وکھایا نہیں جا سکیا۔",
   "groupChat.preview.unavailable": "ایہہ حوالہ ہن تہاڈے لئی دستیاب نہیں۔",

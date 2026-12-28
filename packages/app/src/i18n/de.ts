@@ -1360,9 +1360,17 @@ export const dict = {
   "dialog.assignment.task.restart": "Neu beginnen",
   "dialog.assignment.task.newChat": "Neuer Chat",
   "dialog.assignment.task.chatsHandedIn": "Eingereichte Chats: {{count}}",
+  "dialog.assignment.task.everyChat": "Beim Einreichen gehen alle deine Chats mit",
+  "dialog.assignment.task.everyChatGroup": "Sobald jemand von euch einreicht, gehen die Chats der ganzen Gruppe mit",
+  "dialog.assignment.turnIn.messages": "Nachrichten: {{count}}",
   "dialog.assignment.task.noProject": "Füge ein Projekt hinzu, um eine Teilaufgabe darin zu starten",
   "dialog.assignment.turnIn": "Abgeben",
   "dialog.assignment.turnedIn": "Abgegeben",
+  "dialog.assignment.ready.names": "Bereit: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Noch nicht bereit: {{names}}",
+  "dialog.assignment.ready.last": "Nur du fehlst noch, daher wird sie hiermit für {{group}} abgegeben.",
+  "dialog.assignment.ready.said":
+    "Du bist bereit. Die Aufgabe wird abgegeben, sobald alle in deiner Gruppe bereit sind.",
   "dialog.assignment.turnIn.confirm":
     "Diese Aufgabe abgeben? Deine Lehrkraft kann sie prüfen, sobald sie abgegeben ist.",
   "dialog.assignment.turnIn.confirm.named":
@@ -1372,6 +1380,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Chat einreichen — reicht die Teilaufgabe nicht ein.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Aufgabe abgeben — deine Lehrkraft kann sie prüfen, sobald sie abgegeben ist.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Aufgabe abgeben — sie wird für deine Gruppe abgegeben, sobald alle bereit sind.",
   "groupChat.preview.loading": "Quelle wird geöffnet…",
   "groupChat.preview.failed": "Diese Quelle konnte nicht angezeigt werden.",
   "groupChat.preview.unavailable": "Diese Quelle ist für dich nicht mehr verfügbar.",

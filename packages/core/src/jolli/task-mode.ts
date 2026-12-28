@@ -3,7 +3,7 @@ export * as JolliTaskMode from "./task-mode"
 import { Duration, Effect, Fiber, Option } from "effect"
 import { FetchHttpClient } from "effect/unstable/http"
 import { fetchStudentAssignment, gatewayRequest, scopedRequest, type StudentAssignmentPart } from "./api"
-import { isAgentPart, requiresExplicitSubmit, type TaskBinding } from "./assignment"
+import { isAgentPart, requiresExplicitSubmit, takesSeveralChats, type TaskBinding } from "./assignment"
 import { JolliAssignmentCache } from "./assignment-cache"
 import { isGatewayId, type CourseBinding } from "./binding"
 import { parseCourseBinding } from "./org-scoped-id"
@@ -20,7 +20,7 @@ const UNREAD: Mode = { explicit: true, several: true }
 
 function modeOf(part: StudentAssignmentPart | undefined): Mode {
   if (!part || !isAgentPart(part)) return { explicit: true, several: false }
-  return { explicit: requiresExplicitSubmit(part), several: part.chatsHandedIn === "several" }
+  return { explicit: requiresExplicitSubmit(part), several: takesSeveralChats(part) }
 }
 
 /**

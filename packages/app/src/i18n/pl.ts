@@ -1362,9 +1362,16 @@ export const dict = {
   "dialog.assignment.task.restart": "Zacznij od początku",
   "dialog.assignment.task.newChat": "Nowy czat",
   "dialog.assignment.task.chatsHandedIn": "Oddane czaty: {{count}}",
+  "dialog.assignment.task.everyChat": "Oddając zadanie, oddajesz wszystkie swoje czaty",
+  "dialog.assignment.task.everyChatGroup": "Gdy ktoś z was odda zadanie, oddane zostaną czaty całej grupy",
+  "dialog.assignment.turnIn.messages": "Wiadomości: {{count}}",
   "dialog.assignment.task.noProject": "Dodaj projekt, w którym rozpoczniesz zadanie",
   "dialog.assignment.turnIn": "Oddaj",
   "dialog.assignment.turnedIn": "Oddano",
+  "dialog.assignment.ready.names": "Gotowi: {{names}}",
+  "dialog.assignment.ready.waitingOn": "Jeszcze niegotowi: {{names}}",
+  "dialog.assignment.ready.last": "Brakuje tylko ciebie, więc to odda pracę w imieniu {{group}}.",
+  "dialog.assignment.ready.said": "Zgłoszono twoją gotowość. Praca zostanie oddana, gdy wszyscy w grupie będą gotowi.",
   "dialog.assignment.turnIn.confirm": "Oddać tę pracę? Po oddaniu prowadzący może ją sprawdzić.",
   "dialog.assignment.turnIn.confirm.named": "Oddać tę pracę? Po oddaniu {{name}} może ją sprawdzić.",
   "settings.permissions.tool.jolli_submit_task.description":
@@ -1372,6 +1379,8 @@ export const dict = {
   "settings.permissions.tool.jolli_hand_in_chat.description": "Oddaj czat — nie oddaje zadania.",
   "settings.permissions.tool.jolli_turn_in_assignment.description":
     "Oddaj pracę — po oddaniu prowadzący może ją sprawdzić.",
+  "settings.permissions.tool.jolli_turn_in_assignment.group.description":
+    "Oddaj pracę — zostanie oddana w imieniu grupy, gdy wszyscy będą gotowi.",
   "groupChat.preview.loading": "Otwieranie źródła…",
   "groupChat.preview.failed": "Nie można wyświetlić tego źródła.",
   "groupChat.preview.unavailable": "To źródło nie jest już dla Ciebie dostępne.",
