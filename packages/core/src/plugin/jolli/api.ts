@@ -684,9 +684,13 @@ export const handInChat = (request: GatewayRequest, input: HandInChatInput, appr
 const submitBody = (input: SubmitChatsInput) => ({
   publicSessionId: input.publicSessionId,
   ...(input.reflection === undefined ? {} : { reflection: input.reflection }),
+  ...(input.project === undefined ? {} : { project: input.project }),
 })
 
-/** What submitting a task that takes several chats would hand in: every chat as it was last handed in. */
+/**
+ * What submitting a task that takes several chats would hand in: every chat as it was last handed in, or as it stands
+ * now at a task that takes every chat.
+ */
 export const previewSubmitChats = (request: GatewayRequest, input: SubmitChatsInput) =>
   send(
     request,
@@ -719,15 +723,19 @@ export const submitChats = (request: GatewayRequest, input: SubmitChatsInput, ap
  * Turn the whole assignment in. The answer is the assignment as it now stands.
  *
  * `handIn` names the tasks it submits with it — each that takes several chats, with every chat handed in and where it
- * was handed in. Sent only when there is one, so an assignment without any is turned in as it always was; with one it
- * writes what a submit of each would, and has as long to answer.
+ * was handed in, or every chat and where it ends at one that takes them all. Sent only when there is one, so an
+ * assignment without any is turned in as it always was; with one it writes what a submit of each would, and has as long
+ * to answer.
+ *
+ * `turnsIn` is what the student was told, where a group's work waits for every member to say it's ready: that this turns
+ * it in, or that others still have to say so. The gateway refuses it when it is the other by then.
  */
 export const turnInAssignment = (
   request: GatewayRequest,
   input: {
     courseId: number
     assignmentId: number
-    expectedGroup?: { id: number; memberIds: readonly number[] }
+    expectedGroup?: { id: number; memberIds: readonly number[]; turnsIn?: boolean }
     handIn?: ReadonlyArray<{
       partId: number
       chats: ReadonlyArray<{ attemptId: number; throughSeq: number }>

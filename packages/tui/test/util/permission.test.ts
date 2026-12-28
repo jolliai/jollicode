@@ -35,6 +35,10 @@ test("a course's hand-in and submit say who reads them, and that they are final,
     "Once submitted, this task takes no more chats.",
   )
   expect(shown("jolli_submit_task").lines).toEqual(["Lab 4", "“Plan” · 42 messages"])
+  expect(shown("jolli_turn_in_assignment", "Check this yourself.")).toMatchObject({
+    title: "Turn in assignment",
+    lines: ["Check this yourself.", "Lab 4", "“Plan” · 42 messages"],
+  })
 })
 
 test("names a course backup model instead of its key", () => {

@@ -68,6 +68,8 @@ export default {
   "task.standing.not-owed": "不要になりました",
   "task.standing.missed": "受付終了 · 未提出",
   "task.standing.chatsHandedIn": "提出済みのチャット: {{count}}",
+  "task.standing.everyChat": "タスクを提出すると、あなたのチャットがすべて提出されます",
+  "task.standing.everyChatGroup": "グループの誰かがタスクを提出すると、全員のチャットが提出されます",
   "task.standing.web": "このタスクはウェブで取り組んでください",
   "task.standing.in-progress": "進行中",
   "task.standing.elsewhere": "別のコンピューターで開始済み",

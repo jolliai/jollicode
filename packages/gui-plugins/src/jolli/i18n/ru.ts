@@ -69,6 +69,8 @@ export default {
   "task.standing.not-owed": "Больше не требуется",
   "task.standing.missed": "Закрыто · Не сдано",
   "task.standing.chatsHandedIn": "Сдано чатов: {{count}}",
+  "task.standing.everyChat": "При сдаче задачи сдаются все ваши чаты",
+  "task.standing.everyChatGroup": "Когда кто-то из вас сдаёт задачу, сдаются чаты всей группы",
   "task.standing.web": "Выполните эту задачу в веб-версии",
   "task.standing.in-progress": "В процессе",
   "task.standing.elsewhere": "Начато на другом компьютере",

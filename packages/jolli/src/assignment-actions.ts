@@ -17,12 +17,27 @@ export function taskActionsOf(assignment: Jolli.Assignment, task: Jolli.Assignme
 
 type ChatsTask = Pick<
   Jolli.AssignmentTask,
-  "owed" | "optional" | "handedInAt" | "chatsHandedIn" | "handedInChats" | "submitNeedsReflection"
+  | "owed"
+  | "optional"
+  | "handedInAt"
+  | "chatsHandedIn"
+  | "handedInChats"
+  | "everyChat"
+  | "chatsToSubmit"
+  | "submitNeedsReflection"
 >
 
 /**
+ * The chats submitting a task that takes several hands in: those handed in, each as it was then, or at one that takes
+ * every chat all of them, each as it stands.
+ */
+export function chatsToSubmitOf(task: Pick<ChatsTask, "everyChat" | "chatsToSubmit" | "handedInChats">) {
+  return (task.everyChat ? task.chatsToSubmit : task.handedInChats) ?? []
+}
+
+/**
  * Whether turning the assignment in submits the task with it: a required task that takes several chats, not yet
- * submitted, with a chat handed in. As the gateway's own list of them; an optional one is the student's to submit.
+ * submitted, with a chat to submit. As the gateway's own list of them; an optional one is the student's to submit.
  */
 export function submitsWithTurnIn(task: ChatsTask) {
   return (
@@ -30,7 +45,7 @@ export function submitsWithTurnIn(task: ChatsTask) {
     task.optional !== true &&
     task.handedInAt === null &&
     task.chatsHandedIn === "several" &&
-    (task.handedInChats?.length ?? 0) > 0
+    chatsToSubmitOf(task).length > 0
   )
 }
 

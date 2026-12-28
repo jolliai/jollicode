@@ -226,6 +226,8 @@ export default {
   "task.standing.handedInBy": "Handed in by {{name}}",
   "task.standing.handedInByMember": "Handed in by a group member",
   "task.standing.chatsHandedIn": "Chats handed in: {{count}}",
+  "task.standing.everyChat": "All your chats go in when you submit",
+  "task.standing.everyChatGroup": "The whole group's chats go in when one of you submits",
   "task.access.readOnly": "Read-only",
   "task.access.unavailable": "Unavailable",
   "task.access.assignmentClosed": "Assignment closed",

@@ -67,6 +67,8 @@ export default {
   "task.standing.not-owed": "Behövs inte längre",
   "task.standing.missed": "Stängd · Ej inlämnad",
   "task.standing.chatsHandedIn": "Inlämnade chattar: {{count}}",
+  "task.standing.everyChat": "Alla dina chattar lämnas in när du lämnar in deluppgiften",
+  "task.standing.everyChatGroup": "Hela gruppens chattar lämnas in när en av er lämnar in deluppgiften",
   "task.standing.web": "Gör den här deluppgiften på webben",
   "task.standing.in-progress": "Pågår",
   "task.standing.elsewhere": "Påbörjad på en annan dator",

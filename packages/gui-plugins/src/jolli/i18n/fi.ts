@@ -69,6 +69,8 @@ export default {
   "task.standing.not-owed": "Ei enää tarpeen",
   "task.standing.missed": "Suljettu · Ei palautettu",
   "task.standing.chatsHandedIn": "Palautetut keskustelut: {{count}}",
+  "task.standing.everyChat": "Kaikki keskustelusi palautetaan, kun palautat osatehtävän",
+  "task.standing.everyChatGroup": "Koko ryhmän keskustelut palautetaan, kun joku teistä palauttaa osatehtävän",
   "task.standing.web": "Tee tämä osatehtävä verkossa",
   "task.standing.in-progress": "Kesken",
   "task.standing.elsewhere": "Aloitettu toisella tietokoneella",

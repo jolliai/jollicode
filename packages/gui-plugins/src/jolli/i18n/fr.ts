@@ -68,6 +68,8 @@ export default {
   "task.standing.not-owed": "N'est plus requise",
   "task.standing.missed": "Fermée · Non rendue",
   "task.standing.chatsHandedIn": "Discussions rendues : {{count}}",
+  "task.standing.everyChat": "Toutes vos discussions sont rendues avec la tâche",
+  "task.standing.everyChatGroup": "Les discussions de tout le groupe sont rendues dès que l'un de vous rend la tâche",
   "task.standing.web": "Faites cette tâche sur le web",
   "task.standing.in-progress": "En cours",
   "task.standing.elsewhere": "Commencée sur un autre ordinateur",

@@ -68,6 +68,9 @@ export default {
   "task.standing.not-owed": "Tidak diperlukan lagi",
   "task.standing.missed": "Ditutup · Belum dikumpulkan",
   "task.standing.chatsHandedIn": "Obrolan yang dikumpulkan: {{count}}",
+  "task.standing.everyChat": "Semua obrolan Anda ikut dikumpulkan saat Anda mengumpulkan subtugas",
+  "task.standing.everyChatGroup":
+    "Obrolan seluruh kelompok ikut dikumpulkan saat salah satu dari Anda mengumpulkan subtugas",
   "task.standing.web": "Kerjakan subtugas ini di web",
   "task.standing.in-progress": "Sedang dikerjakan",
   "task.standing.elsewhere": "Dimulai di komputer lain",

@@ -14,7 +14,7 @@ import { useDialog } from "../../ui/dialog"
 import { DialogSelect } from "../../ui/dialog-select"
 import { DialogConfirm } from "../../ui/dialog-confirm"
 import { useToast } from "../../ui/toast"
-import { assignmentDescription, sessionWords, taskLine } from "./task-copy"
+import { assignmentDescription, chatsLabel, sessionWords, statusLine, taskLine } from "./task-copy"
 
 const error = Schema.Struct({ error: Schema.String })
 const list = Schema.decodeUnknownSync(
@@ -240,17 +240,23 @@ export function DialogCourseAssignments(props: {
             const value = result()
             return value && "error" in value ? value.error : "No available tasks"
           }
-          // Tasks that cannot be started here are listed under the choices, with the reason.
+          // Tasks that cannot be started here are listed under the choices, with the reason: a row each, and a second
+          // one where submitting the task hands in every chat.
           const listings = () => {
             const value = result()
             if (!value || !("tasks" in value) || status()?.status === "submitted") return []
-            return (value.unavailable ?? []).map(
-              (listing) => `${listing.title} · ${taskLine({ standing: listing.standing, dueAt: listing.dueAt })}`,
-            )
+            return (value.unavailable ?? []).map((listing) => {
+              const heading = { standing: listing.standing, dueAt: listing.dueAt }
+              const every = listing.standing.everyChat && chatsLabel(listing.standing)
+              if (!every) return [`${listing.title} · ${taskLine(heading)}`]
+              return [`${listing.title} · ${statusLine(heading)}`, every]
+            })
           }
           const shownListings = () => {
             const rows = Math.max(2, Math.floor(dimensions().height / 4) - 2)
-            return listings().length > rows ? listings().slice(0, rows - 1) : listings()
+            const all = listings()
+            if (all.flat().length <= rows) return all
+            return all.filter((_, index) => all.slice(0, index + 1).flat().length < rows)
           }
           const footer = () => {
             if (starting()) return { text: "Opening task…", fg: theme.text.muted }
@@ -262,6 +268,7 @@ export function DialogCourseAssignments(props: {
             if (error) return { text: error, fg: theme.text.feedback.error.base }
             const current = status()
             if (current?.status === "blocked") return { text: current.message, fg: theme.text.feedback.warning.base }
+            if (current?.status === "waiting") return { text: current.message, fg: theme.text.muted }
           }
           return (
             <DialogSelect
@@ -286,11 +293,12 @@ export function DialogCourseAssignments(props: {
                       value: task.partId,
                       title: task.title,
                       description: [
-                        taskLine({ standing: task.standing, dueAt: task.dueAt }),
+                        statusLine({ standing: task.standing, dueAt: task.dueAt }),
                         task.sessionID ? sessionWords(task).resume : "Start",
                       ]
                         .filter(Boolean)
                         .join(" · "),
+                      details: [chatsLabel(task.standing)].filter((label) => label !== undefined),
                       onSelect: () => {
                         void start(selection, task, value.group?.id)
                       },
@@ -351,10 +359,10 @@ export function DialogCourseAssignments(props: {
               })()}
               footer={
                 <box flexDirection="column">
-                  {/* One line a task, at most a quarter of the terminal (the list above takes at most half, and the
+                  {/* A line or two a task, at most a quarter of the terminal (the list above takes at most half, and the
                       dialog starts a quarter down), so a long list never pushes the choices off screen. What does
                       not fit is counted rather than scrolled: the choices keep the keyboard. */}
-                  <For each={shownListings()}>
+                  <For each={shownListings().flat()}>
                     {(line) => (
                       <text fg={theme.text.muted} wrapMode="none" truncate>
                         {line}

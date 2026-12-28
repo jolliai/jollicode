@@ -226,6 +226,45 @@ describe("course task picker", () => {
     ])
   })
 
+  test("a task that takes every chat says whose go in until it is submitted, closed or no longer owed", () => {
+    const every = { chatsHandedIn: "several" as const, everyChat: true as const, handedInChats: [], chatsToSubmit: [] }
+    const value = assignment([
+      task("1", every),
+      task("2", { ...every, groupChatID: null }),
+      task("3", { ...every, handedInAt: "2026-10-13T09:00:00.000Z", workBlocked: true }),
+      task("4", { ...every, workBlocked: true }),
+      task("5", { ...every, owed: false }),
+    ])
+    const choices = courseTaskChoices(value, catalog, models, undefined, NOW)
+    const listings = courseTaskListings(value, choices, { catalog, now: NOW, open: true })
+
+    expect(choices.map((choice) => choice.standing?.everyChat)).toEqual(["own", "group"])
+    expect(listings.map((listing) => listing.standing.everyChat)).toEqual([undefined, undefined, undefined])
+  })
+
+  test("a task that takes every chat says nothing of a submit once the course ended or the assignment is turned in", () => {
+    const every = { chatsHandedIn: "several" as const, everyChat: true as const, handedInChats: [], chatsToSubmit: [] }
+    const value = assignment([task("1", every), task("2", { ...every, optional: true })])
+    const everyChatOf = (listings: ReturnType<typeof courseTaskListings>) =>
+      listings.map((listing) => [listing.readOnly, listing.standing.everyChat])
+
+    expect(everyChatOf(courseTaskListings(value, [], { catalog, now: NOW, open: false }))).toEqual([
+      [true, undefined],
+      [true, undefined],
+    ])
+    expect(
+      everyChatOf(courseTaskListings({ ...value, turnedIn: true }, [], { catalog, now: NOW, open: true })),
+    ).toEqual([
+      [true, undefined],
+      [true, undefined],
+    ])
+    // One that only can't be started for now, as with no model granted, still takes every chat.
+    expect(everyChatOf(courseTaskListings(value, [], { catalog, now: NOW, open: true }))).toEqual([
+      [false, "own"],
+      [false, "own"],
+    ])
+  })
+
   test("a task that takes several chats says how many are handed in, and may start another session", () => {
     const handedIn = {
       sessionID: "ses_a",

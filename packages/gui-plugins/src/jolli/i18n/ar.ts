@@ -67,6 +67,8 @@ export default {
   "task.standing.not-owed": "لم تعد مطلوبة",
   "task.standing.missed": "مغلقة · لم تُسلَّم",
   "task.standing.chatsHandedIn": "المحادثات المسلَّمة: {{count}}",
+  "task.standing.everyChat": "تُسلَّم كل محادثاتك عند تسليم المهمة",
+  "task.standing.everyChatGroup": "تُسلَّم محادثات المجموعة كلها عندما يسلّم أحدكم المهمة",
   "task.standing.web": "أنجز هذه المهمة على الويب",
   "task.standing.in-progress": "قيد التنفيذ",
   "task.standing.elsewhere": "بدأت على جهاز كمبيوتر آخر",

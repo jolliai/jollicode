@@ -67,6 +67,8 @@ export default {
   "task.standing.not-owed": "Niet meer nodig",
   "task.standing.missed": "Gesloten · Niet ingeleverd",
   "task.standing.chatsHandedIn": "Ingeleverde chats: {{count}}",
+  "task.standing.everyChat": "Al je chats worden ingeleverd als je de taak inlevert",
+  "task.standing.everyChatGroup": "De chats van de hele groep worden ingeleverd zodra een van jullie de taak inlevert",
   "task.standing.web": "Doe deze taak op het web",
   "task.standing.in-progress": "Bezig",
   "task.standing.elsewhere": "Gestart op een andere computer",

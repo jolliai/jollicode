@@ -68,6 +68,8 @@ export default {
   "task.standing.not-owed": "Không còn cần thiết",
   "task.standing.missed": "Đã đóng · Chưa nộp",
   "task.standing.chatsHandedIn": "Số cuộc trò chuyện đã nộp: {{count}}",
+  "task.standing.everyChat": "Khi bạn nộp nhiệm vụ, tất cả cuộc trò chuyện của bạn đều được nộp",
+  "task.standing.everyChatGroup": "Khi một người trong nhóm nộp nhiệm vụ, cuộc trò chuyện của cả nhóm đều được nộp",
   "task.standing.web": "Làm nhiệm vụ này trên web",
   "task.standing.in-progress": "Đang làm",
   "task.standing.elsewhere": "Đã bắt đầu trên máy tính khác",

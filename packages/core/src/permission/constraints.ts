@@ -12,7 +12,7 @@ import { Database } from "../database/database.js"
 import { Location } from "../location.js"
 import { JolliSessionGate } from "../plugin/jolli/session-gate.js"
 import { modelSwitchAction } from "../plugin/jolli/course-model-switch.js"
-import { HAND_IN_CHAT_PERMISSION, SUBMIT_TASK_PERMISSION } from "@opencode/jolli/assignment"
+import { HAND_IN_CHAT_PERMISSION, HAND_IN_PERMISSIONS, TURN_IN_PERMISSION } from "@opencode/jolli/assignment"
 import { Isolation } from "../isolation.js"
 import { ProtectedPaths } from "../isolation/paths.js"
 import { WritableRoots } from "../writable-roots.js"
@@ -219,7 +219,7 @@ const layer = Layer.effect(
             ? confirmationChannel && (yield* execution.valid)
               ? { effect: "interactive-required", key: execution.key, message: execution.message }
               : { effect: "mandatory-deny", message: "Switching the course model needs your own confirmation." }
-            : input.action === SUBMIT_TASK_PERMISSION || input.action === HAND_IN_CHAT_PERMISSION
+            : HAND_IN_PERMISSIONS.has(input.action)
               ? execution?.type === "course-submit" && confirmationChannel && (yield* execution.valid)
                 ? { effect: "interactive-required", key: execution.key, message: execution.message }
                 : {
@@ -227,7 +227,9 @@ const layer = Layer.effect(
                     message:
                       input.action === HAND_IN_CHAT_PERMISSION
                         ? "Handing in a chat needs you to check the preview and confirm it yourself."
-                        : "Submitting a task needs you to check the preview and confirm it yourself.",
+                        : input.action === TURN_IN_PERMISSION
+                          ? "Turning in an assignment needs you to check what goes in and confirm it yourself."
+                          : "Submitting a task needs you to check the preview and confirm it yourself.",
                   }
               : codeModeHTTP(input) && (yield* activeOutlet)
                 ? { effect: "allow" }

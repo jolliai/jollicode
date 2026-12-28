@@ -260,4 +260,13 @@ describe("a task that takes several chats", () => {
     expect(needsReflectionFirst({ ...withChat, submitNeedsReflection: true })).toBe(true)
     expect(needsReflectionFirst({ ...several, submitNeedsReflection: true })).toBe(false)
   })
+
+  test("that takes every chat is submitted by a turn-in once it has one, handed in or not", () => {
+    const every = { ...several, everyChat: true as const }
+
+    expect(submitsWithTurnIn({ ...every, chatsToSubmit: [handedIn] })).toBe(true)
+    expect(submitsWithTurnIn({ ...every, chatsToSubmit: [] })).toBe(false)
+    expect(submitsWithTurnIn({ ...every, handedInChats: [handedIn] })).toBe(false)
+    expect(needsReflectionFirst({ ...every, chatsToSubmit: [handedIn], submitNeedsReflection: true })).toBe(true)
+  })
 })

@@ -68,6 +68,8 @@ export default {
   "task.standing.not-owed": "Não é mais necessária",
   "task.standing.missed": "Encerrada · Não entregue",
   "task.standing.chatsHandedIn": "Chats entregues: {{count}}",
+  "task.standing.everyChat": "Todos os seus chats são entregues quando você envia",
+  "task.standing.everyChatGroup": "Os chats do grupo inteiro são entregues quando um de vocês envia",
   "task.standing.web": "Faça esta tarefa na web",
   "task.standing.in-progress": "Em andamento",
   "task.standing.elsewhere": "Iniciada em outro computador",

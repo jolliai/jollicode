@@ -139,7 +139,7 @@ export function courseTaskListings(
       {
         title: `${part.title} · ${part.name}`,
         partId,
-        standing: courseTaskStanding(part),
+        standing: courseTaskStanding(part, readOnly),
         ...(part.dueAt === undefined ? {} : { dueAt: part.dueAt }),
         readOnly,
         ...(reason && { reason }),
@@ -164,7 +164,7 @@ function taskChat(part: Jolli.AssignmentTask) {
   }
 }
 
-function courseTaskStanding(part: Jolli.AssignmentTask) {
+function courseTaskStanding(part: Jolli.AssignmentTask, readOnly = false) {
   const standing = taskStandingOf(part)
   return {
     kind: standing.kind,
@@ -175,6 +175,11 @@ function courseTaskStanding(part: Jolli.AssignmentTask) {
       ? { handedInByClassmate: true as const, ...(part.handedInByName ? { handedInByName: part.handedInByName } : {}) }
       : {}),
     ...(part.chatsHandedIn === "several" ? { chatsHandedIn: part.handedInChats?.length ?? 0 } : {}),
+    // Said only while the task can still be submitted: not once the course ended or the assignment was turned in.
+    // Every Jolli Code task of a group's carries its group chat, opened or not.
+    ...(part.everyChat && !readOnly && part.owed && !part.handedInAt && !part.workBlocked
+      ? { everyChat: part.groupChatID === undefined ? ("own" as const) : ("group" as const) }
+      : {}),
     ...(part.orderWait ? { orderWait: part.orderWait } : {}),
   }
 }

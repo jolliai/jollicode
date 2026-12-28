@@ -67,6 +67,8 @@ export default {
   "task.standing.not-owed": "Již není potřeba",
   "task.standing.missed": "Uzavřeno · Neodevzdáno",
   "task.standing.chatsHandedIn": "Odevzdané chaty: {{count}}",
+  "task.standing.everyChat": "Při odevzdání se odevzdají všechny vaše chaty",
+  "task.standing.everyChatGroup": "Jakmile to někdo z vás odevzdá, odevzdají se chaty celé skupiny",
   "task.standing.web": "Tuto úlohu vypracujte na webu",
   "task.standing.in-progress": "Probíhá",
   "task.standing.elsewhere": "Zahájeno na jiném počítači",

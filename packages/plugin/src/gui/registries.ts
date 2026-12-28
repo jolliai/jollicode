@@ -663,6 +663,7 @@ export interface ComposerPillView {
   /**
    * Accessible name, and the heading of the menu of `rows`, when it differs from `label`. The heading wraps to at most
    * three lines, then truncates. A pill's own popover (`menu`) has no heading; it takes this as its accessible name.
+   * A pill with neither shows it on hover, so give one whose `label` may truncate its whole text here.
    */
   readonly title?: string
   /** The menu the pill opens. Omit it for a pill that runs `run` instead. Unused when the pill has a `menu`. */

@@ -69,6 +69,8 @@ export default {
   "task.standing.not-owed": "Nicht mehr erforderlich",
   "task.standing.missed": "Geschlossen · Nicht eingereicht",
   "task.standing.chatsHandedIn": "Eingereichte Chats: {{count}}",
+  "task.standing.everyChat": "Beim Einreichen gehen alle Ihre Chats mit",
+  "task.standing.everyChatGroup": "Sobald jemand von Ihnen einreicht, gehen die Chats der ganzen Gruppe mit",
   "task.standing.web": "Bearbeite diese Teilaufgabe im Web",
   "task.standing.in-progress": "In Bearbeitung",
   "task.standing.elsewhere": "Auf einem anderen Computer begonnen",
