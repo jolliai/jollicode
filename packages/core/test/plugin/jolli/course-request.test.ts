@@ -3227,6 +3227,7 @@ const verifySubmitPermission = Effect.fn(function* (
   )
   // Where the assignment stands for the turn-in tool, how a confirmed one ends, and what was confirmed.
   let standing: typeof Jolli.CourseTurnInStatus.Type | undefined
+  let turnsIn = true
   let answer: typeof Jolli.CourseTurnInAnswer.Type = { status: "rejected" }
   const turnIns: unknown[] = []
   yield* registerToolPlugin(JolliSubmitTask.Plugin).pipe(
@@ -3240,7 +3241,7 @@ const verifySubmitPermission = Effect.fn(function* (
       toolTurnIn: {
         status: (input) => {
           turnIns.push(input)
-          return Effect.succeed(standing)
+          return Effect.succeed(standing && { standing, turnsIn })
         },
         confirm: (input) => {
           turnIns.push(input)
@@ -3623,7 +3624,7 @@ const verifySubmitPermission = Effect.fn(function* (
   standing = { status: "waiting", message: "You're ready. Lab 4 is turned in once Ben says ready too." }
   const waiting = yield* turnInAssignment
   expect(waiting).toMatchObject({ output: {} })
-  expect(JSON.stringify(waiting)).toContain("Nothing is turned in yet. Tell the student: You're ready.")
+  expect(JSON.stringify(waiting)).toContain("Nothing is turned in yet. You're ready.")
   expect(asked).toEqual([])
   expect(turnIns).toEqual(Array.from({ length: 4 }, () => read))
 
@@ -3660,11 +3661,18 @@ const verifySubmitPermission = Effect.fn(function* (
   }
   yield* bindTask(session, group.id)
   answer = { status: "waiting", message: "You're ready. Lab 4 is turned in once Ben says ready too." }
+  turnsIn = false
   asked.length = 0
-  expect(JSON.stringify(yield* turnInAssignment)).toContain("Nothing is turned in yet. Tell the student: You're ready.")
+  expect(JSON.stringify(yield* turnInAssignment)).toContain("Nothing is turned in yet. You're ready.")
   expect(asked[0]?.message).toBe(
-    "Check this yourself. It turns the assignment in for your group once everyone is ready.",
+    "Check this yourself. It says you're ready. The assignment is turned in for your group once everyone is.",
   )
+  // The last member's word turns the work in, and the approval says so.
+  answer = { status: "submitted", turnedInAt: submittedAt, groupName: "Team 3" }
+  turnsIn = true
+  asked.length = 0
+  expect(yield* turnInAssignment).toMatchObject({ output: { turnedInAt: submittedAt } })
+  expect(asked[0]?.message).toStartWith("Check this yourself. It turns the assignment in for your group now.")
   group = undefined
   yield* bindTask(session)
 

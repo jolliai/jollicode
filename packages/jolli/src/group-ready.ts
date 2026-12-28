@@ -40,8 +40,14 @@ export function readyMessage(title: string, waitingOn: readonly string[]) {
   return `You're ready. ${title} is turned in once ${onceReady(waitingOn)}.`
 }
 
-/** Who is ready, as turning in shows it: that this is the last word, or that others still have to say so. */
-export function groupReadyLines(group: Pick<Group, "name">, ready: GroupReady) {
+/**
+ * Who is ready, as turning in shows it: that this is the last word and turns the work in now, or that others still have
+ * to say so.
+ *
+ * `everyChat` names the tasks still to submit that take every chat. A member who only says they're ready is told here
+ * that theirs go in: the last member's turn-in submits them without asking this one again.
+ */
+export function groupReadyLines(group: Pick<Group, "name">, ready: GroupReady, everyChat: readonly string[] = []) {
   if (ready.waitingOn.length > 0)
     return [
       [
@@ -49,9 +55,16 @@ export function groupReadyLines(group: Pick<Group, "name">, ready: GroupReady) {
         `Not yet: ${ready.waitingOn.join(", ")}`,
       ].join(" · "),
       `This says you're ready. It's turned in for ${group.name} once ${onceReady(ready.waitingOn)}.`,
+      ...everyChat.map(
+        (task) => `When it's turned in, every chat you started from ${task} goes in too, handed in or not.`,
+      ),
     ]
-  if (ready.ready.length === 0) return []
-  return [`Ready: ${ready.ready.join(", ")} · ${ready.said ? "everyone is ready" : "you're the last one"}`]
+  return [
+    ...(ready.ready.length > 0
+      ? [`Ready: ${ready.ready.join(", ")} · ${ready.said ? "everyone is ready" : "you're the last one"}`]
+      : []),
+    `This turns it in for ${group.name} now.`,
+  ]
 }
 
 function onceReady(names: readonly string[]) {

@@ -100,9 +100,14 @@ interface Interface {
    * the student then approved in their own permission request. Not a method of {@link Definition}, so no client has it.
    */
   readonly toolTurnIn: {
-    readonly status: (
-      input: typeof whichAssignment.Type & { readonly askedFrom: Session.ID },
-    ) => Effect.Effect<typeof Jolli.CourseTurnInStatus.Type | undefined>
+    readonly status: (input: typeof whichAssignment.Type & { readonly askedFrom: Session.ID }) => Effect.Effect<
+      | {
+          readonly standing: typeof Jolli.CourseTurnInStatus.Type
+          /** Whether confirming turns the work in now, not only says the student is ready. */
+          readonly turnsIn: boolean
+        }
+      | undefined
+    >
     readonly confirm: (
       input: Omit<JolliCourseAssignmentTurnIn.Reply, "decision">,
     ) => Effect.Effect<typeof Jolli.CourseTurnInAnswer.Type>
@@ -219,8 +224,9 @@ export const layer = Layer.effect(
         open: course.entryState === "open",
       }
     })
-    const turnInWhile = (allowed: Effect.Effect<boolean>) =>
+    const turnInWhile = (allowed: Effect.Effect<boolean>, reopen?: string) =>
       JolliCourseAssignmentTurnIn.make({
+        ...(reopen === undefined ? {} : { reopen }),
         enabled: allowed,
         isCurrent: (identity) =>
           auth.assertCurrent(identity).pipe(
@@ -265,7 +271,10 @@ export const layer = Layer.effect(
       })
     const turnIn = yield* turnInWhile(enabled)
     // Its own confirmations, so neither the dialog nor the tool answers one the other showed.
-    const toolTurnIn = yield* turnInWhile(localEnabled)
+    const toolTurnIn = yield* turnInWhile(
+      localEnabled,
+      "This confirmation turned nothing in: the assignment changed, or too much time passed, before it was given. Ask to turn it in again to see where it stands now.",
+    )
 
     return Service.of({
       list: Effect.fn("JolliCourseTaskEntry.list")(function* () {
@@ -366,7 +375,11 @@ export const layer = Layer.effect(
         status: Effect.fn("JolliCourseTaskEntry.toolTurnIn.status")(function* (input) {
           if (!(yield* localEnabled)) return
           const data = yield* details(input).pipe(Effect.orElseSucceed(() => undefined))
-          return data && (yield* toolTurnIn.status(input, { ...data, askedFrom: input.askedFrom }))
+          if (!data) return
+          return {
+            standing: yield* toolTurnIn.status(input, { ...data, askedFrom: input.askedFrom }),
+            turnsIn: JolliCourseAssignmentTurnIn.turnsIn(data),
+          }
         }),
         confirm: (input) => toolTurnIn.reply({ ...input, decision: "confirm" }),
       },

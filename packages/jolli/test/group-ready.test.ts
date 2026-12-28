@@ -49,7 +49,10 @@ describe("groupReadyOf", () => {
 
 describe("groupReadyLines", () => {
   test("tells the last member that they are", () => {
-    expect(linesFor(team({ 2: AT, 3: AT }), 1)).toEqual(["Ready: Jordan Lee, Sam Patel · you're the last one"])
+    expect(linesFor(team({ 2: AT, 3: AT }), 1)).toEqual([
+      "Ready: Jordan Lee, Sam Patel · you're the last one",
+      "This turns it in for Team Hashmap now.",
+    ])
   })
 
   test("tells an earlier member that it only says they're ready, and who it then waits for", () => {
@@ -63,9 +66,25 @@ describe("groupReadyLines", () => {
     ])
   })
 
-  test("says everyone is ready once the member it waited for has left, and nothing in a group of one", () => {
-    expect(linesFor(team({ 1: AT, 2: AT }, [ANA, JORDAN]), 1)).toEqual(["Ready: Jordan Lee · everyone is ready"])
-    expect(linesFor(team({}, [ANA]), 1)).toEqual([])
+  test("says everyone is ready once the member it waited for has left, and names nobody in a group of one", () => {
+    expect(linesFor(team({ 1: AT, 2: AT }, [ANA, JORDAN]), 1)).toEqual([
+      "Ready: Jordan Lee · everyone is ready",
+      "This turns it in for Team Hashmap now.",
+    ])
+    expect(linesFor(team({}, [ANA]), 1)).toEqual(["This turns it in for Team Hashmap now."])
+  })
+
+  test("tells an earlier member, and only them, that their chats go in at a task that takes every chat", () => {
+    const lines = (ready: Record<number, string | null>) => {
+      const group = team(ready)
+      const standing = groupReadyOf(group, 1)
+      if (!standing) throw new Error("Expected a group that waits for every member")
+      return groupReadyLines(group, standing, ["Task 2"])
+    }
+    expect(lines({ 2: AT }).at(-1)).toBe(
+      "When it's turned in, every chat you started from Task 2 goes in too, handed in or not.",
+    )
+    expect(lines({ 2: AT, 3: AT }).join(" ")).not.toContain("Task 2")
   })
 })
 
