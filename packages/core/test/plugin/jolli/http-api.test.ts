@@ -813,6 +813,40 @@ it.live("tells the viewer's own group hand-in from a classmate's by id, reading 
   }),
 )
 
+it.live(
+  "tells the turn-in tool whether one member's word turns the group's work in, and words a stale one for it",
+  () =>
+    Effect.gen(function* () {
+      const data = yield* fixture
+      const ready = (benReadyAt: string | null) => ({
+        ...groupAssignment.group,
+        checksTurnInMembers: true,
+        ready: [
+          { id: 1, readyAt: null },
+          { id: 2, readyAt: benReadyAt },
+        ],
+      })
+      const read = { ...groupAssignment, group: ready(null) }
+      const reads: string[] = []
+      const tasks = yield* groupTasks(data, () => Response.json({ userId: 1 }), reads, read)
+      const asked = { ...whichGroupAssignment, askedFrom: Session.ID.make("ses_ana") }
+      const waiting = yield* tasks.toolTurnIn.status(asked)
+      if (waiting?.standing.status !== "ready") return yield* Effect.die("Expected a confirmation")
+      expect(waiting.turnsIn).toBe(false)
+
+      read.group = ready("2026-10-22T11:00:00Z")
+      expect(
+        yield* tasks.toolTurnIn.confirm({ ...whichGroupAssignment, confirmationID: waiting.standing.confirmationID }),
+      ).toEqual({
+        status: "blocked",
+        message:
+          "This confirmation turned nothing in: it no longer stands. Ask to turn the assignment in again to see where it stands now.",
+      })
+      expect(yield* tasks.toolTurnIn.status(asked)).toMatchObject({ standing: { status: "ready" }, turnsIn: true })
+      expect(reads.filter((path) => path.endsWith("/turn-in"))).toEqual([])
+    }),
+)
+
 it.live("lists each task's group chat in the course's org, with its page and the viewer's cards", () =>
   Effect.gen(function* () {
     const data = yield* fixture

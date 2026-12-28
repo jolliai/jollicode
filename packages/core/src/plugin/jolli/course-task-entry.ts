@@ -224,9 +224,9 @@ export const layer = Layer.effect(
         open: course.entryState === "open",
       }
     })
-    const turnInWhile = (allowed: Effect.Effect<boolean>, reopen?: string) =>
+    const turnInWhile = (allowed: Effect.Effect<boolean>, words?: { reopen: string; check: string }) =>
       JolliCourseAssignmentTurnIn.make({
-        ...(reopen === undefined ? {} : { reopen }),
+        ...(words ? { words } : {}),
         enabled: allowed,
         isCurrent: (identity) =>
           auth.assertCurrent(identity).pipe(
@@ -271,10 +271,11 @@ export const layer = Layer.effect(
       })
     const turnIn = yield* turnInWhile(enabled)
     // Its own confirmations, so neither the dialog nor the tool answers one the other showed.
-    const toolTurnIn = yield* turnInWhile(
-      localEnabled,
-      "This confirmation turned nothing in: the assignment changed, or too much time passed, before it was given. Ask to turn it in again to see where it stands now.",
-    )
+    const toolTurnIn = yield* turnInWhile(localEnabled, {
+      reopen:
+        "This confirmation turned nothing in: it no longer stands. Ask to turn the assignment in again to see where it stands now.",
+      check: "Ask to turn the assignment in again to see where it stands: nothing is sent until you confirm.",
+    })
 
     return Service.of({
       list: Effect.fn("JolliCourseTaskEntry.list")(function* () {

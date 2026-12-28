@@ -39,8 +39,10 @@ export function target(input: Selection) {
 }
 
 // JOLLI: shown as is in the assignments dialog and the TUI, in English like the course's other permission messages.
-const REOPEN = "Open the assignment again, check where it stands, then confirm the turn-in."
-const UNCONFIRMED = "Couldn't confirm whether the assignment was turned in. Open it again to check for a receipt."
+const DIALOG = {
+  reopen: "Open the assignment again, check where it stands, then confirm the turn-in.",
+  check: "Open the assignment again to see where it stands.",
+}
 const blocked = (message: string) => ({ status: "blocked" as const, message })
 
 function receipt(assignment: StudentAssignment): typeof Jolli.CourseTurnInReceipt.Type | undefined {
@@ -175,10 +177,13 @@ export const make = Effect.fn("JolliCourseAssignmentTurnIn.make")(function* (opt
   readonly read: (selection: Selection) => Effect.Effect<Read | undefined>
   readonly isCurrent: (identity: AccountIdentity) => Effect.Effect<boolean>
   readonly send: (selection: Selection, read: Read, handIn: HandIn) => Effect.Effect<StudentAssignment | undefined>
-  /** What a confirmation that no longer stands says, before anything is sent; the dialog's own words when left out. */
-  readonly reopen?: string
+  /**
+   * Where to go from here, in the dialog's own words when left out: `reopen` once a confirmation no longer stands, before
+   * anything is sent; `check` after a send whose outcome couldn't be read.
+   */
+  readonly words?: { readonly reopen: string; readonly check: string }
 }) {
-  const reopen = options.reopen ?? REOPEN
+  const words = options.words ?? DIALOG
   const locks = yield* KeyedMutex.make<string>()
   const pending = new Map<
     string,
@@ -263,28 +268,31 @@ export const make = Effect.fn("JolliCourseAssignmentTurnIn.make")(function* (opt
           const confirmation = pending.get(key)
           const handIn = confirmation?.shown.get(input.confirmationID)
           if (!confirmation || !handIn) {
-            if (input.decision === "reject") return blocked(reopen)
+            if (input.decision === "reject") return blocked(words.reopen)
             // Confirmed from another window or task session meanwhile, it may be turned in already. Nothing is sent.
             const read = yield* options.read(input)
-            return (read && (receipt(read.assignment) ?? waiting(read))) ?? blocked(reopen)
+            return (read && (receipt(read.assignment) ?? waiting(read))) ?? blocked(words.reopen)
           }
           pending.delete(key)
           if (input.decision === "reject") return { status: "rejected" } as const
-          if (confirmation.expiresAt <= (yield* Clock.currentTimeMillis)) return blocked(reopen)
+          if (confirmation.expiresAt <= (yield* Clock.currentTimeMillis)) return blocked(words.reopen)
           const current = yield* options.read(input)
-          if (!current || !(yield* options.isCurrent(confirmation.identity))) return blocked(reopen)
+          if (!current || !(yield* options.isCurrent(confirmation.identity))) return blocked(words.reopen)
           const previous = receipt(current.assignment) ?? waiting(current)
           if (previous && confirmation.snapshot.groupID === current.assignment.group?.id) return previous
           const reason = description(current)
-          if (reason) return blocked(reason)
+          if (reason) return blocked(`Nothing was turned in. ${reason}`)
           if (!stillStands(confirmation.snapshot, snapshot(current)) || !(yield* options.enabled))
-            return blocked(reopen)
+            return blocked(words.reopen)
 
           const result = yield* options.send(input, current, handIn)
           if (result) {
             const submitted = receipt(result) ?? waiting({ ...current, assignment: result })
             if (submitted) return submitted
           }
+          const unconfirmed = blocked(
+            `Couldn't confirm whether ${confirmation.snapshot.turnsIn ? "the assignment was turned in" : "you were marked as ready"}. ${words.check}`,
+          )
           // A lost reply may have committed. Only re-read the receipt.
           const after = yield* options.read(input)
           if (
@@ -292,8 +300,9 @@ export const make = Effect.fn("JolliCourseAssignmentTurnIn.make")(function* (opt
             confirmation.snapshot.groupID !== after.assignment.group?.id ||
             !(yield* options.isCurrent(confirmation.identity))
           )
-            return blocked(UNCONFIRMED)
-          return receipt(after.assignment) ?? waiting(after) ?? blocked(description(after) ?? UNCONFIRMED)
+            return unconfirmed
+          const refused = description(after)
+          return receipt(after.assignment) ?? waiting(after) ?? (refused ? blocked(refused) : unconfirmed)
         }),
       )
     }),
