@@ -21,6 +21,7 @@ import { McpTool } from "@opencode/core/tool/mcp"
 import { Permission } from "@opencode/core/permission"
 import { JolliSubmitTask } from "@opencode/core/tool/plugin/jolli-submit-task"
 import { JolliCourseTaskBinding } from "@opencode/core/plugin/jolli/course-task-binding"
+import { JolliCourseTaskEntry } from "@opencode/core/plugin/jolli/course-task-entry"
 import { toSessionError } from "@opencode/core/session/to-session-error"
 import { HostGit } from "@opencode/core/host-git"
 import { Model } from "@opencode/schema/model"
@@ -3031,12 +3032,13 @@ const verifySubmitPermission = Effect.fn(function* (
     JolliCourseTaskBinding.Service,
   )
   // Seed the proof written by the trusted task entry. Keep all subsequent authorization checks real.
-  const bindTask = (target: Session.Info) =>
+  const bindTask = (target: Session.Info, groupID?: number) =>
     kv.set(JolliCourseTaskBinding.key(target.id), {
       task: { assignmentId: "shared:math:1", partId: "shared:math:3" },
       ...binding,
       owner: JolliCourseOwner.fingerprint(identity),
       createdAt: DateTime.toEpochMillis(target.time.created),
+      ...(groupID === undefined ? {} : { groupID }),
     })
   yield* bindTask(session)
   expect(yield* tasks(session.id)).toMatchObject({ target: { courseId: 7, assignmentId: 1, partId: 3 } })
@@ -3055,13 +3057,23 @@ const verifySubmitPermission = Effect.fn(function* (
   let attemptSessionID = session.id
   // A group's task: the group both reads name, the gateway's current submission, what the preview discloses, and how
   // the hand-in answers. Ungrouped and unsubmitted unless a case below sets them.
-  let group: { id: number; name: string; members: { id: number; name: string | null }[] } | undefined
+  let group:
+    | {
+        id: number
+        name: string
+        members: { id: number; name: string | null }[]
+        ready?: { id: number; readyAt: string | null }[]
+      }
+    | undefined
   let submission: unknown = null
   let disclosure: Record<string, unknown> = {}
   let lostHandIn: { readonly next: unknown } | undefined
   // A task that takes several chats: its setting, the chats handed in, and what its two previews say.
   let chatsHandedIn: string | undefined
   let handedInChats: Record<string, unknown>[] | undefined
+  // At one that takes every chat: what a submit would hand in, and the bodies its two endpoints were sent.
+  let chatsToSubmit: Record<string, unknown>[] | undefined
+  const submits: Record<string, unknown>[] = []
   let chatPreview: Record<string, unknown> = {}
   // Who started this session, at group work, and the submission a submit with no answer leaves standing.
   let startedBy: number | undefined
@@ -3102,7 +3114,10 @@ const verifySubmitPermission = Effect.fn(function* (
         owed: true,
         ...(chatsHandedIn === undefined ? {} : { chatsHandedIn }),
         ...(handedInChats === undefined ? {} : { handedInChats }),
+        ...(chatsToSubmit === undefined ? {} : { chatsToSubmit }),
       }
+      if (pathname.includes("/jolli-code/submit") && request.body._tag === "Uint8Array")
+        submits.push(JSON.parse(new TextDecoder().decode(request.body.body)))
       const heading = {
         previewToken: "b".repeat(43),
         assignmentTitle: "Assignment",
@@ -3134,8 +3149,17 @@ const verifySubmitPermission = Effect.fn(function* (
           request,
           Response.json({
             ...heading,
+            // At one that takes every chat, the token carries where each chat it listed ends.
+            ...(chatsToSubmit === undefined
+              ? {}
+              : {
+                  previewToken: [
+                    heading.previewToken,
+                    ...chatsToSubmit.map((chat) => `${chat.attemptId}-${chat.throughSeq}`),
+                  ].join("."),
+                }),
             includes: { ...turnIn, summary: true },
-            chats: handedInChats ?? [],
+            chats: chatsToSubmit ?? handedInChats ?? [],
             reflectionPrompt: null,
             reflection: null,
           }),
@@ -3148,7 +3172,7 @@ const verifySubmitPermission = Effect.fn(function* (
         )
       }
       if (pathname.endsWith("/jolli-code/submit")) {
-        submission = { attemptId: null, submittedAt, chats: handedInChats ?? [] }
+        submission = { attemptId: null, submittedAt, chats: chatsToSubmit ?? handedInChats ?? [] }
         return HttpClientResponse.fromWeb(
           request,
           Response.json({ part: { ...part, submission, owed: false }, owedCount: 0 }),
@@ -3201,8 +3225,29 @@ const verifySubmitPermission = Effect.fn(function* (
       return HttpClientResponse.fromWeb(request, Response.json(response))
     }),
   )
+  // Where the assignment stands for the turn-in tool, how a confirmed one ends, and what was confirmed.
+  let standing: typeof Jolli.CourseTurnInStatus.Type | undefined
+  let answer: typeof Jolli.CourseTurnInAnswer.Type = { status: "rejected" }
+  const turnIns: unknown[] = []
   yield* registerToolPlugin(JolliSubmitTask.Plugin).pipe(
     Effect.provideService(JolliCourseTaskBinding.Service, tasks),
+    Effect.provideService(JolliCourseTaskEntry.Service, {
+      list: () => Effect.die("unused"),
+      tasks: () => Effect.die("unused"),
+      turnIn: () => Effect.die("unused"),
+      start: () => Effect.die("unused"),
+      get: () => Effect.die("unused"),
+      toolTurnIn: {
+        status: (input) => {
+          turnIns.push(input)
+          return Effect.succeed(standing)
+        },
+        confirm: (input) => {
+          turnIns.push(input)
+          return Effect.succeed(answer)
+        },
+      },
+    }),
     Effect.provideService(JolliAuth.Service, localAuth),
     Effect.provideService(Permission.Service, {
       ...permission,
@@ -3234,7 +3279,7 @@ const verifySubmitPermission = Effect.fn(function* (
     Effect.provideService(HttpClient.HttpClient, directory),
   )
   const tools = yield* registry.snapshot(undefined, {
-    tools: { direct: new Set(["jolli_submit_task", "jolli_hand_in_chat"]) },
+    tools: { direct: new Set(["jolli_submit_task", "jolli_hand_in_chat", "jolli_turn_in_assignment"]) },
   })
   const execute = (
     origin: SessionRequestEnvelope,
@@ -3529,9 +3574,99 @@ const verifySubmitPermission = Effect.fn(function* (
   lostSubmit = undefined
   group = undefined
   yield* bindTask(session)
+
+  // A task that takes every chat: with none handed in, each still goes in as it stands, listed to the student first.
+  chatsHandedIn = "every"
+  handedInChats = []
+  chatsToSubmit = [
+    chatOf(1, 44, { lastActivityAt: "2026-12-02T12:00:00.000Z" }),
+    chatOf(9, 12, { title: null, messageCount: 1 }),
+  ]
+  submission = null
+  asked.length = 0
+  submits.length = 0
+  expect(yield* execute(envelope, session.id, messageID)).toMatchObject({ output: { submittedAt, owedCount: 0 } })
+  expect(asked[0]?.resources).toEqual([
+    "Assignment · Task · Teacher",
+    "Every chat you started from this task goes in as it stands now: 2 chats",
+    expect.stringMatching(/^“Parser” · 42 messages · last active Dec 2$/),
+    "Untitled chat · 1 message",
+    "Your teacher can read each chat up to now.",
+    "An AI summary of each chat is made after you submit.",
+  ])
+  // The submit names what was approved by the preview's own token, sent back as it came.
+  expect(submits.map((body) => body.previewToken)).toEqual([undefined, `${"b".repeat(43)}.1-44.9-12`])
+  // Handed in early there, a chat is said to be only part of what the submit takes.
+  submission = null
+  expect(JSON.stringify(yield* execute(envelope, session.id, messageID, "jolli_hand_in_chat"))).toContain(
+    "Submitting it hands in every chat started from it, not only these.",
+  )
+  chatsToSubmit = undefined
   chatsHandedIn = undefined
   handedInChats = undefined
   submission = null
+
+  // Turning the assignment in: nothing is asked while it can't be, or when it already is.
+  const assignment = { courseId: binding.courseId, assignmentId: "shared:math:1" }
+  const read = { ...assignment, askedFrom: session.id }
+  const turnInAssignment = execute(envelope, session.id, messageID, "jolli_turn_in_assignment")
+  asked.length = 0
+  expect((yield* turnInAssignment.pipe(Effect.flip)).message).toBe(
+    "Couldn't read where the assignment stands, so nothing was turned in. Try again in a minute.",
+  )
+  standing = { status: "blocked", message: "Lab 4 can't be turned in yet. Still to hand in: “Plan”." }
+  expect((yield* turnInAssignment.pipe(Effect.flip)).message).toBe(
+    "Nothing was turned in. Lab 4 can't be turned in yet. Still to hand in: “Plan”.",
+  )
+  standing = { status: "submitted", turnedInAt: submittedAt }
+  expect(JSON.stringify(yield* turnInAssignment)).toContain("The assignment was already turned in")
+  standing = { status: "waiting", message: "You're ready. Lab 4 is turned in once Ben says ready too." }
+  const waiting = yield* turnInAssignment
+  expect(waiting).toMatchObject({ output: {} })
+  expect(JSON.stringify(waiting)).toContain("Nothing is turned in yet. Tell the student: You're ready.")
+  expect(asked).toEqual([])
+  expect(turnIns).toEqual(Array.from({ length: 4 }, () => read))
+
+  // The student confirms the very lines the assignment stands at; without their word nothing is sent.
+  standing = { status: "ready", confirmationID: "shown-1", lines: ["Lab 4 · Teacher", "Lab · submitted Dec 4"] }
+  answer = { status: "submitted", turnedInAt: submittedAt }
+  turnIns.length = 0
+  rejection = blocked
+  expect((yield* turnInAssignment.pipe(Effect.flip)).message).toBe(blocked.message)
+  expect(turnIns).toEqual([read])
+  rejection = undefined
+  asked.length = 0
+  turnIns.length = 0
+  expect(yield* turnInAssignment).toMatchObject({ output: { turnedInAt: submittedAt } })
+  expect(asked).toHaveLength(1)
+  expect(asked[0]?.resources).toEqual(["Lab 4 · Teacher", "Lab · submitted Dec 4"])
+  expect(asked[0]?.message).toContain("your teacher can review your work")
+  expect(turnIns).toEqual([read, { ...assignment, confirmationID: "shown-1" }])
+  answer = { status: "blocked", message: "Open the assignment again." }
+  expect((yield* turnInAssignment.pipe(Effect.flip)).message).toBe("Open the assignment again.")
+
+  // Where every member of a group has to say they're ready, one member's word turns nothing in while others wait.
+  group = {
+    id: 3,
+    name: "Team 3",
+    members: [
+      { id: 1, name: "Ana" },
+      { id: 2, name: "Ben" },
+    ],
+    ready: [
+      { id: 1, readyAt: null },
+      { id: 2, readyAt: null },
+    ],
+  }
+  yield* bindTask(session, group.id)
+  answer = { status: "waiting", message: "You're ready. Lab 4 is turned in once Ben says ready too." }
+  asked.length = 0
+  expect(JSON.stringify(yield* turnInAssignment)).toContain("Nothing is turned in yet. Tell the student: You're ready.")
+  expect(asked[0]?.message).toBe(
+    "Check this yourself. It turns the assignment in for your group once everyone is ready.",
+  )
+  group = undefined
+  yield* bindTask(session)
 
   const forked = yield* sessions.fork({ sessionID: session.id })
   const child = yield* sessions.create({ parentID: session.id })

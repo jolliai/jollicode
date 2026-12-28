@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test"
-import { projectAssignment } from "@opencode/jolli/assignment"
+import { describe, expect, test } from "bun:test"
+import { ASKING_LEFT_OUT, projectAssignment, type turnInHandIn } from "@opencode/jolli/assignment"
 import { Credential } from "@opencode/schema/credential"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
@@ -60,15 +60,21 @@ const read = (value: StudentAssignment) => ({
 
 // The turn-in service over a gateway whose assignment the test sets, counting what is sent.
 function fixture() {
-  const gateway = { current: assignment("2026-10-21T10:00:00Z"), sent: 0 }
+  const gateway = {
+    current: assignment("2026-10-21T10:00:00Z"),
+    sent: 0,
+    // The chats each send named, by task.
+    handIns: new Array<ReturnType<typeof turnInHandIn>>(),
+  }
 
   const make = JolliCourseAssignmentTurnIn.make({
     enabled: Effect.succeed(true),
     read: () => Effect.succeed(read(gateway.current)),
     isCurrent: () => Effect.succeed(true),
-    send: () =>
+    send: (_selection, _read, handIn) =>
       Effect.sync(() => {
         gateway.sent += 1
+        gateway.handIns.push(handIn)
         gateway.current = assignment("2026-10-21T10:00:00Z", "2026-10-22T12:30:00Z")
 
         return gateway.current
@@ -200,9 +206,53 @@ test("polling keeps a preview's confirmation, but not past ten minutes from when
   expect(setup.gateway.sent).toBe(0)
 })
 
+test("asked again after a declined approval, the assistant's turn-in has its whole ten minutes", async () => {
+  const setup = fixture()
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const turnIn = yield* setup.make
+      const asked = () => turnIn.status(selection, { ...read(setup.gateway.current), askedFrom: "ses_asking" })
+      // The student declines this one: the permission is refused, and nothing answers the confirmation.
+      yield* asked()
+      yield* TestClock.adjust("9 minutes")
+      const again = confirmationOf(yield* asked())
+      yield* TestClock.adjust("5 minutes")
+
+      return yield* turnIn.reply({ ...selection, confirmationID: again, decision: "confirm" })
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+
+  expect(result).toMatchObject({ status: "submitted" })
+  expect(setup.gateway.sent).toBe(1)
+})
+
+test("of two task sessions that ask at once, the one approved second is told the assignment is turned in", async () => {
+  const setup = fixture()
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const turnIn = yield* setup.make
+      const ask = (askedFrom: string) =>
+        Effect.map(turnIn.status(selection, { ...read(setup.gateway.current), askedFrom }), confirmationOf)
+      const first = yield* ask("ses_a")
+      const second = yield* ask("ses_b")
+
+      return yield* Effect.all(
+        [first, second].map((confirmationID) => turnIn.reply({ ...selection, confirmationID, decision: "confirm" })),
+        { concurrency: "unbounded" },
+      )
+    }),
+  )
+
+  const receipt = { status: "submitted" as const, turnedInAt: "2026-10-22T12:30:00Z" }
+  expect(result).toEqual([receipt, receipt])
+  expect(setup.gateway.sent).toBe(1)
+})
+
 // A task that takes several chats is submitted by the turn-in itself, with the chats as they were handed in.
 function severalChats(
-  chats: { attemptId: number; throughSeq: number; newerMessages?: number; title?: string }[],
+  chats: { attemptId: number; throughSeq: number; messageCount?: number; newerMessages?: number; title?: string }[],
 ): StudentAssignment {
   const base = assignment("2026-10-21T10:00:00Z")
   const part = base.parts[0]
@@ -254,6 +304,39 @@ test("a task that takes several chats is listed with its chats, and what is writ
   expect(result.written.lines).toContainEqual(
     expect.stringMatching(/^“Fix delete” · .+ · 6 newer messages are left out unless you hand it in again$/),
   )
+})
+
+test("a turn-in the assistant is asked for in a handed-in chat says that message stays out, and still goes through", async () => {
+  const setup = fixture()
+  const value = severalChats([{ attemptId: 2, throughSeq: 20, newerMessages: 1 }])
+  const part = value.parts[0]
+  if (!part || !("assistantId" in part)) throw new Error("Expected an agent part")
+  const attempts = [{ id: 2, conversationId: "ses_asking", countedAt: "2026-10-21T16:00:00Z" }]
+  setup.gateway.current = { ...value, parts: [{ ...part, attempts }] }
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const turnIn = yield* setup.make
+      const dialog = yield* turnIn.status(selection, read(setup.gateway.current))
+      const asked = yield* turnIn.status(selection, { ...read(setup.gateway.current), askedFrom: "ses_asking" })
+      // Read again to confirm it, without the session it was asked from.
+      const answer = yield* turnIn.reply({
+        ...selection,
+        confirmationID: confirmationOf(asked),
+        decision: "confirm",
+      })
+
+      return { dialog, asked, answer }
+    }),
+  )
+
+  if (result.dialog.status !== "ready" || result.asked.status !== "ready") throw new Error("Expected it ready")
+  expect(result.dialog.lines.join("\n")).toContain("1 newer message is left out")
+  expect(result.asked.lines.join("\n")).not.toContain("newer")
+  expect(result.asked.lines).toContain(ASKING_LEFT_OUT)
+  expect(result.dialog.lines).not.toContain(ASKING_LEFT_OUT)
+  expect(result.answer).toMatchObject({ status: "submitted" })
+  expect(setup.gateway.handIns).toEqual([[{ partId: 42, chats: [{ attemptId: 2, throughSeq: 20 }] }]])
 })
 
 test("another chat begun, not handed in, is shown as left out and keeps the confirmation", async () => {
@@ -312,6 +395,77 @@ test("a chat handed in again, or one more handed in, asks the student to review 
   expect(setup.gateway.sent).toBe(0)
 })
 
+// Nothing handed in early: what the turn-in submits is where each chat ends now.
+const everyChat = (chats: Parameters<typeof severalChats>[0]) => {
+  const value = severalChats(chats)
+  const part = value.parts[0]
+  if (!part || !("assistantId" in part)) throw new Error("Expected an agent part")
+  return {
+    ...value,
+    parts: [{ ...part, chatsHandedIn: "every", handedInChats: [], chatsToSubmit: part.handedInChats }],
+  }
+}
+
+test("a task that takes every chat is submitted with each as the confirmation showed it, however it goes on", async () => {
+  const run = (reply: "first" | "written") => {
+    const setup = fixture()
+    setup.gateway.current = everyChat([{ attemptId: 2, throughSeq: 20, messageCount: 4 }])
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const turnIn = yield* setup.make
+        const first = yield* turnIn.status(selection, read(setup.gateway.current))
+        setup.gateway.current = everyChat([{ attemptId: 2, throughSeq: 20, messageCount: 4, title: "Fix delete" }])
+        const renamed = yield* turnIn.status(selection, read(setup.gateway.current))
+        // The chat goes on: the header's poll reads it while the first preview is open, and it moves again before the reply.
+        setup.gateway.current = everyChat([{ attemptId: 2, throughSeq: 26, messageCount: 6 }])
+        const written = yield* turnIn.status(selection, read(setup.gateway.current))
+        setup.gateway.current = everyChat([{ attemptId: 2, throughSeq: 31, messageCount: 8 }])
+        const answer = yield* turnIn.reply({
+          ...selection,
+          confirmationID: confirmationOf(reply === "first" ? first : written),
+          decision: "confirm",
+        })
+
+        return { first, renamed, written, answer, handIns: setup.gateway.handIns }
+      }),
+    )
+  }
+
+  const first = await run("first")
+  if (first.first.status !== "ready") throw new Error("Expected a turn-in ready to confirm")
+  expect(first.first.lines).toContain(
+    "Task 1 · CS 310 Lab Assistant · submitted with this turn-in. Every chat you started from this task goes in as it stands now: 1 chat",
+  )
+  expect(confirmationOf(first.renamed)).toBe(confirmationOf(first.first))
+  expect(first.answer).toMatchObject({ status: "submitted" })
+  expect(first.handIns).toEqual([[{ partId: 42, chats: [{ attemptId: 2, throughSeq: 20 }] }]])
+
+  // The later reading is a confirmation of its own, for what it showed.
+  const written = await run("written")
+  expect(confirmationOf(written.written)).not.toBe(confirmationOf(written.first))
+  expect(written.handIns).toEqual([[{ partId: 42, chats: [{ attemptId: 2, throughSeq: 26 }] }]])
+})
+
+test("another chat begun at a task that takes every chat asks the student to review the turn-in again", async () => {
+  const setup = fixture()
+  setup.gateway.current = everyChat([{ attemptId: 2, throughSeq: 20 }])
+
+  const stale = await Effect.runPromise(
+    Effect.gen(function* () {
+      const turnIn = yield* setup.make
+      const shown = confirmationOf(yield* turnIn.status(selection, read(setup.gateway.current)))
+      setup.gateway.current = everyChat([
+        { attemptId: 2, throughSeq: 20 },
+        { attemptId: 3, throughSeq: 8 },
+      ])
+      return yield* turnIn.reply({ ...selection, confirmationID: shown, decision: "confirm" })
+    }),
+  )
+
+  expect(stale).toMatchObject({ status: "blocked" })
+  expect(setup.gateway.sent).toBe(0)
+})
+
 test("a task that takes several chats and asks for a reflection is submitted from its own session first", async () => {
   const setup = fixture()
   const value = severalChats([{ attemptId: 2, throughSeq: 20 }])
@@ -332,4 +486,149 @@ test("a task that takes several chats and asks for a reflection is submitted fro
   expect(status).toMatchObject({ status: "blocked" })
   if (status.status !== "blocked") throw new Error("Expected a blocked turn-in")
   expect(status.message).toContain("Submit these from their own sessions first, since each asks for your reflection")
+})
+
+describe("where a group is turned in once every member says it's ready", () => {
+  const ANA = 1
+  const AT = "2026-10-22T11:00:00Z"
+  /** The assignment at Team 3, by who has said so; nothing is handed in unless `submitted`. */
+  const team = (ready: number[], options: { submitted?: boolean; turnedInAt?: string } = {}): StudentAssignment => {
+    const base = assignment("2026-10-21T10:00:00Z", options.turnedInAt ?? null)
+    const members = [
+      { id: ANA, name: "Ana" },
+      { id: 2, name: "Ben" },
+      { id: 3, name: "Chen" },
+    ]
+    return {
+      ...base,
+      parts: options.submitted ? base.parts : base.parts.map((part) => ({ ...part, submission: null })),
+      group: {
+        id: 3,
+        name: "Team 3",
+        members,
+        checksTurnInMembers: true,
+        ready: members.map((member) => ({ id: member.id, readyAt: ready.includes(member.id) ? AT : null })),
+      },
+    }
+  }
+  const readBy = (value: StudentAssignment, viewerId: number | undefined) => ({
+    identity,
+    assignment: value,
+    projected: projectAssignment({ id: "7", code: "CS 310" }, value, new Map(), NOW, viewerId),
+    viewerId,
+  })
+  /** The service at a gateway holding `current`, which answers a turn-in with `answered`. */
+  const gatewayOf = (current: StudentAssignment, answered: StudentAssignment | undefined, viewerId?: number) => {
+    const gateway = { current, handIns: new Array<ReturnType<typeof turnInHandIn>>() }
+    const make = JolliCourseAssignmentTurnIn.make({
+      enabled: Effect.succeed(true),
+      read: () => Effect.sync(() => readBy(gateway.current, viewerId)),
+      isCurrent: () => Effect.succeed(true),
+      send: (_selection, _read, handIn) =>
+        Effect.sync(() => {
+          gateway.handIns.push(handIn)
+          if (answered) gateway.current = answered
+          return answered
+        }),
+    })
+    return { gateway, make }
+  }
+
+  test("an earlier member says they're ready with work still to submit, and is told whom it waits for", async () => {
+    const setup = gatewayOf(team([]), team([ANA]), ANA)
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const turnIn = yield* setup.make
+        const shown = yield* turnIn.status(selection, readBy(setup.gateway.current, ANA))
+        // Another member saying so changes nothing this one agreed to.
+        setup.gateway.current = team([2])
+        const polled = yield* turnIn.status(selection, readBy(setup.gateway.current, ANA))
+        const answer = yield* turnIn.reply({
+          ...selection,
+          confirmationID: confirmationOf(shown),
+          decision: "confirm",
+        })
+        const after = yield* turnIn.status(selection, readBy(setup.gateway.current, ANA))
+        return { shown, polled, answer, after }
+      }),
+    )
+
+    // What confirming does is read first: a long list has to be scrolled.
+    expect(result.shown.status === "ready" && result.shown.lines[2]).toStartWith("This says you're ready.")
+    expect(result.shown).toMatchObject({
+      status: "ready",
+      lines: expect.arrayContaining([
+        "Task 1 · CS 310 Lab Assistant · not submitted",
+        "This says you're ready. It's turned in for Team 3 once Ben and Chen say ready too.",
+      ]),
+    })
+    expect(confirmationOf(result.polled)).toBe(confirmationOf(result.shown))
+    const waiting = {
+      status: "waiting" as const,
+      message:
+        "You're ready. Lab 4: Linked lists is turned in once Ben and Chen say ready too. You can take that back on the web until then.",
+    }
+    expect(result.answer).toEqual(waiting)
+    expect(result.after).toEqual(waiting)
+    expect(setup.gateway.handIns).toEqual([[]])
+  })
+
+  test("the last member turns it in, and needs the required tasks in as any turn-in does", async () => {
+    const setup = gatewayOf(
+      team([2, 3], { submitted: true }),
+      team([ANA, 2, 3], { submitted: true, turnedInAt: "2026-10-22T12:30:00Z" }),
+      ANA,
+    )
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const turnIn = yield* setup.make
+        const missing = yield* turnIn.status(selection, readBy(team([2, 3]), ANA))
+        const shown = yield* turnIn.status(selection, readBy(setup.gateway.current, ANA))
+        const answer = yield* turnIn.reply({
+          ...selection,
+          confirmationID: confirmationOf(shown),
+          decision: "confirm",
+        })
+        return { missing, shown, answer }
+      }),
+    )
+
+    expect(result.missing).toMatchObject({ status: "blocked", message: expect.stringContaining("Still to hand in") })
+    expect(result.shown).toMatchObject({ lines: expect.arrayContaining(["Ready: Ben, Chen · you're the last one"]) })
+    expect(result.answer).toMatchObject({ status: "submitted", groupName: "Team 3" })
+  })
+
+  test("a member who became the last one since reviews it again: it would now turn the work in", async () => {
+    const setup = gatewayOf(team([2], { submitted: true }), undefined, ANA)
+
+    const answer = await Effect.runPromise(
+      Effect.gen(function* () {
+        const turnIn = yield* setup.make
+        const shown = yield* turnIn.status(selection, readBy(setup.gateway.current, ANA))
+        setup.gateway.current = team([2, 3], { submitted: true })
+        return yield* turnIn.reply({ ...selection, confirmationID: confirmationOf(shown), decision: "confirm" })
+      }),
+    )
+
+    expect(answer).toMatchObject({ status: "blocked" })
+    expect(setup.gateway.handIns).toEqual([])
+  })
+
+  test("a member who can't be told apart from the others is asked to try again", async () => {
+    const setup = gatewayOf(team([2, 3], { submitted: true }), undefined)
+
+    const status = await Effect.runPromise(
+      Effect.gen(function* () {
+        const turnIn = yield* setup.make
+        return yield* turnIn.status(selection, readBy(setup.gateway.current, undefined))
+      }),
+    )
+
+    expect(status).toMatchObject({
+      status: "blocked",
+      message: expect.stringContaining("Couldn't check who in your group is ready"),
+    })
+  })
 })

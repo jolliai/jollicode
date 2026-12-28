@@ -67,6 +67,8 @@ export default {
   "task.standing.not-owed": "더 이상 필요 없음",
   "task.standing.missed": "마감됨 · 제출 안 함",
   "task.standing.chatsHandedIn": "제출된 채팅: {{count}}",
+  "task.standing.everyChat": "작업을 제출하면 내 채팅이 모두 제출됩니다",
+  "task.standing.everyChatGroup": "그룹 중 한 명이 작업을 제출하면 그룹 전체의 채팅이 제출됩니다",
   "task.standing.web": "이 작업은 웹에서 하세요",
   "task.standing.in-progress": "진행 중",
   "task.standing.elsewhere": "다른 컴퓨터에서 시작됨",

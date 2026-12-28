@@ -64,6 +64,41 @@ test("carries the task's due date to its line, and says none from a Core that se
   expect(older && taskLine(t, older)).toBe("In progress · Proof")
 })
 
+// The composer cuts the end of a long pill: the date must not be behind what a line says of the task's chats.
+test("a task that takes several chats says how many are handed in after its due date", () => {
+  const dueAt = "2026-12-20T09:00:00.000Z"
+  const task = { title: "Proof", dueAt }
+  const several = { kind: "in-progress", optional: false, chatsHandedIn: 2 } as const
+
+  // The task itself is still to be submitted.
+  expect(taskLine(t, { ...task, standing: several })).toBe(
+    `In progress · Due ${shortTime(dueAt)} · Chats handed in: 2 · Proof`,
+  )
+  expect(taskLine(t, { standing: { ...several, optional: true, chatsHandedIn: 1 } })).toBe(
+    "Optional · In progress · Chats handed in: 1",
+  )
+  expect(taskLine(t, { standing: { ...several, kind: "not-started", chatsHandedIn: 0 } })).toBe("Not started")
+  expect(taskLine(t, { standing: { ...several, kind: "not-owed", missed: true } })).toBe("Closed · Not submitted")
+})
+
+test("a task that takes every chat says so after its due date, before the first is begun", () => {
+  const dueAt = "2026-12-20T09:00:00.000Z"
+  const task = { title: "Proof", dueAt }
+  const own = { kind: "not-started", optional: false, chatsHandedIn: 0, everyChat: "own" } as const
+  const group = { ...own, kind: "in-progress", optional: true, chatsHandedIn: 1, everyChat: "group" } as const
+
+  expect(taskLine(t, { ...task, standing: own })).toBe(
+    `Not started · Due ${shortTime(dueAt)} · All your chats go in when you submit · Proof`,
+  )
+  // It doesn't say how many are handed in: all of them go in.
+  expect(taskLine(t, { ...task, standing: group })).toBe(
+    `Optional · In progress · Due ${shortTime(dueAt)} · The whole group's chats go in when one of you submits · Proof`,
+  )
+  expect(
+    taskLine(t, { ...task, standing: { ...own, kind: "waiting", orderWait: { taskName: "Task 1", taskId: 1 } } }),
+  ).toBe(`Submit Task 1 first · Due ${shortTime(dueAt)} · Proof`)
+})
+
 test("tells a read-only task from one unavailable for now, and rejects an unreadable reply", async () => {
   const listed = (readOnly: boolean) =>
     course(
@@ -150,14 +185,6 @@ test("words standings and progress as the TUI does", () => {
   expect(standingLabel(t, { ...handedIn, handedInByClassmate: true, handedInByName: "Ben" })).toBe("Handed in by Ben")
   expect(standingLabel(t, { ...handedIn, handedInByClassmate: true })).toBe("Handed in by a group member")
   expect(standingLabel(t, handedIn)).toBe("Handed in")
-  // A task that takes several chats says how many are handed in: the task itself is still to be submitted.
-  expect(standingLabel(t, { kind: "in-progress", optional: false, chatsHandedIn: 2 })).toBe(
-    "In progress · Chats handed in: 2",
-  )
-  expect(standingLabel(t, { kind: "in-progress", optional: true, chatsHandedIn: 1 })).toBe(
-    "Optional · In progress · Chats handed in: 1",
-  )
-  expect(standingLabel(t, { kind: "not-started", optional: false, chatsHandedIn: 0 })).toBe("Not started")
   // Beside its own session, such a task takes one more chat; a participation task, a new practice session.
   const begun = { kind: "in-progress", optional: false } as const
   expect(sessionWords(t, { restartable: true, standing: { ...begun, chatsHandedIn: 0 } })).toEqual({

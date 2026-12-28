@@ -8,6 +8,8 @@ import { JOLLI_CODE_PARTICIPATION_HEADER } from "../../jolli/src/coding-headers"
 
 const submit = "jolli_submit_task"
 const handInChat = "jolli_hand_in_chat"
+const turnInAssignment = "jolli_turn_in_assignment"
+type HandInTool = typeof submit | typeof handInChat | typeof turnInAssignment
 const reflection = "I checked the example carefully."
 const submissionTime = "2026-12-03T02:00:00.000Z"
 
@@ -22,7 +24,7 @@ type Task = {
   posts: number
   writes: number
   preview?: { token: string; version: number; members: string | undefined }
-  offer?: typeof submit | typeof handInChat
+  offer?: HandInTool
   result?: unknown
   loseReply?: boolean
   turnedInAt?: string
@@ -33,6 +35,8 @@ type Task = {
   members?: number[]
   /** Present at a task that takes several chats, in the order they were opened. */
   chats?: Chat[]
+  /** What the student wrote in each of its chats since it was handed in. */
+  newerMessages?: number
 }
 
 export function makeHandInFixture() {
@@ -74,7 +78,7 @@ export function makeHandInFixture() {
         handedInAt: submissionTime,
         title: `Chat ${chat.id}`,
         messageCount: chat.throughSeq / 10,
-        newerMessages: 0,
+        newerMessages: task.newerMessages ?? 0,
       }))
   const severalParts = (task: Task) => ({
     id: task.id,
@@ -295,7 +299,7 @@ export function makeHandInFixture() {
       return Response.json({ part: parts(task), owedCount: 0 })
     },
     /** The tools whose calls the fixture reads the results of. */
-    tools: [submit, handInChat] as readonly string[],
+    tools: [submit, handInChat, turnInAssignment] as readonly string[],
     model(sessionID: string, advertised: readonly string[], result: unknown) {
       const task = [...assignments.values()].find(
         (candidate) =>
@@ -307,6 +311,7 @@ export function makeHandInFixture() {
       }
       assert(advertised.includes(submit), "the verified Session did not offer the submit tool")
       assert(advertised.includes(handInChat), "the verified Session did not offer the chat hand-in tool")
+      assert(advertised.includes(turnInAssignment), "the verified Session did not offer the turn-in tool")
       if (result !== undefined) task.result = result
       const name = task.offer
       if (!name) return
@@ -385,11 +390,12 @@ export async function verifyHandIn(input: {
       permissions: [
         { action: submit, resource: "*", effect: "allow" },
         { action: handInChat, resource: "*", effect: "allow" },
+        { action: turnInAssignment, resource: "*", effect: "allow" },
       ],
     })
     return { state, sessionID: result.sessionID, assignment }
   }
-  const offer = async (state: Task, id: string, tool: typeof submit | typeof handInChat = submit) => {
+  const offer = async (state: Task, id: string, tool: HandInTool = submit) => {
     state.offer = tool
     state.result = undefined
     await signed.session.prompt({
@@ -549,9 +555,10 @@ export async function verifyHandIn(input: {
   const approvedTurnIn = { ...(await previewTurnIn(approved.assignment)), decision: "confirm" }
   const results = await Promise.all([taskCall("turnIn", approvedTurnIn), taskCall("turnIn", approvedTurnIn)])
   const answers = results.map((result) => answerTurnIn(result.output))
-  assert.deepEqual(answers.map((answer) => answer.status).sort(), ["blocked", "submitted"])
+  // Only one of the two is sent; the other finds the assignment turned in, and gets the same receipt.
   const receipt = answers.find((answer) => answer.status === "submitted")
   assert.equal(receipt?.groupName, "Lab partners")
+  assert.deepEqual(answers, [receipt, receipt])
   assert.deepEqual((await getTasks(approved.assignment)).turnIn, receipt)
   const completed = readList((await taskCall("list", {})).output).assignments.find(
     (item) => item.id === approved.assignment.id,
@@ -636,6 +643,21 @@ export async function verifyHandIn(input: {
   assert.equal(several.state.posts, posts)
   record("compiled submit hands in every chat once, and the task then takes no more")
 
+  await offer(several.state, several.sessionID, turnInAssignment)
+  const wholeTurnIn = await asked(several.sessionID, turnInAssignment, [/Fixture assignment 5/, /Task 1 .* submitted/])
+  await assert.rejects(() => ordinary.permission.reply({ ...wholeTurnIn, decision: "once" }))
+  if (forged) await assert.rejects(() => forged.permission.reply({ ...wholeTurnIn, decision: "once" }))
+  assert.equal(several.state.turnInPosts, 0)
+  await signed.permission.reply({ ...wholeTurnIn, decision: "once" })
+  await wait(several.sessionID)
+  assert.match(JSON.stringify(several.state.result), /The assignment is turned in, at 2026-12-03T02:15:00\.000Z/)
+  assert.equal(several.state.turnInPosts, 1)
+  await offer(several.state, second.sessionID, turnInAssignment)
+  await wait(second.sessionID)
+  assert.match(JSON.stringify(several.state.result), /The assignment was already turned in/)
+  assert.equal(several.state.turnInPosts, 1)
+  record("compiled assistant turn-in needs its own signed approval, posts once and then reads the receipt")
+
   const whole = await start(6)
   assert.equal((await getTasks(whole.assignment)).turnIn.status, "blocked")
   await offer(whole.state, whole.sessionID, handInChat)
@@ -651,6 +673,23 @@ export async function verifyHandIn(input: {
   const both = (await getTasks(whole.assignment)).turnIn
   assert.equal(both.status, "ready")
   assert.match(both.lines.join("\n"), /submitted with this turn-in, 2 chats as handed in:/)
+
+  // The message asking the assistant for it is the one newer message of the chat it is asked in.
+  whole.state.newerMessages = 1
+  const askedIn = whole.state.chats?.find((chat) => chat.sessionID === beside.sessionID)
+  const other = whole.state.chats?.find((chat) => chat.sessionID === whole.sessionID)
+  assert(askedIn && other)
+  await offer(whole.state, beside.sessionID, turnInAssignment)
+  const declined = await asked(beside.sessionID, turnInAssignment, [
+    new RegExp(`“Chat ${askedIn.id}” · 2 messages · handed in \\w+ \\d+$`, "m"),
+    /A message sent since, like one asking for this turn-in, isn't included\./,
+    new RegExp(`“Chat ${other.id}” · .+ · 1 newer message is left out`),
+  ])
+  await signed.permission.reply({ ...declined, decision: "reject", message: "Not yet." })
+  await wait(beside.sessionID)
+  assert.equal(whole.state.turnInPosts, 0)
+  record("compiled assistant turn-in says the message that asks for it stays out, and sends nothing declined")
+
   const turned = answerTurnIn(
     (await taskCall("turnIn", { ...(await previewTurnIn(whole.assignment)), decision: "confirm" })).output,
   )

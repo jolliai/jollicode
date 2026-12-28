@@ -831,6 +831,8 @@ export const AssignmentHandedInChat = Schema.Struct({
   newerMessages: Schema.NullOr(Schema.Int),
   /** On a classmate's own session: their name, when one is known. */
   byName: optional(Schema.String),
+  /** On a chat in `AssignmentTask.chatsToSubmit`: when it last had a turn. */
+  lastActivityAt: optional(Schema.NullOr(Schema.String)),
 }).annotate({ identifier: "Jolli.AssignmentHandedInChat" })
 export interface AssignmentHandedInChat extends Schema.Schema.Type<typeof AssignmentHandedInChat> {}
 
@@ -896,6 +898,14 @@ export const AssignmentTask = Schema.Struct({
    * out, or takes only up to where their group's copy was frozen. Absent when there is none.
    */
   chatsLeftOut: optional(Schema.Array(AssignmentLeftOutChat)),
+  /**
+   * At such a task that takes every chat (`chatsHandedIn` stays "several", the one value an older client knows):
+   * submitting it hands in every chat started from it, handed in before or not — at group work every member's, shared
+   * or not. `handedInChats` are then only those handed in early.
+   */
+  everyChat: optional(Schema.Literal(true)),
+  /** At a task that takes every chat, until it is submitted: what submitting it now would hand in, as it stands. */
+  chatsToSubmit: optional(Schema.Array(AssignmentHandedInChat)),
   /** At such a task: submitting it asks the student for a reflection, which turning the assignment in cannot bring. */
   submitNeedsReflection: optional(Schema.Literal(true)),
   ...TaskChatFields,
@@ -959,6 +969,11 @@ export const CourseTaskStanding = Schema.Struct({
    * Apart from `kind`, whose values an older client must all know.
    */
   chatsHandedIn: optional(Schema.Int),
+  /**
+   * At a task that takes every chat, until it is submitted: whose chats submitting it hands in, all of the viewer's
+   * own or, at group work, every member's.
+   */
+  everyChat: optional(Schema.Literals(["own", "group"])),
   orderWait: Schema.optionalKey(TaskOrderWait),
 })
 export const CourseTaskChoice = Schema.Struct({
@@ -1011,14 +1026,18 @@ export const CourseTurnInReceipt = Schema.Struct({
   turnedInAt: Schema.String,
   groupName: Schema.optionalKey(Schema.String),
 })
+/** The student has said their group's work is ready, and it is turned in once the others have too. */
+const CourseTurnInWaiting = Schema.Struct({ status: Schema.Literal("waiting"), message: Schema.String })
 export const CourseTurnInStatus = Schema.Union([
   Schema.Struct({ status: Schema.Literal("blocked"), message: Schema.String }),
+  CourseTurnInWaiting,
   Schema.Struct({ status: Schema.Literal("ready"), confirmationID: Schema.String, lines: Schema.Array(Schema.String) }),
   CourseTurnInReceipt,
 ])
 export const CourseTurnInAnswer = Schema.Union([
   Schema.Struct({ status: Schema.Literal("rejected") }),
   Schema.Struct({ status: Schema.Literal("blocked"), message: Schema.String }),
+  CourseTurnInWaiting,
   CourseTurnInReceipt,
 ])
 export type CourseTaskMethod = "list" | "tasks" | "start" | "get" | "turnIn"
@@ -1045,7 +1064,10 @@ export const Assignment = Schema.Struct({
   authorName: Schema.NullOr(Schema.String),
   /** Turned in: nothing more is handed in from here. */
   turnedIn: Schema.Boolean,
-  /** Every required task is handed in and the assignment is not yet turned in; optional ones need not be. */
+  /**
+   * Every required task is handed in and the assignment is not yet turned in; optional ones need not be. Where a group's
+   * work waits for every member to say it's ready, it is so whatever is left while others still have to.
+   */
   readyToTurnIn: Schema.Boolean,
   tasks: Schema.Array(AssignmentTask),
 }).annotate({ identifier: "Jolli.Assignment" })

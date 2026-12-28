@@ -1,6 +1,7 @@
 import { Icon } from "@opencode/ui/icon"
 import { Menu } from "@opencode/ui/menu"
 import { Popover } from "@kobalte/core/popover"
+import { Tooltip } from "@opencode/ui/tooltip"
 import { createOverlayFocus } from "@opencode/ui/context/overlay-focus"
 import { createMemo, For, Match, Show, Switch, untrack, type Accessor, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -83,15 +84,24 @@ function PluginPill(props: { pill: ComposerPill; input: ComposerPillProps; align
       {(current) => (
         <Switch
           fallback={
-            <button
-              type="button"
-              data-slot="session-plugin-pill"
-              aria-label={current().title}
-              data-composer-pill
-              onClick={() => current().run?.()}
+            // A pill that opens nothing has no heading to say its title in, and its label may be cut.
+            <Tooltip
+              value={current().title}
+              inactive={!current().title}
+              placement="top"
+              class="flex min-w-0 max-w-full"
+              contentClass="max-w-[min(320px,calc(100vw-32px))] break-words"
             >
-              <Content view={current()} />
-            </button>
+              <button
+                type="button"
+                data-slot="session-plugin-pill"
+                aria-label={current().title}
+                data-composer-pill
+                onClick={() => current().run?.()}
+              >
+                <Content view={current()} />
+              </button>
+            </Tooltip>
           }
         >
           <Match when={props.pill.menu}>

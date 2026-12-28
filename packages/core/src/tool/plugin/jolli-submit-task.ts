@@ -11,6 +11,8 @@ import {
   requiresExplicitSubmit,
   SUBMIT_TASK_PERMISSION,
   submitChatsLines,
+  submitEveryChatLines,
+  TURN_IN_PERMISSION,
 } from "@opencode/jolli/assignment"
 import type {
   GatewayRequest,
@@ -21,6 +23,7 @@ import type {
 import { readProjectReport } from "@opencode/jolli/project-report"
 import { parseOrgScopedId } from "@opencode/jolli/org-scoped-id"
 import { define } from "@opencode/plugin/effect/plugin"
+import type { Jolli } from "@opencode/schema/jolli"
 import type { Session } from "@opencode/schema/session"
 import { Hash } from "@opencode/util/hash"
 import { DateTime, Effect, Schema, Scope } from "effect"
@@ -40,6 +43,7 @@ import {
 import { JolliAuth } from "../../plugin/jolli/auth.js"
 import { JolliCourseRequest } from "../../plugin/jolli/course-request.js"
 import { JolliCourseTaskBinding } from "../../plugin/jolli/course-task-binding.js"
+import { JolliCourseTaskEntry } from "../../plugin/jolli/course-task-entry.js"
 import { SessionRequestContext } from "../../session/request-context.js"
 import { HostGit } from "../../host-git.js"
 
@@ -61,6 +65,13 @@ const chatOutputSchema = Schema.Struct({
   chatsHandedIn: Schema.Number,
 })
 
+const turnInInput = Schema.Struct({})
+
+const turnInOutputSchema = Schema.Struct({
+  /** When the assignment was turned in; without it, only the student's word that the work is ready is recorded. */
+  turnedInAt: Schema.optionalKey(Schema.String),
+})
+
 function receipt(part: StudentAssignmentAgentPart | undefined, sessionID: Session.ID, owedCount: number) {
   const submission = part?.submission
   if (
@@ -73,7 +84,12 @@ function receipt(part: StudentAssignmentAgentPart | undefined, sessionID: Sessio
 
 /** Whether a part takes several chats: handing in a chat and submitting the task are then two steps. */
 function takesSeveral(part: Pick<StudentAssignmentAgentPart, "chatsHandedIn">) {
-  return part.chatsHandedIn === "several"
+  return part.chatsHandedIn === "several" || takesEvery(part)
+}
+
+/** Whether submitting the part takes every chat started from it, handed in before or not. */
+function takesEvery(part: Pick<StudentAssignmentAgentPart, "chatsHandedIn">) {
+  return part.chatsHandedIn === "every"
 }
 
 /**
@@ -111,14 +127,14 @@ function handedInChatOf(part: StudentAssignmentAgentPart | undefined, sessionID:
   return { handedInAt: chat.handedInAt, chatsHandedIn: part.handedInChats?.length ?? 0 }
 }
 
-/** `transcript` is whether the task asks for its chats' transcripts: without it the teacher is not shown this chat. */
-function showChatHandedIn(output: typeof chatOutputSchema.Type, transcript: boolean) {
-  const reader = transcript
+/** `turnIn.transcript` is whether the task asks for its chats' transcripts: without it the teacher is not shown this chat. */
+function showChatHandedIn(output: typeof chatOutputSchema.Type, part: StudentAssignmentAgentPart) {
+  const reader = part.turnIn.transcript
     ? "the teacher can read it up to that point"
     : "the task doesn't ask for its transcript, so don't say the teacher can read it"
   return {
     output,
-    content: `This chat is handed in up to here, at ${output.handedInAt}: ${reader}. The task is not submitted. Chats handed in at this task: ${output.chatsHandedIn}. Submit the task with jolli_submit_task only when the student says they are done.`,
+    content: `This chat is handed in up to here, at ${output.handedInAt}: ${reader}. The task is not submitted. Chats handed in at this task: ${output.chatsHandedIn}. ${takesEvery(part) ? "Submitting it hands in every chat started from it, not only these. " : ""}Submit the task with jolli_submit_task only when the student says they are done.`,
   }
 }
 
@@ -137,6 +153,18 @@ function chatConfirmationLines(preview: HandInChatPreview) {
     ...handInChatLines(preview),
     ...(preview.project?.commits.map((commit) => `${commit.shortSha}  ${commit.subject}`) ?? []),
   ]
+}
+
+function showTurnIn(
+  answer: Extract<typeof Jolli.CourseTurnInStatus.Type, { status: "submitted" | "waiting" }>,
+  already: boolean,
+) {
+  if (answer.status === "waiting")
+    return { output: {}, content: `Nothing is turned in yet. Tell the student: ${answer.message}` }
+  return {
+    output: { turnedInAt: answer.turnedInAt },
+    content: `The assignment ${already ? "was already" : "is"} turned in${answer.groupName ? ` for ${answer.groupName}` : ""}, at ${answer.turnedInAt}. It takes no more work unless the teacher reopens it.`,
+  }
 }
 
 function showReceipt(output: typeof outputSchema.Type, alreadySubmitted: boolean) {
@@ -178,6 +206,7 @@ function confirmationLines(preview: HandInPreview) {
 
 export const Plugin = define<
   | JolliCourseTaskBinding.Service
+  | JolliCourseTaskEntry.Service
   | JolliAuth.Service
   | Permission.Service
   | HostGit.Service
@@ -187,6 +216,7 @@ export const Plugin = define<
   id: "jolli.tool.submit-task",
   effect: Effect.fn(function* (ctx) {
     const tasks = yield* JolliCourseTaskBinding.Service
+    const entry = yield* JolliCourseTaskEntry.Service
     const auth = yield* JolliAuth.Service
     const permission = yield* Permission.Service
     const git = yield* HostGit.Service
@@ -203,9 +233,12 @@ export const Plugin = define<
     /**
      * What every hand-in checks before it reads anything of the task: the call comes from the task's own verified
      * session, the course account is the one the session was opened with, and the task and the session are still what
-     * the gateway holds. `noun` words the refusals: a hand-in, or a submit.
+     * the gateway holds. `noun` words the refusals: a hand-in, a submit, or a turn-in.
      */
-    const prepare = Effect.fn("JolliSubmitTask.prepare")(function* (call: Call, noun: "hand-in" | "submit") {
+    const prepare = Effect.fn("JolliSubmitTask.prepare")(function* (
+      call: Call,
+      noun: "hand-in" | "submit" | "turn-in",
+    ) {
       const step = yield* SessionRequestContext.ToolOrigin
       const accepted = step && JolliCourseRequest.accepted(step)
       const task = yield* tasks(call.sessionID)
@@ -339,6 +372,9 @@ export const Plugin = define<
     /**
      * SUBMITTING A TASK THAT TAKES SEVERAL CHATS: every chat as it was last handed in, and the task's one reflection.
      * Its preview cuts no chat and writes no summary; the summaries are made after the submit.
+     *
+     * ⚠ AT ONE THAT TAKES EVERY CHAT, all of them go in as they stood when the preview listed them, handed in before or
+     * not. What is said in one while the student reads the preview stays out; one begun meanwhile refuses the submit.
      */
     const submitSeveral = Effect.fn("JolliSubmitTask.submitSeveral")(function* (
       call: Call,
@@ -352,16 +388,23 @@ export const Plugin = define<
         return yield* new ToolFailure({
           message: "This task can't be submitted from this session right now. Check the assignment's status.",
         })
-      if ((before.part.handedInChats ?? []).length === 0)
+      const every = takesEvery(before.part)
+      if (!every && (before.part.handedInChats ?? []).length === 0)
         return yield* new ToolFailure({
           message:
             "No chat is handed in at this task yet, so there is nothing to submit. Hand in a chat first with jolli_hand_in_chat when the student asks, then submit the task.",
         })
+      const project = every ? yield* projectOf(task) : undefined
       const payload = {
         ...task.target,
         publicSessionId: call.sessionID,
         ...(reflection === undefined ? {} : { reflection }),
+        ...(project === undefined ? {} : { project }),
       }
+      if (!(yield* valid))
+        return yield* new ToolFailure({
+          message: "Your course account or session changed. Preview the submit again.",
+        })
       const preview = yield* gateway(previewSubmitChats(account.request, payload)).pipe(
         Effect.mapError(
           (error) =>
@@ -374,7 +417,9 @@ export const Plugin = define<
         return yield* new ToolFailure({ message: "Couldn't verify the preview's group. Open the assignment again." })
       yield* approve(
         SUBMIT_TASK_PERMISSION,
-        submitChatsLines(preview, before.part, call.sessionID),
+        every
+          ? submitEveryChatLines(preview, before.part, call.sessionID)
+          : submitChatsLines(preview, before.part, call.sessionID),
         [payload, preview],
         preview.group
           ? "Check the chats yourself. Once submitted, this task counts for your group and takes no more chats unless your teacher reopens it."
@@ -402,7 +447,9 @@ export const Plugin = define<
       return yield* new ToolFailure({
         message:
           result._tag === "Failure" && result.failure.code === "field_invalid"
-            ? "The chats handed in changed since the preview. Preview again and confirm before submitting."
+            ? every
+              ? "The task's chats changed since the preview. Preview again and confirm before submitting."
+              : "The chats handed in changed since the preview. Preview again and confirm before submitting."
             : result._tag === "Failure" && result.failure.code === "moved_group"
               ? "Your group changed. Open the assignment again."
               : result._tag === "Failure" && result.failure.explanation
@@ -415,7 +462,7 @@ export const Plugin = define<
       editor.add({
         name: SUBMIT_TASK_PERMISSION,
         description:
-          "Preview and submit the current course task when the student asks. At a task that takes several chats this submits the task with every chat handed in and finishes it; hand in a chat with jolli_hand_in_chat instead while the student is still working. The student must confirm the gateway preview.",
+          "Preview and submit the current course task when the student asks. At a task that takes several chats this submits the task with every chat handed in and finishes it, and at one that takes every chat with all the chats started from it, whether handed in or not; hand in a chat with jolli_hand_in_chat instead while the student is still working. The student must confirm the gateway preview.",
         input,
         output: outputSchema,
         execute: (values, call) =>
@@ -570,7 +617,7 @@ export const Plugin = define<
                   : undefined
               const after = confirmed ? undefined : yield* read(writer.request)
               const checked = confirmed ?? handedInChatOf(after?.part, call.sessionID, preview.throughSeq)
-              if (checked && (yield* valid)) return showChatHandedIn(checked, before.part.turnIn.transcript)
+              if (checked && (yield* valid)) return showChatHandedIn(checked, before.part)
               return yield* new ToolFailure({
                 message:
                   result._tag === "Failure" && result.failure.code === "field_invalid"
@@ -580,6 +627,46 @@ export const Plugin = define<
                       : result._tag === "Failure" && result.failure.explanation
                         ? result.failure.explanation
                         : "Couldn't confirm the hand-in. Check the task on the course page.",
+              })
+            }),
+          ),
+      })
+      editor.add({
+        name: TURN_IN_PERMISSION,
+        description:
+          "Turn in the assignment this session's task belongs to, for the student's teacher to review. Call it when the student asks to turn it in or says they are ready, without asking them again: they are shown what it does and confirm it themselves. It needs every required task submitted first, except that a task that takes several chats or every chat is submitted by the turn-in itself unless it asks for a reflection; optional tasks need not be. Where currentAssignment has groupReady, this says the student is ready, and turns the group's work in only when they are the last to say so: while others still have to, it submits no task and needs none submitted. After a submit that leaves no required task, ask the student whether to turn the assignment in, and call this only if they say yes.",
+        input: turnInInput,
+        output: turnInOutputSchema,
+        execute: (_values, call) =>
+          locks.withLock(call.sessionID)(
+            Effect.gen(function* () {
+              const { task, valid, before, commit, approve } = yield* prepare(call, "turn-in")
+              const assignment = { courseId: task.proof.courseId, assignmentId: task.proof.task.assignmentId }
+              const status = yield* entry.toolTurnIn.status({ ...assignment, askedFrom: call.sessionID })
+              if (!status || !(yield* valid))
+                return yield* new ToolFailure({
+                  message:
+                    "Couldn't read where the assignment stands, so nothing was turned in. Try again in a minute.",
+                })
+              if (status.status === "blocked")
+                return yield* new ToolFailure({ message: `Nothing was turned in. ${status.message}` })
+              if (status.status !== "ready") return showTurnIn(status, true)
+              yield* approve(
+                TURN_IN_PERMISSION,
+                [...status.lines],
+                status,
+                before.details.group?.ready
+                  ? "Check this yourself. It turns the assignment in for your group once everyone is ready."
+                  : before.details.group
+                    ? "Check this yourself. Once turned in, your teacher can review your group's work, and it takes no more unless they reopen it."
+                    : "Check this yourself. Once turned in, your teacher can review your work, and it takes no more unless they reopen it.",
+                "The turn-in wasn't confirmed.",
+              )
+              yield* commit
+              const answer = yield* entry.toolTurnIn.confirm({ ...assignment, confirmationID: status.confirmationID })
+              if (answer.status === "submitted" || answer.status === "waiting") return showTurnIn(answer, false)
+              return yield* new ToolFailure({
+                message: answer.status === "blocked" ? answer.message : "The turn-in wasn't confirmed.",
               })
             }),
           ),

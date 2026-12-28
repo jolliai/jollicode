@@ -329,7 +329,9 @@ export function PermissionPrompt(props: { request: PermissionRequest; directory?
                             ? "Submit task"
                             : props.request.action === "jolli_hand_in_chat"
                               ? "Hand in chat"
-                              : "Confirm once",
+                              : props.request.action === "jolli_turn_in_assignment"
+                                ? "Turn in"
+                                : "Confirm once",
                       }
                     : { reject: permissionOptionLabel("reject") }
                   : props.request.save?.length

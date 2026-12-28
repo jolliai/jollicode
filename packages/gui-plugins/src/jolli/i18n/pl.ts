@@ -67,6 +67,8 @@ export default {
   "task.standing.not-owed": "Już niepotrzebne",
   "task.standing.missed": "Zamknięte · Nieoddane",
   "task.standing.chatsHandedIn": "Oddane czaty: {{count}}",
+  "task.standing.everyChat": "Oddając zadanie, oddajesz wszystkie swoje czaty",
+  "task.standing.everyChatGroup": "Gdy ktoś z was odda zadanie, oddane zostaną czaty całej grupy",
   "task.standing.web": "Wykonaj to zadanie w internecie",
   "task.standing.in-progress": "W toku",
   "task.standing.elsewhere": "Rozpoczęte na innym komputerze",

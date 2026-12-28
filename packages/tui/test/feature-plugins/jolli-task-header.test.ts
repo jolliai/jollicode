@@ -126,17 +126,6 @@ describe("task copy", () => {
     expect(standingLabel({ kind: "handed-in", optional: false, handedInAt: "x" }, "en", () => "Oct 12")).toBe(
       "Handed in Oct 12",
     )
-    // A task that takes several chats says how many are handed in: the task itself is still to be submitted.
-    expect(standingLabel({ kind: "in-progress", optional: false, chatsHandedIn: 2 })).toBe(
-      "In progress · 2 chats handed in",
-    )
-    expect(standingLabel({ kind: "in-progress", optional: true, chatsHandedIn: 1 })).toBe(
-      "Optional · In progress · 1 chat handed in",
-    )
-    expect(standingLabel({ kind: "not-started", optional: false, chatsHandedIn: 0 })).toBe("Not started")
-    expect(
-      standingLabel({ kind: "handed-in", optional: false, handedInAt: "x", chatsHandedIn: 2 }, "en", () => "Oct 12"),
-    ).toBe("Handed in Oct 12 · 2 chats handed in")
     expect(taskOrderCopy("Proof 1", "en").refusal).toBe("Tasks in this assignment go in order. Submit Proof 1 first.")
   })
 
@@ -161,6 +150,43 @@ describe("task copy", () => {
     expect(taskLine({ ...task, dueAt: "x" }, at)).toBe("In progress · Task 1 · Proof · Due Feb 12")
     expect(taskLine({ ...task, dueAt: null }, at)).toBe("In progress · Task 1 · Proof")
     expect(taskLine({ dueAt: "x" }, at)).toBe("Due Feb 12")
+  })
+
+  // A dialog cuts the end of a long row: the date must not be behind what a line says of the task's chats.
+  test("a task that takes several chats says how many are handed in after its due date", () => {
+    const at = () => "Feb 12"
+    const several = { kind: "in-progress", optional: false, chatsHandedIn: 2 } as const
+    // The task itself is still to be submitted.
+    expect(taskLine({ standing: several, title: "Task 1 · Proof", dueAt: "x" }, at)).toBe(
+      "In progress · Task 1 · Proof · Due Feb 12 · 2 chats handed in",
+    )
+    expect(taskLine({ standing: { ...several, optional: true, chatsHandedIn: 1 } }, at)).toBe(
+      "Optional · In progress · 1 chat handed in",
+    )
+    expect(taskLine({ standing: { ...several, kind: "not-started", chatsHandedIn: 0 } }, at)).toBe("Not started")
+    expect(taskLine({ standing: { ...several, kind: "handed-in", handedInAt: "x" } }, at)).toBe(
+      "Handed in Feb 12 · 2 chats handed in",
+    )
+    expect(taskLine({ standing: { ...several, kind: "not-owed", missed: true } }, at)).toBe("Closed · Not submitted")
+  })
+
+  test("a task that takes every chat says so after its due date, before the first is begun", () => {
+    const at = () => "Feb 12"
+    const own = { kind: "not-started", optional: false, chatsHandedIn: 0, everyChat: "own" } as const
+    const group = { ...own, kind: "in-progress", optional: true, chatsHandedIn: 1, everyChat: "group" } as const
+    expect(taskLine({ standing: own, dueAt: "x" }, at)).toBe(
+      "Not started · Due Feb 12 · All your chats go in when you submit",
+    )
+    // It doesn't say how many are handed in: all of them go in.
+    expect(taskLine({ standing: group, title: "Task 1 · Proof", dueAt: "x" }, at)).toBe(
+      "Optional · In progress · Task 1 · Proof · Due Feb 12 · The whole group's chats go in when one submits",
+    )
+    expect(
+      taskLine(
+        { standing: { ...own, kind: "waiting", orderWait: { taskId: 1, taskName: "Proof 1" } }, dueAt: "x" },
+        at,
+      ),
+    ).toEndWith(" · Due Feb 12")
   })
 
   test("at group work, says which classmate handed a task in, and the viewer's own reads plainly", () => {

@@ -24,8 +24,11 @@ import {
   SUBMIT_TASK_PERMISSION,
   CHAT_LEFT_OUT,
   CHAT_SHARED,
+  ASKING_LEFT_OUT,
   GROUP_GOES_WITH,
+  GROUP_CHAT_GOES_WITH,
   submitChatsLines,
+  submitEveryChatLines,
   turnInHandIn,
   inTaskSession,
   taskApprovalKey,
@@ -887,6 +890,43 @@ describe("projectAssignment", () => {
     expect(projectAssignment(CS310, stopped, new Map(), NOW).readyToTurnIn).toBe(false)
   })
 
+  test("where a group waits for every member, turning in is open to one who isn't the last whatever is left", () => {
+    const group = {
+      id: 3,
+      name: "Team 3",
+      members: [
+        { id: 1, name: "Ana" },
+        { id: 2, name: "Ben" },
+      ],
+    }
+    const open = part({ submission: null })
+    const at = (readyAt: string | null, viewerId: number | undefined, settings = {}) =>
+      projectAssignment(
+        CS310,
+        assignment([open], {
+          group: {
+            ...group,
+            ready: [
+              { id: 1, readyAt: null },
+              { id: 2, readyAt },
+            ],
+          },
+          ...settings,
+        }),
+        new Map(),
+        NOW,
+        viewerId,
+      )
+    const waiting = at(null, 1)
+    expect(waiting.readyToTurnIn).toBe(true)
+    // Said by one who isn't the last, it submits nothing.
+    expect(turnInLines(waiting, true, "en-US", false)[1]).toBe("Task 1 · CS 310 Lab Assistant · not submitted")
+    // The last one's turns the work in, which the task still to hand in stops.
+    expect(at("2026-10-21T10:00:00Z", 1).readyToTurnIn).toBe(false)
+    expect(at(null, undefined).readyToTurnIn).toBe(false)
+    expect(at(null, 1, { dueAt: "2026-10-21T00:00:00Z", stopAtDue: true }).readyToTurnIn).toBe(false)
+  })
+
   test("keeps the first-receipt rule when a required task is no longer owed, but permits task-free readings", () => {
     const projected = projectAssignment(
       CS310,
@@ -1340,6 +1380,42 @@ describe("a task that takes several chats", () => {
     expect(turnInLines(projected, true, "en-US").slice(1)).toEqual([...listed, GROUP_GOES_WITH, submitted])
   })
 
+  /** ⚠ THE MESSAGE THAT ASKS FOR IT IS WRITTEN AFTER THE CHAT WAS HANDED IN, and the gateway counts it as newer. */
+  test("a turn-in asked for in a chat already handed in says that message stays out, apart from the others", () => {
+    const linesOf = (newerMessages: number, askedFrom?: string, shared = false) => {
+      const handedInChats = [chat({ newerMessages }), chat({ attemptId: 3, title: "Tests", newerMessages })]
+      const projected = projectAssignment(CS310, assignment([several({ handedInChats })]), new Map(), NOW)
+      const tasks = projected.tasks.map((task) => ({
+        ...task,
+        ...(shared && { sharedCards: [{ sessionID: "ses_a", state: "live" as const }] }),
+      }))
+      return turnInLines({ ...projected, tasks }, false, "en-US", true, askedFrom).slice(2)
+    }
+
+    // It may hold work, as an answer written above "turn it in" does: the student is told, right below that chat.
+    expect(linesOf(1, "ses_a")).toEqual([
+      expect.stringMatching(/^“Fix insert” · 42 messages · handed in Oct 2[12]$/),
+      ASKING_LEFT_OUT,
+      expect.stringMatching(/^“Tests” · .+ · 1 newer message is left out unless you hand it in again$/),
+    ])
+    expect(linesOf(3, "ses_a").slice(0, 2)).toEqual([
+      expect.stringMatching(/ · 2 newer messages are left out unless you hand it in again$/),
+      ASKING_LEFT_OUT,
+    ])
+    // Handed in with that very message, there is nothing to say of it.
+    expect(linesOf(0, "ses_a").join()).not.toMatch(/newer|sent since/)
+    // Shared with the group, it may go in with the session shared, as the others written since do.
+    expect(linesOf(1, "ses_a", true)[0]).toEndWith(
+      " · 1 newer message goes in only as far as the session you shared with your group holds them",
+    )
+    expect(linesOf(1, "ses_a", true)).not.toContain(ASKING_LEFT_OUT)
+    // Asked for in the assignments dialog, or in a chat that isn't handed in, every one counted is work left out.
+    for (const askedFrom of [undefined, "ses_other"]) {
+      expect(linesOf(1, askedFrom)[0]).toEndWith(" · 1 newer message is left out unless you hand it in again")
+      expect(linesOf(1, askedFrom)).not.toContain(ASKING_LEFT_OUT)
+    }
+  })
+
   test("waits for the student at one with no chat handed in, an optional one, and one that asks for a reflection", () => {
     const none = projectAssignment(CS310, assignment([several()]), new Map(), NOW)
     expect(none.readyToTurnIn).toBe(false)
@@ -1570,6 +1646,133 @@ describe("a task that takes several chats", () => {
       NOW,
     )
     expect(turnInLines(projected, true, "en-US").slice(2, 4)).toEqual([shared, other])
+  })
+
+  describe("that takes every chat", () => {
+    const lastActivityAt = "2026-10-22T12:00:00Z"
+    const others = {
+      othersSession: true,
+      ownerId: 7,
+      ownerName: "Ben",
+      title: null,
+      newerMessages: null,
+      messageCount: 6,
+    } as const
+    const toSubmit = [
+      chat({ throughSeq: 31, lastActivityAt }),
+      chat({ attemptId: 3, throughSeq: 4, title: null, messageCount: 1, lastActivityAt }),
+    ]
+    const every = (overrides: Partial<StudentAssignmentAgentPart> = {}) =>
+      several({ chatsHandedIn: "every", handedInChats: [chat()], chatsToSubmit: toSubmit, ...overrides })
+    const projectedOf = (value: StudentAssignmentAgentPart) =>
+      projectAssignment(CS310, assignment([value]), new Map(), NOW)
+
+    test("reads as one that takes several, with every chat a submit would take, and none left out", () => {
+      const projected = projectedOf(every())
+
+      expect(projected.tasks[0]).toMatchObject({
+        chatsHandedIn: "several",
+        everyChat: true,
+        handedInChats: [{ attemptId: 2, throughSeq: 20 }],
+        chatsToSubmit: [
+          { sessionID: "ses_a", attemptId: 2, throughSeq: 31, lastActivityAt },
+          { sessionID: "ses_b", attemptId: 3, throughSeq: 4 },
+        ],
+      })
+      expect(projected.tasks[0]).not.toHaveProperty("chatsLeftOut")
+      expect(projected.readyToTurnIn).toBe(true)
+      expect(projectedOf(every({ chatsToSubmit: [] })).readyToTurnIn).toBe(false)
+      expect(projectedOf(several()).tasks[0]).not.toHaveProperty("everyChat")
+
+      // Once submitted nothing is left to submit, and its sessions are handed in.
+      const submission = { attemptId: null, submittedAt: "2026-10-23T10:00:00Z", chats: toSubmit }
+      const submitted = projectedOf(every({ submission, chatsToSubmit: undefined }))
+      expect(submitted.tasks[0]).not.toHaveProperty("chatsToSubmit")
+      expect(handedInBy(submitted, TASK, "ses_b")).toBe(true)
+    })
+
+    test("a turn-in lists each chat as it stands, and names where each ends", () => {
+      const projected = projectedOf(every())
+
+      expect(turnInLines(projected, false, "en-US").slice(1)).toEqual([
+        "Task 1 · CS 310 Lab Assistant · submitted with this turn-in. Every chat you started from this task goes in as it stands now: 2 chats",
+        "“Fix insert” · 42 messages · last active Oct 22",
+        "Untitled chat · 1 message · last active Oct 22",
+      ])
+      expect(turnInHandIn(projected)).toEqual([
+        {
+          partId: 42,
+          chats: [
+            { attemptId: 2, throughSeq: 31 },
+            { attemptId: 3, throughSeq: 4 },
+          ],
+        },
+      ])
+    })
+
+    test("a group's turn-in says a classmate's chat goes in too, and never its title", () => {
+      const projected = projectedOf(
+        every({ chatsToSubmit: [chat({ lastActivityAt }), chat({ attemptId: 9, ...others })] }),
+      )
+
+      expect(turnInLines(projected, true, "en-US").slice(1)).toEqual([
+        "Task 1 · CS 310 Lab Assistant · submitted with this turn-in. Every chat your group started from this task goes in as it stands now, shared with the group or not: 2 chats",
+        "“Fix insert” · 42 messages · last active Oct 22",
+        "Ben's chat · 6 messages",
+        GROUP_CHAT_GOES_WITH,
+      ])
+    })
+
+    test("a submit lists every chat as it stands, the project this one reports, and the reflection last", () => {
+      const project = {
+        remoteUrl: "https://github.com/cs310/lab4.git",
+        branch: "main",
+        commits: [
+          {
+            sha: "a".repeat(40),
+            shortSha: "aaaaaaa",
+            subject: "Fix insert",
+            committedAt: lastActivityAt,
+            pushed: true,
+          },
+        ],
+        pullRequests: [],
+      }
+      const submit: SubmitChatsPreview = {
+        ...heading,
+        includes: { transcript: true, summary: true, reflection: true },
+        chats: [{ ...chat({ lastActivityAt }), project }, chat({ attemptId: 9, ...others })],
+        reflectionPrompt: "What was the hardest bug?",
+        reflection: "the empty list",
+      }
+
+      expect(submitEveryChatLines(submit, { attempts }, "ses_a", "en-US").slice(1)).toEqual([
+        "Every chat you started from this task goes in as it stands now: 2 chats",
+        "“Fix insert” · 42 messages · last active Oct 22",
+        "Ben's chat · 6 messages",
+        "Your teacher can read each chat up to now.",
+        "An AI summary of each chat is made after you submit.",
+        "This chat's project: github.com/cs310/lab4 · main · 1 commit",
+        "aaaaaaa  Fix insert",
+        "Reflection: “the empty list”",
+      ])
+
+      const group = { id: 3, name: "Team 3", members: [{ id: 7, name: "Ben" }] }
+      const lines = submitEveryChatLines(
+        { ...submit, group, sharedSessions: [], notShared: [], reflection: null },
+        { attempts },
+        "ses_a",
+        "en-US",
+      )
+      expect(lines[1]).toBe(
+        "Every chat your group started from this task goes in as it stands now, shared with the group or not: 2 chats",
+      )
+      expect(lines.slice(-3)).toEqual([
+        "Group: Team 3",
+        "Members (1): Ben",
+        "With it, as it stands when it is handed in: what was written in the group chat",
+      ])
+    })
   })
 
   describe("a chat that isn't handed in", () => {

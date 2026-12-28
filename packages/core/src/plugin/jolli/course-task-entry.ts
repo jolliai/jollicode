@@ -26,7 +26,8 @@ import {
   startTaskSession,
   turnInAssignment,
 } from "./api.js"
-import { assignmentGroupLines, assignmentSummary, todoAssignments, turnInHandIn } from "@opencode/jolli/assignment"
+import { assignmentGroupLines, assignmentSummary, todoAssignments } from "@opencode/jolli/assignment"
+import { groupReadyOf } from "@opencode/jolli/group-ready"
 import { projectCatalog, today } from "@opencode/jolli/catalog"
 import { Brand } from "@opencode/util/brand"
 import { JolliCourseTaskBinding } from "./course-task-binding.js"
@@ -94,6 +95,18 @@ interface Interface {
   readonly list: () => Effect.Effect<typeof Definition.methods.list.output.Type>
   readonly tasks: (input: typeof whichAssignment.Type) => Effect.Effect<typeof Definition.methods.tasks.output.Type>
   readonly turnIn: (input: JolliCourseAssignmentTurnIn.Reply) => Effect.Effect<typeof Jolli.CourseTurnInAnswer.Type>
+  /**
+   * The same for the assistant's tool, which holds no signed client call: `confirm` is only for what `status` gave and
+   * the student then approved in their own permission request. Not a method of {@link Definition}, so no client has it.
+   */
+  readonly toolTurnIn: {
+    readonly status: (
+      input: typeof whichAssignment.Type & { readonly askedFrom: Session.ID },
+    ) => Effect.Effect<typeof Jolli.CourseTurnInStatus.Type | undefined>
+    readonly confirm: (
+      input: Omit<JolliCourseAssignmentTurnIn.Reply, "decision">,
+    ) => Effect.Effect<typeof Jolli.CourseTurnInAnswer.Type>
+  }
   readonly start: (
     input: typeof Definition.methods.start.input.Type,
   ) => Effect.Effect<typeof Definition.methods.start.output.Type>
@@ -200,47 +213,59 @@ export const layer = Layer.effect(
         ...data,
         course,
         assignment,
+        viewerId,
         projected: course.entryState === "open" ? projected : { ...projected, readyToTurnIn: false },
         org: target.org,
         open: course.entryState === "open",
       }
     })
-    const turnIn = yield* JolliCourseAssignmentTurnIn.make({
-      enabled,
-      isCurrent: (identity) =>
-        auth.assertCurrent(identity).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        ),
-      read: (input) => details(input).pipe(Effect.orElseSucceed(() => undefined)),
-      send: (input, read) =>
-        Effect.gen(function* () {
-          const target = JolliCourseAssignmentTurnIn.target(input)
-          if (!target) return
-          const account = yield* auth.request(target.org)
-          if (!account) return
-          yield* auth.assertCurrent(read.identity)
-          if (!(yield* enabled)) return
-          const group = read.assignment.group
-          const result = yield* gateway(
-            turnInAssignment(account.request, {
-              ...target,
-              ...(group
-                ? { expectedGroup: { id: group.id, memberIds: group.members.map((member) => member.id) } }
-                : {}),
-              // The tasks that take several chats, submitted with the chats the confirmation listed.
-              handIn: turnInHandIn(read.projected),
-            }),
-          )
-          yield* auth.assertCurrent(read.identity)
-          if (
-            result.courseId === target.courseId &&
-            result.id === target.assignmentId &&
-            result.group?.id === group?.id
-          )
-            return result
-        }).pipe(Effect.orElseSucceed(() => undefined)),
-    })
+    const turnInWhile = (allowed: Effect.Effect<boolean>) =>
+      JolliCourseAssignmentTurnIn.make({
+        enabled: allowed,
+        isCurrent: (identity) =>
+          auth.assertCurrent(identity).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          ),
+        read: (input) => details(input).pipe(Effect.orElseSucceed(() => undefined)),
+        send: (input, read, handIn) =>
+          Effect.gen(function* () {
+            const target = JolliCourseAssignmentTurnIn.target(input)
+            if (!target) return
+            const account = yield* auth.request(target.org)
+            if (!account) return
+            yield* auth.assertCurrent(read.identity)
+            if (!(yield* allowed)) return
+            const group = read.assignment.group
+            const ready = groupReadyOf(group, read.viewerId)
+            const result = yield* gateway(
+              turnInAssignment(account.request, {
+                ...target,
+                ...(group
+                  ? {
+                      expectedGroup: {
+                        id: group.id,
+                        memberIds: group.members.map((member) => member.id),
+                        ...(ready ? { turnsIn: ready.waitingOn.length === 0 } : {}),
+                      },
+                    }
+                  : {}),
+                // The tasks that take several chats, submitted with the chats the confirmation listed.
+                handIn,
+              }),
+            )
+            yield* auth.assertCurrent(read.identity)
+            if (
+              result.courseId === target.courseId &&
+              result.id === target.assignmentId &&
+              result.group?.id === group?.id
+            )
+              return result
+          }).pipe(Effect.orElseSucceed(() => undefined)),
+      })
+    const turnIn = yield* turnInWhile(enabled)
+    // Its own confirmations, so neither the dialog nor the tool answers one the other showed.
+    const toolTurnIn = yield* turnInWhile(localEnabled)
 
     return Service.of({
       list: Effect.fn("JolliCourseTaskEntry.list")(function* () {
@@ -337,6 +362,14 @@ export const layer = Layer.effect(
         }).pipe(Effect.orElseSucceed(() => ({ error: "Couldn't read the assignment's tasks. Try again." })))
       }),
       turnIn: turnIn.reply,
+      toolTurnIn: {
+        status: Effect.fn("JolliCourseTaskEntry.toolTurnIn.status")(function* (input) {
+          if (!(yield* localEnabled)) return
+          const data = yield* details(input).pipe(Effect.orElseSucceed(() => undefined))
+          return data && (yield* toolTurnIn.status(input, { ...data, askedFrom: input.askedFrom }))
+        }),
+        confirm: (input) => toolTurnIn.reply({ ...input, decision: "confirm" }),
+      },
       start: Effect.fn("JolliCourseTaskEntry.start")(function* (input) {
         if (!(yield* enabled)) return { error: `Start course assignments in ${Brand.name} on this computer.` }
         if (!(yield* flags.enabled("same_user_isolation"))) {

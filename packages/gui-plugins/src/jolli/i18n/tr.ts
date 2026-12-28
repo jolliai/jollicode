@@ -68,6 +68,8 @@ export default {
   "task.standing.not-owed": "Artık gerekli değil",
   "task.standing.missed": "Kapandı · Teslim edilmedi",
   "task.standing.chatsHandedIn": "Teslim edilen sohbetler: {{count}}",
+  "task.standing.everyChat": "Görevi teslim ettiğinizde tüm sohbetleriniz teslim edilir",
+  "task.standing.everyChatGroup": "Biriniz görevi teslim ettiğinde tüm grubun sohbetleri teslim edilir",
   "task.standing.web": "Bu görevi web'de yapın",
   "task.standing.in-progress": "Devam ediyor",
   "task.standing.elsewhere": "Başka bir bilgisayarda başlatıldı",

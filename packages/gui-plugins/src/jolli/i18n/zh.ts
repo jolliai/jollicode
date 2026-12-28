@@ -69,6 +69,8 @@ export default {
   "task.standing.not-owed": "无需再做",
   "task.standing.missed": "已关闭 · 未提交",
   "task.standing.chatsHandedIn": "已交的对话：{{count}}",
+  "task.standing.everyChat": "提交任务时，你的所有对话都会一起交上",
+  "task.standing.everyChatGroup": "小组中有人提交任务时，全组的对话都会一起交上",
   "task.standing.web": "请在网页上完成此任务",
   "task.standing.in-progress": "进行中",
   "task.standing.elsewhere": "已在另一台电脑上开始",

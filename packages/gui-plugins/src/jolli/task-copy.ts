@@ -28,12 +28,7 @@ export function standingLabel(t: Translate, standing: Standing) {
       ? t("task.standing.handedInBy", { name: standing.handedInByName })
       : t("task.standing.handedInByMember")
 
-  const when = standing.handedInAt ? `${kind} ${shortTime(standing.handedInAt)}` : kind
-
-  // At a task that takes several chats: how many are handed in, which says the task is still to be submitted.
-  const at = standing.chatsHandedIn
-    ? `${when} · ${t("task.standing.chatsHandedIn", { count: standing.chatsHandedIn })}`
-    : when
+  const at = standing.handedInAt ? `${kind} ${shortTime(standing.handedInAt)}` : kind
 
   const words =
     standing.kind === "waiting" && standing.orderWait
@@ -41,6 +36,20 @@ export function standingLabel(t: Translate, standing: Standing) {
       : at
 
   return standing.optional ? t("task.optional", { status: words }) : words
+}
+
+/**
+ * What a task that takes more than one chat says of them: how many are handed in, which says the task is still to be
+ * submitted, or, where it takes every chat, that submitting it hands in all of them, said before the first is begun.
+ * A task that closed unsubmitted, or waits for another, says only that.
+ */
+function chatsLabel(t: Translate, standing: Standing) {
+  if (standing.missed || standing.kind === "waiting") return undefined
+
+  if (standing.everyChat)
+    return t(standing.everyChat === "group" ? "task.standing.everyChatGroup" : "task.standing.everyChat")
+
+  return standing.chatsHandedIn ? t("task.standing.chatsHandedIn", { count: standing.chatsHandedIn }) : undefined
 }
 
 /**
@@ -54,8 +63,9 @@ export function sessionWords(t: Translate, task: Pick<typeof Jolli.CourseTaskCho
 }
 
 /**
- * A task's line, under its title or around it: where it stands, and when it is due for this student. The date comes
- * before the title: the composer cuts a long pill at its end, and the title is the part a student can do without.
+ * A task's line, under its title or around it: where it stands, when it is due for this student, and what it says of
+ * its chats. The date comes before those and the title: the composer cuts a long pill at its end, and the title is the
+ * part a student can do without.
  */
 export function taskLine(
   t: Translate,
@@ -64,6 +74,7 @@ export function taskLine(
   return [
     task.standing && standingLabel(t, task.standing),
     task.dueAt ? t("assignments.due", { date: shortTime(task.dueAt) }) : undefined,
+    task.standing && chatsLabel(t, task.standing),
     task.title,
   ]
     .filter(Boolean)

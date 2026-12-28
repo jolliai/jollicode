@@ -276,6 +276,63 @@ test("shows the missing tasks and requires an explicit choice to turn in an assi
   expect(outcomes()).toHaveLength(2)
 })
 
+test("a group member who says they're ready is told whom the turn-in waits for, with no turn-in left to choose", async () => {
+  const project = {
+    id: "school:math:3",
+    courseId: "school:math:1",
+    courseCode: "Math",
+    title: "Ready project",
+    dueAt: null,
+    stopAtDue: false,
+    tasksHandedIn: 1,
+    tasksTotal: 1,
+  }
+  const waiting = { status: "waiting", message: "You're ready. Ready project is turned in once Sam says ready too." }
+  let said = false
+  await using setup = await createAppFixture({
+    width: 92,
+    height: 28,
+    interactiveCourseTask: async (call) => {
+      if (call.method === "list") return { output: { assignments: [project] } }
+      if (call.method === "tasks")
+        return {
+          output: {
+            tasks: [],
+            turnIn: said
+              ? waiting
+              : { status: "ready", confirmationID: "preview-1", lines: ["Ready: Alex · Not yet: Sam"] },
+          },
+        }
+      said = true
+      return { output: waiting }
+    },
+    fetch: jolliFlags,
+  })
+  const waitForPicker = (label: string) =>
+    setup.waitForFrame(
+      (frame) => frame.includes(label) && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+    )
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("ctrl+p commands"))
+  setup.mockInput.pressKey("p", { ctrl: true })
+  await waitForPicker("Commands")
+  await setup.mockInput.typeText("Course assignments")
+  await waitForPicker("Course assignments")
+  setup.mockInput.pressEnter()
+  await waitForPicker(project.title)
+  setup.mockInput.pressEnter()
+  await waitForPicker("Turn in assignment")
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("Ready: Alex · Not yet: Sam"))
+  setup.mockInput.pressArrow("right")
+  setup.mockInput.pressEnter()
+
+  // The message wraps in the dialog.
+  const frame = await setup.waitForFrame((frame) => frame.replace(/\s+/g, " ").includes(waiting.message.slice(0, 40)))
+  expect(frame).not.toContain("Turn in assignment")
+  expect(frame).not.toContain("Turn-in receipt")
+})
+
 test("a turn-in longer than a short terminal says there is more, and the keyboard reaches its last line", async () => {
   const ready = {
     id: "school:math:3",
@@ -390,6 +447,74 @@ test("a long list of tasks that cannot start here is cut short and counted, so t
   expect(frame).toContain("Task 3 · Proof 3")
   expect(frame).not.toContain("Task 4 · Proof 4")
   expect(frame).toContain("… 12 more")
+})
+
+// The dialog is 60 columns wide and cuts a row at its end: what a task says of its chats has a row of its own.
+test("a task that takes every chat says so in full in the picker, on a row of its own", async () => {
+  const assignment = {
+    id: "school:cs:2",
+    courseId: "school:cs:1",
+    courseCode: "CS 310",
+    title: "Lab 4",
+    dueAt: null,
+    stopAtDue: false,
+    tasksHandedIn: 0,
+    tasksTotal: 4,
+  }
+  const task = (index: number, standing: object) => ({
+    title: `Task ${index} · CS 310 Lab Assistant`,
+    assistantId: "7",
+    partId: `school:cs:${index + 10}`,
+    model: { providerID: "jolli-anthropic", id: "opus" },
+    standing: { kind: "not-started", optional: false, ...standing },
+  })
+  await using setup = await createAppFixture({
+    width: 60,
+    height: 40,
+    interactiveCourseTask: async (call) => {
+      if (call.method === "list") return { output: { assignments: [assignment] } }
+      if (call.method === "tasks")
+        return {
+          output: {
+            tasks: [
+              task(1, { chatsHandedIn: 0, everyChat: "own" }),
+              task(2, { chatsHandedIn: 0, everyChat: "group" }),
+              task(3, { chatsHandedIn: 2 }),
+            ],
+            unavailable: [{ ...task(4, { chatsHandedIn: 0, everyChat: "own" }), readOnly: false }],
+            turnIn: { status: "blocked", message: "Still to hand in: every task" },
+          },
+        }
+      throw new Error("Unexpected course task call")
+    },
+    fetch: jolliFlags,
+  })
+  const waitForPicker = (label: string) =>
+    setup.waitForFrame(
+      (frame) => frame.includes(label) && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+    )
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("ctrl+p commands"))
+  setup.mockInput.pressKey("p", { ctrl: true })
+  await waitForPicker("Commands")
+  await setup.mockInput.typeText("Course assignments")
+  await waitForPicker("Course assignments")
+  setup.mockInput.pressEnter()
+  await waitForPicker(assignment.title)
+  setup.mockInput.pressEnter()
+  await waitForPicker("Still to hand in: every task")
+  const lines = setup
+    .captureCharFrame()
+    .split("\n")
+    .map((line) => line.trim())
+  const row = (title: string) => lines.findIndex((line) => line.includes(title))
+  const below = (title: string) => lines[row(title) + 1]
+  expect(lines[row("Task 1 ·")]).toContain("Task 1 · CS 310 Lab Assistant Not started")
+  expect(lines[row("Task 4 ·")]).toContain("Task 4 · CS 310 Lab Assistant · Not started")
+  expect(below("Task 1 ·")).toContain("All your chats go in when you submit")
+  expect(below("Task 2 ·")).toContain("The whole group's chats go in when one submits")
+  expect(below("Task 3 ·")).toContain("2 chats handed in")
+  expect(below("Task 4 ·")).toContain("All your chats go in when you submit")
 })
 
 // Group chat is on as well: a group's task rows then open its task chat in the browser.

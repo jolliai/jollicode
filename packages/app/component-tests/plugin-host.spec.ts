@@ -2070,6 +2070,43 @@ story("composer pills show per session, open their rows, and fail only their own
   await expect(page.locator("body")).toHaveAttribute("data-picked", "12")
 })
 
+story("a composer pill that opens nothing says its whole title on hover, where its label is cut", async ({ page }) => {
+  const title = "Not started · Due Dec 20, 11:59 PM · All your chats go in when you submit · Task 1"
+
+  await page.evaluate(
+    async ({ fixture, title }) => {
+      const { mountComposerPills, until, ComposerPill } = await import(fixture)
+
+      const host = mountComposerPills({
+        definitions: [
+          {
+            id: "acme",
+            windowEntry: async () => ({
+              default: (ctx: Context) =>
+                void ctx.add(ComposerPill, {
+                  id: "task",
+                  show: () => ({ label: title, title, run: () => void (document.body.dataset.ran = "task") }),
+                }),
+            }),
+          },
+        ],
+      })
+
+      await until(() => host.status("acme") === "active")
+    },
+    { fixture, title },
+  )
+
+  const pill = page.getByTestId("composer-pills").locator('[data-slot="session-plugin-pill"]')
+  await expect(pill).toHaveAttribute("aria-label", title)
+
+  await pill.hover()
+  await expect(page.getByRole("tooltip")).toHaveText(title)
+
+  await pill.click()
+  await expect(page.locator("body")).toHaveAttribute("data-ran", "task")
+})
+
 story("a composer pill with a menu opens only the plugin's content, named by the view", async ({ page }) => {
   await page.evaluate(async (fixture) => {
     const { mountComposerPills, until, ComposerPill } = await import(fixture)

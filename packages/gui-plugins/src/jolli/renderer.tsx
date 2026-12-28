@@ -976,7 +976,7 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
       if (!current || current.key !== input.session.key) return undefined
       const heading = current.heading
 
-      // The composer cuts a long pill, so its title carries the whole line.
+      // The composer cuts a long pill, so its title, shown on hover, carries the whole line.
       if (heading.access === "workable") {
         const line = taskLine(ctx.t, heading)
 

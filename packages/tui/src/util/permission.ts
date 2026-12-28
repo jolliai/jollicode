@@ -152,6 +152,11 @@ export function permissionPresentation(
     return { icon: "↑", title: "Hand in chat", lines: preview }
   }
 
+  // JOLLI: a whole assignment goes to the teacher, or at group work the student says they're ready.
+  if (action === "jolli_turn_in_assignment" && source.confirmation) {
+    return { icon: "↑", title: "Turn in assignment", lines: preview }
+  }
+
   // JOLLI: the course gateway offers a backup model when the course's own is unavailable.
   if (action === "jolli.model-switch") {
     return {

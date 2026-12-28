@@ -37,6 +37,12 @@ const STANDING = {
   "not-started": "Not started",
 } satisfies Record<Standing["kind"], string>
 
+const EVERY_CHAT = {
+  own: "All your chats go in when you submit",
+  // No longer than a dialog's row, 48 columns: a longer one is cut in the middle.
+  group: "The whole group's chats go in when one submits",
+} satisfies Record<NonNullable<Standing["everyChat"]>, string>
+
 /** "Oct 24, 11:59 PM", in the terminal's own locale. */
 export function shortTime(instant: string) {
   return new Date(instant).toLocaleString(undefined, {
@@ -58,11 +64,20 @@ export function standingLabel(standing: Standing, locale?: string, at = shortTim
   const label = standing.handedInByClassmate
     ? `Handed in by ${standing.handedInByName ?? "a group member"}`
     : STANDING[standing.kind]
-  const when = standing.handedInAt ? `${label} ${at(standing.handedInAt)}` : label
-  // At a task that takes several chats: how many are handed in, which says the task is still to be submitted.
-  const chats = standing.chatsHandedIn
-  const words = chats ? `${when} · ${chats} ${chats === 1 ? "chat" : "chats"} handed in` : when
+  const words = standing.handedInAt ? `${label} ${at(standing.handedInAt)}` : label
   return standing.optional ? `Optional · ${words}` : words
+}
+
+/**
+ * What a task that takes more than one chat says of them: how many are handed in, which says the task is still to be
+ * submitted, or, where it takes every chat, that submitting it hands in all of them, said before the first is begun.
+ * A task that closed unsubmitted, or waits for another, says only that.
+ */
+export function chatsLabel(standing?: Standing) {
+  if (!standing || standing.missed || standing.kind === "waiting") return undefined
+  if (standing.everyChat) return EVERY_CHAT[standing.everyChat]
+  const count = standing.chatsHandedIn
+  return count ? `${count} ${count === 1 ? "chat" : "chats"} handed in` : undefined
 }
 
 /**
@@ -79,11 +94,13 @@ export function sessionWords(task: Pick<typeof Jolli.CourseTaskChoice.Type, "tit
   }
 }
 
-/** A task's line, under its title or around it: where it stands, and when it is due for this student. */
-export function taskLine(
-  task: { readonly standing?: Standing; readonly title?: string; readonly dueAt?: string | null },
-  at = shortTime,
-) {
+type TaskHeading = { readonly standing?: Standing; readonly title?: string; readonly dueAt?: string | null }
+
+/**
+ * Where a task stands, and when it is due for this student. A dialog's row says this alone: it is cut at its end, so
+ * what the task says of its chats goes on a row of its own.
+ */
+export function statusLine(task: TaskHeading, at = shortTime) {
   return [
     task.standing && standingLabel(task.standing, undefined, at),
     task.title,
@@ -91,6 +108,11 @@ export function taskLine(
   ]
     .filter(Boolean)
     .join(" · ")
+}
+
+/** A task's whole line, for where it may wrap: its status, then what it says of its chats. */
+export function taskLine(task: TaskHeading, at = shortTime) {
+  return [statusLine(task, at), chatsLabel(task.standing)].filter(Boolean).join(" · ")
 }
 
 /** How much of an assignment is handed in: "1/2 tasks handed in · 0/1 optional", or "1/2 optional tasks handed in". */

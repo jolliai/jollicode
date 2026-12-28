@@ -213,6 +213,7 @@ export const dict = {
   "ui.basicTool.called": "调用了 `{{tool}}`",
   "ui.tool.jolliTaskSubmission": "任务提交",
   "ui.tool.jolliChatHandIn": "提交对话",
+  "ui.tool.jolliAssignmentTurnIn": "提交作业",
   "ui.toolErrorCard.failed": "失败",
   "ui.toolErrorCard.copyError": "复制错误",
   "ui.message.duration.seconds": "{{count}} 秒",

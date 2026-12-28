@@ -2963,6 +2963,22 @@ ToolRegistry.register({
 })
 
 ToolRegistry.register({
+  name: "jolli_turn_in_assignment",
+  render(props) {
+    const i18n = useI18n()
+
+    return (
+      <div>
+        <BasicTool icon="check" status={props.status} trigger={{ title: i18n.t("ui.tool.jolliAssignmentTurnIn") }} />
+        <Show when={props.status === "completed" && props.output}>
+          {(output) => <p role="status" class="whitespace-pre-wrap break-words text-text-base">{output()}</p>}
+        </Show>
+      </div>
+    )
+  },
+})
+
+ToolRegistry.register({
   name: "question",
   render(props) {
     const i18n = useI18n()

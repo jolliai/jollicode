@@ -410,7 +410,7 @@ export default function AssignmentsDialog(props: {
                           <span class="flex min-w-0 flex-1 flex-col gap-0.5">
                             <span class="truncate">{task.title}</span>
                             <Show when={taskLine(ctx.t, { standing: task.standing, dueAt: task.dueAt })}>
-                              {(line) => <span class="truncate text-12 text-v2-text-text-tertiary">{line()}</span>}
+                              {(line) => <span class="break-words text-12 text-v2-text-text-tertiary">{line()}</span>}
                             </Show>
                             <Show when={chatNotice(task)}>
                               {(notice) => (
@@ -476,7 +476,7 @@ export default function AssignmentsDialog(props: {
                             >
                               <span class="text-12">{taskAccessLabel(ctx.t, listing.readOnly, listing.reason)}</span>
                             </Show>
-                            <span class="truncate text-12">
+                            <span class="break-words text-12">
                               {taskLine(ctx.t, { standing: listing.standing, dueAt: listing.dueAt })}
                             </span>
                             <Show when={chatNotice(listing)}>
@@ -511,7 +511,12 @@ export default function AssignmentsDialog(props: {
                   )}
                 </Show>
                 <Switch>
-                  <Match when={value.view.turnIn.status === "blocked" && value.view.turnIn.message}>
+                  <Match
+                    when={
+                      (value.view.turnIn.status === "blocked" || value.view.turnIn.status === "waiting") &&
+                      value.view.turnIn.message
+                    }
+                  >
                     {(message) => (
                       <p class="rounded-md bg-v2-background-bg-layer-01 px-3 py-2 text-12 text-v2-text-text-secondary">
                         {message()}

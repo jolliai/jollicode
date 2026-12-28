@@ -65,6 +65,8 @@ export default {
   "task.standing.not-owed": "Ikke længere nødvendig",
   "task.standing.missed": "Lukket · Ikke afleveret",
   "task.standing.chatsHandedIn": "Afleverede chats: {{count}}",
+  "task.standing.everyChat": "Alle dine chats afleveres, når du afleverer delopgaven",
+  "task.standing.everyChatGroup": "Hele gruppens chats afleveres, når en af jer afleverer delopgaven",
   "task.standing.web": "Lav denne delopgave på nettet",
   "task.standing.in-progress": "I gang",
   "task.standing.elsewhere": "Startet på en anden computer",
