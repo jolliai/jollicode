@@ -57,6 +57,126 @@ const held = {
 } satisfies WireOptions
 
 describe("acp prompt turns over the wire", () => {
+  test("shows the local trust instructions in restricted project conversations", async () => {
+    await using acp = await startSession({
+      fetch: (request) =>
+        request.path === "/api/experimental/project-trust"
+          ? Response.json({
+              location: { directory: "/workspace", project: { id: "global", directory: "/workspace" } },
+              data: { available: true, active: "restricted", state: "restricted", declined: false, items: [] },
+            })
+          : undefined,
+      onPrompt: ({ sessionID, id }) => turn(sessionID, id),
+    })
+    await acp.prompt(acp.sessionId, "hi")
+    expect(acp.updates).toContainEqual(
+      expect.objectContaining({
+        sessionId: acp.sessionId,
+        update: expect.objectContaining({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: expect.stringContaining("jollicode trust") },
+        }),
+      }),
+    )
+    // The client drops updates for a session ID that it has not received yet.
+    const messages = acp.received.map((message) => JSON.stringify(message))
+    expect(messages.findIndex((message) => message.includes('"configOptions"'))).toBeLessThan(
+      messages.findIndex((message) => message.includes("jollicode trust")),
+    )
+    expect(messages.filter((message) => message.includes("jollicode trust"))).toHaveLength(1)
+  })
+
+  test("tells the client when a trusted project cannot be checked", async () => {
+    await using acp = await startWire({
+      fetch: (request) => {
+        if (request.path !== "/api/experimental/project-trust") return
+        return Response.json({
+          location: { directory: "/workspace", project: { id: "global", directory: "/workspace" } },
+          data: {
+            available: true,
+            active: "trusted",
+            state: "restricted",
+            declined: false,
+            items: [],
+            problem: { reason: "unreadable" },
+          },
+        })
+      },
+    })
+    await acp.initialize()
+    await acp.newSession()
+    await acp.waitForUpdate((item) => JSON.stringify(item.update).includes("jollicode trust"))
+  })
+
+  test("submits a prompt with the previous catalog when it cannot load again after a reopen", async () => {
+    let approved = false
+    let reopened = false
+    await using acp = await startWire({
+      fetch: (request) => {
+        if (request.path === "/api/model" && reopened) return new Response(null, { status: 500 })
+        if (request.path !== "/api/experimental/project-trust") return
+        if (request.method === "POST") {
+          reopened = true
+          return new Response(null, { status: 204 })
+        }
+        return Response.json({
+          location: { directory: "/workspace", project: { id: "global", directory: "/workspace" } },
+          data: {
+            available: true,
+            active: "restricted",
+            state: approved ? "trusted" : "restricted",
+            fingerprint: "saved",
+            declined: false,
+            items: [],
+          },
+        })
+      },
+      onPrompt: ({ sessionID, id }) => turn(sessionID, id),
+    })
+    await acp.initialize()
+    const session = await acp.newSession()
+    approved = true
+    expect(await acp.prompt(session.sessionId, "hi")).toMatchObject({ stopReason: "end_turn" })
+    expect(reopened).toBe(true)
+    expect(acp.server.submissions).toHaveLength(1)
+  })
+
+  test("reopens a fingerprint approved by another service before submitting a prompt", async () => {
+    const decisions: unknown[] = []
+    let approved = false
+    await using acp = await startWire({
+      fetch: (request) => {
+        if (request.path !== "/api/experimental/project-trust") return
+        if (request.method === "POST") {
+          decisions.push(request.body)
+          acp.server.catalog.commands = [reviewCommand]
+          return new Response(null, { status: 204 })
+        }
+        return Response.json({
+          location: { directory: "/workspace", project: { id: "global", directory: "/workspace" } },
+          data: {
+            available: true,
+            active: "restricted",
+            state: approved ? "trusted" : "restricted",
+            fingerprint: "saved",
+            declined: false,
+            items: [],
+          },
+        })
+      },
+      onPrompt: ({ sessionID, id }) => turn(sessionID, id),
+    })
+    acp.server.catalog.commands = []
+    await acp.initialize()
+    const session = await acp.newSession()
+    approved = true
+    await acp.prompt(session.sessionId, "/review now")
+    expect(decisions).toEqual([{ fingerprint: "saved", decision: "trusted" }])
+    expect(acp.server.submissions).toEqual([
+      { kind: "command", sessionID: session.sessionId, name: "review", text: "now", files: [], delivery: "steer" },
+    ])
+  })
+
   test("streams an admitted turn and resolves with usage after its terminal event", async () => {
     const releaseAdmission = Promise.withResolvers<void>()
     await using acp = await startSession({ onPrompt: () => releaseAdmission.promise })

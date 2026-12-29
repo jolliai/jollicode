@@ -46,6 +46,7 @@ export const AppOptions = Schema.Struct({
     Schema.Struct({
       directory: Schema.optional(Schema.String),
       project: Schema.optional(Schema.Boolean),
+      projectApproval: Schema.optional(Schema.Struct({ directory: Schema.String, fingerprint: Schema.String })),
       claude: Schema.optional(Schema.Boolean),
       file: Schema.optional(Schema.String),
       content: Schema.optional(Schema.String),

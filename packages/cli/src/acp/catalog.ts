@@ -29,6 +29,7 @@ export function findModel(models: ReadonlyArray<Model.Info>, ref: Model.Ref) {
 
 export interface Interface {
   readonly get: (cwd: string) => Effect.Effect<Catalog, ACPError.CatalogError>
+  /** Loads the catalog again. If that fails, the last one that loaded stays in use. */
   readonly reload: (cwd: string) => Effect.Effect<void, ACPError.CatalogError>
   readonly changes: (cwd: string) => Stream.Stream<Catalog, ACPError.CatalogError>
 }
@@ -64,8 +65,8 @@ export const make = Effect.fnUntraced(function* (client: OpenCodeClient) {
           const generation = entry.requestedGeneration
           return load(client, entry.cwd).pipe(
             Effect.flatMap((next) => SubscriptionRef.set(entry.catalog, next)),
-            Effect.ignore,
-            Effect.andThen(
+            // Also after a failure: whoever waited for this load would only fail the same way, one after another.
+            Effect.ensuring(
               Effect.sync(() => {
                 entry.loadedGeneration = generation
               }),
@@ -129,7 +130,9 @@ export const make = Effect.fnUntraced(function* (client: OpenCodeClient) {
       return yield* SubscriptionRef.get(loaded.catalog)
     }),
     reload: Effect.fn("cli.acp.catalog.reload")(function* (cwd) {
-      yield* reload(yield* entry(cwd))
+      yield* reload(yield* entry(cwd)).pipe(
+        Effect.catch((error) => Effect.logWarning("ACP catalog refresh failed", { cwd, error })),
+      )
     }),
     changes: (cwd) => Stream.unwrap(entry(cwd).pipe(Effect.map((loaded) => SubscriptionRef.changes(loaded.catalog)))),
   } satisfies Interface

@@ -1,3 +1,4 @@
+import type { ProjectTrustReport } from "@opencode/client/promise"
 import type { Page } from "@playwright/test"
 import type { OpenCodeEvent, AutomationInfo, SessionMessageInfo } from "@opencode/client/promise"
 import { Permission } from "@opencode/schema/permission"
@@ -76,6 +77,8 @@ export interface MockServerConfig {
   // Replaces the `/api/project` inventory, which defaults to `[project]`. A location inside a listed project
   // resolves to that project; any other location resolves to `project`.
   projects?: Resolvable<unknown[]>
+  trust?: (directory: string) => ProjectTrustReport
+  onTrust?: (decision: "trusted" | "declined" | "revoke", fingerprint?: string) => void
   // Runs on GET /api/location for a named directory before it answers, as the server registers the project of a
   // directory it resolves.
   onLocationGet?: (directory: string) => void
@@ -932,7 +935,7 @@ function mockHandlers(
 
             return {
               location: location(config, directory),
-              data: Predicate.isFunction(config.commands) ? config.commands(directory) : config.commands ?? [],
+              data: Predicate.isFunction(config.commands) ? config.commands(directory) : (config.commands ?? []),
             }
           }),
         skill: () => Effect.sync(() => ({ location: location(config), data: resolve(config.skills ?? []) })),
@@ -954,6 +957,26 @@ function mockHandlers(
                   data: { resources: [], templates: [] },
                 }),
           ),
+        projectTrust: (ctx) =>
+          Effect.sync(() => {
+            const directory = requestDirectory(config, ctx.request)
+
+            return {
+              location: location(config, directory),
+              data: config.trust?.(directory) ?? {
+                available: true,
+                state: "plain",
+                active: "plain",
+                declined: false,
+                items: [],
+              },
+            }
+          }),
+        projectTrustDecide: (ctx) =>
+          Effect.sync(() => config.onTrust?.(ctx.payload.decision, ctx.payload.fingerprint)).pipe(
+            Effect.andThen(noContent),
+          ),
+        projectTrustRevoke: () => Effect.sync(() => config.onTrust?.("revoke")).pipe(Effect.andThen(noContent)),
         projectList: () =>
           Effect.sync(() => {
             if (config.projects) return resolve(config.projects)
@@ -991,8 +1014,15 @@ function mockHandlers(
             const list = config.automations ?? []
             const index = list.findIndex((item) => item.id === ctx.params.automationID)
 
-            if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
-            const updated: AutomationInfo = { ...list[index]!, status: "paused", time: { ...list[index]!.time, updated: Date.now() } }
+            if (index === -1)
+              return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
+
+            const updated: AutomationInfo = {
+              ...list[index]!,
+              status: "paused",
+              time: { ...list[index]!.time, updated: Date.now() },
+            }
+
             list[index] = updated
 
             return Effect.succeed({ data: updated })
@@ -1002,8 +1032,15 @@ function mockHandlers(
             const list = config.automations ?? []
             const index = list.findIndex((item) => item.id === ctx.params.automationID)
 
-            if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
-            const updated: AutomationInfo = { ...list[index]!, status: "active", time: { ...list[index]!.time, updated: Date.now() } }
+            if (index === -1)
+              return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
+
+            const updated: AutomationInfo = {
+              ...list[index]!,
+              status: "active",
+              time: { ...list[index]!.time, updated: Date.now() },
+            }
+
             list[index] = updated
 
             return Effect.succeed({ data: updated })
@@ -1013,7 +1050,8 @@ function mockHandlers(
             const list = config.automations ?? []
             const index = list.findIndex((item) => item.id === ctx.params.automationID)
 
-            if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
+            if (index === -1)
+              return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
             list.splice(index, 1)
 
             return noContent

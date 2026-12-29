@@ -1,3 +1,4 @@
+import { approvedProject } from "./fixture/project-trust"
 // Counts the work a cold Location boot and one session turn do, so a speedup can't silently regress:
 // catalog lookups per step (#58601), Azure model edits per model rebuild (#58600) and git spawns (#58602).
 // These are exact counts, not timings. Changing one is fine when the change is intended; update the expected
@@ -116,6 +117,7 @@ const it = testEffect(
     llmLayer,
     AppNodeBuilder.build(LayerNode.group([Session.node, LocationServiceMap.node, HostPrograms.node]), [
       Global.node.replace(tempGlobalLayer),
+      approvedProject,
       offlineModels,
       Watcher.node.replace(Watcher.configured({ enabled: false })),
       LayerNodePlatform.llmClient.replace(llmLayer),

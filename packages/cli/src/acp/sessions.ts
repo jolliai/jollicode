@@ -25,6 +25,8 @@ export interface Interface {
     session: Session.Info,
     cwd: string,
     mcpServers: readonly SupportedMcpServer[],
+    /** Text to show in a session that the client learns about from the response. */
+    notice?: string,
   ) => Effect.Effect<{ readonly attached: Attached; readonly configOptions: SessionConfigOption[] }, ACPError.Failure>
   readonly detach: (sessionID: string) => Effect.Effect<void>
   readonly release: (attached: Attached) => Effect.Effect<void>
@@ -169,7 +171,7 @@ export const make = Effect.fnUntraced(function* (input: {
     })
 
   return {
-    attach: Effect.fn("cli.acp.sessions.attach")(function* (session, cwd, mcpServers) {
+    attach: Effect.fn("cli.acp.sessions.attach")(function* (session, cwd, mcpServers, notice) {
       yield* Deferred.await(connected)
       const current = yield* input.catalog.get(cwd)
       const entry: Entry = {
@@ -193,6 +195,13 @@ export const make = Effect.fnUntraced(function* (input: {
       // One fold keeps catalog and selection consistent.
       yield* Effect.gen(function* () {
         yield* responded
+        if (notice)
+          yield* input.connection
+            .sessionUpdate({
+              sessionId: session.id,
+              update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: notice } },
+            })
+            .pipe(Effect.ignore)
         yield* sendCommands(session.id, current)
         yield* Stream.merge(
           input.catalog.changes(cwd).pipe(Stream.map((catalog) => ({ catalog, patch: {} }))),

@@ -1,3 +1,4 @@
+import { ProjectTrustStatus } from "@/shell/project-trust/status"
 import { Brand } from "@opencode/util/brand"
 import { createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch, untrack } from "solid-js"
 import { Portal } from "solid-js/web"
@@ -694,6 +695,20 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
               () => true,
             )
 
+            const trustTarget = createMemo(
+              () => {
+                const tab = currentTab()
+
+                if (!tab) return
+                const directory = tab.type === "draft" ? tab.directory : session()?.location.directory
+                const sdk = global.serverCtx(tab.server)?.sdk
+
+                return directory && sdk ? { directory, sdk } : undefined
+              },
+              undefined,
+              { equals: (a, b) => a?.directory === b?.directory && a?.sdk === b?.sdk },
+            )
+
             const currentProject = createMemo(() => {
               const tab = currentTab()
               const value = session()
@@ -881,6 +896,9 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                             </Tooltip>
                           </div>
                           <WindowsAppMenu command={command} platform={platform} variant="menubar" />
+                        </Show>
+                        <Show when={trustTarget()} keyed>
+                          {(target) => <ProjectTrustStatus {...target} />}
                         </Show>
                         <Show when={!mobile() && !props.verticalTabs}>
                           {/* Pulls the first tab's avatar 10px from Search, past the row gap plus the tab's own inset. */}

@@ -1,3 +1,4 @@
+import { approvedProject } from "../fixture/project-trust"
 import { afterAll, describe, expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
@@ -54,6 +55,7 @@ const instances = Layer.effect(
       idleTimeToLive: Duration.infinity,
     })
     const bindings: LayerNode.Replacements = [
+      approvedProject,
       App.node.replace(App.configured({ channel: "latest" })),
       Global.node.replace(globalLayer),
       offlineModels,

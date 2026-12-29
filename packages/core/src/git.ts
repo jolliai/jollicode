@@ -170,6 +170,7 @@ export interface Interface {
       repository: Repository
       paths: readonly RelativePath[]
     }) => Effect.Effect<ReadonlySet<RelativePath>, OperationError>
+    readonly tracked: (repository: Repository) => Effect.Effect<readonly RelativePath[], OperationError>
   }
   readonly tree: {
     readonly capture: (input: CaptureInput) => Effect.Effect<TreeID, OperationError>
@@ -685,6 +686,11 @@ const layer = Layer.effect(
           message: result.stderr.toString("utf8").trim() || "Failed to check ignored paths",
         })
       return new Set(nuls(result.stdout.toString("utf8")).map((file) => RelativePath.make(file)))
+    })
+
+    const tracked = Effect.fn("Git.index.tracked")(function* (repository: Repository) {
+      const result = yield* repositoryOperation("list_files", repository, ["ls-files", "-z"])
+      return nuls(result.text).map((file) => RelativePath.make(file))
     })
 
     const writeTree = Effect.fn("Git.tree.write")(function* (repository: Repository, index?: string) {
@@ -1534,7 +1540,7 @@ const layer = Layer.effect(
       history: { head, branch, defaultRemoteBranch: remoteHead, rootCommits: roots },
       sync: { fetchRemotes: fetch, fetchBranch, checkoutRemoteBranch: checkout, resetHard: reset },
       worktree: { create: worktreeCreate, remove: worktreeRemove, list: worktreeList },
-      index: { refresh, ignored },
+      index: { refresh, ignored, tracked },
       tree: {
         capture: captureTree,
         write: (repository) => writeTree(repository),

@@ -22,6 +22,7 @@ export function available(endpoint: Endpoint) {
 }
 
 export function allows(path: string) {
+  if (path === "/api/experimental/project-trust") return true
   return /^\/api\/(?:rpc\/jolli\.course-task\/(?:list|tasks|start|get|turnIn)|session\/[^/]+\/(?:prompt|command|(?:permission|form)\/[^/]+\/reply))$/.test(
     path,
   )
@@ -110,6 +111,15 @@ export function sendOrFallback(
 ) {
   return send(input).catch(async (error: unknown) => {
     if (!(error instanceof UnreachableError)) throw error
+    if (new URL(input.target, input.origin).pathname === "/api/experimental/project-trust")
+      return {
+        status: 503,
+        body: JSON.stringify({
+          _tag: "ServiceUnavailableError",
+          message:
+            "Local interaction channel unavailable. Restart the app, or run jollicode service restart, and try again.",
+        }),
+      }
     if (input.beforeFallback) await input.beforeFallback()
     const response = await fetch(new URL(input.target, input.origin), {
       method: "POST",

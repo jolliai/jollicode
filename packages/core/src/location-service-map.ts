@@ -23,6 +23,8 @@ export interface Interface {
   readonly invalidate: (ref: Location.Ref) => Effect.Effect<void>
   /** Rebuilds every cached instance, letting all builds settle even if one fails. */
   readonly reload: Effect.Effect<void, Instance.Error>
+  /** Rebuild matching cached instances without creating a default instance for a private Location. */
+  readonly reloadMatching: (include: (ref: Location.Ref) => boolean) => Effect.Effect<void, Instance.Error>
   /** The Locations with any cached instance, each once. */
   readonly keys: Effect.Effect<readonly Location.Ref[]>
   /** Whether any instance, default or private, is cached at the Location. */
@@ -67,6 +69,12 @@ export const make = <R>(
       }, options),
       (map): Interface => {
         const keys = Effect.map(RcMap.keys(map.rcMap), Array.from<Location.Ref>)
+        const reloadMatching = (include: (ref: Location.Ref) => boolean) =>
+          Effect.gen(function* () {
+            const refs = (yield* keys).filter(include)
+            yield* Effect.forEach(refs, map.invalidate, { discard: true, concurrency: "unbounded" })
+            yield* settle(refs.map((ref) => map.contextEffect(ref)))
+          })
         return {
           get: (ref) => map.get(canonical(ref)),
           contextEffect: (ref) => map.contextEffect(canonical(ref)),
@@ -79,11 +87,8 @@ export const make = <R>(
           invalidate: (ref) => map.invalidate(canonical(ref)),
           keys,
           has: (ref) => RcMap.has(map.rcMap, canonical(ref)),
-          reload: Effect.gen(function* () {
-            const refs = yield* keys
-            yield* Effect.forEach(refs, map.invalidate, { discard: true, concurrency: "unbounded" })
-            yield* settle(refs.map((ref) => map.contextEffect(ref)))
-          }),
+          reload: reloadMatching(() => true),
+          reloadMatching,
           onBoot: (listener) => {
             listeners.add(listener)
             return () => {

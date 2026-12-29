@@ -55,6 +55,7 @@ export interface Spec {
 
 export interface Input {
   readonly spec: Spec
+  readonly restricted?: Effect.Effect<boolean>
   /**
    * Serves several Locations: it answers no `roots/list`, since no one directory owns it, and skips the
    * per-endpoint handshake turn, since it is already the only connection for its key.
@@ -260,8 +261,13 @@ export function make(input: Input): Connection {
         Scope.fork(input.scope),
         (scope) =>
           Effect.gen(function* () {
-            const authProvider = yield* input.authProvider
             const { McpClient } = yield* Effect.promise(() => import("./client.js"))
+            if (input.restricted && (yield* input.restricted))
+              return yield* new McpClient.ConnectError({
+                server: input.spec.name,
+                message: "Project configuration needs approval.",
+              })
+            const authProvider = yield* input.authProvider
             // List tools as part of connect so a failure here marks the server failed rather than
             // leaving it connected with a silently empty tool list and no path to recover. A shared connection
             // decides first: it can only be shared on 2026-07-28, so an older server is never asked to list.

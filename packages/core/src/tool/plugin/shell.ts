@@ -371,6 +371,7 @@ export const Plugin = {
       ).pipe(
         Effect.provideService(PermissionConstraints.Execution, {
           type: "shell",
+          environment: target.environment.id,
           command: invocation.command,
           program: invocation.shell,
           // The egress check reads the model's own directory text, not the resolved default every command has.

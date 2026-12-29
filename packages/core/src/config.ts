@@ -1,5 +1,8 @@
 export * as Config from "./config.js"
 
+import { ConfigAgentFile } from "./config/agent-file.js"
+import { PermissionPolicy } from "./permission/policy.js"
+import { ProjectTrustContent } from "./project/trust-content.js"
 import { Brand } from "@opencode/util/brand"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import path from "path"
@@ -28,6 +31,7 @@ import { Watcher } from "./filesystem/watcher.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Location } from "./location.js"
+import { ProjectTrust } from "./project/trust.js"
 import { AbsolutePath } from "./schema.js"
 import { ConfigVariable } from "./config/variable.js"
 import { ConfigNormalize } from "./config/normalize.js"
@@ -51,6 +55,9 @@ import { AppProcess } from "@opencode/util/process"
 import { ChildProcess } from "effect/process"
 
 const configContentSource = `${Brand.envPrefix}CONFIG_CONTENT`
+const RETRY_FIRST = 5_000
+const RETRY_STEADY = 5
+const RETRY_MAX = 5 * 60_000
 
 export function latest<K extends keyof Info>(entries: readonly Entry[], key: K): Info[K] | undefined {
   return entries.findLast((entry): entry is Document => entry.type === "document" && entry.info[key] !== undefined)
@@ -62,6 +69,7 @@ export type IntegrationResult = ConfigIntegration.IntegrationResult
 export interface Interface {
   /** Returns location config documents and discovery sources from lowest to highest priority. */
   readonly entries: () => Effect.Effect<Entry[]>
+  readonly projectTrust?: Effect.Effect<ProjectTrust.Report>
   /** Compatibility roots consumed by internal compatibility plugins. */
   readonly compatibility?: () => Effect.Effect<{
     readonly claude: readonly AbsolutePath[]
@@ -88,6 +96,7 @@ export interface Interface {
 
 export const Options = Schema.Struct({
   project: Schema.optional(Schema.Boolean),
+  projectApproval: Schema.optional(Schema.Struct({ directory: Schema.String, fingerprint: Schema.String })),
   // false skips the system and global config dirs, ~/.claude, and ~/.agents;
   // wellknown, file, and content entries still load.
   global: Schema.optional(Schema.Boolean),
@@ -176,9 +185,41 @@ export const layer = (options?: Options) =>
         FSUtil.Service | Global.Service | Location.Service | Isolation.Service | ProtectedPaths.Service
       >()
       // JOLLI: a managed service keeps project configuration inside this root; frozen with the startup state.
-      const managedRoot = Isolation.managed(isolation) ? yield* ConfigManagedLauncher.root(fs, location) : undefined
+      const trust = yield* ProjectTrust.Service
+      const managed = Isolation.managed(isolation)
+      const managedRoot = managed ? yield* ConfigManagedLauncher.root(fs, location) : undefined
+      let restricted = false
       const reloadLock = Semaphore.makeUnsafe(1)
       const updateLock = Semaphore.makeUnsafe(1)
+      const reloads = yield* PubSub.sliding<void>(1)
+      const requestReload = PubSub.publish(reloads, undefined).pipe(Effect.asVoid)
+      // A database or read failure can clear without a watch event. Share one timer across reloads and
+      // independent checks (e.g. a plugin's first activation after config loaded successfully).
+      const retry = yield* FiberHandle.make<void, never>()
+      let retrying = false
+      let retries = 0
+      // Most problems pass within seconds. Every reload scans again and fetches remote config, so wait longer each time
+      // for one that stays.
+      const retryLater = Effect.gen(function* () {
+        retrying = true
+        const attempt = Effect.suspend(() => {
+          retries++
+          return requestReload
+        })
+        const wait = Math.min(RETRY_FIRST * 2 ** Math.max(0, retries - RETRY_STEADY), RETRY_MAX)
+        yield* FiberHandle.run(retry, Effect.delay(attempt, wait), { onlyIfMissing: true })
+      })
+      const check = Effect.gen(function* () {
+        const report = yield* trust.inspect
+        if (report.active === "restricted") return true
+        if (!report.problem) {
+          // The files can be read again. Bring back what failed meanwhile without waiting for the timer.
+          if (retrying) yield* requestReload
+          return false
+        }
+        yield* retryLater
+        return true
+      })
       const decodeOptions = { errors: "all", onExcessProperty: "ignore" } as const
       const decodeInfo = Schema.decodeUnknownOption(Info, decodeOptions)
       const parseInfo = Effect.fn("Config.parseInfo")(function* (text: string, source: string) {
@@ -216,6 +257,21 @@ export const layer = (options?: Options) =>
         })
       })
 
+      // Keep each ordered ruleset intact, including exceptions. Only the policy hook sees these agent rules.
+      // Plugin selectors act on the user's plugins and built-in policy providers. Apply the whole list only after approval.
+      const limited = (parsed: Info) =>
+        new Info({
+          formatter: parsed.formatter === false ? false : undefined,
+          automations: parsed.automations === false ? false : undefined,
+          snapshots: parsed.snapshots === false ? false : undefined,
+          model: parsed.model,
+          watcher: parsed.watcher,
+          compaction: parsed.compaction,
+          permissions: parsed.permissions && PermissionPolicy.expand(parsed.permissions, globalService.home),
+          policies: parsed.policies,
+          agents: ConfigAgentFile.limited(parsed.agents, globalService.home),
+        })
+
       const loadFile = Effect.fnUntraced(function* (
         filepath: string,
         references: Set<string>,
@@ -236,7 +292,7 @@ export const layer = (options?: Options) =>
         if (text === undefined) return
         references.add(filepath)
         // JOLLI: a managed service reads project files literally: no {env:} or {file:} substitution (v1 #99).
-        const literal = managedRoot !== undefined && project
+        const literal = (managed || restricted) && project
         const substituted = literal
           ? text
           : yield* ConfigVariable.substitute({
@@ -248,6 +304,18 @@ export const layer = (options?: Options) =>
             })
         const parsed = yield* parseInfo(substituted, filepath)
         if (!parsed) return
+        if (restricted && project && !managed) {
+          const document = new ConfigTrust.RestrictedDocument({
+            type: "document",
+            path: AbsolutePath.make(filepath),
+            info: limited(parsed),
+            disabledMcp: Object.entries(parsed.mcp?.servers ?? {}).flatMap(([name, server]) =>
+              server.disabled ? [name] : [],
+            ),
+          })
+          ConfigTrust.limited.add(document)
+          return ConfigTrust.guard(document, check)
+        }
         const info =
           managedRoot === undefined || trusted
             ? parsed
@@ -255,6 +323,7 @@ export const layer = (options?: Options) =>
               ? ConfigManagedLauncher.project(parsed, managedRoot)
               : ConfigManagedLauncher.providers(parsed)
         const document = new Document({ type: "document", path: AbsolutePath.make(filepath), info })
+        if (project && !managed) return ConfigTrust.guard(document, check)
         return trusted ? ConfigTrust.trust(document) : document
       })
 
@@ -384,13 +453,28 @@ export const layer = (options?: Options) =>
         references: Set<string>,
         scope: NonNullable<Directory["scope"]>,
         names: readonly string[] = ConfigDiscovery.names,
+        personal = false,
       ) {
         const entry = new Directory({ type: "directory", path: directory, scope })
+        if (scope === "project" && !managed && !personal) ConfigTrust.guard(entry, check)
         return [
           ...(yield* Effect.forEach(names, (file) =>
-            loadFile(path.join(directory, file), references, scope === "managed", scope === "project"),
+            loadFile(
+              path.join(directory, file),
+              references,
+              scope === "managed",
+              scope === "project" && (!personal || managed),
+            ),
           ).pipe(Effect.map((configs) => configs.filter((config): config is Document => config !== undefined)))),
-          scope === "managed" ? ConfigTrust.trust(entry) : entry,
+          ...(scope === "project" && restricted && !personal && !managed
+            ? (yield* ConfigAgentFile.load(entry, fs, paths)).flatMap((agent) => {
+                const info = limited(agent.info)
+                if (!Object.keys(info.agents ?? {}).length) return []
+                const document = new Document({ type: "document", path: agent.path, info })
+                ConfigTrust.limited.add(document)
+                return [document]
+              })
+            : [scope === "managed" ? ConfigTrust.trust(entry) : entry]),
         ]
       })
 
@@ -404,7 +488,7 @@ export const layer = (options?: Options) =>
                 : Effect.succeed(false),
             )
 
-      const load = Effect.fn("Config.load")(function* (sources: ConfigDiscovery.Sources) {
+      const loadProject = Effect.fnUntraced(function* (sources: ConfigDiscovery.Sources) {
         const references = new Set<string>()
         const direct = yield* Effect.forEach(yield* inProject(sources.direct), (filepath) =>
           loadFile(filepath, references, false, true),
@@ -413,6 +497,33 @@ export const layer = (options?: Options) =>
           Effect.map((entries) => entries.filter((entry): entry is Document => entry !== undefined)),
         )
 
+        const personal = yield* Effect.promise(() => ProjectTrustContent.userDirectories(globalService))
+        const projectSupplementary = yield* Effect.forEach(
+          yield* inProject(sources.project.filter((root) => root.present).map((root) => root.path)),
+          (root) =>
+            Effect.gen(function* () {
+              const own = managedRoot === undefined && personal.has(yield* fs.resolve(root))
+              return yield* loadDirectory(root, references, "project", ConfigDiscovery.names, own)
+            }),
+        ).pipe(
+          Effect.orDie,
+          Effect.map((entries) => entries.flat()),
+        )
+        return { entries: [...direct, ...projectSupplementary], references }
+      })
+
+      const load = Effect.fn("Config.load")(function* (
+        sources: ConfigDiscovery.Sources,
+        previous?: Effect.Success<ReturnType<typeof loadProject>>,
+      ) {
+        const report = yield* trust.load(sources, options)
+        // Keep the last good project snapshot on a failed scan. Integrations still reload and execution checks trust.
+        const cached = report.problem && report.active !== "restricted" ? previous : undefined
+        // Later stages (including credential reads) may fail before this load can return.
+        if (cached) yield* retryLater
+        if (!cached) restricted = report.active === "restricted" || !!report.problem
+        const project = cached ?? (yield* loadProject(sources))
+        const references = new Set(project.references)
         const explicit = sources.explicit
           ? yield* loadFile(sources.explicit, references).pipe(
               Effect.map((config) => (config ? [config] : [])),
@@ -486,13 +597,6 @@ export const layer = (options?: Options) =>
         const globalSupplementary = sources.global
           ? yield* loadDirectory(sources.global, references, "global", ConfigDiscovery.globalNames).pipe(Effect.orDie)
           : []
-        const projectSupplementary = yield* Effect.forEach(
-          yield* inProject(sources.project.filter((root) => root.present).map((root) => root.path)),
-          (root) => loadDirectory(root, references, "project"),
-        ).pipe(
-          Effect.orDie,
-          Effect.map((entries) => entries.flat()),
-        )
         const lockdown = ManagedPolicy.statements(managedPolicies)
         const integrated = yield* Effect.forEach(integrations.values(), (document) =>
           supplies(lockdown, document.integrationID, document.connection).pipe(
@@ -525,8 +629,7 @@ export const layer = (options?: Options) =>
           ...wellknownDocuments.flat(),
           ...globalSupplementary,
           ...explicit,
-          ...direct,
-          ...projectSupplementary,
+          ...project.entries,
         ]
         // JOLLI: a managed service runs no formatter or language server, whatever any layer says (v1 #99).
         const launcherSettings = managedRoot
@@ -541,7 +644,7 @@ export const layer = (options?: Options) =>
           : undefined
         const effective = overlay ? { ...sources, project: [...sources.project, overlay] } : sources
         const extra = overlay?.present
-          ? yield* loadDirectory(overlay.path, references, "project").pipe(Effect.orDie)
+          ? yield* loadDirectory(overlay.path, references, "project", ConfigDiscovery.names, true).pipe(Effect.orDie)
           : []
         const flags = FlagResolve.resolve({ entries: [...below, ...extra, ...above], channel: app.channel, overrides })
         const documents = host
@@ -574,6 +677,8 @@ export const layer = (options?: Options) =>
             })
           })
         return {
+          project,
+          cached: !!cached,
           integrationResults: new Map(integrated.map((result) => [result.document.integrationID, result])),
           configs,
           sources: effective,
@@ -582,11 +687,8 @@ export const layer = (options?: Options) =>
       })
 
       const initial = yield* ConfigDiscovery.discover(options)
-      let { configs, isInput, sources, integrationResults } = yield* load(initial)
+      let { configs, isInput, sources, integrationResults, project } = yield* load(initial)
       const updates = yield* PubSub.unbounded<Watcher.Update>()
-      const reloads = yield* PubSub.sliding<void>(1)
-      // Readiness rescans recover writes made before a watch attached.
-      const requestReload = PubSub.publish(reloads, undefined).pipe(Effect.asVoid)
       const watched = yield* FiberMap.make<string>()
       const reconcile = Effect.fn("Config.reconcileWatches")(function* (sources: ConfigDiscovery.Sources) {
         const plan = ConfigWatch.plan(sources)
@@ -616,21 +718,35 @@ export const layer = (options?: Options) =>
         }
       })
 
-      const reloadUnlocked = Effect.fn("Config.reload")(function* () {
-        const next = yield* load(yield* ConfigDiscovery.discover(options))
+      const reloadUnlocked = Effect.gen(function* () {
+        const next = yield* load(yield* ConfigDiscovery.discover(options), project)
+        const recovered = retrying && !next.cached
         isInput = next.isInput
         integrationResults = next.integrationResults
         yield* reconcile(next.sources)
         const compatibilityChanged =
           !isDeepStrictEqual(sources.claude, next.sources.claude) ||
           !isDeepStrictEqual(sources.agents, next.sources.agents)
-        if (isDeepStrictEqual(configs, next.configs) && !compatibilityChanged) return
+        if (!recovered && isDeepStrictEqual(configs, next.configs) && !compatibilityChanged) {
+          // Retain the published directory objects and their agent snapshots, but track the latest file references.
+          project = { entries: project.entries, references: next.project.references }
+          return
+        }
+        project = next.project
         sources = next.sources
         configs = next.configs
         yield* bus.publish(Event.Updated, {})
-      })
+        if (recovered) {
+          retrying = false
+          retries = 0
+          yield* FiberHandle.clear(retry)
+        }
+      }).pipe(
+        Effect.onError(() => (retrying ? retryLater : Effect.void)),
+        Effect.withSpan("Config.reload"),
+      )
 
-      const reload = () => reloadLock.withPermit(reloadUnlocked())
+      const reload = () => reloadLock.withPermit(reloadUnlocked)
 
       // Subscribe eagerly so synchronous watch readiness isn't dropped.
       const pendingReloads = yield* PubSub.subscribe(reloads)
@@ -732,6 +848,7 @@ export const layer = (options?: Options) =>
       // JOLLI: a managed service keeps the global compatibility roots and only the project's own.
       const compatibilityRoots = Effect.fnUntraced(function* (roots: readonly AbsolutePath[], name: string) {
         const own = roots.filter((root) => root === path.join(globalService.home, name))
+        if (restricted && !managed) return yield* Effect.filter(own, fs.isDir)
         const kept = new Set([...own, ...(yield* inProject(roots.filter((root) => !own.includes(root))))])
         return yield* Effect.filter(
           roots.filter((root) => kept.has(root)),
@@ -740,6 +857,7 @@ export const layer = (options?: Options) =>
       })
 
       return Service.of({
+        projectTrust: trust.inspect,
         entries: Effect.fnUntraced(function* () {
           return configs
         }),
@@ -756,7 +874,7 @@ export const layer = (options?: Options) =>
               const previous = integrations.get(integrationID)
               integrations.delete(integrationID)
               if (document) integrations.set(integrationID, document)
-              const failed = yield* reloadUnlocked().pipe(
+              const failed = yield* reloadUnlocked.pipe(
                 Effect.provide(context),
                 Effect.as(false),
                 Effect.catchCause((cause) =>
@@ -798,6 +916,7 @@ export function configured(options?: Options) {
       Isolation.node,
       ProtectedPaths.node,
       HostPrograms.node,
+      ProjectTrust.node,
       JolliHost.node,
     ],
   })

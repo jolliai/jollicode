@@ -36,6 +36,7 @@ export type Resolved = {
   readonly interactivePrompt?: OpenCodeClient["session"]["prompt"]
   readonly interactiveCommand?: OpenCodeClient["session"]["command"]
   readonly interactivePermissionReply?: OpenCodeClient["permission"]["reply"]
+  readonly interactiveTrust?: OpenCodeClient["experimental"]["projectTrust"]["decide"]
   readonly interactiveFormReply?: OpenCodeClient["session"]["form"]["reply"]
   readonly interactiveCourseTask?: (
     input: Omit<Parameters<OpenCodeClient["rpc"]["call"]>[0], "rpcID" | "method"> & { method: Jolli.CourseTaskMethod },
@@ -80,6 +81,7 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
       interactivePrompt: undefined,
       interactiveCommand: undefined,
       interactivePermissionReply: undefined,
+      interactiveTrust: undefined,
       interactiveFormReply: undefined,
       interactiveCourseTask: undefined,
     } satisfies Resolved
@@ -160,6 +162,7 @@ function managedInteraction(endpoint: Endpoint, options: EnsureOptions, managed:
     interactivePrompt: client?.session.prompt,
     interactiveCommand: client?.session.command,
     interactivePermissionReply: client?.permission.reply,
+    interactiveTrust: client?.experimental.projectTrust.decide,
     interactiveFormReply: client?.session.form.reply,
     interactiveCourseTask: client
       ? (input: Parameters<NonNullable<Resolved["interactiveCourseTask"]>>[0]) =>
@@ -174,6 +177,7 @@ const startStandalone = Effect.fnUntraced(function* (managed: boolean, interacti
     interactivePrompt,
     interactiveCommand,
     interactivePermissionReply,
+    interactiveTrust,
     interactiveFormReply,
     interactiveCourseTask,
     ...endpoint
@@ -186,6 +190,7 @@ const startStandalone = Effect.fnUntraced(function* (managed: boolean, interacti
     interactivePrompt,
     interactiveCommand,
     interactivePermissionReply,
+    interactiveTrust,
     interactiveFormReply,
     interactiveCourseTask,
     standalone: true,

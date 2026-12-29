@@ -7,6 +7,7 @@ import { Model } from "./model.js"
 import { Provider } from "./provider.js"
 import { Command } from "./command.js"
 import { Config } from "./config.js"
+import { ProjectTrust } from "./project/trust.js"
 import { Flag } from "./flag.js"
 import { WritableRoots } from "./writable-roots.js"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -69,6 +70,7 @@ const nodes = [
   Environment.node,
   Environments.node,
   Config.node,
+  ProjectTrust.node,
   Flag.node,
   WritableRoots.node,
   Agent.node,

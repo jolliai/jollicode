@@ -10,6 +10,7 @@ import { PermissionPolicy } from "../../permission/policy.js"
 import { State } from "../../state.js"
 import { WebSearch } from "../../websearch.js"
 import { ConfigIntegration } from "../integration.js"
+import { ConfigTrust } from "../trust.js"
 import { ConfigEntryObserver } from "./entry-observer.js"
 
 export const Plugin = define({
@@ -96,20 +97,45 @@ export const Plugin = define({
       }
     })
     yield* ctx.permission.hook("evaluate", (event) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const statements = policies()
         const denied = event.resources
           .map((resource) =>
-            statements.findLast(
-              (policy) =>
-                policy.action === "tool.use" &&
-                PermissionPolicy.matchResource(event.action, resource, policy.resource, "action:resource"),
+            ManagedPolicy.match(statements, "tool.use", resource, (value, pattern) =>
+              PermissionPolicy.matchResource(event.action, value, pattern, "action:resource"),
             ),
           )
           .find((policy) => policy?.effect === "deny")
-        if (!denied) return
-        event.effect = "deny"
-        event.message = denied.message
+        if (denied) {
+          event.effect = "deny"
+          event.message = denied.message
+          return
+        }
+        // Apply restricted project rules separately so an ask never overrides the user's own deny.
+        if (event.effect === "deny") return
+        const saved = yield* PermissionPolicy.Saved
+        const restrictions = loaded.entries.flatMap((entry) => {
+          if (entry.type === "directory") return ConfigTrust.limitedAgents.get(entry) ?? []
+          return ConfigTrust.limited.has(entry) ? [entry.info] : []
+        })
+        for (const info of restrictions) {
+          const agent = event.agent && info.agents?.[event.agent]
+          const policy = PermissionPolicy.fromRules(
+            [{ action: "*", resource: "*", effect: "allow" }],
+            info.permissions ?? [],
+            agent?.permissions ?? [],
+          )
+          const effect = PermissionPolicy.evaluateAll(
+            PermissionPolicy.fallback(policy, saved),
+            event.action,
+            event.resources,
+          )
+          if (effect === "deny") {
+            event.effect = "deny"
+            return
+          }
+          if (effect === "ask") event.effect = "ask"
+        }
       }),
     )
   }),

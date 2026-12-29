@@ -46,6 +46,19 @@ export const ProjectDirectoryTable = sqliteTable(
   (table) => [primaryKey({ columns: [table.project_id, table.directory] })],
 )
 
+export const ProjectTrustTable = sqliteTable(
+  "project_trust",
+  {
+    root: absoluteColumn().notNull(),
+    fingerprint: text().notNull(),
+    decision: text().$type<"trusted" | "declined">().notNull(),
+    time_created: integer()
+      .notNull()
+      .$defaultFn(() => Date.now()),
+  },
+  (table) => [primaryKey({ columns: [table.root, table.fingerprint] })],
+)
+
 export function upsertProject(
   db: DatabaseClient | Transaction,
   project: { readonly id: ProjectSchema.ID; readonly canonical: AbsolutePath; readonly vcs?: ProjectSchema.Vcs },

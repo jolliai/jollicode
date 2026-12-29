@@ -53,6 +53,33 @@ const decode = Schema.decodeUnknownSync(Info)
 const document = path.join(import.meta.dir, "jollicode.json")
 
 describe("config plugin reloads", () => {
+  it.live("skips JavaScript frontmatter in plain projects while loading JSON commands and YAML skills", () =>
+    Effect.gen(function* () {
+      const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir()))
+      const root = path.join(tmp.path, ".jollicode")
+      yield* Effect.promise(async () => {
+        const js = '---javascript\n({description: "Ignored"})\n---\nBody'
+        await Bun.write(path.join(root, "commands/ignored.md"), js)
+        await Bun.write(path.join(root, "skills/ignored/SKILL.md"), js)
+        await Bun.write(path.join(root, "commands/ok.md"), '---json\n{"description":"JSON"}\n---\nBody')
+        await Bun.write(path.join(root, "skills/ok/SKILL.md"), "---\ndescription: YAML\n---\nBody")
+      })
+      yield* Effect.gen(function* () {
+        const config = yield* Config.Service
+        expect((yield* config.projectTrust!).active).toBe("plain")
+        const plugins = yield* Plugin.Service
+        const commands = yield* Command.Service
+        const skills = yield* Skill.Service
+        const host = yield* PluginHost.make(plugins, "test")
+        yield* ConfigCommandPlugin.Plugin.effect(host)
+        yield* ConfigSkillPlugin.Plugin.effect(host)
+        expect(yield* commands.get("ignored")).toBeUndefined()
+        expect((yield* commands.get("ok"))?.description).toBe("JSON")
+        expect((yield* skills.list()).map((skill) => skill.description)).toEqual(["YAML"])
+      }).pipe(Effect.provide(liveConfig(tmp.path)))
+    }),
+  )
+
   for (const input of [
     { root: ".agents", global: false },
     { root: "home/.claude", global: true },
@@ -67,7 +94,7 @@ describe("config plugin reloads", () => {
             yield* Effect.promise(async () => {
               await fs.mkdir(path.join(project, "home"), { recursive: true })
               await fs.mkdir(path.join(project, "global"))
-              await Bun.write(file, JSON.stringify({ shell: "initial" }))
+              await Bun.write(file, JSON.stringify({ watcher: { ignore: ["initial"] } }))
             })
             return yield* Effect.gen(function* () {
               const config = yield* Config.Service
@@ -78,9 +105,11 @@ describe("config plugin reloads", () => {
               expect(yield* skills.list()).toEqual([])
 
               // Finish startup by observing an ordinary config reload before creating the root.
-              yield* Effect.promise(() => Bun.write(file, JSON.stringify({ shell: "ready" })))
+              yield* Effect.promise(() => Bun.write(file, JSON.stringify({ watcher: { ignore: ["ready"] } })))
               yield* waitUntil(
-                config.entries().pipe(Effect.map((entries) => Config.latest(entries, "shell") === "ready")),
+                config
+                  .entries()
+                  .pipe(Effect.map((entries) => Config.latest(entries, "watcher")?.ignore?.[0] === "ready")),
               )
               const skill = path.join(root, "skills", "probe", "SKILL.md")
               yield* Effect.promise(() =>
@@ -99,6 +128,8 @@ describe("config plugin reloads", () => {
     )
   }
 
+  // These fixtures deliberately edit references in place. Designate the edited file as a user-supplied
+  // source so that new revisions can run without granting new project approvals.
   it.live("retains readiness signalled synchronously during initial config startup", () =>
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
       Effect.flatMap((tmp) => {
@@ -119,7 +150,9 @@ describe("config plugin reloads", () => {
           yield* ConfigReferencePlugin.Plugin.effect(host)
           yield* waitUntil(references.list().pipe(Effect.map((items) => items.some((item) => item.name === "docs"))))
           expect((yield* references.list())[0]?.path).toBe(AbsolutePath.make(path.join(tmp.path, "docs")))
-        }).pipe(Effect.provide(liveConfig(tmp.path, native)))
+        }).pipe(
+          Effect.provide(liveConfig(tmp.path, native, { global: false, file: path.join(tmp.path, "jollicode.json") })),
+        )
       }),
     ),
   )
@@ -161,7 +194,9 @@ describe("config plugin reloads", () => {
             yield* Deferred.succeed(release, undefined)
             yield* waitUntil(references.list().pipe(Effect.map((items) => items.some((item) => item.name === "docs"))))
             expect((yield* references.list())[0]?.path).toBe(AbsolutePath.make(path.join(root, "docs")))
-          }).pipe(Effect.provide(liveConfig(tmp.path, native)))
+          }).pipe(
+            Effect.provide(liveConfig(tmp.path, native, { global: false, file: path.join(root, "jollicode.json") })),
+          )
         }),
       ),
     ),
@@ -229,7 +264,7 @@ describe("config plugin reloads", () => {
               yield* waitUntil(
                 references.list().pipe(Effect.map((items) => items.length === 1 && items[0]?.name === "next")),
               )
-            }).pipe(Effect.provide(liveConfig(project)))
+            }).pipe(Effect.provide(liveConfig(project, undefined, { global: false, file: target })))
           }),
         ),
       ),

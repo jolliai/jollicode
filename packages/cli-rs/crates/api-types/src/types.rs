@@ -9290,6 +9290,22 @@ pub struct LocationShutdown {
 }
 
 /// Any value but `null`.
+pub type ExperimentalProjectTrustUpdatedData = crate::de::NotNull;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalProjectTrustUpdated {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: tag::ExperimentalProjectTrustUpdated,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: ExperimentalProjectTrustUpdatedData,
+}
+
+/// Any value but `null`.
 pub type ModelsDevRefreshedData = crate::de::NotNull;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -10866,6 +10882,7 @@ pub struct V2EventServerConnected {
 #[serde(untagged)]
 pub enum V2Event {
     LocationShutdown(LocationShutdown),
+    ExperimentalProjectTrustUpdated(ExperimentalProjectTrustUpdated),
     ModelsDevRefreshed(ModelsDevRefreshed),
     CredentialUpdated(CredentialUpdated),
     CredentialSwitched(CredentialSwitched),
@@ -10991,6 +11008,7 @@ impl V2Event {
     pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
         match raw.field("type").as_str() {
             Some("location.shutdown") => raw.variant().map(Self::LocationShutdown),
+            Some("experimental.projectTrust.updated") => raw.variant().map(Self::ExperimentalProjectTrustUpdated),
             Some("models-dev.refreshed") => raw.variant().map(Self::ModelsDevRefreshed),
             Some("credential.updated") => raw.variant().map(Self::CredentialUpdated),
             Some("credential.switched") => raw.variant().map(Self::CredentialSwitched),
@@ -11114,6 +11132,7 @@ impl V2Event {
     pub fn tag(&self) -> &str {
         match self {
             Self::LocationShutdown(value) => value.r#type.as_str(),
+            Self::ExperimentalProjectTrustUpdated(value) => value.r#type.as_str(),
             Self::ModelsDevRefreshed(value) => value.r#type.as_str(),
             Self::CredentialUpdated(value) => value.r#type.as_str(),
             Self::CredentialSwitched(value) => value.r#type.as_str(),
@@ -11233,6 +11252,7 @@ impl V2Event {
     pub fn id(&self) -> &str {
         match self {
             Self::LocationShutdown(value) => value.id.as_str(),
+            Self::ExperimentalProjectTrustUpdated(value) => value.id.as_str(),
             Self::ModelsDevRefreshed(value) => value.id.as_str(),
             Self::CredentialUpdated(value) => value.id.as_str(),
             Self::CredentialSwitched(value) => value.id.as_str(),
@@ -11352,6 +11372,7 @@ impl V2Event {
     pub fn created(&self) -> Option<f64> {
         match self {
             Self::LocationShutdown(value) => Some(value.created),
+            Self::ExperimentalProjectTrustUpdated(value) => Some(value.created),
             Self::ModelsDevRefreshed(value) => Some(value.created),
             Self::CredentialUpdated(value) => Some(value.created),
             Self::CredentialSwitched(value) => Some(value.created),
@@ -11470,6 +11491,7 @@ impl V2Event {
     pub fn metadata(&self) -> Option<&IndexMap<String, serde_json::Value>> {
         match self {
             Self::LocationShutdown(value) => value.metadata.as_ref(),
+            Self::ExperimentalProjectTrustUpdated(value) => value.metadata.as_ref(),
             Self::ModelsDevRefreshed(value) => value.metadata.as_ref(),
             Self::CredentialUpdated(value) => value.metadata.as_ref(),
             Self::CredentialSwitched(value) => value.metadata.as_ref(),
@@ -11637,6 +11659,7 @@ impl V2Event {
             Self::SessionRevertCommitted(value) => Some(value.durable.aggregate_id.as_str()),
             Self::WorktreeResolved(value) => Some(value.durable.aggregate_id.as_str()),
             Self::LocationShutdown(_)
+            | Self::ExperimentalProjectTrustUpdated(_)
             | Self::ModelsDevRefreshed(_)
             | Self::CredentialUpdated(_)
             | Self::CredentialSwitched(_)
@@ -11756,6 +11779,7 @@ impl V2Event {
             Self::SessionRevertCommitted(value) => Some(value.durable.seq),
             Self::WorktreeResolved(value) => Some(value.durable.seq),
             Self::LocationShutdown(_)
+            | Self::ExperimentalProjectTrustUpdated(_)
             | Self::ModelsDevRefreshed(_)
             | Self::CredentialUpdated(_)
             | Self::CredentialSwitched(_)
@@ -11875,6 +11899,7 @@ impl V2Event {
             Self::SessionRevertCommitted(value) => Some(value.durable.version),
             Self::WorktreeResolved(value) => Some(value.durable.version),
             Self::LocationShutdown(_)
+            | Self::ExperimentalProjectTrustUpdated(_)
             | Self::ModelsDevRefreshed(_)
             | Self::CredentialUpdated(_)
             | Self::CredentialSwitched(_)
@@ -11948,6 +11973,7 @@ impl V2Event {
 #[repr(u8)]
 pub enum EventKind {
     LocationShutdown,
+    ExperimentalProjectTrustUpdated,
     ModelsDevRefreshed,
     CredentialUpdated,
     CredentialSwitched,
@@ -12064,12 +12090,13 @@ pub enum EventKind {
 
 impl EventKind {
     /// How many kinds there are, `Unknown` included.
-    pub const COUNT: usize = 113;
+    pub const COUNT: usize = 114;
 
     /// The kind an event whose `type` is `tag` decodes to.
     pub fn from_tag(tag: &str) -> Self {
         match tag {
             "location.shutdown" => Self::LocationShutdown,
+            "experimental.projectTrust.updated" => Self::ExperimentalProjectTrustUpdated,
             "models-dev.refreshed" => Self::ModelsDevRefreshed,
             "credential.updated" => Self::CredentialUpdated,
             "credential.switched" => Self::CredentialSwitched,
@@ -12196,6 +12223,7 @@ impl V2Event {
     pub fn kind(&self) -> EventKind {
         match self {
             Self::LocationShutdown(_) => EventKind::LocationShutdown,
+            Self::ExperimentalProjectTrustUpdated(_) => EventKind::ExperimentalProjectTrustUpdated,
             Self::ModelsDevRefreshed(_) => EventKind::ModelsDevRefreshed,
             Self::CredentialUpdated(_) => EventKind::CredentialUpdated,
             Self::CredentialSwitched(_) => EventKind::CredentialSwitched,
@@ -13682,6 +13710,100 @@ pub struct ExperimentalSpaceSubscribeInput {
 pub struct ExperimentalSpaceUnsubscribeInput {
     pub stream: String,
     pub spaces: Vec<SpaceName>,
+}
+
+/// Input of `Client::experimental_project_trust_get`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalProjectTrustGetInput {
+    pub location: Option<LocationQueryInput>,
+}
+
+literal_enum! {
+ProjectTrustReportActive {
+    Plain => "plain",
+    Restricted => "restricted",
+    Trusted => "trusted",
+}
+}
+
+literal_enum! {
+ProjectTrustReportItemsItemKind {
+    Plugin => "plugin",
+    Tool => "tool",
+    Mcp => "mcp",
+    Lsp => "lsp",
+    Formatter => "formatter",
+    TuiPlugin => "tui_plugin",
+    Command => "command",
+    Agent => "agent",
+    Skill => "skill",
+    Setting => "setting",
+    Variable => "variable",
+    Dependencies => "dependencies",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectTrustReportItemsItem {
+    pub kind: ProjectTrustReportItemsItemKind,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+literal_enum! {
+ProjectTrustReportProblemReason {
+    TooLarge => "too_large",
+    Unreadable => "unreadable",
+    Database => "database",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectTrustReportProblem {
+    pub reason: ProjectTrustReportProblemReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectTrustReport {
+    pub available: bool,
+    pub active: ProjectTrustReportActive,
+    pub state: ProjectTrustReportActive,
+    pub declined: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    pub items: Vec<ProjectTrustReportItemsItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<ProjectTrustReportProblem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExperimentalProjectTrustGetOutput {
+    pub location: LocationPublicRef,
+    pub data: ProjectTrustReport,
+}
+
+literal_enum! {
+ExperimentalProjectTrustDecideInputDecision {
+    Trusted => "trusted",
+    Declined => "declined",
+}
+}
+
+/// Input of `Client::experimental_project_trust_decide`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExperimentalProjectTrustDecideInput {
+    pub location: Option<LocationQueryInput>,
+    pub fingerprint: String,
+    pub decision: ExperimentalProjectTrustDecideInputDecision,
+}
+
+/// Input of `Client::experimental_project_trust_revoke`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalProjectTrustRevokeInput {
+    pub location: Option<LocationQueryInput>,
 }
 
 /// Input of `Client::shell_list`.
@@ -16098,6 +16220,7 @@ pub mod tag {
         Cron = "cron", Delta = "delta", Detail = "detail", Directory = "directory", Disabled = "disabled",
         Document = "document", Env = "env", Error = "error", Event = "event", Every = "every",
         ExperimentalJobUpdated = "experimental.job.updated", ExperimentalMcpEvent = "experimental.mcp.event",
+        ExperimentalProjectTrustUpdated = "experimental.projectTrust.updated",
         ExperimentalPushUpdated = "experimental.push.updated",
         ExperimentalSessionCommandCompleted = "experimental.session.command.completed",
         ExperimentalSpaceDeleted = "experimental.space.deleted", ExperimentalSpaceResync = "experimental.space.resync",

@@ -1,3 +1,4 @@
+import { approvedProject } from "../fixture/project-trust"
 import { expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { mkdir } from "node:fs/promises"
@@ -44,6 +45,7 @@ const configuration = (
     }).pipe(
       Effect.provide(
         AppNodeBuilder.build(LayerNode.group([Config.node]), [
+          approvedProject,
           Config.node.replace(
             Config.configured({ global: true, system: input.managed ? `${root.path}/managed` : false }),
           ),

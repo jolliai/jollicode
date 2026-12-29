@@ -371,6 +371,14 @@ pub static ROOT: Spec = Spec::new("opencode", "OpenCode command line interface")
             .hidden()
             .globals(SERVER_FLAGS)
             .params(LOGIN),
+        Spec::new("trust", "Choose whether a project may run its own code on this computer").params(&[
+            Param::Arg(optional("directory", "")),
+            Param::Flag(boolean(
+                "yes",
+                "Approve from a local terminal without prompting. For CI, use serve --trust-fingerprint",
+            )),
+            Param::Flag(boolean("revoke", "Forget all trust decisions for the repository")),
+        ]),
         Spec::new("mcp", "Manage MCP (Model Context Protocol) servers").commands(&[
             Spec::new("list", "List configured MCP servers and their status").globals(SERVER_FLAGS),
             Spec::new("add", "Add an MCP server to your configuration").params(&[
@@ -524,6 +532,10 @@ pub static ROOT: Spec = Spec::new("opencode", "OpenCode command line interface")
             ).alias(&["y"])),
         ]),
         Spec::new("serve", "Start the v2 API and web server").params(&[
+            Param::Flag(string(
+                "trust-fingerprint",
+                "Trust only this reviewed configuration fingerprint in the current directory for this server process (CI)",
+            )),
             Param::Flag(string("hostname", "")),
             Param::Flag(int("port", "")),
             Param::Flag(
@@ -653,6 +665,7 @@ pub enum Command {
     Api(ApiArgs),
     Debug(DebugArgs),
     Auth(AuthArgs),
+    Trust(TrustArgs),
     Mcp(McpArgs),
     Plugin(PluginArgs),
     Models,
@@ -667,8 +680,8 @@ pub enum Command {
     Serve(ServeArgs),
 }
 
-// `upgrade`, `uninstall`, `plugin`, and `serve` run the TypeScript CLI with the process arguments, which parses
-// them again.
+// `upgrade`, `uninstall`, `trust`, `plugin`, and `serve` run the TypeScript CLI with the process arguments, which
+// parses them again.
 #[derive(Debug)]
 pub struct UpgradeArgs;
 
@@ -974,6 +987,9 @@ pub struct PairArgs {
 #[derive(Debug)]
 pub struct ServeArgs;
 
+#[derive(Debug)]
+pub struct TrustArgs;
+
 impl GlobalArgs {
     /// The settings from the values `parse` checked.
     pub fn from_values(values: &mut Values) -> GlobalArgs {
@@ -1050,6 +1066,7 @@ fn command(path: &[&str], v: &mut Values) -> Option<Command> {
             },
         }),
         ["login"] => Command::Auth(AuthArgs { command: Some(AuthCommand::Login(login(v))) }),
+        ["trust"] => Command::Trust(TrustArgs),
         ["mcp", rest @ ..] => Command::Mcp(McpArgs {
             command: match rest {
                 [] => None,

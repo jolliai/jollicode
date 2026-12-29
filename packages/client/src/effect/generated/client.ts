@@ -383,6 +383,12 @@ import type {
   ExperimentalSpaceUnsubscribeInput,
   ExperimentalSpaceUnsubscribeOutput,
   ExperimentalSpaceResetOutput,
+  ExperimentalProjectTrustGetInput,
+  ExperimentalProjectTrustGetOutput,
+  ExperimentalProjectTrustDecideInput,
+  ExperimentalProjectTrustDecideOutput,
+  ExperimentalProjectTrustRevokeInput,
+  ExperimentalProjectTrustRevokeOutput,
   ShellListInput,
   ShellListOutput,
   ShellCreateInput,
@@ -2444,6 +2450,33 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
   },
 })
 
+const EndpointExperimentalProjectTrustGet =
+  (raw: RawClient["server.projectTrust"]) => (input?: ExperimentalProjectTrustGetInput) =>
+    preserveEffect<ExperimentalProjectTrustGetOutput>()(
+      raw["projectTrust.get"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalProjectTrustDecide =
+  (raw: RawClient["server.projectTrust"]) => (input: ExperimentalProjectTrustDecideInput) =>
+    preserveEffect<ExperimentalProjectTrustDecideOutput>()(
+      raw["projectTrust.decide"]({
+        query: { location: input["location"] },
+        payload: { fingerprint: input["fingerprint"], decision: input["decision"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalProjectTrustRevoke =
+  (raw: RawClient["server.projectTrust"]) => (input?: ExperimentalProjectTrustRevokeInput) =>
+    preserveEffect<ExperimentalProjectTrustRevokeOutput>()(
+      raw["projectTrust.revoke"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const adaptGroupExperimentalProjectTrust = (raw: RawClient["server.projectTrust"]) => ({
+  get: EndpointExperimentalProjectTrustGet(raw),
+  decide: EndpointExperimentalProjectTrustDecide(raw),
+  revoke: EndpointExperimentalProjectTrustRevoke(raw),
+})
+
 const EndpointShellList = (raw: RawClient["server.shell"]) => (input?: ShellListInput) =>
   preserveEffect<ShellListOutput>()(
     raw["shell.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
@@ -2682,6 +2715,7 @@ const adaptClient = (raw: RawClient) => {
       credential: adaptGroupExperimentalCredential(raw["server.credential"]),
       jolli: adaptGroupExperimentalJolli(raw["server.jolli"]),
       file: adaptGroupExperimentalFile(raw["server.fs"]),
+      projectTrust: adaptGroupExperimentalProjectTrust(raw["server.projectTrust"]),
       migration: adaptGroupExperimentalMigration(raw["server.migration"]),
       usage: adaptGroupExperimentalUsage(raw["server.usage"]),
       flag: adaptGroupExperimentalFlag(raw["server.flag"]),

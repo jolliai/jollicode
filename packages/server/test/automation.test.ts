@@ -1,3 +1,4 @@
+import { approvedProject } from "../../core/test/fixture/project-trust"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { expect } from "bun:test"
@@ -33,13 +34,16 @@ it.live(
         await fs.writeFile(path.join(enabled, "jollicode.json"), JSON.stringify({}))
         await fs.writeFile(path.join(ask, "jollicode.json"), JSON.stringify({ permission: { execute: "ask" } }))
       })
-      const handler = yield* ServerFetch.make({
-        app: { version: "test" },
-        database: { path: path.join(dir, "opencode.db") },
-        config: { directory: global, project: true, claude: false },
-        models: { fetch: false },
-        fs: { filewatcher: false },
-      })
+      const handler = yield* ServerFetch.make(
+        {
+          app: { version: "test" },
+          database: { path: path.join(dir, "opencode.db") },
+          config: { directory: global, project: true, claude: false },
+          models: { fetch: false },
+          fs: { filewatcher: false },
+        },
+        { overrides: [approvedProject] },
+      )
       const api = client(handler)
       const post = (body: unknown) =>
         handler(

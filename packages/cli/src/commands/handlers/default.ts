@@ -125,6 +125,7 @@ export default Runtime.handler(Commands, (input) =>
         interactivePrompt: server.interactivePrompt,
         interactiveCommand: server.interactiveCommand,
         interactivePermissionReply: server.interactivePermissionReply,
+        interactiveTrust: server.interactiveTrust,
         interactiveFormReply: server.interactiveFormReply,
         interactiveCourseTask: server.interactiveCourseTask,
         // Managed and standalone servers run here; an explicit --server may be on another machine.

@@ -1,37 +1,39 @@
 export * as OwnedFetch from "./fetch"
 
-export function make(handler: (request: Request) => Promise<Response>, dispose: () => Promise<void>) {
+type Handler = (request: Request) => Promise<Response>
+
+export function make(handler: Handler, dispose: () => Promise<void>, internal: Handler = handler) {
   const requests = new Map<AbortController, Promise<void>>()
   const closed = new Error("OpenCode host is closed")
   let closePromise: Promise<void> | undefined
-  const fetch = Object.assign(
-    (input: RequestInfo | URL, init?: RequestInit) => {
-      if (closePromise) return Promise.reject(closed)
-      const source = new Request(input, init)
-      if (source.signal.aborted) return Promise.reject(source.signal.reason)
-      const controller = new AbortController()
-      const abort = () => controller.abort(source.signal.reason)
-      source.signal.addEventListener("abort", abort, { once: true })
-      const request = new Request(source, { signal: controller.signal })
-      const lifetime = Promise.withResolvers<void>()
-      const finish = () => {
-        source.signal.removeEventListener("abort", abort)
-        requests.delete(controller)
-        lifetime.resolve()
-      }
-      requests.set(controller, lifetime.promise)
+  const send = (serve: Handler, input: RequestInfo | URL, init?: RequestInit) => {
+    if (closePromise) return Promise.reject(closed)
+    const source = new Request(input, init)
+    if (source.signal.aborted) return Promise.reject(source.signal.reason)
+    const controller = new AbortController()
+    const abort = () => controller.abort(source.signal.reason)
+    source.signal.addEventListener("abort", abort, { once: true })
+    const request = new Request(source, { signal: controller.signal })
+    const lifetime = Promise.withResolvers<void>()
+    const finish = () => {
+      source.signal.removeEventListener("abort", abort)
+      requests.delete(controller)
+      lifetime.resolve()
+    }
+    requests.set(controller, lifetime.promise)
 
-      const handled = handler(request)
-      return rejectOnAbort(handled, request.signal).then(
-        (response) => trackResponse(response, request.signal, finish),
-        (cause) => {
-          void handled.then(finish, finish)
-          throw cause
-        },
-      )
-    },
-    { preconnect: () => undefined },
-  ) satisfies typeof globalThis.fetch
+    const handled = serve(request)
+    return rejectOnAbort(handled, request.signal).then(
+      (response) => trackResponse(response, request.signal, finish),
+      (cause) => {
+        void handled.then(finish, finish)
+        throw cause
+      },
+    )
+  }
+  const fetch = Object.assign((input: RequestInfo | URL, init?: RequestInit) => send(internal, input, init), {
+    preconnect: () => undefined,
+  }) satisfies typeof globalThis.fetch
   const close = () => {
     if (closePromise) return closePromise
     closePromise = Promise.resolve().then(async () => {
@@ -41,7 +43,7 @@ export function make(handler: (request: Request) => Promise<Response>, dispose: 
     })
     return closePromise
   }
-  return { fetch, close }
+  return { fetch, handler: (request: Request) => send(handler, request), close }
 }
 
 function rejectOnAbort<A>(promise: Promise<A>, signal: AbortSignal): Promise<A> {

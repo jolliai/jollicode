@@ -47,6 +47,7 @@ export const make = Effect.fn("PluginModule.make")(function* () {
       options?: { readonly install?: boolean },
     ) =>
       Effect.gen(function* () {
+        if (operation.restricted && (yield* operation.restricted)) return { blocked: true as const }
         const version = operation.target.lastIndexOf("@")
         const target =
           path.isAbsolute(operation.target) || version <= 0 ? operation.target : operation.target.slice(0, version)

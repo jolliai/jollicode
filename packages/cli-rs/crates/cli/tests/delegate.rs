@@ -91,6 +91,10 @@ fn every_delegated_command_gets_the_arguments_as_typed() {
         &["plugin", "check", "pkg", "--server", "http://127.0.0.1:1"],
         &["plugin", "update"],
         &["plugin", "remove", "pkg"],
+        &["trust"],
+        &["trust", "sub/dir", "--yes"],
+        &["trust", "--revoke"],
+        &["serve", "--trust-fingerprint", "v2:abc"],
     ];
     for args in cases {
         let (output, _) = fake.run(args, "", 0);

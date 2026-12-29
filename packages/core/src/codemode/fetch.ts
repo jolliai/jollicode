@@ -144,7 +144,10 @@ const fetchOpencode = (url: string, init: Init, capture: boolean) =>
       },
       catch: (error) => error,
     })
-    const payload = yield* snapshot(wire, capture)
+    const payload = {
+      ...(yield* snapshot(wire, capture)),
+      apiWorkspace: Option.isSome(location) ? location.value.workspaceID : undefined,
+    }
     yield* permission
       .assert({
         action: "shell",

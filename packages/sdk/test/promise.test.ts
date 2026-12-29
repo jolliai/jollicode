@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
+import { PromiseSdk } from "../src/internal/promise"
 import { OpenCode, Session } from "../src"
 
 test("Promise host uses the embedded router", async () => {
@@ -15,6 +16,7 @@ test("Promise host uses the embedded router", async () => {
 
   try {
     const location = { directory: directory.path }
+    expect((await opencode.experimental.projectTrust.get({ location })).data.available).toBe(false)
     const session = await opencode.sessions.create({ location })
     const selected = await opencode.sessions.get({ sessionID: session.id })
     const page = await opencode.sessions.list({ directory: directory.path })
@@ -63,4 +65,34 @@ test("closing cancels active Promise event streams", async () => {
   await opencode.close()
   const error = await pending
   expect(error).toMatchObject({ name: "ClientError", reason: "Transport" })
+})
+
+test("project decisions are opt-in and private to the embedded host", async () => {
+  await using tmp = await tmpdir("sdk-trust-")
+  const location = { directory: tmp.path }
+  await Bun.write(join(tmp.path, "jollicode.json"), JSON.stringify({ commands: { check: { template: "ok" } } }))
+  const created = await PromiseSdk.createWithHost({
+    config: { directory: join(tmp.path, "global") },
+    fs: { filewatcher: false },
+    models: { fetch: false },
+    allowProjectTrust: true,
+  })
+  await using host = created.sdk
+  const api = host.experimental.projectTrust
+  const report = (await api.get({ location })).data
+  expect(report).toMatchObject({ available: true, active: "restricted" })
+  const fingerprint = report.fingerprint!
+  const url = new URL("http://opencode.local/api/experimental/project-trust")
+  url.searchParams.set("location[directory]", tmp.path)
+  const external = await created.host.handler(
+    new Request(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ decision: "trusted", fingerprint }),
+    }),
+  )
+  await external.body?.cancel()
+  expect(external.status).toBe(403)
+  // The server suite covers reopening. Here, only the host transport should be authorized to decide.
+  await api.decide({ location, fingerprint, decision: "trusted" })
 })

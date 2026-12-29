@@ -4,8 +4,10 @@
 
 The plugin host loads every directory under the `plugins` directories: the global config directory's, then each
 `.opencode/plugins` from the project root down to the working directory (`packages/tui/src/plugin/discovery.ts`,
-`localPluginDirectories` and `discoverPluginTargets`; `packages/tui/src/app.tsx` reads them at start). A plugin that a
-cloned repository ships in `.opencode/plugins` runs its `setup` as the TUI starts, with nothing asked.
+`localPluginDirectories` and `discoverPluginTargets`; `packages/tui/src/app.tsx` reads them). Before each load, it asks
+the local service whether the project may run its code (`packages/tui/src/project-trust.ts`). One approval covers
+everything in the project (`jolli-project-trust.md`), so an approved project's plugins run their `setup` without a
+question of their own. With `--server`, a project's plugins do not load.
 
 ## Rust
 

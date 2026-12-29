@@ -1,5 +1,6 @@
 export * as ConfigPluginSource from "./source.js"
 
+import { ConfigTrust } from "../trust.js"
 import { Directory, Document, type Entry } from "@opencode/schema/config"
 import { ConfigPlugin } from "@opencode/schema/config/plugin"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -20,6 +21,7 @@ export type Operation =
       readonly target: string
       readonly options: Record<string, unknown>
       readonly mtime?: number
+      readonly restricted?: Effect.Effect<boolean>
     }
   | {
       readonly type: "remove"
@@ -132,7 +134,11 @@ const scan = Effect.fn("ConfigPluginSource.scan")(function* (
     entries.filter((entry): entry is Directory => entry.type === "directory"),
     (entry) =>
       PluginSourceDirectory.discover(fs, entry.path).pipe(
-        Effect.map((targets) => targets.map((target): Operation => ({ type: "add", target, options: {} }))),
+        Effect.map((targets) =>
+          targets.map(
+            (target): Operation => ({ type: "add", target, options: {}, restricted: ConfigTrust.restriction(entry) }),
+          ),
+        ),
       ),
   ).pipe(Effect.map((items) => items.flat()))
   const configured = entries
@@ -146,7 +152,7 @@ const scan = Effect.fn("ConfigPluginSource.scan")(function* (
           : operation.target.startsWith("./") || operation.target.startsWith("../")
             ? path.resolve(directory, operation.target)
             : operation.target
-        return { ...operation, target }
+        return { ...operation, target, restricted: ConfigTrust.restriction(entry) }
       }),
     )
   const resolved = yield* Effect.forEach(configured, (operation) =>

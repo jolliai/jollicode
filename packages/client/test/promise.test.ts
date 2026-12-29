@@ -72,6 +72,7 @@ test("exposes every standard HTTP API group", () => {
     "machine",
     "push",
     "space",
+    "projectTrust",
     "migration",
     "usage",
     "flag",
@@ -182,6 +183,7 @@ test("nests a method under client.experimental exactly when its route is experim
     "voice.session",
   ])
   expect(Object.keys(client.shell)).toEqual(["list", "create", "get", "output", "remove"])
+  expect(Object.keys(client.experimental.projectTrust)).toEqual(["get", "decide", "revoke"])
   expect(Object.keys(client.project)).toEqual(["list", "update"])
   expect(Object.keys(client.worktree)).toEqual(["list", "create", "remove", "refresh"])
 })

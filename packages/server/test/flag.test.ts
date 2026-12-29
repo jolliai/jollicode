@@ -1,3 +1,4 @@
+import { approvedProject } from "../../core/test/fixture/project-trust"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { expect } from "bun:test"
@@ -17,13 +18,16 @@ const request = (input: { channel: "dev" | "latest"; overrides?: string; project
     yield* Effect.promise(() => fs.mkdir(project))
     if (input.project)
       yield* Effect.promise(() => Bun.write(path.join(project, "jollicode.json"), JSON.stringify(input.project)))
-    const handler = yield* ServerFetch.make({
-      app: { channel: input.channel, version: "test" },
-      database: { path: ":memory:" },
-      config: { directory: global, claude: false },
-      fs: { filewatcher: false },
-      models: { fetch: false },
-    }).pipe(Effect.provideService(Flag.Overrides, input.overrides))
+    const handler = yield* ServerFetch.make(
+      {
+        app: { channel: input.channel, version: "test" },
+        database: { path: ":memory:" },
+        config: { directory: global, claude: false },
+        fs: { filewatcher: false },
+        models: { fetch: false },
+      },
+      { overrides: input.project ? [approvedProject] : [] },
+    ).pipe(Effect.provideService(Flag.Overrides, input.overrides))
     const url = new URL("/api/experimental/flag", "http://opencode.local")
     url.searchParams.set("location[directory]", project)
     const response = yield* Effect.promise(() => handler(new Request(url)))

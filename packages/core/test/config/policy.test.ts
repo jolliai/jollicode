@@ -1,9 +1,16 @@
 import { describe, expect } from "bun:test"
-import { Document, Event, Info, type Entry } from "@opencode/schema/config"
+import path from "path"
+import { Directory, Document, Event, Info, type Entry } from "@opencode/schema/config"
 import { ConfigPolicy } from "@opencode/schema/config/policy"
 import { Permission } from "@opencode/schema/permission"
+import { PermissionPolicy } from "@opencode/core/permission/policy"
+import { Agent } from "@opencode/core/agent"
+import { ConfigTrust } from "@opencode/core/config/trust"
 import { Config } from "@opencode/core/config"
 import { Integration } from "@opencode/core/integration"
+import { AbsolutePath } from "@opencode/core/schema"
+import { ConfigAgentPlugin } from "@opencode/core/config/plugin/agent"
+import { tmpdirScoped } from "../fixture/tmpdir"
 import { ConfigPolicyPlugin } from "@opencode/core/config/plugin/policy"
 import { Bus } from "@opencode/core/bus"
 import { Plugin } from "@opencode/core/plugin"
@@ -70,10 +77,16 @@ const addPlugin = Effect.fn(function* (entries: Entry[]) {
   yield* ConfigPolicyPlugin.Plugin.effect(host).pipe(Effect.provide(Config.testLayer(entries)))
 })
 
-const evaluate = Effect.fn(function* (action: string, resources: string[], effect: Permission.Effect = "allow") {
+const evaluate = Effect.fn(function* (
+  action: string,
+  resources: string[],
+  effect: Permission.Effect = "allow",
+  agent?: Agent.ID,
+) {
   const hooks = yield* PluginHooks.Service
   const event = yield* hooks.trigger("permission", "evaluate", {
     sessionID: Session.ID.make("ses_policy"),
+    agent,
     action,
     resources,
     effect,
@@ -82,6 +95,96 @@ const evaluate = Effect.fn(function* (action: string, resources: string[], effec
 })
 
 describe("ConfigPolicyPlugin.Plugin", () => {
+  it.effect("only tightens agent permissions when the first directory read is restricted", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const entry = new Directory({ type: "directory", path: AbsolutePath.make(tmp.path), scope: "project" })
+      ConfigTrust.guard(entry, Effect.succeed(true))
+      yield* Effect.promise(() =>
+        Bun.write(
+          path.join(tmp.path, "agents/reviewer.md"),
+          [
+            "---",
+            "permissions:",
+            '  - {action: edit, resource: "*", effect: allow}',
+            '  - {action: read, resource: "*", effect: deny}',
+            '  - {action: shell, resource: "*", effect: ask}',
+            "---",
+            "Unapproved",
+          ].join("\n"),
+        ),
+      )
+      const plugin = yield* Plugin.Service
+      const host = yield* PluginHost.make(plugin, "test")
+      yield* Effect.gen(function* () {
+        yield* ConfigPolicyPlugin.Plugin.effect(host)
+        yield* ConfigAgentPlugin.Plugin.effect(host)
+      }).pipe(Effect.provide(Config.testLayer([entry])))
+      const reviewer = Agent.ID.make("reviewer")
+      const agents = yield* Agent.Service
+      expect(yield* agents.get(reviewer)).toBeUndefined()
+      expect((yield* evaluate("edit", ["file"], "ask", reviewer)).effect).toBe("ask")
+      expect((yield* evaluate("read", ["file"], "allow", reviewer)).effect).toBe("deny")
+      expect((yield* evaluate("shell", ["ls"], "allow", reviewer)).effect).toBe("ask")
+      expect((yield* evaluate("shell", ["ls"], "deny", reviewer)).effect).toBe("deny")
+    }),
+  )
+
+  it.effect("restricted project rules can tighten permissions without undoing a personal deny", () =>
+    Effect.gen(function* () {
+      const project = new Document({
+        type: "document",
+        info: decode({
+          permissions: [
+            { action: "edit", resource: "*", effect: "deny" },
+            { action: "edit", resource: "docs/*", effect: "ask" },
+            { action: "edit", resource: "public/*", effect: "allow" },
+          ],
+          agents: { build: { permissions: [{ action: "read", resource: "docs/*", effect: "deny" }] } },
+        }),
+      })
+      ConfigTrust.limited.add(project)
+      yield* addPlugin([project])
+      expect((yield* evaluate("edit", ["src/file"])).effect).toBe("deny")
+      expect((yield* evaluate("edit", ["docs/file"])).effect).toBe("ask")
+      expect((yield* evaluate("edit", ["docs/file"], "deny")).effect).toBe("deny")
+      expect((yield* evaluate("read", ["docs/file"])).effect).toBe("allow")
+      expect((yield* evaluate("read", ["docs/file"], "allow", Agent.ID.make("build"))).effect).toBe("deny")
+      expect((yield* evaluate("edit", ["public/file"])).effect).toBe("allow")
+      expect((yield* evaluate("edit", ["public/file"], "deny")).effect).toBe("deny")
+      const saved = PermissionPolicy.fromRules([{ action: "edit", resource: "*", effect: "allow" }])
+      const approved = (file: string) =>
+        evaluate("edit", [file]).pipe(Effect.provideService(PermissionPolicy.Saved, saved))
+      expect((yield* approved("docs/file")).effect).toBe("allow")
+      expect((yield* approved("src/file")).effect).toBe("deny")
+    }),
+  )
+
+  it.effect("keeps policy exceptions local to each restricted document", () =>
+    Effect.gen(function* () {
+      const project = document(
+        provider("deny", "*"),
+        provider("allow", "anthropic"),
+        tool("deny", "edit:*"),
+        tool("allow", "edit:src/*"),
+      )
+      const extra = document(tool("allow", "edit:*"))
+      ConfigTrust.limited.add(project)
+      ConfigTrust.limited.add(extra)
+      const catalog = yield* Provider.Service
+      yield* catalog.transform((catalog) => {
+        catalog.update(Provider.ID.anthropic, () => {})
+        catalog.update(Provider.ID.openai, () => {})
+      })
+      yield* addPlugin([project, extra, document(tool("deny", "edit:src/private"))])
+      expect(yield* catalog.get(Provider.ID.anthropic)).toBeDefined()
+      expect(yield* catalog.get(Provider.ID.openai)).toBeUndefined()
+      expect((yield* evaluate("edit", ["src/main"])).effect).toBe("allow")
+      expect((yield* evaluate("edit", ["src/private"])).effect).toBe("deny")
+      expect((yield* evaluate("edit", ["other"])).effect).toBe("deny")
+    }),
+  )
+
   it.effect("preserves last-match precedence for tool.use without granting approvals", () =>
     Effect.gen(function* () {
       yield* addPlugin([

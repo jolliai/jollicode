@@ -38,7 +38,9 @@ export const inputs = Effect.fnUntraced(function* (sources: ConfigDiscovery.Sour
       ...real,
     ].map(key),
   )
-  return (file: string) => paths.has(key(file))
+  // A plugin or shell template can change the trust decision without editing the config document.
+  const project = sources.project.filter((root) => root.present).map((root) => root.path)
+  return (file: string) => paths.has(key(file)) || project.some((root) => FSUtil.contains(root, file))
 })
 
 export function plan(sources: ConfigDiscovery.Sources) {

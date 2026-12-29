@@ -2482,6 +2482,7 @@ export type EventSubscribeInput = {
   readonly types?:
     | ReadonlyArray<
         | "location.shutdown"
+        | "experimental.projectTrust.updated"
         | "models-dev.refreshed"
         | "credential.updated"
         | "credential.switched"
@@ -3191,6 +3192,67 @@ export interface ExperimentalApi<E = never> {
   }
 }
 
+export type ExperimentalProjectTrustGetInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+export type ExperimentalProjectTrustGetOutput = {
+  readonly location: Location.PublicRef
+  readonly data: {
+    readonly available: boolean
+    readonly active: "plain" | "restricted" | "trusted"
+    readonly state: "plain" | "restricted" | "trusted"
+    readonly declined: boolean
+    readonly fingerprint?: string | undefined
+    readonly items: ReadonlyArray<{
+      readonly kind:
+        | "plugin"
+        | "tool"
+        | "mcp"
+        | "lsp"
+        | "formatter"
+        | "tui_plugin"
+        | "command"
+        | "agent"
+        | "skill"
+        | "setting"
+        | "variable"
+        | "dependencies"
+      readonly path: string
+      readonly detail?: string | undefined
+    }>
+    readonly problem?:
+      | { readonly reason: "too_large" | "unreadable" | "database"; readonly path?: string | undefined }
+      | undefined
+  }
+}
+export type ExperimentalProjectTrustGetOperation<E = never> = (
+  input?: ExperimentalProjectTrustGetInput,
+) => Effect.Effect<ExperimentalProjectTrustGetOutput, E>
+
+export type ExperimentalProjectTrustDecideInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly fingerprint: string
+  readonly decision: "trusted" | "declined"
+}
+export type ExperimentalProjectTrustDecideOutput = void
+export type ExperimentalProjectTrustDecideOperation<E = never> = (
+  input: ExperimentalProjectTrustDecideInput,
+) => Effect.Effect<ExperimentalProjectTrustDecideOutput, E>
+
+export type ExperimentalProjectTrustRevokeInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+export type ExperimentalProjectTrustRevokeOutput = void
+export type ExperimentalProjectTrustRevokeOperation<E = never> = (
+  input?: ExperimentalProjectTrustRevokeInput,
+) => Effect.Effect<ExperimentalProjectTrustRevokeOutput, E>
+
+export interface ExperimentalProjectTrustApi<E = never> {
+  readonly get: ExperimentalProjectTrustGetOperation<E>
+  readonly decide: ExperimentalProjectTrustDecideOperation<E>
+  readonly revoke: ExperimentalProjectTrustRevokeOperation<E>
+}
+
 export type ShellListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 export type ShellListOutput = { readonly location: Location.PublicRef; readonly data: ReadonlyArray<Shell.Info> }
 export type ShellListOperation<E = never> = (input?: ShellListInput) => Effect.Effect<ShellListOutput, E>
@@ -3709,6 +3771,7 @@ export interface AppApi<E = never> {
     readonly credential: ExperimentalCredentialApi<E>
     readonly jolli: ExperimentalJolliApi<E>
     readonly file: ExperimentalFileApi<E>
+    readonly projectTrust: ExperimentalProjectTrustApi<E>
     readonly migration: ExperimentalMigrationApi<E>
     readonly usage: ExperimentalUsageApi<E>
     readonly flag: ExperimentalFlagApi<E>

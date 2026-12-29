@@ -13,6 +13,11 @@ export const Key = Context.Reference<Redacted.Redacted | undefined>("@opencode/s
   defaultValue: () => undefined,
 })
 
+/** Only the embedded SDK's own transport can set this, never the externally served handler. */
+export const ProjectTrustHost = Context.Reference<boolean>("@opencode/server/ProjectTrustHost", {
+  defaultValue: () => false,
+})
+
 export const Local = Context.Reference<boolean>("@opencode/server/LocalInteraction", { defaultValue: () => false })
 
 /** Provided only on the Windows loopback interaction listener. */

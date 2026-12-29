@@ -1,5 +1,6 @@
 export * as ConfigFormatterPlugin from "./formatter.js"
 
+import { ConfigTrust } from "../trust.js"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { Entry } from "@opencode/schema/config"
 import type { ConfigFormatter } from "@opencode/schema/config/formatter"
@@ -26,6 +27,11 @@ export const Plugin = define({
     const processes = yield* AppProcess.Service
     const loaded = yield* ConfigEntryObserver.observe(config, ctx.event, formatter.reload())
 
+    // Many built-in formatters come from the project or run its configuration, so they need the same approval.
+    const restricted =
+      config.projectTrust &&
+      Effect.map(config.projectTrust, (trust) => trust.available && (trust.active === "restricted" || !!trust.problem))
+
     yield* formatter.transform((editor) => {
       const configured = resolve(loaded.entries)
       if (!configured) return
@@ -37,7 +43,7 @@ export const Plugin = define({
         processes,
         bin: global.bin,
       })
-      builtIns.forEach(editor.set)
+      builtIns.forEach((item) => editor.set(ConfigTrust.guard(item, restricted)))
       if (configured === true) return
 
       for (const [name, entry] of Object.entries(configured)) {
@@ -53,7 +59,15 @@ export const Plugin = define({
           enabled:
             builtIn && !entry.command ? builtIn.enabled : Effect.succeed(entry.command ? [...entry.command] : false),
         }
-        editor.set(current)
+        const source = loaded.entries.find(
+          (document) =>
+            document.type === "document" &&
+            typeof document.info.formatter === "object" &&
+            document.info.formatter[name] &&
+            ConfigTrust.restriction(document),
+        )
+        const own = builtIn && !entry.command ? restricted : undefined
+        editor.set(ConfigTrust.guard(current, source ? ConfigTrust.restriction(source) : own))
       }
     })
   }),

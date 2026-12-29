@@ -39,8 +39,8 @@ Two tests hold the table to the TypeScript tree: `src/tests/tree.rs` against the
 dumps, and `src/tests/output.rs` byte for byte against the help and usage errors that `script/gen/cli-output.ts`
 records.
 
-`serve`, `uninstall` and `plugin` run the TypeScript `opencode` with the same arguments, streams and exit code
-(`crates/service/src/delegate.rs`).
+`serve`, `uninstall`, `trust` and `plugin` run the TypeScript `opencode` with the same arguments, streams and exit
+code (`crates/service/src/delegate.rs`).
 
 ## Talking to the server
 

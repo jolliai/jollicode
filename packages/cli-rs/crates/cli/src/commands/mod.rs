@@ -16,6 +16,7 @@ pub mod serve;
 pub mod service;
 pub mod session;
 pub mod stats;
+pub mod trust;
 pub mod uninstall;
 pub mod upgrade;
 
@@ -39,6 +40,7 @@ pub fn run(context: &Context, cli: &Cli) -> error::Result<()> {
         Command::Api(args) => api::run(context, args),
         Command::Debug(args) => debug::run(context, args),
         Command::Auth(args) => auth::run(context, args),
+        Command::Trust(args) => trust::run(context, args),
         Command::Mcp(args) => mcp::run(context, args),
         Command::Plugin(args) => plugin::run(context, args),
         Command::Models => models::run(context),

@@ -1,3 +1,4 @@
+import { Config } from "@opencode/core/config"
 import { describe, expect } from "bun:test"
 import {
   AIError,
@@ -82,7 +83,10 @@ const aisdk = Layer.mock(AISDK.Service, {
 })
 const client = TestLLM.testLayer({ fallback: TestLLM.text("OK", "generate") })
 
-const resolver = ModelResolver.layer.pipe(Layer.provide(Layer.mergeAll(providers, models, integrations, npm, aisdk)))
+const resolver = ModelResolver.layer.pipe(
+  Layer.provide(Config.testLayer()),
+  Layer.provide(Layer.mergeAll(providers, models, integrations, npm, aisdk)),
+)
 const generateDeps = Layer.mergeAll(models, RequestExecutor.fetchLayer)
 const it = testEffect(Generate.layer.pipe(Layer.provide(Layer.mergeAll(resolver, client, generateDeps))))
 const resolverIt = testEffect(resolver)
@@ -441,6 +445,7 @@ describe("image and decision generation", () => {
   )
   const executor = RequestExecutor.layer.pipe(Layer.provide(http))
   const mediaResolver = ModelResolver.layer.pipe(
+    Layer.provide(Config.testLayer()),
     Layer.provide(Layer.mergeAll(mediaProviders, mediaModels, mediaIntegrations, npm, aisdk)),
   )
   const mediaIt = testEffect(

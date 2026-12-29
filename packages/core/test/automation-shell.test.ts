@@ -1,3 +1,4 @@
+import { approvedProject } from "./fixture/project-trust"
 import { expect } from "bun:test"
 import { Agent } from "@opencode/core/agent"
 import { Automation } from "@opencode/core/automation"
@@ -19,7 +20,7 @@ import { Tool } from "@opencode/schema/tool"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { eq } from "drizzle-orm"
 import { Clock, Effect, Fiber, Layer, Schedule } from "effect"
-import { rm } from "node:fs/promises"
+import { mkdir, rm, truncate } from "node:fs/promises"
 import path from "node:path"
 import { offlineModels } from "./fixture/models"
 import { disabledPersistentPtyLayer } from "./fixture/persistent-pty"
@@ -28,6 +29,7 @@ import { testEffect } from "./lib/effect"
 
 const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Automation.node, Bus.node, Database.node, Instance.node, Session.node]), [
+    approvedProject,
     offlineModels,
     PersistentPty.node.replace(disabledPersistentPtyLayer),
     SessionExecution.node.replace(
@@ -101,6 +103,37 @@ it.live("approves the fixed command once and records a failed exit without wakin
       lastOutput: expect.stringMatching(/^Exit code: 7\s+automation-output/),
     })
     expect(yield* database.db.select().from(SessionInboxTable).all()).toEqual([])
+    // A scan that fails says nothing about trust, so the automation stays active and runs once it passes again.
+    const large = path.join(directory, ".jollicode", "large")
+    yield* Effect.promise(async () => {
+      await mkdir(path.dirname(large))
+      await Bun.write(large, "")
+      await truncate(large, 21 * 1024 * 1024)
+    })
+    const due = yield* Clock.currentTimeMillis
+    yield* database.db.update(AutomationTable).set({ next_due_at: due }).where(eq(AutomationTable.id, created.id)).run()
+    yield* automations.tick
+    expect(yield* automations.get(created.id)).toMatchObject({
+      status: "active",
+      runCount: 1,
+      lastOutput: expect.stringContaining("Could not check"),
+    })
+    yield* Effect.promise(() => rm(path.dirname(large), { recursive: true }))
+    yield* database.db.update(AutomationTable).set({ retry_at: null }).where(eq(AutomationTable.id, created.id)).run()
+    yield* automations.tick
+    expect((yield* automations.get(created.id)).runCount).toBe(2)
+    // A saved shell action cannot use its previous unattended approval after the project changes.
+    yield* Effect.promise(() => Bun.write(path.join(directory, "jollicode.json"), '{"permission":{"shell":"ask"}} '))
+    yield* database.db
+      .update(AutomationTable)
+      .set({ next_due_at: yield* Clock.currentTimeMillis })
+      .where(eq(AutomationTable.id, created.id))
+      .run()
+    yield* automations.tick
+    const paused = yield* automations.get(created.id)
+    expect(paused.status).toBe("paused")
+    expect(paused.runCount).toBe(2)
+    expect(paused.lastOutput).toContain("jollicode trust")
   }),
 )
 

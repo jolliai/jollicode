@@ -48,13 +48,16 @@ import { AutomationCode } from "./automation/code.js"
 import { AutomationEvent } from "./automation/event.js"
 import { AutomationShell } from "./automation/shell.js"
 import { AutomationTable } from "./automation/sql.js"
+import { ProjectTrustText } from "@opencode/util/project-trust-text"
 import { Config } from "./config.js"
 import { Database } from "./database/database.js"
 import { FileSystem } from "./filesystem.js"
 import { Instance } from "./instance/service.js"
 import { KVTable } from "./kv/sql.js"
 import { Location } from "./location.js"
+import { LocationLifecycle } from "./location-lifecycle.js"
 import { LocationServiceMap } from "./location-service-map.js"
+import type { Mcp } from "./mcp/index.js"
 import { Permission } from "./permission.js"
 import { Plugin } from "./plugin/service.js"
 import { Project } from "./project.js"
@@ -87,6 +90,15 @@ export class InvalidError extends Schema.TaggedError<InvalidError>()("Automation
 export class DisabledError extends Schema.TaggedError<DisabledError>()("Automation.DisabledError", {}) {
   override get message() {
     return "Automations are disabled. Set automations to true in config to enable them."
+  }
+}
+
+/** The project's files could not be checked just now, which says nothing about whether the project is trusted. */
+class UncheckedError extends Schema.TaggedError<UncheckedError>()("Automation.UncheckedError", {
+  directory: Schema.String,
+}) {
+  override get message() {
+    return `Could not check the project configuration in ${ProjectTrustText.printable(this.directory)}.`
   }
 }
 
@@ -143,6 +155,8 @@ const LEADER_TTL = 2 * MAX_SLEEP
 const DISABLED_RETRY = HOUR
 /** How long an automation whose prompt failed waits before trying again. */
 const FAILED_RETRY = 5 * MINUTE
+/** How long an event waits for a project that cannot be checked. Servers replay nothing older either. */
+const EVENT_WAIT = HOUR
 const TICK_CONCURRENCY = 4
 
 const duration = (value: string) =>
@@ -459,8 +473,6 @@ const layer = Layer.effect(
       const owner = row.session_id === null ? undefined : yield* existing(row.session_id)
       if (!owner) return yield* pauseWith(row, now, "The session that authorized this command no longer exists")
       const missingDirectory = () => pauseWith(row, now, `Directory no longer exists: ${row.directory}`)
-      // The saved Location may still be cached after its directory is removed.
-      if (!(yield* fs.isDir(row.directory))) return yield* missingDirectory()
 
       const admitted = yield* Deferred.make<void, FileSystem.DirectoryNotFoundError>()
       yield* Effect.gen(function* () {
@@ -514,9 +526,33 @@ const layer = Layer.effect(
       )
     })
 
+    /** The trust of the project. A shell action cannot go on while the project's files cannot be checked. */
+    const inspect = Effect.fnUntraced(function* (row: Row) {
+      const trust = yield* Effect.gen(function* () {
+        const config = yield* Config.Service
+        return yield* config.projectTrust ?? Effect.undefined
+      }).pipe(
+        inDirectory(row.directory),
+        Effect.catchTag("FileSystem.DirectoryNotFoundError", () => Effect.undefined),
+      )
+      if (row.action.type === "shell" && trust?.available && trust.problem)
+        return yield* new UncheckedError({ directory: row.directory })
+      return trust
+    })
+
     const runAction = Effect.fnUntraced(
       function* (row: Row, now: number, event?: AutomationEvent.Message) {
         const action = row.action
+        // A deleted directory may still have a cached Location. Report that before inspecting its trust.
+        if (action.type === "shell" && !(yield* fs.isDir(row.directory)))
+          return yield* pauseWith(row, now, `Directory no longer exists: ${row.directory}`)
+        const trust = yield* inspect(row)
+        if (trust?.available && (trust.active === "restricted" || trust.problem)) {
+          const message = ProjectTrustText.notice(row.directory)
+          yield* Effect.logWarning(message)
+          // A command runs what is on disk now. If that is approved again, it need not wait until the project reopens.
+          if (action.type === "shell" && trust.state === "restricted") return yield* pauseWith(row, now, message)
+        }
         if (action.type === "shell") return yield* runShell(row, action, now, event)
         const run = row.run_count + 1
         const dueAt = row.next_due_at ?? now
@@ -868,46 +904,85 @@ const layer = Layer.effect(
           return yield* new InvalidError({
             reason: "No authorized event watch",
           })
-        const stream = yield* AutomationEvent.follow(trigger, { cursor: position.cursor ?? null, seen: [] }).pipe(
-          inDirectory(row.directory),
+        const opened = yield* Effect.all({
+          stream: AutomationEvent.follow(trigger, { cursor: position.cursor ?? null, seen: [] }),
+          lifecycle: LocationLifecycle.Service,
+        }).pipe(inDirectory(row.directory))
+        /** Whether the watch goes on, or undefined to handle the same update again later. */
+        const receive = Effect.fnUntraced(
+          function* (update: Mcp.EventUpdate) {
+            if (update.type === "pending") return true
+            const current = yield* find(id)
+            const at = yield* Clock.currentTimeMillis
+            if (current.status !== "active" || !(yield* claimLeader(at))) return false
+            if (current.expires_at !== null && at >= current.expires_at) {
+              yield* expireWatch(current, at)
+              return false
+            }
+            // First, because what the project adds, such as the session's agent, can be missing until it is checked.
+            // A deleted directory cannot be checked either, but `runAction` pauses the watch for that.
+            if (update.type === "event" && current.action.type === "shell" && (yield* fs.isDir(current.directory)))
+              yield* inspect(current)
+            if (!(yield* settings(current.directory)).enabled) {
+              yield* disableWatch(current, at)
+              return false
+            }
+            yield* checkWatch(current, trigger.server)
+            if (update.type === "position") {
+              yield* settle(current, {
+                event_position: { ...position, ...current.event_position, cursor: update.position.cursor },
+              })
+              return true
+            }
+            yield* runAction(current, at, update).pipe(
+              Effect.catchIf(
+                (error) => !(error instanceof FileSystem.DirectoryNotFoundError || error instanceof UncheckedError),
+                (error) =>
+                  settle(current, {
+                    last_outcome: "failed",
+                    last_output: AutomationCode.boundedOutput(error.message),
+                    retry_at: null,
+                    ...advance(current, at, false, update),
+                    time_updated: at,
+                  }),
+              ),
+            )
+            return (yield* find(id)).status === "active"
+          },
+          (effect, update) =>
+            effect.pipe(
+              Effect.catchTag("Automation.UncheckedError", (error) =>
+                Effect.gen(function* () {
+                  const current = yield* find(id)
+                  const at = yield* Clock.currentTimeMillis
+                  // Without a limit, everything since the project became unreadable would start at once.
+                  const late = update.type === "event" && at - update.received >= EVENT_WAIT
+                  yield* settle(current, {
+                    last_outcome: "failed",
+                    last_output: error.message,
+                    ...(late && advance(current, at, false, update)),
+                    time_updated: at,
+                  })
+                  return late || undefined
+                }),
+              ),
+              delivery.withPermit,
+            ),
         )
-        return stream.pipe(
-          Stream.takeWhileEffect(
-            Effect.fnUntraced(function* (update) {
-              if (update.type === "pending") return true
-              const current = yield* find(id)
-              const at = yield* Clock.currentTimeMillis
-              if (current.status !== "active" || !(yield* claimLeader(at))) return false
-              if (current.expires_at !== null && at >= current.expires_at) {
-                yield* expireWatch(current, at)
-                return false
-              }
-              if (!(yield* settings(current.directory)).enabled) {
-                yield* disableWatch(current, at)
-                return false
-              }
-              yield* checkWatch(current, trigger.server)
-              if (update.type === "position") {
-                yield* settle(current, {
-                  event_position: { ...position, ...current.event_position, cursor: update.position.cursor },
-                })
-                return true
-              }
-              yield* runAction(current, at, update).pipe(
-                Effect.catchIf(
-                  (error) => !(error instanceof FileSystem.DirectoryNotFoundError),
-                  (error) =>
-                    settle(current, {
-                      last_outcome: "failed",
-                      last_output: AutomationCode.boundedOutput(error.message),
-                      retry_at: null,
-                      ...advance(current, at, false, update),
-                      time_updated: at,
-                    }),
-                ),
-              )
-              return (yield* find(id)).status === "active"
-            }, delivery.withPermit),
+        // Wait with the stream open, so what comes in meanwhile queues up. Few servers can send it again later.
+        return opened.stream.pipe(
+          Stream.takeWhileEffect((update) =>
+            Effect.gen(function* () {
+              // The stream ends when the project reopens. Try once more then, and let the watch open a new one.
+              const last = opened.lifecycle.isClosed()
+              const result = yield* receive(update)
+              if (result !== undefined || last) return result === true
+              yield* Effect.raceFirst(Effect.sleep(FAILED_RETRY), opened.lifecycle.awaitShutdown)
+              return undefined
+            }).pipe(
+              Effect.repeat({ until: (result) => result !== undefined }),
+              Effect.map((result) => result === true),
+            ),
           ),
         )
       }).pipe(Stream.unwrap, Stream.runDrain)

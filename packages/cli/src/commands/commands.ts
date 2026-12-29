@@ -261,6 +261,22 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
       globalFlags: ServerFlags,
       params: LoginParams,
     }),
+    Spec.make("trust", {
+      description: "Choose whether a project may run its own code on this computer",
+      params: {
+        directory: Argument.String("directory").pipe(Argument.optional),
+        yes: Flag.Boolean("yes").pipe(
+          Flag.withDescription(
+            "Approve from a local terminal without prompting. For CI, use serve --trust-fingerprint",
+          ),
+          Flag.withDefault(false),
+        ),
+        revoke: Flag.Boolean("revoke").pipe(
+          Flag.withDescription("Forget all trust decisions for the repository"),
+          Flag.withDefault(false),
+        ),
+      },
+    }),
     Spec.make("mcp", {
       description: "Manage MCP (Model Context Protocol) servers",
       commands: [
@@ -638,6 +654,12 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
     Spec.make("serve", {
       description: "Start the v2 API and web server",
       params: {
+        trustFingerprint: Flag.String("trust-fingerprint").pipe(
+          Flag.withDescription(
+            "Trust only this reviewed configuration fingerprint in the current directory for this server process (CI)",
+          ),
+          Flag.optional,
+        ),
         hostname: Flag.String("hostname").pipe(Flag.optional),
         port: Flag.Int("port").pipe(Flag.optional),
         cors: Flag.String("cors").pipe(

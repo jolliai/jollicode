@@ -1,3 +1,5 @@
+import path from "node:path"
+import { tmpdirScoped } from "./fixture/tmpdir"
 import { describe, expect, test } from "bun:test"
 import { Cause, Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { Agent } from "@opencode/core/agent"
@@ -19,19 +21,21 @@ import { Session } from "@opencode/core/session"
 import { SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { ShellParse } from "@opencode/core/shell/parse"
+import { Workspace } from "@opencode/core/workspace"
 import { Tool } from "@opencode/core/tool"
 import { Wildcard } from "@opencode/core/util/wildcard"
 import { eq } from "drizzle-orm"
 import { location } from "./fixture/location"
 import { testEffect } from "./lib/effect"
 
-const current = Layer.succeed(
+const current = Layer.effect(
   Location.Service,
-  Location.Service.of(location({ directory: AbsolutePath.make("/project") })),
+  Effect.map(tmpdirScoped().pipe(Effect.orDie), (tmp) => location({ directory: AbsolutePath.make(tmp.path) })),
 )
 const it = testEffect(
   AppNodeBuilder.build(
     LayerNode.group([
+      Location.node,
       Database.node,
       Bus.node,
       SessionStore.node,
@@ -1546,3 +1550,59 @@ describe("Permission constraints", () => {
     }),
   )
 })
+
+const remote = testEffect(
+  AppNodeBuilder.build(PermissionConstraints.node, [
+    Location.node.replace(
+      Layer.succeed(
+        Location.Service,
+        location({
+          directory: AbsolutePath.make("/workspace/provider-only"),
+          workspaceID: Workspace.ID.make("wrk_remote"),
+        }),
+      ),
+    ),
+  ]),
+)
+
+remote.live("only a shell running in its own provider workspace is independent of host project trust", () =>
+  Effect.gen(function* () {
+    const constraints = yield* PermissionConstraints.Service
+    const input = assertion({ action: "shell", resources: ["echo hello"] })
+    for (const environment of ["wrk_remote", "local", "wrk_other", undefined]) {
+      const result = yield* constraints.evaluate({
+        ...input,
+        execution: { type: "shell", command: "echo hello", program: "sh", environment },
+      })
+      expect(result.effect).toBe(environment === "wrk_remote" ? "allow" : "mandatory-deny")
+    }
+  }),
+)
+
+remote.live("workspace Code Mode API calls use normal shell policy without granting other fetches", () =>
+  Effect.gen(function* () {
+    const constraints = yield* PermissionConstraints.Service
+    const input = assertion({ action: "shell", resources: ["opencode api get /api/info"] })
+    for (const apiWorkspace of ["wrk_remote", "wrk_other", undefined]) {
+      const result = yield* constraints.evaluate({
+        ...input,
+        execution: { type: "fetch", apiWorkspace, url: "http://opencode.local/api/info", method: "GET", headers: [] },
+      })
+      expect(result.effect).toBe(apiWorkspace === "wrk_remote" ? "allow" : "mandatory-deny")
+    }
+  }),
+)
+
+it.live("restricted projects deny unattended shell commands even when configured to allow them", () =>
+  Effect.gen(function* () {
+    yield* setup([{ action: "shell", resource: "*", effect: "allow" }])
+    const service = yield* Permission.Service
+    const project = yield* Location.Service
+    const shell = assertion({ action: "shell", resources: ["echo hello"] })
+    expect(yield* service.allows(shell)).toBe(true)
+    yield* Effect.promise(() => Bun.write(path.join(project.directory, "jollicode.json"), '{"plugins":["fixture"]}'))
+    expect(yield* service.allows(shell)).toBe(false)
+    expect(yield* service.assert(shell).pipe(Effect.flip)).toBeInstanceOf(Permission.BlockedError)
+    expect(yield* service.list()).toEqual([])
+  }),
+)

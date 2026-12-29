@@ -1,3 +1,4 @@
+import { approvedProject } from "./fixture/project-trust"
 import { describe, expect } from "bun:test"
 import path from "path"
 import { AIError, InvalidRequestError, LanguageModel } from "@opencode/ai/effect"
@@ -132,6 +133,7 @@ const harness = Effect.fnUntraced(function* () {
     AppNodeBuilder.build(nodes, [
       Database.node.replace(Database.configured({ path: ":memory:" })),
       Global.node.replace(Layer.succeedContext(global)),
+      approvedProject,
       offlineModels,
       PluginSupervisor.node.replace(pluginSupervisor),
       LayerNodePlatform.llmClient.replace(Layer.succeedContext(llmContext as Context.Context<LLMClientService>)),

@@ -6,7 +6,17 @@ import { isMissingPath, localProjectDirectory, projectConfigDirectories } from "
 
 export { localSource }
 
-export async function localPluginDirectories(cwd: string, configDirectory: string) {
+export interface LocalPlugins {
+  readonly directories: string[]
+  /** Whether the service runs the project's code. Without a clear yes, nothing that a server lists by path may load. */
+  readonly trusted: boolean
+  /** Whether the answer is only missing because it took too long. */
+  readonly retry: boolean
+}
+
+/** The user's plugins, then those of the project if `project` is true. */
+export async function localPluginDirectories(cwd: string, configDirectory: string, project: boolean) {
+  if (!project) return [path.join(configDirectory, "plugins")]
   const projectDirectory = await localProjectDirectory(cwd)
   const projectConfig = path.join(projectDirectory, `.${Brand.bin}`)
   const directories = [configDirectory, ...projectConfigDirectories(projectDirectory, cwd)]
