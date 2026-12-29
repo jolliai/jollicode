@@ -8,6 +8,7 @@ const calls = new WeakMap<Renderer, (active: boolean) => void>()
 
 export function setVoiceCallActive(contents: Renderer, active: boolean) {
   const update = calls.get(contents)
+
   if (update) return update(active)
   contents.setBackgroundThrottling(!active)
 }
@@ -23,6 +24,7 @@ export function wireWindowThrottling(
 ) {
   const contents = win.webContents
   let inCall = false
+
   const sync = () => {
     if (contents.isDestroyed()) return
     contents.setBackgroundThrottling(!inCall && (!win.isVisible() || win.isMinimized()))

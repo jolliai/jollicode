@@ -5,6 +5,7 @@ import { setVoiceCallActive, wireWindowThrottling } from "./focus"
 function windowFixture(visible: boolean) {
   const state = { visible, minimized: false, destroyed: false }
   const changes: boolean[] = []
+
   const win = Object.assign(new EventEmitter(), {
     isVisible: () => state.visible,
     isMinimized: () => state.minimized,
@@ -55,10 +56,12 @@ test("a voice call keeps its own renderer active until hangup, even while minimi
   wireWindowThrottling(call.win)
   wireWindowThrottling(other.win)
   setVoiceCallActive(call.win.webContents, true)
+
   for (const item of [call, other]) {
     item.state.minimized = true
     item.win.emit("minimize")
   }
+
   expect(call.changes.at(-1)).toBe(false)
   expect(other.changes.at(-1)).toBe(true)
   setVoiceCallActive(call.win.webContents, false)

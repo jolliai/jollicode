@@ -80,13 +80,16 @@ function inUse(cause: unknown) {
 
 async function hash(file: string) {
   const handle = await open(file, "r")
+
   try {
     const digest = createHash("sha256")
     // Cold startup reads the bundle, the temporary copy and the published CLI.
     // Reuse the same pages for each read instead of allocating the full file's worth of buffers.
     const buffer = Buffer.allocUnsafe(4 * 1024 * 1024)
+
     while (true) {
       const read = await handle.read(buffer)
+
       if (read.bytesRead === 0) return digest.digest("hex")
       digest.update(buffer.subarray(0, read.bytesRead))
     }

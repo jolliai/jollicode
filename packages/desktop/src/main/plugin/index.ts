@@ -46,6 +46,7 @@ export const layer = Layer.effect(
       { packaged: app.isPackaged, platform: process.platform, resources: process.resourcesPath },
       desktopCli.resolve,
     )
+
     const driver = createDriver({
       load: async () => {
         const [module, cli] = await Promise.all([import("./host"), runPromise(pluginCli)])

@@ -36,6 +36,7 @@ export const make = Effect.fnUntraced(function* <
       // lookup reuses cached metadata, which alone cannot establish that the bytes are still intact.
       if (state.status === "resolved") {
         if (!state.value.validate) return Effect.succeed(state.value)
+
         return restore(Effect.tryPromise(state.value.validate).pipe(Effect.orDie, Effect.as(state.value)))
       }
 
@@ -73,8 +74,10 @@ export function forPlugins(
 
   return Effect.sync(() => {
     const version = readFileSync(path.join(build.resources, "jollicode-cli.version"), "utf8").trim()
+
     if (!version) throw new Error("Missing bundled CLI version")
     const binary = path.join(build.resources, "opencode-cli.exe")
+
     return { version, binary, command: [binary] }
   })
 }

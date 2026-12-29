@@ -103,12 +103,14 @@ test("boot shares the verified CLI, then each cached lookup checks the staged by
       Effect.gen(function* () {
         const loaded = yield* Deferred.make<void>()
         const checks: string[] = []
+
         const verified = {
           ...cli,
           validate: async () => {
             checks.push("revalidate")
           },
         }
+
         const lookup = yield* DesktopCliState.make(Deferred.await(loaded).pipe(Effect.as(verified)))
         const service = yield* Effect.forkChild(lookup.resolve, { startImmediately: true })
         const plugins = yield* Effect.forkChild(lookup.resolve, { startImmediately: true })
@@ -131,6 +133,7 @@ test.each([
   { platform: "darwin", packaged: true, bundled: false },
 ] as const)("plugin CLI on $platform (packaged=$packaged) selects the correct executable", async (build) => {
   const resources = await mkdtemp(path.join(os.tmpdir(), "desktop-cli-"))
+
   try {
     await Bun.write(path.join(resources, "jollicode-cli.version"), "2.4.3\n")
     const binary = path.join(resources, "opencode-cli.exe")
