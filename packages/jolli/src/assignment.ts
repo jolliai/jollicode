@@ -465,7 +465,10 @@ function handedInChatOf(
   const own = others
     ? undefined
     : part.attempts.find((attempt) => attempt.id === chat.attemptId && isOwnAttempt(attempt, viewerId))
+  const project = !others && chat.project ? projectLine(chat.project) : ""
   return {
+    ...(others && { othersSession: true as const }),
+    ...(project && { project }),
     sessionID: own?.conversationId ?? null,
     attemptId: chat.attemptId,
     throughSeq: chat.throughSeq,
@@ -905,30 +908,25 @@ export function submitChatsLines(
  * member's, so none is left out and there is nothing more to say of the sessions shared with the group.
  *
  * ⚠ IT SAYS SO OF THE CHATS NEVER HANDED IN OR SHARED. The student approves all of them going to their teacher, a
- * classmate's too, each named with what it holds. The project this chat reports goes in with it.
+ * classmate's too, each named with what it holds. Each of the student's own chats includes its project when available.
  */
 export function submitEveryChatLines(
   preview: SubmitChatsPreview,
-  part: Pick<StudentAssignmentAgentPart, "attempts">,
-  sessionID: string,
+  _part: Pick<StudentAssignmentAgentPart, "attempts">,
+  _sessionID: string,
   locale?: string,
 ): string[] {
-  const attempt = part.attempts.find((item) => item.conversationId === sessionID)
-  const project = preview.chats.find((chat) => chat.attemptId === attempt?.id)?.project
   const lines = [
     headingLine(preview, locale),
     everyChatLine(preview.chats.length, preview.group !== undefined),
-    ...preview.chats.map((chat) => chatAsItStandsLine(chat, locale)),
+    ...preview.chats.flatMap((chat) => {
+      const project = !chat.othersSession && chat.project ? projectLine(chat.project) : ""
+      return [chatAsItStandsLine(chat, locale), ...(project ? [`- Its project: ${project}`] : [])]
+    }),
     preview.includes.transcript
       ? "Your teacher can read each chat up to now."
       : "This task doesn't ask for the chats' transcripts.",
     ...(preview.includes.summary ? ["An AI summary of each chat is made after you submit."] : []),
-    ...(project
-      ? [
-          `This chat's project: ${projectLine(project)}`,
-          ...project.commits.map((commit) => `${commit.shortSha}  ${commit.subject}`),
-        ]
-      : []),
     ...handInGroupLines({ group: preview.group, sharedSessions: preview.sharedSessions }),
   ].map(clip)
   return preview.reflection === null ? lines : [...lines, `Reflection: “${preview.reflection}”`]
@@ -1057,13 +1055,10 @@ export function turnInLines(
         if (task.everyChat)
           return [
             `${name} · submitted with this turn-in. ${everyChatLine(chats.length, group)}`,
-            ...chats.map((chat) =>
-              // Only a classmate's own chat comes without a session of the viewer's; its title is never sent.
-              chatAsItStandsLine(
-                { ...chat, othersSession: group && chat.sessionID === null, ownerName: chat.byName },
-                locale,
-              ),
-            ),
+            ...chats.flatMap((chat) => [
+              chatAsItStandsLine({ ...chat, ownerName: chat.byName }, locale),
+              ...(!chat.othersSession && chat.project ? [`  Its project: ${chat.project}`] : []),
+            ]),
             ...(group ? [GROUP_CHAT_GOES_WITH] : []),
           ]
         const shared = new Set(task.sharedCards?.map((card) => card.sessionID))
@@ -1078,7 +1073,6 @@ export function turnInLines(
                   ...chat,
                   newerMessages: chat.newerMessages && chat.newerMessages - asking,
                   // Only a classmate's own chat keeps its counts to itself.
-                  othersSession: chat.messageCount === null,
                   ownerName: chat.byName,
                 },
                 isShared,

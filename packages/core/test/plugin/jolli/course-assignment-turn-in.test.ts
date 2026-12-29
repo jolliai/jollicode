@@ -1,3 +1,4 @@
+import type { HandedInProject } from "@opencode/jolli/gateway-wire"
 import { describe, expect, test } from "bun:test"
 import { ASKING_LEFT_OUT, projectAssignment, type turnInHandIn } from "@opencode/jolli/assignment"
 import { Credential } from "@opencode/schema/credential"
@@ -306,7 +307,14 @@ test("of two task sessions that ask at once, the one approved second is told the
 
 // A task that takes several chats is submitted by the turn-in itself, with the chats as they were handed in.
 function severalChats(
-  chats: { attemptId: number; throughSeq: number; messageCount?: number; newerMessages?: number; title?: string }[],
+  chats: {
+    attemptId: number
+    throughSeq: number
+    messageCount?: number
+    newerMessages?: number
+    title?: string
+    project?: HandedInProject
+  }[],
 ): StudentAssignment {
   const base = assignment("2026-10-21T10:00:00Z")
   const part = base.parts[0]
@@ -468,7 +476,20 @@ test("a task that takes every chat is submitted with each as the confirmation sh
       Effect.gen(function* () {
         const turnIn = yield* setup.make
         const first = yield* turnIn.status(selection, read(setup.gateway.current))
-        setup.gateway.current = everyChat([{ attemptId: 2, throughSeq: 20, messageCount: 4, title: "Fix delete" }])
+        setup.gateway.current = everyChat([
+          {
+            attemptId: 2,
+            throughSeq: 20,
+            messageCount: 4,
+            title: "Fix delete",
+            project: {
+              remoteUrl: null,
+              branch: "main",
+              commits: [],
+              pullRequests: [{ url: "https://example.com/1", number: 1 }],
+            },
+          },
+        ])
         const renamed = yield* turnIn.status(selection, read(setup.gateway.current))
         // The chat goes on: the header's poll reads it while the first preview is open, and it moves again before the reply.
         setup.gateway.current = everyChat([{ attemptId: 2, throughSeq: 26, messageCount: 6 }])
