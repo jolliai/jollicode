@@ -208,7 +208,7 @@ describe("jolliMcpFetch", () => {
         asked: 0,
         scope: () => {
           lookup.asked += 1
-          return org
+          return { org }
         },
       }
       return lookup
@@ -267,4 +267,17 @@ describe("jolliMcpFetch", () => {
       expect(transport.sent.map(scopeHeaders)).toEqual([{ scope: "1", tenant: "previous", org: "class" }])
     })
   })
+})
+
+test("only session-bound requests carry the three host bindings, including the renewed request", async () => {
+  const headers = { "X-Jolli-Conversation-Id": "other", "x-jolli-space-id": "999", "x-jolli-assistant-id": "999" }
+  const transport = recorder([200, 401, 200])
+  await jolliMcpFetch(credential(), unscoped, transport.send)(SERVER, { headers })
+  const binding = { sessionID: "ses_course", courseId: 7, assistantId: 8 }
+  await jolliMcpFetch(credential(), () => ({ org: undefined, binding }), transport.send)(SERVER, { headers })
+  expect(transport.sent.map((sent) => Object.keys(headers).map((name) => sent.get(name)))).toEqual([
+    [null, null, null],
+    ["ses_course", "7", "8"],
+    ["ses_course", "7", "8"],
+  ])
 })

@@ -9,6 +9,28 @@ import { JolliSources } from "./sources.js"
 export const COURSE_TOOL_IDS = new Set<string>(JolliSources.COURSE_TOOLS)
 export const ACCOUNT_TOOLS = [`${JolliSources.COURSE_TOOL_PREFIX}list_user_attachments`] as const
 export const ACCOUNT_TOOL_IDS = new Set<string>(ACCOUNT_TOOLS)
+// Keep the names in sync with jolliedu common/src/util/ConnectorToolNames.ts.
+const connectors = new Set([
+  "google_calendar_list_events",
+  "google_calendar_find_free_time",
+  "google_gmail_search_threads",
+  "google_gmail_read_message",
+  "google_gmail_read_thread",
+  "google_drive_search_files",
+  "google_drive_read_file",
+  "google_drive_read_picked_file",
+  "google_drive_list_picked_folder",
+])
+
+export function shared(name: string) {
+  const action = JolliSources.COURSE_TOOL_PREFIX + name
+  return COURSE_TOOL_IDS.has(action) || ACCOUNT_TOOL_IDS.has(action)
+}
+
+export function connector(name: string) {
+  return connectors.has(name)
+}
+
 export const LIST_TOOL_IDS = new Set([
   JolliSources.ASSIGNMENT_LIST_TOOL,
   JolliSources.MATERIAL_LIST_TOOL,

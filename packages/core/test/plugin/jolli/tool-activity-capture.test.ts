@@ -1,3 +1,4 @@
+import { AbsolutePath } from "@opencode/core/schema"
 import { describe, expect } from "bun:test"
 import { Context, Deferred, Effect, Layer, Scope } from "effect"
 import { TestClock } from "effect/testing"
@@ -13,6 +14,8 @@ import { Permission } from "../../../src/permission.js"
 import { Tool } from "../../../src/tool.js"
 import { QuestionTool } from "../../../src/tool/plugin/question.js"
 import type { AccountIdentity } from "../../../src/plugin/jolli/gateway-auth.js"
+import { SessionRequestContext } from "../../../src/session/request-context.js"
+import { JolliCourseToolPolicy } from "../../../src/plugin/jolli/course-tool-policy.js"
 import { JolliToolActivity } from "../../../src/plugin/jolli/tool-activity.js"
 import { JolliToolActivityCapture } from "../../../src/plugin/jolli/tool-activity-capture.js"
 import { JolliToolActivityQueue } from "../../../src/plugin/jolli/tool-activity-queue.js"
@@ -349,6 +352,33 @@ describe("capture from the tool execution lifecycle", () => {
         yield* fixture.capture.before(before("call_1", "github_search_code"))
         yield* fixture.capture.after(completed("call_1", "github_search_code"))
         expect((yield* sent(fixture, 1))[0]).toMatchObject({ kind: "mcp", mcpServer: "github", ref: "search_code" })
+      }),
+    ),
+  )
+
+  it.effect("uses the step directory to attribute connectors even after execution leaves that step", () =>
+    at((database) =>
+      Effect.gen(function* () {
+        const tool = "jolliedu_google_calendar_list_events"
+        const fixture = yield* setup(database, { calls: [["call_1", tool]] })
+        const envelope = {
+          kind: "primary" as const,
+          requestID: "request",
+          step: 0,
+          attempt: 0,
+          session: { id: SESSION, location: { directory: AbsolutePath.make(process.cwd()) } },
+          sources: [],
+        }
+        JolliCourseToolPolicy.remember(envelope, { allowed: new Set([tool]), connectors: new Set([tool]) })
+        yield* fixture.capture
+          .before(before("call_1", tool))
+          .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope))
+        yield* fixture.capture.after(completed("call_1", tool))
+        expect((yield* sent(fixture, 1))[0]).toMatchObject({
+          kind: "mcp",
+          mcpServer: "jolliedu",
+          ref: "google_calendar_list_events",
+        })
       }),
     ),
   )

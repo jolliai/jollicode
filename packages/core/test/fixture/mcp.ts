@@ -17,6 +17,7 @@ export const emptyMcp = Mcp.Service.of({
   attach: () => Effect.die("unused mcp.attach"),
   servedBy: () => Effect.undefined,
   relist: () => Effect.void,
+  sessionTools: () => Effect.succeed([]),
   tools: () => Effect.succeed([]),
   awaitStartup: () => Effect.void,
   callTool: () => Effect.die("unused mcp.callTool"),

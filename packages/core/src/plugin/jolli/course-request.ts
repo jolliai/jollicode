@@ -1,5 +1,6 @@
 export * as JolliCourseRequest from "./course-request.js"
 
+import { JolliCourseToolPolicy } from "./course-tool-policy.js"
 import {
   JOLLI_AGENT_TEXT_HEADER,
   JOLLI_INPUT_TEXT_HEADER,
@@ -610,10 +611,9 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
   const catalog = options.mcp ? yield* options.mcp.tools() : []
   // The Tool runtime imports this module through Code Mode; resolve its naming helpers after startup.
   const { McpTool } = yield* Effect.promise(() => import("../../tool/mcp.js"))
-  const mcp = JolliCourseToolRules.mcpReport(
-    offeredTools,
-    new Map(catalog.map((tool) => [McpTool.name(tool.server, tool.name), McpTool.namespace(tool.server)])),
-  )
+  const servers = new Map(catalog.map((tool) => [McpTool.name(tool.server, tool.name), McpTool.namespace(tool.server)]))
+  for (const name of JolliCourseToolPolicy.of(envelope)?.connectors ?? []) servers.set(name, "jolliedu")
+  const mcp = JolliCourseToolRules.mcpReport(offeredTools, servers)
   const lastAssistant = current.request.messages.findLast((message) => message.role === "assistant" && message.id)
   // Retries trim unfinished tool inputs. Only report calls retained in the prepared request.
   const calls = new Set(lastAssistant?.content.flatMap((part) => (part.type === "tool-call" ? [part.id] : [])))

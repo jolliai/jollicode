@@ -47,7 +47,9 @@ export function outlet(db: Database.Interface["db"], input: PermissionConstraint
     const permit = yield* JolliCourseToolPolicy.Current
     if (
       (JolliCourseToolRules.COURSE_TOOL_IDS.has(input.action) ||
-        JolliCourseToolRules.ACCOUNT_TOOL_IDS.has(input.action)) &&
+        JolliCourseToolRules.ACCOUNT_TOOL_IDS.has(input.action) ||
+        (input.action.startsWith("jolliedu_") &&
+          JolliCourseToolRules.connector(input.action.slice("jolliedu_".length)))) &&
       permit?.sessionID === input.sessionID &&
       permit.action === input.action &&
       (yield* permit.valid)

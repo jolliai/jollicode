@@ -1,5 +1,6 @@
 export * as SessionModelRequest from "./model-request.js"
 
+import { JolliCourseToolPolicy } from "../plugin/jolli/course-tool-policy.js"
 import { randomUUID } from "node:crypto"
 import { and, eq, inArray, sql } from "drizzle-orm"
 import { isJolliProviderId } from "@opencode/jolli/gateway-config"
@@ -492,6 +493,7 @@ export const layer = Layer.effect(
         SessionRequestContext.bindCommands(envelope, commandInputs)
       }
       const scope = { sessionID: session.id, agent: input.agent, model: model.ref, kind }
+      if (envelope) JolliCourseToolPolicy.inherit(input.tools, envelope)
       const tools = input.tools ?? {
         definitions: [],
         execute: () => new Tool.Error({ message: "Tools are not available for this request" }),
@@ -773,6 +775,7 @@ export const layer = Layer.effect(
                 if (courseTransport) {
                   SessionRequestContext.bindFeedback(identity, feedback)
                   SessionRequestContext.bindCommands(identity, commandInputs)
+                  JolliCourseToolPolicy.inherit(input.tools, identity)
                   SessionRequestContext.bindTexts(identity, inputTexts)
                   SessionRequestContext.bindHosts(identity, hostSources)
                 }

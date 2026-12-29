@@ -1,5 +1,6 @@
 export * as SessionContext from "./context.js"
 
+import { JolliCourseToolPolicy } from "../plugin/jolli/course-tool-policy.js"
 import { Model } from "../model.js"
 import { Permission } from "../permission.js"
 import { Context, Effect, Layer } from "effect"
@@ -196,7 +197,7 @@ const layer = Layer.effect(
       const submitTaskPlacement = (yield* courseTasks(sessionID)) ? placement.direct : placement.hidden
       HAND_IN_PERMISSIONS.forEach((name) => submitTaskPlacement.add(name))
       // JOLLI: course tools remain direct and share the permission gate's allowed set.
-      const coursePlacement = yield* courseTools.place(sessionID, placement)
+      const coursePlacement = yield* courseTools.place(sessionID, placement, mcpTools.session)
       yield* mcpTools.flush
       const tools = yield* registry.snapshot(policy, {
         services,
@@ -206,6 +207,7 @@ const layer = Layer.effect(
         ...(codeModeAgents ? { agents: Context.make(CodeModeAgents.Service, agentRunner) } : {}),
         tools: coursePlacement,
       })
+      JolliCourseToolPolicy.inherit(coursePlacement, tools)
       const cwd = yield* sessionCwd.current(session.id)
       const loaded = yield* Effect.all(
         {

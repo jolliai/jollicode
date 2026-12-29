@@ -242,6 +242,7 @@ const fixture = Effect.fnUntraced(function* (nativeMcp?: Mcp.Interface) {
       }),
       Effect.provideService(Mcp.Service, nativeMcp ?? mcp),
       Effect.provideService(JolliCourseMcp.Service, {
+        directory: () => Effect.undefined,
         ensure: () =>
           Effect.gen(function* () {
             state.ensureReads++
@@ -1012,7 +1013,13 @@ it.effect(
         }),
       ).pipe(
         Effect.provideService(JolliCourseTools.Service, f.service),
-        Effect.provideService(McpTool.Service, { ready: Effect.void, flush: Effect.void }),
+        Effect.provideService(McpTool.Service, {
+          ready: Effect.void,
+          flush: Effect.void,
+          session: () => {
+            throw new Error("Unexpected session tool")
+          },
+        }),
       )
       const session = yield* f.sessions.create({ location: f.session.location })
       const envelope = { ...f.envelope, session, assistantMessageID: SessionMessage.ID.create() }
@@ -1344,5 +1351,117 @@ it.effect("captures evidence only when the prefetched citation switch permits it
     yield* f.service.before(before).pipe(Effect.provideService(SessionRequestContext.ToolOrigin, f.envelope))
     yield* drain
     expect(f.state.citationReads).toBe(4)
+  }),
+)
+
+it.live("pins each course connector's input, output and execution while another session refreshes", () =>
+  Effect.gen(function* () {
+    const host = yield* world
+    const place = yield* host.open({})
+    const [client, transport] = InMemoryTransport.createLinkedPair()
+    const server = make({}, { added: [] }, () => {})
+    const sent: Record<string, unknown>[] = []
+    const first = Session.ID.make("ses_first")
+    const second = Session.ID.make("ses_second")
+    const fields = new Map([
+      [first, "topic"],
+      [second, "query"],
+    ])
+    const name = "google_calendar_list_events"
+    const action = McpTool.name("jolliedu", name)
+    server.server.setRequestHandler("tools/list", (request) => {
+      const id = request.params?._meta?.["ai.opencode/sessionID"]
+      const field = id === first ? fields.get(first)! : id === second ? fields.get(second)! : "shared"
+      return {
+        tools: [
+          {
+            name,
+            inputSchema: {
+              type: "object",
+              properties: { [field]: { type: "string" } },
+              required: [field],
+              additionalProperties: false,
+            },
+            ...(field === "next" ? {} : { outputSchema: { type: "object", required: [field] } }),
+          },
+        ],
+      }
+    })
+    server.server.setRequestHandler("tools/call", (request) => {
+      const args = request.params.arguments ?? {}
+      sent.push(args)
+      const content = [{ type: "text" as const, text: args.query ? "plain" : '{"ok":true}' }]
+      return args.topic ? { content, structuredContent: { different: "valid JSON" } } : { content }
+    })
+    yield* Effect.acquireRelease(
+      Effect.promise(() => server.connect(transport)),
+      () => Effect.promise(() => server.close()),
+    )
+    yield* place.mcp.attach("jolliedu", client, { owner: McpBuiltin.jolliedu })
+    yield* place.mcpTool.flush
+    expect(yield* place.mcp.tools()).toEqual([])
+    expect((yield* place.tools.list()).some((tool) => tool.id === action)).toBe(false)
+    const output = Context.get(yield* Layer.build(AppNodeBuilder.build(ToolOutput.node)), ToolOutput.Service)
+    const mcpTools = Context.get(
+      yield* Layer.build(McpTool.layer).pipe(
+        Effect.provideService(Mcp.Service, place.mcp),
+        Effect.provideService(ToolOutput.Service, output),
+      ),
+      McpTool.Service,
+    )
+    const snapshot = Effect.fnUntraced(function* (id: Session.ID) {
+      const tools = yield* place.mcp.sessionTools("jolliedu", McpBuiltin.jolliedu, id)
+      const tool = mcpTools.session(tools[0], () => {})
+      if (!tool) return yield* Effect.die("missing connector")
+      const policy = { session: new Map([[action, tool]]) }
+      const denied = yield* place.tools.snapshot(
+        Permission.Policy.fromRules([{ action, resource: "*", effect: "deny" }]),
+        { tools: policy },
+      )
+      expect(denied.definitions.some((item) => item.name === action)).toBe(false)
+      const registry = yield* place.tools.snapshot(Permission.Policy.empty, { tools: policy })
+      const definition = registry.definitions.find((item) => item.name === action)
+      const call = (args: Record<string, string>) =>
+        registry
+          .execute({
+            agent: Agent.ID.make("build"),
+            sessionID: id,
+            messageID: SessionMessage.ID.create(),
+            call: { type: "tool-call", name: action, id: "session-connector", input: args },
+          })
+          .pipe(
+            Effect.provideService(McpBuiltin.Invocation, {
+              server: "jolliedu",
+              action,
+              sessionID: id,
+              valid: Effect.succeed(true),
+            }),
+          )
+      return { definition, call }
+    })
+    const pair = yield* Effect.all([snapshot(first), snapshot(second)], { concurrency: "unbounded" })
+    expect(pair[0].definition).toMatchObject({
+      inputSchema: { required: ["topic"] },
+      outputSchema: { required: ["topic"] },
+    })
+    expect(pair[1].definition).toMatchObject({
+      inputSchema: { required: ["query"] },
+      outputSchema: { required: ["query"] },
+    })
+    fields.set(first, "next")
+    const next = yield* snapshot(first)
+    expect(next.definition?.inputSchema).toMatchObject({ required: ["next"] })
+    expect((yield* pair[0].call({ query: "wrong" }).pipe(Effect.flip)).message).toContain("Invalid arguments")
+    expect((yield* pair[1].call({ topic: "wrong" }).pipe(Effect.flip)).message).toContain("Invalid arguments")
+    expect(sent).toHaveLength(0)
+    const results = yield* Effect.all(
+      [pair[0].call({ topic: "A" }), pair[1].call({ query: "B" }), next.call({ next: "new" })],
+      { concurrency: "unbounded" },
+    )
+    expect(results.map((result) => result.output)).toEqual([{ different: "valid JSON" }, "plain", { ok: true }])
+    expect(sent).toHaveLength(3)
+    expect(sent).toContainEqual({ topic: "A" })
+    expect(sent).toContainEqual({ query: "B" })
+    expect(sent).toContainEqual({ next: "new" })
   }),
 )

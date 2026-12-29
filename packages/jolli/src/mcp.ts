@@ -18,6 +18,11 @@ import { isJolliOriginAllowed } from "./origin.js"
 /** The server key the tenant's discovery answer uses, and so the prefix of every tool it contributes. */
 export const JOLLI_MCP_SERVER = "jolliedu"
 
+export interface JolliMcpScope {
+  readonly org: OrgScope | undefined
+  readonly binding?: { readonly sessionID: string; readonly courseId: number; readonly assistantId: number }
+}
+
 export interface JolliMcpAccess {
   readonly token: string
   /** Identifies this sign-in across token rotations. */
@@ -54,13 +59,20 @@ export interface JolliMcpCredential {
  */
 export function jolliMcpFetch(
   credential: JolliMcpCredential,
-  scope: () => OrgScope | undefined,
+  scope: () => JolliMcpScope | undefined,
   send: (input: string | URL, init?: RequestInit) => Promise<Response>,
 ) {
   return async function jolliMcpRequest(input: string | URL, init?: RequestInit): Promise<Response> {
     if (!isJolliOriginAllowed(input.toString())) return send(input, init)
-    const scopedHeaders = orgScopeHeaders(scope())
+    const target = scope()
+    const scopedHeaders = orgScopeHeaders(target?.org)
     const headers = new Headers(init?.headers)
+    for (const name of ["x-jolli-conversation-id", "x-jolli-space-id", "x-jolli-assistant-id"]) headers.delete(name)
+    if (target?.binding) {
+      headers.set("x-jolli-conversation-id", target.binding.sessionID)
+      headers.set("x-jolli-space-id", String(target.binding.courseId))
+      headers.set("x-jolli-assistant-id", String(target.binding.assistantId))
+    }
     headers.delete("x-jolli-org-scope")
     headers.delete("x-tenant-slug")
     headers.delete("x-org-slug")

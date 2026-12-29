@@ -250,7 +250,7 @@ export interface Connection {
   /** Display title from `serverInfo.title`, when the server provides one. */
   readonly title: string | undefined
   readonly instructions: string | undefined
-  readonly tools: () => Effect.Effect<Tool[], Error>
+  readonly tools: (sessionID?: Session.ID) => Effect.Effect<Tool[], Error>
   readonly prompts: () => Effect.Effect<Prompt[], Error>
   readonly resources: () => Effect.Effect<Resource[], Error>
   readonly resourceTemplates: () => Effect.Effect<ResourceTemplateType[], Error>
@@ -268,6 +268,9 @@ export interface Connection {
     input: {
       readonly name: string
       readonly args?: Record<string, unknown>
+      readonly definition?: Tool
+      readonly connectorCall?: string
+      readonly mismatch?: () => void
       readonly sessionID?: Session.ID
     } & PerRequest,
   ) => Effect.Effect<CallToolResult, Error>
@@ -335,6 +338,7 @@ export interface Attached {
 }
 
 export interface ConnectOptions {
+  readonly sharedTool?: (name: string) => boolean
   readonly server: string
   readonly target: McpTarget.Target | Attached
   /** Resolves a relative stdio `cwd` and is the default one, and is the root `roots/list` answers with. */
@@ -858,10 +862,14 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
       // checked definition instead, so modern Mcp-Param-* header mirroring still sees the input schema.
       // Tools are relisted on connect, list_changed and a stale header declaration; the SDK cache never
       // relisted an expired list before a call either.
-      tools: () =>
+      tools: (sessionID) =>
         advertised("tools")
           ? list("list MCP tools", (signal) =>
-              client.listTools(undefined, { ...catalog, cacheMode: "bypass", signal }),
+              client.listTools(sessionID ? { _meta: { "ai.opencode/sessionID": sessionID } } : undefined, {
+                ...catalog,
+                cacheMode: "bypass",
+                signal,
+              }),
             ).pipe(
               // Our SDK patch leaves the listed tools unchecked, so one malformed tool doesn't fail the
               // whole list; each is checked here and copied, dropping fields of the wrong type.
@@ -874,6 +882,7 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
                   }
                   if (!isRecord(tool)) return skip("not an object")
                   if (typeof tool.name !== "string" || tool.name === "") return skip("name is not a non-empty string")
+                  if (!sessionID && options.sharedTool && !options.sharedTool(tool.name)) return []
                   if (!isRecord(tool.inputSchema)) return skip("inputSchema is not an object")
                   if (tool.inputSchema.type !== undefined && tool.inputSchema.type !== "object")
                     return skip('inputSchema type is not "object"')
@@ -900,8 +909,10 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
                     },
                   ]
                 })
-                listed.clear()
-                for (const tool of tools) listed.set(tool.name, tool)
+                if (!sessionID) {
+                  listed.clear()
+                  for (const tool of tools) listed.set(tool.name, tool)
+                }
                 return Effect.forEach(
                   skipped,
                   (entry) => Effect.logWarning("skipping invalid MCP tool", { server, ...entry }),
@@ -948,7 +959,14 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
               {
                 name: input.name,
                 arguments: input.args ?? {},
-                ...(input.sessionID === undefined ? {} : { _meta: { "ai.opencode/sessionID": input.sessionID } }),
+                ...(input.sessionID === undefined
+                  ? {}
+                  : {
+                      _meta: {
+                        "ai.opencode/sessionID": input.sessionID,
+                        ...(input.connectorCall && { "ai.opencode/connectorCall": input.connectorCall }),
+                      },
+                    }),
               },
               {
                 signal: claim(signal, input),
@@ -962,7 +980,8 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
                 // SDK's output check: servers return results that miss or break their own schema (Zoom
                 // answers a 204 with nothing), and failing the call would report a completed action as failed.
                 toolDefinition: {
-                  ...(listed.get(input.name) ?? { name: input.name, inputSchema: { type: "object" } }),
+                  ...(input.definition ??
+                    listed.get(input.name) ?? { name: input.name, inputSchema: { type: "object" } }),
                   outputSchema: undefined,
                 } as CallToolRequestOptions["toolDefinition"],
               },
@@ -973,8 +992,15 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
         // so relist and retry once with the fresh definition.
         return call.pipe(
           Effect.catchIf(
-            (error) => connection.modern && error instanceof ProtocolError && error.code === HEADER_MISMATCH,
-            () => connection.tools().pipe(Effect.andThen(call)),
+            (error) =>
+              (connection.modern || !!input.definition) &&
+              error instanceof ProtocolError &&
+              error.code === HEADER_MISMATCH,
+            (error) => {
+              if (!input.definition) return connection.tools().pipe(Effect.andThen(call))
+              input.mismatch?.()
+              return Effect.fail(error)
+            },
           ),
           Effect.mapError(failure),
           Effect.tapError((error) => Effect.logWarning("failed to call MCP tool", { server, error: error.message })),

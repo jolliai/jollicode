@@ -110,6 +110,7 @@ const fixture = Effect.gen(function* () {
     token: string | null
     tenant: string | null
     org: string | null
+    binding: (string | null)[]
     body?: Record<string, unknown>
   }> = []
   server.intercept((req, body) => {
@@ -118,6 +119,9 @@ const fixture = Effect.gen(function* () {
       token: req.headers.get("authorization"),
       tenant: req.headers.get("x-tenant-slug"),
       org: req.headers.get("x-org-slug"),
+      binding: ["x-jolli-conversation-id", "x-jolli-space-id", "x-jolli-assistant-id"].map((key) =>
+        req.headers.get(key),
+      ),
       body,
     })
     if (new URL(req.url).pathname === "/api/jollicode/mcp-config")
@@ -144,13 +148,36 @@ const fixture = Effect.gen(function* () {
         server: String(input.server),
         action: `${input.server}_${input.name}`,
         sessionID: input.sessionID ?? Session.ID.make("ses_missing"),
+        directory:
+          input.definition && input.sessionID
+            ? JolliCourseMcp.directoryKey(expected, input.sessionID, {
+                courseId: "school:math:7",
+                assistantId: "school:math:8",
+              })
+            : undefined,
         valid: auth.assertCurrent(expected).pipe(
           Effect.as(true),
           Effect.orElseSucceed(() => false),
         ),
       }),
     )
-  return { host, place, server, catalog, state, request, auth, store, owners, calls, http, send, attach, call }
+  return {
+    host,
+    place,
+    server,
+    catalog,
+    state,
+    request,
+    auth,
+    store,
+    owners,
+    calls,
+    http,
+    send,
+    attach,
+    call,
+    sessions,
+  }
 })
 
 describe("Jolli course MCP connection", () => {
@@ -176,6 +203,11 @@ describe("Jolli course MCP connection", () => {
             args,
           })
           const calls = f.calls.filter((call) => call.method === "tools/call")
+          expect(calls.map((call) => call.binding)).toEqual([
+            [null, null, null],
+            ["ses_a", "7", "8"],
+          ])
+          expect(JSON.stringify(calls)).not.toContain("ai.opencode/sessionID")
           expect(calls.map((call) => call.org)).toEqual([null, "math"])
           expect(calls.map((call) => call.tenant)).toEqual([tenantSlug ?? null, "school"])
           expect(
@@ -850,3 +882,162 @@ describe("Jolli course MCP connection", () => {
     }),
   )
 })
+
+it.live("isolates connector definitions from shared discovery and parallel course sessions", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture
+    const name = "google_calendar_list_events"
+    const builtins = [
+      ...JolliSources.COURSE_TOOLS.map((name) => name.slice("jolliedu_".length)),
+      "list_user_attachments",
+    ]
+    const fields = new Map([
+      ["ses_a", "topic"],
+      ["ses_b", "query"],
+    ])
+    let unavailable = false
+    f.server.intercept((request, body) => {
+      if (body?.method !== "tools/list") return
+      if (unavailable && request.headers.get("x-jolli-conversation-id") === "ses_a")
+        return new Response(null, { status: 503 })
+      const field = fields.get(request.headers.get("x-jolli-conversation-id") ?? "") ?? "shared"
+      const tools = [
+        ...[...builtins, "workflow_start", "read_attachment", "unknown_future_tool"].map((name) => ({
+          name,
+          inputSchema: { type: "object" },
+        })),
+        {
+          name,
+          inputSchema: { type: "object", properties: { [field]: { type: "string" } }, required: [field] },
+          outputSchema: { type: "object", required: [field] },
+        },
+      ]
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: { tools } })
+    })
+    const service = yield* JolliCourseMcp.make({
+      ...f,
+      host: { catalog: f.catalog, options: { mode: "cli" } },
+      mcp: f.place.mcp,
+      bus: f.host.bus,
+      flags: { enabled: () => Effect.succeed(true) },
+    })
+    const a = Session.ID.make("ses_a")
+    const b = Session.ID.make("ses_b")
+    yield* service.ensure(a)
+    const shared = yield* f.place.mcp.tools()
+    expect(shared.map((tool) => tool.name).sort()).toEqual(builtins.toSorted())
+    const both = Effect.all([service.directory(a), service.directory(b)], { concurrency: "unbounded" })
+    const initial = yield* both
+    expect(
+      initial.map((entry) =>
+        entry?.tools.map((tool) => [tool.name, tool.inputSchema.required, tool.outputSchema?.required]),
+      ),
+    ).toEqual([[[name, ["topic"], ["topic"]]], [[name, ["query"], ["query"]]]])
+    const scoped = () => f.calls.filter((call) => call.method === "tools/list" && call.binding[0])
+    expect(
+      scoped()
+        .map((call) => call.binding)
+        .sort(),
+    ).toEqual([
+      ["ses_a", "7", "8"],
+      ["ses_b", "7", "8"],
+    ])
+    expect(JSON.stringify(scoped())).not.toContain("ai.opencode/sessionID")
+    expect(yield* service.directory(Session.ID.make("ses_ordinary"))).toBeUndefined()
+    yield* both
+    expect(scoped()).toHaveLength(2)
+    fields.set("ses_a", "updated")
+    initial[0]?.invalidate()
+    const fresh = yield* both
+    expect(fresh[0]?.tools[0].inputSchema.required).toEqual(["updated"])
+    expect(initial[0]?.tools[0].inputSchema.required).toEqual(["topic"])
+    expect(fresh[1]?.tools).toBe(initial[1]?.tools)
+    expect(scoped()).toHaveLength(3)
+    f.sessions.set("ses_a", session("ses_a", "science"))
+    yield* service.directory(a)
+    expect(scoped().at(-1)?.org).toBe("science")
+    expect(scoped()).toHaveLength(4)
+    expect((yield* f.place.mcp.tools())[0]).toBe(shared[0])
+    yield* f.place.mcp.relist("jolliedu", McpBuiltin.jolliedu)
+    expect((yield* f.place.mcp.tools()).map((tool) => tool.name)).toEqual(shared.map((tool) => tool.name))
+    expect(
+      f.calls
+        .filter((call) => call.method === "tools/list" && !call.binding[0])
+        .every((call) => call.binding.every((value) => value === null)),
+    ).toBe(true)
+    unavailable = true
+    f.sessions.set("ses_a", session("ses_a", "math"))
+    expect(yield* service.directory(a)).toBeUndefined()
+    expect((yield* service.directory(b))?.tools).toBe(initial[1]?.tools)
+  }),
+)
+
+it.effect("expires a session directory, backs off retries and refreshes only the mismatched session", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture
+    const name = "google_drive_search_files"
+    const a = Session.ID.make("ses_a")
+    const b = Session.ID.make("ses_b")
+    const requests: string[] = []
+    let failed = false
+    f.server.intercept((request, body) => {
+      const id = request.headers.get("x-jolli-conversation-id")
+      if (!id || !body) return
+      if (body.method === "tools/call")
+        return Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32020, message: "Header mismatch" } })
+      if (body.method !== "tools/list") return
+      requests.push(id)
+      if (failed)
+        return Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32603, message: "Directory unavailable" } })
+      return Response.json({
+        jsonrpc: "2.0",
+        id: body.id,
+        result: { tools: [{ name, inputSchema: { type: "object" } }] },
+      })
+    })
+    const service = yield* JolliCourseMcp.make({
+      ...f,
+      host: { catalog: f.catalog, options: { mode: "cli" } },
+      mcp: f.place.mcp,
+      bus: f.host.bus,
+      flags: { enabled: () => Effect.succeed(true) },
+    })
+    yield* service.ensure(a)
+    const first = yield* service.directory(a)
+    if (!first?.tools.length) return yield* Effect.die("Missing initial directory")
+    const other = yield* service.directory(b)
+    const calls = f.server.seen.calls.length
+    yield* f.call({ server: "jolliedu", name, sessionID: a }).pipe(Effect.flip)
+    expect(f.server.seen.calls).toHaveLength(calls)
+    const lists = f.server.seen.lists
+    const rejected = yield* f
+      .call({ server: "jolliedu", name, sessionID: a, definition: first.tools[0], mismatch: first.invalidate })
+      .pipe(Effect.flip)
+    expect(rejected.message).toContain("Header mismatch")
+    expect(f.server.seen.lists).toBe(lists)
+    expect((yield* service.directory(b))?.tools).toBe(other?.tools)
+    const refreshed = yield* service.directory(a)
+    expect(refreshed?.tools).not.toBe(first.tools)
+    expect(requests).toEqual([a, b, a])
+    failed = true
+    yield* TestClock.adjust("29 seconds")
+    expect((yield* service.directory(a))?.tools).toBe(refreshed?.tools)
+    expect(requests).toHaveLength(3)
+    yield* TestClock.adjust("1 second")
+    expect((yield* service.directory(a))?.tools).toBe(refreshed?.tools)
+    expect(requests).toHaveLength(4)
+    yield* TestClock.adjust("2999 millis")
+    yield* service.directory(a)
+    expect(requests).toHaveLength(4)
+    yield* TestClock.adjust("1 millis")
+    yield* service.directory(a)
+    expect(requests).toHaveLength(5)
+    yield* TestClock.adjust("87 seconds")
+    expect(yield* service.directory(a)).toBeUndefined()
+    failed = false
+    yield* TestClock.adjust("3 seconds")
+    expect((yield* service.directory(a))?.tools[0].name).toBe(name)
+    f.state.identity = undefined
+    expect(yield* service.directory(a)).toBeUndefined()
+  }),
+)
