@@ -24,7 +24,22 @@ import type { AccountIdentity, ManagedGatewayAuth } from "./gateway-auth.js"
 import { JolliSessionBinding } from "./session-binding.js"
 import { JolliTransport } from "./transport.js"
 
+export interface Directory {
+  readonly tools: readonly Mcp.Tool[]
+  readonly key: string
+  readonly invalidate: () => void
+}
+
+export function directoryKey(
+  identity: AccountIdentity,
+  sessionID: Session.ID,
+  selection: { readonly courseId: string; readonly assistantId: string },
+) {
+  return JSON.stringify([JolliCredentialLifecycle.key(identity), sessionID, selection.courseId, selection.assistantId])
+}
+
 export interface Interface {
+  readonly directory: (sessionID: Session.ID) => Effect.Effect<Directory | undefined>
   readonly ensure: (sessionID: Session.ID) => Effect.Effect<void>
   readonly owned: Effect.Effect<boolean>
   readonly relist: Effect.Effect<void>
@@ -39,17 +54,8 @@ const decodeEntry = Schema.decodeUnknownOption(
     headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   }),
 )
-const decodeRpc = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      method: Schema.optionalKey(Schema.String),
-      params: Schema.optionalKey(Schema.Unknown),
-    }),
-  ),
-)
-const decodeCall = Schema.decodeUnknownOption(
-  Schema.Struct({ name: Schema.String, _meta: Schema.Record(Schema.String, Schema.Unknown) }),
-)
+const decodeRpc = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
+const record = Schema.is(Schema.Record(Schema.String, Schema.Unknown))
 const decodeSession = Schema.decodeUnknownOption(Session.ID)
 
 /** One startup deadline and refusal recovery, with stale data used only for transient failures. */
@@ -127,23 +133,40 @@ export const transportFetch = Effect.fn("JolliCourseMcp.transportFetch")(functio
       return yield* Effect.fail(new Error("The Jolli MCP credential changed"))
   })
   return async (url: string | URL, init?: RequestInit) => {
+    const rpc =
+      init?.method === "POST" && typeof init.body === "string" ? Option.getOrUndefined(decodeRpc(init.body)) : undefined
+    const method = record(rpc) ? rpc.method : undefined
+    const params = record(rpc) && record(rpc.params) ? rpc.params : undefined
+    const meta = record(params?._meta) ? params._meta : undefined
+    const sessionID = Option.getOrUndefined(decodeSession(meta?.["ai.opencode/sessionID"]))
     const scope = await run(
       Effect.gen(function* () {
         yield* current
-        if (init?.method !== "POST" || typeof init.body !== "string") return undefined
-        const rpc = Option.getOrUndefined(decodeRpc(init.body))
-        if (rpc?.method !== "tools/call") return undefined
-        const params = Option.getOrUndefined(decodeCall(rpc.params))
-        const sessionID = Option.getOrUndefined(decodeSession(params?._meta["ai.opencode/sessionID"]))
+        if (method !== "tools/call" && method !== "tools/list") return undefined
+        if (method === "tools/list" && meta?.["ai.opencode/sessionID"] === undefined) return undefined
         if (!sessionID) return yield* Effect.fail(new Error("Jolli MCP requires a valid Session"))
-        const action = `${JOLLI_MCP_SERVER}_${params?.name}`
-        if (!JolliCourseToolRules.COURSE_TOOL_IDS.has(action) && !JolliCourseToolRules.ACCOUNT_TOOL_IDS.has(action))
+        const name = typeof params?.name === "string" ? params.name : ""
+        const action = `${JOLLI_MCP_SERVER}_${name}`
+        if (method === "tools/call" && !JolliCourseToolRules.shared(name) && !JolliCourseToolRules.connector(name))
           return yield* Effect.fail(new Error("Jolli MCP tool is not allowed"))
         const binding = yield* JolliSessionBinding.read(input.store, sessionID)
         if (binding.type === "course") {
           if (!(yield* input.owners.allows(sessionID, input.identity)))
             return yield* Effect.fail(new Error("Jolli MCP requires the Session's owning account"))
-          return binding.target.org
+          if (
+            method === "tools/call" &&
+            JolliCourseToolRules.connector(name) &&
+            !McpBuiltin.permits(
+              meta?.["ai.opencode/connectorCall"],
+              action,
+              directoryKey(input.identity, sessionID, binding.selection),
+            )
+          )
+            return yield* Effect.fail(new Error("No active connector permission for this course"))
+          return {
+            org: binding.target.org,
+            binding: { sessionID, courseId: binding.target.courseId, assistantId: binding.target.assistantId },
+          }
         }
         if (binding.type === "ordinary" && JolliCourseToolRules.ACCOUNT_TOOL_IDS.has(action)) return undefined
         return yield* Effect.fail(new Error("Jolli MCP requires a valid tool binding"))
@@ -156,7 +179,7 @@ export const transportFetch = Effect.fn("JolliCourseMcp.transportFetch")(functio
           run(
             Effect.gen(function* () {
               yield* current
-              const authenticated = yield* input.auth.request(scope)
+              const authenticated = yield* input.auth.request(scope?.org)
               if (
                 !authenticated ||
                 JolliCredentialLifecycle.key(authenticated.identity) !== JolliCredentialLifecycle.key(input.identity)
@@ -185,7 +208,24 @@ export const transportFetch = Effect.fn("JolliCourseMcp.transportFetch")(functio
       () => scope,
       (destination, request) => input.send(destination, { ...request, redirect: "error" }),
     )
-    const response = await fetch(url, init)
+    const outbound =
+      meta && sessionID && record(rpc)
+        ? {
+            ...init,
+            body: JSON.stringify({
+              ...rpc,
+              params: {
+                ...params,
+                _meta: Object.fromEntries(
+                  Object.entries(meta).filter(
+                    ([name]) => name !== "ai.opencode/sessionID" && name !== "ai.opencode/connectorCall",
+                  ),
+                ),
+              },
+            }),
+          }
+        : init
+    const response = await fetch(url, outbound)
     const valid = await run(current.pipe(Effect.exit))
     if (Exit.isFailure(valid)) {
       await response.body?.cancel()
@@ -214,7 +254,7 @@ export const layer = Layer.effect(
 export const make = Effect.fn("JolliCourseMcp.make")(function* (input: {
   readonly auth: ManagedGatewayAuth
   readonly host: Pick<Context.Service.Shape<typeof JolliHost.Service>, "catalog" | "options">
-  readonly mcp: Pick<Mcp.Interface, "attach" | "servedBy" | "relist" | "tools">
+  readonly mcp: Pick<Mcp.Interface, "attach" | "servedBy" | "relist" | "tools" | "sessionTools">
   readonly store: Pick<SessionStore.Interface, "get">
   readonly owners: Pick<Context.Service.Shape<typeof JolliCourseOwner.Service>, "allows">
   readonly flags: Pick<Flag.Interface, "enabled">
@@ -232,7 +272,81 @@ export const make = Effect.fn("JolliCourseMcp.make")(function* (input: {
     listed: number
   } = { started: -Infinity, listed: -Infinity }
   const owned = input.mcp.servedBy(JOLLI_MCP_SERVER).pipe(Effect.map((owner) => owner === McpBuiltin.jolliedu))
+  type Entry = {
+    key: string
+    refreshed: number
+    retry: number
+    tools: readonly Mcp.Tool[]
+    pending?: Effect.Effect<Directory | undefined>
+  }
+  const directories = new Map<Session.ID, Entry>()
+  const directory = Effect.fn("JolliCourseMcp.directory")(function* (sessionID: Session.ID) {
+    const identity = yield* input.auth.current().pipe(Effect.orElseSucceed(() => undefined))
+    const binding = yield* JolliSessionBinding.read(input.store, sessionID)
+    if (
+      !identity ||
+      binding.type !== "course" ||
+      !(yield* owned) ||
+      !(yield* input.owners.allows(sessionID, identity))
+    ) {
+      directories.delete(sessionID)
+      return
+    }
+    const key = directoryKey(identity, sessionID, binding.selection)
+    const previous = directories.get(sessionID)
+    const entry: Entry = previous?.key === key ? previous : { key, refreshed: -Infinity, retry: -Infinity, tools: [] }
+    directories.delete(sessionID)
+    directories.set(sessionID, entry)
+    if (directories.size > 256) {
+      const oldest = directories.keys().next()
+      if (!oldest.done) directories.delete(oldest.value)
+    }
+    const view = (now: number): Directory | undefined => {
+      if (directories.get(sessionID) !== entry || now - entry.refreshed >= 120_000) return
+      const tools = entry.tools
+      return {
+        key,
+        tools,
+        invalidate: () => {
+          if (directories.get(sessionID) === entry && entry.tools === tools) directories.delete(sessionID)
+        },
+      }
+    }
+    const now = yield* Clock.currentTimeMillis
+    if (now < entry.retry) return view(now)
+    if (entry.pending) return yield* entry.pending
+    const read = Effect.gen(function* () {
+      const listing = yield* input.mcp
+        .sessionTools(JOLLI_MCP_SERVER, McpBuiltin.jolliedu, sessionID)
+        .pipe(Effect.timeout("5 seconds"), Effect.option)
+      const current = yield* JolliSessionBinding.read(input.store, sessionID)
+      const account = yield* input.auth.current().pipe(Effect.orElseSucceed(() => undefined))
+      if (
+        !account ||
+        current.type !== "course" ||
+        directoryKey(account, sessionID, current.selection) !== key ||
+        !(yield* input.owners.allows(sessionID, account))
+      )
+        return
+      const completed = yield* Clock.currentTimeMillis
+      entry.retry = completed + (Option.isSome(listing) ? 30_000 : 3_000)
+      if (Option.isSome(listing)) {
+        entry.tools = listing.value.filter((tool) => JolliCourseToolRules.connector(tool.name))
+        entry.refreshed = completed
+      }
+      return view(completed)
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          entry.pending = undefined
+        }),
+      ),
+    )
+    entry.pending = yield* Effect.cached(read)
+    return yield* entry.pending
+  })
   const close = Effect.gen(function* () {
+    directories.clear()
     const previous = state.scope
     state.scope = undefined
     state.attempt = undefined
@@ -307,6 +421,7 @@ export const make = Effect.fn("JolliCourseMcp.make")(function* (input: {
   yield* JolliCredentialLifecycle.watch(input.auth, input.bus, () => prepare.pipe(Effect.asVoid))
   yield* prepare.pipe(Effect.repeat(Schedule.spaced("30 seconds")), Effect.forkScoped({ startImmediately: true }))
   return Service.of({
+    directory,
     owned,
     relist,
     ensure: (sessionID) =>

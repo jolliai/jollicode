@@ -54,6 +54,7 @@ import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { SubagentCompletion } from "@opencode/core/session/subagent-completion"
 import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
 import { SkillTool } from "@opencode/core/tool/plugin/skill"
+import { JolliCourseToolPolicy } from "@opencode/core/plugin/jolli/course-tool-policy"
 import { JolliCourseRequest } from "@opencode/core/plugin/jolli/course-request"
 import { actualModel, proposal } from "@opencode/core/plugin/jolli/course-model-switch"
 import { pendingStudent } from "@opencode/core/plugin/jolli/course-turn"
@@ -750,8 +751,10 @@ it.effect(
         expect(sent).toHaveLength(sentBeforeIsolationCheck)
         isolated = true
         if (fixture.protocol === "anthropic") yield* verifyUnsignedCourseHistory(input, requests, client, sent)
+        const connector = "jolliedu_google_calendar_list_events"
         for (const telemetry of [
           ...[
+            [connector],
             [JolliSources.MEMBERS_TOOL],
             JolliCourseToolRules.ACCOUNT_TOOLS,
             [JolliSources.MEMBERS_TOOL, ...JolliCourseToolRules.ACCOUNT_TOOLS],
@@ -770,20 +773,19 @@ it.effect(
             overrides: "github_enterprise_list=github,plan_exit=",
           },
         ]) {
-          const withMcp = yield* requests.primary({
-            ...input,
-            tools: {
-              definitions: telemetry.names.map(
-                (name) =>
-                  new ToolDefinition({
-                    name,
-                    description: "Jolli tool",
-                    inputSchema: { type: "object", properties: {} },
-                  }),
-              ),
-              execute: () => Effect.die("No tool calls in this wire fixture"),
-            },
-          })
+          const tools = {
+            definitions: telemetry.names.map(
+              (name) =>
+                new ToolDefinition({
+                  name,
+                  description: "Jolli tool",
+                  inputSchema: { type: "object", properties: {} },
+                }),
+            ),
+            execute: () => Effect.die("No tool calls in this wire fixture"),
+          }
+          JolliCourseToolPolicy.remember(tools, { allowed: new Set(telemetry.names), connectors: new Set([connector]) })
+          const withMcp = yield* requests.primary({ ...input, tools })
           expect((yield* client.generate(withMcp.request, withMcp.options).pipe(Effect.flip)).message).toContain("403")
           const wire = sent.pop()
           expect(wire?.headers["x-jolli-mcp-servers"]).toBe(telemetry.servers)

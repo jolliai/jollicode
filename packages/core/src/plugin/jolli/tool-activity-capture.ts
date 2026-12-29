@@ -1,5 +1,6 @@
 export * as JolliToolActivityCapture from "./tool-activity-capture.js"
 
+import { JolliCourseToolPolicy } from "./course-tool-policy.js"
 import { randomUUID } from "node:crypto"
 import { JolliToolActivityEvent } from "@opencode/jolli/tool-activity-event"
 import type { OrgScope } from "@opencode/jolli/org-scoped-id"
@@ -63,6 +64,7 @@ export interface Asks {
 }
 
 interface Open {
+  readonly connector: boolean
   readonly executionId: string
   readonly capture: JolliToolActivity.Capture
   readonly sessionID: Session.ID
@@ -136,7 +138,7 @@ export function make(options: Options) {
         requestId: record.requestId,
         toolIndex: record.requestId === null || ordinal === undefined || ordinal < 0 ? null : ordinal,
         // A skill or subagent name is the model's own text, so no `ref` is sent for one.
-        ...JolliToolActivityEvent.catalog(record.tool, servers.get(record.tool), null),
+        ...JolliToolActivityEvent.catalog(record.tool, record.connector ? "jolliedu" : servers.get(record.tool), null),
         initiator: "agent",
         status: outcome.status,
         executed: outcome.status === "denied" ? false : executed,
@@ -169,7 +171,9 @@ export function make(options: Options) {
           if (org === false) return
           const captured = yield* options.activity.capture(org)
           if (!captured) return
+          const step = JolliCourseToolPolicy.of(yield* SessionRequestContext.ToolOrigin)
           const record: Open = {
+            connector: step?.connectors.has(event.tool) ?? false,
             executionId: randomUUID(),
             capture: captured,
             sessionID: event.sessionID,

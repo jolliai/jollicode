@@ -50,6 +50,7 @@ import { McpConnection } from "./connection.js"
 import type { McpError } from "./errors.js"
 import { McpPool } from "./pool.js"
 import { McpTarget } from "./target.js"
+import { JolliCourseToolRules } from "@opencode/jolli/course-tools"
 import { McpBuiltin } from "./builtin.js"
 
 export const ServerName = Schema.String.pipe(Schema.brand("MCP.ServerName"))
@@ -324,7 +325,10 @@ export interface Interface extends State.Transformable<Editor> {
    * window ends. Servers past their window never wait.
    */
   readonly awaitStartup: () => Effect.Effect<void>
+  readonly sessionTools: (server: string, owner: object, sessionID: Session.ID) => Effect.Effect<Tool[], Error>
   readonly callTool: (input: {
+    readonly definition?: McpClient.Tool
+    readonly mismatch?: () => void
     readonly server: ServerName | string
     readonly name: string
     readonly args?: Record<string, unknown>
@@ -1051,6 +1055,7 @@ export const layer = (options?: Options) =>
         let closed = false
         const result = yield* McpClient.connect({
           server: name,
+          sharedTool: owner === McpBuiltin.jolliedu ? JolliCourseToolRules.shared : undefined,
           target: { type: "attached", transport, executionTimeout: attachment?.executionTimeout, manageSession },
           directory: location.directory,
           elicitation,
@@ -1277,6 +1282,15 @@ export const layer = (options?: Options) =>
           yield* attach(ServerName.make(client), transport, attachment)
         }),
         servedBy: (server) => Effect.sync(() => attached.get(ServerName.make(server))?.at(-1)?.owner),
+        sessionTools: Effect.fn("MCP.sessionTools")(function* (server, owner, sessionID) {
+          const name = ServerName.make(server)
+          const entry = attached.get(name)?.at(-1)
+          if (!entry || owner !== McpBuiltin.jolliedu || entry.owner !== owner)
+            return yield* Effect.fail(new Error("Built-in MCP connection unavailable"))
+          const tools = yield* entry.client.tools(sessionID)
+          if (attached.get(name)?.at(-1) !== entry) return yield* Effect.fail(new Error("MCP connection changed"))
+          return toAttachedTools(name, tools)
+        }),
         relist: Effect.fn("MCP.relist")(function* (server, owner) {
           const name = ServerName.make(server)
           yield* Effect.gen(function* () {
@@ -1314,8 +1328,15 @@ export const layer = (options?: Options) =>
         }),
         callTool: Effect.fn("MCP.callTool")(function* (input) {
           const server = ServerName.make(input.server)
-          const call = (connection: McpClient.Connection) =>
-            connection.callTool({ name: input.name, args: input.args, sessionID: input.sessionID })
+          const call = (connection: McpClient.Connection, connectorCall?: string) =>
+            connection.callTool({
+              name: input.name,
+              args: input.args,
+              sessionID: input.sessionID,
+              definition: input.definition,
+              mismatch: input.mismatch,
+              connectorCall,
+            })
           const failed = (owner: string) =>
             Effect.mapError(
               (error: Error) =>
@@ -1347,6 +1368,10 @@ export const layer = (options?: Options) =>
                 message: "Built-in MCP invocation was refused",
               })
             // Keep the selected connection: an account replacement cannot redirect this invocation to its client.
+            if (invocation.directory && input.definition?.name === input.name)
+              return yield* McpBuiltin.withConnector(invocation.action, invocation.directory, (id) =>
+                call(client.client, id),
+              ).pipe(failed("client"))
             return yield* call(client.client).pipe(failed("client"))
           }
           if (client && (client.tools.some((tool) => tool.name === input.name) || !entries.has(server)))

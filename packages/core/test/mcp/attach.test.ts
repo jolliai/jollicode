@@ -147,26 +147,32 @@ describe("MCP attached clients", () => {
         )
       }
       const [client, transport] = InMemoryTransport.createLinkedPair()
-      const state = { added: ["original"] }
+      const state = { added: ["get_course_members", "google_drive_search_files"] }
       const server = make({}, state, () => {})
       yield* Effect.promise(() => server.connect(transport))
       yield* place.mcp.attach("jolliedu", client, { owner: McpBuiltin.jolliedu, executionTimeout: 30_000 })
       expect(yield* place.mcp.servedBy("jolliedu")).toBe(McpBuiltin.jolliedu)
-      state.added.push("deployed")
+      expect((yield* place.mcp.tools()).map((t) => t.name)).toEqual(["get_course_members"])
+      state.added.push("list_user_attachments", "google_calendar_list_events")
       yield* place.mcp.relist("jolliedu", {})
-      expect((yield* place.mcp.tools()).some((tool) => tool.name === "deployed")).toBe(false)
+      expect((yield* place.mcp.tools()).some((tool) => tool.name === "list_user_attachments")).toBe(false)
       yield* place.mcp.relist("jolliedu", McpBuiltin.jolliedu)
-      expect((yield* place.mcp.tools()).some((tool) => tool.name === "deployed")).toBe(true)
+      expect((yield* place.mcp.tools()).map((t) => t.name).sort()).toEqual([
+        "get_course_members",
+        "list_user_attachments",
+      ])
       expect(
-        (yield* place.mcp.callTool({ server: "jolliedu", name: "deployed", sessionID: Session.ID.make("ses_a") }).pipe(
-          Effect.provideService(McpBuiltin.Invocation, {
-            server: "jolliedu",
-            action: "jolliedu_deployed",
-            sessionID: Session.ID.make("ses_a"),
-            valid: Effect.succeed(true),
-          }),
-        )).content,
-      ).toEqual([{ type: "text", text: "deployed" }])
+        (yield* place.mcp
+          .callTool({ server: "jolliedu", name: "list_user_attachments", sessionID: Session.ID.make("ses_a") })
+          .pipe(
+            Effect.provideService(McpBuiltin.Invocation, {
+              server: "jolliedu",
+              action: "jolliedu_list_user_attachments",
+              sessionID: Session.ID.make("ses_a"),
+              valid: Effect.succeed(true),
+            }),
+          )).content,
+      ).toEqual([{ type: "text", text: "list_user_attachments" }])
     }),
   )
 

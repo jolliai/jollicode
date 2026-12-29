@@ -21,11 +21,15 @@ Core 在任何 Location 或插件激活之前预留规范化后的 `jolliedu` �
 3. transport 从 JSON-RPC `tools/call` 的宿主 `_meta["ai.opencode/sessionID"]` 读取 Session，检查连接身份仍有效。课程工具要求有效课程绑定和归属；账号工具在课程会话使用课程组织，在普通会话只使用凭据提供的可信 home tenant、不带 `x-org-slug`，使用 home org。
 4. 响应返回及完整工具执行返回前再次核验身份，覆盖 HTTP 响应头已经返回后的流式结果。
 
-普通绑定不能发送课程工具请求。缺失、损坏或不可用的绑定也不能发送账号工具请求。握手、`tools/list` 和 ping 不使用课程组织。不同组织的并发调用分别解析自己的 scope，不依赖 AsyncLocalStorage。模型参数不能选择账号或组织。
+普通绑定不能发送课程工具请求。缺失、损坏或不可用的绑定也不能发送账号工具请求。握手、共享 `tools/list` 和 ping 不使用课程组织。课程会话的 `tools/list` 和 `tools/call` 都带会话、课程和助手标识。传输层移除本地会话和调用元数据，保留其他元数据。不同组织的并发调用分别解析自己的 scope，不依赖 AsyncLocalStorage。模型参数不能选择账号或组织。
 
 ## 工具、参数与权限
 
-展示和放行使用同一个集合。课程会话是 `COURSE_TOOLS` 减去 `withheldCourseTools`，再加显式白名单 `ACCOUNT_TOOLS`，全部 direct。普通会话仅提供 `ACCOUNT_TOOLS`，沿用原生放置，可进入 Code Mode。当前账号工具只有 `jolliedu_list_user_attachments`，不投影或注入课程绑定参数。其他 `jolliedu_*` 全部隐藏，并在执行前拒绝。
+展示和放行使用同一个集合。课程会话是 `COURSE_TOOLS` 减去 `withheldCourseTools`，再加显式白名单 `ACCOUNT_TOOLS` 和本步目录内已识别的连接器，全部 direct。普通会话仅提供 `ACCOUNT_TOOLS`，沿用原生放置，可进入 Code Mode。当前账号工具只有 `jolliedu_list_user_attachments`，不投影或注入课程绑定参数。其他 `jolliedu_*` 全部隐藏，并在执行前拒绝。
+
+内置 `jolliedu` 共享目录只注册课程和账号工具。连接器按账号、会话、课程和助手缓存，每 30 秒刷新。失败后 3 秒重试，旧结果最多保留 120 秒。后端 `ConnectorToolNames.ts` 列出的连接器才可加入本步工具。工具的参数、输出、权限和活动记录均来自该步骤。请求头不匹配时，仅使对应的目录失效，下一步重新获取。本步不重试。
+
+与 v1 的已知差异是普通会话不提供连接器。课程连接器不会出现在共享注册表或 Code Mode 中。
 
 课程工具不进入 Code Mode。这是相对 v1 两个目录均投影定义的行为变化，产品确认仍待交付。
 

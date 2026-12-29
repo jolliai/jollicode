@@ -39,7 +39,11 @@ import { JolliSessionBinding } from "./session-binding.js"
 
 export interface Interface {
   readonly allowed: (sessionID: Session.ID) => Effect.Effect<ReadonlySet<string>>
-  readonly place: (sessionID: Session.ID, placement: ModelTools) => Effect.Effect<Tool.Policy>
+  readonly place: (
+    sessionID: Session.ID,
+    placement: ModelTools,
+    create?: McpTool.Interface["session"],
+  ) => Effect.Effect<Tool.Policy>
   readonly context: (event: SessionHooks["context"]) => Effect.Effect<void>
   readonly admit: (event: SessionHooks["experimental.request.admit"]) => Effect.Effect<void>
   readonly retry: (event: SessionHooks["retry"]) => Effect.Effect<void>
@@ -137,7 +141,14 @@ export const layer = Layer.effect(
       yield* auth.assertCurrent(identity).pipe(Effect.mapError(() => refused()))
       if (JolliCredentialLifecycle.key(yield* auth.current()) !== JolliCredentialLifecycle.key(identity))
         return yield* refused()
-      if (!(yield* allowed(call.sessionID)).has(action)) return yield* refused()
+      const step = JolliCourseToolPolicy.of(envelope)
+      if (
+        step?.key &&
+        (binding.type !== "course" ||
+          step.key !== JolliCourseMcp.directoryKey(identity, call.sessionID, binding.selection))
+      )
+        return yield* refused()
+      if (!(step?.allowed ?? (yield* allowed(call.sessionID))).has(action)) return yield* refused()
       return identity
     })
     const prepare = Effect.fn("JolliCourseTools.prepare")(function* (
@@ -281,14 +292,33 @@ export const layer = Layer.effect(
       const definition = yield* Fiber.join(yield* cached.pipe(Effect.forkIn(scope)))
       return (yield* valid) ? definition : undefined
     })
-    return Service.of({
+    const service: Interface = Service.of({
       allowed,
-      place: Effect.fn("JolliCourseTools.place")(function* (sessionID, placement) {
+      place: Effect.fn("JolliCourseTools.place")(function* (sessionID, placement, create) {
         const binding = yield* JolliSessionBinding.read(store, sessionID)
         if (binding.type === "course" && (yield* enabled)) yield* courseMcp.ensure(sessionID)
         const names = yield* allowed(sessionID)
+        const session = new Map<string, Tool.Info>()
+        const directory =
+          binding.type === "course" && names.size && create ? yield* courseMcp.directory(sessionID) : undefined
+        if (directory && create) {
+          for (const tool of directory.tools) {
+            const action = McpTool.name(tool.server, tool.name)
+            const info = create(tool, directory.invalidate)
+            if (!info) {
+              yield* Effect.logWarning("Skipping invalid Jolli connector definition", { action })
+              continue
+            }
+            session.set(action, {
+              ...info,
+              execute: (input, call) => service.execute(action, info.execute, input, call, info.input),
+            })
+            names.add(action)
+          }
+        }
         if (binding.type === "course") names.forEach((name) => placement.direct.add(name))
-        return {
+        const policy: Tool.Policy = {
+          session,
           direct: placement.direct,
           // Match the snapshot's actual tools, including tools attached or relisted after preparation.
           hidden: {
@@ -296,6 +326,12 @@ export const layer = Layer.effect(
               placement.hidden.has(name) || (name.startsWith(JolliSources.COURSE_TOOL_PREFIX) && !names.has(name)),
           },
         }
+        JolliCourseToolPolicy.remember(policy, {
+          allowed: names,
+          key: directory?.key,
+          connectors: new Set(session.keys()),
+        })
+        return policy
       }),
       admit: Effect.fn("JolliCourseTools.admit")(function* (event) {
         if (event.envelope.kind !== "primary" || !(yield* enabled) || admittedAccounts.has(event.envelope)) return
@@ -400,11 +436,13 @@ export const layer = Layer.effect(
           ),
           Effect.orElseSucceed(() => false),
         )
+        const step = JolliCourseToolPolicy.of(yield* SessionRequestContext.ToolOrigin)
         const result = yield* original(prepared.args, call).pipe(
           Effect.provideService(McpBuiltin.Invocation, {
             server: "jolliedu",
             action,
             sessionID: call.sessionID,
+            directory: step?.connectors.has(action) ? step.key : undefined,
             valid,
           }),
           Effect.provideService(
@@ -416,6 +454,7 @@ export const layer = Layer.effect(
         return result
       }),
     })
+    return service
   }),
 )
 

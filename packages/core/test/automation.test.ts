@@ -252,7 +252,12 @@ const locations = makeGlobalNode({
                 ),
               ),
             ),
-            Layer.mock(McpTool.Service, { flush: Effect.void }),
+            Layer.mock(McpTool.Service, {
+              flush: Effect.void,
+              session: () => {
+                throw new Error("Unexpected session tool")
+              },
+            }),
             Layer.mock(Plugin.Service, {
               awaitActivation: Effect.suspend(() => activationGate),
             }),

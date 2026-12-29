@@ -12,6 +12,7 @@ const search = "jolliedu_search_remote_course_materials"
 const members = "jolliedu_get_course_members"
 const list = "jolliedu_list_all_materials_in_remote_course"
 const read = "jolliedu_get_remote_material_content"
+const connector = "jolliedu_google_calendar_list_events"
 const attachments = "jolliedu_list_user_attachments"
 
 const rpc = Schema.Struct({
@@ -39,7 +40,7 @@ const input = (properties: Readonly<Record<string, unknown>> = {}) => ({
 
 /** The compiled product reaches this fixture through its normal discovery, model and MCP transports. */
 export function makeMcpFixture(onSearch?: (sessionID: string) => Promise<void>) {
-  const calls: Array<{ name: string; sessionID: string; arguments: Readonly<Record<string, unknown>> }> = []
+  const calls: Array<{ name: string; sessionID: string | null; arguments: Readonly<Record<string, unknown>> }> = []
   const turns = new Map<
     string,
     {
@@ -59,6 +60,11 @@ export function makeMcpFixture(onSearch?: (sessionID: string) => Promise<void>) 
     { name: "list_all_materials_in_remote_course", inputSchema: input({ cursor: { type: "string" } }) },
     { name: "get_remote_material_content", inputSchema: input({ id: { type: "integer" } }) },
     { name: "list_user_attachments", inputSchema: { type: "object", properties: {} } },
+    {
+      name: "google_calendar_list_events",
+      inputSchema: { type: "object", properties: { topic: { type: "string" } }, required: ["topic"] },
+    },
+    { name: "workflow_start", inputSchema: { type: "object", properties: {} } },
     { name: "unknown_future_tool", inputSchema: { type: "object", properties: {} } },
   ].map((tool) => ({ ...tool, description: `Compiled fixture ${tool.name}` }))
   const answer = (id: string | number, value: unknown) => Response.json({ jsonrpc: "2.0", id, result: value })
@@ -110,23 +116,34 @@ export function makeMcpFixture(onSearch?: (sessionID: string) => Promise<void>) 
         })
       }
       if (message.method === "ping") return answer(message.id, {})
+      const conversation = request.headers.get("x-jolli-conversation-id")
+      assert.equal(message.params?._meta?.["ai.opencode/sessionID"], undefined)
+      assert.equal(message.params?._meta?.["ai.opencode/connectorCall"], undefined)
+      assert.equal(request.headers.get("x-jolli-space-id"), conversation ? "1" : null)
+      assert.equal(request.headers.get("x-jolli-assistant-id"), conversation ? "1" : null)
+      assert.equal(request.headers.get("x-org-slug"), conversation ? "math" : null)
       if (message.method === "tools/list") {
-        state.lists++
-        assert.equal(request.headers.get("x-org-slug"), null)
+        if (!conversation) state.lists++
         return answer(message.id, { tools })
       }
       assert.equal(message.method, "tools/call")
-      const sessionID = message.params?._meta?.["ai.opencode/sessionID"]
-      assert.equal(typeof sessionID, "string")
+      // Unbound account requests intentionally have no session identifier on the wire.
+      const sessionID = conversation
       assert.equal(request.headers.get("x-tenant-slug"), "school")
-      assert.equal(request.headers.get("x-org-slug"), turns.get(String(sessionID))?.mode === "course" ? "math" : null)
       const args = message.params?.arguments ?? {}
       const name = message.params?.name ?? ""
+      if (name === "google_calendar_list_events") {
+        assert(conversation)
+        assert.deepEqual(args, { topic: "office hours" })
+        calls.push({ name, sessionID: conversation, arguments: args })
+        return answer(message.id, text({ events: [] }))
+      }
       if (name === "list_user_attachments") {
         for (const name of ["courseId", "assistantId", "sessionId", "describeOnly"]) assert.equal(args[name], undefined)
-        calls.push({ name, sessionID: String(sessionID), arguments: args })
+        calls.push({ name, sessionID, arguments: args })
         return answer(message.id, text({ attachments: [{ id: "fixture-attachment" }] }))
       }
+      assert(sessionID)
       assert.equal(args.courseId, 1)
       assert.equal(args.assistantId, 1)
       assert.equal(args.sessionId, sessionID)
@@ -141,9 +158,10 @@ export function makeMcpFixture(onSearch?: (sessionID: string) => Promise<void>) 
         )
       }
       assert.equal(args.describeOnly, undefined)
-      calls.push({ name, sessionID: String(sessionID), arguments: args })
+      calls.push({ name, sessionID, arguments: args })
       if (name === "search_remote_course_materials") {
-        await onSearch?.(String(sessionID))
+        assert(sessionID)
+        await onSearch?.(sessionID)
         return answer(
           message.id,
           text({
@@ -223,6 +241,8 @@ export function makeMcpFixture(onSearch?: (sessionID: string) => Promise<void>) 
       if (offered.length === 0) return
       const names = offered.map((tool) => tool.name)
       assert(!names.includes("jolliedu_unknown_future_tool"))
+      assert(!names.includes("jolliedu_workflow_start"))
+      assert.equal(names.includes(connector), turn.mode === "course")
       if (turn.mode === "course") {
         for (const name of [search, members, list, read, attachments])
           assert(names.includes(name), `Course tool was not offered: ${name}`)
@@ -254,6 +274,7 @@ export function makeMcpFixture(onSearch?: (sessionID: string) => Promise<void>) 
         { name: list, args: { cursor: "forged-page" } },
         { name: read, args: { id: 7 } },
         { name: attachments, args: {} },
+        { name: connector, args: { topic: "office hours" } },
       ]
       const call =
         turn.mode === "course"
@@ -350,6 +371,7 @@ export async function verifyMcp(input: {
       "list_all_materials_in_remote_course",
       "get_remote_material_content",
       "list_user_attachments",
+      "google_calendar_list_events",
     ],
   )
   assert.equal(input.fixture.descriptions.get(session.id), 1, "Member definition should be read once per student turn")
@@ -389,6 +411,7 @@ export async function verifyMcp(input: {
     return session
   }
   for (const mode of ["direct", "codemode"] as const) {
+    const before = input.fixture.calls.length
     const session = await accountSession(mode)
     await input.until(() => input.fixture.finished(session.id), `ordinary account ${mode} workflow completion`)
     await input.ordinary.experimental.session.wait({ sessionID: session.id }, { signal: AbortSignal.timeout(60_000) })
@@ -403,7 +426,10 @@ export async function verifyMcp(input: {
       `Ordinary account ${mode} tool did not complete: ${JSON.stringify(tools).slice(0, 1600)}`,
     )
     assert.deepEqual(
-      input.fixture.calls.filter((call) => call.sessionID === session.id).map((call) => [call.name, call.arguments]),
+      input.fixture.calls
+        .slice(before)
+        .filter((call) => call.sessionID === null)
+        .map((call) => [call.name, call.arguments]),
       [["list_user_attachments", {}]],
     )
     assert.equal(input.fixture.descriptions.get(session.id), undefined, "Ordinary Session read course members")
@@ -459,6 +485,7 @@ export async function verifyMcp(input: {
       (message) => message.type === "assistant" && message.content.some((part) => part.type === "text"),
     )
   }, "accepted old-account model stream")
+  const beforeAccountSwitch = input.fixture.calls.length
   const oldAccount = await accountSession("codemode", true)
   await input.until(() => input.fixture.pending(oldAccount.id), "ordinary old-account model response headers")
   await input.until(async () => {
@@ -523,7 +550,7 @@ export async function verifyMcp(input: {
     )
   }, "ordinary old-account tool failure after switching")
   assert.equal(
-    input.fixture.calls.filter((call) => call.sessionID === oldAccount.id).length,
+    input.fixture.calls.slice(beforeAccountSwitch).filter((call) => call.sessionID === null).length,
     0,
     "Old ordinary model used the new account's MCP connection",
   )

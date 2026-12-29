@@ -62,6 +62,8 @@ type Data = {
 }
 
 export interface Policy {
+  /** Direct tools whose definitions and executors live only for this snapshot. */
+  readonly session?: ReadonlyMap<string, Tool.Info>
   readonly hidden?: Pick<ReadonlySet<string>, "has">
   readonly direct?: ReadonlySet<string>
 }
@@ -356,8 +358,19 @@ const layer = Layer.effect(
           const keepDirect = options?.tools?.direct
           const direct = new Map<string, Tool.Info>()
           const codemodeEntries: Array<[string, Tool.Info]> = []
+          const local = new Map<string, ToolDefinition>()
+          for (const [name, tool] of options?.tools?.session ?? []) {
+            if (hidden?.has(name) || PermissionPolicy.isActionDenied(policy, tool.options?.permission ?? name)) continue
+            const checked = register(name, tool)
+            if (Result.isFailure(checked)) {
+              yield* Effect.logWarning("Skipping invalid session tool", { name, reason: checked.failure.message })
+              continue
+            }
+            local.set(name, checked.success)
+            direct.set(name, tool)
+          }
           for (const [name, tool] of data.tools) {
-            if (hidden?.has(name)) continue
+            if (options?.tools?.session?.has(name) || hidden?.has(name)) continue
             if (PermissionPolicy.isActionDenied(policy, tool.options?.permission ?? name)) continue
             if (codeModeEnabled && defaultCodeMode(tool) && !keepDirect?.has(name)) {
               codemodeEntries.push([name, tool])
@@ -411,7 +424,7 @@ const layer = Layer.effect(
             definitions: [
               ...Array.from(direct)
                 .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-                .map(([name]) => data.definitions.get(name)!),
+                .map(([name]) => local.get(name) ?? data.definitions.get(name)!),
               ...(codemode ? [codemode.definition] : []),
             ],
             execute: Effect.fnUntraced(function* (input: Parameters<Snapshot["execute"]>[0]) {
