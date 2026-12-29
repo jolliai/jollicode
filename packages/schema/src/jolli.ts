@@ -818,8 +818,11 @@ const TaskChatFields = {
  * and nothing written since is the teacher's to read until it is handed in again.
  */
 export const AssignmentHandedInChat = Schema.Struct({
-  /** The viewer's own session it is, by its local id; null for a classmate's own session at group work. */
+  /** The local session can also be missing for the viewer's own chat on another computer. */
   sessionID: Schema.NullOr(Schema.String),
+  othersSession: optional(Schema.Literal(true)),
+  /** Display summary for the viewer's own project. */
+  project: optional(Schema.String),
   /** With `throughSeq`, what turning the assignment in names it by. */
   attemptId: Schema.Int,
   throughSeq: Schema.Int,

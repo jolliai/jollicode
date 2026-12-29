@@ -423,6 +423,34 @@ export const StudentAssignmentAttempt = Schema.Struct({
   startedBy: Schema.optionalKey(Schema.NullOr(Schema.Number)),
 })
 
+/** jolliedu `HandedInCommit`: one commit of the project a session reports. */
+export const HandedInCommit = Schema.Struct({
+  sha: Schema.String,
+  shortSha: Schema.String,
+  subject: Schema.String,
+  committedAt: Schema.String,
+  pushed: Schema.Boolean,
+}).annotate({ identifier: "JolliApi.HandedInCommit" })
+
+export interface HandedInCommit extends Schema.Schema.Type<typeof HandedInCommit> {}
+
+/** jolliedu `JolliCodeProjectReport`: what this client read of the repository. */
+export interface ProjectReport {
+  readonly remoteUrl: string | null
+  readonly branch: string | null
+  readonly commits: ReadonlyArray<HandedInCommit>
+}
+
+/** jolliedu `HandedInProject`: the report, with the pull requests the gateway found. */
+export const HandedInProject = Schema.Struct({
+  remoteUrl: Schema.NullOr(Schema.String),
+  branch: Schema.NullOr(Schema.String),
+  commits: Schema.Array(HandedInCommit),
+  pullRequests: Schema.Array(Schema.Struct({ url: Schema.String, number: Schema.Number })),
+}).annotate({ identifier: "JolliApi.HandedInProject" })
+
+export interface HandedInProject extends Schema.Schema.Type<typeof HandedInProject> {}
+
 /**
  * One chat handed in at a task that takes several chats, up to where it stood then. jolliedu `StudentHandedInChat`,
  * trimmed.
@@ -445,6 +473,7 @@ export const StudentHandedInChat = Schema.Struct({
   newerMessages: Schema.NullOr(Schema.Number),
   /** When it last had a turn: only on a chat a submit now would hand in, at a task that takes every chat. */
   lastActivityAt: Schema.optional(Schema.NullOr(Schema.String)),
+  project: Schema.optional(Schema.NullOr(HandedInProject)),
 }).annotate({ identifier: "JolliApi.StudentHandedInChat" })
 
 export interface StudentHandedInChat extends Schema.Schema.Type<typeof StudentHandedInChat> {}
@@ -621,34 +650,6 @@ export const StudentAssignment = Schema.Struct({
 
 export interface StudentAssignment extends Schema.Schema.Type<typeof StudentAssignment> {}
 
-/** jolliedu `HandedInCommit`: one commit of the project a session reports. */
-export const HandedInCommit = Schema.Struct({
-  sha: Schema.String,
-  shortSha: Schema.String,
-  subject: Schema.String,
-  committedAt: Schema.String,
-  pushed: Schema.Boolean,
-}).annotate({ identifier: "JolliApi.HandedInCommit" })
-
-export interface HandedInCommit extends Schema.Schema.Type<typeof HandedInCommit> {}
-
-/** jolliedu `JolliCodeProjectReport`: what this client read of the repository. */
-export interface ProjectReport {
-  readonly remoteUrl: string | null
-  readonly branch: string | null
-  readonly commits: ReadonlyArray<HandedInCommit>
-}
-
-/** jolliedu `HandedInProject`: the report, with the pull requests the gateway found. */
-export const HandedInProject = Schema.Struct({
-  remoteUrl: Schema.NullOr(Schema.String),
-  branch: Schema.NullOr(Schema.String),
-  commits: Schema.Array(HandedInCommit),
-  pullRequests: Schema.Array(Schema.Struct({ url: Schema.String, number: Schema.Number })),
-}).annotate({ identifier: "JolliApi.HandedInProject" })
-
-export interface HandedInProject extends Schema.Schema.Type<typeof HandedInProject> {}
-
 /**
  * jolliedu `AssignmentSummaryDraft`: the summary written, or why none could be.
  *
@@ -751,9 +752,7 @@ export const SubmitChatsPreview = Schema.Struct({
   staffLabel: Schema.String,
   includes: AssignmentTurnIn,
   /** With the project each of the student's own reports: at a task that takes every chat it goes in with this submit. */
-  chats: Schema.Array(
-    Schema.Struct({ ...StudentHandedInChat.fields, project: Schema.optional(Schema.NullOr(HandedInProject)) }),
-  ),
+  chats: Schema.Array(StudentHandedInChat),
   reflectionPrompt: Schema.NullOr(Schema.String),
   reflection: Schema.NullOr(Schema.String),
   /** As on `HandInPreview`: absent is not empty. */

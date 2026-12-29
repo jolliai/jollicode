@@ -1314,6 +1314,7 @@ describe("a task that takes several chats", () => {
         title: null,
         messageCount: null,
         newerMessages: null,
+        othersSession: true,
         byName: "Ben",
       },
     ])
@@ -1743,6 +1744,39 @@ describe("a task that takes several chats", () => {
       ])
     })
 
+    test("a missing local session does not imply a classmate and every own chat shows its project", () => {
+      const project = {
+        remoteUrl: null,
+        branch: "feature",
+        commits: [],
+        pullRequests: [{ url: "https://example.com/7", number: 7 }],
+      }
+      const chats = [
+        chat({ lastActivityAt, project }),
+        chat({ attemptId: 80, title: "Other machine", project: { ...project, branch: "other" } }),
+        chat({ attemptId: 99, ...others, project: { ...project, branch: "hidden" } }),
+      ]
+      const projected = projectedOf(every({ chatsToSubmit: chats }))
+      const preview = {
+        ...heading,
+        includes: { transcript: true, summary: true, reflection: false },
+        chats,
+        reflectionPrompt: null,
+        reflection: null,
+      }
+      for (const lines of [
+        turnInLines(projected, true, "en-US"),
+        submitEveryChatLines(preview, { attempts }, "ses_a", "en-US"),
+      ]) {
+        expect(
+          lines.filter((line) => line.includes("Its project:")).map((line) => line.split("Its project: ")[1]),
+        ).toEqual(["feature · PR #7", "other · PR #7"])
+        expect(lines.some((line) => line.includes("Other machine"))).toBe(true)
+        expect(lines.some((line) => line.includes("Ben's chat"))).toBe(true)
+        expect(lines.join(" ")).not.toContain("hidden")
+      }
+    })
+
     test("a submit lists every chat as it stands, the project this one reports, and the reflection last", () => {
       const project = {
         remoteUrl: "https://github.com/cs310/lab4.git",
@@ -1769,11 +1803,10 @@ describe("a task that takes several chats", () => {
       expect(submitEveryChatLines(submit, { attempts }, "ses_a", "en-US").slice(1)).toEqual([
         "Every chat you started from this task goes in as it stands now: 2 chats",
         "“Fix insert” · 42 messages · last active Oct 22",
+        "- Its project: github.com/cs310/lab4 · main · 1 commit",
         "Ben's chat · 6 messages",
         "Your teacher can read each chat up to now.",
         "An AI summary of each chat is made after you submit.",
-        "This chat's project: github.com/cs310/lab4 · main · 1 commit",
-        "aaaaaaa  Fix insert",
         "Reflection: “the empty list”",
       ])
 
