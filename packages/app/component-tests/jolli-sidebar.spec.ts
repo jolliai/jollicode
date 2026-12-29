@@ -123,3 +123,28 @@ story("Jolli sidebar keeps v1 assignment marks and actionable header icons", asy
   await sidebar.screenshot({ path: testInfo.outputPath("jolli-sidebar.png") })
   await host.evaluate((host: SidebarHost) => host.unmount())
 })
+
+story("a long assignment list scrolls without displacing recent sessions and projects", async ({ mount, page }) => {
+  await mount("ui-line-comment--editor")
+
+  const host = await page.evaluateHandle(async (modules) => {
+    const [{ mountJolliSidebar }, { mountPlugins }] = await Promise.all([import(modules.sidebar), import(modules.host)])
+
+    return mountJolliSidebar(mountPlugins, { total: 60 })
+  }, modules)
+
+  const sidebar = page.getByTestId("jolli-sidebar")
+  const assignments = sidebar.getByRole("region", { name: "Assignments", exact: true })
+  const first = assignments.getByRole("button", { name: "Assignment 1 Due Dec 13", exact: true })
+  const last = assignments.getByRole("button", { name: "Assignment 60 Due Dec 13", exact: true })
+  const projects = sidebar.getByRole("button", { name: "Add project", exact: true })
+  await sidebar.scrollIntoViewIfNeeded()
+  await expect(first).toBeInViewport({ ratio: 1 })
+  await expect(projects).toBeInViewport({ ratio: 1 })
+  await last.scrollIntoViewIfNeeded()
+  await expect(last).toBeInViewport({ ratio: 1 })
+  await expect(first).not.toBeInViewport()
+  await expect(sidebar.getByRole("button", { name: "Search sessions", exact: true })).toBeInViewport({ ratio: 1 })
+  await expect(projects).toBeInViewport({ ratio: 1 })
+  await host.evaluate((host: SidebarHost) => host.unmount())
+})

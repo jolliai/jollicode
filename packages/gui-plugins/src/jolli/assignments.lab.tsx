@@ -9,7 +9,7 @@ import { createAssignmentStarts } from "./assignment-starts"
 import type definition from "./index"
 import type { CourseTaskInput, CourseTaskOutput } from "./task"
 
-function HeldStarts(props: { practice: boolean }) {
+function HeldStarts(props: { practice: boolean; preview?: boolean }) {
   const ctx = usePlugin<typeof definition>()
   const dialog = useDialog()
   const starts = createAssignmentStarts(ctx.signal)
@@ -52,7 +52,16 @@ function HeldStarts(props: { practice: boolean }) {
 
       return Promise.resolve({
         tasks: [sessionID ? { ...task, sessionID } : task],
-        turnIn: { status: "blocked", message: "Complete the task first." },
+        turnIn: props.preview
+          ? {
+              status: "ready",
+              confirmationID: "review",
+              lines: Array.from({ length: 40 }, (_, i) => [
+                `Chat number ${i + 1}. A research discussion · 20 messages`,
+                `Its project: github.com/class/advanced-coursework-${i + 1} · feature/calendar · 12 commits · PR #${i + 1}`,
+              ]).flat(),
+            }
+          : { status: "blocked", message: "Complete the task first." },
       })
     }
 
@@ -122,7 +131,7 @@ function HeldStarts(props: { practice: boolean }) {
   )
 }
 
-function Fixture(props: { practice: boolean }) {
+function Fixture(props: { practice: boolean; preview?: boolean }) {
   let container: HTMLDivElement | undefined
 
   return (
@@ -130,7 +139,7 @@ function Fixture(props: { practice: boolean }) {
       <div ref={container} class="flex-1" style={{ position: "relative", contain: "layout", "min-height": "760px" }} />
       <DialogProvider container={container}>
         <div class="w-60">
-          <HeldStarts practice={props.practice} />
+          <HeldStarts practice={props.practice} preview={props.preview} />
         </div>
       </DialogProvider>
     </div>
@@ -144,3 +153,5 @@ export const Held = { render: () => <Fixture practice={false} /> }
 
 /** Each explicit restart of the newly listed session is a new practice, rather than a retry of the previous one. */
 export const Practice = { render: () => <Fixture practice /> }
+
+export const Review = { render: () => <Fixture practice={false} preview /> }

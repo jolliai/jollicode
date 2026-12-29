@@ -287,31 +287,33 @@ export function JolliSidebar(props: {
             />
           }
         >
-          <For each={assignments.latest}>
-            {(assignment) => (
-              <Row
-                title={`${assignment.courseCode} · ${assignment.title}`}
-                onClick={() => props.assignments(assignment)}
-              >
-                <span class="flex min-w-0 items-center gap-2">
-                  <ctx.ui.Icon name="check" size="small" class="shrink-0 text-v2-icon-icon-muted" />
-                  <span class="min-w-0 flex-1 truncate">{assignment.title}</span>
-                  <Show when={assignment.dueAt}>
-                    {(date) => (
-                      <span class="shrink-0 text-v2-text-text-faint">
-                        {ctx.t("assignments.due", {
-                          date: new Date(date()).toLocaleDateString(ctx.locale.locale(), {
-                            month: "short",
-                            day: "numeric",
-                          }),
-                        })}
-                      </span>
-                    )}
-                  </Show>
-                </span>
-              </Row>
-            )}
-          </For>
+          <div class="flex max-h-[min(30vh,16rem)] flex-col gap-1 overflow-y-auto overscroll-contain">
+            <For each={assignments.latest}>
+              {(assignment) => (
+                <Row
+                  title={`${assignment.courseCode} · ${assignment.title}`}
+                  onClick={() => props.assignments(assignment)}
+                >
+                  <span class="flex min-w-0 items-center gap-2">
+                    <ctx.ui.Icon name="check" size="small" class="shrink-0 text-v2-icon-icon-muted" />
+                    <span class="min-w-0 flex-1 truncate">{assignment.title}</span>
+                    <Show when={assignment.dueAt}>
+                      {(date) => (
+                        <span class="shrink-0 text-v2-text-text-faint">
+                          {ctx.t("assignments.due", {
+                            date: new Date(date()).toLocaleDateString(ctx.locale.locale(), {
+                              month: "short",
+                              day: "numeric",
+                            }),
+                          })}
+                        </span>
+                      )}
+                    </Show>
+                  </span>
+                </Row>
+              )}
+            </For>
+          </div>
         </Section>
       </Show>
       <Section

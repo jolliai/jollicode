@@ -189,3 +189,17 @@ story("an explicit restart of the latest task session creates a new practice", a
   await fixture.getByRole("button", { name: "Complete start", exact: true }).click()
   await expect(fixture.getByLabel("Current page")).toHaveText(ids[1])
 })
+
+story("turn-in review keeps every chat and its project readable in a long confirmation", async ({ mount, page }) => {
+  const fixture = await mount("jolli-assignments--review")
+  await fixture.getByRole("button", { name: "Open assignments", exact: true }).click()
+  await page.getByRole("button", { name: "Turn in", exact: true }).click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByText(/^Chat number /)).toHaveCount(40)
+  await expect(dialog.getByText(/^Chat number 1\./)).toBeInViewport({ ratio: 1 })
+  const last = dialog.getByText(/^Its project: .*PR #40$/)
+  await expect(last).not.toBeInViewport()
+  await last.scrollIntoViewIfNeeded()
+  await expect(last).toBeInViewport({ ratio: 1 })
+  await expect(dialog.getByRole("button", { name: "Turn in", exact: true })).toBeInViewport({ ratio: 1 })
+})
