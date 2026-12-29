@@ -9,6 +9,7 @@ import { Shutdown } from "../lifecycle/shutdown"
 const LEVELS = { debug: "Debug", info: "Info", warn: "Warn", error: "Error" } as const
 
 import { DesktopCli } from "../service/desktop-cli"
+import { DesktopCliState } from "../service/desktop-cli-state"
 import { DesktopStorage } from "../storage"
 import type { PluginHost } from "./host"
 import { createDriver, loadedHost } from "./machine"
@@ -41,9 +42,14 @@ export const layer = Layer.effect(
     const subscriptions = new Map<string, Set<number>>()
     const servers = new Map<number, readonly PluginEndpoint[]>()
 
+    const pluginCli = DesktopCliState.forPlugins(
+      { packaged: app.isPackaged, platform: process.platform, resources: process.resourcesPath },
+      desktopCli.resolve,
+    )
+
     const driver = createDriver({
       load: async () => {
-        const [module, cli] = await Promise.all([import("./host"), runPromise(desktopCli.resolve)])
+        const [module, cli] = await Promise.all([import("./host"), runPromise(pluginCli.cli)])
 
         return () =>
           module.createHost({
@@ -55,6 +61,7 @@ export const layer = Layer.effect(
               binary: cli.binary,
               development: !app.isPackaged && !cli.binary,
             },
+            resolveServiceCommand: (signal) => runPromise(pluginCli.serviceCommand, { signal }),
             subscriptions,
             servers,
             appState: lifecycle.state,

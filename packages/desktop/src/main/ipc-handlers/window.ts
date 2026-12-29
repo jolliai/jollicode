@@ -16,7 +16,7 @@ import {
 } from "../windows"
 import { storedZoomLevel } from "../windows/defaults"
 import { requestAttention } from "../windows/attention"
-import { focusWindow, showWindow } from "../windows/focus"
+import { focusWindow, setVoiceCallActive, showWindow } from "../windows/focus"
 import { sender } from "./context"
 
 export const windowHandlers = WindowRpcs.toLayer(
@@ -32,7 +32,7 @@ export const windowHandlers = WindowRpcs.toLayer(
         ),
       WindowSetVoiceCallActive: ({ active }, context) =>
         Effect.sync(() => {
-          sender(handoff, context).setBackgroundThrottling(!active)
+          setVoiceCallActive(sender(handoff, context), active)
         }),
       WindowThemeReady: (_args, context) =>
         Effect.sync(() => {

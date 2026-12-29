@@ -38,7 +38,7 @@ const input = (properties: Readonly<Record<string, unknown>> = {}) => ({
 })
 
 /** The compiled product reaches this fixture through its normal discovery, model and MCP transports. */
-export function makeMcpFixture() {
+export function makeMcpFixture(onSearch?: (sessionID: string) => Promise<void>) {
   const calls: Array<{ name: string; sessionID: string; arguments: Readonly<Record<string, unknown>> }> = []
   const turns = new Map<
     string,
@@ -142,13 +142,15 @@ export function makeMcpFixture() {
       }
       assert.equal(args.describeOnly, undefined)
       calls.push({ name, sessionID: String(sessionID), arguments: args })
-      if (name === "search_remote_course_materials")
+      if (name === "search_remote_course_materials") {
+        await onSearch?.(String(sessionID))
         return answer(
           message.id,
           text({
             results: [{ id: 7, title: "Fixture lesson", evidenceKind: "retrieved_chunk", snippet: "Fixture proof" }],
           }),
         )
+      }
       if (name === "get_course_members") return answer(message.id, text({ instructors: ["Fixture teacher"], count: 3 }))
       if (name === "list_all_materials_in_remote_course") {
         assert(args.cursor === undefined || args.cursor === "returned-page", "forged cursor reached the MCP transport")

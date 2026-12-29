@@ -610,7 +610,7 @@ import pair from "./icons/pair.svg?raw"
 export default Plugin.define({ icons: { pair }, i18n: { en } })
 ```
 
-3. **Provide it from main.** Whether main keeps the display awake is a main store, read synchronously and imported once from the key the desktop kept it under before; a built-in names that older home through `builtinMainContext`. Remote access runs `opencode service` through `ctx.cli`, one command at a time through the machine in `main-machine.ts`, with the same `createDispatch` loop as the settings page: a read stops when its caller goes away, a change goes on when the window closes, and every command has a timeout, so a hung one never holds the queue. `ctx.onCleanup` disposes the machine, which releases the blocker.
+3. **Provide it from main.** Whether main keeps the display awake is a main store, read synchronously and imported once from the key the desktop kept it under before; a built-in names that older home through `builtinMainContext`. Remote access reads use `ctx.cli` immediately. Before a change stops the service, `builtinMainContext(ctx).resolveServiceCommand(signal)` gets the verified command for both `set` and `start`. On Windows this keeps the running service outside the directory replaced by updates. The machine in `main-machine.ts` runs one operation at a time through the same `createDispatch` loop as the settings page. A read stops when its caller goes away, a change continues when the window closes, and both lookup and execution have timeouts. `ctx.onCleanup` disposes the machine, which releases the blocker.
 
 <!-- source: src/pairing/main.ts -->
 
@@ -634,14 +634,15 @@ import {
 type Waiter = { resolve: (value: boolean | undefined) => void; reject: (error: Error) => void }
 
 const setup: Plugin.MainSetup = (ctx) => {
+  const builtin = builtinMainContext(ctx)
+
   // Whether main keeps the display awake; stored before in the desktop's own settings namespace.
-  const stored = builtinMainContext(ctx).storage.store("keepScreenActive", {
+  const stored = builtin.storage.store("keepScreenActive", {
     schema: Schema.Boolean,
     initial: false,
     from: { state: ["opencode.settings", "keepScreenActive"] },
   })
 
-  const cli = ctx.cli
   const log = ctx.log
   const current = { state: createPairingMainState(), waiter: 0 }
   // Each running command's abort controller, and each caller waiting on a command.
@@ -699,11 +700,28 @@ const setup: Plugin.MainSetup = (ctx) => {
     const attempt = effect.attempt
     const controller = new AbortController()
 
+    const signal = AbortSignal.any([ctx.signal, controller.signal])
+
     commands.set(attempt, controller)
+
+    if (effect.type === "service.resolve")
+      return builtin.resolveServiceCommand(signal).then(
+        (command) => {
+          commands.delete(attempt)
+          signal.throwIfAborted()
+          dispatch({ type: "service.resolved", attempt, command })
+        },
+        (error: Error) => {
+          commands.delete(attempt)
+          log.write("error", "pairing service CLI resolution failed", { error: error.message })
+          dispatch({ type: "service.failed", attempt, message: error.message })
+        },
+      )
+
     execFile(
-      cli.command[0] ?? "opencode",
-      [...cli.command.slice(1), "service", ...effect.args],
-      { signal: AbortSignal.any([ctx.signal, controller.signal]), timeout: effect.timeoutMs, windowsHide: true },
+      effect.command[0] ?? "opencode",
+      [...effect.command.slice(1), "service", ...effect.args],
+      { signal, timeout: effect.timeoutMs, windowsHide: true },
       (error, stdout, stderr) => {
         commands.delete(attempt)
 
@@ -733,7 +751,8 @@ const setup: Plugin.MainSetup = (ctx) => {
   ctx.onCleanup(() => dispatch({ type: "disposed" }))
 
   ctx.provide(Pairing, {
-    remote: async (_, caller) => (await service({ kind: "get-remote" }, caller.signal)) === true,
+    remote: async (_, caller) =>
+      (await service({ kind: "get-remote", command: ctx.cli.command }, caller.signal)) === true,
     // Changing the setting stops the service, and starting it again brings it back. A window that closes meanwhile
     // does not cancel the change.
     setRemote: async (enabled) => {

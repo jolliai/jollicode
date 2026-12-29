@@ -36,6 +36,8 @@ const mcpFixture = process.argv.includes("--course-mcp") ? makeMcpFixture() : un
 const apiFixture = process.argv.includes("--jolli-api") ? makeApiFixture() : undefined
 const activityFixture = process.argv.includes("--course-activity") ? makeActivityFixture() : undefined
 const revertFixture = process.argv.includes("--course-revert") ? makeRevertFixture() : undefined
+const regression = process.argv.includes("--course-regression")
+const refreshed = new Set<string>()
 
 process.env.NO_PROXY = [process.env.NO_PROXY, "localhost", "127.0.0.1", "::1", "jolli-local.me", ".jolli-local.me"]
   .filter(Boolean)
@@ -179,6 +181,7 @@ smoke: try {
   })
   const courseEgress = process.argv.includes("--course-egress")
   const courseOnly =
+    regression ||
     process.argv.includes("--course-only") ||
     courseEgress ||
     handInFixture !== undefined ||
@@ -315,6 +318,14 @@ smoke: try {
     if (revertFixture) {
       await verifyRevert({
         fixture: revertFixture,
+        search: (sessionID) => {
+          courseOutlet = {
+            sessionID,
+            name: "jolliedu_search_remote_course_materials",
+            args: { question: "Fixture proof" },
+            sent: false,
+          }
+        },
         directory: root,
         open: () => openCourseService(environment),
         record,
@@ -337,8 +348,11 @@ smoke: try {
       diagnostics.forEach(assertNoSecrets)
       break smoke
     }
-    await verifyCourseSession(environment)
-    record("compiled signed course command, screenshot, durable completion, title ordering and closed outlets")
+    if (regression) await verifyRegression(environment)
+    else {
+      await verifyCourseSession(environment)
+      record("compiled signed course command, screenshot, durable completion, title ordering and closed outlets")
+    }
     if (courseEgress) await verifyLiveCourseOutlets(environment)
     if (handInFixture) {
       const course = managedHandIn ? await openManagedCourseService(environment) : await openCourseService(environment)
@@ -904,6 +918,57 @@ async function openCourseService(environment: Record<string, string | undefined>
   }
 }
 
+async function verifyRegression(environment: Record<string, string | undefined>) {
+  const project = "regression.txt"
+  const contents = crypto.randomUUID()
+  const sessionID = await verifyProjectWrite(environment, project, contents)
+  const second = await openCourseService(environment)
+  try {
+    const history = async () =>
+      (await second.ordinary.message.list({ sessionID, type: "user", order: "asc" })).data.map((item) => item.id)
+    assert.deepEqual(await history(), ["msg_e14_reject", "msg_e14_once"])
+    const read = await courseToolTurn(second, sessionID, "Read the project file again.", project)
+    assert(JSON.stringify(read).includes(contents))
+    assert.equal((await history()).length, 3)
+    record("course history survives restart and the continued session reads the same project file")
+    assert.equal(refreshed.size, 1)
+    record("a rejected access token refreshes once and the renewed credential survives restart")
+  } finally {
+    await second.stop()
+  }
+}
+
+async function verifyProjectWrite(environment: Record<string, string | undefined>, project: string, contents: string) {
+  const first = await openCourseService(environment)
+  try {
+    const session = await first.create("E14 project")
+    const sessionID = session.id
+    await first.ordinary.session.update({
+      sessionID,
+      permissions: [{ action: "edit", resource: "*", effect: "ask" }],
+    })
+    for (const decision of ["reject", "once"] as const) {
+      courseOutlet = { sessionID, name: "write", args: { path: project, content: contents }, sent: false }
+      await first.signed.session.prompt({ sessionID, id: `msg_e14_${decision}`, text: `Create file (${decision})` })
+      const request = await until(
+        async () => (await first.ordinary.permission.list({ sessionID })).find((item) => item.action === "edit"),
+        "the project's write permission",
+      )
+      assert(request.resources.includes(project))
+      await first.signed.permission.reply({ sessionID, requestID: request.id, decision })
+      await first.ordinary.experimental.session.wait({ sessionID }, { signal: AbortSignal.timeout(30_000) })
+      const file = Bun.file(path.join(root, project))
+      if (decision === "reject") assert.equal(await file.exists(), false)
+      if (decision === "once") assert.equal(await file.text(), contents)
+    }
+    record("rejected project write leaves no file and a fresh one-time approval writes the requested bytes")
+    return sessionID
+  } finally {
+    courseOutlet = undefined
+    await first.stop()
+  }
+}
+
 async function verifyCourseSession(environment: Record<string, string | undefined>) {
   const { ordinary, signed, create, stop } = await openCourseService(environment)
   try {
@@ -1067,6 +1132,7 @@ async function courseToolTurn(
     await service.ordinary.experimental.session.wait({ sessionID }, { signal: AbortSignal.timeout(30_000) })
     assert.equal(courseOutlet.sent, true, "the course model never called the read tool")
     assert(courseOutlet.result !== undefined, "the read tool's result never reached the course model")
+    return courseOutlet.result
   } finally {
     courseOutlet = undefined
   }
@@ -1415,10 +1481,16 @@ async function handleFixture(request: Request) {
       baseUrl: `${url.origin}/school`,
     })
   }
-  if (apiFixture && url.pathname === "/api/auth/cli-refresh") {
+  if ((apiFixture || regression) && url.pathname === "/api/auth/cli-refresh") {
     const body = Schema.decodeUnknownSync(Schema.Struct({ refresh_token: Schema.String }))(await request.json())
     assert(body.refresh_token.startsWith("fixture-refresh-"))
-    const token = apiFixture.token(++sequence)
+    sequence++
+    const token = apiFixture?.token(sequence) ?? `fixture-renewed-${sequence}`
+    if (regression) {
+      assert.equal(body.refresh_token, "fixture-refresh-1")
+      issued.clear()
+      refreshed.add(token)
+    }
     secrets.add(token)
     issued.add(token)
     return Response.json({ access_token: token, expires_in: 3_600 })
@@ -1426,7 +1498,7 @@ async function handleFixture(request: Request) {
   const token = request.headers.get("authorization")?.replace(/^Bearer /, "")
   const apiResponse = await apiFixture?.route(request, !!token && issued.has(token))
   if (apiResponse) return apiResponse
-  const mcpResponse = await mcpFixture?.route(request, !!token && issued.has(token))
+  const mcpResponse = await (mcpFixture ?? revertFixture?.mcp)?.route(request, !!token && issued.has(token))
   if (mcpResponse) return mcpResponse
   if (!token || !issued.has(token) || request.headers.get("x-tenant-slug") !== "school") {
     networkErrors.push(`Unauthenticated or incorrectly scoped fixture request: ${url.pathname}`)
@@ -1518,7 +1590,10 @@ async function handleFixture(request: Request) {
     await releaseAssistants.promise
     return Response.json([])
   }
-  if (/^\/api\/agent\/convos\/[^/]+\/skills$/.test(url.pathname)) return Response.json([])
+  if (/^\/api\/agent\/convos\/[^/]+\/skills$/.test(url.pathname)) {
+    if (regression && !refreshed.has(token)) return Response.json({ error: "expired" }, { status: 401 })
+    return Response.json([])
+  }
   const revertResponse = await revertFixture?.route(request, url.pathname)
   if (revertResponse) return revertResponse
   const activityResponse = await activityFixture?.route(request, url.pathname)

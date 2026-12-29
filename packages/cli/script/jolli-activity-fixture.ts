@@ -68,7 +68,7 @@ export async function verifyActivity<S extends Service>(input: {
     text: string,
     file: string,
     during?: () => Promise<void>,
-  ) => Promise<void>
+  ) => Promise<unknown>
   readonly until: <A>(read: () => A | Promise<A>, label: string) => Promise<NonNullable<A>>
   readonly record: (message: string) => void
 }) {

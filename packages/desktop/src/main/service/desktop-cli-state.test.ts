@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test"
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect"
+import { TestClock } from "effect/testing"
+import { mkdtemp, rm } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
 import { DesktopCliState } from "./desktop-cli-state"
 
 const cli = { version: "2.0.0", command: ["opencode-cli"], binary: "opencode-cli" }
@@ -68,6 +72,25 @@ test("a caller that gives up does not interrupt the lookup another caller waits 
   expect(result).toEqual(cli)
 })
 
+test("a plugin times out without cancelling the service's staged copy", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>()
+      const lookup = yield* DesktopCliState.make(Deferred.await(gate).pipe(Effect.as(cli)))
+      const plugins = DesktopCliState.forPlugins({ platform: "win32", packaged: true, resources: "" }, lookup.resolve)
+
+      const waiting = yield* Effect.forkChild(Effect.flip(plugins.serviceCommand), { startImmediately: true })
+      const service = yield* Effect.forkChild(lookup.resolve, { startImmediately: true })
+
+      yield* TestClock.adjust("60 seconds")
+      expect((yield* Fiber.join(waiting))._tag).toBe("TimeoutError")
+      yield* Deferred.succeed(gate, undefined)
+      expect(yield* Fiber.join(service)).toBe(cli)
+      expect(yield* plugins.serviceCommand).toEqual(cli.command)
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  )
+})
+
 test("closing the scope interrupts the lookup in flight and starts none after", async () => {
   const calls = { count: 0 }
   const scope = Scope.makeUnsafe()
@@ -92,4 +115,67 @@ test("closing the scope interrupts the lookup in flight and starts none after", 
   expect(Exit.hasInterrupts(await Effect.runPromise(Effect.exit(resolve)))).toBe(true)
   expect(calls.count).toBe(1)
   expect(lookup.peek()).toBeUndefined()
+})
+
+test("boot shares the verified CLI, then each cached lookup checks the staged bytes again", async () => {
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const loaded = yield* Deferred.make<void>()
+        const checks: string[] = []
+
+        const verified = {
+          ...cli,
+          validate: async () => {
+            checks.push("revalidate")
+          },
+        }
+
+        const lookup = yield* DesktopCliState.make(Deferred.await(loaded).pipe(Effect.as(verified)))
+        const service = yield* Effect.forkChild(lookup.resolve, { startImmediately: true })
+        const plugins = yield* Effect.forkChild(lookup.resolve, { startImmediately: true })
+        yield* Deferred.succeed(loaded, undefined)
+        expect(yield* Fiber.join(service)).toBe(verified)
+        expect(yield* Fiber.join(plugins)).toBe(verified)
+        expect(checks).toEqual([])
+        yield* lookup.resolve
+        yield* lookup.resolve
+        expect(checks).toEqual(["revalidate", "revalidate"])
+      }),
+    ),
+  )
+})
+
+test.each([
+  { platform: "win32", packaged: true, bundled: true },
+  { platform: "win32", packaged: false, bundled: false },
+  { platform: "linux", packaged: true, bundled: false },
+  { platform: "darwin", packaged: true, bundled: false },
+] as const)("plugin CLI on $platform (packaged=$packaged) selects the correct executable", async (build) => {
+  const resources = await mkdtemp(path.join(os.tmpdir(), "desktop-cli-"))
+
+  try {
+    await Bun.write(path.join(resources, "jollicode-cli.version"), "2.4.3\n")
+    const binary = path.join(resources, "opencode-cli.exe")
+    const command = build.packaged ? [path.join("staged", "opencode-cli.exe")] : ["bun", "run", "src/index.ts"]
+    const resolved = { version: cli.version, command }
+    const calls: string[] = []
+
+    const plugins = DesktopCliState.forPlugins(
+      { ...build, resources },
+      Effect.sync(() => {
+        calls.push("resolve")
+
+        return resolved
+      }),
+    )
+
+    expect(await Effect.runPromise(plugins.cli)).toEqual(
+      build.bundled ? { version: "2.4.3", command: [binary], binary } : resolved,
+    )
+    expect(calls).toHaveLength(build.bundled ? 0 : 1)
+    expect(await Effect.runPromise(plugins.serviceCommand)).toEqual(command)
+  } finally {
+    await rm(resources, { recursive: true, force: true })
+  }
 })

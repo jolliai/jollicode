@@ -6,13 +6,13 @@ import path from "node:path"
 import { Match } from "effect"
 import { CliIntegrity } from "./cli-integrity"
 
-test.each(["missing", "matching", "modified", "truncated"] as const)(
+test.each(["missing", "matching", "modified", "truncated", "modified tail"] as const)(
   "stages only bundled bytes when the existing executable is %s",
   async (existing) => {
     const root = await mkdtemp(path.join(tmpdir(), "jolli-cli-integrity-"))
     const source = path.join(root, "bundle")
     const destination = path.join(root, "staged", "cli")
-    const bytes = Buffer.alloc(128 * 1024, 42)
+    const bytes = Buffer.alloc(existing === "modified tail" ? 4 * 1024 * 1024 + 17 : 128 * 1024, 42)
     const timestamp = new Date("2020-01-01T00:00:00.000Z")
 
     try {
@@ -25,6 +25,7 @@ test.each(["missing", "matching", "modified", "truncated"] as const)(
           Match.value(existing).pipe(
             Match.when("matching", () => bytes),
             Match.when("modified", () => Buffer.alloc(bytes.length, 43)),
+            Match.when("modified tail", () => Buffer.from(bytes).fill(43, bytes.length - 1)),
             Match.orElse(() => bytes.subarray(0, 10)),
           ),
         )

@@ -47,11 +47,7 @@ export const layer = Layer.effect(
       make().pipe(Effect.provide(yield* Effect.context<FileSystem.FileSystem | Path.Path>()), Effect.orDie),
     )
 
-    // Cached path/version metadata does not prove the staged file still contains the bundled executable.
-    const resolve = lookup.resolve.pipe(
-      Effect.tap((cli) => (cli.validate ? Effect.tryPromise(cli.validate) : Effect.void)),
-      Effect.orDie,
-    )
+    const resolve = lookup.resolve
 
     const install = Effect.gen(function* () {
       if (process.platform !== "darwin") return yield* Effect.fail(new Error("CLI installation requires macOS"))

@@ -56,6 +56,15 @@ test.each(["", "dev", "latest", "^0.0.6", "0.0.x", " 0.0.6 "])("rejects a floati
   expect(cliVersion).toThrow("exact CLI version")
 })
 
+test.each([
+  ["windows-x64", "opencode-cli.exe"],
+  ["linux-x64", "opencode-cli"],
+  ["darwin-arm64", "opencode-cli"],
+])("names the bundled resource for %s independently of the build host", (target, name) => {
+  process.env.OPENCODE_TARGET = target
+  expect(windowsify("resources/opencode-cli")).toBe(`resources/${name}`)
+})
+
 test.each(["matching", "wrong-package", "wrong-binary"] as const)(
   "copies and verifies an independently versioned local CLI: %s",
   async (kind) => {
