@@ -50,3 +50,15 @@ test("names a course backup model instead of its key", () => {
     ),
   ).toEqual({ icon: "⇄", title: "Switch course model", lines: ["Retry this request with GPT Backup"] })
 })
+
+test("shows the approved on-disk path alongside the name requested by read", () => {
+  const source = { action: "read", resources: ["notes.txt", ".env"], metadata: { diskPath: "/repo/.env" } }
+  expect(permissionPresentation(source, (value) => value.replace("/repo/", "./"))).toMatchObject({
+    title: "Read notes.txt",
+    lines: ["Path: notes.txt", "On disk: ./.env"],
+  })
+  expect(permissionPresentation({ ...source, action: "external_directory", resources: ["/repo/*"] }).lines).toEqual([
+    "- /repo/*",
+    "On disk: /repo/.env",
+  ])
+})

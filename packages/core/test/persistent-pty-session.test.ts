@@ -150,6 +150,33 @@ describe("PersistentPty pipe processes", () => {
     }),
   )
 
+  it.live("resolves bare program names before sending terminal and pipe requests to the daemon", () =>
+    Effect.gen(function* () {
+      const daemon = yield* fakeDaemon()
+      yield* Effect.gen(function* () {
+        const pty = yield* PersistentPty.Service
+        const cwd = daemon.options.root
+        const env = { PATH: "." }
+        yield* pty.create(Session.ID.make("ses_program"), {
+          command: "fixture-shell",
+          args: [],
+          cwd,
+          title: "test",
+          env,
+        })
+        yield* pty.createPipe({ ...pipeInput(cwd), program: "fixture-shell", env })
+        const launches = daemon.requests.filter((r) => r.op === "create_pty" || r.op === "create_pipe")
+        expect(launches).toHaveLength(2)
+        for (const request of launches) {
+          expect(request).toMatchObject({ cwd, env })
+          expect(path.basename(String(request.program))).toBe("fixture-shell")
+          expect(path.isAbsolute(String(request.program))).toBe(true)
+          expect(path.dirname(String(request.program))).not.toBe(cwd)
+        }
+      }).pipe(Effect.provide(layer(daemon)))
+    }),
+  )
+
   it.live("creates, inspects, signals and waits for a pipe process", () =>
     Effect.gen(function* () {
       const daemon = yield* fakeDaemon()

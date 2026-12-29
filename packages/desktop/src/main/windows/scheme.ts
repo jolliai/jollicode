@@ -7,7 +7,7 @@ export const rendererProtocol = "oc"
 export const rendererHost = "renderer"
 
 export function loadWindow(win: BrowserWindow, html: string) {
-  if (process.platform === "win32") wireWindowThrottling(win)
+  wireWindowThrottling(win, process.platform)
   const devUrl = process.env.ELECTRON_RENDERER_URL
 
   if (devUrl) {

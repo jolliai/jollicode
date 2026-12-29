@@ -65,6 +65,17 @@ test("closes the connection on a line one byte over 16 MiB", async () => {
   expect(output.messages).toEqual([])
 })
 
+testEffect(hostEnvironmentLayer).live("reports the configured name when a local MCP command is missing", () =>
+  Effect.gen(function* () {
+    const tmp = yield* tmpdirScoped()
+    const command = "missing-jolli-mcp-command"
+    const transport = yield* McpStdio.make({ server: "missing", command, args: [], cwd: tmp.path, environment: {} })
+    const error = yield* Effect.tryPromise(() => transport.start()).pipe(Effect.flip)
+    expect(String(error.cause)).toContain(command)
+    expect(String(error.cause)).not.toContain(path.sep + command)
+  }),
+)
+
 testEffect(hostEnvironmentLayer).live("filters ambient credentials while honoring explicit server environment", () =>
   withEnv({ JOLLICODE_JOLLI_TOKEN: "ambient", OPENCODE_PASSWORD: "ambient", MCP_INHERITED_TEST: "inherited" }, () =>
     Effect.gen(function* () {

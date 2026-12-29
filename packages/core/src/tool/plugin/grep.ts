@@ -98,9 +98,9 @@ export const Plugin = {
           output: Output,
           execute: (input, context) =>
             Effect.gen(function* () {
-              const target = yield* access.resolve({ path: input.path ?? "." })
+              const target = yield* access.resolve({ path: input.path ?? "." }, "read")
               yield* ToolSearch.available(target.environment)
-              yield* access.authorizeExternal([target], context)
+              yield* access.authorizeExternal([target], context, target.disk && { diskPath: target.disk.absolute })
               yield* permission.assert({
                 action: name,
                 resources: [input.pattern],
@@ -115,8 +115,10 @@ export const Plugin = {
                 },
                 ...Permission.invocation(context),
               })
-              const root = target.absolute
+              const root = target.disk?.absolute ?? target.absolute
               const type = yield* ToolSearch.pathType(target.environment.files, root, input.path ?? ".")
+              if (type === "file")
+                yield* permission.assert({ ...FileAccess.readRequest(target), ...Permission.invocation(context) })
               const cwd = type === "directory" ? root : path.dirname(root)
               const result = yield* ToolSearch.bounded(input.limit ?? FileSystem.DEFAULT_SEARCH_LIMIT, (limit) =>
                 ripgrep.grep({
@@ -136,7 +138,12 @@ export const Plugin = {
                     ...match,
                     entry: FileSystem.Entry.make({
                       ...match.entry,
-                      path: RelativePath.make(path.relative(location.directory, path.resolve(cwd, match.entry.path))),
+                      path: RelativePath.make(
+                        path.relative(
+                          location.directory,
+                          type === "file" ? target.absolute : path.resolve(target.absolute, match.entry.path),
+                        ),
+                      ),
                     }),
                   }),
                 ),

@@ -156,7 +156,7 @@ fn release() -> String {
     std::fs::read_to_string("/proc/sys/kernel/osrelease")
         .ok()
         .or_else(|| {
-            let output = std::process::Command::new("uname").arg("-r").output().ok()?;
+            let output = opencode_local::program::command("uname").ok()?.arg("-r").output().ok()?;
             String::from_utf8(output.stdout).ok()
         })
         .map(|text| text.trim().to_owned())

@@ -1,5 +1,6 @@
 export * as Formatter from "./formatter.js"
 
+import { program } from "./util/which.js"
 import { Context, Effect, Layer } from "effect"
 import { ChildProcess } from "effect/process"
 import path from "path"
@@ -67,11 +68,12 @@ const layer = Layer.effect(
         if (enabled === false) continue
         const cmd = enabled.map((argument) => argument.replace("$FILE", filepath))
         yield* Effect.logInfo("formatting file", { file: filepath, command: cmd })
+        const env = { ...BrandEnv.childEnv(), ...formatter.environment }
         const result = yield* processes
           .run(
-            ChildProcess.make(cmd[0], cmd.slice(1), {
+            ChildProcess.make(program(cmd[0], env), cmd.slice(1), {
               cwd: location.directory,
-              env: { ...BrandEnv.childEnv(), ...formatter.environment },
+              env,
               stdin: "ignore",
               stdout: "ignore",
               stderr: "ignore",

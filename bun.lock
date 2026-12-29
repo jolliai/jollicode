@@ -896,6 +896,7 @@
         "@effect/platform-node-shared": "catalog:",
         "@npmcli/arborist": "catalog:",
         "@npmcli/config": "10.8.1",
+        "@npmcli/git": "7.0.2",
         "@opentelemetry/api": "1.9.0",
         "@opentelemetry/api-logs": "0.219.0",
         "@opentelemetry/context-async-hooks": "2.8.0",
@@ -914,6 +915,7 @@
         "npm-package-arg": "13.0.2",
         "open": "11.0.4",
         "pacote": "21.5.1",
+        "which": "6.0.1",
       },
       "devDependencies": {
         "@tsconfig/bun": "catalog:",
@@ -923,6 +925,7 @@
         "@types/npm-package-arg": "6.1.4",
         "@types/npmcli__arborist": "6.3.3",
         "@types/pacote": "11.1.8",
+        "@types/which": "3.0.4",
         "@typescript/native": "catalog:",
         "jsqr": "1.4.0",
       },

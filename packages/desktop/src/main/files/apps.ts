@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process"
+import { system32 } from "@opencode/util/system32"
+import { execFile, spawn } from "node:child_process"
 import { homedir } from "node:os"
 import util from "node:util"
 import { Effect, FileSystem, Path } from "effect"
@@ -43,7 +44,7 @@ const checkMacosApp = Effect.fn("DesktopFiles.checkMacosApp")(function* (appName
     if (yield* exists(fs, location)) return true
   }
 
-  return yield* Effect.tryPromise(() => execFilePromise("which", [appName])).pipe(
+  return yield* Effect.tryPromise(() => execFilePromise("/usr/bin/which", [appName])).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   )
@@ -53,9 +54,9 @@ const resolveWindowsAppPath = Effect.fn("DesktopFiles.resolveWindowsAppPath")(fu
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
 
-  const result = yield* Effect.tryPromise(() => execFilePromise("where", [appName], { windowsHide: true })).pipe(
-    Effect.orElseSucceed(() => undefined),
-  )
+  const result = yield* Effect.tryPromise(() =>
+    execFilePromise(system32("where.exe"), [appName], { cwd: system32(), windowsHide: true }),
+  ).pipe(Effect.orElseSucceed(() => undefined))
 
   if (!result) return yield* installedAt(appName)
 
@@ -199,4 +200,17 @@ const installedAt = Effect.fnUntraced(function* (appName: string) {
 
 function exists(fs: FileSystem.FileSystem, path: string) {
   return fs.exists(path).pipe(Effect.orElseSucceed(() => false))
+}
+
+// PowerShell needs its own console window. Keep cmd's pipes closed so it can exit immediately.
+export function openPowerShell(application: string, cwd: string) {
+  return new Promise<void>((resolve, reject) => {
+    spawn(system32("cmd.exe"), ["/d", "/c", "start", "", application, "-NoExit"], {
+      cwd,
+      stdio: "ignore",
+      windowsHide: true,
+    })
+      .once("error", reject)
+      .once("exit", (code) => (code === 0 ? resolve() : reject(new Error(`start exited with code ${code}`))))
+  })
 }

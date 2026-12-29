@@ -68,7 +68,7 @@ function stat(file: string) {
 
 // A shell is looked up only where an agent's program in the working directory cannot stand in for it.
 function findExecutable(name: string, bin?: string) {
-  return which(name, undefined, bin, { strict: true })
+  return which(name, undefined, bin)
 }
 
 function full(file: string, options?: Options, bin?: string) {

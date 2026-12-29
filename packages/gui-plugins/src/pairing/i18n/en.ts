@@ -11,6 +11,8 @@ export default {
   "remote.title": "Remote access",
   "remote.description":
     "Paired devices reach this computer's Jolli Code server over the internet. Turning it off disconnects them until you pair them again.",
+  "remote.unknown": "Could not confirm whether remote access is on. Try again to check.",
+  "remote.saved": "The setting was saved, but the service restart could not be confirmed.",
   "remote.error": "Could not update remote access. Try again.",
   "setup.title": "Setting up remote access…",
   "setup.description": "This can take a minute.",

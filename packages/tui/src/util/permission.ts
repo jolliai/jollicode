@@ -31,6 +31,7 @@ export function permissionPresentation(
   const action = canonicalToolName(source.action)
   const input = normalizeInput(action, source.input)
   const metadata = { ...dict(source.toolMetadata), ...dict(source.metadata) }
+  const diskPath = text(metadata.diskPath)
   const resources = source.resources.filter((item): item is string => typeof item === "string")
 
   if (action === "edit") {
@@ -53,7 +54,10 @@ export function permissionPresentation(
     return {
       icon: "→",
       title: `${title} ${formatPath(value)}`,
-      lines: value ? [`Path: ${formatPath(value)}`] : [],
+      lines: [
+        ...(value ? [`Path: ${formatPath(value)}`] : []),
+        ...(action === "read" && diskPath ? [`On disk: ${formatPath(diskPath)}`] : []),
+      ],
     }
   }
 
@@ -128,7 +132,7 @@ export function permissionPresentation(
     return {
       icon: "←",
       title: `Access external directory ${formatPath(directory)}`,
-      lines: resources.map((item) => `- ${item}`),
+      lines: [...resources.map((item) => `- ${item}`), ...(diskPath ? [`On disk: ${formatPath(diskPath)}`] : [])],
     }
   }
 

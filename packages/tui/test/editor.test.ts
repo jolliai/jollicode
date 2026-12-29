@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import path from "node:path"
-import { normalizePromptContent, openEditor } from "../src/editor"
+import { normalizePromptContent, openEditor, windowsEditorCommand } from "../src/editor"
 import { tmpdir } from "./fixture/fixture"
 
 const editor = process.env.EDITOR
@@ -22,6 +22,18 @@ function renderer(events: string[] = []) {
     },
   }
 }
+
+test("resolves quoted editor names and preserves cmd launchers and arguments", () => {
+  expect(windowsEditorCommand('"bun" --wait')).toBe(windowsEditorCommand("bun --wait"))
+  expect(windowsEditorCommand('"C:\\My Editor\\code.exe" --profile "a b"')).toBe(
+    '"C:\\My Editor\\code.exe" --profile "a b"',
+  )
+  expect(windowsEditorCommand("start /wait notepad")).toBe("start /wait notepad")
+  expect(windowsEditorCommand("CALL edit.cmd")).toBe("CALL edit.cmd")
+  const missing = windowsEditorCommand('"missing-jolli-editor" --wait')
+  expect(missing).toEndWith('missing-jolli-editor" --wait')
+  expect(path.isAbsolute(missing.split('"')[1]!)).toBe(true)
+})
 
 test("rejects when the external editor cannot start", async () => {
   delete process.env.VISUAL

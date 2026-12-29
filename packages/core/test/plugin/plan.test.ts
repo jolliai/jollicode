@@ -4,6 +4,7 @@ import { Effect, Option, Types } from "effect"
 import type { ToolHooks } from "@opencode/plugin/effect/tool"
 import { Agent } from "@opencode/core/agent"
 import { Environment } from "@opencode/core/environment/index"
+import { ProtectedPaths } from "@opencode/core/isolation/paths"
 import { PlanPlugin } from "@opencode/core/plugin/plan"
 import { Permission } from "@opencode/core/permission"
 import { Session } from "@opencode/core/session"
@@ -63,6 +64,7 @@ const run = Effect.fnUntraced(function* () {
     }),
   ).pipe(
     Effect.provideService(Global.Service, Global.Service.of({ ...Global.make(), home })),
+    Effect.provideService(ProtectedPaths.Service, ProtectedPaths.unprotected),
     Effect.provideService(Environment.Service, Environment.make(Environment.localID, driver)),
   )
   if (!toolHook) return yield* Effect.die("plan plugin did not register a tool hook")

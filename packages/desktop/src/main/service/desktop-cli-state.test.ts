@@ -73,22 +73,36 @@ test("a caller that gives up does not interrupt the lookup another caller waits 
 })
 
 test("a plugin times out without cancelling the service's staged copy", async () => {
-  await Effect.runPromise(
-    Effect.gen(function* () {
-      const gate = yield* Deferred.make<void>()
-      const lookup = yield* DesktopCliState.make(Deferred.await(gate).pipe(Effect.as(cli)))
-      const plugins = DesktopCliState.forPlugins({ platform: "win32", packaged: true, resources: "" }, lookup.resolve)
+  const resources = await mkdtemp(path.join(os.tmpdir(), "desktop-cli-"))
 
-      const waiting = yield* Effect.forkChild(Effect.flip(plugins.serviceCommand), { startImmediately: true })
-      const service = yield* Effect.forkChild(lookup.resolve, { startImmediately: true })
+  try {
+    await Bun.write(path.join(resources, "jollicode-cli.version"), "2.4.3")
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>()
+        const lookup = yield* DesktopCliState.make(Deferred.await(gate).pipe(Effect.as(cli)))
 
-      yield* TestClock.adjust("60 seconds")
-      expect((yield* Fiber.join(waiting))._tag).toBe("TimeoutError")
-      yield* Deferred.succeed(gate, undefined)
-      expect(yield* Fiber.join(service)).toBe(cli)
-      expect(yield* plugins.serviceCommand).toEqual(cli.command)
-    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
-  )
+        const plugins = yield* DesktopCliState.forPlugins(
+          { platform: "win32", packaged: true, resources },
+          lookup.resolve,
+        )
+
+        const waiting = plugins.resolveServiceCommand(new AbortController().signal).catch((error: Error) => error)
+        const service = yield* Effect.forkChild(lookup.resolve, { startImmediately: true })
+
+        yield* TestClock.adjust("60 seconds")
+        expect(yield* Effect.promise(() => waiting)).toMatchObject({
+          name: "TimeoutError",
+          message: expect.stringContaining("1m"),
+        })
+        yield* Deferred.succeed(gate, undefined)
+        expect(yield* Fiber.join(service)).toBe(cli)
+        expect(yield* Effect.promise(plugins.resolveServiceCommand)).toEqual(cli.command)
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    )
+  } finally {
+    await rm(resources, { recursive: true, force: true })
+  }
 })
 
 test("closing the scope interrupts the lookup in flight and starts none after", async () => {
@@ -161,20 +175,24 @@ test.each([
     const resolved = { version: cli.version, command }
     const calls: string[] = []
 
-    const plugins = DesktopCliState.forPlugins(
-      { ...build, resources },
-      Effect.sync(() => {
-        calls.push("resolve")
+    const plugins = await Effect.runPromise(
+      DesktopCliState.forPlugins(
+        { ...build, resources },
+        Effect.sync(() => {
+          calls.push("resolve")
 
-        return resolved
-      }),
+          return resolved
+        }),
+      ),
     )
 
-    expect(await Effect.runPromise(plugins.cli)).toEqual(
-      build.bundled ? { version: "2.4.3", command: [binary], binary } : resolved,
+    expect(plugins.cli).toEqual(
+      build.bundled
+        ? { version: "2.4.3", command: [binary], binary, development: false }
+        : { ...resolved, development: !build.packaged },
     )
     expect(calls).toHaveLength(build.bundled ? 0 : 1)
-    expect(await Effect.runPromise(plugins.serviceCommand)).toEqual(command)
+    expect(await plugins.resolveServiceCommand(new AbortController().signal)).toEqual(command)
   } finally {
     await rm(resources, { recursive: true, force: true })
   }

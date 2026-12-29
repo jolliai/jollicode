@@ -260,7 +260,9 @@ const layer = Layer.effect(
         const filePolicy = yield* Effect.gen(function* (): Effect.fn.Return<Constraint, Error> {
           if (!isolation.active() || !input.paths?.length) return { effect: "allow" }
           const write = ["edit", "write", "session.move", "cd"].includes(input.action)
-          const kinds = yield* Effect.forEach(input.paths, (file) => paths.classify(file))
+          const kinds = yield* Effect.forEach(input.paths, (file) =>
+            paths.classify(file, input.action === "read" ? "read" : undefined),
+          )
           if (kinds.some((kind) => kind === "secret" || (write && kind === "readonly")))
             return {
               effect: "mandatory-deny",

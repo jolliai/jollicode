@@ -9,7 +9,7 @@ import { AppProcess } from "@opencode/util/process"
 import { ChildProcess } from "effect/process"
 import { HostPrograms } from "../host-programs.js"
 import { parseGitConfig } from "../util/git-config.js"
-import { Context, Effect, Layer, Option, Semaphore } from "effect"
+import { Context, Effect, Layer, Option, type PlatformError, Semaphore } from "effect"
 import type { BigIntStats } from "node:fs"
 import { lstat, stat } from "node:fs/promises"
 import os from "node:os"
@@ -29,8 +29,8 @@ export type Identity = {
 
 export interface Interface {
   readonly active: () => boolean
-  readonly canonical: (absolute: string) => Effect.Effect<string, Error>
-  readonly classify: (absolute: string) => Effect.Effect<Kind, Error>
+  readonly canonical: (absolute: string, access?: Access) => Effect.Effect<string, Error>
+  readonly classify: (absolute: string, access?: Access) => Effect.Effect<Kind, Error>
   readonly assert: (absolute: string, access: Access, opened?: Identity) => Effect.Effect<void, Error>
   readonly assertProgram: (program: "git" | "hg") => Effect.Effect<void, Error>
   readonly handlePath: (fd: number) => Effect.Effect<string, Error>
@@ -60,7 +60,10 @@ export const layer = Layer.effect(
     const fs = yield* FSUtil.Service
     const global = yield* Global.Service
     const isolation = yield* Isolation.Service
-    const canonical = Effect.fn("ProtectedPaths.canonical")(function* (value: string): Effect.fn.Return<string, Error> {
+    const canonical = Effect.fn("ProtectedPaths.canonical")(function* (
+      value: string,
+      access?: Access,
+    ): Effect.fn.Return<string, Error> {
       const absolute = path.isAbsolute(value) ? value : path.resolve(value)
       const root = path.parse(absolute).root
       const parts = absolute.slice(root.length).split(process.platform === "win32" ? /[\\/]/ : /\//)
@@ -74,38 +77,47 @@ export const layer = Layer.effect(
               ? Effect.succeed(path.dirname(current))
               : !part || part === "."
                 ? Effect.succeed(current)
-                : canonical(path.join(current, part)),
+                : canonical(path.join(current, part), access),
         )
+      // A regular file in the middle of a read path is a miss. Walk its prefix just as for ENOENT
+      // so any links still participate in approval. A patch can also replace that file with a
+      // directory before writing a child. Keep isolated writes strict.
+      const missing = (error: PlatformError.PlatformError) => {
+        const cause = error.reason.cause
+        return (
+          error.reason._tag === "NotFound" ||
+          ((access === "read" || (access === "write" && !isolation.active())) &&
+            cause instanceof Error &&
+            "code" in cause &&
+            cause.code === "ENOTDIR")
+        )
+      }
       return yield* fs.realPath(absolute).pipe(
         Effect.catch((error) => {
-          if (error.reason._tag !== "NotFound") return Effect.fail(error)
+          if (!missing(error)) return Effect.fail(error)
           return Effect.gen(function* () {
             // A dangling final symlink still points somewhere. Follow it before testing write policy.
             const target = yield* fs.readLink(absolute).pipe(
               Effect.catch((error) => {
-                if (error.reason._tag === "NotFound") return Effect.undefined
+                if (missing(error)) return Effect.undefined
                 const cause = error.reason.cause
                 // An ordinary entry can reappear between realpath and readlink.
                 if (
                   error.reason._tag === "BadResource" ||
                   (cause instanceof Error && "code" in cause && cause.code === "EINVAL")
                 )
-                  return fs.realPath(absolute).pipe(
-                    Effect.catchIf(
-                      (error) => error.reason._tag === "NotFound",
-                      () => Effect.undefined,
-                    ),
-                  )
+                  return fs.realPath(absolute).pipe(Effect.catchIf(missing, () => Effect.undefined))
                 return Effect.fail(error)
               }),
             )
             if (target !== undefined)
               return yield* canonical(
                 path.isAbsolute(target) ? target : `${path.dirname(absolute)}${path.sep}${target}`,
+                access,
               )
             const parent = path.dirname(absolute)
             if (parent === absolute) return absolute
-            return path.join(yield* canonical(parent), path.basename(absolute))
+            return path.join(yield* canonical(parent, access), path.basename(absolute))
           })
         }),
       )
@@ -446,15 +458,15 @@ export const layer = Layer.effect(
       if (readonly) return "readonly"
       return "ordinary"
     }
-    const classifyPath = Effect.fnUntraced(function* (absolute: string) {
+    const classifyPath = Effect.fnUntraced(function* (absolute: string, access?: Access) {
       const written = lexical(absolute)
       if (written === "secret") return { physical: absolute, kind: written }
-      const physical = yield* canonical(absolute)
+      const physical = yield* canonical(absolute, access)
       const resolved = lexical(physical)
       return { physical, kind: resolved === "secret" || written === "ordinary" ? resolved : written }
     })
-    const classify = Effect.fn("ProtectedPaths.classify")(function* (absolute: string) {
-      const target = yield* classifyPath(absolute)
+    const classify = Effect.fn("ProtectedPaths.classify")(function* (absolute: string, access?: Access) {
+      const target = yield* classifyPath(absolute, access)
       if (target.kind === "secret") return target.kind
       const info = yield* probe(target.physical)
       if (info?.isFile() && info.ino !== 0n && (yield* linkedSecret(info))) return "secret"
@@ -462,7 +474,7 @@ export const layer = Layer.effect(
     })
     const assert = Effect.fn("ProtectedPaths.assert")(function* (absolute: string, access: Access, opened?: Identity) {
       // An already verified handle supplies the identity directly, avoiding a second namespace walk by pathname.
-      const kind = opened ? (yield* classifyPath(absolute)).kind : yield* classify(absolute)
+      const kind = opened ? (yield* classifyPath(absolute, access)).kind : yield* classify(absolute, access)
       if (kind === "secret")
         return yield* new ProtectedTarget.Inaccessible({
           message: `Isolation blocks ${access} access to secret path: ${absolute}`,

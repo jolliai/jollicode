@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::io::Read;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 
 /// How much of a contender's stderr is kept (`stderrLimit`).
@@ -36,7 +36,7 @@ impl Contender {
     /// with no value is removed, as `undefined` is in a Node `env`.
     pub fn spawn(command: &[OsString], env: &[(String, Option<String>)]) -> std::io::Result<Self> {
         let (program, args) = command.split_first().ok_or_else(|| std::io::Error::other("Missing service command"))?;
-        let mut process = Command::new(program);
+        let mut process = opencode_local::program::command(program)?;
         process.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
         for (name, value) in env {
             match value {

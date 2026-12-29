@@ -13,6 +13,7 @@ import path from "node:path"
 import { createAppFixture } from "../../../tui/test/fixture/app"
 import { tmpdir } from "../../../tui/test/fixture/fixture"
 import { directory, json, worktree } from "../../../tui/test/fixture/tui-client"
+import { Brand } from "../../../util/src/brand"
 import machines from "./plugins.json"
 
 type Fixture = Awaited<ReturnType<typeof createAppFixture>>
@@ -57,13 +58,14 @@ const managerViews = parse(machines.machines.views)
 const viewer = parse(machines.machines.viewer)
 let runs = 0
 
-// A fresh app with a copy of the plugin, which resolves packages/tui's dependencies (as `copyPlugin` does). In the
-// config, or with `inProject` in the `.opencode/plugins` of a project the app starts in; with `fail`, its setup throws,
-// and so does the distractor's beside it.
+// Each app gets a plugin copy that resolves packages/tui's dependencies. Project cases rely on
+// discovery instead of registering the plugin in config. With `fail`, both plugins throw during setup.
 async function open(inProject = false, fail = false) {
   const root = await tmpdir()
   const repo = path.join(root.path, "repo")
-  const directory = inProject ? path.join(repo, ".opencode", "plugins", "life") : path.join(root.path, "parity.life")
+  const directory = inProject
+    ? path.join(repo, `.${Brand.bin}`, "plugins", "life")
+    : path.join(root.path, "parity.life")
   const entry = path.join(directory, "tui.tsx")
   // A copy that resolves packages/tui's dependencies; a junction on Windows, which needs no privilege (as
   // `plugin-source.test.ts` links).
@@ -82,10 +84,7 @@ async function open(inProject = false, fail = false) {
   if (fail) await copy(other, distractor)
   const plugins = inProject
     ? []
-    : [
-        { package: directory, options: { run: ++runs, fail } },
-        ...(fail ? [{ package: other, options: { fail } }] : []),
-      ]
+    : [{ package: directory, options: { run: ++runs, fail } }, ...(fail ? [{ package: other, options: { fail } }] : [])]
   // The app reads its plugins directories from the working directory once it runs, after the fixture returns.
   const cwd = process.cwd()
   if (inProject) process.chdir(repo)

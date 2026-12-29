@@ -1,3 +1,4 @@
+import { program } from "@opencode/util/which"
 import { Brand } from "@opencode/util/brand"
 import { BrandEnv } from "@opencode/util/brand-env"
 import { Global } from "@opencode/util/global"
@@ -229,7 +230,7 @@ const make = Effect.gen(function* () {
         ? { env: { PATH: [npmBin, process.env.PATH].filter(Boolean).join(path.delimiter) }, extendEnv: true }
         : undefined
     return yield* appProcess
-      .run(ChildProcess.make(command[0], command.slice(1), options), {
+      .run(ChildProcess.make(program(command[0], options?.env), command.slice(1), options), {
         timeout,
         maxOutputBytes: 100_000,
         maxErrorBytes: 100_000,

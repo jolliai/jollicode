@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { powerSaveBlocker } from "electron"
+import electron from "electron"
 import { Schema } from "effect"
 import { builtinMainContext } from "@opencode/plugin/gui/builtin"
 import type { Plugin } from "@opencode/plugin/gui/main"
@@ -18,6 +18,7 @@ type Waiter = { resolve: (value: boolean | undefined) => void; reject: (error: E
 
 const setup: Plugin.MainSetup = (ctx) => {
   const builtin = builtinMainContext(ctx)
+  const powerSaveBlocker = electron.powerSaveBlocker
 
   // Whether main keeps the display awake; stored before in the desktop's own settings namespace.
   const stored = builtin.storage.store("keepScreenActive", {
@@ -96,7 +97,14 @@ const setup: Plugin.MainSetup = (ctx) => {
         },
         (error: Error) => {
           commands.delete(attempt)
-          log.write("error", "pairing service CLI resolution failed", { error: error.message })
+
+          if (!signal.aborted)
+            log.write("error", "pairing service CLI resolution failed", {
+              name: error.name,
+              error: error.message,
+              cause: error.cause instanceof Error ? error.cause.message : error.cause,
+            })
+
           dispatch({ type: "service.failed", attempt, message: error.message })
         },
       )
@@ -109,7 +117,10 @@ const setup: Plugin.MainSetup = (ctx) => {
         commands.delete(attempt)
 
         if (!error) return dispatch({ type: "service.succeeded", attempt, stdout: stdout.trim() })
-        log.write("error", "pairing service command failed", { args: effect.args, error: error.message, stderr })
+
+        if (!signal.aborted)
+          log.write("error", "pairing service command failed", { args: effect.args, error: error.message, stderr })
+
         dispatch({ type: "service.failed", attempt, message: error.message })
       },
     )

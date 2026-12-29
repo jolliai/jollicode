@@ -9,8 +9,8 @@ export function remoteReadDelay(failures: number) {
   return Math.min(1_000 * 2 ** failures, 30_000)
 }
 
-/** How long turning remote access on or off may take: the first time creates the tunnel, which can take a minute. */
-export const REMOTE_CHANGE_TIMEOUT_MS = 180_000
+/** Allow for get (20s), staging (60s), set (180s), start (60s) and IPC. A queue can still take longer. */
+export const REMOTE_CHANGE_TIMEOUT_MS = 360_000
 
 /**
  * The service attaches the tunnel in the background after it starts, so the dialog asks again this many times, a
@@ -48,6 +48,8 @@ export type RemoteState =
       /** A read runs, or the wait before the next read after a failure. */
       readonly step: "reading" | "waiting"
       readonly failures: number
+      /** After a failed change, confirm the stored value without repeating the write. */
+      readonly target?: boolean
     }
   | { readonly status: "ready"; readonly generation: number; readonly enabled: boolean }
   | {
@@ -57,10 +59,13 @@ export type RemoteState =
       readonly enabled: boolean
       /** Restarts the service even when the setting already matches, as a tunnel that never connected needs. */
       readonly restart: boolean
-      /** The setting before the change, when it was known. */
-      readonly previous: boolean | undefined
     }
-  | { readonly status: "failed"; readonly generation: number; readonly previous: boolean | undefined }
+  | {
+      readonly status: "failed"
+      readonly generation: number
+      readonly enabled: boolean | undefined
+      readonly target?: boolean
+    }
   | { readonly status: "disposed" }
 
 /** Whether main keeps the display awake, read and changed through one generation of pairing's main side. */
@@ -135,6 +140,7 @@ export type PairingEvent =
   | { readonly type: "read.succeeded"; readonly attempt: number; readonly enabled: boolean }
   /** The read failed or timed out. */
   | { readonly type: "read.failed"; readonly attempt: number }
+  | { readonly type: "remote.retry" }
   /** The user flipped the remote access switch. */
   | { readonly type: "toggled"; readonly enabled: boolean }
   | { readonly type: "change.succeeded"; readonly attempt: number }
@@ -307,15 +313,24 @@ export function transitionPairing(state: PairingState, event: PairingEvent): Pai
 
     const effects: readonly PairingEffect[] = [{ type: "abort", attempt: event.attempt }]
 
-    if (event.type === "read.succeeded")
+    if (event.type === "read.succeeded" && remote.target === undefined)
       return settle(
         { ...state, remote: { status: "ready", generation: remote.generation, enabled: event.enabled } },
         effects,
       )
 
-    if (remote.failures >= REMOTE_READ_RETRIES)
+    // A matching setting alone cannot prove that the subsequent service start succeeded.
+    if (event.type === "read.succeeded" || remote.failures >= REMOTE_READ_RETRIES)
       return settle(
-        { ...state, remote: { status: "failed", generation: remote.generation, previous: undefined } },
+        {
+          ...state,
+          remote: {
+            status: "failed",
+            generation: remote.generation,
+            enabled: event.type === "read.succeeded" ? event.enabled : undefined,
+            target: remote.target,
+          },
+        },
         effects,
       )
 
@@ -356,18 +371,24 @@ export function transitionPairing(state: PairingState, event: PairingEvent): Pai
     return { state, effects: NONE }
   }
 
+  if (event.type === "remote.retry") {
+    if (remote.status !== "failed" || remote.target === undefined) return { state, effects: NONE }
+
+    if (remote.enabled === undefined) return confirmChange(state, remote.generation, remote.target, NONE)
+
+    return settle(...change(state, NONE, remote.target, false))
+  }
+
   if (event.type === "change.succeeded" || event.type === "change.failed") {
     if (remote.status !== "changing" || remote.attempt !== event.attempt) return { state, effects: NONE }
 
+    const effects: readonly PairingEffect[] = [{ type: "abort", attempt: event.attempt }]
+
+    if (event.type === "change.failed") return confirmChange(state, remote.generation, remote.enabled, effects)
+
     return settle(
-      {
-        ...state,
-        remote:
-          event.type === "change.succeeded"
-            ? { status: "ready", generation: remote.generation, enabled: remote.enabled }
-            : { status: "failed", generation: remote.generation, previous: remote.previous },
-      },
-      [{ type: "abort", attempt: event.attempt }],
+      { ...state, remote: { status: "ready", generation: remote.generation, enabled: remote.enabled } },
+      effects,
     )
   }
 
@@ -636,6 +657,20 @@ function refreshCode(state: PairingState, dialog: Extract<DialogState, { status:
   }
 }
 
+// Main keeps changing the service after a caller times out. Its queue orders this read after set and start.
+function confirmChange(state: PairingState, generation: number, target: boolean, effects: readonly PairingEffect[]) {
+  const attempt = state.issued + 1
+
+  return settle(
+    {
+      ...state,
+      issued: attempt,
+      remote: { status: "loading", generation, attempt, step: "reading", failures: 0, target },
+    },
+    [...effects, { type: "read-remote", generation, attempt, timeoutMs: REMOTE_READ_TIMEOUT_MS }],
+  )
+}
+
 /** Turns remote access on or off; the caller checked that no read or change is in flight. */
 function change(
   state: PairingState,
@@ -648,6 +683,7 @@ function change(
   if (remote.status !== "ready" && remote.status !== "failed") return [state, effects]
 
   const attempt = state.issued + 1
+  const force = restart || (remote.status === "failed" && remote.target === enabled && remote.enabled === enabled)
 
   return [
     {
@@ -658,8 +694,7 @@ function change(
         generation: remote.generation,
         attempt,
         enabled,
-        restart,
-        previous: remote.status === "ready" ? remote.enabled : remote.previous,
+        restart: force,
       },
     },
     [
@@ -669,7 +704,7 @@ function change(
         generation: remote.generation,
         attempt,
         enabled,
-        restart,
+        restart: force,
         timeoutMs: REMOTE_CHANGE_TIMEOUT_MS,
       },
     ],
@@ -802,11 +837,16 @@ export function viewPairingPage(state: PairingState) {
 
   return {
     mainActive,
-    pairDisabled: !mainActive || !state.server || (remote.status === "changing" && !remote.enabled),
-    // A change shows its target; a failed one shows the setting it left.
-    remoteChecked:
-      ((remote.status === "changing" || remote.status === "ready") && remote.enabled) ||
-      (remote.status === "failed" && remote.previous === true),
+    pairDisabled:
+      !mainActive ||
+      !state.server ||
+      (remote.status === "changing" && !remote.enabled) ||
+      (remote.status === "loading" && remote.target !== undefined),
+    remoteChecked: "enabled" in remote && remote.enabled === true,
+    remoteChecking: remote.status === "loading" && remote.target !== undefined,
+    remoteUnknown: remote.status === "failed" && remote.target !== undefined && remote.enabled === undefined,
+    remoteSaved: remote.status === "failed" && remote.target !== undefined && remote.enabled === remote.target,
+    remoteRetry: remote.status === "failed" && remote.target !== undefined,
     remoteDisabled: remote.status !== "ready" && remote.status !== "failed",
     remoteError: remote.status === "failed",
     screenChecked:

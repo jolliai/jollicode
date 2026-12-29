@@ -994,6 +994,7 @@ dependencies = [
  "indexmap",
  "log",
  "opencode-api-types",
+ "opencode-local",
  "opencode-parity",
  "opencode-util",
  "opentui",

@@ -4,16 +4,21 @@ import fs from "node:fs/promises"
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
+import { CodeModeTool } from "@opencode/core/codemode/tool"
 import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { FileAccess } from "@opencode/core/file-access"
+import { FileMutation } from "@opencode/core/file-mutation"
 import { FileWrite } from "@opencode/core/file-write"
 import { Isolation } from "@opencode/core/isolation"
 import { ProtectedFile } from "@opencode/core/isolation/file"
 import { Location } from "@opencode/core/location"
 import { Permission } from "@opencode/core/permission"
 import { PermissionConstraints } from "@opencode/core/permission/constraints"
+import { Plugin } from "@opencode/core/plugin"
+import { PluginHost } from "@opencode/core/plugin/host"
+import { PlanPlugin } from "@opencode/core/plugin/plan"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -24,7 +29,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { location } from "./fixture/location"
 import { offlineModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
-import { toolIdentity } from "./lib/tool"
+import { noToolCalls, toolIdentity } from "./lib/tool"
 import { it } from "./lib/effect"
 
 const fixture = Effect.fnUntraced(function* (interactive = false, isolation: boolean | readonly string[] = true) {
@@ -35,8 +40,12 @@ const fixture = Effect.fnUntraced(function* (interactive = false, isolation: boo
     AppNodeBuilder.build(
       LayerNode.group([
         Permission.node,
+        Plugin.node,
+        PluginHost.requirements,
         FileAccess.node,
         FileWrite.node,
+        FileMutation.node,
+        Location.node,
         Database.node,
         Agent.node,
         Bus.node,
@@ -74,6 +83,8 @@ const fixture = Effect.fnUntraced(function* (interactive = false, isolation: boo
     }),
   )
   return {
+    context,
+    services: yield* CodeModeTool.services.pipe(Effect.provide(context)),
     db: Context.get(context, Database.Service).db,
     invocation,
     sessions,
@@ -87,6 +98,24 @@ const fixture = Effect.fnUntraced(function* (interactive = false, isolation: boo
     agents,
   }
 })
+
+const runCode = (input: Effect.Success<ReturnType<typeof fixture>>, code: string) =>
+  CodeModeTool.create(
+    { tools: new Map() },
+    () => Effect.die("unexpected tool"),
+    input.permission,
+    input.services,
+  ).execute({ code }, { ...input.invocation, progress: () => Effect.void, tool: noToolCalls })
+
+it.live("Code Mode treats a path below a regular file as missing without relaxing write checks", () =>
+  Effect.gen(function* () {
+    const input = yield* fixture()
+    const result = yield* runCode(input, 'return [await Bun.file("ordinary.txt/child").exists()]')
+    expect(result.output.output).toBe("[false]")
+    const write = yield* input.writes.target("ordinary.txt/child", input.invocation).pipe(Effect.exit)
+    expect(Exit.isFailure(write)).toBe(true)
+  }),
+)
 
 it.live("does not replace a conflicting inherited write boundary", () =>
   Effect.gen(function* () {
@@ -117,6 +146,34 @@ if (process.platform === "win32")
   )
 
 // Creating file symlinks can require elevated privileges on Windows.
+if (process.platform !== "win32")
+  it.live("writes through a linked Plan directory parent but denies links out of Plan", () =>
+    Effect.gen(function* () {
+      const input = yield* fixture(false, false)
+      const config = path.join(input.global.home, ".jollicode")
+      const directory = path.join(config, "plan")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(input.global.home, { recursive: true })
+        await fs.symlink(path.dirname(input.outside), config)
+        await Bun.write(input.outside, "unchanged")
+      })
+      const plugins = Context.get(input.context, Plugin.Service)
+      const host = yield* PluginHost.make(plugins, PlanPlugin.Plugin.id).pipe(Effect.provide(input.context))
+      yield* PlanPlugin.Plugin.effect(host).pipe(Effect.provide(input.context))
+      const invocation = { ...input.invocation, agent: Agent.ID.make("plan") }
+      yield* input.writes.write({ path: path.join(directory, "work.md"), content: "plan" }, invocation)
+      expect(yield* Effect.promise(() => Bun.file(path.join(path.dirname(input.outside), "plan/work.md")).text())).toBe(
+        "plan",
+      )
+      const link = path.join(directory, "link.md")
+      yield* Effect.promise(() => fs.symlink(input.outside, link))
+      expect(
+        yield* input.writes.write({ path: link, content: "blocked" }, invocation).pipe(Effect.flip),
+      ).toBeInstanceOf(Permission.BlockedError)
+      expect(yield* Effect.promise(() => Bun.file(input.outside).text())).toBe("unchanged")
+    }),
+  )
+
 if (process.platform !== "win32")
   it.live("refuses an ordinary outside destination substituted while approval is pending", () =>
     Effect.gen(function* () {
@@ -287,6 +344,22 @@ if (process.platform !== "win32")
       })
       const escaped = yield* input.access.resolve({ path: "linked/missing.txt", kind: "file" })
       expect(escaped.externalDirectory?.action).toBe("external_directory")
+      expect(escaped.resource).toBe(path.join(input.directory, "linked", "missing.txt"))
+      yield* input.agents.transform((editor) =>
+        editor.update(input.invocation.agent, (agent) => {
+          agent.permissions = [
+            ...agent.permissions,
+            { action: "edit", resource: path.join(input.directory, "linked", "*"), effect: "deny" },
+          ]
+        }),
+      )
+      expect(yield* input.writes.authorize(escaped, input.invocation).pipe(Effect.flip)).toBeInstanceOf(
+        Permission.BlockedError,
+      )
+      const handle = yield* input.access.authorizeRead("linked/missing.txt", input.invocation)
+      expect(yield* input.writes.authorize(handle, input.invocation).pipe(Effect.flip)).toMatchObject({
+        resources: ["linked/missing.txt", escaped.resource, path.join(outside, "missing.txt")],
+      })
       const dotdot = yield* input.access.resolve({ path: "linked/../linked/notes.txt", kind: "file" })
       expect(dotdot.externalDirectory?.action).toBe("external_directory")
       const internal = yield* input.access.resolve({ path: "inner-link/notes.txt", kind: "file" })
@@ -294,8 +367,165 @@ if (process.platform !== "win32")
     }),
   )
 
-// A file link has an internal lexical parent even when the file itself is external.
 if (process.platform !== "win32") {
+  it.live("enforces the destination edit rule for a linked write without isolation", () =>
+    Effect.gen(function* () {
+      const input = yield* fixture(false, false)
+      const file = path.join(input.directory, ".env")
+      yield* Effect.promise(async () => {
+        await fs.writeFile(file, "original")
+        await fs.symlink(".env", path.join(input.directory, "notes.txt"))
+      })
+      yield* input.agents.transform((editor) =>
+        editor.update(input.invocation.agent, (agent) => {
+          agent.permissions = [...agent.permissions, { action: "edit", resource: ".env", effect: "deny" }]
+        }),
+      )
+      const denied = yield* input.writes
+        .write({ path: "notes.txt", content: "changed" }, input.invocation)
+        .pipe(Effect.flip)
+      expect(denied).toMatchObject({ resources: ["notes.txt", ".env"] })
+      expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("original")
+    }),
+  )
+
+  it.live("Code Mode delete and unlink remove only the requested links under isolation", () =>
+    Effect.gen(function* () {
+      const input = yield* fixture()
+      yield* Effect.promise(async () => {
+        await fs.symlink("ordinary.txt", path.join(input.directory, "notes.txt"))
+        await fs.symlink("ordinary.txt", path.join(input.directory, "alias.txt"))
+      })
+      const result = yield* runCode(
+        input,
+        'await Bun.file("notes.txt").delete(); await Bun.file("alias.txt").unlink(); return []',
+      )
+      expect(result.metadata?.files).toMatchObject([
+        { file: "notes.txt", status: "deleted" },
+        { file: "alias.txt", status: "deleted" },
+      ])
+      expect(yield* Effect.promise(() => fs.readdir(input.directory))).toEqual(["ordinary.txt"])
+      expect(yield* Effect.promise(() => Bun.file(path.join(input.directory, "ordinary.txt")).text())).toBe("ordinary")
+    }),
+  )
+
+  it.live("Code Mode recreates the requested name after unlinking a file handle", () =>
+    Effect.gen(function* () {
+      const input = yield* fixture()
+      const link = path.join(input.directory, "notes.txt")
+      yield* Effect.promise(() => fs.symlink("ordinary.txt", link))
+      const result = yield* runCode(
+        input,
+        `const f = Bun.file("notes.txt")
+        const slice = f.slice(0, 2)
+        await f.delete()
+        const exists = await f.exists()
+        const missing = await f.text().then(() => false, e => e.code === "ENOENT")
+        const count = await f.write("hello")
+        return [exists, missing, count, await f.text(), await slice.text(), (await f.stat()).size]`,
+      )
+      expect(JSON.parse(result.output.output)).toEqual([false, true, 5, "hello", "he", 5])
+      expect(yield* Effect.promise(() => fs.lstat(link).then((info) => info.isFile()))).toBe(true)
+      expect(yield* Effect.promise(() => fs.readFile(path.join(input.directory, "ordinary.txt"), "utf8"))).toBe(
+        "ordinary",
+      )
+    }),
+  )
+
+  it.live("Code Mode writers follow existing links but replace a deleted link on first flush", () =>
+    Effect.gen(function* () {
+      const input = yield* fixture(false, false)
+      const link = path.join(input.directory, "notes.txt")
+      yield* Effect.promise(() => fs.symlink("ordinary.txt", link))
+      const result = yield* runCode(
+        input,
+        `const f = Bun.file("notes.txt")
+        await f.write("linked")
+        const writer = f.writer()
+        await f.unlink()
+        writer.write("one")
+        await writer.flush()
+        writer.write("two")
+        await writer.end()
+        return [await f.text()]`,
+      )
+      expect(JSON.parse(result.output.output)).toEqual(["onetwo"])
+      expect(yield* Effect.promise(() => fs.readFile(link, "utf8"))).toBe("onetwo")
+      expect(yield* Effect.promise(() => fs.readFile(path.join(input.directory, "ordinary.txt"), "utf8"))).toBe(
+        "linked",
+      )
+    }),
+  )
+
+  it.live("Code Mode keeps an open writer on its first destination when the handle recreates a link name", () =>
+    Effect.gen(function* () {
+      const input = yield* fixture()
+      const link = path.join(input.directory, "notes.txt")
+      yield* Effect.promise(() => fs.symlink("ordinary.txt", link))
+      const result = yield* runCode(
+        input,
+        `const f = Bun.file("notes.txt")
+        const writer = f.writer()
+        writer.write("one")
+        await writer.flush()
+        await f.delete()
+        await Bun.write(f, "separate")
+        writer.write("two")
+        await writer.end()
+        return [await f.text()]`,
+      )
+      expect(JSON.parse(result.output.output)).toEqual(["separate"])
+      expect(yield* Effect.promise(() => fs.readFile(path.join(input.directory, "ordinary.txt"), "utf8"))).toBe(
+        "onetwo",
+      )
+    }),
+  )
+
+  it.live("honors a deny on either side of an external directory link", () =>
+    Effect.gen(function* () {
+      const input = yield* fixture(false, false)
+      const destination = path.join(path.dirname(input.outside), "screenshots")
+      const alias = path.join(path.dirname(input.outside), "linked")
+      yield* Effect.promise(async () => {
+        await Bun.write(path.join(destination, "report.txt"), "fixture")
+        await fs.symlink(destination, alias)
+      })
+      yield* Effect.forEach([destination, alias], (denied) =>
+        Effect.gen(function* () {
+          yield* input.agents.transform((editor) =>
+            editor.update(input.invocation.agent, (agent) => {
+              agent.permissions = [
+                { action: "*", resource: "*", effect: "allow" },
+                { action: "external_directory", resource: path.join(denied, "*"), effect: "deny" },
+              ]
+            }),
+          )
+          const read = (file: string) => input.access.authorizeRead(file, input.invocation).pipe(Effect.flip)
+          expect(yield* read(alias)).toBeInstanceOf(Permission.BlockedError)
+          expect(yield* read(path.join(alias, "report.txt"))).toBeInstanceOf(Permission.BlockedError)
+        }),
+      )
+    }),
+  )
+
+  it.live("requires managed confirmation for a directory link inside tool output", () =>
+    Effect.gen(function* () {
+      const input = yield* fixture(false, ["managed-launcher"])
+      const output = path.join(input.global.data, "tool-output")
+      const alias = path.join(output, "linked")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(output, { recursive: true })
+        await Bun.write(input.outside, "outside")
+        await fs.symlink(path.dirname(input.outside), alias)
+      })
+      const failure = yield* input.access
+        .authorizeRead(path.join(alias, "outside.txt"), input.invocation)
+        .pipe(Effect.flip)
+      expect(String(failure)).toContain("local interactive client")
+    }),
+  )
+
+  // A file link has an internal lexical parent even when the file itself is external.
   it.live("requires managed confirmation for a project file link to an outside file", () =>
     Effect.gen(function* () {
       const input = yield* fixture(true, ["managed-launcher"])

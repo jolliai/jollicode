@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process"
-import { existsSync } from "node:fs"
-import { join } from "node:path"
+import { system32, windowsPowerShell } from "@opencode/util/system32"
 import type { MainContext } from "@opencode/plugin/gui/main"
 import { Brand } from "@opencode/util/brand"
 import type { WslDistroProbe, WslInstalledDistro, WslOnlineDistro, WslRuntimeCheck } from "./contract"
@@ -78,11 +77,11 @@ export function shellEscape(value: string) {
 
 /** WSL commands; `t` resolves the plugin's copy for errors the user sees. */
 export function createWslRuntime(t: MainContext["t"], useLocalCli = false) {
-  const runWsl = (args: string[], opts: RunWslOptions = {}) => runCommand("wsl", args, opts)
+  const runWsl = (args: string[], opts: RunWslOptions = {}) => runCommand(system32("wsl.exe"), args, opts)
 
   const runPowerShell = (command: string, opts: RunWslOptions = {}) =>
     runCommand(
-      "powershell.exe",
+      windowsPowerShell(),
       ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command],
       opts,
     )
@@ -287,7 +286,7 @@ export function createWslRuntime(t: MainContext["t"], useLocalCli = false) {
     async installRuntimeElevated(opts?: RunWslOptions) {
       const script = [
         "$ErrorActionPreference = 'Stop'",
-        "$process = Start-Process -FilePath 'wsl.exe' -Verb RunAs -ArgumentList @('--install','--no-distribution') -Wait -PassThru",
+        `$process = Start-Process -FilePath '${system32("wsl.exe").replaceAll("'", "''")}' -Verb RunAs -ArgumentList @('--install','--no-distribution') -Wait -PassThru`,
         "if ($null -ne $process.ExitCode) { exit $process.ExitCode }",
       ].join("; ")
 
@@ -440,15 +439,6 @@ function firstLine(value: string) {
       .map((line) => line.trim())
       .find(Boolean) ?? null
   )
-}
-
-function system32(command: string) {
-  const root = process.env.SystemRoot ?? process.env.windir
-
-  if (!root) return command
-  const resolved = join(root, "System32", command)
-
-  return existsSync(resolved) ? resolved : command
 }
 
 function withTimeout(opts: RunWslOptions | undefined, timeoutMs: number): RunWslOptions {

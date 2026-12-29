@@ -89,7 +89,7 @@ const LAYERS: [&[Crate]; 6] = [
         ("latex", &["plugin-abi"], &["parity", "plugin", "ui"]),
         ("mermaid", &["plugin-abi"], &["parity", "plugin", "ui"]),
         ("service", &["api", "local", "util"], &[]),
-        ("ui", &["api-types", "util"], &["parity"]),
+        ("ui", &["api-types", "local", "util"], &["parity"]),
     ],
     &[("plugin", &["api-types", "plugin-abi", "ui", "util"], &[]), ("store", &["api", "util"], &["local", "service"])],
     &[

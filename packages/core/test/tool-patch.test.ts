@@ -7,6 +7,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Environment } from "@opencode/core/environment/index"
 import { Config } from "@opencode/core/config"
 import { Flag } from "@opencode/core/flag"
+import { Isolation } from "@opencode/core/isolation"
 import { Formatter } from "@opencode/core/formatter"
 import { FileMutation } from "@opencode/core/file-mutation"
 import { Location } from "@opencode/core/location"
@@ -51,6 +52,7 @@ let failWriteTarget: string | undefined
 let readsBeforeEditApproval = 0
 let editApproved = false
 let afterEditApproval = (): Effect.Effect<void> => Effect.void
+let afterRemove = (_target: string): Effect.Effect<void> => Effect.void
 let formatFile = (_target: string): Effect.Effect<boolean> => Effect.succeed(false)
 
 const permission = permissionLayer({
@@ -87,6 +89,7 @@ const reset = () => {
   readsBeforeEditApproval = 0
   editApproved = false
   afterEditApproval = () => Effect.void
+  afterRemove = () => Effect.void
   formatFile = () => Effect.succeed(false)
 }
 
@@ -94,6 +97,7 @@ const withTool = <A, E, R>(
   directory: string,
   body: (registry: Tool.Interface) => Effect.Effect<A, E, R>,
   projectDirectory = directory,
+  isolated = false,
 ) => {
   const activeLocation = Layer.succeed(
     Location.Service,
@@ -106,26 +110,35 @@ const withTool = <A, E, R>(
   }).pipe(
     Effect.provide(
       AppNodeBuilder.build(LayerNode.group([Tool.node, FileAccess.node, FileMutation.node, patchToolNode]), [
-        Environment.node.replace(
-          transformEnvironmentFiles((files) => ({
-            read: (target, range) =>
-              Effect.sync(() => {
-                if (!editApproved) readsBeforeEditApproval++
-              }).pipe(Effect.andThen(files.read(target, range))),
-            remove: (target) => {
-              if (failRemoveTarget && path.basename(target) === failRemoveTarget)
-                return Effect.die("forced remove failure")
-              if (failRemoveErrorTarget && path.basename(target) === failRemoveErrorTarget)
-                return Effect.fail(new Environment.Failed({ path: target, cause: new Error("forced remove failure") }))
-              return files.remove(target)
-            },
-            write: (target, content) => {
-              if (failWriteTarget && path.basename(target) === failWriteTarget)
-                return Effect.fail(new Environment.Failed({ path: target, cause: new Error("forced write failure") }))
-              return files.write(target, content)
-            },
-          })),
-        ),
+        Isolation.node.replace(Isolation.testLayer(isolated)),
+        ...(isolated
+          ? []
+          : [
+              Environment.node.replace(
+                transformEnvironmentFiles((files) => ({
+                  read: (target, range) =>
+                    Effect.sync(() => {
+                      if (!editApproved) readsBeforeEditApproval++
+                    }).pipe(Effect.andThen(files.read(target, range))),
+                  remove: (target) => {
+                    if (failRemoveTarget && path.basename(target) === failRemoveTarget)
+                      return Effect.die("forced remove failure")
+                    if (failRemoveErrorTarget && path.basename(target) === failRemoveErrorTarget)
+                      return Effect.fail(
+                        new Environment.Failed({ path: target, cause: new Error("forced remove failure") }),
+                      )
+                    return files.remove(target).pipe(Effect.andThen(() => afterRemove(target)))
+                  },
+                  write: (target, content) => {
+                    if (failWriteTarget && path.basename(target) === failWriteTarget)
+                      return Effect.fail(
+                        new Environment.Failed({ path: target, cause: new Error("forced write failure") }),
+                      )
+                    return files.write(target, content)
+                  },
+                })),
+              ),
+            ]),
         Location.node.replace(activeLocation),
         Formatter.node.replace(formatter),
         Permission.node.replace(permission),
@@ -149,10 +162,13 @@ const exists = (target: string) =>
     ),
   )
 const it = testEffect(Layer.succeed(Flag.Overrides, undefined))
-const withTempTool = <A, E, R>(body: (directory: string, registry: Tool.Interface) => Effect.Effect<A, E, R>) =>
+const withTempTool = <A, E, R>(
+  body: (directory: string, registry: Tool.Interface) => Effect.Effect<A, E, R>,
+  isolated = false,
+) =>
   withTempDir((tmp) => {
     reset()
-    return withTool(tmp.path, (registry) => body(tmp.path, registry))
+    return withTool(tmp.path, (registry) => body(tmp.path, registry), tmp.path, isolated)
   })
 
 describe("PatchTool", () => {
@@ -254,6 +270,74 @@ describe("PatchTool", () => {
         expect(yield* Effect.promise(() => fs.readFile(path.join(directory, "parent/child.txt"), "utf8"))).toBe(
           "after\n",
         )
+      }),
+    ),
+  )
+
+  // File symlinks can require elevated privileges on Windows.
+  if (process.platform !== "win32") {
+    const replaceLink =
+      "*** Begin Patch\n*** Delete File: CLAUDE.md\n*** Add File: CLAUDE.md\n+replacement\n*** End Patch"
+    for (const isolated of [false, true]) {
+      it.live(`replaces a deleted link with a regular file (isolation: ${isolated})`, () =>
+        withTempTool(
+          (directory, registry) =>
+            Effect.gen(function* () {
+              const original = path.join(directory, "AGENTS.md")
+              const link = path.join(directory, "CLAUDE.md")
+              yield* Effect.promise(async () => {
+                await fs.writeFile(original, "original")
+                await fs.symlink(original, link)
+              })
+              const result = yield* executeTool(registry, call(replaceLink))
+              expect(result).toMatchObject({ status: "completed" })
+              expect((yield* Effect.promise(() => fs.lstat(link))).isFile()).toBe(true)
+              expect(yield* Effect.promise(() => Bun.file(link).text())).toBe("replacement\n")
+              expect(yield* Effect.promise(() => Bun.file(original).text())).toBe("original")
+            }),
+          isolated,
+        ),
+      )
+    }
+
+    for (const destination of ["AGENTS.md", "other.md"]) {
+      it.live(`reports the completed deletion and rejects a new link to ${destination}`, () =>
+        withTempTool((directory, registry) =>
+          Effect.gen(function* () {
+            yield* Effect.promise(async () => {
+              await fs.writeFile(path.join(directory, "AGENTS.md"), "original")
+              await fs.writeFile(path.join(directory, "other.md"), "other")
+              await fs.symlink("AGENTS.md", path.join(directory, "CLAUDE.md"))
+            })
+            afterRemove = (target) => Effect.promise(() => fs.symlink(destination, target))
+            const result = yield* executeTool(registry, call(replaceLink))
+            expect(result).toMatchObject({
+              status: "error",
+              error: {
+                message: expect.stringContaining(
+                  "The write target changed after it was prepared. Completed before failure: CLAUDE.md",
+                ),
+              },
+            })
+            expect(yield* Effect.promise(() => Bun.file(path.join(directory, "AGENTS.md")).text())).toBe("original")
+            expect(yield* Effect.promise(() => Bun.file(path.join(directory, "other.md")).text())).toBe("other")
+          }),
+        ),
+      )
+    }
+  }
+
+  it.live("deletes and re-adds a file under a different case", () =>
+    withTempTool((directory, registry) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => fs.writeFile(path.join(directory, "README.md"), "before"))
+        const result = yield* executeTool(
+          registry,
+          call("*** Begin Patch\n*** Delete File: README.md\n*** Add File: readme.md\n+after\n*** End Patch"),
+        )
+        expect(result).toMatchObject({ status: "completed" })
+        expect(yield* Effect.promise(() => fs.readdir(directory))).toEqual(["readme.md"])
+        expect(yield* Effect.promise(() => Bun.file(path.join(directory, "readme.md")).text())).toBe("after\n")
       }),
     ),
   )
@@ -1026,7 +1110,7 @@ describe("PatchTool", () => {
     }),
   )
 
-  it.live("follows an internal symlink to an external file without external permission", () =>
+  it.live("patch checks the link, external directory and edit destination", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),
       ([active, outside]) => {
@@ -1045,7 +1129,8 @@ describe("PatchTool", () => {
                     call("*** Begin Patch\n*** Update File: link.txt\n@@\n-before\n+after\n*** End Patch"),
                   ),
                 ).toMatchObject({ status: "completed" })
-                expect(assertions.map((input) => input.action)).toEqual(["edit"])
+                expect(assertions.map((input) => input.action)).toEqual(["external_directory", "edit"])
+                expect(assertions[1]?.resources).toEqual(["link.txt", target.replaceAll("\\", "/")])
                 expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("after\n")
               }),
             ),

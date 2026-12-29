@@ -1,3 +1,4 @@
+import { system32 } from "@opencode/util/system32"
 import { Brand } from "@opencode/util/brand"
 import { spawn, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -50,7 +51,7 @@ export async function spawnWslSidecar(
     `exec ${shellEscape(opencode)} --log-level ${opts.packaged ? "warn" : "info"} serve --hostname 0.0.0.0 --port ${port}`,
   ].join("\n")
 
-  const child = spawn("wsl", wslArgs(["bash", "-se"], distro), {
+  const child = spawn(system32("wsl.exe"), wslArgs(["bash", "-se"], distro), {
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   })

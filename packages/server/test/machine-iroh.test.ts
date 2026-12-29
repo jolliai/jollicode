@@ -172,10 +172,14 @@ const workerEndpoint = Effect.fnUntraced(function* (home: Endpoint, seed?: Uint8
     })
 })
 
-const until = Effect.fnUntraced(function* (condition: Effect.Effect<boolean>) {
+// The worker can be online before Iroh publishes a path for its connection.
+const waitForRoute = Effect.fnUntraced(function* (server: Effect.Success<ReturnType<typeof home>>) {
   const deadline = Date.now() + 10_000
-  while (!(yield* condition)) {
-    if (Date.now() > deadline) return yield* Effect.die(new Error("timed out"))
+  while (true) {
+    const listed = yield* Effect.promise(() => server.api.experimental.machine.list())
+    const status = listed[0].status
+    if (status.type === "online" && status.connection?.type === "iroh" && status.connection.route) return status
+    if (Date.now() > deadline) return yield* Effect.die(new Error("timed out waiting for an Iroh route"))
     yield* Effect.sleep("10 millis")
   }
 })
@@ -220,9 +224,7 @@ it.live("pairs a worker over Iroh, carries its frames, and refuses a bad join wi
         ),
     })
     yield* fake.restore
-    yield* until(Effect.map(server.machines.list(), (list) => list.some((machine) => machine.status.type === "online")))
-    const listed = yield* Effect.promise(() => server.api.experimental.machine.list())
-    const status = listed[0].status
+    const status = yield* waitForRoute(server)
     expect(status).toMatchObject({ type: "online", connection: { type: "iroh", route: { path: "direct" } } })
     expect(
       status.type === "online" && status.connection?.type === "iroh" && status.connection.route?.rtt,
@@ -262,9 +264,7 @@ it.live("reports the path of a worker that dials again while its old Iroh connec
         ),
     })
     yield* fake.restore
-    yield* until(Effect.map(server.machines.list(), (list) => list.some((machine) => machine.status.type === "online")))
-    const listed = yield* Effect.promise(() => server.api.experimental.machine.list())
-    const status = listed[0].status
+    const status = yield* waitForRoute(server)
     expect(status).toMatchObject({ type: "online", connection: { type: "iroh", route: { path: "direct" } } })
     expect(
       status.type === "online" && status.connection?.type === "iroh" && status.connection.route?.rtt,

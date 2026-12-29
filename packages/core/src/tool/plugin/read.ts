@@ -126,6 +126,7 @@ export const Plugin = {
 
               const read = (target: FileAccess.Target) =>
                 ReadToolFileSystem.read(target.environment.files, target.absolute, target.resource, {
+                  requested: target.requested,
                   offset: input.offset,
                   limit: input.limit,
                 })
@@ -228,7 +229,7 @@ export const Plugin = {
         (entry) => entry.type === "file" && canonical(entry.name) === base,
       )
       if (matches.length !== 1) return
-      return rules.join(rules.dirname(target.absolute), matches[0].name)
+      return rules.join(rules.dirname(target.requested ?? target.absolute), matches[0].name)
     })
 
     // Lists through the requested target's environment, which may be a remote workspace rather than this host.
@@ -247,15 +248,15 @@ export const Plugin = {
       if (miss.requested.environment.id !== environment.id) return []
       if (FSUtil.contains(root, miss.requested.absolute) || !FSUtil.contains(dirname(root), miss.requested.absolute))
         return []
-      const target = yield* access.resolve({ path: join(root, relative(dirname(root), miss.requested.absolute)) })
-      if (!(yield* Environment.exists(target.environment.files, target.absolute))) return []
-      const readable = yield* permission.allows({
-        action: "read",
-        resources: [target.resource],
-        save: ["*"],
-        ...Permission.invocation(miss.context),
-      })
-      if (!readable) return []
+      const target = yield* access.resolve(
+        { path: join(root, relative(dirname(root), miss.requested.absolute)) },
+        "read",
+      )
+      const invocation = Permission.invocation(miss.context)
+      const external = FileAccess.externalDirectoryRequest([target])
+      if (external && !(yield* permission.allows({ ...external, ...invocation }))) return []
+      if (!(yield* permission.allows({ ...FileAccess.readRequest(target), ...invocation }))) return []
+      if (!(yield* Environment.exists(target.environment.files, target.disk?.absolute ?? target.absolute))) return []
       return [isAbsolute(miss.input) || miss.input.startsWith("~/") ? target.absolute : target.resource]
     })
 
@@ -302,12 +303,12 @@ export const Plugin = {
       const folder = rules.dirname(miss.requested.absolute)
       const found = yield* listing(miss.requested.environment.files, folder)
       if (found.type === "missing") return yield* missingFolder(miss, folder, moved)
+      // A dangling file link may lead to a different folder and filename. Suggest entries where we listed them.
+      const name = miss.requested.disk ? miss.requested.absolute : miss.input
       const suggestions = [
         ...moved,
         ...(found.type === "found"
-          ? similar(found.names, rules.basename(miss.input)).map((entry) =>
-              rules.join(rules.dirname(miss.input), entry),
-            )
+          ? similar(found.names, rules.basename(name)).map((entry) => rules.join(rules.dirname(name), entry))
           : []),
       ]
       return yield* new ToolFailure({

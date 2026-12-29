@@ -31,6 +31,7 @@ import launch from "cross-spawn"
 import { makeGlobalNode } from "./effect/app-node.js"
 import { filesystem, path } from "./effect/app-node-platform.js"
 import { Teardown } from "./teardown.js"
+import { program, programEnv } from "./which.js"
 
 /** Closing a child's scope escalates to SIGKILL after this, unless the command sets its own `forceKillAfter`. */
 export const RELEASE_FORCE_KILL_AFTER = "3 seconds"
@@ -432,7 +433,13 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
     opts: NodeChildProcess.SpawnOptions,
   ) {
     yield* Effect.logDebug("spawning process", { command: command.command, args: command.args, cwd: opts.cwd })
-    const [proc, closed, exited, settle] = yield* launchProcess(command, yield* executable(command.command), opts)
+    // A shell reads command text. Only resolve names when launching the program directly.
+    const file = opts.shell ? command.command : yield* executable(program(command.command, opts.env))
+    const [proc, closed, exited, settle] = yield* launchProcess(
+      command,
+      file,
+      opts.shell ? opts : { ...opts, env: programEnv(file, opts.env) },
+    )
     const stopOutput = yield* Deferred.make<void>()
     // Register before process release so the deadline remains active during termination.
     yield* Effect.forkScoped(
@@ -471,10 +478,15 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
   ) => {
     if (globalThis.process.platform === "win32") {
       return Effect.callback<void, PlatformError.PlatformError>((resume) => {
-        NodeChildProcess.exec(`taskkill /pid ${proc.pid} /T /F`, { windowsHide: true }, (err) => {
-          if (err) return resume(Effect.fail(toPlatformError("kill", toError(err), command)))
-          resume(Effect.void)
-        })
+        NodeChildProcess.execFile(
+          program("taskkill"),
+          ["/pid", String(proc.pid), "/T", "/F"],
+          { windowsHide: true },
+          (err) => {
+            if (err) return resume(Effect.fail(toPlatformError("kill", toError(err), command)))
+            resume(Effect.void)
+          },
+        )
       })
     }
 

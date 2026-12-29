@@ -96,8 +96,7 @@ const getBase = (channel: Channel) => {
         from: "resources/",
         to: "",
         filter: [
-          "opencode-cli",
-          "opencode-cli.exe",
+          target.os === "win32" ? "opencode-cli.exe" : "opencode-cli",
           "jollicode-cli.version",
           ...(target.os === "win32" ? ["icons/icon.ico"] : []),
         ],

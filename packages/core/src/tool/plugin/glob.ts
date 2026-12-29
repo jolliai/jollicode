@@ -62,9 +62,9 @@ export const Plugin = {
           execute: (input, context) =>
             Effect.gen(function* () {
               const searchPath = input.path === "undefined" || input.path === "null" ? undefined : input.path
-              const target = yield* access.resolve({ path: searchPath ?? ".", kind: "directory" })
+              const target = yield* access.resolve({ path: searchPath ?? ".", kind: "directory" }, "read")
               yield* ToolSearch.available(target.environment)
-              yield* access.authorizeExternal([target], context)
+              yield* access.authorizeExternal([target], context, target.disk && { diskPath: target.disk.absolute })
               yield* permission.assert({
                 action: name,
                 resources: [input.pattern],
@@ -77,12 +77,12 @@ export const Plugin = {
                 },
                 ...Permission.invocation(context),
               })
-              const type = yield* ToolSearch.pathType(target.environment.files, target.absolute, searchPath ?? ".")
+              const root = target.disk?.absolute ?? target.absolute
+              const type = yield* ToolSearch.pathType(target.environment.files, root, searchPath ?? ".")
               if (type !== "directory")
                 return yield* Effect.fail(
                   new ToolFailure({ message: `Search path is not a directory: ${searchPath ?? "."}` }),
                 )
-              const root = target.absolute
               const result = yield* ToolSearch.bounded(input.limit ?? FileSystem.DEFAULT_SEARCH_LIMIT, (limit) =>
                 ripgrep.glob({
                   environment: target.environment,
@@ -96,7 +96,9 @@ export const Plugin = {
                 entries: result.items.map((entry) =>
                   FileSystem.Entry.make({
                     ...entry,
-                    path: RelativePath.make(path.relative(location.directory, path.resolve(root, entry.path))),
+                    path: RelativePath.make(
+                      path.relative(location.directory, path.resolve(target.absolute, entry.path)),
+                    ),
                   }),
                 ),
                 truncated: result.truncated,

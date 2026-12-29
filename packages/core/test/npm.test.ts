@@ -257,6 +257,28 @@ describe("Npm.add", () => {
     expect(entries.cached).toEqual(entries.added)
   })
 
+  test("installs a Git dependency without running its lifecycle scripts", async () => {
+    await using tmp = await tmpdir()
+    const repository = path.join(tmp.path, "dep")
+    const marker = path.join(tmp.path, "ran")
+    const scripts = ["preinstall", "install", "postinstall", "prepare"]
+    await writePackage(repository, {
+      name: "fixture-git-scripts",
+      scripts: Object.fromEntries(scripts.map((name) => [name, "node mark.cjs"])),
+    })
+    await Bun.write(path.join(repository, "mark.cjs"), `require("fs").writeFileSync(${JSON.stringify(marker)}, "ran")`)
+    await Bun.$`git init -q && git add . && git -c user.name=test -c user.email=test@example.test -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm fixture`.cwd(
+      repository,
+    )
+    const entry = await Effect.gen(function* () {
+      const npm = yield* Npm.Service
+      return yield* npm.add(`git+${pathToFileURL(repository).href}`)
+    }).pipe(Effect.scoped, Effect.provide(npmLayer(path.join(tmp.path, "cache"))), Effect.runPromise)
+
+    expect(await Bun.file(path.join(entry.directory, "mark.cjs")).exists()).toBe(true)
+    expect(await Bun.file(marker).exists()).toBe(false)
+  }, 30_000)
+
   test.each(["unnamed", "named"])("installs and locates %s Git packages with dependencies", async (kind) => {
     await using tmp = await tmpdir()
     const fixture = await createGitFixture(tmp.path)

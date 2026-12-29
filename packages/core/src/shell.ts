@@ -1038,6 +1038,7 @@ const layer = () =>
           invocation.env = yield* ShellStartup.isolate(fs, invocation.env, {
             platform: process.platform,
             startup: sessionEnv ?? ShellStartup.startupEnv,
+            cwd: invocation.cwd,
             // Every directory the agent writes in without asking. A project outside git has "/" as its worktree,
             // which would take in every directory.
             roots: [
@@ -1045,7 +1046,6 @@ const layer = () =>
               ...(location.project.directory === path.parse(location.project.directory).root
                 ? []
                 : [location.project.directory]),
-              invocation.cwd,
               path.join(global.data, ToolOutput.DIRECTORY),
               global.tmp,
               path.join(global.home, `.${Brand.bin}`, "plan"),

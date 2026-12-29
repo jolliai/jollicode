@@ -69,14 +69,14 @@ const layer = Layer.effect(
     const paths = yield* ProtectedPaths.Service
     const pinned = new WeakMap<FileAccess.Target, string>()
     const check = Effect.fn("FileWrite.check")(function* (target: FileAccess.Target) {
-      if (!target.environment.local || !paths.active()) return target.absolute
+      if (!target.environment.local) return target.absolute
       yield* paths
         .assert(target.absolute, "write")
         .pipe(Effect.mapError((cause) => new Environment.Failed({ path: target.absolute, cause })))
       const canonical = yield* paths
-        .canonical(target.absolute)
+        .canonical(target.absolute, "write")
         .pipe(Effect.mapError((cause) => new Environment.Failed({ path: target.absolute, cause })))
-      const previous = pinned.get(target)
+      const previous = pinned.get(target) ?? target.disk?.absolute
       if (previous !== undefined && !(yield* ProtectedFile.sameDestination(previous, canonical)))
         return yield* new Environment.Failed({
           path: target.absolute,
@@ -104,7 +104,7 @@ const layer = Layer.effect(
       })
 
     const target = Effect.fn("FileWrite.target")(function* (file: string, context: FileAccess.Invocation) {
-      const target = yield* access.resolve({ path: file, kind: "file" })
+      const target = yield* access.resolve({ path: file, kind: "file" }, "write")
       yield* check(target)
       yield* access.authorizeExternal([target], context).pipe(withBoundary([target]))
       return target
@@ -119,7 +119,7 @@ const layer = Layer.effect(
         const canonical = yield* check(target)
         yield* permission.assert({
           action: "edit",
-          resources: [target.resource],
+          resources: FileAccess.editResources(target),
           paths: target.environment.local ? [canonical] : undefined,
           save: [FileAccess.always(target)],
           metadata: preview ? { files: [preview] } : undefined,
@@ -130,6 +130,7 @@ const layer = Layer.effect(
 
     const commit = Effect.fn("FileWrite.commit")(function* (target: FileAccess.Target, content: string) {
       return yield* Effect.gen(function* () {
+        if (!paths.active()) yield* check(target)
         const written = yield* fileMutation.writeTextPreservingBom({ target, content })
         if (!(yield* formatter.file(target))) return written
         return {
