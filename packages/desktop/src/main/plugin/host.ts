@@ -188,6 +188,7 @@ export function createHost(input: {
   readonly db: Database
   readonly state: StateStore
   readonly cli: Cli
+  readonly resolveServiceCommand: BuiltinMainContext["resolveServiceCommand"]
   /** Windows per Ipc that asked for state; shared with the IPC layer, which records them first. */
   readonly subscriptions: Map<string, Set<number>>
   /** The server endpoints each window last pushed. */
@@ -870,6 +871,7 @@ export function createHost(input: {
           },
         } satisfies Embeds)
       },
+      resolveServiceCommand: input.resolveServiceCommand,
       get cli() {
         return input.cli
       },

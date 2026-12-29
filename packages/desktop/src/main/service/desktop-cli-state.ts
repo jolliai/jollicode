@@ -69,10 +69,15 @@ export const make = Effect.fnUntraced(function* <
 export function forPlugins(
   build: { packaged: boolean; platform: NodeJS.Platform; resources: string },
   resolve: Effect.Effect<Resolved>,
-): Effect.Effect<Resolved> {
-  if (!build.packaged || build.platform !== "win32") return resolve
+) {
+  const serviceCommand = resolve.pipe(
+    Effect.map((cli) => cli.command),
+    Effect.timeout("60 seconds"),
+  )
 
-  return Effect.sync(() => {
+  if (!build.packaged || build.platform !== "win32") return { cli: resolve, serviceCommand }
+
+  const cli = Effect.sync(() => {
     const version = readFileSync(path.join(build.resources, "jollicode-cli.version"), "utf8").trim()
 
     if (!version) throw new Error("Missing bundled CLI version")
@@ -80,4 +85,6 @@ export function forPlugins(
 
     return { version, binary, command: [binary] }
   })
+
+  return { cli, serviceCommand }
 }

@@ -12,7 +12,7 @@ export type BlockerState = { readonly status: "released" } | { readonly status: 
 
 /** A remote access read, or a change, which sets the setting and then starts the service again. */
 export type ServiceRequest =
-  | { readonly kind: "get-remote" }
+  | { readonly kind: "get-remote"; readonly command: readonly string[] }
   | { readonly kind: "set-remote"; readonly enabled: boolean }
 
 /** The command that runs; `attempt` fences its result. */
@@ -21,7 +21,9 @@ export type ActiveServiceJob = {
   readonly waiter: number
   readonly job:
     | { readonly kind: "get-remote" }
-    | { readonly kind: "set-remote"; readonly enabled: boolean; readonly step: "setting" | "starting" }
+    | { readonly kind: "set-remote"; readonly step: "resolving"; readonly enabled: boolean }
+    | { readonly kind: "set-remote"; readonly step: "setting"; readonly command: readonly string[] }
+    | { readonly kind: "set-remote"; readonly step: "starting" }
 }
 
 export type PendingServiceJob = {
@@ -48,6 +50,7 @@ export type PairingMainEvent =
   | { readonly type: "blocker.started"; readonly id: number }
   | { readonly type: "service.requested"; readonly waiter: number; readonly request: ServiceRequest }
   | { readonly type: "waiter.cancelled"; readonly waiter: number }
+  | { readonly type: "service.resolved"; readonly attempt: number; readonly command: readonly string[] }
   | { readonly type: "service.succeeded"; readonly attempt: number; readonly stdout: string }
   | { readonly type: "service.failed"; readonly attempt: number; readonly message: string }
   | { readonly type: "disposed" }
@@ -56,9 +59,11 @@ export type PairingMainEffect =
   | { readonly type: "blocker.start" }
   | { readonly type: "blocker.stop"; readonly id: number }
   | { readonly type: "persist.screen"; readonly enabled: boolean }
+  | { readonly type: "service.resolve"; readonly attempt: number }
   | {
       readonly type: "service.exec"
       readonly attempt: number
+      readonly command: readonly string[]
       readonly args: readonly string[]
       readonly timeoutMs: number
     }
@@ -151,25 +156,62 @@ export function transitionPairingMain(state: PairingMainState, event: PairingMai
       { type: "waiter.reject", waiter: active.waiter, message: event.message },
     ])
 
+  const attempt = state.issued + 1
+
+  // Resolve before set stops the old service. Both commands must use the same verified executable.
+  if (event.type === "service.resolved") {
+    if (active.job.kind !== "set-remote" || active.job.step !== "resolving") return unchanged(state)
+
+    return {
+      state: {
+        ...state,
+        issued: attempt,
+        active: {
+          attempt,
+          waiter: active.waiter,
+          job: { kind: "set-remote", step: "setting", command: event.command },
+        },
+      },
+      effects: [
+        {
+          type: "service.exec",
+          attempt,
+          command: event.command,
+          args: ["set", "remote", String(active.job.enabled)],
+          timeoutMs: SERVICE_SET_TIMEOUT_MS,
+        },
+      ],
+    }
+  }
+
   if (active.job.kind === "get-remote")
     return advance({ ...state, active: undefined }, [
       { type: "waiter.resolve", waiter: active.waiter, value: event.stdout === "true" },
     ])
 
+  if (active.job.step === "resolving") return unchanged(state)
+
   if (active.job.step === "starting")
     return advance({ ...state, active: undefined }, [
       { type: "waiter.resolve", waiter: active.waiter, value: undefined },
     ])
-  const attempt = state.issued + 1
 
   // Changing the setting stops the service; starting it brings it back, with the tunnel when remote access is on.
   return {
     state: {
       ...state,
       issued: attempt,
-      active: { attempt, waiter: active.waiter, job: { ...active.job, step: "starting" } },
+      active: { attempt, waiter: active.waiter, job: { kind: "set-remote", step: "starting" } },
     },
-    effects: [{ type: "service.exec", attempt, args: ["start"], timeoutMs: SERVICE_START_TIMEOUT_MS }],
+    effects: [
+      {
+        type: "service.exec",
+        attempt,
+        command: active.job.command,
+        args: ["start"],
+        timeoutMs: SERVICE_START_TIMEOUT_MS,
+      },
+    ],
   }
 }
 
@@ -180,7 +222,7 @@ export function selectBlocker(state: PairingMainState) {
 
 /** A command that throws before it runs fails its job, so the queue goes on. */
 export function pairingMainEffectFailed(effect: PairingMainEffect): PairingMainEvent | undefined {
-  if (effect.type === "service.exec")
+  if (effect.type === "service.exec" || effect.type === "service.resolve")
     return { type: "service.failed", attempt: effect.attempt, message: "Pairing service command failed" }
 
   return undefined
@@ -207,7 +249,13 @@ function advance(
       },
       effects: [
         ...effects,
-        { type: "service.exec", attempt, args: ["get", "remote"], timeoutMs: SERVICE_READ_TIMEOUT_MS },
+        {
+          type: "service.exec",
+          attempt,
+          command: head.request.command,
+          args: ["get", "remote"],
+          timeoutMs: SERVICE_READ_TIMEOUT_MS,
+        },
       ],
     }
 
@@ -219,18 +267,10 @@ function advance(
       active: {
         attempt,
         waiter: head.waiter,
-        job: { kind: "set-remote", enabled: head.request.enabled, step: "setting" },
+        job: { kind: "set-remote", enabled: head.request.enabled, step: "resolving" },
       },
     },
-    effects: [
-      ...effects,
-      {
-        type: "service.exec",
-        attempt,
-        args: ["set", "remote", String(head.request.enabled)],
-        timeoutMs: SERVICE_SET_TIMEOUT_MS,
-      },
-    ],
+    effects: [...effects, { type: "service.resolve", attempt }],
   }
 }
 

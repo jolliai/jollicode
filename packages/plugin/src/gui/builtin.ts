@@ -937,6 +937,18 @@ export interface BuiltinMainContext extends MainContext {
   readonly storage: BuiltinMainStorage
   /** Restarts the app, keeping this plugin through a handoff. */
   readonly lifecycle: Lifecycle
+  /**
+   * Resolves the full CLI command for a long-lived service, including any development arguments.
+   * Call before stopping the old service. On packaged Windows this waits for a verified copy outside
+   * the install directory. Rejects on failure, cancellation or timeout.
+   *
+   * @param signal - Cancels this caller's wait without interrupting shared staging.
+   * @example
+   * ```ts
+   * const command = await builtinMainContext(ctx).resolveServiceCommand(ctx.signal)
+   * ```
+   */
+  resolveServiceCommand(signal: AbortSignal): Promise<readonly string[]>
 }
 
 /**

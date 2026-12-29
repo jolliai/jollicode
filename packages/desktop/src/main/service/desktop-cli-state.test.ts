@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect"
+import { TestClock } from "effect/testing"
 import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -71,6 +72,25 @@ test("a caller that gives up does not interrupt the lookup another caller waits 
   expect(result).toEqual(cli)
 })
 
+test("a plugin times out without cancelling the service's staged copy", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>()
+      const lookup = yield* DesktopCliState.make(Deferred.await(gate).pipe(Effect.as(cli)))
+      const plugins = DesktopCliState.forPlugins({ platform: "win32", packaged: true, resources: "" }, lookup.resolve)
+
+      const waiting = yield* Effect.forkChild(Effect.flip(plugins.serviceCommand), { startImmediately: true })
+      const service = yield* Effect.forkChild(lookup.resolve, { startImmediately: true })
+
+      yield* TestClock.adjust("60 seconds")
+      expect((yield* Fiber.join(waiting))._tag).toBe("TimeoutError")
+      yield* Deferred.succeed(gate, undefined)
+      expect(yield* Fiber.join(service)).toBe(cli)
+      expect(yield* plugins.serviceCommand).toEqual(cli.command)
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  )
+})
+
 test("closing the scope interrupts the lookup in flight and starts none after", async () => {
   const calls = { count: 0 }
   const scope = Scope.makeUnsafe()
@@ -137,10 +157,24 @@ test.each([
   try {
     await Bun.write(path.join(resources, "jollicode-cli.version"), "2.4.3\n")
     const binary = path.join(resources, "opencode-cli.exe")
-    const resolve = build.bundled ? Effect.die("plugin boot waited for staging") : Effect.succeed(cli)
-    expect(await Effect.runPromise(DesktopCliState.forPlugins({ ...build, resources }, resolve))).toEqual(
-      build.bundled ? { version: "2.4.3", command: [binary], binary } : cli,
+    const command = build.packaged ? [path.join("staged", "opencode-cli.exe")] : ["bun", "run", "src/index.ts"]
+    const resolved = { version: cli.version, command }
+    const calls: string[] = []
+
+    const plugins = DesktopCliState.forPlugins(
+      { ...build, resources },
+      Effect.sync(() => {
+        calls.push("resolve")
+
+        return resolved
+      }),
     )
+
+    expect(await Effect.runPromise(plugins.cli)).toEqual(
+      build.bundled ? { version: "2.4.3", command: [binary], binary } : resolved,
+    )
+    expect(calls).toHaveLength(build.bundled ? 0 : 1)
+    expect(await Effect.runPromise(plugins.serviceCommand)).toEqual(command)
   } finally {
     await rm(resources, { recursive: true, force: true })
   }

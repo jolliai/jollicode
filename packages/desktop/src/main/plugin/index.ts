@@ -49,7 +49,7 @@ export const layer = Layer.effect(
 
     const driver = createDriver({
       load: async () => {
-        const [module, cli] = await Promise.all([import("./host"), runPromise(pluginCli)])
+        const [module, cli] = await Promise.all([import("./host"), runPromise(pluginCli.cli)])
 
         return () =>
           module.createHost({
@@ -61,6 +61,7 @@ export const layer = Layer.effect(
               binary: cli.binary,
               development: !app.isPackaged && !cli.binary,
             },
+            resolveServiceCommand: (signal) => runPromise(pluginCli.serviceCommand, { signal }),
             subscriptions,
             servers,
             appState: lifecycle.state,
