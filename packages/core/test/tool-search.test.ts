@@ -44,6 +44,7 @@ const withTools = <A, E, R>(
   directory: string,
   body: (registry: Tool.Interface) => Effect.Effect<A, E, R>,
   assertions?: Permission.AssertInput[],
+  deny?: string,
 ) =>
   Effect.gen(function* () {
     const registry = yield* Tool.Service
@@ -58,8 +59,14 @@ const withTools = <A, E, R>(
         Permission.node.replace(
           permissionLayer({
             assert: (input) =>
-              Effect.sync(() => {
+              Effect.gen(function* () {
                 assertions?.push(input)
+                if (deny && input.resources.includes(deny))
+                  return yield* new Permission.BlockedError({
+                    rules: [],
+                    permission: input.action,
+                    resources: input.resources,
+                  })
               }),
           }),
         ),
@@ -293,6 +300,7 @@ describe("search tools", () => {
                 "grep",
                 "external_directory",
                 "grep",
+                "read",
               ])
               expect(assertions[0]?.resources).toEqual([path.join(outside.path, "*").replaceAll("\\", "/")])
               expect(assertions[2]?.resources).toEqual([path.join(outside.path, "*").replaceAll("\\", "/")])
@@ -373,7 +381,65 @@ describe("search tools", () => {
     ),
   )
 
-  it.live("globs through an in-location external symlink without external approval", () =>
+  if (process.platform !== "win32")
+    it.live("grep checks the linked directory and both names of a single file", () =>
+      withTempDir((tmp) =>
+        Effect.gen(function* () {
+          const project = path.join(tmp.path, "project")
+          const outside = path.join(tmp.path, "outside")
+          yield* Effect.promise(async () => {
+            await fs.mkdir(project)
+            await fs.mkdir(outside)
+            await fs.writeFile(path.join(outside, "data.txt"), "needle")
+            await fs.symlink(outside, path.join(project, "linked"))
+            await fs.symlink(path.join(outside, "data.txt"), path.join(project, "alias.txt"))
+          })
+          const requests: Permission.AssertInput[] = []
+          yield* withTools(
+            project,
+            (registry) =>
+              Effect.gen(function* () {
+                expect(yield* executeTool(registry, call("grep", { path: "linked", pattern: "needle" }))).toMatchObject(
+                  { status: "completed" },
+                )
+                expect(
+                  yield* executeTool(registry, call("grep", { path: "alias.txt", pattern: "needle" })),
+                ).toMatchObject({
+                  status: "completed",
+                  output: [{ entry: { path: "alias.txt" } }],
+                })
+              }),
+            requests,
+          )
+          expect(requests).toMatchObject([
+            { action: "external_directory", resources: [path.join(outside, "*")] },
+            { action: "grep" },
+            { action: "external_directory", resources: [path.join(outside, "*")] },
+            { action: "grep" },
+            { action: "read", resources: ["alias.txt", path.join(outside, "data.txt")] },
+          ])
+          const blocked = { status: "error", error: { type: "permission.rejected" } }
+          expect(
+            yield* withTools(
+              project,
+              (registry) => executeTool(registry, call("grep", { path: "alias.txt", pattern: "needle" })),
+              undefined,
+              path.join(outside, "data.txt"),
+            ),
+          ).toMatchObject(blocked)
+          expect(
+            yield* withTools(
+              project,
+              (registry) => executeTool(registry, call("glob", { path: "linked", pattern: "*.txt" })),
+              undefined,
+              path.join(outside, "*"),
+            ),
+          ).toMatchObject(blocked)
+        }),
+      ),
+    )
+
+  it.live("approves the destination before globbing through an external directory link", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),
       ([active, outside]) => {
@@ -393,7 +459,10 @@ describe("search tools", () => {
           Effect.tap((result) =>
             Effect.sync(() => {
               expect(result.status).toBe("completed")
-              expect(assertions.map((input) => input.action)).toEqual(["glob"])
+              expect(assertions).toMatchObject([
+                { action: "external_directory", resources: [path.join(outside.path, "*")] },
+                { action: "glob" },
+              ])
               expect(result).toMatchObject({
                 output: [{ path: path.join("linked", "outside.txt"), type: "file" }],
                 content: [{ type: "text", text: path.join(active.path, "linked", "outside.txt") }],

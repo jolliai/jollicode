@@ -241,11 +241,12 @@ export interface MainContext extends BaseContext {
    */
   readonly embeds: Embeds
   /**
-   * The opencode CLI the app runs.
+   * The app's CLI for short-lived commands. On Windows it can be inside the install directory.
+   * Do not use it to launch a long-running service, which can block app updates.
    *
    * @example
    * ```ts
-   * spawn(ctx.cli.command[0], [...ctx.cli.command.slice(1), "serve"])
+   * spawn(ctx.cli.command[0], [...ctx.cli.command.slice(1), "--version"])
    * ```
    */
   readonly cli: Cli

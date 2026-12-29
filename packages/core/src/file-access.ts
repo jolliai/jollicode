@@ -39,15 +39,19 @@ export interface ExternalDirectoryAuthorization {
   /** Approval directory, resolved for project links that lead outside the project. */
   readonly directory: AbsolutePath
   readonly resource: string
-  /** An external file link can require approval for both its own directory and its target's. */
+  /** An external link can require approval for both its own directory and its target's. */
   readonly linkedResource?: string
   readonly save: string
 }
 
 export interface Target {
+  /** The original absolute path when a read has pinned a different destination. */
+  readonly requested?: AbsolutePath
   readonly absolute: AbsolutePath
-  /** Location-relative for internal paths, absolute for external paths. */
+  /** Internal names are Location-relative. External names and isolated edits through outward links are absolute. */
   readonly resource: string
+  /** The local destination, when a link or the filesystem changes the requested spelling. */
+  readonly disk?: { readonly absolute: AbsolutePath; readonly resource: string }
   readonly externalDirectory?: ExternalDirectoryAuthorization
   /** Where the target lives. Tools act on the target through this, not through a captured Environment. */
   readonly environment: Environment.Interface
@@ -88,10 +92,34 @@ export const always = (target: Target) => (target.machine ? EnvironmentPath.form
 
 export type Invocation = Pick<Tool.Context, "sessionID" | "agent" | "messageID" | "id">
 
+/** A Code Mode handle may retain the relative name of a project link that leads outside. */
+export function editResources(target: Target) {
+  const requested = target.externalDirectory && target.requested?.replaceAll("\\", "/")
+  return [
+    ...new Set([target.resource, ...(requested ? [requested] : []), ...(target.disk ? [target.disk.resource] : [])]),
+  ]
+}
+
+/** The same rules apply to reading a file and suggesting it without a prompt. */
+export function readRequest(target: Target) {
+  return {
+    action: "read" as const,
+    resources:
+      target.disk && target.disk.resource !== target.resource
+        ? [target.resource, target.disk.resource]
+        : [target.resource],
+    paths: target.environment.local ? [target.absolute, ...(target.disk ? [target.disk.absolute] : [])] : undefined,
+    ...(target.disk && { metadata: { diskPath: target.disk.absolute } }),
+    save: [always(target)],
+  }
+}
+
 export interface ReadOptions {
   /** A target already authorized by this invocation, used for filename recovery. */
   readonly siblingOf: Target
 }
+
+type Mode = "read" | "write" | "create"
 
 export interface Interface {
   /**
@@ -101,8 +129,9 @@ export interface Interface {
    * unknown machine.
    */
   readonly locate: (path: string, base?: Environment.Place) => Effect.Effect<Environment.Place, Environment.Failed>
-  /** Resolve a lexical path and its permission resources, without requesting approval. */
-  readonly resolve: (input: ResolveInput) => Effect.Effect<Target, Environment.Failed>
+  /** Resolve without prompting. Explicit modes include on-disk resources even without isolation.
+   * "create" resolves only the parent for a patch that will unlink the existing entry first. */
+  readonly resolve: (input: ResolveInput, mode?: Mode) => Effect.Effect<Target, Environment.Failed>
   /** Approve external directories in one batch, preserving first-seen resource order. */
   readonly authorizeExternal: (
     targets: readonly Target[],
@@ -136,6 +165,10 @@ const slash = (value: string) => value.replaceAll("\\", "/")
 
 // Backslashes in POSIX directory names must remain distinct through approval and deduplication.
 const directoryResource = (directory: string) => path.join(directory, "*").replaceAll(path.sep, "/")
+
+// macOS aliases only these roots. A further redirect beneath one still needs its own approval.
+const systemAlias = (directory: string, linked: string) =>
+  process.platform === "darwin" && /^\/(tmp|var|etc)(\/|$)/.test(directory) && linked === "/private" + directory
 
 const layer = Layer.effect(
   Service,
@@ -244,7 +277,11 @@ const layer = Layer.effect(
       return yield* place(text, base, enabled, yield* currentWorkingDirectory)
     })
 
-    const resolve: Interface["resolve"] = Effect.fn("FileAccess.resolve")(function* (input: ResolveInput) {
+    const resolve = Effect.fn("FileAccess.resolve")(function* (
+      input: ResolveInput,
+      mode?: Mode,
+    ): Effect.fn.Return<Target, Environment.Failed> {
+      const read = mode === "read"
       const enabled = yield* flags.enabled("machines")
       const workingDirectory = yield* currentWorkingDirectory
       const located = yield* place(input.path, input.base, enabled, workingDirectory)
@@ -273,50 +310,73 @@ const layer = Layer.effect(
         ...(located.environment.id === workingDirectory.environment.id ? [workingDirectory.absolute] : []),
         ...(worktree !== path.parse(worktree).root ? [worktree] : []),
       ]
-      // JOLLI: under isolation a link inside the project that leads outside it is external too. Links resolve
-      // segment by segment before `..`, so `link/../x` is judged where it really points.
       const inside = roots.some((root) => FSUtil.contains(root, absolute))
       const canonical = (file: string) =>
-        paths.canonical(file).pipe(Effect.mapError((cause) => new Environment.Failed({ path: file, cause })))
-      const physical = inside && paths.active() ? yield* canonical(absolute) : undefined
-      const internal =
-        inside &&
-        (physical === undefined ||
-          (yield* Effect.forEach(roots, (root) =>
-            paths.canonical(root).pipe(
-              Effect.map((real) => FSUtil.contains(real, physical)),
-              Effect.orElseSucceed(() => false),
-            ),
-          )).some(Boolean))
-      if (internal) {
-        // The resource stays relative to the directory the path was written in; a cwd on another machine cannot name one.
-        const base =
-          located.environment.id === workingDirectory.environment.id ? workingDirectory.absolute : location.directory
-        const relative = slash(path.relative(base, absolute) || ".")
+        paths
+          .canonical(file, mode === "create" ? "write" : mode)
+          .pipe(Effect.mapError((cause) => new Environment.Failed({ path: file, cause })))
+      // Read and edit approvals cover the destination. Other callers keep their prospective-path rules.
+      const physical =
+        environment.local && mode === "create"
+          ? AbsolutePath.make(path.join(yield* canonical(path.dirname(absolute)), path.basename(absolute)))
+          : environment.local && (mode !== undefined || (inside && paths.active()))
+            ? AbsolutePath.make(yield* canonical(absolute))
+            : absolute
+      const destinationInside =
+        physical === absolute
+          ? inside
+          : (yield* Effect.forEach(roots, (root) =>
+              paths.canonical(root).pipe(
+                Effect.map((real) => FSUtil.contains(real, physical)),
+                Effect.orElseSucceed(() => false),
+              ),
+            )).some(Boolean)
+      const base =
+        located.environment.id === workingDirectory.environment.id ? workingDirectory.absolute : location.directory
+      const localResource = (from: string, file: string) => {
+        const relative = slash(path.relative(from, file) || ".")
+        return enabled && isServerLocation ? EnvironmentPath.local(relative) : relative
+      }
+      // Pin even an unchanged spelling for a future create. Its first write check runs after the deletion.
+      const disk =
+        physical === absolute && mode !== "create"
+          ? undefined
+          : {
+              absolute: physical,
+              resource: destinationInside ? localResource(yield* canonical(base), physical) : slash(physical),
+            }
+      if (inside && destinationInside)
         return {
           absolute,
-          // With cross-environment prefixes on, a local folder can be named like an environment path, so keep it local.
-          resource: enabled && isServerLocation ? EnvironmentPath.local(relative) : relative,
+          resource: localResource(base, absolute),
+          ...(disk && { disk }),
           environment,
         } satisfies Target
-      }
       const type =
         input.kind ??
         (yield* Environment.typeFollowing(environment.files, absolute).pipe(
           Effect.catchTag("Environment.NotFound", () => Effect.undefined),
         ))
       // A file symlink's lexical parent can be the project itself, which needs no external approval.
-      const boundary = physical ?? absolute
-      const directory = AbsolutePath.make(type === "directory" ? boundary : path.dirname(boundary))
-      // Keep rules on the external parent, but never let its built-in exemption cover a link to another directory.
+      const boundary = (file: string) => (type === "directory" ? file : path.dirname(file))
+      const directory = AbsolutePath.make(boundary(inside ? physical : absolute))
+      // A link can cross an external directory boundary at any component, including the directory itself.
       const linked =
-        !inside && environment.local && paths.active() && type !== "directory"
-          ? path.dirname(yield* canonical(absolute))
-          : undefined
-      const redirected = linked !== undefined && linked !== directory && linked !== (yield* canonical(directory))
+        mode !== undefined
+          ? boundary(physical)
+          : !inside && environment.local && paths.active() && type !== "directory"
+            ? path.dirname(yield* canonical(absolute))
+            : undefined
+      const redirected =
+        linked !== undefined &&
+        linked !== directory &&
+        (mode !== undefined
+          ? !destinationInside && !systemAlias(directory, linked)
+          : linked !== (yield* canonical(directory)))
       return {
         absolute,
-        resource: slash(absolute),
+        resource: inside && (read || !paths.active()) ? localResource(base, absolute) : slash(absolute),
+        ...(disk && { disk }),
         externalDirectory: {
           action: "external_directory",
           directory,
@@ -398,25 +458,23 @@ const layer = Layer.effect(
               absolute: AbsolutePath.make(options.siblingOf.environment.path.dirname(options.siblingOf.absolute)),
               environment: options.siblingOf.environment,
             }
-      const target = yield* resolve({ path: file, base, kind: options ? "file" : undefined })
+      const target = yield* resolve({ path: file, base, kind: options ? "file" : undefined }, "read")
       const sibling =
         options !== undefined &&
         target.environment.id === options.siblingOf.environment.id &&
         target.externalDirectory?.resource === options.siblingOf.externalDirectory?.resource &&
         target.externalDirectory?.linkedResource === options.siblingOf.externalDirectory?.linkedResource &&
         target.environment.path.dirname(target.absolute) ===
-          options.siblingOf.environment.path.dirname(options.siblingOf.absolute)
+          options.siblingOf.environment.path.dirname(options.siblingOf.requested ?? options.siblingOf.absolute)
 
       // Filename recovery shares the directory approval, but checks the recovered file's own read rules.
-      if (!sibling) yield* authorizeExternal([target], context)
+      if (!sibling) yield* authorizeExternal([target], context, target.disk && { diskPath: target.disk.absolute })
       yield* permission.assert({
-        action: "read",
-        resources: [target.resource],
-        paths: target.environment.local ? [target.absolute] : undefined,
-        save: [always(target)],
+        ...readRequest(target),
         ...Permission.invocation(context),
       })
-      return target
+      // Read the destination approved above, even if the original link changes during the prompt.
+      return target.disk ? { ...target, requested: target.absolute, absolute: target.disk.absolute } : target
     })
 
     return Service.of({ locate, resolve, authorizeExternal, authorizeRead })

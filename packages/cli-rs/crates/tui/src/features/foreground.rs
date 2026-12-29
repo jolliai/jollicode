@@ -61,12 +61,13 @@ pub fn run(tui: &Tui, program: abi::Foreground, alive: Box<dyn Fn() -> bool>, re
             if !alive() {
                 return answer.send(Err("the plugin that asked for the program is no longer active".to_owned()));
             }
-            let mut command = std::process::Command::new(&program.command);
-            command.args(&program.args);
-            if let Some(cwd) = &cwd {
-                command.current_dir(cwd);
-            }
-            let result = opencode_util::job::run(&mut command).map(exit);
+            let result = opencode_local::program::command(&program.command).and_then(|mut command| {
+                command.args(&program.args);
+                if let Some(cwd) = &cwd {
+                    command.current_dir(cwd);
+                }
+                opencode_util::job::run(&mut command).map(exit)
+            });
             let result = result.map_err(|error| format!("{}: {error}", program.command));
             if let (Some(tui), Some(exited)) = (weak.upgrade(), EXITED.with_borrow(Clone::clone)) {
                 exited(&tui);

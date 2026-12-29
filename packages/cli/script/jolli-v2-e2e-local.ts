@@ -15,6 +15,7 @@ import { createRequire } from "node:module"
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { courseAssistant, withCleanup } from "./jolli-v2-regression"
 import { isolatedEnv } from "../test/fixture/environment"
 
 const origin = process.env.JOLLI_URL ?? "https://jolli-local.me"
@@ -1511,8 +1512,7 @@ async function courseRegression() {
   const catalog = await a.ordinary.experimental.jolli.course.list({ fresh: true })
   const course = catalog.courses.find((item) => item.code === process.env.JOLLI_E2E_COURSE)
   assert(course?.entryState === "open", "Set JOLLI_E2E_COURSE to an open demo course code")
-  const assistant = catalog.assistants.find((item) => item.courseId === course.id && item.modelId)
-  assert(assistant?.modelId, "No course assistant with a granted default model")
+  const assistant = courseAssistant(catalog, course)
   const [providerID, id] = assistant.modelId.split("/")
   const started = await a.ordinary.experimental.jolli.session.start({
     id: `ses_${crypto.randomUUID().replaceAll("-", "").slice(0, 26)}`,
@@ -1548,13 +1548,16 @@ async function courseRegression() {
     return current.readers.some((item) => item.kind === "person" && item.userId === reader)
   }
   assert.equal(await granted(), false)
-  try {
-    assert.equal((await share.add({ sessionID, subject: reader })).status, "ok")
-    assert(await granted())
-  } finally {
-    assert.equal((await share.remove({ sessionID, subject: String(reader) })).status, "ok")
-  }
-  assert.equal(await granted(), false)
+  await withCleanup(
+    async () => {
+      assert.equal((await share.add({ sessionID, subject: reader })).status, "ok")
+      assert(await granted())
+    },
+    async () => {
+      assert.equal((await share.remove({ sessionID, subject: String(reader) })).status, "ok")
+      assert.equal(await granted(), false)
+    },
+  )
   record("E14 the original reader grant appears and disappears on independent reads")
 }
 

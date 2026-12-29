@@ -52,6 +52,35 @@ impl Fake {
 }
 
 #[test]
+fn delegation_searches_absolute_entries_then_the_cache_and_keeps_explicit_paths() {
+    let project = Fake::new();
+    let installed = Fake::new();
+    let cache = project.dir.path().join("cache");
+    let bin = cache.join("jollicode/bin");
+    let run = |program: &str, path: &std::ffi::OsStr| {
+        Command::new(env!("CARGO_BIN_EXE_opencode-native"))
+            .args(["plugin", "list"])
+            .current_dir(project.dir.path())
+            .env("OPENCODE_TS_BIN", program)
+            .env("XDG_CACHE_HOME", &cache)
+            .env("XDG_DATA_HOME", project.dir.path())
+            .env("PATH", path)
+            .output()
+            .unwrap()
+    };
+    write_script(&project.dir.path().join("opencode"), "#!/bin/sh\necho explicit\n");
+    let relative = std::ffi::OsStr::new(":.");
+    assert!(!run("opencode", relative).status.success());
+    std::fs::create_dir_all(&bin).unwrap();
+    write_script(&bin.join("opencode"), "#!/bin/sh\necho cached\n");
+    write_script(&installed.dir.path().join("opencode"), "#!/bin/sh\necho installed\n");
+    let search = std::env::join_paths([Path::new("."), installed.dir.path()]).unwrap();
+    assert_eq!(run("opencode", &search).stdout, b"installed\n");
+    assert_eq!(run("opencode", relative).stdout, b"cached\n");
+    assert_eq!(run("./opencode", relative).stdout, b"explicit\n");
+}
+
+#[test]
 fn every_delegated_command_gets_the_arguments_as_typed() {
     let fake = Fake::new();
     let cases: &[&[&str]] = &[

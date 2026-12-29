@@ -12,6 +12,7 @@ import { Formatter } from "../../formatter.js"
 import { FileMutation } from "../../file-mutation.js"
 import { FileAccess } from "../../file-access.js"
 import { FileWrite } from "../../file-write.js"
+import { ProtectedFile } from "../../isolation/file.js"
 import { Patch } from "@opencode/util/patch"
 import { Permission } from "../../permission.js"
 import DESCRIPTION from "../patch.txt"
@@ -88,8 +89,10 @@ export const Plugin = {
                 ])
               : []
             const fail = (operation: string, error: unknown) => {
+              const message = `${operation}: ${errorMessage(error)}`
+              if (!completed.length) return new ToolFailure({ message })
               return new ToolFailure({
-                message: `${operation}: ${errorMessage(error)}${completed.length ? `. Completed before failure: ${completed.join(", ")}` : ""}`,
+                message: `${message.replace(/\.$/, "")}. Completed before failure: ${completed.join(", ")}`,
               })
             }
             return Effect.gen(function* () {
@@ -102,9 +105,23 @@ export const Plugin = {
               }
               const prepared: Prepared[] = []
               const updates = new Map<string, { target: FileAccess.Target; content: string | null }>()
-              const resolveTarget = Effect.fnUntraced(function* (value: string) {
-                const target = yield* access.resolve({ path: value, kind: "file" })
-                yield* fileWrite.check(target)
+              const deleted = new Map<string, string>()
+              const replacements = new Map<string, FileAccess.Target>()
+              const pending = (target: FileAccess.Target) => replacements.get(FileAccess.key(target)) === target
+              const resolveTarget = Effect.fnUntraced(function* (value: string, add = false) {
+                const input = { path: value, kind: "file" } as const
+                const original = yield* access.resolve(input, "write")
+                const file = FileAccess.key(original)
+                const replacement = replacements.get(file)
+                if (replacement) return replacement
+                const removed =
+                  add && original.environment.local ? deleted.get(original.absolute.toLowerCase()) : undefined
+                // The old entry still exists during preparation. Check case variants against that entry before unlinking it.
+                const replace =
+                  removed !== undefined && (yield* ProtectedFile.sameDestination(removed, original.absolute))
+                const target = replace ? yield* access.resolve(input, "create") : original
+                if (!replace) yield* fileWrite.check(target)
+                if (replace) replacements.set(file, target)
                 if (!target.externalDirectory) return target
                 yield* access.authorizeExternal([target], context, {
                   filepath: target.absolute,
@@ -114,7 +131,7 @@ export const Plugin = {
               })
               for (const hunk of hunks) {
                 yield* Effect.gen(function* () {
-                  const target = yield* resolveTarget(hunk.path)
+                  const target = yield* resolveTarget(hunk.path, hunk.type === "add")
                   return yield* Effect.gen(function* () {
                     const file = FileAccess.key(target)
                     if (hunk.type === "add") {
@@ -147,6 +164,7 @@ export const Plugin = {
                               ),
                             )).text
                       prepared.push({ ...hunk, target, before, after: "" })
+                      if (target.environment.local) deleted.set(target.absolute.toLowerCase(), target.absolute)
                       updates.set(file, { target, content: null })
                       return
                     }
@@ -195,32 +213,40 @@ export const Plugin = {
                     } else {
                       updates.set(file, { target, content: next })
                     }
-                  }).pipe(fileWrite.withBoundary([target]))
+                  }).pipe(fileWrite.withBoundary(pending(target) ? [] : [target]))
                 }).pipe(Effect.mapError(toolFailure(`Unable to prepare patch at ${hunk.path}`)))
               }
 
               const patchFiles = prepared.map((change) => patchFile(change))
-              const targets = prepared.flatMap((change) => [
+              const changeTargets = (change: Prepared) => [
                 change.target,
                 ...(change.type === "update" && change.moveTarget ? [change.moveTarget] : []),
-              ])
+              ]
+              const targets = prepared.flatMap(changeTargets)
+              // Approve both names up front. Bind each operation separately so the deletion's pin
+              // cannot leak into the replacement write or its formatter.
               return yield* Effect.gen(function* () {
                 const paths = yield* Effect.forEach(
                   targets.filter((target) => target.environment.local),
-                  fileWrite.check,
+                  (target) =>
+                    pending(target)
+                      ? Effect.succeed(target.disk?.absolute ?? target.absolute)
+                      : fileWrite.check(target),
                 )
-                yield* permission.assert({
-                  action: "edit",
-                  resources: [...new Set(targets.map((target) => target.resource))],
-                  paths,
-                  save: [...new Set(targets.map(FileAccess.always))],
-                  metadata: {
-                    filepath: targets.map((target) => target.resource).join(", "),
-                    diff: patchFiles.map((file) => `${file.patch}\n`).join(""),
-                    files: patchFiles,
-                  },
-                  ...Permission.invocation(context),
-                })
+                yield* permission
+                  .assert({
+                    action: "edit",
+                    resources: [...new Set(targets.flatMap(FileAccess.editResources))],
+                    paths,
+                    save: [...new Set(targets.map(FileAccess.always))],
+                    metadata: {
+                      filepath: targets.map((target) => target.resource).join(", "),
+                      diff: patchFiles.map((file) => `${file.patch}\n`).join(""),
+                      files: patchFiles,
+                    },
+                    ...Permission.invocation(context),
+                  })
+                  .pipe(fileWrite.withBoundary(targets.filter((target) => !pending(target))))
 
                 yield* Effect.forEach(
                   prepared,
@@ -279,7 +305,7 @@ export const Plugin = {
                           )
                       }
                       completed.push(target.resource)
-                    }),
+                    }).pipe(fileWrite.withBoundary(changeTargets(change))),
                   { discard: true },
                 )
                 const formatted = new Map<string, string>()
@@ -300,7 +326,7 @@ export const Plugin = {
                             ).pipe(Effect.mapError((error) => fail(`Failed to sync ${target.absolute}`, error)))
                           : current.text,
                       )
-                    }),
+                    }).pipe(fileWrite.withBoundary([target])),
                   { discard: true },
                 )
                 const files = prepared.map((change) => {
@@ -319,7 +345,11 @@ export const Plugin = {
                   ].join("\n"),
                   metadata: { files },
                 }
-              }).pipe(fileWrite.withBoundary(targets))
+              }).pipe(
+                Effect.catchTag("Environment.Failed", (error) =>
+                  Effect.fail(fail(`Failed to check ${error.path}`, error)),
+                ),
+              )
             }).pipe(fileMutation.withLock(lockTargets), Effect.mapError(toolFailure("Unable to apply patch")))
           },
         }),

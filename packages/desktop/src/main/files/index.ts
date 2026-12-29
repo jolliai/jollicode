@@ -7,6 +7,7 @@ import type { DirectoryPickerOptions, FilePickerOptions, SaveFilePickerOptions }
 import { scoped } from "../native/logging"
 import { nativeT } from "../native/translations"
 import { assertAttachmentBudget, createPickedFileAuthorizations, readAttachment } from "./attachment-picker"
+import { openPowerShell } from "./apps"
 import { resolveExternalURL } from "./external-url"
 import { pickerStarts } from "./picker-start"
 
@@ -170,26 +171,14 @@ function make(
         const info = yield* fs.stat(target)
         const cwd = info.type === "Directory" ? target : path.dirname(target)
 
-        // PowerShell takes its working directory rather than a path argument, and needs its own console window:
-        // `start` opens one, and ignored stdio keeps the console from holding cmd's pipes open until PowerShell exits.
-        return yield* Effect.tryPromise(() =>
-          new Promise<void>((resolve, reject) => {
-            spawn("cmd.exe", ["/d", "/c", "start", "", application, "-NoExit"], {
-              cwd,
-              stdio: "ignore",
-              windowsHide: true,
-            })
-              .once("error", reject)
-              .once("exit", (code) => (code === 0 ? resolve() : reject(new Error(`start exited with code ${code}`))))
-          }),
-        )
+        return yield* Effect.tryPromise(() => openPowerShell(application, cwd))
       }
 
       yield* Effect.tryPromise(() =>
         new Promise<void>((resolve, reject) => {
           const command =
             process.platform === "darwin"
-              ? { file: "open", arguments: ["-a", application, target] }
+              ? { file: "/usr/bin/open", arguments: ["-a", application, target] }
               : { file: application, arguments: [target] }
 
           execFile(command.file, command.arguments, (error) => (error ? reject(error) : resolve()))

@@ -3,7 +3,7 @@ import { chmod, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-// The fixture stands in for wsl.exe using an executable POSIX shell script on the test PATH.
+// The fixture stands in for wsl.exe using an executable POSIX shell script in a temporary System32.
 test.skipIf(process.platform === "win32" || !Bun.which("bash")).each([
   { status: 401, error: undefined },
   { status: 200, error: "error.serverMissingAuthentication" },
@@ -13,7 +13,7 @@ test.skipIf(process.platform === "win32" || !Bun.which("bash")).each([
   async (input) => {
     const home = await mkdtemp(path.join(tmpdir(), "jolli-wsl-sidecar-"))
     const fixture = path.join(import.meta.dir, "sidecar.fixture.ts")
-    const wsl = path.join(home, "wsl")
+    const wsl = path.join(home, "System32", "wsl.exe")
     const cli = path.join(home, ".jollicode/bin/jollicode")
 
     try {
@@ -38,7 +38,8 @@ exec "$WSL_FIXTURE_BUN" "$WSL_FIXTURE" serve "$@"
       const child = Bun.spawn([process.execPath, fixture], {
         env: {
           HOME: home,
-          PATH: home + ":" + process.env.PATH,
+          SystemRoot: home,
+          PATH: process.env.PATH,
           WSL_FIXTURE: fixture,
           WSL_FIXTURE_BUN: process.execPath,
           WSL_FIXTURE_PORT: path.join(home, "port"),

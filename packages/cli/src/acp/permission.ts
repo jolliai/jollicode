@@ -60,13 +60,21 @@ export const ask = Effect.fnUntraced(function* (input: Input) {
     state: { input: toolInput, title: title ? ACPChild.prefixTitle(input.child, title) : input.child?.title },
     cwd: input.cwd,
   })
+  const request = input.event.data
+  const disk =
+    request.action === "read" || request.action === "external_directory"
+      ? stringValue(request.metadata?.diskPath)
+      : undefined
+  const locations = permissionLocations(toolName, toolInput, request, input.cwd)
+  if (disk && !locations.some((item) => item.path === disk)) locations.push({ path: disk })
   const result = yield* input.connection.requestPermission({
     sessionId: input.clientSessionID,
     toolCall: {
       ...toolCall,
       name: input.tool?.name,
       rawInput: input.tool ? toolCall.rawInput : undefined,
-      locations: permissionLocations(toolName, toolInput, input.event.data, input.cwd),
+      ...(disk ? { title: `${toolCall.title} (On disk: ${disk})` } : {}),
+      locations,
       ...(previews.length > 0 ? { content: previews } : {}),
       ...(input.child ? { _meta: ACPChild.meta(input.child) } : {}),
     },

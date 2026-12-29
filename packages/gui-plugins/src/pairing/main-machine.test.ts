@@ -94,28 +94,27 @@ describe("pairing service queue", () => {
     ])
   })
 
-  test("a command that fails, times out or throws ends its job and the next one runs", () => {
-    const queued = replay(createPairingMainState(), [
+  test.each(
+    (["resolving", "setting", "starting"] as const).flatMap((phase) =>
+      ["throw", "timeout"].map((failure) => ({ phase, failure })),
+    ),
+  )("$phase ends on $failure and releases the next job", ({ phase, failure }) => {
+    const resolving = replay(createPairingMainState(), [
       { type: "service.requested", waiter: 1, request: { kind: "set-remote", enabled: false } },
       { type: "service.requested", waiter: 2, request: read },
     ])
 
-    expect(queued.effects).toEqual([{ type: "service.resolve", attempt: 1 }])
-    const setting = transitionPairingMain(queued.state, { type: "service.resolved", attempt: 1, command: staged })
+    const setting = transitionPairingMain(resolving.state, { type: "service.resolved", attempt: 1, command: staged })
     const starting = transitionPairingMain(setting.state, { type: "service.succeeded", attempt: 2, stdout: "" })
+    const step = { resolving, setting, starting }[phase]
+    const thrown = pairingMainEffectFailed(step.effects[0])
 
-    for (const step of [queued, setting, starting]) {
-      const effect = step.effects[0]
-      const thrown = pairingMainEffectFailed(effect)
+    if (thrown?.type !== "service.failed") throw new Error("expected a failure event")
 
-      if (!thrown || thrown.type !== "service.failed") throw new Error("expected a failure event")
-
-      for (const failure of [thrown, { ...thrown, message: "Command timed out" }]) {
-        const next = transitionPairingMain(step.state, failure)
-        expect(next.effects[0]).toEqual({ type: "waiter.reject", waiter: 1, message: failure.message })
-        expect(execs(next.effects)).toEqual(["get remote"])
-      }
-    }
+    const event = failure === "throw" ? thrown : { ...thrown, message: "Command timed out" }
+    const next = transitionPairingMain(step.state, event)
+    expect(next.effects[0]).toEqual({ type: "waiter.reject", waiter: 1, message: event.message })
+    expect(execs(next.effects)).toEqual(["get remote"])
   })
 
   test("a read whose caller went away stops, a change goes on", () => {

@@ -1,5 +1,6 @@
 export * as Pty from "./pty.js"
 
+import { program } from "./util/which.js"
 import { BrandEnv } from "@opencode/util/brand-env"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import type { Disp, Proc } from "#pty"
@@ -187,7 +188,7 @@ const layer = Layer.effect(
       }
       yield* Effect.logInfo("creating session", { id, cmd: command, args, cwd })
       const { spawn } = yield* Effect.promise(() => pty())
-      const proc = yield* Effect.sync(() => spawn(command, args, { name: "xterm-256color", cwd, env }))
+      const proc = yield* Effect.sync(() => spawn(program(command, env), args, { name: "xterm-256color", cwd, env }))
       const info: Info = {
         id,
         title: input.title || `Terminal ${id.slice(-4)}`,

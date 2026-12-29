@@ -39,7 +39,7 @@ pub fn presentation(
     let some = |value: String| (!value.is_empty()).then_some(value);
     let path = input.any_path().unwrap_or_default();
 
-    match ToolKind::of(action) {
+    let mut result = match ToolKind::of(action) {
         ToolKind::Edit => {
             let file = or(path, &first);
             let files = metadata.get("files").and_then(Value::as_array);
@@ -161,7 +161,13 @@ pub fn presentation(
             lines: vec![format!("Tool: {action}")],
             ..Presentation::default()
         },
+    };
+    if matches!(action, "read" | "external_directory")
+        && let Some(disk) = some(text(&metadata, "diskPath"))
+    {
+        result.lines.push(format!("On disk: {}", format_path(&disk)));
     }
+    result
 }
 
 pub fn always_lines(action: &str, save: &[String]) -> Vec<String> {

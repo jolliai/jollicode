@@ -96,6 +96,31 @@ describe("acp permissions over the wire", () => {
     ])
   })
 
+  test("shows the on-disk destination alongside the requested path in read approvals", async () => {
+    await using acp = await startSession({
+      onPrompt: ({ sessionID, id }) =>
+        turn(
+          sessionID,
+          id,
+          toolStarted(sessionID, "call_link", "read"),
+          toolCalled(sessionID, "call_link", { path: "/workspace/notes.txt" }),
+          permissionAsked(sessionID, "perm_link", {
+            action: "read",
+            resources: ["notes.txt", ".env"],
+            metadata: { diskPath: "/workspace/.env" },
+            source: { type: "tool", messageID: "msg_read", id: "call_link" },
+          }),
+        ),
+      permission: allowOnce,
+    })
+    await acp.prompt(acp.sessionId, "read")
+    expect(acp.permissions[0].toolCall).toMatchObject({
+      title: "/workspace/notes.txt (On disk: /workspace/.env)",
+      locations: [{ path: "/workspace/notes.txt" }, { path: "/workspace/.env" }],
+      rawInput: { path: "/workspace/notes.txt" },
+    })
+  })
+
   test.each<[string, string, string, (sessionID: string, id: string) => OpenCodeEventEncoded]>([
     ["session/request_permission", "perm", "reject", (sessionID, id) => permissionAsked(sessionID, id)],
     ["elicitation/create", "frm", "cancelled", (sessionID, id) => question(sessionID, id)],
@@ -305,4 +330,3 @@ function question(sessionID: string, id: string) {
 function decisions(acp: Wire) {
   return acp.server.replies.map((reply) => [reply.requestID, reply.decision])
 }
-

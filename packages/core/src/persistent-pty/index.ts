@@ -1,5 +1,6 @@
 export * as PersistentPty from "./index.js"
 
+import { program } from "../util/which.js"
 import { stat } from "node:fs/promises"
 import path from "node:path"
 import { Context, Effect, FiberSet, Layer, Schema, Stream } from "effect"
@@ -252,7 +253,7 @@ const makeLayer = (options: Options = {}) =>
           daemon,
           {
             op: "create_pty",
-            program: input.command ?? ShellSelect.environment(global.bin),
+            program: program(input.command ?? ShellSelect.environment(global.bin), input.env),
             args: input.args,
             cwd,
             title: input.title,
@@ -460,7 +461,7 @@ const makeLayer = (options: Options = {}) =>
           .request(
             {
               op: "create_pipe",
-              program: input.program,
+              program: program(input.program, input.env),
               args: input.args,
               cwd: input.cwd,
               env: input.env,

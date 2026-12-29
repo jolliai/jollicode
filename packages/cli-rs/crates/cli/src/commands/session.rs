@@ -1,7 +1,7 @@
 use opencode_util::path::Flavor;
 use opencode_util::{bail, err, error, json_object, time::Zone};
 use std::io::{IsTerminal, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use opencode_api::client::Client;
 use opencode_api::error::Error as ApiError;
@@ -69,9 +69,14 @@ fn list(context: &Context, args: &SessionListArgs) -> error::Result<()> {
 // `less -R -S` (the system `more.com` on Windows) reads the list on stdin and draws on the terminal; without it, the
 // list is printed.
 fn page(output: &str) -> error::Result<()> {
-    let system_root = std::env::var("SYSTEMROOT").or_else(|_| std::env::var("windir")).ok();
+    let system_root = std::env::var("SYSTEMROOT")
+        .or_else(|_| std::env::var("windir"))
+        .ok()
+        .filter(|root| opencode_local::program::absolute_directory(std::path::Path::new(root)));
     let (program, args) = pager(std::env::consts::OS, system_root.as_deref());
-    let Ok(mut pager) = Command::new(program).args(args).stdin(Stdio::piped()).spawn() else {
+    let Ok(mut pager) =
+        opencode_local::program::command(program).and_then(|mut cmd| cmd.args(args).stdin(Stdio::piped()).spawn())
+    else {
         return print(output);
     };
     // Quitting `less` before it read everything closes the pipe; that is not an error.

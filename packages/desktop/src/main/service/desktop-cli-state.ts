@@ -66,7 +66,7 @@ export const make = Effect.fnUntraced(function* <
 // On Windows the first staged copy may still be in progress when the plugin host's deadline
 // expires. Plugins can run the package's own executable. The long-lived background service
 // still needs the verified copy outside the install directory so updates can replace the app.
-export function forPlugins(
+export const forPlugins = Effect.fnUntraced(function* (
   build: { packaged: boolean; platform: NodeJS.Platform; resources: string },
   resolve: Effect.Effect<Resolved>,
 ) {
@@ -75,16 +75,27 @@ export function forPlugins(
     Effect.timeout("60 seconds"),
   )
 
-  if (!build.packaged || build.platform !== "win32") return { cli: resolve, serviceCommand }
+  const runPromise = Effect.runPromiseWith(yield* Effect.context())
+  const resolveServiceCommand = (signal: AbortSignal) => runPromise(serviceCommand, { signal })
 
-  const cli = Effect.sync(() => {
+  if (build.packaged && build.platform === "win32") {
     const version = readFileSync(path.join(build.resources, "jollicode-cli.version"), "utf8").trim()
 
     if (!version) throw new Error("Missing bundled CLI version")
     const binary = path.join(build.resources, "opencode-cli.exe")
 
-    return { version, binary, command: [binary] }
-  })
+    return { cli: { version, binary, command: [binary], development: false }, resolveServiceCommand }
+  }
 
-  return { cli, serviceCommand }
-}
+  const cli = yield* resolve
+
+  return {
+    cli: {
+      version: cli.version,
+      command: cli.command,
+      binary: cli.binary,
+      development: !build.packaged && !cli.binary,
+    },
+    resolveServiceCommand,
+  }
+})

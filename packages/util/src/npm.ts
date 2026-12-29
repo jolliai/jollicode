@@ -8,6 +8,7 @@ import { Global } from "./global.js"
 import { EffectFlock } from "./effect-flock.js"
 import { makeGlobalNode } from "./effect/app-node.js"
 import { filesystem } from "./effect/app-node-platform.js"
+import { system32 } from "./system32.js"
 import { NpmConfig } from "./npm-config.js"
 
 export class InstallFailedError extends Schema.TaggedError<InstallFailedError>()("NpmInstallFailedError", {
@@ -167,6 +168,32 @@ const PackageLock = Schema.Struct({
   packages: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ resolved: Schema.optional(Schema.String) }))),
 })
 
+// The system's own shell by its full path: it needs no git, and a bare name could find a program in the clone.
+const noop =
+  process.platform === "win32"
+    ? {
+        npmBin: system32("cmd.exe"),
+        npmInstallCmd: ["/d", "/c", "rem"],
+      }
+    : { npmBin: "/bin/sh", npmInstallCmd: ["-c", ":"] }
+
+// Pacote prepares Git dependencies with a separate npm install that does not inherit ignoreScripts.
+// Apply the same program selection to Git metadata lookups and the install itself.
+const installOptions = Effect.fnUntraced(function* (directory: string) {
+  const options = yield* NpmConfig.load(directory)
+  // @ts-expect-error npm does not publish types for this internal git API.
+  const { default: gitOptions } = yield* Effect.promise(() => import("@npmcli/git/lib/opts.js"))
+  return {
+    ...options,
+    git: NpmConfig.git(options) ?? false,
+    env: NpmConfig.gitEnv(gitOptions().env),
+    ignoreScripts: true,
+    windowsHide: true,
+    ...noop,
+    npmCliConfig: [],
+  }
+})
+
 const retention = 7 * 24 * 60 * 60 * 1_000
 const stagingRetention = 60 * 60 * 1_000
 
@@ -250,11 +277,10 @@ const layer = Layer.effect(
         const { Arborist } = yield* Effect.promise(() => import("@npmcli/arborist"))
         const add = input.add ?? []
         const options = {
-          ...(yield* NpmConfig.load(input.config ?? input.dir)),
+          ...(yield* installOptions(input.config ?? input.dir)),
           ...(input.update ? { preferOnline: true, noGitRevCache: true } : {}),
           // Audit reports are unused here, but Arborist waits for them before completing an install.
           audit: false,
-          windowsHide: true,
         }
         const arborist = new Arborist({
           ...options,
@@ -262,7 +288,6 @@ const layer = Layer.effect(
           binLinks: true,
           progress: false,
           savePrefix: "",
-          ignoreScripts: true,
         })
         return yield* Effect.tryPromise({
           try: () =>
@@ -413,12 +438,9 @@ const layer = Layer.effect(
         return yield* new InstallFailedError({ dir: root, cause: new Error(`Package is not installed: ${pkg}`) })
       const { manifest, resolve } = yield* Effect.promise(() => import("pacote"))
       const options = {
-        ...(yield* NpmConfig.load(root)),
+        ...(yield* installOptions(root)),
         preferOnline: true,
         noGitRevCache: true,
-        ignoreScripts: true,
-        // Pacote spawns Git directly rather than through AppProcess.
-        windowsHide: true,
       }
       const available = yield* Effect.tryPromise({
         try: async () =>
@@ -456,7 +478,7 @@ const layer = Layer.effect(
           options: Record<string, unknown>,
         ) => { resolve(): Promise<string>; resolvedRef: { readonly type: string } | null }
       }
-      const fetcher = new GitFetcher(pkg, { ...(yield* NpmConfig.load(root)), ignoreScripts: true, windowsHide: true })
+      const fetcher = new GitFetcher(pkg, yield* installOptions(root))
       yield* Effect.tryPromise({
         try: () => fetcher.resolve(),
         catch: (cause) => new InstallFailedError({ dir: root, cause }),

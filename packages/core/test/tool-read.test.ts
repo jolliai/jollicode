@@ -632,6 +632,45 @@ describe("ReadTool", () => {
     }),
   )
 
+  for (const resource of ["notes.txt", ".env"]) {
+    live.live(`blocks a linked read when the rule denies ${resource}`, () =>
+      withTempDir((tmp) =>
+        Effect.gen(function* () {
+          yield* write(path.join(tmp.path, ".env"))
+          yield* Effect.promise(() => fs.symlink(".env", path.join(tmp.path, "notes.txt")))
+          deniedResource = resource
+          expect(yield* readReal(tmp.path, "notes.txt")).toMatchObject({
+            status: "error",
+            error: { type: "permission.rejected" },
+          })
+          expect(assertions).toMatchObject([{ action: "read", resources: ["notes.txt", ".env"] }])
+        }),
+      ),
+    )
+  }
+
+  live.live("recovers a filename through a directory link with one external approval and two read checks", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const project = path.join(tmp.path, "project")
+        const directory = path.join(tmp.path, "screenshots")
+        const link = path.join(tmp.path, "linked")
+        const requested = "report final.txt"
+        const recovered = "report\u202ffinal.txt"
+        yield* write(path.join(directory, recovered))
+        yield* Effect.promise(() => fs.mkdir(project))
+        yield* Effect.promise(() => fs.symlink(directory, link, "junction"))
+        expect(yield* readReal(project, path.join(link, requested))).toMatchObject({ status: "completed" })
+        const resources = (name: string) => [slash(path.join(link, name)), slash(path.join(directory, name))]
+        expect(assertions).toMatchObject([
+          { action: "external_directory", resources: resources("*") },
+          { action: "read", resources: resources(requested) },
+          { action: "read", resources: resources(recovered) },
+        ])
+      }),
+    ),
+  )
+
   live.live("attaches real image and PDF files without their bytes in the structured output", () =>
     withTempDir((tmp) =>
       Effect.gen(function* () {
@@ -655,6 +694,18 @@ describe("ReadTool", () => {
         for (const file of files) {
           const absolute = path.join(tmp.path, file.name)
           yield* Effect.promise(() => fs.writeFile(absolute, file.bytes))
+
+          const alias = path.join(tmp.path, "linked-" + file.name)
+          yield* Effect.promise(() => fs.symlink(file.name, alias))
+          const linked = yield* readReal(tmp.path, alias)
+          expect(linked).toMatchObject({
+            status: "completed",
+            output: { type: "media", name: path.basename(alias), uri: pathToFileURL(alias).href, mime: file.mime },
+            content: [
+              { type: "text" },
+              { type: "file", uri: `data:${file.mime};base64,${file.bytes.toString("base64")}` },
+            ],
+          })
 
           const result = yield* readReal(tmp.path, file.name)
 
@@ -876,6 +927,43 @@ describe("ReadTool", () => {
         "File not found: config.ts\n\nDid you mean one of these?\nconfig.json\ncconfig.ts\nacnfig.ts",
       )
     }),
+  )
+
+  live.live("reports a missing file when a path component is a regular file", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        yield* write(path.join(tmp.path, "README.md"))
+        expect(yield* readMissing(tmp.path, "README.md/usage")).toStartWith("File not found: README.md/usage")
+      }),
+    ),
+  )
+
+  live.live("checks a rerooted suggestion against the linked file's read rule", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const repo = path.join(tmp.path, "repo")
+        const alias = path.join(repo, "notes.txt")
+        yield* write(path.join(repo, ".env"))
+        yield* Effect.promise(() => fs.symlink(".env", alias))
+        const missing = path.join(tmp.path, "notes.txt")
+        expect(yield* readMissing(repo, missing)).toContain(alias)
+        deniedResource = ".env"
+        expect(yield* readMissing(repo, missing)).toBe(`File not found: ${missing}`)
+      }),
+    ),
+  )
+
+  live.live("suggests existing neighbors of a dangling link's destination", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const neighbor = path.join(tmp.path, "docs", "report.md")
+        yield* write(neighbor)
+        yield* Effect.promise(() => fs.symlink(path.join("docs", "report.txt"), path.join(tmp.path, "notes.txt")))
+        expect(yield* readMissing(tmp.path, "notes.txt")).toBe(
+          `File not found: notes.txt\n\nDid you mean one of these?\n${neighbor}`,
+        )
+      }),
+    ),
   )
 
   live.live("suggests a path written from the parent of the location first", () =>

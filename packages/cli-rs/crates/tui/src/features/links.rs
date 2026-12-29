@@ -73,7 +73,7 @@ fn open(target: &str) -> Result<(), String> {
     if testing::record(target) {
         return Ok(());
     }
-    spawn(opencode_ui::open::command(target)).map(drop)
+    spawn(opencode_ui::open::command(target).map_err(|err| err.to_string())?).map(drop)
 }
 
 /// Starts `command` and waits for it off the UI thread, so the exited opener does not stay a zombie.

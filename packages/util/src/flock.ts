@@ -3,6 +3,7 @@ import os from "os"
 import { randomBytes, randomUUID } from "crypto"
 import { mkdir, open, readFile, rm, stat, utimes, writeFile } from "fs/promises"
 import { Effect, Option, Schema } from "effect"
+import { windowsPowerShell } from "./system32.js"
 import { Hash } from "./hash.js"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
@@ -71,7 +72,7 @@ export async function processIdentity(pid: number): Promise<string | undefined> 
   const native = await windowsIdentity(pid).catch(() => undefined)
   if (native !== undefined) return native
   const result = await exec(
-    "powershell.exe",
+    windowsPowerShell(),
     [
       "-NoProfile",
       "-NonInteractive",

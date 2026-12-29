@@ -17,15 +17,18 @@ pub fn web_url(input: &str) -> Result<String, String> {
 }
 
 /// A command that opens `target` in the system's default app. The caller sets stdio and spawns it.
-pub fn command(target: &str) -> Command {
-    let system_root = std::env::var("SYSTEMROOT").or_else(|_| std::env::var("windir")).ok();
+pub fn command(target: &str) -> std::io::Result<Command> {
+    let system_root = std::env::var("SYSTEMROOT")
+        .or_else(|_| std::env::var("windir"))
+        .ok()
+        .filter(|root| opencode_local::program::absolute_directory(std::path::Path::new(root)));
     let (program, args) = opener(std::env::consts::OS, target, system_root.as_deref());
-    let mut command = Command::new(program);
+    let mut command = opencode_local::program::command(program)?;
     // `open` detaches `xdg-open`, so a browser it starts does not stop with this client's group on Ctrl+Z.
     #[cfg(all(unix, not(target_os = "macos")))]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     command.args(args);
-    command
+    Ok(command)
 }
 
 /// The program and arguments for `os`. On Windows, `open` runs PowerShell's `Start` on the target, single-quoted and

@@ -378,7 +378,7 @@ empty list unchanged. Without `navigate`, the host keeps navigating open tabs.
 | `ctx.serverEndpoints` (main) | `ServerEndpoints`                                                                  | URL and credentials of a server the windows use                  |
 | `ctx.windows` (main)         | `Windows`                                                                          | The app's main windows                                           |
 | `ctx.embeds` (main)          | `Embeds`                                                                           | `create(view, window)` places a web page                         |
-| `ctx.cli` (main)             | `Cli`                                                                              | The opencode CLI the app runs                                    |
+| `ctx.cli` (main)             | `Cli`                                                                              | The app's CLI for short-lived commands                                    |
 
 ### Contracts
 
@@ -408,7 +408,7 @@ when the agent uses the tab. `close` returns true only for a tab closed now; a p
 | `BuiltinSessionScope`                                   | Another source for Home's session list, such as one course's sessions, exclusive with a project |
 | `BuiltinStore`, `BuiltinStoreFrom`                      | Window stores imported from parts of the app's own keys                                        |
 | `builtinContext(ctx)`                                   | `ctx.desktop.forceFocus`, `ctx.locale.setDirection`, `ctx.provideFor` for per-consumer contracts, `ctx.interactive(server)` for RPC calls over the local interactive channel, and `ctx.layout.draft` with a named `draftID` |
-| `builtinMainContext(ctx)`, `MainStoreFrom`, `Lifecycle` | Main stores imported from settings files or other namespaces, and `lifecycle.restart(handoff)` |
+| `builtinMainContext(ctx)`, `MainStoreFrom`, `Lifecycle` | Main stores imported from settings files or other namespaces, `lifecycle.restart(handoff)` and `resolveServiceCommand(signal)` for the verified background service CLI |
 | `builtinCatalog(catalog)`, `BuiltinCatalog`             | Locales other than English as loaders, loaded when the user picks the locale                   |
 
 Each registry token has the same id as the public one, so the host reads every item through it. The host builds every context with the built-in members; `builtinContext` and `builtinMainContext` only type them. A plugin bundle's catalog holds every locale inline, and the host rejects a bundle whose catalog has a loader.
@@ -616,7 +616,7 @@ export default Plugin.define({ icons: { pair }, i18n: { en } })
 
 ```ts
 import { execFile } from "node:child_process"
-import { powerSaveBlocker } from "electron"
+import electron from "electron"
 import { Schema } from "effect"
 import { builtinMainContext } from "@opencode/plugin/gui/builtin"
 import type { Plugin } from "@opencode/plugin/gui/main"
@@ -635,6 +635,7 @@ type Waiter = { resolve: (value: boolean | undefined) => void; reject: (error: E
 
 const setup: Plugin.MainSetup = (ctx) => {
   const builtin = builtinMainContext(ctx)
+  const powerSaveBlocker = electron.powerSaveBlocker
 
   // Whether main keeps the display awake; stored before in the desktop's own settings namespace.
   const stored = builtin.storage.store("keepScreenActive", {
@@ -713,7 +714,14 @@ const setup: Plugin.MainSetup = (ctx) => {
         },
         (error: Error) => {
           commands.delete(attempt)
-          log.write("error", "pairing service CLI resolution failed", { error: error.message })
+
+          if (!signal.aborted)
+            log.write("error", "pairing service CLI resolution failed", {
+              name: error.name,
+              error: error.message,
+              cause: error.cause instanceof Error ? error.cause.message : error.cause,
+            })
+
           dispatch({ type: "service.failed", attempt, message: error.message })
         },
       )
@@ -726,7 +734,10 @@ const setup: Plugin.MainSetup = (ctx) => {
         commands.delete(attempt)
 
         if (!error) return dispatch({ type: "service.succeeded", attempt, stdout: stdout.trim() })
-        log.write("error", "pairing service command failed", { args: effect.args, error: error.message, stderr })
+
+        if (!signal.aborted)
+          log.write("error", "pairing service command failed", { args: effect.args, error: error.message, stderr })
+
         dispatch({ type: "service.failed", attempt, message: error.message })
       },
     )

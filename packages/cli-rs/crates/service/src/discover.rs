@@ -126,7 +126,7 @@ pub fn runs(command: &TsCommand, pid: u32) -> bool {
 /// The version `<binary> --version` prints: `opencode v1.2.3` gives `1.2.3`, as Desktop's `parseCliVersion` reads it,
 /// and a bare version stays. `None` when it does not run or print within the probe timeout.
 pub async fn binary_version(ts: &TsCommand) -> Option<String> {
-    let mut command = tokio::process::Command::new(&ts.program);
+    let mut command = tokio::process::Command::from(opencode_local::program::command(&ts.program).ok()?);
     command
         .args(&ts.args)
         .arg("--version")
@@ -160,16 +160,9 @@ pub fn process_executable(pid: u32) -> Option<PathBuf> {
     Some(PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(text)))
 }
 
-// `program` as `Command` would find it (a path, else on `PATH`), with symlinks resolved.
+// Match the same program used to start the service, resolving symlinks for the pid comparison.
 fn resolve(program: &std::ffi::OsStr) -> Option<PathBuf> {
-    let program = Path::new(program);
-    if program.components().count() > 1 {
-        return realpath(program);
-    }
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|dir| dir.join(program))
-        .find(|candidate| candidate.is_file())
-        .and_then(|candidate| realpath(&candidate))
+    realpath(&opencode_local::program::resolve(program).ok()?)
 }
 
 impl Missing {

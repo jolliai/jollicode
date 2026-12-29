@@ -11,6 +11,7 @@ pub mod migrate;
 pub mod model_pref;
 pub mod paths;
 pub mod pins;
+pub mod program;
 pub mod registration;
 pub mod serial;
 pub mod service_config;

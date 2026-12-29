@@ -79,7 +79,8 @@ export function createStorage(root: string, channel: string) {
             await writeJsonAtomic(file, next)
             batch(() => setStore(merge(next)))
           },
-          { dir: locks },
+          // A crashed local writer should not hold up exit until its heartbeat expires.
+          { dir: locks, processBound: true },
         )
         pending.add(operation)
         operation.then(

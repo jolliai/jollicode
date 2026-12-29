@@ -37,7 +37,7 @@ fn create(text: &str) -> std::io::Result<std::path::PathBuf> {
 }
 
 fn run(command: &str, file: &Path, cwd: &Path) -> Result<Option<String>, String> {
-    let mut child = editor_command(command, file);
+    let mut child = editor_command(command, file).map_err(|error| error.to_string())?;
     if cwd.is_dir() {
         child.current_dir(cwd);
     }
@@ -50,27 +50,50 @@ fn run(command: &str, file: &Path, cwd: &Path) -> Result<Option<String>, String>
 }
 
 #[cfg(not(windows))]
-fn editor_command(command: &str, file: &Path) -> Command {
+fn editor_command(command: &str, file: &Path) -> std::io::Result<Command> {
     // `editor.split(" ")`: arguments are separated by single spaces, without quoting.
     let mut parts = command.split(' ');
-    let mut child = Command::new(parts.next().unwrap_or_default());
+    let mut child = opencode_local::program::command(parts.next().unwrap_or_default())?;
     child.args(parts).arg(file);
-    child
+    Ok(child)
 }
 
 /// `spawn(..., { shell: true })`: Node runs `%ComSpec%` (else `cmd.exe`) on the command line
 /// [`shell_command_line`] builds, so `code` (a `.cmd`) and other batch files start.
 #[cfg(windows)]
-fn editor_command(command: &str, file: &Path) -> Command {
+fn editor_command(command: &str, file: &Path) -> std::io::Result<Command> {
     use std::os::windows::process::CommandExt;
-    let mut child = Command::new(std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into()));
-    child.raw_arg(shell_command_line(command, &file.to_string_lossy()));
-    child
+    let shell = std::env::var_os("ComSpec")
+        .map(std::path::PathBuf::from)
+        .filter(|path| opencode_local::program::absolute_directory(path))
+        .unwrap_or_else(|| opencode_local::program::system32().join("cmd.exe"));
+    let mut child = Command::new(shell);
+    child.raw_arg(shell_command_line(&windows_editor(command)?, &file.to_string_lossy()));
+    Ok(child)
 }
 
-/// The arguments Node gives `cmd.exe` for a shell spawn: `/d /s /c "<editor> <file>"`, verbatim. `/s` strips the
-/// outer quotes, so the editor string reaches cmd as written. TS leaves the file bare, which splits a temp path with
-/// a space; this quotes it, which also keeps `&` and `^` literal (`parity/deviations/DW6-editor-file-quoted.md`).
+// Resolve only the first word. cmd needs the original quoting of all subsequent arguments.
+#[cfg(any(windows, test))]
+fn windows_editor(command: &str) -> std::io::Result<String> {
+    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "Invalid Windows editor command");
+    let command = command.trim_start();
+    let (name, rest) = if let Some(quoted) = command.strip_prefix('"') {
+        quoted.split_once('"').ok_or_else(invalid)?
+    } else {
+        let (name, rest) = command.split_at(command.find(char::is_whitespace).unwrap_or(command.len()));
+        if name.eq_ignore_ascii_case("start") || name.eq_ignore_ascii_case("call") {
+            return Ok(command.to_owned());
+        }
+        (name, rest)
+    };
+    if name.is_empty() || name.contains('"') || !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
+        return Err(invalid());
+    }
+    let path = opencode_local::program::resolve(name)?;
+    Ok(format!(r#""{}"{rest}"#, path.display()))
+}
+
+/// Quote the temp path separately to keep spaces and shell punctuation literal.
 /// cmd still expands a defined `%VAR%` inside quotes, as it does for TS; a Windows path holds no `"`.
 #[cfg(any(windows, test))]
 fn shell_command_line(command: &str, file: &str) -> String {
@@ -240,6 +263,16 @@ mod tests {
     }
 
     #[test]
+    fn resolves_editor_paths_without_rewriting_arguments() {
+        let editor = r#""./My Tools/code.cmd" --wait "a b""#;
+        assert_eq!(windows_editor(editor).unwrap(), editor);
+        assert_eq!(windows_editor("call my-editor").unwrap(), "call my-editor");
+        assert_eq!(windows_editor("START /wait editor").unwrap(), "START /wait editor");
+        assert!(windows_editor(r#""bad"editor"#).is_err());
+        assert!(windows_editor("").is_err());
+    }
+
+    #[test]
     fn the_shell_command_line_quotes_only_the_file() {
         let cases = [
             ("notepad", r"C:\Temp\1.md", r#"/d /s /c "notepad "C:\Temp\1.md"""#),
@@ -269,7 +302,8 @@ mod tests {
         std::fs::write(&file, "before").unwrap();
         let command = format!("\"{}\"", script.display());
         assert_eq!(run(&command, &file, dir.path()).unwrap().as_deref(), Some("edited\r\n"));
-        assert_eq!(run("exit 3 &", &file, dir.path()), Err("Editor exited with code 3".to_owned()));
+        std::fs::write(&script, "@exit /b 3\r\n").unwrap();
+        assert_eq!(run(&command, &file, dir.path()), Err("Editor exited with code 3".to_owned()));
     }
 
     #[cfg(unix)]

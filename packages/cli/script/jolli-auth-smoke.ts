@@ -349,10 +349,7 @@ smoke: try {
       break smoke
     }
     if (regression) await verifyRegression(environment)
-    else {
-      await verifyCourseSession(environment)
-      record("compiled signed course command, screenshot, durable completion, title ordering and closed outlets")
-    }
+    if (!regression) await verifyCourseSession(environment)
     if (courseEgress) await verifyLiveCourseOutlets(environment)
     if (handInFixture) {
       const course = managedHandIn ? await openManagedCourseService(environment) : await openCourseService(environment)
@@ -714,10 +711,7 @@ smoke: try {
     results.slice(1).forEach((result) => assert.equal(result.code, 1))
     assert.deepEqual(sessionCounts(), before, `${mode} catalog failure wrote Session/message/inbox state`)
     record(`compiled ${mode} catalog behavior and Session/message/inbox zero writes`)
-    if (mode === "granted") {
-      await verifyCourseSession(environment)
-      record("compiled signed course command, screenshot, durable completion, title ordering and closed outlets")
-    }
+    if (mode === "granted") await verifyCourseSession(environment)
     await command(["auth", "logout", "jolli", "--server", serverURL], environment)
   }
   releaseAssistants.resolve()
@@ -1111,6 +1105,7 @@ async function verifyCourseSession(environment: Record<string, string | undefine
     courseOutlet = undefined
     await stop()
   }
+  record("compiled signed course command, screenshot, durable completion, title ordering and closed outlets")
 }
 
 /** One signed course turn whose model calls the read tool on `file`; returns once the session has settled. */

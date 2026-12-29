@@ -124,10 +124,16 @@ function fixture(
             Effect.suspend(() => {
               if (command._tag !== "StandardCommand") return Effect.die("Unexpected piped install command")
               const args = command.args.map(String)
-              const lookup = command.command === "git" && args[0] === "--exec-path"
-              if (!lookup) commands.push([command.command, ...args])
+              // Keep checking the logical tool and its flags after resolving the executable. Explicit prefix
+              // paths and Git Bash must survive intact.
+              expect(path.isAbsolute(command.command)).toBe(true)
+              const file = command.command.startsWith(root + path.sep)
+                ? command.command
+                : path.basename(command.command).replace(/\.(exe|cmd|bat)$/i, "")
+              const lookup = file === "git" && args[0] === "--exec-path"
+              if (!lookup) commands.push([file, ...args])
               if (!lookup) paths.push(command.options.env?.PATH?.toString())
-              if (realProcess && (command.command === "curl" || command.command === bash))
+              if (realProcess && (file === "curl" || file === bash))
                 return realProcess.run({
                   ...command,
                   options: {
@@ -143,7 +149,7 @@ function fixture(
                 })
               const result = lookup
                 ? { stdout: Buffer.from(`${path.join(git, "mingw64", "libexec", "git-core")}\n`) }
-                : respond({ command: command.command, args })
+                : respond({ command: file, args })
               if (result.error) return Effect.fail(result.error)
               // Successful installs replace the running copy, which the updater verifies afterwards.
               const installed = args.find((arg) => arg.startsWith(`${name}@`))?.slice(name.length + 1)

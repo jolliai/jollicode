@@ -42,7 +42,8 @@ pub async fn start(command: &[OsString], cwd: &Path, print_logs: bool) -> Result
     let (program, args) =
         command.split_first().ok_or_else(|| Error("Failed to resolve standalone server command".to_owned()))?;
     let password = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
-    let mut command = Command::new(program);
+    let failed = |error| Error(format!("Failed to start standalone server: {}: {error}", program.to_string_lossy()));
+    let mut command = Command::from(opencode_local::program::command(program).map_err(failed)?);
     // `detached: true`: its own process group, so Ctrl+Z, which stops this client's group, leaves it running.
     #[cfg(unix)]
     command.process_group(0);
@@ -62,7 +63,7 @@ pub async fn start(command: &[OsString], cwd: &Path, print_logs: bool) -> Result
         .stdout(Stdio::piped())
         .stderr(if print_logs { Stdio::inherit() } else { Stdio::null() })
         .spawn()
-        .map_err(|error| Error(format!("Failed to start standalone server: {}: {error}", program.to_string_lossy())))?;
+        .map_err(failed)?;
     let pid = child.id().unwrap_or_default();
     let lease = child.stdin.take();
     let mut lines = BufReader::new(child.stdout.take().expect("stdout is piped")).lines();
@@ -130,7 +131,7 @@ impl Drop for Server {
 #[cfg(windows)]
 fn taskkill(pid: u32) -> std::process::Command {
     use std::os::windows::process::CommandExt;
-    let mut command = std::process::Command::new("taskkill");
+    let mut command = std::process::Command::new(opencode_local::program::system32().join("taskkill.exe"));
     command
         .args(["/pid", &pid.to_string(), "/T", "/F"])
         .stdin(Stdio::null())
@@ -150,10 +151,12 @@ mod tests {
         let script = format!(
             "Get-CimInstance Win32_Process | Where-Object {{ $_.ParentProcessId -eq {parent} -and $_.Name -eq 'ping.exe' }} | ForEach-Object ProcessId"
         );
-        let output = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .output()
-            .unwrap();
+        let output = std::process::Command::new(
+            opencode_local::program::system32().join(r"WindowsPowerShell\v1.0\powershell.exe"),
+        )
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .unwrap();
         String::from_utf8_lossy(&output.stdout).trim().parse().ok()
     }
 

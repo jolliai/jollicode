@@ -1,15 +1,27 @@
 import { describe, expect, test } from "bun:test"
-import { PlatformError } from "effect"
-import { parseTarget, quote, sshArgs, tunnelArgs, commandFailureDetail, SshFailure } from "./command"
+import path from "node:path"
+import { NodeServices } from "@effect/platform-node"
+import { Effect } from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { parseTarget, quote, sshArgs, sshExecutable, tunnelArgs, commandFailureDetail, SshFailure } from "./command"
 
 describe("SSH connection commands", () => {
-  test("classifies a missing SSH executable from the platform error", () => {
-    const error = PlatformError.systemError({
-      _tag: "NotFound",
-      module: "ChildProcessSpawner",
-      method: "spawn",
-      pathOrDescriptor: "ssh",
-    })
+  test("uses an absolute SSH path even when only relative directories are configured", () => {
+    const command = sshExecutable({ PATH: "." })
+    expect(path.isAbsolute(command)).toBe(true)
+    expect(path.dirname(command)).not.toBe(process.cwd())
+  })
+
+  test("classifies a missing SSH executable from the platform error", async () => {
+    const error = await Effect.runPromise(
+      Effect.gen(function* () {
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+
+        return yield* spawner
+          .spawn(ChildProcess.make(path.join(import.meta.dir, "missing-fixture", "ssh")))
+          .pipe(Effect.flip)
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    )
 
     expect(SshFailure.from(error).code).toBe("ssh-missing")
   })

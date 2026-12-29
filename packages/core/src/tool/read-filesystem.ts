@@ -112,7 +112,7 @@ export const read = Effect.fn("ReadTool.read")(function* (
   files: Files,
   input: AbsolutePath,
   resource: string,
-  page: PageInput = {},
+  page: PageInput & { readonly requested?: AbsolutePath } = {},
 ) {
   const virtual = resource.startsWith("skill://")
   const first = yield* files.read(input, { offset: 0, length: FIRST_CHUNK }).pipe(
@@ -136,11 +136,12 @@ export const read = Effect.fn("ReadTool.read")(function* (
     if (first.info.size > MAX_MEDIA_INGEST_BYTES)
       return yield* new MediaIngestLimitError({ resource, maximumBytes: MAX_MEDIA_INGEST_BYTES })
     const whole = yield* readFile(files, input, resource)
+    const display = page.requested ?? input
     return {
       type: "media" as const,
-      uri: virtual ? resource : pathToFileURL(input).href,
+      uri: virtual ? resource : pathToFileURL(display).href,
       mime: media,
-      name: virtual ? path.posix.basename(input) : path.basename(input),
+      name: virtual ? path.posix.basename(input) : path.basename(display),
       bytes: whole.bytes,
     }
   }

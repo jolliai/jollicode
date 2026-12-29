@@ -104,7 +104,7 @@ pub fn search(
     }
     let found = dirs
         .iter()
-        .filter(|dir| !dir.is_empty())
+        .filter(|dir| opencode_local::program::absolute_directory(Path::new(dir)))
         .flat_map(|dir| {
             extensions.iter().map(move |ext| Path::new(dir).join(format!("{name}{}", ext.to_ascii_lowercase())))
         })
@@ -198,20 +198,23 @@ mod tests {
 
     #[test]
     fn the_search_follows_path_then_extensions_with_exe_first() {
-        let npm = Path::new("npm");
-        let shim_exe = ["npm", "node_modules", "@opencode", "cli", "bin", "opencode.exe"].iter().collect::<PathBuf>();
+        let root = std::env::temp_dir();
+        let npm = root.join("npm");
+        let path = format!(r#"relative;;"{}";{}"#, npm.display(), root.join("winget").display());
+        let shim_exe = npm.join("node_modules").join("@opencode").join("cli").join("bin").join("opencode.exe");
         let find = |pathext: Option<&str>, files: &[PathBuf], shim: &str| {
             search(
-                std::ffi::OsStr::new("\"npm\";;winget"),
+                std::ffi::OsStr::new(&path),
                 pathext.map(std::ffi::OsStr::new),
                 "opencode",
                 |path| files.iter().any(|file| file == path),
                 |path| (path.extension().is_some_and(|ext| ext == "cmd")).then(|| shim.to_owned()),
             )
         };
-        let winget = Path::new("winget").join("opencode.exe");
+        let winget = root.join("winget").join("opencode.exe");
         let cmd = npm.join("opencode.cmd");
         let cases = [
+            (None, vec![PathBuf::from("relative").join("opencode.exe")], "", None),
             // A `.cmd` that names an existing `.exe` resolves to it.
             (None, vec![cmd.clone(), shim_exe.clone(), winget.clone()], EXE_SHIM, Some(shim_exe.clone())),
             // Its target is missing, or it runs `node`: the shim itself.
@@ -255,9 +258,10 @@ mod tests {
 
     #[test]
     fn a_quoted_directory_keeps_its_semicolon() {
-        let shim = Path::new("tool;cache").join("opencode.cmd");
-        let found =
-            search(std::ffi::OsStr::new("C:\\x;\"tool;cache\";D:\\y"), None, "opencode", |path| path == shim, |_| None);
+        let directory = std::env::temp_dir().join("tool;cache");
+        let shim = directory.join("opencode.cmd");
+        let path = format!(r#"relative;"{}";other"#, directory.display());
+        let found = search(std::ffi::OsStr::new(&path), None, "opencode", |path| path == shim, |_| None);
         assert_eq!(found, Some(shim));
     }
 }

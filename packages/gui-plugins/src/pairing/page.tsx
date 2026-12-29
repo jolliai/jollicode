@@ -219,9 +219,22 @@ export default function PairingPage(props: {
         footer={
           <>
             <Show when={pageView().remoteError}>
-              <p class="text-text-danger-base" role="alert">
-                {ctx.t("remote.error")}
-              </p>
+              <div class="flex flex-wrap items-center gap-2">
+                <p class="text-text-danger-base" role="alert">
+                  {ctx.t(
+                    pageView().remoteUnknown
+                      ? "remote.unknown"
+                      : pageView().remoteSaved
+                        ? "remote.saved"
+                        : "remote.error",
+                  )}
+                </p>
+                <Show when={pageView().remoteRetry}>
+                  <ui.Button size="small" variant="ghost" onClick={() => dispatch({ type: "remote.retry" })}>
+                    {ctx.t("retry")}
+                  </ui.Button>
+                </Show>
+              </div>
             </Show>
             <Show when={pageView().screenError}>
               <div class="flex flex-wrap items-center gap-2">
@@ -252,13 +265,18 @@ export default function PairingPage(props: {
             title={ctx.t("remote.title")}
             description={ctx.t("remote.description")}
           >
-            <ui.Switch
-              label={ctx.t("remote.title")}
-              hideLabel
-              checked={pageView().remoteChecked}
-              disabled={pageView().remoteDisabled}
-              onChange={(enabled) => dispatch({ type: "toggled", enabled })}
-            />
+            <Show when={pageView().remoteChecking}>
+              <Loader class="size-5 text-v2-icon-icon-muted" />
+            </Show>
+            <Show when={!pageView().remoteChecking && !pageView().remoteUnknown}>
+              <ui.Switch
+                label={ctx.t("remote.title")}
+                hideLabel
+                checked={pageView().remoteChecked}
+                disabled={pageView().remoteDisabled}
+                onChange={(enabled) => dispatch({ type: "toggled", enabled })}
+              />
+            </Show>
           </ui.SettingsRow>
           <ui.SettingsRow
             id="settings-keep-screen-active"

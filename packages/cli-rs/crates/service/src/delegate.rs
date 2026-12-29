@@ -28,7 +28,10 @@ pub struct StartError {
 /// process waits for the child and exits with its code. Ctrl+C and Ctrl+Break reach the child, which
 /// shares the console, so this process ignores them rather than exit before it.
 pub fn exec(command: &TsCommand, args: impl IntoIterator<Item = OsString>) -> StartError {
-    let mut process = build(command, args);
+    let mut process = match build(command, args) {
+        Ok(process) => process,
+        Err(error) => return error,
+    };
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -55,7 +58,7 @@ pub fn forward() -> StartError {
 /// Starts `command` with `args` as a child that shares this process's stdio. The caller waits for it, so
 /// a signal can wait for the child to finish its own teardown first.
 pub fn spawn(command: &TsCommand, args: impl IntoIterator<Item = OsString>) -> Result<Child, StartError> {
-    build(command, args).spawn().map_err(|source| start_error(command, source))
+    build(command, args)?.spawn().map_err(|source| start_error(command, source))
 }
 
 /// Starts `opencode service set remote true` in the foreground. The child creates the tunnel, stops the service and
@@ -96,10 +99,11 @@ pub fn exit_code(status: ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
-fn build(command: &TsCommand, args: impl IntoIterator<Item = OsString>) -> Command {
-    let mut process = Command::new(&command.program);
+fn build(command: &TsCommand, args: impl IntoIterator<Item = OsString>) -> Result<Command, StartError> {
+    let mut process =
+        opencode_local::program::command(&command.program).map_err(|source| start_error(command, source))?;
     process.args(&command.args).args(args);
-    process
+    Ok(process)
 }
 
 fn start_error(command: &TsCommand, source: io::Error) -> StartError {

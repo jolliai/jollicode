@@ -7,6 +7,7 @@ import { Agent } from "@opencode/schema/agent"
 import { Global } from "@opencode/util/global"
 import { Effect } from "effect"
 import path from "path"
+import { ProtectedPaths } from "../isolation/paths.js"
 import { Permission } from "../permission.js"
 
 const plan = Agent.ID.make("plan")
@@ -26,7 +27,9 @@ export const Plugin = define({
   id: "opencode.plan",
   effect: Effect.fn(function* (ctx) {
     const global = yield* Global.Service
+    const paths = yield* ProtectedPaths.Service
     const directory = path.join(global.home, `.${Brand.bin}`, "plan")
+    const canonical = yield* paths.canonical(directory, "write").pipe(Effect.orElseSucceed(() => directory))
     yield* ctx.agent.transform((editor) => {
       editor.update(plan, (item) => {
         item.name = Agent.Name.make("Plan")
@@ -36,6 +39,8 @@ export const Plugin = define({
         item.permissions.push({ action: "question", resource: "*", effect: "allow" })
         item.permissions.push({ action: "edit", resource: "*", effect: "deny" })
         item.permissions.push({ action: "edit", resource: path.join(directory, "*"), effect: "allow" })
+        if (canonical !== directory)
+          item.permissions.push({ action: "edit", resource: path.join(canonical, "*"), effect: "allow" })
       })
     })
 

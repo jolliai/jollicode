@@ -207,15 +207,18 @@ test("shared packaging defaults", async () => {
   expect(config.nsis?.include).toBe(include)
   expect(await Bun.file(include).exists()).toBe(true)
   expect(config.files).toContain("!resources/opencode-cli*")
-  expect(config.extraResources).toEqual([
+})
+
+test.each(["windows-x64", "darwin-arm64", "linux-x64"])("ships only the CLI for %s", (target) => {
+  const windows = target === "windows-x64"
+  expect(load("dev", target).extraResources).toEqual([
     {
       from: "resources/",
       to: "",
       filter: [
-        "opencode-cli",
-        "opencode-cli.exe",
+        windows ? "opencode-cli.exe" : "opencode-cli",
         "jollicode-cli.version",
-        ...(process.platform === "win32" ? ["icons/icon.ico"] : []),
+        ...(windows ? ["icons/icon.ico"] : []),
       ],
     },
   ])

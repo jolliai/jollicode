@@ -1,3 +1,4 @@
+import { program } from "@opencode/util/which"
 import type { CliRenderer } from "@opentui/core"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { readFile, rm, writeFile } from "node:fs/promises"
@@ -11,6 +12,16 @@ export { normalizePromptContent } from "./prompt/content"
 
 type EditorStdio = "inherit" | "pipe" | "ignore" | number | Stream
 
+// cmd parses the arguments itself. Only resolve the leading program, keeping quoted arguments intact.
+export function windowsEditorCommand(editor: string) {
+  const match = /^\s*(?:"([^"]+)"|([^\s"]+))(?=\s|$)/.exec(editor)
+  if (!match) throw new Error("Invalid Windows editor command")
+  const name = match[1] ?? match[2]!
+  // These are cmd's built-in launchers, so there is no executable to look up.
+  if (!match[1] && /^(start|call)$/i.test(name)) return editor
+  return '"' + program(name) + '"' + editor.slice(match[0].length)
+}
+
 export async function openEditor(input: { value: string; renderer: CliRenderer; cwd?: string; stdin?: EditorStdio }) {
   const editor = process.env.VISUAL || process.env.EDITOR
   if (!editor) throw new Error("Set $VISUAL or $EDITOR to open an external editor")
@@ -19,12 +30,17 @@ export async function openEditor(input: { value: string; renderer: CliRenderer; 
   await input.renderer.suspend()
   try {
     await new Promise<void>((resolve, reject) => {
-      const parts = editor.split(" ")
-      const child = spawn(parts[0]!, [...parts.slice(1), file], {
-        cwd: input.cwd && existsSync(input.cwd) ? input.cwd : process.cwd(),
-        stdio: [input.stdin ?? "inherit", "inherit", "inherit"],
-        shell: process.platform === "win32",
-      })
+      const windows = process.platform === "win32"
+      const parts = windows ? [] : editor.split(" ")
+      const child = spawn(
+        windows ? `${windowsEditorCommand(editor)} "${file}"` : program(parts[0]!),
+        windows ? [] : [...parts.slice(1), file],
+        {
+          cwd: input.cwd && existsSync(input.cwd) ? input.cwd : process.cwd(),
+          stdio: [input.stdin ?? "inherit", "inherit", "inherit"],
+          shell: windows,
+        },
+      )
       child.on("error", reject)
       child.on("exit", (code, signal) => {
         if (code === 0) return resolve()

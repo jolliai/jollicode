@@ -7,6 +7,7 @@
 //   bun script/jolli-v2-e2e.ts --mode=local --cases=E10-A,E11-A [--binary=<CLI>] [--backend-repo=<jolliedu checkout>]
 //   bun script/jolli-v2-e2e.ts --mode=local --cases=E14-D --desktop=<Linux packaged executable>
 //   Add --expect-sha=<full integration SHA> to require a clean matching checkout before and after the run, with no skips.
+//   With --expect-sha, use an output directory outside the checkout or ignored by Git.
 //   E14-B needs JOLLI_E2E_COURSE and JOLLI_E2E_READER_ID for a demo course and consenting student.
 //
 // `fixture` runs the compiled-product smokes over this machine's TLS fixture gateway: deterministic, no account.
@@ -14,6 +15,7 @@
 // environment (JOLLI_E2E_A_EMAIL/PASSWORD, and the classmate's JOLLI_E2E_B_EMAIL/PASSWORD when there is one), never
 // from arguments, and no credential is written to the report or its logs. A check a case could not run is reported as
 // skipped, never as passed.
+import { checkOutput } from "./jolli-v2-regression"
 import { Brand } from "@opencode/util/brand"
 import { createHash } from "node:crypto"
 import { mkdir } from "node:fs/promises"
@@ -268,6 +270,8 @@ if (!(await Bun.file(binary).exists())) throw new Error(`Missing compiled CLI at
 
 if (unknown.length) throw new Error(`Unknown ${mode} cases: ${unknown.join(", ")}`)
 
+if (expected !== undefined) await checkOutput(root, out, cases)
+
 if (mode === "local") requireAccounts()
 
 await mkdir(out, { recursive: true })
@@ -407,9 +411,10 @@ async function revision() {
 }
 
 function checkRevision(checkout: Awaited<ReturnType<typeof revision>>) {
-  const { client, clientDirty } = checkout
-  if (expected !== undefined && (client !== expected || clientDirty))
-    throw new Error(`Expected clean integration SHA ${expected}, found ${client}${clientDirty ? " (dirty)" : ""}`)
+  if (expected !== undefined && (checkout.client !== expected || checkout.clientDirty))
+    throw new Error(
+      `Expected clean integration SHA ${expected}, found ${checkout.client}${checkout.clientDirty ? " (dirty)" : ""}`,
+    )
 }
 
 async function digest(file: string) {

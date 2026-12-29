@@ -31,7 +31,12 @@ type Range = { readonly offset: number; readonly length: number }
 
 // What a BunFile names: the path as the program wrote it, where it resolved to when `Bun.file` asked to read it, and
 // the part of the file a slice covers.
-type Handle = { readonly name: string; readonly target: FileAccess.Target; readonly range?: Range }
+type Handle = {
+  readonly name: string
+  // Slices and copies of the same file share the read approval. Unlinking a link invalidates it.
+  readonly binding: { target: FileAccess.Target; stale?: boolean }
+  readonly range?: Range
+}
 
 // A BunFile reaches a program as a copy and comes back as another, but its functions come back as themselves: its
 // `bytes` function says which file a value passed to `Bun.write` or `fetch` is, and its type.
@@ -71,7 +76,7 @@ const open = (input: string | URL, options?: { readonly type?: string }) => {
         Effect.catchTag("Environment.NotFound", () => Effect.undefined),
       )
       return file(
-        { name, target },
+        { name, binding: { target } },
         options?.type ?? mime(name),
         info?.size ?? 0,
         Math.trunc(info?.mtimeMs ?? 2 ** 52 - 1),
@@ -134,35 +139,50 @@ const file = (handle: Handle, type: string, size: number, lastModified: number) 
   }
 }
 
+const readTarget = Effect.fnUntraced(function* (host: Host, handle: Handle) {
+  const binding = handle.binding
+  if (binding.stale) {
+    binding.target = yield* host.access.authorizeRead(binding.target.requested ?? binding.target.absolute, host.context)
+    binding.stale = false
+  }
+  return binding.target
+})
+
 const read = (handle: Handle) =>
-  call("open", handle.name, () =>
-    Effect.map(
-      handle.target.environment.files.read(handle.target.absolute, handle.range),
-      // A plain Uint8Array over the same memory: a driver may give a Buffer, which Bun's `bytes()` never does.
-      (result) => new Uint8Array(result.bytes.buffer, result.bytes.byteOffset, result.bytes.byteLength),
+  call("open", handle.name, (host) =>
+    Effect.flatMap(readTarget(host, handle), (target) =>
+      Effect.map(
+        target.environment.files.read(target.absolute, handle.range),
+        // A plain Uint8Array over the same memory: a driver may give a Buffer, which Bun's `bytes()` never does.
+        (result) => new Uint8Array(result.bytes.buffer, result.bytes.byteOffset, result.bytes.byteLength),
+      ),
     ),
   )
 
 // As in Bun, only a file exists: a directory doesn't.
 const exists = (handle: Handle) =>
-  call("access", handle.name, () =>
-    Environment.typeFollowing(handle.target.environment.files, handle.target.absolute).pipe(
-      Effect.map((type) => type === "file"),
-      Effect.catchTag("Environment.NotFound", () => Effect.succeed(false)),
+  call("access", handle.name, (host) =>
+    Effect.flatMap(readTarget(host, handle), (target) =>
+      Environment.typeFollowing(target.environment.files, target.absolute).pipe(
+        Effect.map((type) => type === "file"),
+        Effect.catchTag("Environment.NotFound", () => Effect.succeed(false)),
+      ),
     ),
   )
 
 // The part of Node's Stats that the file's environment can tell.
 const stat = (handle: Handle) =>
-  call("stat", handle.name, () =>
-    Effect.map(followed(handle.target.environment.files, handle.target.absolute), (info) => ({
-      size: info.size,
-      mtimeMs: info.mtimeMs,
-      mtime: new Date(info.mtimeMs),
-      isFile: () => info.type === "file",
-      isDirectory: () => info.type === "directory",
-      isSymbolicLink: () => info.type === "symlink",
-    })),
+  call("stat", handle.name, (host) =>
+    Effect.flatMap(readTarget(host, handle), (target) =>
+      Effect.map(followed(target.environment.files, target.absolute), (info) => ({
+        size: info.size,
+        mtimeMs: info.mtimeMs,
+        mtime: new Date(info.mtimeMs),
+        isFile: () => info.type === "file",
+        isDirectory: () => info.type === "directory",
+        isSymbolicLink: () => info.type === "symlink",
+      })),
+    ),
   )
 
 // What a path leads to, through a symlink: reading zero bytes resolves one. A directory behind a link keeps the
@@ -179,22 +199,27 @@ const followed = (files: Environment.Files, absolute: string) =>
 
 // As in Bun, `delete` removes a file, never a directory. It holds the file's mutation lock, as a patch that deletes
 // a file does.
-const remove = (handle: Handle) =>
-  call("unlink", handle.name, (host) =>
+const remove = (handle: Handle) => {
+  // Unlink acts on the directory entry, even when reads through this handle are pinned to its destination.
+  const original = handle.binding.target
+  const target = original.requested ? { ...original, absolute: original.requested } : original
+  return call("unlink", handle.name, (host) =>
     Effect.gen(function* () {
-      yield* host.fileWrite.check(handle.target)
+      yield* host.fileWrite.check(target)
       return yield* Effect.gen(function* () {
-        const info = yield* handle.target.environment.files.stat(handle.target.absolute)
+        const info = yield* target.environment.files.stat(target.absolute)
         if (info.type === "directory")
-          return yield* new Environment.WrongKind({ path: handle.target.absolute, actual: info.type })
-        yield* host.fileWrite.authorize(handle.target, host.context)
-        yield* host.fileWrite.check(handle.target)
-        yield* handle.target.environment.files.remove(handle.target.absolute)
+          return yield* new Environment.WrongKind({ path: target.absolute, actual: info.type })
+        yield* host.fileWrite.authorize(target, host.context)
+        yield* host.fileWrite.check(target)
+        yield* target.environment.files.remove(target.absolute)
+        if (original.requested) handle.binding.stale = true
         // Removing a file builds no diff, so the change is recorded without counts.
-        yield* CodeModeDiffs.record({ file: handle.target.resource, status: "deleted" })
-      }).pipe(host.fileWrite.withBoundary([handle.target]))
-    }).pipe(host.fileMutation.withLock([handle.target])),
+        yield* CodeModeDiffs.record({ file: target.resource, status: "deleted" })
+      }).pipe(host.fileWrite.withBoundary([target]))
+    }).pipe(host.fileMutation.withLock([target])),
   )
+}
 
 // `Bun.write`: the bytes written. The destination is a path or a BunFile; the data is text, bytes, a BunFile to copy,
 // or a response, whose body is read here. Like Bun, it creates missing parent directories unless `createPath` is false.
@@ -209,9 +234,20 @@ const write = (to: string | Handle, data: unknown, parents = true) => {
   const from = handleOf(data)
   // A copy asks edit without a diff of the file.
   return (from ? read(from) : contents(data)).pipe(
-    Effect.flatMap((bytes) => put(to, bytes, { parents, diff: from === undefined })),
+    Effect.flatMap((bytes) => put(to, bytes, { parents, diff: from === undefined }).pipe(Effect.as(bytes.byteLength))),
   )
 }
+
+// Reads remain pinned if someone redirects the link. A new write follows the requested name,
+// asking for fresh directory approval if it no longer leads to the approved destination.
+const writeTarget = Effect.fnUntraced(function* (host: Host, to: string | Handle) {
+  if (typeof to === "string") return yield* host.fileWrite.target(to, host.context)
+  const target = to.binding.target
+  if (!target.requested) return target
+  const current = yield* host.access.resolve({ path: target.requested, kind: "file" }, "write")
+  if ((current.disk?.absolute ?? current.absolute) === target.absolute) return target
+  return yield* host.fileWrite.target(target.requested, host.context)
+})
 
 // Writes exactly these bytes, with no formatting and no BOM handling, after asking edit permission. The request shows
 // the change as a diff when both sides are text, like the write tool's. An append never reads the file: its diff
@@ -220,11 +256,11 @@ const write = (to: string | Handle, data: unknown, parents = true) => {
 const put = (
   to: string | Handle,
   bytes: Uint8Array,
-  options: { readonly parents?: boolean; readonly diff?: boolean; readonly append?: boolean },
+  options: { readonly parents?: boolean; readonly diff?: boolean; readonly append?: FileAccess.Target },
 ) =>
   call("open", typeof to === "string" ? to : to.name, (host) =>
     Effect.gen(function* () {
-      const target = typeof to === "string" ? yield* host.fileWrite.target(to, host.context) : to.target
+      const target = options.append ?? (yield* writeTarget(host, to))
       yield* host.fileWrite.check(target)
       return yield* Effect.gen(function* () {
         const capture = yield* host.permission.requiresPayload(host.context.sessionID)
@@ -246,16 +282,20 @@ const put = (
         const status = type === undefined ? "added" : "modified"
         const preview =
           after !== undefined && before !== undefined ? fileDiff(target.resource, before, after, status) : undefined
-        yield* host.fileWrite
-          .authorize(target, host.context, preview)
-          .pipe(
-            Effect.provideService(
-              PermissionConstraints.Execution,
-              capture
-                ? { type: "file-write", path: target.resource, content: bytes.slice(), append: options.append ?? false }
-                : undefined,
-            ),
-          )
+        yield* host.fileWrite.authorize(target, host.context, preview).pipe(
+          Effect.provideService(
+            PermissionConstraints.Execution,
+            capture
+              ? {
+                  type: "file-write",
+                  path: target.resource,
+                  content: bytes.slice(),
+                  append: options.append !== undefined,
+                }
+              : undefined,
+          ),
+        )
+        yield* host.fileWrite.check(target)
         yield* options.append
           ? host.fileMutation.append({ target, content: bytes })
           : host.fileMutation.write({ target, content: bytes })
@@ -263,7 +303,8 @@ const put = (
         yield* options.append
           ? CodeModeDiffs.appended(target, status, after)
           : CodeModeDiffs.written(target, status, preview)
-        return bytes.byteLength
+        if (typeof to !== "string" && !options.append && target !== to.binding.target) to.binding.stale = true
+        return target
       }).pipe(host.fileWrite.withBoundary([target]), host.fileMutation.withLock([target]))
     }),
   )
@@ -281,7 +322,7 @@ const text = (bytes: Uint8Array) =>
 /** A private file origin for the exact bytes sent by fetch, including slices. */
 export const source = (value: unknown) => {
   const handle = handleOf(value)
-  return handle ? { path: handle.target.resource, ...handle.range } : undefined
+  return handle ? { path: handle.binding.target.resource, ...handle.range } : undefined
 }
 
 /** A BunFile given as a `fetch` body, read to a Blob of its type, which Bun sends as the Content-Type. Any other value is left as it is. */
@@ -360,18 +401,18 @@ const writer = (handle: Handle, options?: { readonly highWaterMark?: number }) =
   supports("A file writer", options, ["highWaterMark"])
   const chunks: Array<Uint8Array> = []
   let buffered = 0
-  let started = false
+  let started: FileAccess.Target | undefined
   const flush = () =>
     Effect.suspend(() => {
       if (chunks.length === 0) return Effect.succeed(0)
       return put(handle, Buffer.concat(chunks), { diff: true, append: started }).pipe(
-        Effect.tap(() =>
-          Effect.sync(() => {
-            started = true
-            chunks.length = 0
-            buffered = 0
-          }),
-        ),
+        Effect.map((target) => {
+          started = target
+          const count = buffered
+          chunks.length = 0
+          buffered = 0
+          return count
+        }),
       )
     })
   return {

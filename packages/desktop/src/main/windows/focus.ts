@@ -18,11 +18,23 @@ export function setVoiceCallActive(contents: Renderer, active: boolean) {
 // minimized window, and never interrupt an active voice call.
 export function wireWindowThrottling(
   win: Pick<BrowserWindow, "isVisible" | "isMinimized"> & {
-    webContents: Renderer
-    on(event: "show" | "hide" | "minimize" | "restore", listener: () => void): void
+    webContents: Renderer & { on(event: "render-process-gone", listener: () => void): void }
+    on(
+      event: "show" | "hide" | "minimize" | "restore" | "enter-full-screen" | "leave-full-screen",
+      listener: () => void,
+    ): void
   },
+  platform: NodeJS.Platform,
 ) {
   const contents = win.webContents
+
+  // A replacement renderer can reuse these contents without the old call ever hanging up.
+  contents.on("render-process-gone", () => {
+    if (!contents.isDestroyed()) setVoiceCallActive(contents, false)
+  })
+
+  if (platform !== "win32") return
+
   let inCall = false
 
   const sync = () => {
@@ -38,6 +50,9 @@ export function wireWindowThrottling(
   win.on("hide", sync)
   win.on("minimize", sync)
   win.on("restore", sync)
+  // Windows restores a minimized fullscreen window by entering fullscreen again.
+  win.on("enter-full-screen", sync)
+  win.on("leave-full-screen", sync)
   sync()
 }
 

@@ -175,7 +175,7 @@ describe("transitionPairing", () => {
       1_000, 2_000, 4_000,
     ])
     expect(exhausted.effects.filter((effect) => effect.type === "read-remote")).toHaveLength(REMOTE_READ_RETRIES)
-    expect(exhausted.state.remote).toEqual({ status: "failed", generation: 1, previous: undefined })
+    expect(exhausted.state.remote).toEqual({ status: "failed", generation: 1, enabled: undefined })
   })
 
   test("a tunnel wait that ends while main restarts and the setting is read again still polls", () => {
@@ -269,12 +269,64 @@ describe("transitionPairing", () => {
     expect(dialogUrl(failed.dialog)).toBeUndefined()
   })
 
+  test.each([true, false])(
+    "a timed-out change to %p confirms the setting without assuming a successful restart",
+    (enabled) => {
+      const changing = replay(
+        [
+          { type: "read.succeeded", attempt: 1, enabled: !enabled },
+          { type: "toggled", enabled },
+        ],
+        started,
+      )
+
+      expect(changing.effects).toContainEqual(expect.objectContaining({ type: "set-remote", timeoutMs: 360_000 }))
+
+      const checking = step(changing.state, { type: "change.failed", attempt: 3 })
+      expect(checking.effects).toEqual([
+        { type: "abort", attempt: 3 },
+        { type: "read-remote", generation: 1, attempt: 4, timeoutMs: REMOTE_READ_TIMEOUT_MS },
+      ])
+      expect(viewPairingPage(checking.state)).toMatchObject({ remoteChecking: true, remoteDisabled: true })
+      expect(step(checking.state, { type: "change.succeeded", attempt: 3 }).state).toBe(checking.state)
+
+      const confirmed = step(checking.state, { type: "read.succeeded", attempt: 4, enabled })
+      expect(confirmed.effects).toEqual([{ type: "abort", attempt: 4 }])
+      expect(viewPairingPage(confirmed.state)).toMatchObject({
+        remoteChecked: enabled,
+        remoteSaved: true,
+        remoteRetry: true,
+      })
+      expect(step(confirmed.state, { type: "remote.retry" }).effects).toEqual([setRemote(5, enabled, true)])
+    },
+  )
+
+  test("a failed confirmation retries only reads and never replays a change by itself", () => {
+    const checking = replay(
+      [
+        { type: "read.succeeded", attempt: 1, enabled: true },
+        { type: "toggled", enabled: false },
+        { type: "change.failed", attempt: 3 },
+      ],
+      started,
+    )
+
+    const failed = failReads(checking.state)
+    expect(failed.effects.some((effect) => effect.type === "set-remote")).toBe(false)
+    expect(viewPairingPage(failed.state)).toMatchObject({ remoteUnknown: true, remoteRetry: true })
+    const retry = step(failed.state, { type: "remote.retry" })
+    expect(retry.effects).toEqual([
+      { type: "read-remote", generation: 1, attempt: failed.state.issued + 1, timeoutMs: REMOTE_READ_TIMEOUT_MS },
+    ])
+  })
+
   test("a failed switch change does not open the dialog into a failure: opening tries again", () => {
     const failed = replay(
       [
         { type: "read.succeeded", attempt: 1, enabled: false },
         { type: "toggled", enabled: true },
         { type: "change.failed", attempt: 3 },
+        { type: "read.succeeded", attempt: 4, enabled: false },
       ],
       started,
     ).state
@@ -283,13 +335,13 @@ describe("transitionPairing", () => {
 
     const opened = step(failed, { type: "dialog.opened" })
 
-    expect(opened.effects).toEqual([{ type: "open-dialog" }, setRemote(4, true, false)])
+    expect(opened.effects).toEqual([{ type: "open-dialog" }, setRemote(5, true, false)])
     expect(viewDialog(opened.state.dialog)).toEqual({ kind: "loading", setup: true })
 
-    const on = step(opened.state, { type: "change.succeeded", attempt: 4 }).state
+    const on = step(opened.state, { type: "change.succeeded", attempt: 5 }).state
 
     expect(viewPairingPage(on).remoteError).toBe(false)
-    expect(on.dialog).toEqual({ status: "tunnel", attempt: 5, step: "polling", retries: 0 })
+    expect(on.dialog).toEqual({ status: "tunnel", attempt: 6, step: "polling", retries: 0 })
   })
 
   test("Try again after the tunnel never connected restarts the service and polls afresh", () => {

@@ -1,3 +1,4 @@
+import { program } from "@opencode/util/which"
 import { Effect, PlatformError, Predicate, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { RemoteCli } from "./remote-cli"
@@ -133,7 +134,7 @@ export function parseTarget(input: string) {
   return { host, args }
 }
 
-export const sshExecutable = () => (process.platform === "win32" ? "ssh.exe" : "ssh")
+export const sshExecutable = (env?: NodeJS.ProcessEnv) => program(process.platform === "win32" ? "ssh.exe" : "ssh", env)
 
 export function sshArgs(target: ReturnType<typeof parseTarget>) {
   return [
@@ -186,7 +187,7 @@ export const runSsh = Effect.fn("Ssh.run")(function* (input: {
 
   return yield* Effect.gen(function* () {
     const child = yield* spawner.spawn(
-      ChildProcess.make(sshExecutable(), input.args, {
+      ChildProcess.make(sshExecutable(input.env), input.args, {
         env: input.env,
         extendEnv: true,
         windowsHide: true,

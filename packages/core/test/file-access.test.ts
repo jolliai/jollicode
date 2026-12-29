@@ -70,6 +70,113 @@ describe("FileAccess.authorizeRead", () => {
     }).pipe(provide(requests))
   })
 
+  it.live("checks both names and returns the approved file when a link stays in the project", () => {
+    const requests: Permission.AssertInput[] = []
+    return Effect.gen(function* () {
+      const access = yield* FileAccess.Service
+      const location = yield* Location.Service
+      const file = path.join(location.directory, ".env")
+      const link = path.join(location.directory, "notes.txt")
+      yield* Effect.promise(() => fs.writeFile(file, "fixture"))
+      yield* Effect.promise(() => fs.symlink(".env", link))
+      const target = yield* access.authorizeRead("notes.txt", invocation)
+      expect(target.absolute).toBe(AbsolutePath.make(file))
+      expect(requests).toMatchObject([
+        { action: "read", resources: ["notes.txt", ".env"], paths: [link, file], metadata: { diskPath: file } },
+      ])
+      yield* Effect.promise(() => fs.unlink(link))
+      expect(yield* Effect.promise(() => fs.readFile(target.absolute, "utf8"))).toBe("fixture")
+    }).pipe(provide(requests))
+  })
+
+  it.live("requires the destination directory for existing and missing files behind a project link", () => {
+    const requests: Permission.AssertInput[] = []
+    return Effect.gen(function* () {
+      const access = yield* FileAccess.Service
+      const location = yield* Location.Service
+      const outside = yield* tmpdirScoped()
+      yield* Effect.promise(() => fs.symlink(outside.path, path.join(location.directory, "linked"), "junction"))
+      yield* Effect.promise(() => fs.writeFile(path.join(outside.path, "exists"), "fixture"))
+      for (const name of ["exists", "missing"]) {
+        const target = yield* access.authorizeRead("linked/" + name, invocation)
+        expect(target.absolute).toBe(AbsolutePath.make(path.join(outside.path, name)))
+        expect(requests.at(-2)).toMatchObject({
+          action: "external_directory",
+          resources: [slash(path.join(outside.path, "*"))],
+        })
+        expect(requests.at(-1)?.resources).toEqual(["linked/" + name, slash(target.absolute)])
+      }
+    }).pipe(provide(requests))
+  })
+
+  it.live("checks both external directories when reading a directory link or a file below it", () => {
+    const requests: Permission.AssertInput[] = []
+    return Effect.gen(function* () {
+      const access = yield* FileAccess.Service
+      const from = yield* tmpdirScoped()
+      const to = yield* tmpdirScoped()
+      const alias = path.join(from.path, "linked")
+      yield* Effect.promise(() => fs.symlink(to.path, alias, "junction"))
+      yield* Effect.promise(() => fs.writeFile(path.join(to.path, "notes"), "fixture"))
+      yield* access.authorizeRead(alias, invocation)
+      yield* access.authorizeRead(path.join(alias, "notes"), invocation)
+      const resources = [slash(path.join(alias, "*")), slash(path.join(to.path, "*"))]
+      expect(requests.filter((request) => request.action === "external_directory")).toMatchObject([
+        { resources },
+        { resources },
+      ])
+    }).pipe(provide(requests))
+  })
+
+  if (process.platform === "darwin")
+    it.live("does not add a second directory for macOS system aliases", () => {
+      const requests: Permission.AssertInput[] = []
+      return Effect.gen(function* () {
+        const access = yield* FileAccess.Service
+        const directories = ["/tmp", "/var", "/etc"]
+        yield* Effect.forEach(directories, (directory) => access.authorizeRead(directory, invocation))
+        expect(requests.filter((request) => request.action === "external_directory")).toMatchObject(
+          directories.map((directory) => ({ resources: [path.join(directory, "*")] })),
+        )
+      }).pipe(provide(requests))
+    })
+
+  it.live("only requests the external parent when a file link points back into the project", () => {
+    const requests: Permission.AssertInput[] = []
+    return Effect.gen(function* () {
+      const access = yield* FileAccess.Service
+      const location = yield* Location.Service
+      const outside = yield* tmpdirScoped()
+      const alias = path.join(outside.path, "notes")
+      const file = path.join(location.directory, "project.txt")
+      yield* Effect.promise(() => fs.writeFile(file, "fixture"))
+      yield* Effect.promise(() => fs.symlink(file, alias))
+      yield* access.authorizeRead(alias, invocation)
+      expect(requests).toMatchObject([
+        { action: "external_directory", resources: [slash(path.join(outside.path, "*"))] },
+        { action: "read", resources: [slash(alias), "project.txt"] },
+      ])
+    }).pipe(provide(requests))
+  })
+
+  it.live("retains both approvals when a file links between external directories", () => {
+    const requests: Permission.AssertInput[] = []
+    return Effect.gen(function* () {
+      const access = yield* FileAccess.Service
+      const from = yield* tmpdirScoped()
+      const to = yield* tmpdirScoped()
+      const alias = path.join(from.path, "notes")
+      const file = path.join(to.path, ".env")
+      yield* Effect.promise(() => fs.writeFile(file, "fixture"))
+      yield* Effect.promise(() => fs.symlink(file, alias))
+      yield* access.authorizeRead(alias, invocation)
+      expect(requests).toMatchObject([
+        { action: "external_directory", resources: [slash(path.join(from.path, "*")), slash(path.join(to.path, "*"))] },
+        { action: "read", resources: [slash(alias), slash(file)] },
+      ])
+    }).pipe(provide(requests))
+  })
+
   it.live("authorizes an external directory before the file's read rules", () => {
     const requests: Permission.AssertInput[] = []
     return Effect.gen(function* () {
