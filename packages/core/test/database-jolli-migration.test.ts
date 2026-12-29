@@ -52,6 +52,30 @@ function readAfterLegacyImport<A, E>(filename: string, query: Effect.Effect<A, E
   )
 }
 
+test("adopts the v1 project trust table and preserves its decisions across restarts", async () => {
+  await using dir = await tmpdir()
+  const filename = path.join(dir.path, "jollicode.db")
+  await createLegacyJolliDatabase(filename)
+  const db = new Sqlite(filename)
+  db.run(`CREATE TABLE project_trust (
+    root text NOT NULL, fingerprint text NOT NULL, decision text NOT NULL, time_created integer NOT NULL,
+    PRIMARY KEY (root, fingerprint)
+  )`)
+  db.run("INSERT INTO project_trust VALUES (?, ?, ?, ?)", [dir.path, "v1-fingerprint", "trusted", 42])
+  db.close()
+  const inspect = () =>
+    readDatabase(
+      filename,
+      Effect.gen(function* () {
+        const database = yield* Database.Service
+        return yield* database.db.all("SELECT * FROM project_trust")
+      }),
+    )
+  const expected = [{ root: dir.path, fingerprint: "v1-fingerprint", decision: "trusted", time_created: 42 }]
+  expect(await inspect()).toEqual(expected)
+  expect(await inspect()).toEqual(expected)
+})
+
 test("the real upgrade chain preserves Jolli admission, pending commands and legacy history on restart", async () => {
   await using dir = await tmpdir()
   const filename = path.join(dir.path, "jollicode.db")

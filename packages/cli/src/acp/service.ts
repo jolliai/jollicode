@@ -1,3 +1,4 @@
+import { ProjectTrustText } from "@opencode/util/project-trust-text"
 import type { OpenCodeClient } from "@opencode/client/effect"
 import { courseBindingOf } from "@opencode/jolli/binding"
 import { Project } from "@opencode/schema/project"
@@ -102,12 +103,32 @@ export function make(input: {
     yield* input.sessions.select(attached, change)
   })
 
+  const notified = new Set<string>()
+  /** What to tell a session about its restricted project, once. */
+  const notice = Effect.fnUntraced(function* (sessionId: string, directory: AbsolutePath) {
+    if (notified.has(sessionId)) return
+    const trust = yield* ACPClient.refreshTrust(input.client, directory)
+    if (trust === "reopened") yield* input.catalog.reload(directory)
+    if (trust !== "restricted") return
+    notified.add(sessionId)
+    const text = ProjectTrustText.notice(directory) + " Shell commands require local approval.\n"
+    process.stderr.write(text)
+    return text
+  })
   const getSession = Effect.fnUntraced(function* (sessionId: string, cwd: string) {
     const sessionID = yield* ACPClient.decodeSessionID(sessionId)
     const session = yield* input.client.session.get({ sessionID }).pipe(Effect.catch(ACPClient.classify))
     // JOLLI: an editor client cannot vouch for the student's typing, so a course session (or a child of one) is refused
     // before it is attached, forked or prompted.
     if (yield* courseBound(session)) return yield* new ACPError.InvalidRequestError({ message: ACP_COURSE_MESSAGE })
+    const text = yield* notice(sessionId, session.location.directory)
+    if (text)
+      yield* input.connection
+        .sessionUpdate({
+          sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+        })
+        .pipe(Effect.ignore)
     if (FSUtil.resolve(cwd) === FSUtil.resolve(session.location.directory)) return session
     // A session moved into a worktree keeps the client's original cwd, which names the same project.
     const location = yield* input.client.location
@@ -185,7 +206,12 @@ export function make(input: {
       const created = yield* input.client.session
         .create({ location: { directory: AbsolutePath.make(params.cwd) }, ...ACPDirectories.grant(directories) })
         .pipe(Effect.catch(ACPClient.classify))
-      const attachment = yield* input.sessions.attach(created, params.cwd, mcpServers)
+      const attachment = yield* input.sessions.attach(
+        created,
+        params.cwd,
+        mcpServers,
+        yield* notice(created.id, created.location.directory),
+      )
       unprompted.add(attachment.attached.id)
       return { sessionId: attachment.attached.id, configOptions: attachment.configOptions }
     }),

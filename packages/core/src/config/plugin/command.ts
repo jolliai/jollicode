@@ -1,5 +1,6 @@
 export * as ConfigCommandPlugin from "./command.js"
 
+import { ConfigTrust } from "../trust.js"
 import { BrandEnv } from "@opencode/util/brand-env"
 
 import { CommandTemplate } from "@opencode/jolli/command-template"
@@ -38,12 +39,13 @@ export const Plugin = define({
     const paths = yield* ProtectedPaths.Service
     const managed = Isolation.managed(yield* Isolation.Service)
     const loadEntry = Effect.fnUntraced(function* (entry: Entry) {
-      if (entry.type === "document") return [{ commands: entry.info.commands }]
+      const restricted = ConfigTrust.restriction(entry)
+      if (entry.type === "document") return [{ restricted, commands: entry.info.commands }]
       if (entry.type !== "directory") return []
       // JOLLI: a managed service loads no commands from project directories (v1 #99).
       if (entry.scope === "project" && managed) return []
       const commands = yield* loadDirectory(fs, paths, entry.path)
-      return [{ commands: Object.fromEntries(commands.map((command) => [command.name, command.info])) }]
+      return [{ restricted, commands: Object.fromEntries(commands.map((command) => [command.name, command.info])) }]
     })
     const location = yield* Location.Service
     const processes = yield* AppProcess.Service
@@ -103,7 +105,14 @@ export const Plugin = define({
                     ? Effect.fail(
                         new Error("Managed Jolli Code does not run shell commands embedded in command templates."),
                       )
-                    : JolliSessionGate.protectedSession(store, input.sessionID).pipe(
+                    : (document.restricted ?? Effect.succeed(false)).pipe(
+                        Effect.flatMap((restricted) =>
+                          restricted
+                            ? Effect.fail(
+                                new Error("Project configuration needs approval before running shell commands."),
+                              )
+                            : JolliSessionGate.protectedSession(store, input.sessionID),
+                        ),
                         Effect.flatMap((protectedSession) =>
                           protectedSession ? Effect.fail(new Error("课程会话的命令模板不能执行 shell。")) : Effect.void,
                         ),

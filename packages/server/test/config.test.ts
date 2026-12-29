@@ -5,7 +5,7 @@ import { Config } from "@opencode/schema/config"
 import { Effect, Schema } from "effect"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
-import { startServer } from "./fixture/server"
+import { approveProject, startServer } from "./fixture/server"
 import { AbsolutePath } from "@opencode/schema/schema"
 
 it.live("returns ordered config entries for the requested directory", () =>
@@ -31,6 +31,7 @@ it.live("returns ordered config entries for the requested directory", () =>
       ),
     )
     const server = yield* startServer(global)
+    yield* approveProject(server, project)
     const url = new URL("/api/config", server.base)
     url.searchParams.set("location[directory]", project)
     const response = yield* Effect.promise(() => fetch(url, { headers: server.headers }))

@@ -1,3 +1,4 @@
+import { ProjectTrustHandler } from "./handlers/project-trust"
 import { Layer } from "effect"
 import { GenerateHandler } from "./handlers/generate"
 import { VoiceHandler } from "./handlers/voice"
@@ -59,6 +60,7 @@ export const handlers = Layer.mergeAll(
   McpHandler,
   CredentialHandler,
   ProjectHandler,
+  ProjectTrustHandler,
   FormHandler,
   PermissionHandler,
   FileSystemHandler,

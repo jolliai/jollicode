@@ -8,6 +8,8 @@ import { createAppFixture } from "./fixture/app"
 import { copyPlugin, tmpdir } from "./fixture/fixture"
 import { createApi, createEventStream, createFetch, directory, json } from "./fixture/tui-client"
 import { TestTuiContexts } from "./fixture/tui-environment"
+import { mkdir, symlink } from "node:fs/promises"
+import path from "node:path"
 
 beforeEach(() => {
   takeDraft(undefined)
@@ -41,6 +43,103 @@ test("queries isolation before evaluating an external TUI plugin", async () => {
     expect(await Bun.file(marker).text()).toBe("loaded")
   } finally {
     response.resolve(json({ location: { directory }, data: { same_user_isolation: false } }))
+  }
+})
+
+test.each([
+  ["this", ".jollicode/plugins/demo"],
+  // Configured with a path that leaves the project.
+  ["this", "../shared/demo"],
+  ["another", ".jollicode/plugins/demo"],
+] as const)("loads a project's plugins only while %s computer's service runs them: %s", async (computer, source) => {
+  await using root = await tmpdir()
+  const project = path.join(root.path, "project")
+  const log = path.join(root.path, "log")
+  const plugin = path.join(project, source)
+  const write = (version: number) =>
+    Bun.write(
+      path.join(plugin, "tui.tsx"),
+      `import { Plugin } from "@opencode/plugin/tui"
+       import { appendFileSync } from "node:fs"
+       const note = (text: string) => appendFileSync(${JSON.stringify(log)}, text + " ${version}\\n")
+       note("loaded")
+       export default Plugin.define({ id: "fixture.project", setup: async () => () => note("stopped") })`,
+    )
+  const logged = async (text: string) => {
+    const until = Date.now() + 5_000
+    while (
+      (await Bun.file(log)
+        .text()
+        .catch(() => "")) !== text
+    ) {
+      if (Date.now() > until)
+        throw new Error(
+          `Plugin log is ${JSON.stringify(
+            await Bun.file(log)
+              .text()
+              .catch(() => ""),
+          )}`,
+        )
+      await Bun.sleep(10)
+    }
+  }
+  await mkdir(path.join(project, ".git"), { recursive: true })
+  await write(1)
+  await symlink(path.join(import.meta.dir, "../node_modules"), path.join(root.path, "node_modules"), "junction")
+  const location = { directory: project }
+  let state = computer === "this" ? "restricted" : "trusted"
+  let asked = 0
+  const cwd = process.cwd()
+  process.chdir(project)
+  try {
+    await using setup = await createAppFixture({
+      interactiveTrust: computer === "this" ? () => Promise.reject(new Error("Unexpected decision")) : undefined,
+      fetch: (url) => {
+        if (url.pathname === "/api/experimental/flag") return json({ location, data: { same_user_isolation: false } })
+        if (url.pathname === "/api/experimental/project-trust") asked = Date.now()
+        if (url.pathname === "/api/experimental/project-trust")
+          return json({ location, data: { available: true, active: state, state, declined: true, items: [] } })
+        // The server keeps listing what it loaded before.
+        if (url.pathname === "/api/plugin")
+          return json({
+            location,
+            data: [
+              {
+                id: "fixture.project",
+                source: { type: "local", path: plugin },
+                features: { server: true, tui: true },
+                state: { status: "active" },
+              },
+            ],
+          })
+      },
+    })
+    await setup.ready
+    await setup.waitForFrame((frame) => frame.includes("commands"))
+    expect(await Bun.file(log).exists()).toBe(false)
+    if (computer === "another") return
+
+    const decided = (next: string) => {
+      state = next
+      setup.events.emit({
+        id: "evt_trust",
+        created: 1,
+        type: "experimental.projectTrust.updated",
+        location,
+        data: {},
+      })
+    }
+    decided("trusted")
+    await logged("loaded 1\n")
+    // Loads are debounced by 100ms. One that already asked would still take the new file.
+    while (Date.now() - asked < 300) await Bun.sleep(20)
+    state = "restricted"
+    await write(2)
+    await logged("loaded 1\nstopped 1\n")
+    decided("trusted")
+    await logged("loaded 1\nstopped 1\nloaded 2\n")
+  } finally {
+    process.chdir(cwd)
   }
 })
 

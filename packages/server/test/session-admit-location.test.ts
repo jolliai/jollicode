@@ -1,3 +1,4 @@
+import { approvedProject } from "../../core/test/fixture/project-trust"
 import fs from "fs/promises"
 import { expect } from "bun:test"
 import { App } from "@opencode/core/app"
@@ -39,6 +40,7 @@ it.live("admits synthetic messages and compaction requests without booting or re
     )
 
     const replacements: LayerNode.Replacements = [
+      approvedProject,
       Global.node.replace(tempGlobalLayer),
       Database.node.replace(Database.node),
       Bus.node.replace(Bus.node),

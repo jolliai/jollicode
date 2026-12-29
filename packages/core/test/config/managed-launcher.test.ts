@@ -1,3 +1,4 @@
+import { approvedProject } from "../fixture/project-trust"
 import { expect } from "bun:test"
 import path from "node:path"
 import fs from "node:fs/promises"
@@ -83,6 +84,7 @@ const load = (isolation: readonly string[]) =>
     }).pipe(
       Effect.provide(
         AppNodeBuilder.build(LayerNode.group([Config.node]), [
+          ...(isolation.includes("managed-launcher") ? [] : [approvedProject]),
           Config.node.replace(Config.configured({ global: true, system: false })),
           App.node.replace(App.layer({ channel: "dev" })),
           Location.node.replace(

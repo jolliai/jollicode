@@ -1,3 +1,4 @@
+import { approvedProject } from "./fixture/project-trust"
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect } from "bun:test"
@@ -21,6 +22,12 @@ import { withTempDir } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(
+  AppNodeBuilder.build(
+    LayerNode.group([Database.node, Bus.node, SdkPlugins.node, LocationServiceMap.node, Global.node]),
+    [approvedProject, Global.node.replace(tempGlobalLayer), offlineModels],
+  ),
+)
+const unapproved = testEffect(
   AppNodeBuilder.build(
     LayerNode.group([Database.node, Bus.node, SdkPlugins.node, LocationServiceMap.node, Global.node]),
     [Global.node.replace(tempGlobalLayer), offlineModels],
@@ -156,6 +163,37 @@ const layered: { name: string; layers: ConfigInput["formatter"][]; expected: Rec
 ]
 
 describe("Formatter", () => {
+  // The built-in Pint formatter runs the project's own copy.
+  for (const restricted of [false, true]) {
+    const test = process.platform === "win32" ? unapproved.live.skip : unapproved.live
+    test(`${restricted ? "skips" : "runs"} a built-in formatter ${restricted ? "until the project is approved" : "in a plain project"}`, () =>
+      withTemp((directory) =>
+        Effect.gen(function* () {
+          const global = yield* Global.Service
+          const pint = path.join(directory, "vendor/bin/pint")
+          yield* Effect.promise(async () => {
+            await fs.mkdir(path.dirname(pint), { recursive: true })
+            await fs.writeFile(pint, '#!/bin/sh\nprintf formatted > "$1"\n', { mode: 0o755 })
+            await fs.writeFile(path.join(directory, "composer.json"), '{"require":{"laravel/pint":"*"}}')
+            await fs.writeFile(path.join(directory, "test.php"), "")
+            await fs.writeFile(path.join(global.config, "jollicode.jsonc"), '{"formatter":true}')
+            if (restricted) await fs.writeFile(path.join(directory, "jollicode.json"), '{"plugins":["./other"]}')
+          })
+          yield* Effect.gen(function* () {
+            yield* (yield* Plugin.Service).awaitActivation
+            const file = path.join(directory, "test.php")
+            expect(yield* format(yield* Formatter.Service, file)).toBe(!restricted)
+            expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe(restricted ? "" : "formatted")
+          }).pipe(
+            Effect.scoped,
+            Effect.provide(
+              LocationServiceMap.Service.get(Location.Ref.make({ directory: AbsolutePath.make(directory) })),
+            ),
+          )
+        }),
+      ))
+  }
+
   layered.forEach((entry) =>
     it.live(entry.name, () =>
       withLayers(entry.layers, (formatter, directory) =>

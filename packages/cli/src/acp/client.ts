@@ -1,4 +1,4 @@
-import { ClientError } from "@opencode/client/effect"
+import { ClientError, type OpenCodeClient } from "@opencode/client/effect"
 import {
   CommandExecutionError,
   CommandNotFoundError,
@@ -39,6 +39,22 @@ export function classify(error: unknown): Effect.Effect<never, ACPError.Error> {
     )
   return Effect.die(error)
 }
+
+// ACP owns a private server. A decision saved in a local terminal only reopens that terminal's server.
+export const refreshTrust = Effect.fnUntraced(function* (client: OpenCodeClient, directory: string) {
+  const location = { directory }
+  const trust = client.experimental.projectTrust
+  const report = yield* trust.get({ location }).pipe(
+    Effect.map((result) => result.data),
+    Effect.orElseSucceed(() => undefined),
+  )
+  if (!report?.available || (report.active !== "restricted" && !report.problem)) return "unchanged" as const
+  if (report.state === "restricted" || !report.fingerprint) return "restricted" as const
+  return yield* trust.decide({ location, fingerprint: report.fingerprint, decision: "trusted" }).pipe(
+    Effect.as("reopened" as const),
+    Effect.orElseSucceed(() => "restricted" as const),
+  )
+})
 
 export function decodeSessionID(value: string) {
   return Schema.decodeUnknownEffect(Session.ID)(value).pipe(

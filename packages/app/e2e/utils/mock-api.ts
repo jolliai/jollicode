@@ -223,6 +223,14 @@ const Group = HttpApiGroup.make("mock")
       error: MockInternal.pipe(HttpApiSchema.status(500)),
     }),
   )
+  .add(HttpApiEndpoint.get("projectTrust", "/api/experimental/project-trust", { success: Json }))
+  .add(
+    HttpApiEndpoint.post("projectTrustDecide", "/api/experimental/project-trust", {
+      payload: Schema.Struct({ fingerprint: Schema.String, decision: Schema.Literals(["trusted", "declined"]) }),
+      success: NoContent,
+    }),
+  )
+  .add(HttpApiEndpoint.delete("projectTrustRevoke", "/api/experimental/project-trust", { success: NoContent }))
   .add(HttpApiEndpoint.get("projectList", "/api/project", { success: Json }))
   .add(
     HttpApiEndpoint.patch("projectUpdate", "/api/project/:projectID", {

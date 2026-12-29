@@ -1,3 +1,4 @@
+import { Config } from "@opencode/core/config"
 import { describe, expect } from "bun:test"
 import { ai, LanguageModel, Message } from "@opencode/ai/effect"
 import { OpenAIChat } from "@opencode/ai/protocols"
@@ -431,7 +432,10 @@ describe("ModelResolver", () => {
       },
       model: () => Effect.die("unused"),
     })
-    const layer = ModelResolver.layer.pipe(Layer.provide(Layer.mergeAll(providers, models, integrations, npm, aisdk)))
+    const layer = ModelResolver.layer.pipe(
+      Layer.provide(Config.testLayer()),
+      Layer.provide(Layer.mergeAll(providers, models, integrations, npm, aisdk)),
+    )
 
     return withConfigEnv({}, () =>
       Effect.gen(function* () {
@@ -1645,6 +1649,7 @@ describe("ModelResolver", () => {
         settings,
       })
       const resolverLayer = ModelResolver.layer.pipe(
+        Layer.provide(Config.testLayer()),
         Layer.provide(Layer.mock(Provider.Service, { get: () => Effect.succeed(provider) })),
         Layer.provide(
           Layer.mock(Model.Service, {

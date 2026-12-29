@@ -1,6 +1,7 @@
 export * as Formatter from "./formatter.js"
 
 import { program } from "./util/which.js"
+import { ConfigTrust } from "./config/trust.js"
 import { Context, Effect, Layer } from "effect"
 import { ChildProcess } from "effect/process"
 import path from "path"
@@ -64,6 +65,8 @@ const layer = Layer.effect(
       const matching = state.get().formatters.filter((formatter) => formatter.extensions.includes(extension))
 
       for (const formatter of matching) {
+        const restricted = ConfigTrust.restriction(formatter)
+        if (restricted && (yield* restricted)) continue
         const enabled = yield* command(formatter)
         if (enabled === false) continue
         const cmd = enabled.map((argument) => argument.replace("$FILE", filepath))

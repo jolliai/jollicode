@@ -1,10 +1,40 @@
 export * as PermissionPolicy from "./policy.js"
 
+import path from "path"
+import { Context } from "effect"
 import type { Permission } from "@opencode/schema/permission"
+import type { FileAccess } from "../file-access.js"
+import type { ReadTool } from "../tool/plugin/read.js"
+import type { EditTool } from "../tool/plugin/edit.js"
 import { Wildcard } from "../util/wildcard.js"
+
+type PathAction = FileAccess.ExternalDirectoryAuthorization["action"] | typeof ReadTool.name | typeof EditTool.name
 
 /** Actions whose resources are file paths. */
 export const pathActions = ["external_directory", "read", "edit"] as const
+
+export function expand(rules: Permission.Ruleset, home: string): Permission.Ruleset {
+  // Expand only resources tools resolve as filesystem paths. Bash resources are raw shell text:
+  // rewriting `$HOME/private/**` would miss `$HOME/private/key`, and safe expansion needs shell-aware parsing.
+  return rules.map((rule) =>
+    isPathAction(rule.action) ? { ...rule, resource: expandHome(rule.resource, home) } : rule,
+  )
+}
+
+function isPathAction(action: string): action is PathAction {
+  return (pathActions satisfies readonly PathAction[]).some((item) => item === action)
+}
+
+function expandHome(resource: string, home: string) {
+  if (resource === "~" || resource === "$HOME") return home
+  const relative = resource.startsWith("~/")
+    ? resource.slice(2)
+    : resource.startsWith("$HOME/") || resource.startsWith("$HOME\\")
+      ? resource.slice(6)
+      : undefined
+  if (relative !== undefined) return (path.posix.isAbsolute(home) ? path.posix : path.win32).join(home, relative)
+  return resource
+}
 
 /** macOS volumes ignore case by default, so `.OPENCODE/x` opens `.opencode/x`; rules for file paths must match it too. */
 export function ignoresCase(action: string, resource?: string) {
@@ -39,6 +69,9 @@ export type Policy =
   | { readonly _tag: "override"; readonly base: Policy; readonly next: Permission.Ruleset }
   | { readonly _tag: "restrict"; readonly base: Policy; readonly denies: ReadonlyArray<Deny> }
   | { readonly _tag: "fallback"; readonly base: Policy; readonly secondary: Policy }
+
+// The restricted project check runs in the evaluate hook, after the ordinary saved-approval fallback.
+export const Saved = Context.Reference<Policy>("@opencode/Permission/Saved", { defaultValue: () => empty })
 
 export const empty: Policy = { _tag: "rules", rules: [] }
 

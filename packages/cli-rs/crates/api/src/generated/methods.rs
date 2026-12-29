@@ -282,6 +282,9 @@ impl Client {
         empty,
         ()
     );
+    endpoint!(" `GET /api/experimental/project-trust` (`get`)", experimental_project_trust_get, experimental_project_trust_get_call, json, ExperimentalProjectTrustGetOutput, input: ExperimentalProjectTrustGetInput);
+    endpoint!(" `POST /api/experimental/project-trust` (`decide`)", experimental_project_trust_decide, experimental_project_trust_decide_call, empty, (), input: ExperimentalProjectTrustDecideInput);
+    endpoint!(" `DELETE /api/experimental/project-trust` (`revoke`)", experimental_project_trust_revoke, experimental_project_trust_revoke_call, empty, (), input: ExperimentalProjectTrustRevokeInput);
     endpoint!(" `GET /api/shell` (`list`)", shell_list, shell_list_call, json, ShellListOutput, input: ShellListInput);
     endpoint!(" `POST /api/shell` (`create`)", shell_create, shell_create_call, json, ShellCreateOutput, input: ShellCreateInput);
     endpoint!(" `GET /api/shell/:id` (`get`)", shell_get, shell_get_call, json, ShellGetOutput, input: ShellGetInput);

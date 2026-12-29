@@ -527,6 +527,32 @@ export type SpaceCursor = string
 
 export type SpaceEpoch = string
 
+export type ProjectTrustReport = {
+  available: boolean
+  active: "plain" | "restricted" | "trusted"
+  state: "plain" | "restricted" | "trusted"
+  declined: boolean
+  fingerprint?: string | undefined
+  items: Array<{
+    kind:
+      | "plugin"
+      | "tool"
+      | "mcp"
+      | "lsp"
+      | "formatter"
+      | "tui_plugin"
+      | "command"
+      | "agent"
+      | "skill"
+      | "setting"
+      | "variable"
+      | "dependencies"
+    path: string
+    detail?: string | undefined
+  }>
+  problem?: { reason: "too_large" | "unreadable" | "database"; path?: string | undefined } | undefined
+}
+
 export type ReferenceGitSource = { type: "git"; repository: string; branch?: string }
 
 export type VcsBranch = { current?: string; default?: string }
@@ -2015,6 +2041,15 @@ export type LocationShutdown = {
   data: {}
 }
 
+export type ExperimentalProjectTrustUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "experimental.projectTrust.updated"
+  location?: LocationRef
+  data: {}
+}
+
 export type ModelsDevRefreshed = {
   id: EventID
   created: number
@@ -3464,6 +3499,7 @@ export type SessionEventDurable =
 
 export type V2Event =
   | LocationShutdown
+  | ExperimentalProjectTrustUpdated
   | ModelsDevRefreshed
   | CredentialUpdated
   | CredentialSwitched
@@ -5343,6 +5379,7 @@ export type EventSubscribeInput = {
   readonly types?:
     | ReadonlyArray<
         | "location.shutdown"
+        | "experimental.projectTrust.updated"
         | "models-dev.refreshed"
         | "credential.updated"
         | "credential.switched"
@@ -5776,6 +5813,26 @@ export type ExperimentalSpaceUnsubscribeInput = { readonly stream: string; reado
 export type ExperimentalSpaceUnsubscribeOutput = void
 
 export type ExperimentalSpaceResetOutput = void
+
+export type ExperimentalProjectTrustGetInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+
+export type ExperimentalProjectTrustGetOutput = { location: LocationPublicRef; data: ProjectTrustReport }
+
+export type ExperimentalProjectTrustDecideInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly fingerprint: string
+  readonly decision: "trusted" | "declined"
+}
+
+export type ExperimentalProjectTrustDecideOutput = void
+
+export type ExperimentalProjectTrustRevokeInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+
+export type ExperimentalProjectTrustRevokeOutput = void
 
 export type ShellListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 

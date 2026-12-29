@@ -1484,6 +1484,39 @@ test("configured app binding opens settings", async () => {
   expect(settings).toContain("Animations")
 })
 
+test("stopping project trust returns focus to the prompt and allows reopening /trust", async () => {
+  let state = "trusted"
+  await using setup = await createAppFixture({
+    width: 100,
+    height: 30,
+    fetch: (url, request) => {
+      if (url.pathname !== "/api/experimental/project-trust") return
+      if (request.method === "DELETE") {
+        state = "restricted"
+        return new Response(null, { status: 204 })
+      }
+      return json({
+        location: { directory },
+        data: { active: state, state, fingerprint: "one", declined: false, items: [], available: true },
+      })
+    },
+  })
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("commands"))
+  await setup.mockInput.typeText("/trust")
+  await setup.waitForFrame((frame) => frame.includes("Project trust"))
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("Stop trusting"))
+  setup.mockInput.pressArrow("right")
+  setup.mockInput.pressEnter()
+
+  await setup.waitForFrame((frame) => !frame.includes("Stop trusting") && !!setup.renderer.currentFocusedEditor)
+  await setup.mockInput.typeText("/trust")
+  await setup.waitForFrame((frame) => frame.includes("Project trust (restricted)"))
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("Trust and run"))
+})
+
 test("ctrl+c dismisses autocomplete and shell mode before exiting", async () => {
   await using setup = await createAppFixture()
   await setup.ready

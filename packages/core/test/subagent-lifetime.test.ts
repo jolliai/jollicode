@@ -1,3 +1,4 @@
+import { approvedProject } from "./fixture/project-trust"
 import { describe, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { LanguageModel } from "@opencode/ai/effect"
@@ -30,6 +31,7 @@ const it = testEffect(
     llmLayer,
     AppNodeBuilder.build(LayerNode.group([Session.node, Job.node, LocationServiceMap.node]), [
       Global.node.replace(tempGlobalLayer),
+      approvedProject,
       offlineModels,
       Watcher.node.replace(Watcher.configured({ enabled: false })),
       LayerNodePlatform.llmClient.replace(llmLayer),

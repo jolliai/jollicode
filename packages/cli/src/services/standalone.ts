@@ -6,6 +6,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { OpenCode } from "@opencode/client/promise"
 import { Service } from "@opencode/client/effect/service"
 import { InteractivePrompt } from "@opencode/server/interactive-prompt"
+import { LocalInteraction } from "@opencode/util/local-interaction"
 import { noTimeoutFetch } from "@opencode/util/no-timeout-fetch"
 import { Deferred, Effect, Redacted, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
@@ -71,6 +72,7 @@ const makeEndpoint = Effect.fn("cli.standalone.endpoint")(
         interactivePrompt: undefined,
         interactiveCommand: undefined,
         interactivePermissionReply: undefined,
+        interactiveTrust: undefined,
         interactiveFormReply: undefined,
         interactiveCourseTask: undefined,
       }
@@ -78,11 +80,10 @@ const makeEndpoint = Effect.fn("cli.standalone.endpoint")(
     const origin = new URL(ready.url).origin
     const send = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
       const url = new URL(String(input))
-      const courseTask = /^\/api\/rpc\/jolli\.course-task\/(?:list|tasks|start|get|turnIn)$/.test(url.pathname)
+      const session = url.pathname.startsWith("/api/session/")
       if (
         url.origin !== origin ||
-        (!courseTask &&
-          !/^\/api\/session\/[^/]+\/(?:prompt|command|(?:permission|form)\/[^/]+\/reply)$/.test(url.pathname)) ||
+        !LocalInteraction.allows(url.pathname) ||
         init?.method !== "POST" ||
         typeof init.body !== "string"
       )
@@ -90,7 +91,7 @@ const makeEndpoint = Effect.fn("cli.standalone.endpoint")(
       const headers = new Headers(init.headers)
       headers.set(
         InteractivePrompt.header,
-        InteractivePrompt.sign(key, courseTask ? url.pathname + url.search : url.pathname, init.body),
+        InteractivePrompt.sign(key, session ? url.pathname : url.pathname + url.search, init.body),
       )
       return noTimeoutFetch(input, { ...init, headers, redirect: "error" })
     }
@@ -104,6 +105,7 @@ const makeEndpoint = Effect.fn("cli.standalone.endpoint")(
       interactivePrompt: client.session.prompt,
       interactiveCommand: client.session.command,
       interactivePermissionReply: client.permission.reply,
+      interactiveTrust: client.experimental.projectTrust.decide,
       interactiveFormReply: client.session.form.reply,
       interactiveCourseTask: (
         input: Omit<Parameters<typeof client.rpc.call>[0], "rpcID" | "method"> & { method: Jolli.CourseTaskMethod },

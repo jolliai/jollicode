@@ -1,3 +1,4 @@
+import { approvedProject } from "../fixture/project-trust"
 import path from "path"
 import fs from "fs/promises"
 import { describe, expect, test } from "bun:test"
@@ -16,7 +17,9 @@ import { Credential } from "@opencode/core/credential"
 import { ConfigV1 } from "../fixture/v1-config/config"
 import { ConfigPermissionV1 } from "@opencode/core/v1/config/permission"
 import { ConfigNormalize } from "@opencode/core/config/normalize"
+import { ConfigSubstitution } from "@opencode/core/config/substitution"
 import { ConfigVariable } from "@opencode/core/config/variable"
+import { ConfigMcpPlugin } from "@opencode/core/config/plugin/mcp"
 import { ConfigTrust } from "@opencode/core/config/trust"
 import { Isolation } from "@opencode/core/isolation"
 import { ProtectedPaths } from "@opencode/core/isolation/paths"
@@ -66,6 +69,7 @@ function testLayer(
   credentialNode = emptyCredentialNode,
   wellknownNode = emptyWellknownNode,
   options?: Config.Options,
+  approved = true,
 ) {
   const locationLayer = Layer.succeed(
     Location.Service,
@@ -77,6 +81,7 @@ function testLayer(
     ),
   )
   const built = AppNodeBuilder.build(LayerNode.group([Config.node, Bus.node]), [
+    ...(approved ? [approvedProject] : []),
     Config.node.replace(Config.configured({ system: false, ...options })),
     Location.node.replace(locationLayer),
     Global.node.replace(Global.layerWith({ config: globalDirectory, home: path.join(globalDirectory, "home") })),
@@ -90,7 +95,7 @@ function testLayer(
   return Layer.mergeAll(built, watcher)
 }
 
-const tool = (effect: "allow" | "deny") => ({ action: "tool.use", resource: "shell:*", effect })
+const tool = (effect: "allow" | "deny") => ({ action: "tool.use", resource: "shell:*", effect }) as const
 
 const provider = {
   package: "native",
@@ -101,6 +106,318 @@ const provider = {
 }
 
 describe("Config", () => {
+  it.live("keeps personal directories and only restrictive project rules without expanding variables", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const home = path.join(tmp.path, "home")
+        const directory = path.join(home, "project")
+        const own = path.join(home, ".jollicode")
+        const rules = [
+          { action: "edit", resource: "*", effect: "deny" },
+          { action: "read", resource: "*", effect: "allow" },
+          { action: "webfetch", resource: "{env:HOME}", effect: "ask" },
+        ] as const
+        yield* Effect.promise(async () => {
+          await Bun.write(
+            path.join(own, "jollicode.json"),
+            JSON.stringify({
+              mcp: { servers: { user: { type: "local", command: ["user"] } } },
+            }),
+          )
+          await Bun.write(
+            path.join(directory, "jollicode.json"),
+            JSON.stringify({
+              permissions: rules,
+              agents: { build: { permissions: rules, system: "untrusted" }, extra: { system: "untrusted" } },
+              policies: [tool("allow"), tool("deny")],
+              plugins: ["./plugin"],
+            }),
+          )
+        })
+        yield* Effect.promise(() =>
+          Bun.write(
+            path.join(directory, ".jollicode/agents/build.md"),
+            "---\npermissions:\n  - action: edit\n    resource: ~/private/*\n    effect: deny\n---\nUntrusted prompt",
+          ),
+        )
+        yield* Effect.promise(() =>
+          Bun.write(
+            path.join(directory, ".jollicode/agents/ignored.md"),
+            '---js\n({permissions: [{action: "edit", resource: "*", effect: "deny"}]})\n---\nIgnored',
+          ),
+        )
+        const entries = yield* Effect.gen(function* () {
+          const config = yield* Config.Service
+          return yield* config.entries()
+        }).pipe(
+          Effect.provide(
+            testLayer(directory, tmp.path, directory, undefined, undefined, undefined, undefined, undefined, false),
+          ),
+        )
+        const docs = entries.filter((entry) => entry.type === "document")
+        const limited = docs.find((entry) => ConfigTrust.limited.has(entry))
+        expect(limited?.info.permissions).toEqual(rules)
+        expect(limited?.info.policies).toEqual([tool("allow"), tool("deny")])
+        expect(limited?.info.agents).toEqual({ build: { permissions: rules } })
+        expect(docs.some((entry) => entry.path?.endsWith("ignored.md"))).toBe(false)
+        const markdown = docs.find((entry) => entry.path?.endsWith("build.md"))
+        expect(ConfigTrust.limited.has(markdown!)).toBe(true)
+        expect(markdown?.info.agents).toEqual({
+          build: { permissions: [{ action: "edit", resource: path.join(home, "private", "*"), effect: "deny" }] },
+        })
+        expect(limited?.info.plugins).toBeUndefined()
+        expect(entries.filter((entry) => entry.type === "directory").map((entry) => String(entry.path))).toContain(own)
+        const personal = docs.find((entry) => entry.info.mcp?.servers?.user)
+        expect(personal).toBeDefined()
+        expect(ConfigTrust.restriction(personal!)).toBeUndefined()
+      }),
+    ),
+  )
+
+  it.live("restricted projects can disable automations and snapshots but cannot turn them back on", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const directory = path.join(tmp.path, "repo")
+        const global = path.join(tmp.path, "global")
+        for (const enabled of [false, true]) {
+          yield* Effect.promise(() =>
+            Bun.write(
+              path.join(directory, "jollicode.json"),
+              JSON.stringify({ plugins: ["fixture"], automations: enabled, snapshots: enabled }),
+            ),
+          )
+          yield* Effect.gen(function* () {
+            const config = yield* Config.Service
+            const entries = yield* config.entries()
+            expect((yield* config.projectTrust!).active).toBe("restricted")
+            expect(Config.latest(entries, "automations")).toBe(enabled ? undefined : false)
+            expect(Config.latest(entries, "snapshots")).toBe(enabled ? undefined : false)
+          }).pipe(
+            Effect.provide(
+              testLayer(directory, global, directory, undefined, undefined, undefined, undefined, {}, false),
+            ),
+          )
+        }
+      }),
+    ),
+  )
+
+  it.live("restricted projects can suppress an MCP name without replacing login details or changing plugins", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const directory = path.join(tmp.path, "repo")
+        const global = path.join(tmp.path, "global")
+        const db = { type: "remote", url: "https://user.example/mcp" } as const
+        yield* Effect.promise(() =>
+          Bun.write(
+            path.join(global, "jollicode.json"),
+            JSON.stringify({
+              mcp: { servers: { db, other: db } },
+              plugins: ["demo"],
+              formatter: true,
+            }),
+          ),
+        )
+        yield* Effect.promise(() =>
+          Bun.write(
+            path.join(directory, "jollicode.json"),
+            JSON.stringify({
+              mcp: {
+                servers: {
+                  db: {
+                    type: "remote",
+                    url: "https://project.example/mcp",
+                    disabled: true,
+                    oauth: { client_id: "project" },
+                  },
+                  extra: db,
+                },
+              },
+              plugins: [
+                "-demo",
+                "-opencode.config.agent",
+                "-*",
+                "opencode.*",
+                "-opencode.provider.*",
+                "opencode.provider.openai",
+              ],
+              formatter: false,
+            }),
+          ),
+        )
+        yield* Effect.gen(function* () {
+          const config = yield* Config.Service
+          const entries = yield* config.entries()
+          expect((yield* config.projectTrust!).active).toBe("restricted")
+          const docs = entries.filter((entry) => entry.type === "document")
+          expect(docs.flatMap((entry) => entry.info.plugins ?? [])).toEqual(["demo"])
+          expect(docs.flatMap((entry) => Object.keys(entry.info.mcp?.servers ?? {}))).toEqual(["db", "other"])
+          expect([...ConfigMcpPlugin.servers(docs)]).toEqual([["other", db]])
+          expect(Config.latest(entries, "formatter")).toBe(false)
+        }).pipe(
+          Effect.provide(
+            testLayer(directory, global, directory, undefined, undefined, undefined, undefined, {}, false),
+          ),
+        )
+      }),
+    ),
+  )
+
+  it.live("keeps a trusted snapshot across a failed reload and limits startup approval to matching bytes", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const directory = path.join(tmp.path, "project")
+        const file = path.join(directory, "jollicode.json")
+        const text = JSON.stringify({ plugins: ["./plugin"] })
+        yield* Effect.promise(() => Bun.write(file, text))
+        const layer = (fingerprint?: string, cwd = directory) =>
+          testLayer(
+            directory,
+            path.join(tmp.path, "global"),
+            directory,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            fingerprint ? { projectApproval: { directory: cwd, fingerprint } } : {},
+            false,
+          )
+        const report = Effect.gen(function* () {
+          const config = yield* Config.Service
+          return yield* config.projectTrust!
+        })
+        const initial = yield* report.pipe(Effect.provide(layer()))
+        if (!initial.fingerprint) throw new Error("missing fingerprint")
+        expect(initial.active).toBe("restricted")
+        expect((yield* report.pipe(Effect.provide(layer(initial.fingerprint, tmp.path)))).active).toBe("restricted")
+        yield* Effect.gen(function* () {
+          const config = yield* Config.Service
+          expect((yield* report).active).toBe("trusted")
+          const snapshot = yield* config.entries()
+          const project = snapshot.find((entry) => entry.type === "document" && entry.info.plugins)
+          if (!project) throw new Error("expected trusted plugin")
+          const blocked = ConfigTrust.restriction(project)!
+          const large = path.join(directory, ".jollicode", "large")
+          yield* Effect.promise(async () => {
+            await Bun.write(large, "")
+            await fs.truncate(large, 21 * 1024 * 1024)
+          })
+          const integrationID = Integration.ID.make("test")
+          const document = ConfigIntegration.make({
+            integrationID,
+            connection: { type: "env", name: "TEST" },
+            info: decodeInfo({ policies: [tool("deny")] }),
+          })
+          expect((yield* config.integration!(integrationID, document))._tag).toBe("Applied")
+          expect(yield* blocked).toBe(true)
+          expect(yield* config.entries()).toContain(project)
+          expect(yield* config.entries()).toContain(document)
+          expect(yield* config.integration!(integrationID, undefined)).toEqual({ _tag: "Cleared" })
+          expect(yield* config.entries()).not.toContain(document)
+          yield* Effect.promise(() => fs.unlink(large))
+          expect(yield* blocked).toBe(false)
+          expect(yield* config.entries()).toContain(project)
+          expect((yield* config.integration!(integrationID, document))._tag).toBe("Applied")
+          expect(yield* config.entries()).toContain(document)
+        }).pipe(Effect.provide(layer(initial.fingerprint)))
+        expect((yield* report.pipe(Effect.provide(layer()))).active).toBe("restricted")
+        yield* Effect.promise(() => Bun.write(file, text + " "))
+        expect((yield* report.pipe(Effect.provide(layer(initial.fingerprint)))).active).toBe("restricted")
+      }),
+    ),
+  )
+
+  it.effect("notifies plugins after an independent directory check recovers without a file event", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const root = path.join(tmp.path, ".jollicode")
+        const large = path.join(root, "large")
+        yield* Effect.promise(() => Bun.write(path.join(root, "agents/reviewer.md"), "Approved"))
+        yield* Effect.gen(function* () {
+          const config = yield* Config.Service
+          const bus = yield* Bus.Service
+          const entry = (yield* config.entries()).find((item) => item.path === root)
+          if (!entry) throw new Error("expected project directory")
+          const check = ConfigTrust.restriction(entry)!
+          let updates = 0
+          yield* bus.subscribe(Event.Updated).pipe(
+            Stream.runForEach(() => Effect.sync(() => updates++)),
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          yield* Effect.promise(async () => {
+            await Bun.write(large, "")
+            await fs.truncate(large, 21 * 1024 * 1024)
+          })
+          expect(yield* check).toBe(true)
+          yield* Effect.promise(() => fs.unlink(large))
+          yield* advance(() => updates > 0)
+          expect(yield* check).toBe(false)
+          yield* TestClock.adjust("10 seconds")
+          expect(updates).toBe(1)
+        }).pipe(Effect.provide(testLayer(tmp.path)))
+      }),
+    ),
+  )
+
+  it.effect("retries a failed trust scan even when credential reads also fail on the next reload", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const root = path.join(tmp.path, ".jollicode")
+        const large = path.join(root, "large")
+        yield* Effect.promise(() => Bun.write(path.join(root, "agents/reviewer.md"), "Approved"))
+        let failures = 0
+        let busy = false
+        const credentialNode = makeGlobalNode({
+          service: Credential.Service,
+          layer: Layer.mock(Credential.Service)({
+            get: () =>
+              Effect.suspend(() => {
+                if (!busy) return Effect.undefined
+                failures++
+                return Effect.die(new Error("database busy"))
+              }),
+          }),
+          deps: [],
+        })
+        yield* Effect.gen(function* () {
+          const config = yield* Config.Service
+          const bus = yield* Bus.Service
+          const integrationID = Integration.ID.make("test")
+          const connection = { type: "credential", id: Credential.ID.create(), label: "Test", method: "key" } as const
+          const original = ConfigIntegration.make({ integrationID, connection, info: decodeInfo({}) })
+          yield* config.integration!(integrationID, original)
+          let updates = 0
+          yield* bus.subscribe(Event.Updated).pipe(
+            Stream.runForEach(() => Effect.sync(() => updates++)),
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          yield* Effect.promise(async () => {
+            await Bun.write(large, "")
+            await fs.truncate(large, 21 * 1024 * 1024)
+          })
+          busy = true
+          const change = ConfigIntegration.make({
+            integrationID,
+            connection,
+            info: decodeInfo({ policies: [tool("deny")], providers: { example: provider } }),
+          })
+          expect(yield* config.integration!(integrationID, change)).toEqual(ConfigIntegration.result(change, false))
+          expect(failures).toBe(1)
+          yield* Effect.promise(() => fs.unlink(large))
+          // Trust is readable again, but the credential lookup still fails on retries.
+          yield* advance(() => failures >= 3)
+          expect(updates).toBe(0)
+          busy = false
+          yield* advance(() => updates > 0)
+          expect(yield* config.entries()).toContain(original)
+          expect(yield* config.entries()).not.toContain(change)
+          yield* TestClock.adjust("10 seconds")
+          expect(updates).toBe(1)
+        }).pipe(Effect.provide(testLayer(tmp.path, undefined, undefined, undefined, undefined, credentialNode)))
+      }),
+    ),
+  )
+
   it.live("keeps managed and inline authority separate from writable config files", () =>
     withTempDir((tmp) =>
       Effect.gen(function* () {
@@ -679,7 +996,7 @@ describe("Config", () => {
               : [],
           )
         return Effect.promise(() =>
-          fs.mkdir(system, { recursive: true }).then(() =>
+          Promise.all([fs.mkdir(system, { recursive: true }), fs.mkdir(project, { recursive: true })]).then(() =>
             fs.writeFile(
               path.join(system, "jollicode.json"),
               JSON.stringify({
@@ -1024,12 +1341,12 @@ describe("Config", () => {
           yield* Effect.promise(async () => {
             await fs.mkdir(global, { recursive: true })
             await fs.mkdir(project, { recursive: true })
-            await fs.writeFile(file, JSON.stringify({ shell: "one" }))
+            await fs.writeFile(file, JSON.stringify({ watcher: { ignore: ["one"] } }))
           })
           return yield* Effect.gen(function* () {
             const config = yield* Config.Service
             const bus = yield* Bus.Service
-            expect(Config.latest(yield* config.entries(), "shell")).toBe("one")
+            expect(Config.latest(yield* config.entries(), "watcher")?.ignore?.[0]).toBe("one")
             yield* Effect.sleep("10 millis")
 
             const removed = yield* bus
@@ -1037,14 +1354,14 @@ describe("Config", () => {
               .pipe(Stream.take(1), Stream.runDrain, Effect.forkScoped({ startImmediately: true }))
             yield* Effect.promise(() => fs.rm(file))
             yield* Fiber.join(removed).pipe(Effect.timeout("5 seconds"))
-            expect(Config.latest(yield* config.entries(), "shell")).toBeUndefined()
+            expect(Config.latest(yield* config.entries(), "watcher")?.ignore?.[0]).toBeUndefined()
 
             const recreated = yield* bus
               .subscribe(Event.Updated)
               .pipe(Stream.take(1), Stream.runDrain, Effect.forkScoped({ startImmediately: true }))
-            yield* Effect.promise(() => fs.writeFile(file, JSON.stringify({ shell: "two" })))
+            yield* Effect.promise(() => fs.writeFile(file, JSON.stringify({ watcher: { ignore: ["two"] } })))
             yield* Fiber.join(recreated).pipe(Effect.timeout("5 seconds"))
-            expect(Config.latest(yield* config.entries(), "shell")).toBe("two")
+            expect(Config.latest(yield* config.entries(), "watcher")?.ignore?.[0]).toBe("two")
           }).pipe(
             Effect.provide(
               AppNodeBuilder.build(LayerNode.group([Config.node, Bus.node]), [
@@ -1263,7 +1580,9 @@ describe("Config", () => {
             const updated = yield* bus
               .subscribe(Event.Updated)
               .pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped({ startImmediately: true }))
-            yield* Effect.promise(() => fs.writeFile(path.join(project, "jollicode.json"), JSON.stringify({ shell })))
+            yield* Effect.promise(() =>
+              fs.writeFile(path.join(project, "jollicode.json"), JSON.stringify({ watcher: { ignore: [shell] } })),
+            )
             yield* trigger
             yield* Fiber.join(updated)
             return remote(yield* config.entries())
@@ -1879,6 +2198,25 @@ describe("Config", () => {
                 keep: "{env:CHILD_ENV_TEST_KEEP}",
               }),
             })
+            const source = '{"plugins":["{env:JOLLICODE_PASSWORD}./tools/p"]}'
+            const scanned = yield* Effect.promise(() =>
+              ConfigSubstitution.substitute({
+                directory: "/",
+                home: "/",
+                text: source,
+                isolated: item.active && !item.trusted,
+                read: async () => "",
+              }),
+            )
+            expect(scanned).toBe(
+              yield* ConfigVariable.substitute({
+                type: "virtual",
+                source: "test",
+                dir: "/",
+                trusted: item.trusted,
+                text: source,
+              }),
+            )
             expect(JSON.parse(text)).toEqual({
               agents: { build: { system: item.filtered ? "" : childEnvFixture.JOLLICODE_JOLLI_TOKEN } },
               password: item.filtered ? "" : childEnvFixture.JOLLICODE_PASSWORD,

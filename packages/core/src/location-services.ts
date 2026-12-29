@@ -214,6 +214,13 @@ export function buildLocationServiceMap(
         })
       const evictAll = (keys: readonly Key[]) =>
         Effect.forEach(keys, evict, { discard: true, concurrency: "unbounded" }).pipe(Effect.uninterruptible)
+      const reloadMatching = (include: (ref: Location.Ref) => boolean) =>
+        Effect.gen(function* () {
+          // Preserve the private instance owner and key while filtering on the visible Location.
+          const keys = (yield* cached).filter((key) => include(key.ref))
+          yield* evictAll(keys)
+          yield* LocationServiceMap.settle(keys.map(contextEffect))
+        })
       const map: LocationServiceMap.Interface = {
         get: (ref) => get(at(ref)),
         contextEffect: (ref) => contextEffect(at(ref)),
@@ -239,11 +246,8 @@ export function buildLocationServiceMap(
           const target = LocationServiceMap.canonical(ref)
           return Effect.flatMap(cached, (keys) => evictAll(keys.filter((key) => Equal.equals(key.ref, target))))
         },
-        reload: Effect.gen(function* () {
-          const keys = yield* cached
-          yield* evictAll(keys)
-          yield* LocationServiceMap.settle(keys.map(contextEffect))
-        }),
+        reload: reloadMatching(() => true),
+        reloadMatching,
         keys: Effect.map(cached, (keys) => Array.from(MutableHashSet.fromIterable(keys.map((key) => key.ref)))),
         has: (ref) => {
           const target = LocationServiceMap.canonical(ref)

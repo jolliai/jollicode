@@ -1,3 +1,4 @@
+import { approvedProject } from "./fixture/project-trust"
 import type { FileSystem } from "@opencode/core/filesystem"
 import fs from "fs/promises"
 import path from "path"
@@ -53,6 +54,7 @@ import { Tool } from "../src/tool"
 const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, LocationServiceMap.node]), [
     Global.node.replace(tempGlobalLayer),
+    approvedProject,
     offlineModels,
   ]),
 )

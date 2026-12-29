@@ -224,7 +224,10 @@ const layer = Layer.effect(
       const session = yield* sessions.get(sessionID)
       if (!session) return yield* new SessionErrors.NotFoundError({ sessionID })
       const agent = yield* agents.resolve(agentID ?? session.agent)
-      return PermissionPolicy.fromRules(agent?.permissions ?? missingAgentPermissions, session.permissions ?? [])
+      return {
+        agent: agent?.id,
+        base: PermissionPolicy.fromRules(agent?.permissions ?? missingAgentPermissions, session.permissions ?? []),
+      }
     })
 
     const nested: Interface["nested"] = (call, parent) =>
@@ -240,20 +243,23 @@ const layer = Layer.effect(
     }
 
     const evaluatePolicy = Effect.fnUntraced(function* (input: AssertInput) {
-      const base = yield* configured(input.sessionID, input.agent)
+      const { base, agent } = yield* configured(input.sessionID, input.agent)
       if (PermissionPolicy.evaluateAll(base, input.action, input.resources) === "deny")
         return { effect: "deny" as const, policy: base }
-      const effective = PermissionPolicy.fallback(base, yield* savedPolicy())
+      const approvals = yield* savedPolicy()
+      const effective = PermissionPolicy.fallback(base, approvals)
       const effect = PermissionPolicy.evaluateAll(effective, input.action, input.resources)
-      const event = yield* hooks.trigger("permission", "evaluate", {
-        sessionID: input.sessionID,
-        agent: input.agent,
-        action: input.action,
-        resources: input.resources,
-        metadata: input.metadata,
-        source: row(input.source),
-        effect,
-      })
+      const event = yield* hooks
+        .trigger("permission", "evaluate", {
+          sessionID: input.sessionID,
+          agent: input.agent ?? agent,
+          action: input.action,
+          resources: input.resources,
+          metadata: input.metadata,
+          source: row(input.source),
+          effect,
+        })
+        .pipe(Effect.provideService(PermissionPolicy.Saved, approvals))
       const unattended = yield* Unattended
       if (event.effect !== "ask" || unattended === undefined)
         return { effect: event.effect, message: event.message, policy: effective }

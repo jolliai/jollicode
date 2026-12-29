@@ -35,6 +35,13 @@ test("a channel whose socket is gone is unreachable, and the request goes over t
     status: 202,
     body: '{"ok":true}',
   })
+  const trust = await LocalInteraction.sendOrFallback({
+    ...input,
+    origin: server.url.origin,
+    target: "/api/experimental/project-trust?location=project",
+  })
+  expect(trust.status).toBe(503)
+  expect(trust.body).toContain("jollicode service restart")
   // The ordinary API gets no proof, so a course Session still refuses it.
   expect(received).toEqual([{ authorization: "Basic dGVzdA==", proof: null, body: '{"text":"hello"}' }])
   await rm(directory, { recursive: true, force: true })

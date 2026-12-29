@@ -11,6 +11,7 @@ import { Config } from "../../config.js"
 import { Model } from "../../model.js"
 import { Provider } from "../../provider.js"
 import { Variant } from "../../variant.js"
+import { ConfigTrust } from "../trust.js"
 import { ConfigIntegration } from "../integration.js"
 import { ConfigEntryObserver } from "./entry-observer.js"
 
@@ -146,7 +147,11 @@ export const Plugin = define({
 function configuredProviders(entries: readonly Entry[]) {
   return entries
     .filter((entry): entry is Document => entry.type === "document" && !(entry instanceof ConfigIntegration.Document))
-    .flatMap((file) => Object.entries(file.info.providers ?? {}))
+    .flatMap((file) =>
+      Object.entries(file.info.providers ?? {}).map(
+        ([id, item]) => [id, ConfigTrust.guard(item, ConfigTrust.restriction(file))] as const,
+      ),
+    )
 }
 
 /**
@@ -192,6 +197,10 @@ function overlayProvider(
         integrationID: provider.integrationID,
       })
     if (integrationID) provider.integrationID = integrationID
+    // A model-only project override must not disable unrelated models of a personal provider.
+    if (Object.entries(item).some(([key, value]) => key !== "models" && value !== undefined))
+      ConfigTrust.guard(provider, ConfigTrust.restriction(item))
+    if (changed && source) ConfigTrust.guard(provider, ConfigTrust.restriction(source.provider))
     provider.activation = "enabled"
     if (item.canonical !== undefined) provider.canonical = item.canonical
     if (item.name) provider.name = item.name
@@ -220,6 +229,7 @@ function overlay(
       if (item.package !== undefined) model.package = undefined
       if (item.settings?.baseURL !== undefined && model.settings) delete model.settings.baseURL
     }
+    ConfigTrust.guard(model, ConfigTrust.restriction(item))
     if (config.type !== undefined) model.type = config.type
     if (config.family !== undefined) model.family = config.family
     if (config.name) model.name = config.name

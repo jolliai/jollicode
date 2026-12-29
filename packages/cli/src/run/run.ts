@@ -1,3 +1,4 @@
+import { ProjectTrustText } from "@opencode/util/project-trust-text"
 import { Service, type Endpoint } from "@opencode/client/effect/service"
 import { OpenCode, type SessionMessageAssistantTool } from "@opencode/client/promise"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -137,6 +138,11 @@ async function execute(
     return undefined
   })
   if (!target) return
+  const trust = await client.experimental.projectTrust
+    .get({ location: target.location }, { signal })
+    .catch(() => undefined)
+  if (trust?.data.available && (trust.data.active === "restricted" || trust.data.problem))
+    process.stderr.write(ProjectTrustText.notice(target.location.directory) + "\n")
   const title =
     !target.resume && input.title !== undefined
       ? input.title || prepared.message.slice(0, 50) + (prepared.message.length > 50 ? "..." : "")

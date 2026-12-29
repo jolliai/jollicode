@@ -7,6 +7,8 @@ import type { Plugin } from "@opencode/plugin/effect/plugin"
 import { Session } from "@opencode/core/session"
 import { Workspace } from "@opencode/core/workspace"
 import { WorkspaceDriver } from "@opencode/core/workspace/driver"
+import { InteractivePrompt } from "@opencode/server/interactive-prompt"
+import { HttpEffect, HttpRouter } from "effect/http"
 import { ServerFetch } from "@opencode/server/fetch"
 import { createEmbeddedRoutes } from "@opencode/server/routes"
 import type { AppOptions, ServerOptions } from "@opencode/server/options"
@@ -18,6 +20,8 @@ import { OwnedFetch } from "./fetch"
 import { SdkInstances } from "./instances"
 
 export interface CreateOptions<R = never> extends AppOptions {
+  /** Let the in-process client review and decide fingerprints via experimental.projectTrust. Defaults to false. */
+  readonly allowProjectTrust?: boolean
   readonly log?: LogOptions
   readonly plugins?: ReadonlyArray<Plugin>
   /**
@@ -63,7 +67,7 @@ export const create = Effect.fn("EmbeddedHost.create")(function* <R = never>(
   options: CreateOptions<R> = {},
   embed: EmbedOptions = {},
 ) {
-  const { log, plugins, workspaceProviders, instances, ...server } = options
+  const { log, plugins, workspaceProviders, instances, allowProjectTrust, ...server } = options
   const selector = instances ? SdkInstances.provide(instances, yield* Effect.context<R>()) : undefined
   // The runtime builds on its own root fiber, so the host never inherits the caller's services, clock or trace.
   const overrides = [
@@ -93,14 +97,28 @@ export const create = Effect.fn("EmbeddedHost.create")(function* <R = never>(
     // sees the caller's services.
     const serve = embed.profile ? embed.profile.serve(services) : ServerFetch.serve(services)
     const handler = runtime.runSync(serve.pipe(Effect.provideService(Scope.Scope, runtime.scope)))
-    const transport = OwnedFetch.make(handler, runtime.dispose)
+    // Keep the host capability off the public handler and all other routes, including Code Mode.
+    const approve =
+      allowProjectTrust && !embed.profile
+        ? Context.get(services, HttpRouter.HttpRouter)
+            .asHttpEffect()
+            .pipe(
+              Effect.provideService(InteractivePrompt.ProjectTrustHost, true),
+              HttpEffect.toWebHandlerWith(services),
+            )
+        : undefined
+    const transport = OwnedFetch.make(handler, runtime.dispose, (request) =>
+      approve && new URL(request.url).pathname === "/api/experimental/project-trust"
+        ? approve(request)
+        : handler(request),
+    )
 
     return {
       runtime,
       /** The in-process client's transport, which carries the host's own password like Code Mode's requests do. */
       fetch: withPassword(transport.fetch, embed.profile?.password),
       /** Requests from outside the host, checked like any listener's when a profile serves them. */
-      handler: (request: Request) => transport.fetch(request),
+      handler: transport.handler,
       plugins: sdkPlugins,
       sessions: Context.get(services, Session.Service),
       workspace: Context.get(services, Workspace.Service),

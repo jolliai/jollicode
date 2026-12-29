@@ -221,6 +221,7 @@ function makeRoutes(
         file: options.config?.file,
         content: options.config?.content,
         contentSource: options.config?.contentSource,
+        projectApproval: options.config?.projectApproval,
       }),
     ),
     InstructionDiscovery.node.replace(

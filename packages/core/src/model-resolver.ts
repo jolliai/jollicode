@@ -15,6 +15,7 @@ import {
 } from "@opencode/ai/effect"
 import { Auth, mergeTransport, type HttpMiddleware } from "@opencode/ai/route"
 import { Context, Effect, Layer, Schema, Struct } from "effect"
+import { ConfigTrust } from "./config/trust.js"
 import { AISDK } from "./aisdk.js"
 import { Credential } from "./credential.js"
 import { Integration } from "./integration.js"
@@ -536,6 +537,9 @@ export const layer = Layer.effect(
         ...selectedVariant,
         settings: Provider.mergeOverlay(provider?.settings, Provider.modelSettings(selectedVariant.settings)),
       }
+      const restricted = ConfigTrust.restriction(selected) ?? (provider && ConfigTrust.restriction(provider))
+      if (restricted && (yield* restricted))
+        return yield* initialization(runtimeInfo, "load", "Project provider package needs approval.")
       return { provider, credential, runtimeInfo, http }
     })
     const load = Effect.fn("ModelResolver.resolveModel")(function* (selected: Info, variant?: VariantID) {

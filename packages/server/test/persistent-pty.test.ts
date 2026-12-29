@@ -6,11 +6,12 @@ import { expect } from "bun:test"
 import { binaryPath } from "@opencode/pty"
 import { PersistentPty } from "@opencode/schema/persistent-pty"
 import { Session } from "@opencode/schema/session"
-import { Effect, Exit, Schema, Scope } from "effect"
+import { Effect, Exit, Redacted, Schema, Scope } from "effect"
 import { HttpServer } from "effect/http"
 import { OpenCode } from "../../client/src/promise/index"
 import { fakeDaemon } from "../../core/test/fixture/persistent-pty-daemon"
 import { it } from "../../core/test/lib/effect"
+import { InteractivePrompt } from "../src/interactive-prompt"
 import { ServerProcess } from "../src/process"
 
 // These tests drive Unix shell commands, so they skip Windows; the package resolves no binary on unsupported platforms.
@@ -134,22 +135,50 @@ smoke(
 )
 
 smoke(
-  "renames and resizes a terminal independently through the SDK",
+  "preserves terminal state, rename and resize after project trust reload",
   () =>
     Effect.gen(function* () {
       const fixture = yield* testDirectory()
+      const key = Redacted.make("fixture")
       const server = yield* ServerProcess.start<never, never>({
         hostname: "127.0.0.1",
         port: 0,
         password: "secret",
+        interactivePrompt: key,
         app: { version: "test-version" },
         database: { path: fixture.database },
         pty: { root: fixture.directory },
+        models: { fetch: false },
         fs: { filewatcher: false },
       })
       const base = HttpServer.formatAddress(server.address)
       const client = OpenCode.make({ baseUrl: base, headers: { authorization: `Basic ${btoa("jolli:secret")}` } })
       const sessionID = Session.ID.make("ses_persistent_pty_rename")
+      const location = { directory: fixture.root }
+      const trust = OpenCode.make({
+        baseUrl: base,
+        headers: { authorization: `Basic ${btoa("jolli:secret")}` },
+        fetch: Object.assign(
+          (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = new URL(String(input))
+            const headers = new Headers(init?.headers)
+            if (typeof init?.body === "string")
+              headers.set(InteractivePrompt.header, InteractivePrompt.sign(key, url.pathname + url.search, init.body))
+            return fetch(input, { ...init, headers })
+          },
+          { preconnect: fetch.preconnect },
+        ),
+      }).experimental.projectTrust
+      yield* Effect.promise(() =>
+        fs.writeFile(
+          path.join(fixture.root, "jollicode.json"),
+          JSON.stringify({ commands: { check: { template: "check" } } }),
+        ),
+      )
+      const report = yield* Effect.promise(() => trust.get({ location }))
+      expect(report.data.active).toBe("restricted")
+      const fingerprint = report.data.fingerprint
+      if (!fingerprint) throw new Error("Missing fixture fingerprint")
       const terminal = yield* Effect.promise(() =>
         client.experimental.persistentPty.create({
           sessionID,
@@ -163,6 +192,11 @@ smoke(
       )
       expect(terminal.userTitle).toBeNull()
       yield* waitForText(base, terminal.id, "ready")
+      yield* Effect.promise(() => waitForTitle(client, terminal.id, "from-shell"))
+      yield* Effect.promise(() => trust.decide({ location, fingerprint, decision: "trusted" }))
+      expect((yield* Effect.promise(() => trust.get({ location }))).data.active).toBe("trusted")
+      yield* Effect.promise(() => trust.revoke({ location }))
+      expect((yield* Effect.promise(() => trust.get({ location }))).data.active).toBe("restricted")
       yield* Effect.promise(() => waitForTitle(client, terminal.id, "from-shell"))
       const events = yield* Effect.acquireRelease(
         Effect.promise(() => openEventStream(base)),
@@ -231,10 +265,12 @@ it.live("renames without a feature check and hides unknown terminals", () =>
     const terminal = Schema.decodeUnknownSync(PersistentPty.Info)(created.data)
     expect(terminal.userTitle).toBeNull()
 
+    // Startup reconciles the daemon inventory. Only the rename is independent of a feature check.
+    const beforeRename = daemon.ops.length
     const renamed = yield* request(base, "PUT", `/api/experimental/persistent-pty/${terminal.id}`, { title: "build" })
     expect(renamed.data).toMatchObject({ title: "build", userTitle: "build" })
-    expect(daemon.ops).toContain("rename")
-    expect(daemon.ops).not.toContain("list")
+    expect(daemon.ops.slice(beforeRename)).toContain("rename")
+    expect(daemon.ops.slice(beforeRename)).not.toContain("list")
 
     const missing = yield* Effect.promise(async () => {
       const response = await fetch(new URL("/api/experimental/persistent-pty/pty_persistent_99", base), {

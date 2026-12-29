@@ -1,10 +1,12 @@
 import { expect } from "bun:test"
+import { rm } from "node:fs/promises"
 import { Automation } from "@opencode/core/automation"
 import { AutomationTable } from "@opencode/core/automation/sql"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
+import type { ProjectTrust } from "@opencode/core/project/trust"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { LocationLifecycle } from "@opencode/core/location-lifecycle"
@@ -34,11 +36,14 @@ import { hostEnvironmentLayer } from "./fixture/environment"
 import { offlineModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
-import { advance } from "./lib/clock"
+import { advance, drain } from "./lib/clock"
 
 const wakes: Session.ID[] = []
 const Wake = Context.Reference<Effect.Effect<void>>("test/automation/wake", { defaultValue: () => Effect.void })
 let current: () => McpClient.Events | undefined = () => undefined
+const plain: ProjectTrust.Report = { available: true, active: "plain", state: "plain", declined: false, items: [] }
+let trust = plain
+let evicts = true
 const it = testEffect(
   AppNodeBuilder.build(
     LayerNode.group([
@@ -70,16 +75,29 @@ const it = testEffect(
         }),
       ),
       Config.node.replace(
-        Config.testLayer([
-          new Document({
-            type: "document",
-            info: new Info({
-              experimental: new ConfigExperimental.Info({
-                location_idle_timeout: Duration.seconds(1),
-              }),
+        Layer.effect(
+          Config.Service,
+          Effect.map(Config.Service, (config) =>
+            Config.Service.of({
+              ...config,
+              entries: () => Effect.map(config.entries(), (entries) => (evicts ? entries : [])),
+              projectTrust: Effect.sync(() => trust),
             }),
-          }),
-        ]),
+          ),
+        ).pipe(
+          Layer.provide(
+            Config.testLayer([
+              new Document({
+                type: "document",
+                info: new Info({
+                  experimental: new ConfigExperimental.Info({
+                    location_idle_timeout: Duration.seconds(1),
+                  }),
+                }),
+              }),
+            ]),
+          ),
+        ),
       ),
       Plugin.node.replace(Layer.mock(Plugin.Service, { awaitActivation: Effect.void })),
       SessionExecution.node.replace(
@@ -175,7 +193,7 @@ const setup = Effect.fnUntraced(function* () {
     permissions: [{ action: "*", resource: "*", effect: "allow" }],
   })
   const locations = yield* LocationServiceMap.Service
-  yield* Effect.gen(function* () {
+  const agents = Effect.gen(function* () {
     const agents = yield* Agent.Service
     yield* agents.transform((editor) => {
       editor.update(Agent.defaultID, (agent) => {
@@ -186,8 +204,11 @@ const setup = Effect.fnUntraced(function* () {
       })
     })
   }).pipe(Effect.provide(locations.get(LocationServiceMap.canonical(location))))
+  yield* agents
   const automations = yield* Automation.Service
   return {
+    /** Adds the agents to the project again. They only last as long as its Location. */
+    agents,
     ...(yield* connect(location.directory)),
     automations,
     location,
@@ -397,6 +418,179 @@ it.effect("a broken stream opens on the replacement connection, replaying from t
       runCount: 2,
     })
     expect(wakes).toEqual([sessionID])
+  }),
+)
+
+it.effect("keeps an event for later while the project cannot be checked", () =>
+  Effect.gen(function* () {
+    const f = yield* setup()
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        trust = plain
+        evicts = true
+      }),
+    )
+    // The agents that the setup adds only last as long as the Location, which is idle until the retry.
+    evicts = false
+    const watch = yield* f.create({ action: { type: "shell", command: "exit 0" } })
+    yield* f.start
+    const stream = yield* f.opened
+    // Starting a command and the wait before a retry both sleep.
+    yield* Effect.forkScoped(Effect.forever(drain))
+    // This server keeps no history, so it cannot send anything again to a stream that opens later.
+    const event = (id: string) =>
+      f.notify("event", stream.id, {
+        eventId: id,
+        timestamp,
+        name: "build.changed",
+        data: { status: "pending" },
+        cursor: null,
+      })
+    yield* event("one")
+    yield* f.settled(watch.id, (row) => row.runCount === 1)
+    trust = { ...plain, state: "restricted", problem: { reason: "unreadable" } }
+    yield* event("two")
+    yield* event("three")
+    yield* f.settled(watch.id, (row) => row.lastOutput?.includes("Could not check") ?? false)
+    yield* Effect.sleep("12 minutes")
+    expect(yield* f.automations.get(watch.id)).toMatchObject({ status: "active", runCount: 1 })
+
+    // The project was changed and changed back. What it loaded stays restricted, but the command is approved.
+    trust = { ...plain, active: "restricted" }
+    yield* f.settled(watch.id, (row) => row.runCount === 3)
+  }),
+)
+
+it.effect("drops an event an hour after it arrived while the project cannot be checked", () =>
+  Effect.gen(function* () {
+    const f = yield* setup()
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        trust = plain
+        evicts = true
+      }),
+    )
+    evicts = false
+    const watch = yield* f.create({ action: { type: "shell", command: "exit 0" } })
+    yield* f.start
+    const stream = yield* f.opened
+    trust = { ...plain, state: "restricted", problem: { reason: "unreadable" } }
+    yield* f.notify("event", stream.id, {
+      eventId: "one",
+      // When it happened, which can be long before the server sends it.
+      timestamp: "1969-01-01T00:00:00Z",
+      name: "build.changed",
+      data: { status: "pending" },
+      cursor: "one",
+    })
+    yield* f.settled(watch.id, (row) => row.lastOutput?.includes("Could not check") ?? false)
+    const { db } = yield* Database.Service
+    // Work in the database takes real time, which has to pass between the steps of the clock.
+    const row = yield* TestClock.adjust("5 minutes").pipe(
+      Effect.andThen(TestClock.withLive(Effect.sleep("50 millis"))),
+      Effect.andThen(db.select().from(AutomationTable).where(eq(AutomationTable.id, watch.id)).get()),
+      Effect.repeat({ until: (row) => row?.event_position?.cursor === "one" }),
+    )
+    expect(row).toMatchObject({ status: "active", run_count: 0 })
+    expect(yield* Clock.currentTimeMillis).toBeGreaterThanOrEqual(60 * 60_000)
+  }),
+)
+
+it.effect("a watch that waits opens a new stream when its project reopens", () =>
+  Effect.gen(function* () {
+    const f = yield* setup()
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        trust = plain
+        evicts = true
+      }),
+    )
+    evicts = false
+    const watch = yield* f.create({ action: { type: "shell", command: "exit 0" } })
+    yield* f.start
+    const first = yield* f.opened
+    trust = { ...plain, state: "restricted", problem: { reason: "unreadable" } }
+    yield* f.event(first.id, "one", "pending")
+    yield* f.settled(watch.id, (row) => row.lastOutput?.includes("Could not check") ?? false)
+
+    const locations = yield* LocationServiceMap.Service
+    yield* locations.invalidate(f.location)
+    expect(yield* f.cancelled).toBe(first.id)
+    yield* f.agents
+    // Well before the next try, which is 5 minutes after the last one.
+    const from = yield* Clock.currentTimeMillis
+    yield* advance(() => f.state.streams.length > 1)
+    expect((yield* Clock.currentTimeMillis) - from).toBeLessThan(2 * 60_000)
+    const second = yield* f.opened
+    trust = plain
+    // Starting a command sleeps.
+    yield* Effect.forkScoped(Effect.forever(drain))
+    yield* f.event(second.id, "one", "pending")
+    yield* f.settled(watch.id, (row) => row.runCount === 1)
+  }),
+)
+
+it.effect("a quiet watch says nothing about a project that cannot be checked", () =>
+  Effect.gen(function* () {
+    const f = yield* setup()
+    yield* Effect.addFinalizer(() => Effect.sync(() => (trust = plain)))
+    const watch = yield* f.create({ action: { type: "shell", command: "exit 0" } })
+    yield* f.start
+    const stream = yield* f.opened
+    trust = { ...plain, state: "restricted", problem: { reason: "unreadable" } }
+    yield* f.notify("active", stream.id, { cursor: "quiet", heartbeatMs: 30_000 })
+    const { db } = yield* Database.Service
+    const row = yield* db
+      .select()
+      .from(AutomationTable)
+      .where(eq(AutomationTable.id, watch.id))
+      .get()
+      .pipe(
+        Effect.repeat({
+          until: (row) => row?.event_position?.cursor === "quiet",
+          schedule: Schedule.spaced("2 millis"),
+        }),
+        Effect.timeout("5 seconds"),
+        TestClock.withLive,
+      )
+    expect(row).toMatchObject({ status: "active", last_outcome: null, last_output: null })
+  }),
+)
+
+it.effect("pauses a shell watch whose directory was deleted", () =>
+  Effect.gen(function* () {
+    const f = yield* setup()
+    yield* Effect.addFinalizer(() => Effect.sync(() => (trust = plain)))
+    const watch = yield* f.create({ action: { type: "shell", command: "exit 0" } })
+    yield* f.start
+    const stream = yield* f.opened
+    // The open watch keeps the Location, and what is gone cannot be checked.
+    yield* Effect.promise(() => rm(f.location.directory, { recursive: true, force: true }))
+    trust = { ...plain, state: "restricted", problem: { reason: "unreadable" } }
+    yield* f.event(stream.id, "one", "pending")
+    expect(yield* f.settled(watch.id, (row) => row.lastOutput !== undefined)).toMatchObject({
+      status: "paused",
+      runCount: 0,
+      lastOutput: `Directory no longer exists: ${f.location.directory}`,
+    })
+  }),
+)
+
+it.effect("pausing ends the wait for a project that cannot be checked", () =>
+  Effect.gen(function* () {
+    const f = yield* setup()
+    yield* Effect.addFinalizer(() => Effect.sync(() => (trust = plain)))
+    const watch = yield* f.create({ action: { type: "shell", command: "exit 0" } })
+    yield* f.start
+    const stream = yield* f.opened
+    trust = { ...plain, state: "restricted", problem: { reason: "unreadable" } }
+    yield* f.event(stream.id, "one", "pending")
+    yield* f.settled(watch.id, (row) => row.lastOutput?.includes("Could not check") ?? false)
+    yield* f.automations.pause(watch.id)
+    expect(yield* f.cancelled).toBe(stream.id)
+    trust = plain
+    yield* TestClock.adjust("12 minutes")
+    expect(yield* f.automations.get(watch.id)).toMatchObject({ status: "paused", runCount: 0 })
   }),
 )
 

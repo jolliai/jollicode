@@ -30,6 +30,7 @@
   [36mapi[0m                Make a request to the running server
   [36mdebug[0m              Debugging and troubleshooting tools
   [36mauth[0m               manage integrations and credentials
+  [36mtrust[0m              Choose whether a project may run its own code on this computer
   [36mmcp[0m                Manage MCP (Model Context Protocol) servers
   [36mplugin[0m             Manage plugins
   [36mmodels[0m             List all available models

@@ -432,6 +432,11 @@ export const layer = Layer.effect(
               },
             )
           }
+          // Check this holder before borrowing a live connection. The shared slot has no owning project.
+          if (input.restricted && (yield* input.restricted)) {
+            yield* input.events.failed({ status: "failed", error: "Project configuration needs approval." }, false)
+            return yield* input.events.settled
+          }
           const selected = yield* input.select
           if (!unpoolable.has(selected.key) && (yield* join(selected))) return
           const target =

@@ -2522,6 +2522,50 @@ pub fn experimental_space_reset() -> Call<()> {
     Call::new("POST", "/api/experimental/space/reset".to_owned(), Reply::Empty, 204, &[400, 401])
 }
 
+/// `GET /api/experimental/project-trust` (`get`)
+pub fn experimental_project_trust_get(
+    input: &ExperimentalProjectTrustGetInput,
+) -> Call<ExperimentalProjectTrustGetOutput> {
+    let mut call = Call::new("GET", "/api/experimental/project-trust".to_owned(), Reply::Json, 200, &[400, 401, 404]);
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    call
+}
+
+/// `POST /api/experimental/project-trust` (`decide`)
+pub fn experimental_project_trust_decide(input: &ExperimentalProjectTrustDecideInput) -> Call<()> {
+    let mut call = Call::new(
+        "POST",
+        "/api/experimental/project-trust".to_owned(),
+        Reply::Empty,
+        204,
+        &[400, 401, 403, 404, 409, 503],
+    );
+    call.object();
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    call.field("fingerprint", &input.fingerprint);
+    call.field("decision", &input.decision);
+    call
+}
+
+/// `DELETE /api/experimental/project-trust` (`revoke`)
+pub fn experimental_project_trust_revoke(input: &ExperimentalProjectTrustRevokeInput) -> Call<()> {
+    let mut call = Call::new(
+        "DELETE",
+        "/api/experimental/project-trust".to_owned(),
+        Reply::Empty,
+        204,
+        &[400, 401, 403, 404, 503],
+    );
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    call
+}
+
 /// `GET /api/shell` (`list`)
 pub fn shell_list(input: &ShellListInput) -> Call<ShellListOutput> {
     let mut call = Call::new("GET", "/api/shell".to_owned(), Reply::Json, 200, &[400, 401, 404]);
@@ -4122,6 +4166,26 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
             .cast())
         })()),
         "experimental.space.reset" => Some((|| Ok(experimental_space_reset().cast()))()),
+        "experimental.projectTrust.get" => Some((|| {
+            Ok(experimental_project_trust_get(&ExperimentalProjectTrustGetInput {
+                location: field(input, "location")?,
+            })
+            .cast())
+        })()),
+        "experimental.projectTrust.decide" => Some((|| {
+            Ok(experimental_project_trust_decide(&ExperimentalProjectTrustDecideInput {
+                location: field(input, "location")?,
+                fingerprint: field(input, "fingerprint")?,
+                decision: field(input, "decision")?,
+            })
+            .cast())
+        })()),
+        "experimental.projectTrust.revoke" => Some((|| {
+            Ok(experimental_project_trust_revoke(&ExperimentalProjectTrustRevokeInput {
+                location: field(input, "location")?,
+            })
+            .cast())
+        })()),
         "shell.list" => Some((|| Ok(shell_list(&ShellListInput { location: field(input, "location")? }).cast()))()),
         "shell.create" => Some((|| {
             Ok(shell_create(&ShellCreateInput {

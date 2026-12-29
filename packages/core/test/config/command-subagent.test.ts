@@ -1,3 +1,4 @@
+import { approvedProject } from "../fixture/project-trust"
 import { describe, expect } from "bun:test"
 import path from "path"
 import { Effect, Layer } from "effect"
@@ -27,6 +28,7 @@ const it = testEffect(
     llmLayer,
     AppNodeBuilder.build(LayerNode.group([Session.node, LocationServiceMap.node]), [
       Global.node.replace(tempGlobalLayer),
+      approvedProject,
       offlineModels,
       Watcher.node.replace(Watcher.configured({ enabled: false })),
       LayerNodePlatform.llmClient.replace(llmLayer),

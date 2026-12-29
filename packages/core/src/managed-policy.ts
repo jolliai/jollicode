@@ -1,6 +1,7 @@
 export * as ManagedPolicy from "./managed-policy.js"
 
 import { Document, type Entry } from "@opencode/schema/config"
+import { ConfigTrust } from "./config/trust.js"
 import { ConfigIntegration } from "./config/integration.js"
 import { Wildcard } from "./util/wildcard.js"
 import { ConfigPolicy } from "@opencode/schema/config/policy"
@@ -14,6 +15,7 @@ export function statements(entries: readonly Entry[]) {
     .flatMap((entry) =>
       (entry.info.policies ?? []).map((policy) => ({
         ...policy,
+        ...(ConfigTrust.limited.has(entry) && { limited: entry }),
         // An integration document's policies are those of the organization behind its connection.
         message:
           entry instanceof ConfigIntegration.Document ? blocked(entry.organization) : "Blocked by configuration policy",
@@ -27,11 +29,19 @@ function blocked(organization: string | undefined) {
 
 /** The statement deciding `action` on `resource`: the last match, since statements are earliest-loaded last. */
 export function match<Policy extends ConfigPolicy.Info>(
-  policies: readonly Policy[],
+  policies: readonly (Policy & { limited?: Document })[],
   action: ConfigPolicy.Action,
   resource: string,
+  matches: (resource: string, pattern: string) => boolean = Wildcard.match,
 ) {
-  return policies.findLast((policy) => policy.action === action && Wildcard.match(resource, policy.resource))
+  // A restricted document's last matching allow cancels only that document's own restrictions.
+  const allowed = new Set<Document>()
+  return policies.findLast((policy) => {
+    if (policy.action !== action || !matches(resource, policy.resource)) return false
+    if (!policy.limited) return true
+    if (policy.effect === "allow") allowed.add(policy.limited)
+    return !allowed.has(policy.limited)
+  })
 }
 
 export function decision(policies: readonly ConfigPolicy.Info[], action: ConfigPolicy.Action, resource: string) {

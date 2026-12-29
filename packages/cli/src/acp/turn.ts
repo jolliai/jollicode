@@ -402,6 +402,9 @@ export const make = Effect.fnUntraced(function* (input: {
   // Forked uninterruptible: interruption lands only in `execute` and the last check in `settle`, so a response follows.
   const run = Effect.fn("cli.acp.turn.run")(function* (params: PromptRequest) {
     const attached = yield* input.sessions.require(params.sessionId)
+    const trust = yield* ACPClient.refreshTrust(input.client, attached.cwd)
+    // The event stream may still carry the old command list when the reopen request completes.
+    if (trust === "reopened") yield* input.catalog.reload(attached.cwd)
     yield* input.sessions.restoreMcp(attached)
     const prompt = yield* ACPPrompt.prepare(yield* input.catalog.get(attached.cwd), params.prompt)
     const capabilities = yield* Ref.get(input.capabilities)

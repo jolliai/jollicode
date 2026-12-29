@@ -6,6 +6,22 @@ import { writePluginConfig } from "../src/commands/handlers/plugin/add"
 import { isolatedEnv } from "./fixture/environment"
 import { tmpdir } from "./fixture/tmpdir"
 
+test("mcp add says that a project server still needs approval", async () => {
+  await using home = await tmpdir()
+  const cli = Bun.spawn(
+    [
+      process.execPath,
+      `--config=${path.join(import.meta.dir, "../bunfig.toml")}`,
+      "run",
+      path.join(import.meta.dir, "../src/index.ts"),
+      ...["mcp", "add", "example", "--url", "https://example.com/mcp"],
+    ],
+    { cwd: home.path, env: isolatedEnv(home.path), stdout: "pipe", stderr: "pipe" },
+  )
+  expect(await new Response(cli.stdout).text()).toContain("Run jollicode trust")
+  expect(await cli.exited).toBe(0)
+})
+
 test("mcp add --global writes to the existing legacy configuration", async () => {
   await using home = await tmpdir()
   const directory = path.join(home.path, "config")

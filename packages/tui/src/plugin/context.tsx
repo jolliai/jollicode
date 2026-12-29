@@ -1,4 +1,4 @@
-import type { PluginInfo } from "@opencode/client"
+import type { OpenCodeClient, PluginInfo } from "@opencode/client"
 import type { Plugin } from "@opencode/plugin/tui"
 import type { MarkdownCodeBlockRenderer, MarkdownOptions } from "@opentui/core"
 import {
@@ -29,7 +29,7 @@ import { useData } from "../context/data"
 import { errorMessage } from "../util/error"
 import { createPluginContext, usePluginHost, type Dispose, type RegisteredSlot, type SlotRender } from "./api"
 import { createSourceWatcher } from "./watch"
-import { discoverPluginTargets, localSource, mergePluginTargets } from "./discovery"
+import { discoverPluginTargets, localSource, mergePluginTargets, type LocalPlugins } from "./discovery"
 import { createPluginSources } from "./source"
 import { isMissingPath } from "../util/config-directories"
 import { createMarkdownRenderer } from "./markdown"
@@ -85,7 +85,9 @@ type Trace = <T>(stage: string, tags: LogTags, task: () => Promise<T>) => Promis
 
 const PluginContext = createContext<Value>()
 
-export function PluginProvider(props: ParentProps<{ packages: PackageSource; directories: string[] }>) {
+export function PluginProvider(
+  props: ParentProps<{ packages: PackageSource; local: (api: OpenCodeClient) => Promise<LocalPlugins> }>,
+) {
   const host = usePluginHost()
   const log = useLog({ component: "plugin" })
   const config = useConfig()
@@ -253,15 +255,19 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
   // local entrypoints (see watch.ts for the mechanics), debounced into a
   // serialized reconcile so bursts of events rebuild the generation once.
   let pending: ReturnType<typeof setTimeout> | undefined
-  const watcher = createSourceWatcher(() => {
+  let stopped = false
+  const schedule = (delay = 100) => {
     clearTimeout(pending)
+    if (stopped) return
     pending = setTimeout(() => {
       // Observe failures immediately: a plugin cleanup that throws would
       // otherwise surface as an unhandled rejection until the next trigger.
       void enqueue(reconcile).catch(() => undefined)
-    }, 100)
-  })
+    }, delay)
+  }
+  const watcher = createSourceWatcher(() => schedule())
   const stopWatching = () => {
+    stopped = true
     clearTimeout(pending)
     watcher.dispose()
   }
@@ -282,9 +288,14 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
     const id = ++reconciliationID
     const started = Date.now()
     log.info("plugin reconciliation started", { id })
+    // Ask before every load, also when a file changed: the change itself can be what the project is no longer trusted for.
+    const local: LocalPlugins = client.isolated
+      ? { directories: [], trusted: false, retry: false }
+      : await trace("trust", { reconciliation: id }, () => props.local(client.api))
+    if (local.retry) schedule(5_000)
     if (!client.isolated)
-      await trace("watch", { reconciliation: id, directories: props.directories }, () =>
-        Promise.all(props.directories.map(watcher.wait)).then(() => undefined),
+      await trace("watch", { reconciliation: id, directories: local.directories }, () =>
+        Promise.all(local.directories.map(watcher.wait)).then(() => undefined),
       )
     // Discovery admits TUI-only plugins while server inventory carries combined plugins.
     // Their overlap is intentional; explicit configuration remains the final authority.
@@ -294,19 +305,23 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
       : mergePluginTargets(
           [
             ...(
-              await trace("discover", { reconciliation: id, directories: props.directories }, () =>
-                discoverPluginTargets(props.directories),
+              await trace("discover", { reconciliation: id, directories: local.directories }, () =>
+                discoverPluginTargets(local.directories),
               )
             ).map((entry) => ({
               entry,
               install: true,
               optional: true,
             })),
-            ...serverTuiPlugins().map((plugin) => ({
-              entry: plugin.source.type === "package" ? plugin.source.target : plugin.source.path,
-              install: false,
-              optional: true,
-            })),
+            // The server can still list what it loaded before the project changed, and a project can name a plugin
+            // anywhere on the disk. So this also leaves out one that the user's own server configuration names by path.
+            ...serverTuiPlugins()
+              .filter((plugin) => local.trusted || plugin.source.type !== "local")
+              .map((plugin) => ({
+                entry: plugin.source.type === "package" ? plugin.source.target : plugin.source.path,
+                install: false,
+                optional: true,
+              })),
             ...configured,
           ],
           directory,
@@ -578,6 +593,11 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
   )
   onCleanup(client.event.on("plugin.updated", syncServerPlugins))
   onCleanup(client.event.on("server.connected", syncServerPlugins))
+  if (!client.isolated) {
+    onCleanup(client.event.on("experimental.projectTrust.updated", () => schedule()))
+    // Whatever answered before may have been another server, or none.
+    onCleanup(client.event.on("server.connected", () => schedule()))
+  }
   onMount(() => {
     let disposing: Promise<void> | undefined
     const dispose = () => {

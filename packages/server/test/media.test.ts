@@ -1,3 +1,4 @@
+import { approvedProject } from "../../core/test/fixture/project-trust"
 import { Database as Sqlite } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import fs from "node:fs/promises"
@@ -293,13 +294,16 @@ it.live("follows experimental.media_blob from the session's project config and s
         await fs.writeFile(path.join(project, "jollicode.json"), JSON.stringify({ experimental: { media_blob: true } }))
       })
       // The flag lives only in the project's config; the server's cwd and global config leave it off.
-      const handler = yield* ServerFetch.make({
-        app: { version: "test" },
-        database: { path: database },
-        config: { directory: global, project: true, claude: false },
-        models: { fetch: false },
-        fs: { filewatcher: false },
-      })
+      const handler = yield* ServerFetch.make(
+        {
+          app: { version: "test" },
+          database: { path: database },
+          config: { directory: global, project: true, claude: false },
+          models: { fetch: false },
+          fs: { filewatcher: false },
+        },
+        { overrides: [approvedProject] },
+      )
       const plain = client(handler)
       const opted = client(handler, "experimental-media-uri")
 

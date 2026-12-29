@@ -1,3 +1,4 @@
+import { approvedProject } from "./fixture/project-trust"
 import { describe, expect } from "bun:test"
 import path from "path"
 import { LanguageModel } from "@opencode/ai/effect"
@@ -176,6 +177,7 @@ const boot = (
       AppNodeBuilder.build(nodes, [
         Database.node.replace(Database.configured({ path: input.database })),
         Global.node.replace(Layer.succeedContext(input.global)),
+        approvedProject,
         offlineModels,
         PluginSupervisor.node.replace(pluginSupervisor),
         LayerNodePlatform.llmClient.replace(Layer.succeedContext(input.llm)),

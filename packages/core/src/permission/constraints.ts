@@ -9,6 +9,7 @@ import { Context, Effect, Layer, Scope } from "effect"
 import path from "node:path"
 import type { State } from "../state.js"
 import { Database } from "../database/database.js"
+import { ProjectTrust } from "../project/trust.js"
 import { Location } from "../location.js"
 import { JolliSessionGate } from "../plugin/jolli/session-gate.js"
 import { modelSwitchAction } from "../plugin/jolli/course-model-switch.js"
@@ -38,6 +39,8 @@ export type Execution =
       readonly file?: { readonly path: string; readonly offset?: number; readonly length?: number }
       /** Code Mode's HTTP extension checks the same Request again after ordinary permission, at send. */
       readonly codeModeHTTP?: true
+      /** Only the in-process opencode:// adapter supplies the calling workspace. */
+      readonly apiWorkspace?: string
     }
   | {
       readonly type: "file-write"
@@ -47,6 +50,8 @@ export type Execution =
     }
   | {
       readonly type: "shell"
+      /** Resolved by the shell tool before permission checks, never taken from model arguments. */
+      readonly environment?: string
       readonly command: string
       readonly program: string
       /** The working directory exactly as the model asked for it; absent when it gave none. */
@@ -123,6 +128,7 @@ const layer = Layer.effect(
     const location = yield* Location.Service
     const fs = yield* FSUtil.Service
     const managed = Isolation.managed(isolation)
+    const trust = yield* ProjectTrust.Service
     const callbacks = new Map<
       object,
       {
@@ -238,8 +244,21 @@ const layer = Layer.effect(
         // time (v1 #99 once-only approvals): configured and saved allow rules do not settle them and nothing is
         // remembered. The session's own writable roots outside the project (plans, tool output, memory) keep the
         // ordinary rules, as v1's built-in directories did.
-        const onceOnly: Constraint =
-          managed && (input.action === "shell" || input.action === "external_directory") && !(yield* builtIn(input))
+        // Workspace shells and the internal Code Mode API use normal permission policy.
+        // The API adapter separately enforces availability and same-user isolation.
+        const workspace =
+          location.workspaceID !== undefined &&
+          ((execution?.type === "shell" && execution.environment === location.workspaceID) ||
+            (execution?.type === "fetch" && execution.apiWorkspace === location.workspaceID))
+        const restricted = !managed && !workspace && input.action === "shell" && (yield* trust.restricted)
+        const onceOnly: Constraint = restricted
+          ? {
+              effect: confirmationChannel ? "interactive-required" : "mandatory-deny",
+              message:
+                "This project is restricted. Each shell command requires local approval. Run jollicode trust in the project directory to review it.",
+              key: "restricted-shell",
+            }
+          : managed && (input.action === "shell" || input.action === "external_directory") && !(yield* builtIn(input))
             ? confirmationChannel
               ? {
                   effect: "interactive-required",
@@ -375,6 +394,7 @@ export const node = makeLocationNode({
   layer,
   deps: [
     Database.node,
+    ProjectTrust.node,
     confirmationChannelNode,
     Isolation.node,
     ProtectedPaths.node,

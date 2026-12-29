@@ -4,6 +4,7 @@ import path from "node:path"
 import FastCheck from "fast-check"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { Integration } from "@opencode/core/integration"
+import { ConfigTrust } from "@opencode/core/config/trust"
 import { McpPool } from "@opencode/core/mcp/pool"
 import { isRecord } from "@opencode/util/record"
 import { Effect, Layer, Schema } from "effect"
@@ -95,6 +96,31 @@ describe("MCP pool keys", () => {
 })
 
 describe("MCP pool", () => {
+  it.live("checks trust independently for every holder of a pooled project server", () =>
+    Effect.gen(function* () {
+      const server = yield* serve({ era: "modern" })
+      const places = yield* world
+      let revoked = false
+      const a = yield* places.open({ directory: DIRECTORIES[0] })
+      const b = yield* places.open({ directory: DIRECTORIES[1] })
+      const setup = (restricted: Effect.Effect<boolean>) =>
+        ConfigTrust.guard(remote(server.url, { pool: true }), restricted)
+      yield* a.mcp.add("fixture", setup(Effect.sync(() => revoked)))
+      expect(yield* a.settled("fixture")).toEqual({ status: "connected" })
+      yield* b.mcp.add("fixture", setup(Effect.succeed(true)))
+      expect(yield* b.settled("fixture")).toMatchObject({ status: "failed" })
+      yield* b.mcp.add("fixture", setup(Effect.succeed(false)))
+      expect(yield* b.settled("fixture")).toEqual({ status: "connected" })
+      expect(server.seen.lists).toBe(1)
+      revoked = true
+      const call = { server: "fixture", name: "echo" }
+      expect(yield* Effect.isFailure(a.mcp.callTool(call))).toBe(true)
+      yield* a.close
+      expect(yield* b.mcp.callTool(call)).toMatchObject({ isError: false })
+      expect(server.seen.lists).toBe(1)
+    }),
+  )
+
   it.live("shares one connection among Locations that configure a server alike, however they configure it", () =>
     Effect.gen(function* () {
       const server = yield* serve({ era: "modern" })

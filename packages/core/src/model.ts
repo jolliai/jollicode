@@ -6,6 +6,7 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Bus } from "./bus.js"
 import { State } from "./state.js"
 import { Location } from "./location.js"
+import { ConfigTrust } from "./config/trust.js"
 import { freeze } from "immer"
 import { AISDKNative } from "./aisdk-native.js"
 
@@ -221,6 +222,10 @@ const layer = Layer.effect(
                     headers: Provider.mergeHeaders(provider?.headers, model.headers),
                     body: Provider.mergeOverlay(provider?.body, model.body),
                   } satisfies Info
+                  ConfigTrust.guard(
+                    value,
+                    ConfigTrust.restriction(model) ?? (provider && ConfigTrust.restriction(provider)),
+                  )
                   merged.set(model, { provider, model: value })
                   return [id, value]
                 }),

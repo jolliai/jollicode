@@ -1,3 +1,4 @@
+import { approvedProject } from "./fixture/project-trust"
 import fs from "fs/promises"
 import { realpathSync, watch } from "node:fs"
 import os from "os"
@@ -176,6 +177,7 @@ const daemonReplacements = [
   SessionExecution.node.replace(executionNode),
   Permission.node.replace(permission),
   Global.node.replace(tempGlobalLayer),
+  approvedProject,
   offlineModels,
 ] satisfies LayerNode.Replacements
 // Most suites spawn commands from the server, so CI starts no daemon for them; `parity` runs a subset on both.

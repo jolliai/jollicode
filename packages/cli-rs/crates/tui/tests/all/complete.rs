@@ -150,8 +150,8 @@ fn slash_lists_commands_and_enter_runs_one_without_arguments() {
 /// Commands absent from this fixture's session route. `/speed` needs a model with other speeds
 /// (`models::a_speed_switches_the_model_and_shows_beside_its_name`); `/find` needs the `session-find`
 /// experiment (`find::session_find_is_gated_by_experiment_and_opens_via_keybinds_and_slash`). `/assignments`
-/// needs the local interactive transport, which `opencode-native` does not have
-/// (parity/deviations/jolli-course-assignments.md). `/course`, `/assistant` and `/logout` belong to the builtin
+/// and `/trust` need the local interactive transport, which `opencode-native` does not have
+/// (parity/deviations/jolli-course-assignments.md, jolli-project-trust.md). `/course`, `/assistant` and `/logout` belong to the builtin
 /// `jolli.tui` plugin, which `opencode-native` does not run (parity/deviations/jolli-tui-plugin.md).
 const SLASH_ELSEWHERE: &[&str] = &[
     "restart",
@@ -162,6 +162,7 @@ const SLASH_ELSEWHERE: &[&str] = &[
     "speed",
     "find",
     "assignments",
+    "trust",
     "course",
     "assistant",
     "logout",

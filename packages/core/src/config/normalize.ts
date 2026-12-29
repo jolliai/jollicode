@@ -870,7 +870,7 @@ function conflict(path: string[], diagnostics: Diagnostic[]) {
   diagnostics.push({ kind: "conflict", path, message: "retained native value over legacy value" })
 }
 
-function isDirectLegacyMcp(value: unknown) {
+export function isDirectLegacyMcp(value: unknown) {
   return isRecord(value) && (value.type === "local" || value.type === "remote")
 }
 

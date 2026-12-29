@@ -3,9 +3,8 @@ export * as ConfigVariable from "./variable.js"
 import os from "os"
 import path from "path"
 import { Effect } from "effect"
-import { type ParseError, parse } from "jsonc-parser"
+import { ConfigSubstitution } from "./substitution.js"
 import { FSUtil } from "@opencode/util/fs-util"
-import { BrandEnv } from "@opencode/util/brand-env"
 import { Isolation } from "../isolation.js"
 import { ProtectedPaths } from "../isolation/paths.js"
 import { ProtectedFile } from "../isolation/file.js"
@@ -34,14 +33,11 @@ export const substitute = Effect.fn("ConfigVariable.substitute")(function* (inpu
   const isolation = yield* Isolation.Service
   const blocked = new Set<string>()
   const env = (escape: boolean) =>
-    input.text.replace(/\{env:([^}]+)\}/g, (_, name: string) => {
-      if (isolation.active() && !input.trusted && BrandEnv.isSensitive(name)) {
-        blocked.add(name)
-        return ""
-      }
-      const value = (input.env?.[name] ?? process.env[name]) || ""
-      return escape ? JSON.stringify(value).slice(1, -1) : value
-    })
+    ConfigSubstitution.environment(
+      input.text,
+      (name) => ConfigSubstitution.value(name, input.env, isolation.active() && !input.trusted, blocked),
+      escape,
+    )
   // Escape only when raw values break the JSON (e.g. Windows paths), so configs that parse today keep their meaning.
   const raw = yield* substituteFiles(input, env(false))
   yield* Effect.forEach(blocked, (variable) =>
@@ -50,9 +46,7 @@ export const substitute = Effect.fn("ConfigVariable.substitute")(function* (inpu
       variable,
     }),
   )
-  const errors: ParseError[] = []
-  if (input.text.includes("{env:")) parse(raw, errors, { allowTrailingComma: true })
-  if (!errors.length) return raw
+  if (!ConfigSubstitution.needsEscape(input.text, raw)) return raw
   return yield* substituteFiles(input, env(true))
 })
 

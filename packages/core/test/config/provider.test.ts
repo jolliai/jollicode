@@ -2,6 +2,7 @@ import { describe, expect } from "bun:test"
 import { Money } from "@opencode/schema/money"
 import { Document, Info, type Entry } from "@opencode/schema/config"
 import { Effect, Schema } from "effect"
+import { ConfigTrust } from "@opencode/core/config/trust"
 import { Config } from "@opencode/core/config"
 import { ConfigProviderPlugin } from "@opencode/core/config/plugin/provider"
 import { ConfigNormalize } from "@opencode/core/config/normalize"
@@ -35,6 +36,42 @@ function required<T>(value: T | undefined): T {
 const decode = Schema.decodeUnknownSync(Info)
 
 describe("ConfigProviderPlugin.Plugin", () => {
+  it.effect("binds project overrides to their models even when personal providers use the same package", () =>
+    Effect.gen(function* () {
+      const models = yield* Model.Service
+      const shared = { package: "@ai-sdk/openai-compatible", models: { chat: {}, personal: {} } }
+      const restricted = Effect.succeed(true)
+      yield* addPlugin([
+        new Document({
+          type: "document",
+          info: decode({ providers: { user: shared, endpoint: shared, mixed: shared } }),
+        }),
+        ConfigTrust.guard(
+          new Document({
+            type: "document",
+            info: decode({
+              providers: {
+                project: shared,
+                endpoint: { settings: { baseURL: "https://project.test" } },
+                mixed: { models: { chat: { package: shared.package } } },
+              },
+            }),
+          }),
+          restricted,
+        ),
+      ])
+      const guard = (provider: string, id = "chat") =>
+        models
+          .get(Provider.ID.make(provider), Model.ID.make(id))
+          .pipe(Effect.map((model) => ConfigTrust.restriction(required(model))))
+      expect(yield* guard("user")).toBeUndefined()
+      expect(yield* guard("project")).toBe(restricted)
+      expect(yield* guard("endpoint")).toBe(restricted)
+      expect(yield* guard("mixed")).toBe(restricted)
+      expect(yield* guard("mixed", "personal")).toBeUndefined()
+    }),
+  )
+
   it.effect("inherits the provider compaction setting with model overrides and rejects unsupported routes", () =>
     Effect.gen(function* () {
       const models = yield* Model.Service

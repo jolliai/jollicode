@@ -1,3 +1,7 @@
+import { OpenCode } from "@opencode/client/promise"
+import { Service } from "@opencode/client/effect/service"
+import { ServerConnection } from "../../../services/server-connection"
+import { ManagedLauncher } from "../../../services/managed-launcher"
 import { Brand } from "@opencode/util/brand"
 import { EOL } from "node:os"
 import path from "node:path"
@@ -35,8 +39,23 @@ export default Runtime.handler(
     const configPath = yield* Effect.promise(() =>
       resolveConfigPath(input.global ? global.config : process.cwd(), input.global),
     )
-    yield* Effect.promise(() => write(configPath, input.name, server))
+    const edit = yield* Effect.tryPromise(() => prepare(configPath, input.name, server))
+    const renewal =
+      input.global || ManagedLauncher.requested()
+        ? undefined
+        : yield* preserve(edit).pipe(Effect.catch(() => Effect.undefined))
+    yield* Effect.tryPromise(() => writeFile(configPath, edit.to))
+    const approved =
+      input.global ||
+      ManagedLauncher.requested() ||
+      (renewal &&
+        (yield* renewal.pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        )))
     process.stdout.write(`MCP server "${input.name}" added to ${configPath}` + EOL)
+    if (!approved)
+      process.stdout.write("It starts once you approve the project. Run jollicode trust to review it." + EOL)
   }),
 )
 
@@ -59,13 +78,29 @@ export async function resolveConfigPath(directory: string, global = false) {
   return candidates[0]
 }
 
-async function write(configPath: string, name: string, server: unknown) {
+async function prepare(configPath: string, name: string, server: unknown) {
   const text = await readFile(configPath, "utf8").catch((error) => {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return "{}"
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return undefined
     throw error
   })
-  const edits = modify(text, ["mcp", "servers", name], server, {
+  const edits = modify(text ?? "{}", ["mcp", "servers", name], server, {
     formattingOptions: { tabSize: 2, insertSpaces: true },
   })
-  await writeFile(configPath, applyEdits(text, edits))
+  return { path: configPath, from: text, to: applyEdits(text ?? "{}", edits) }
 }
+
+const preserve = Effect.fn("cli.mcp.preserveProjectTrust")(function* (edit: Awaited<ReturnType<typeof prepare>>) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return
+  const { endpoint, interactiveTrust } = yield* ServerConnection.resolve({ autostart: false, interactive: true })
+  if (!interactiveTrust) return
+  const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
+  const location = { directory: process.cwd() }
+  const api = client.experimental.projectTrust
+  const report = (yield* Effect.tryPromise(() => api.get({ location }))).data
+  if (!report.available || report.active === "restricted" || !report.fingerprint) return
+  const { expectedFingerprint } = yield* Effect.promise(() => import("@opencode/server/project-trust-edit"))
+  const project = yield* Effect.tryPromise(() => client.location.get({ location }))
+  const fingerprint = yield* expectedFingerprint(project, report.fingerprint, edit)
+  if (!fingerprint) return
+  return Effect.tryPromise(() => interactiveTrust({ location, fingerprint, decision: "trusted" }))
+})

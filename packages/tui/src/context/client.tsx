@@ -39,6 +39,7 @@ export const {
     interactivePrompt?: OpenCodeClient["session"]["prompt"]
     interactiveCommand?: OpenCodeClient["session"]["command"]
     interactivePermissionReply?: OpenCodeClient["permission"]["reply"]
+    interactiveTrust?: OpenCodeClient["experimental"]["projectTrust"]["decide"]
     interactiveFormReply?: OpenCodeClient["session"]["form"]["reply"]
     interactiveCourseTask?: InteractiveCourseTask
   }) => {
@@ -111,6 +112,7 @@ export const {
       interactivePrompt: props.interactivePrompt,
       interactiveCommand: props.interactiveCommand,
       interactivePermissionReply: props.interactivePermissionReply,
+      interactiveTrust: props.interactiveTrust,
       interactiveFormReply: props.interactiveFormReply,
       interactiveCourseTask: props.interactiveCourseTask,
       // JOLLI: extension points filled by builtin feature plugins; see host-extension.tsx.

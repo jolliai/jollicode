@@ -1,5 +1,6 @@
 export * as ConfigMcpPlugin from "./mcp.js"
 
+import { ConfigTrust } from "../trust.js"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Document, type Entry } from "@opencode/schema/config"
 import type { ServerConfig } from "@opencode/schema/mcp"
@@ -43,15 +44,26 @@ export const register = Effect.fn("ConfigMCPPlugin.register")(function* (
       {},
       ...documents.flatMap((entry) => (entry.info.mcp?.timeout ? [entry.info.mcp.timeout] : [])),
     )
-    const servers = new Map<string, ServerConfig>()
-    for (const document of documents) {
-      for (const [name, server] of Object.entries(document.info.mcp?.servers ?? {})) {
-        servers.set(name, server)
-      }
-    }
-    for (const [name, server] of servers) {
+    for (const [name, server] of servers(documents)) {
       if (editor.get(name)) continue
-      editor.set(name, { ...server, timeout: { ...timeout, ...server.timeout } })
+      editor.set(
+        name,
+        ConfigTrust.guard({ ...server, timeout: { ...timeout, ...server.timeout } }, ConfigTrust.restriction(server)),
+      )
     }
   })
 })
+
+export function servers(documents: readonly Document[]) {
+  const result = new Map<string, ServerConfig>()
+  for (const document of documents) {
+    if (document instanceof ConfigTrust.RestrictedDocument) {
+      for (const name of document.disabledMcp) result.delete(name)
+      continue
+    }
+    for (const [name, server] of Object.entries(document.info.mcp?.servers ?? {})) {
+      result.set(name, ConfigTrust.guard(server, ConfigTrust.restriction(document)))
+    }
+  }
+  return result
+}

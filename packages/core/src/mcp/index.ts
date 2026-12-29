@@ -1,5 +1,6 @@
 export * as Mcp from "./index.js"
 
+import { ConfigTrust } from "../config/trust.js"
 import { Mcp } from "@opencode/schema/mcp"
 import { McpEvent } from "@opencode/schema/mcp-event"
 import { ephemeral } from "@opencode/schema/event"
@@ -147,6 +148,8 @@ type ServerEntry = {
   // Set when a remote server is registered as an OAuth integration; the credential lives in the global store.
   integrationID?: Integration.ID
   registration?: State.Registration
+  // The last start was refused because the project's configuration was not approved, or could not be checked.
+  blocked?: boolean
 }
 
 // Only a remote server whose config parsed can sign in.
@@ -293,7 +296,8 @@ export type Editor = {
   remove: (server: ServerName | string) => void
 }
 
-const cloneConfig = (config: Mcp.ServerConfig) => structuredClone(config) as Types.DeepMutable<Mcp.ServerConfig>
+const cloneConfig = (config: Mcp.ServerConfig) =>
+  ConfigTrust.guard(structuredClone(config) as Types.DeepMutable<Mcp.ServerConfig>, ConfigTrust.restriction(config))
 
 export interface Interface extends State.Transformable<Editor> {
   readonly servers: () => Effect.Effect<ServerInfo[]>
@@ -433,6 +437,8 @@ export type EventUpdate =
       readonly type: "event"
       readonly event: Extract<McpClient.EventMessage, { type: "event" }>
       readonly position: EventPosition
+      /** When it arrived here. `event.timestamp` is the server's, and can be when something happened long ago. */
+      readonly received: number
       /** Events before this one may have been missed. */
       readonly truncated?: true
     }
@@ -474,7 +480,8 @@ export const followEvents = (
           ),
         ),
       ).pipe(
-        Stream.tap((message) => {
+        Stream.mapEffect((message) => Effect.map(Clock.currentTimeMillis, (received) => ({ message, received }))),
+        Stream.tap(({ message, received }) => {
           if (message.type === "error")
             return Effect.logWarning("mcp event stream error", { server, name: input.name, code: message.error.code })
           // A cursor is kept and sent back on every reopen, so a server can't make it arbitrarily large.
@@ -495,13 +502,14 @@ export const followEvents = (
             type: "event" as const,
             event: message,
             position,
+            received,
             ...(gap ? { truncated: true as const } : {}),
           }
           gap = false
           return Queue.offer(queue, update)
         }),
         // Stream.retry resets on output. Only a confirmed open resets the delay, not a failed attempt.
-        Stream.filter((message) => message.type === "active"),
+        Stream.filter(({ message }) => message.type === "active"),
         Stream.concat(Stream.fail(new Error(`MCP server ${server} closed the event stream`))),
         Stream.tapError((error) => (isEnded(error) ? Effect.void : Queue.offer(queue, { type: "pending" }))),
         Stream.retry(
@@ -699,7 +707,8 @@ export const layer = (options?: Options) =>
       const connected = Effect.fnUntraced(function* (name: ServerName) {
         const entry = yield* requireServer(name)
         yield* entry.startup.await
-        return { entry, client: entry.connection.client }
+        const restricted = ConfigTrust.restriction(entry.config)
+        return { entry, client: restricted && (yield* restricted) ? undefined : entry.connection.client }
       })
 
       // The credential one start connects with: the integration's latest, or none. Read it once per start and
@@ -801,11 +810,19 @@ export const layer = (options?: Options) =>
 
       const makeEntry = (name: ServerName, config: Mcp.ServerConfig, started: number): ServerEntry => {
         // Local servers run on this Location's execution plane, so only Locations on the host share them.
+        const restricted = ConfigTrust.restriction(config)
         const pooled =
           config.pool === true &&
           config.protocol !== "legacy" &&
           (config.type === "remote" || environment.local === true)
         const base: Omit<McpConnection.Input, "endpointLoads" | "shared" | "spec"> = {
+          restricted:
+            restricted &&
+            Effect.tap(restricted, (blocked) =>
+              Effect.sync(() => {
+                entry.blocked = blocked
+              }),
+            ),
           authProvider: Effect.suspend(() =>
             selectCredential(entry).pipe(Effect.flatMap((credential) => connectProvider(name, entry, credential))),
           ),
@@ -1143,7 +1160,14 @@ export const layer = (options?: Options) =>
 
         for (const [name, entry] of entries) {
           const updated = servers.get(name)
-          if (isDeepStrictEqual(entry.config, updated)) continue
+          // A check that failed for a moment leaves the same config behind. Start the server that it kept from running.
+          if (
+            updated &&
+            !(entry.blocked && entry.phase._tag === "Failed") &&
+            ConfigTrust.restriction(entry.config) === ConfigTrust.restriction(updated) &&
+            isDeepStrictEqual(entry.config, updated)
+          )
+            continue
           yield* (updated ? replaceServer(name, updated) : removeServer(name, entry)).pipe(locks.withLock(name))
         }
         for (const [name, updated] of servers) {

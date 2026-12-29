@@ -108,6 +108,25 @@ describe("location services", () => {
     }),
   )
 
+  it.live("selectively reloads private instances without opening a default or touching another project", () =>
+    Effect.gen(function* () {
+      const ref = yield* locationAt()
+      const other = yield* locationAt()
+      const fixture = host()
+      const locations = Context.get(yield* Layer.build(fixture.layer), LocationServiceMap.Service)
+      const privates = yield* register(locations, plain)
+      yield* boot(privates.get(ref, "a"))
+      yield* boot(privates.get(ref, "b"))
+      yield* boot(locations.get(other))
+      yield* locations.reloadMatching((item) => item.directory === ref.directory)
+      expect(fixture.state).toEqual({ opened: 5, closed: 2 })
+      expect(yield* privates.has(ref, "a")).toBe(true)
+      expect(yield* privates.has(ref, "b")).toBe(true)
+      expect((yield* locations.contextEffectOption(ref))._tag).toBe("None")
+      expect(yield* locations.has(other)).toBe(true)
+    }),
+  )
+
   it.live("detaches a private build invalidated while it is still configuring", () =>
     Effect.gen(function* () {
       const ref = yield* locationAt()

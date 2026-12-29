@@ -9,6 +9,7 @@ import { OpenCode, type OpenCodeClient, type SessionInfo } from "@opencode/clien
 import { Global } from "@opencode/util/global"
 import { noTimeoutFetch } from "@opencode/util/no-timeout-fetch"
 import { readIsolation } from "./isolation"
+import { localPlugins } from "./project-trust"
 import { ClipboardProvider, useClipboard } from "./context/clipboard"
 import { LogProvider, type LogSink } from "./context/log"
 import { ExitProvider, useExit } from "./context/exit"
@@ -70,6 +71,7 @@ import { DialogModel } from "./component/dialog-model"
 import { useConnected } from "./component/use-connected"
 import { DialogMcp } from "./component/dialog-mcp"
 import { DialogUsage } from "./component/usage"
+import { useTrustPrompt } from "./component/dialog-trust"
 import { DialogStatus } from "./component/dialog-status"
 import { DialogConfig } from "./component/dialog-config"
 import { DialogDebug } from "./component/dialog-debug"
@@ -102,7 +104,6 @@ import { Config, ConfigProvider, useConfig } from "./config"
 import { newSessionLocation } from "./config/new-session-location"
 import { UpdateNotificationProvider, useUpdateNotification, type UpdateSource } from "./context/update-notification"
 import { PluginProvider, usePlugin, type PackageSource } from "./plugin/context"
-import { localPluginDirectories } from "./plugin/discovery"
 import { PluginRoute, Slot } from "./plugin/render"
 import { CommandPaletteDialog } from "./component/command-palette"
 import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "./context/keymap"
@@ -198,6 +199,7 @@ export type TuiInput = {
     interactivePrompt?: OpenCodeClient["session"]["prompt"]
     interactiveCommand?: OpenCodeClient["session"]["command"]
     interactivePermissionReply?: OpenCodeClient["permission"]["reply"]
+    interactiveTrust?: OpenCodeClient["experimental"]["projectTrust"]["decide"]
     interactiveFormReply?: OpenCodeClient["session"]["form"]["reply"]
     interactiveCourseTask?: InteractiveCourseTask
     local?: boolean
@@ -245,9 +247,9 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
     Effect.catch(() => Effect.tryPromise(() => api.location.get())),
   )
   const directory = location.directory
-  const pluginDirectories = isolation
-    ? []
-    : yield* Effect.promise(() => localPluginDirectories(process.cwd(), global.config))
+  const cwd = process.cwd()
+  // Only a service on this computer has a local channel, and can answer for the files here.
+  const plugins = (api: OpenCodeClient) => localPlugins(input.server.interactiveTrust && api, cwd, global.config)
   const handoff = input.terminalHandoff ? yield* Effect.promise(input.terminalHandoff) : undefined
   const managed = input.server.service
   const service = managed
@@ -435,6 +437,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                               interactivePrompt={input.server.interactivePrompt}
                                               interactiveCommand={input.server.interactiveCommand}
                                               interactivePermissionReply={input.server.interactivePermissionReply}
+                                              interactiveTrust={input.server.interactiveTrust}
                                               interactiveFormReply={input.server.interactiveFormReply}
                                               interactiveCourseTask={input.server.interactiveCourseTask}
                                               url={input.server.endpoint.url}
@@ -466,7 +469,7 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
                                                                             <PanelProvider>
                                                                               <PluginProvider
                                                                                 packages={input.packages}
-                                                                                directories={pluginDirectories}
+                                                                                local={plugins}
                                                                               >
                                                                                 <App />
                                                                               </PluginProvider>
@@ -805,6 +808,7 @@ function App() {
 
   const connected = useConnected()
   const hostExtension = useHostExtension()
+  const trust = useTrustPrompt()
   const appCommands = createMemo(() =>
     [
       {
@@ -1130,6 +1134,17 @@ function App() {
         },
         category: "System",
       },
+      ...(trust.info()?.available
+        ? [
+            {
+              name: "project.trust",
+              title: trust.info()?.active === "restricted" ? "Project trust (restricted)" : "Project trust",
+              slash: { name: "trust" },
+              run: () => trust.open(),
+              category: "System",
+            },
+          ]
+        : []),
       {
         name: "opencode.status",
         title: "View status",

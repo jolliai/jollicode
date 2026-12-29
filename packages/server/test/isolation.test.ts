@@ -11,6 +11,7 @@ import { AbsolutePath } from "@opencode/schema/schema"
 import { Global } from "@opencode/util/global"
 import { Context, Effect } from "effect"
 import { withEnv } from "../../core/test/fixture/env"
+import { approvedProject } from "../../core/test/fixture/project-trust"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { serveRoutes } from "./fixture/routes"
@@ -95,7 +96,7 @@ it.live("requires restart for a Jolli feature enabled after a non-isolated serve
         fs: { filewatcher: false },
         models: { fetch: false },
       } as const
-      const routes = yield* serveRoutes(options, [globals])
+      const routes = yield* serveRoutes(options, [globals, approvedProject])
       const isolation = Context.get(routes.context, Isolation.Service)
       expect(isolation.active()).toBe(false)
       const project = path.join(directory.path, "late-project")
@@ -117,7 +118,10 @@ it.live("requires restart for a Jolli feature enabled after a non-isolated serve
         new Error(Isolation.restartMessage),
       )
       expect(isolation.active()).toBe(false)
-      const restarted = Context.get((yield* serveRoutes(options, [globals])).context, Isolation.Service)
+      const restarted = Context.get(
+        (yield* serveRoutes(options, [globals, approvedProject])).context,
+        Isolation.Service,
+      )
       expect(restarted.active()).toBe(true)
       expect(restarted.reason()).toContain("restart-requested")
     }).pipe(Effect.provideService(Flag.Overrides, undefined)),

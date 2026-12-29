@@ -5,7 +5,7 @@ import { expect } from "bun:test"
 import { Effect } from "effect"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
-import { startServer } from "./fixture/server"
+import { approveProject, startServer } from "./fixture/server"
 import { OpenCode } from "@opencode/client"
 import { initRepo } from "../../core/test/fixture/git"
 
@@ -241,6 +241,7 @@ it.live(
         )
       })
       const server = yield* startServer(config)
+      yield* approveProject(server, nested)
       const api = OpenCode.make({ baseUrl: server.base, headers: server.headers })
       yield* Effect.promise(async () => {
         const a = await api.session.create({ location: { directory: nested } })
@@ -319,6 +320,7 @@ it.live(
         )
       })
       const server = yield* startServer(path.join(tmp.path, "config"))
+      yield* approveProject(server, source)
       const api = OpenCode.make({ baseUrl: server.base, headers: server.headers })
       yield* Effect.promise(async () => {
         const session = await api.session.create({ location: { directory: source } })

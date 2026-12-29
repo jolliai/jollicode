@@ -1,3 +1,4 @@
+import { Config } from "@opencode/core/config"
 import { expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { Credential } from "@opencode/core/credential"
@@ -28,6 +29,7 @@ for (const pkg of ["@opencode/ai/providers/openai-compatible", "@ai-sdk/openai-c
   }
   const it = testEffect(
     ModelResolver.layer.pipe(
+      Layer.provide(Config.testLayer()),
       Layer.provide(Layer.mock(Provider.Service, { get: () => Effect.succeed(provider) })),
       Layer.provide(Layer.mock(Model.Service, { available: () => Effect.succeed([model]) })),
       Layer.provide(Layer.mock(Npm.Service, {})),

@@ -38,6 +38,7 @@ export type Mode = "default" | "service" | "stdio"
 
 export type Options = {
   readonly mode: Mode
+  readonly trustFingerprint?: string
   readonly hostname?: string
   readonly port?: number
   readonly cors?: readonly string[]
@@ -109,6 +110,11 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           ),
         )
   const global = yield* Global.Service
+  if (options.trustFingerprint === "")
+    yield* Effect.logWarning("--trust-fingerprint is empty, so it approves nothing. Check the variable that sets it.")
+  const projectApproval = options.trustFingerprint
+    ? { directory: process.cwd(), fingerprint: options.trustFingerprint }
+    : undefined
   // A sandbox may deny $HOME; the service then keeps the cwd it was launched from.
   if (options.mode === "service")
     yield* Effect.try(() => process.chdir(global.home)).pipe(
@@ -217,6 +223,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           },
           config: {
             directory: BrandEnv.get("CONFIG_DIR"),
+            projectApproval,
             project: !truthy(BrandEnv.get(["CONFIG_PROJECT_DISABLE", "DISABLE_PROJECT_CONFIG"])),
             // Config reads .claude only for skills; CLAUDE.md is gated under instructions.
             claude: !(

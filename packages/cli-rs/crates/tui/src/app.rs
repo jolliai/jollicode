@@ -1123,7 +1123,8 @@ mod tests {
             }
         }
         // `opencode-native` has no local interactive transport for course tasks (parity/deviations/jolli-course-assignments.md).
-        names.retain(|name| name != "jolli.assignments");
+        // It cannot answer the project trust question for the same reason (parity/deviations/jolli-project-trust.md).
+        names.retain(|name| name != "jolli.assignments" && name != "project.trust");
         assert_eq!(app_commands(), names);
     }
 

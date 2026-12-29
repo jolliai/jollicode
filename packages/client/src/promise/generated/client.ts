@@ -401,6 +401,12 @@ import type {
   ExperimentalSpaceUnsubscribeInput,
   ExperimentalSpaceUnsubscribeOutput,
   ExperimentalSpaceResetOutput,
+  ExperimentalProjectTrustGetInput,
+  ExperimentalProjectTrustGetOutput,
+  ExperimentalProjectTrustDecideInput,
+  ExperimentalProjectTrustDecideOutput,
+  ExperimentalProjectTrustRevokeInput,
+  ExperimentalProjectTrustRevokeOutput,
   ShellListInput,
   ShellListOutput,
   ShellCreateInput,
@@ -2725,6 +2731,45 @@ export function make(options: ClientOptions) {
               path: `/api/experimental/space/reset`,
               successStatus: 204,
               declaredStatuses: [400, 401],
+              empty: true,
+            },
+            requestOptions,
+          ),
+      },
+      projectTrust: {
+        get: (input?: ExperimentalProjectTrustGetInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalProjectTrustGetOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/project-trust`,
+              query: { location: input?.["location"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        decide: (input: ExperimentalProjectTrustDecideInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalProjectTrustDecideOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/project-trust`,
+              query: { location: input["location"] },
+              body: { fingerprint: input["fingerprint"], decision: input["decision"] },
+              successStatus: 204,
+              declaredStatuses: [400, 401, 403, 404, 409, 503],
+              empty: true,
+            },
+            requestOptions,
+          ),
+        revoke: (input?: ExperimentalProjectTrustRevokeInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalProjectTrustRevokeOutput>(
+            {
+              method: "DELETE",
+              path: `/api/experimental/project-trust`,
+              query: { location: input?.["location"] },
+              successStatus: 204,
+              declaredStatuses: [400, 401, 403, 404, 503],
               empty: true,
             },
             requestOptions,

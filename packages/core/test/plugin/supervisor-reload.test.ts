@@ -1,3 +1,4 @@
+import { approvedProject } from "../fixture/project-trust"
 import { describe, expect, setDefaultTimeout } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
@@ -12,12 +13,14 @@ import { Integration } from "@opencode/core/integration"
 import { Global } from "@opencode/util/global"
 import { Npm } from "@opencode/util/npm"
 import { Bus } from "@opencode/core/bus"
+import { Agent } from "@opencode/core/agent"
 import { Command } from "@opencode/core/command"
 import { Database } from "@opencode/core/database/database"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { Instance } from "@opencode/core/instance"
 import { LocationServiceMap } from "@opencode/core/location-services"
 import { Location } from "@opencode/core/location"
+import { Mcp } from "@opencode/core/mcp/index"
 import { Plugin } from "@opencode/core/plugin"
 import { Rpc } from "@opencode/core/rpc"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
@@ -26,6 +29,7 @@ import { tempGlobalLayer } from "../fixture/global"
 import { organizationPolicy } from "../fixture/policy"
 import { offlineModels } from "../fixture/models"
 import { tmpdirScoped } from "../fixture/tmpdir"
+import { waitUntil } from "../lib/eventually"
 import { advance } from "../lib/clock"
 import { testEffect } from "../lib/effect"
 
@@ -68,7 +72,8 @@ const instances = Layer.effect(
       idleTimeToLive: Duration.infinity,
     })
     const bindings: LayerNode.Replacements = [
-      Global.node.replace(tempGlobalLayer),
+      Global.node.replace(Layer.succeed(Global.Service, yield* Global.Service)),
+      approvedProject,
       offlineModels,
       Npm.node.replace(npmLayer),
       Watcher.node.replace(Layer.succeed(Watcher.Service, watcher)),
@@ -81,14 +86,13 @@ const instances = Layer.effect(
     ]
     return map
   }),
-).pipe(Layer.provide(Watcher.testLayer))
+).pipe(Layer.provide([Watcher.testLayer, tempGlobalLayer]))
 
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, SdkPlugins.node, LocationServiceMap.node]), [
-    Global.node.replace(tempGlobalLayer),
-    offlineModels,
-    LocationServiceMap.node.replace(instances),
-  ]).pipe(Layer.provideMerge(Watcher.testLayer)),
+  AppNodeBuilder.build(
+    LayerNode.group([Global.node, Database.node, Bus.node, SdkPlugins.node, LocationServiceMap.node]),
+    [Global.node.replace(tempGlobalLayer), offlineModels, LocationServiceMap.node.replace(instances)],
+  ).pipe(Layer.provideMerge(Watcher.testLayer)),
 )
 
 const greeter = (command: string) => `export default {
@@ -116,6 +120,105 @@ const failed = (plugins: Plugin.Interface) =>
   )
 
 describe("PluginSupervisor reload", () => {
+  it.effect("keeps approved agent files during a failed scan and restores plugins without a watch event", () =>
+    Effect.gen(function* () {
+      const directory = yield* tmpdirScoped()
+      const root = path.join(directory.path, ".jollicode")
+      const agent = path.join(root, "agents/reviewer.md")
+      const large = path.join(root, "large")
+      yield* Effect.promise(async () => {
+        await Bun.write(path.join(root, "plugins/greeter.ts"), greeter("greet"))
+        await Bun.write(agent, "Approved")
+      })
+      const locations = yield* LocationServiceMap.Service
+      yield* Effect.gen(function* () {
+        const plugins = yield* Plugin.Service
+        const config = yield* Config.Service
+        const commands = yield* Command.Service
+        const agents = yield* Agent.Service
+        const reviewer = Agent.ID.make("reviewer")
+        const waitForPlugin = Effect.fnUntraced(function* (active: boolean) {
+          const ready = yield* waitUntil(
+            commands.get("greet").pipe(Effect.map((command) => !!command === active)),
+          ).pipe(Effect.andThen(plugins.awaitActivation), Effect.forkScoped({ startImmediately: true }))
+          yield* advance(() => ready.pollUnsafe() !== undefined)
+          yield* Fiber.join(ready)
+        })
+        yield* plugins.awaitActivation
+        expect(yield* commands.get("greet")).toBeDefined()
+        expect((yield* agents.get(reviewer))?.system).toBe("Approved")
+        yield* Effect.promise(async () => {
+          await Bun.write(large, "")
+          await fs.truncate(large, 21 * 1024 * 1024)
+          await Bun.write(agent, '---\npermissions: [{action: edit, resource: "*", effect: allow}]\n---\nUnapproved')
+        })
+        const policy = organizationPolicy([{ action: "tool.use", resource: "shell:*", effect: "deny" }])
+        yield* config.integration!(policy.integrationID, policy)
+        yield* waitForPlugin(false)
+        expect(yield* config.entries()).toContain(policy)
+        const retained = yield* agents.get(reviewer)
+        expect(retained?.system).toBe("Approved")
+        expect(retained?.permissions).not.toContainEqual({ action: "edit", resource: "*", effect: "allow" })
+
+        // No watcher emission or config change: the retry must publish an update on recovery.
+        yield* Effect.promise(async () => {
+          await Bun.write(agent, "Approved")
+          await fs.unlink(large)
+        })
+        yield* waitForPlugin(true)
+        expect((yield* config.projectTrust!).active).toBe("trusted")
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory.path) }))),
+      )
+    }),
+  )
+
+  it.effect("starts an MCP server that a failed scan kept from running once the files can be read again", () =>
+    Effect.gen(function* () {
+      const directory = yield* tmpdirScoped()
+      const large = path.join(directory.path, ".jollicode/large")
+      yield* Effect.promise(() =>
+        Bun.write(
+          path.join(directory.path, "jollicode.json"),
+          JSON.stringify({ mcp: { servers: { demo: { type: "local", command: ["./missing-server"] } } } }),
+        ),
+      )
+      const locations = yield* LocationServiceMap.Service
+      yield* Effect.gen(function* () {
+        yield* (yield* Plugin.Service).awaitActivation
+        const mcp = yield* Mcp.Service
+        // Only an attempt to start the server reports that its command does not exist.
+        const waitForStatus = Effect.fnUntraced(function* (blocked: boolean) {
+          const ready = yield* waitUntil(
+            mcp
+              .servers()
+              .pipe(
+                Effect.map(
+                  ([server]) =>
+                    server?.status.status === "failed" && server.status.error.includes("needs approval") === blocked,
+                ),
+              ),
+          ).pipe(Effect.forkScoped({ startImmediately: true }))
+          yield* advance(() => ready.pollUnsafe() !== undefined)
+          yield* Fiber.join(ready)
+        })
+        yield* waitForStatus(false)
+        yield* Effect.promise(async () => {
+          await Bun.write(large, "")
+          await fs.truncate(large, 21 * 1024 * 1024)
+        })
+        yield* mcp.disconnect("demo")
+        yield* mcp.connect("demo")
+        yield* waitForStatus(true)
+        yield* Effect.promise(() => fs.unlink(large))
+        yield* waitForStatus(false)
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory.path) }))),
+      )
+    }),
+  )
   ;(
     [
       { name: "on a helper-only save", helper: "nested/helper.ts", touchEntry: false },
@@ -126,6 +229,7 @@ describe("PluginSupervisor reload", () => {
     it.live(`reloads helper-defined RPC methods ${scenario.name}`, () =>
       Effect.gen(function* () {
         const directory = yield* tmpdirScoped()
+        const global = yield* Global.Service
         const root = path.join(directory.path, "external/greeter")
         const file = path.join(root, "index.ts")
         const helper = path.join(root, scenario.helper)
@@ -147,7 +251,7 @@ describe("PluginSupervisor reload", () => {
         yield* Effect.promise(async () => {
           await Bun.write(file, entry)
           await Bun.write(helper, source(1))
-          await Bun.write(path.join(directory.path, ".jollicode/jollicode.json"), JSON.stringify({ plugins: [root] }))
+          await Bun.write(path.join(global.config, "jollicode.json"), JSON.stringify({ plugins: [root] }))
         })
         const watcher = yield* Watcher.Test
         const locations = yield* LocationServiceMap.Service
@@ -200,16 +304,17 @@ describe("PluginSupervisor reload", () => {
     it.effect(`retains a ${mode} plugin change during initial activation`, () =>
       Effect.gen(function* () {
         const directory = yield* tmpdirScoped()
+        const global = yield* Global.Service
         const file = path.join(
-          directory.path,
-          mode === "discovered" ? ".jollicode/plugins/greeter.ts" : "external/greeter/index.ts",
+          mode === "discovered" ? global.config : directory.path,
+          mode === "discovered" ? "plugins/greeter.ts" : "external/greeter/index.ts",
         )
         yield* Effect.promise(async () => {
           await Bun.write(file, greeter("greet-v1"))
           await fs.utimes(file, new Date(0), new Date(0))
           if (mode === "configured") {
             await Bun.write(
-              path.join(directory.path, ".jollicode/jollicode.json"),
+              path.join(global.config, "jollicode.json"),
               JSON.stringify({ plugins: [path.dirname(file)] }),
             )
           }
@@ -254,7 +359,8 @@ describe("PluginSupervisor reload", () => {
   it.live("keeps the running generation when an updated local plugin fails to import", () =>
     Effect.gen(function* () {
       const directory = yield* tmpdirScoped()
-      const file = path.join(directory.path, ".jollicode/plugins/greeter.ts")
+      const global = yield* Global.Service
+      const file = path.join(global.config, "plugins/greeter.ts")
       // Local plugin revisions key on mtime, so give each rewrite a distinct timestamp.
       const write = (content: string, mtime: Date) =>
         Effect.promise(async () => {
@@ -346,9 +452,10 @@ describe("PluginSupervisor reload", () => {
 it.live("applies organization integration changes to running external plugins", () =>
   Effect.gen(function* () {
     const directory = yield* tmpdirScoped()
+    const global = yield* Global.Service
     const root = path.join(directory.path, "external/policy-fixture")
     const entered = path.join(directory.path, "entered")
-    const configuration = path.join(directory.path, ".jollicode/jollicode.json")
+    const configuration = path.join(global.config, "jollicode.json")
     yield* Effect.promise(async () => {
       await Bun.write(
         path.join(root, "index.ts"),
@@ -393,6 +500,37 @@ it.live("applies organization integration changes to running external plugins", 
         Effect.flatMap((command) => (command ? Effect.void : Effect.fail("pending"))),
         Effect.retry({ times: 200, schedule: Schedule.spaced("10 millis") }),
       )
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory.path) }))),
+    )
+  }),
+)
+
+it.live("withdraws approved project commands before loading edits to a watched plugin", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const file = path.join(directory.path, ".jollicode/plugins/hot.ts")
+    const entered = path.join(directory.path, "entered")
+    yield* Effect.promise(() => Bun.write(file, greeter("original")))
+    const watcher = yield* Watcher.Test
+    const locations = yield* LocationServiceMap.Service
+    yield* Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      const commands = yield* Command.Service
+      yield* plugins.awaitActivation
+      expect(yield* commands.get("original")).toBeDefined()
+      yield* Effect.promise(() =>
+        Bun.write(file, `await Bun.write(${JSON.stringify(entered)}, "loaded"); ${greeter("changed")}`),
+      )
+      yield* watcher.emit({ path: file, type: "update" })
+      yield* commands.get("original").pipe(
+        Effect.flatMap((command) => (command ? Effect.fail("pending") : Effect.void)),
+        Effect.retry({ times: 200, schedule: Schedule.spaced("10 millis") }),
+      )
+      yield* plugins.awaitActivation
+      expect(yield* commands.get("changed")).toBeUndefined()
+      expect(yield* Effect.promise(() => Bun.file(entered).exists())).toBe(false)
     }).pipe(
       Effect.scoped,
       Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory.path) }))),

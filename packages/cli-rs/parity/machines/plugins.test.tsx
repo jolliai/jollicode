@@ -89,7 +89,20 @@ async function open(inProject = false, fail = false) {
   const cwd = process.cwd()
   if (inProject) process.chdir(repo)
   const setup = await (async () => {
-    const setup = await createAppFixture({ width: 80, height: 24, config: { animations: false, plugins } })
+    const setup = await createAppFixture({
+      width: 80,
+      height: 24,
+      config: { animations: false, plugins },
+      // The project is approved, so TS loads what it brings.
+      interactiveTrust: () => Promise.reject(new Error("Unexpected decision")),
+      fetch: (url) =>
+        url.pathname === "/api/experimental/project-trust"
+          ? json({
+              location: { directory: repo },
+              data: { available: true, active: "trusted", state: "trusted", declined: false, items: [] },
+            })
+          : undefined,
+    })
     await setup.ready
     // A plugin whose setup throws draws no line: its failure shows instead.
     if (fail) await poll(setup, (frame) => frame.includes("plugins failed") || frame.includes("parity.other"), 5000)
@@ -186,7 +199,7 @@ async function act(app: App, action: string) {
     await setup.renderOnce()
     return
   }
-  // TS has no question about a project's plugin (deviation F16-project-plugin-approval): it runs at once.
+  // TS has no question about a plugin of an approved project (deviation F16-project-plugin-approval): it runs at once.
   if (action === "approve" || action === "decline") return
   if (action === "leader") {
     // The leader starts a key sequence, which the line shows while it is pending.
@@ -570,8 +583,8 @@ test("the plugin life follows the shared fixture", async () => {
   expect([...rows].filter((row) => !seen.has(row))).toEqual([])
 }, 600_000)
 
-// A plugin in the project's plugins directory: TS loads it at once and has no question about it, as the file says
-// (Rust lists it pending, then declined or approved: deviation F16-project-plugin-approval).
+// A plugin in an approved project's plugins directory: TS loads it at once and has no question about it, as the file
+// says (Rust lists it pending, then declined or approved: deviation F16-project-plugin-approval).
 test("a project plugin follows the shared fixture", async () => {
   const rows = known(project.xfail)
   const seen = await check(deep ? paths(project) : cover(project), rows, project)
