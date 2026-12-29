@@ -18,7 +18,7 @@ import { JolliSidebarFooter } from "./footer"
  */
 export function mountJolliSidebar(
   mount: (input: { definitions: readonly Entry[] }) => { release(): void; unmount(): void },
-  options: { readonly failingLists?: number; readonly holdLists?: boolean } = {},
+  options: { readonly failingLists?: number; readonly holdLists?: boolean; readonly total?: number } = {},
 ) {
   const listeners = new Set<(event: { name: EventSubscribeOutput["type"]; details: EventSubscribeOutput }) => void>()
   let failing = options.failingLists ?? 0
@@ -146,18 +146,16 @@ export function mountJolliSidebar(
 
               if (fails) throw new Error("RPC is unavailable: jolli.course-task")
 
-              return [
-                {
-                  id: "a1",
-                  courseId: "210",
-                  courseCode: "CS 210",
-                  title: "Binary trees",
-                  dueAt: "2026-12-13T12:00:00Z",
-                  stopAtDue: false,
-                  tasksHandedIn: 0,
-                  tasksTotal: 2,
-                },
-              ]
+              return Array.from({ length: options.total ?? 1 }, (_, index) => ({
+                id: `a${index + 1}`,
+                courseId: "210",
+                courseCode: "CS 210",
+                title: options.total ? `Assignment ${index + 1}` : "Binary trees",
+                dueAt: "2026-12-13T12:00:00Z",
+                stopAtDue: false,
+                tasksHandedIn: 0,
+                tasksTotal: 2,
+              }))
             }}
             newDraft={() => {}}
             newSession={() => setCalls("newSession", (count) => count + 1)}
