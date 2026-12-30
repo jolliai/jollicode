@@ -277,7 +277,7 @@ export const make = Effect.fn("JolliCourseMcp.make")(function* (input: {
     refreshed: number
     retry: number
     tools: readonly Mcp.Tool[]
-    pending?: Effect.Effect<Directory | undefined>
+    pending?: Fiber.Fiber<Directory | undefined>
   }
   const directories = new Map<Session.ID, Entry>()
   const directory = Effect.fn("JolliCourseMcp.directory")(function* (sessionID: Session.ID) {
@@ -313,8 +313,9 @@ export const make = Effect.fn("JolliCourseMcp.make")(function* (input: {
       }
     }
     const now = yield* Clock.currentTimeMillis
-    if (now < entry.retry) return view(now)
-    if (entry.pending) return yield* entry.pending
+    const cached = view(now)
+    if (now < entry.retry) return cached
+    if (entry.pending) return cached ?? (yield* Fiber.join(entry.pending))
     const read = Effect.gen(function* () {
       const listing = yield* input.mcp
         .sessionTools(JOLLI_MCP_SERVER, McpBuiltin.jolliedu, sessionID)
@@ -342,8 +343,9 @@ export const make = Effect.fn("JolliCourseMcp.make")(function* (input: {
         }),
       ),
     )
-    entry.pending = yield* Effect.cached(read)
-    return yield* entry.pending
+    // A usable directory lets this step proceed while the Location refreshes it for later steps.
+    entry.pending = yield* Effect.forkIn(read, root)
+    return cached ?? (yield* Fiber.join(entry.pending))
   })
   const close = Effect.gen(function* () {
     directories.clear()

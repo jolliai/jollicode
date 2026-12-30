@@ -149,7 +149,13 @@ export const layer = Layer.effect(
           step.key !== JolliCourseMcp.directoryKey(identity, call.sessionID, binding.selection))
       )
         return yield* refused()
-      if (!(step?.allowed ?? (yield* allowed(call.sessionID))).has(action)) return yield* refused()
+      // Placement limits this step. Recheck mutable policy without relisting its pinned connectors.
+      if (step && !step.allowed.has(action)) return yield* refused()
+      if (step?.connectors.has(action)) {
+        if (!step.key || !(yield* enabled)) return yield* refused()
+        return identity
+      }
+      if (!(yield* allowed(call.sessionID)).has(action)) return yield* refused()
       return identity
     })
     const prepare = Effect.fn("JolliCourseTools.prepare")(function* (
@@ -297,11 +303,16 @@ export const layer = Layer.effect(
       allowed,
       place: Effect.fn("JolliCourseTools.place")(function* (sessionID, placement, create) {
         const binding = yield* JolliSessionBinding.read(store, sessionID)
-        if (binding.type === "course" && (yield* enabled)) yield* courseMcp.ensure(sessionID)
         const names = yield* allowed(sessionID)
         const session = new Map<string, Tool.Info>()
         const directory =
-          binding.type === "course" && names.size && create ? yield* courseMcp.directory(sessionID) : undefined
+          binding.type === "course" && names.size
+            ? yield* courseMcp.ensure(sessionID).pipe(
+                Effect.andThen(() => (create ? courseMcp.directory(sessionID) : Effect.undefined)),
+                Effect.timeoutOption("5 seconds"),
+                Effect.map(Option.getOrUndefined),
+              )
+            : undefined
         if (directory && create) {
           for (const tool of directory.tools) {
             const action = McpTool.name(tool.server, tool.name)
@@ -396,9 +407,11 @@ export const layer = Layer.effect(
         }
       }),
       after: Effect.fn("JolliCourseTools.after")(function* (event) {
+        if (!event.tool.startsWith(JolliSources.COURSE_TOOL_PREFIX)) return
         if (
           !JolliCourseToolRules.COURSE_TOOL_IDS.has(event.tool) &&
-          !JolliCourseToolRules.ACCOUNT_TOOL_IDS.has(event.tool)
+          !JolliCourseToolRules.ACCOUNT_TOOL_IDS.has(event.tool) &&
+          !JolliCourseToolPolicy.of(yield* SessionRequestContext.ToolOrigin)?.connectors.has(event.tool)
         )
           return
         if (event.status === "completed" && isRecord(event.input)) {

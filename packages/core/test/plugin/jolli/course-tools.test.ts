@@ -48,7 +48,7 @@ import type { SessionHooks } from "@opencode/plugin/effect/session"
 import type { ToolHooks } from "@opencode/plugin/effect/tool"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Global } from "@opencode/util/global"
-import { Clock, Context, DateTime, Deferred, Effect, Fiber, Layer, Option, Stream } from "effect"
+import { Clock, Context, DateTime, Deferred, Effect, Fiber, Layer, Logger, Option, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import type { AccountIdentity } from "../../../src/plugin/jolli/gateway-auth.js"
@@ -131,6 +131,7 @@ const fixture = Effect.fnUntraced(function* (nativeMcp?: Mcp.Interface) {
     memberSupported: true,
     memberDecodable: true,
     assignmentReads: 0,
+    includeAssignments: true,
     citationReads: 0,
     citations: true as boolean | undefined,
     citationFails: false,
@@ -159,6 +160,7 @@ const fixture = Effect.fnUntraced(function* (nativeMcp?: Mcp.Interface) {
   const memberPause = { effect: Effect.void }
   const citationPause = { effect: Effect.void }
   const ensurePause = { effect: Effect.void }
+  const directoryPause = { effect: Effect.void }
   const mcp = Mcp.Service.of({
     ...emptyMcp,
     tools: () =>
@@ -244,17 +246,19 @@ const fixture = Effect.fnUntraced(function* (nativeMcp?: Mcp.Interface) {
       Effect.provideService(Mcp.Service, nativeMcp ?? mcp),
       Effect.provideService(JolliCourseMcp.Service, {
         directory: (sessionID) =>
-          Effect.succeed({
-            key: JolliCourseMcp.directoryKey(identity, sessionID, binding),
-            tools: [
-              {
-                server: Mcp.ServerName.make("jolliedu"),
-                name: "google_gmail_read_message",
-                inputSchema: { type: "object" },
-              },
-            ],
-            invalidate: () => {},
-          }),
+          directoryPause.effect.pipe(
+            Effect.as({
+              key: JolliCourseMcp.directoryKey(identity, sessionID, binding),
+              tools: [
+                {
+                  server: Mcp.ServerName.make("jolliedu"),
+                  name: "google_gmail_read_message",
+                  inputSchema: { type: "object" },
+                },
+              ],
+              invalidate: () => {},
+            }),
+          ),
         ensure: () =>
           Effect.gen(function* () {
             state.ensureReads++
@@ -271,7 +275,9 @@ const fixture = Effect.fnUntraced(function* (nativeMcp?: Mcp.Interface) {
             state.assignmentReads++
             return HttpClientResponse.fromWeb(
               request,
-              Response.json([{ ...catalog.assistants[binding.courseId]?.[0], includeAssignments: true }]),
+              Response.json([
+                { ...catalog.assistants[binding.courseId]?.[0], includeAssignments: state.includeAssignments },
+              ]),
             )
           }),
         ),
@@ -390,6 +396,7 @@ const fixture = Effect.fnUntraced(function* (nativeMcp?: Mcp.Interface) {
     memberPause,
     citationPause,
     ensurePause,
+    directoryPause,
     context: (turn = String(inputID)): SessionHooks["context"] => ({
       sessionID: session.id,
       agent: Agent.ID.make("build"),
@@ -468,6 +475,51 @@ it.effect("offers only the allowed direct course tools and fails closed with fla
     expect((yield* f.service.allowed(f.session.id)).size).toBe(0)
     yield* f.service.context(f.context())
     expect(f.state.memberReads).toBe(0)
+  }),
+)
+
+it.effect("rechecks assignment visibility and feature flags after course tool placement", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture()
+    const policy = yield* f.service.place(f.session.id, { hidden: new Set(), direct: new Set() })
+    JolliCourseToolPolicy.inherit(policy, f.envelope)
+    const before = (tool: string) =>
+      f.service
+        .before({
+          tool,
+          sessionID: f.session.id,
+          messageID: f.messageID,
+          agent: Agent.ID.make("build"),
+          id: Tool.CallID.make("recheck"),
+          codemode: false,
+          input: {},
+        })
+        .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, f.envelope))
+    yield* before(JolliSources.ASSIGNMENT_LIST_TOOL)
+    f.state.includeAssignments = false
+    yield* TestClock.adjust("30 seconds")
+    expect(yield* before(JolliSources.ASSIGNMENT_LIST_TOOL).pipe(Effect.flip)).toBeInstanceOf(Tool.Error)
+    yield* before(JolliSources.MEMBERS_TOOL)
+    f.state.enabled = false
+    expect(yield* before(JolliSources.MEMBERS_TOOL).pipe(Effect.flip)).toBeInstanceOf(Tool.Error)
+  }),
+)
+
+it.effect("shares one five-second wait across reconnect and connector discovery", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture()
+    f.ensurePause.effect = Effect.sleep("4 seconds")
+    f.directoryPause.effect = Effect.never
+    const course = yield* f.service
+      .place(f.session.id, { hidden: new Set(), direct: new Set() }, () => undefined)
+      .pipe(Effect.forkChild({ startImmediately: true }))
+    yield* TestClock.adjust("4999 millis")
+    expect(course.pollUnsafe()).toBeUndefined()
+    yield* TestClock.adjust("1 millis")
+    expect(course.pollUnsafe()).toBeDefined()
+    const policy = yield* Fiber.join(course)
+    expect(policy.session?.size).toBe(0)
+    expect(policy.direct?.has(JolliSources.MEMBERS_TOOL)).toBe(true)
   }),
 )
 
@@ -1091,22 +1143,20 @@ testEffect(makePluginTestLayer("native")).effect(
       )
       const policy = yield* f.service.place(sessionID, { hidden: new Set(), direct: new Set() }, mcp.session)
       JolliCourseToolPolicy.inherit(policy, f.envelope)
-      const tool = policy.session?.get(action)
-      if (!tool) return yield* Effect.die("Missing Gmail connector")
+      const registry = yield* Tool.Service
+      const snapshot = yield* registry.snapshot(Permission.Policy.empty, { tools: policy })
+      expect(snapshot.definitions.some((tool) => tool.name === action)).toBe(true)
+      const messages: unknown[] = []
+      const logger = Logger.layer([Logger.make((options) => void messages.push(options.message))])
       const invoke = (id: string) =>
-        tool
-          .execute(
-            {},
-            {
-              sessionID,
-              agent: Agent.ID.make("build"),
-              messageID: f.messageID,
-              id: Tool.CallID.make(id),
-              progress: () => Effect.void,
-              tool: { call: () => Effect.die("unused") },
-            },
-          )
-          .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, f.envelope))
+        snapshot
+          .execute({
+            sessionID,
+            agent: Agent.ID.make("build"),
+            messageID: f.messageID,
+            call: { type: "tool-call", id, name: action, input: {} },
+          })
+          .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, f.envelope), Effect.provide(logger))
 
       for (const reply of ["stale", "once", "always"] as const) {
         const asked = yield* bus
@@ -1129,9 +1179,15 @@ testEffect(makePluginTestLayer("native")).effect(
         expect((yield* Fiber.join(call))._tag).toBe("Success")
       }
       expect((yield* invoke("saved")).output).toBe("approved")
+      f.state.enabled = false
+      expect((yield* invoke("disabled").pipe(Effect.result))._tag).toBe("Failure")
+      f.state.enabled = true
       yield* f.sessions.setPermissions({ sessionID, permissions: [{ action, resource: "*", effect: "deny" }] })
       expect((yield* invoke("denied").pipe(Effect.result))._tag).toBe("Failure")
       expect(f.state.calls).toBe(3)
+      for (const failed of [false, true]) {
+        expect(messages).toContainEqual(["jolli course tool", { "session.id": sessionID, tool: action, failed }])
+      }
     }),
 )
 

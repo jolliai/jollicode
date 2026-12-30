@@ -25,8 +25,9 @@ export const name = (server: string, tool: string) =>
   effectiveName({ name: tool, options: { namespace: namespace(server) } })
 
 export interface Interface {
-  /** Initial registry transform is installed, without waiting for external MCP servers. */
+  /** Build a session tool and invalidate its directory if the server reports a mismatch. */
   readonly session: (tool: Mcp.Tool, mismatch: () => void) => Tool.Info | undefined
+  /** Initial registry transform is installed, without waiting for external MCP servers. */
   readonly ready: Effect.Effect<void>
   /**
    * Wait for the initial MCP tool registration, give servers still connecting a bounded chance to
