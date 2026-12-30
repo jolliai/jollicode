@@ -150,7 +150,6 @@ function settled(assignment: Jolli.Assignment): Jolli.Assignment {
               title: null,
               messageCount: null,
               lastActivityAt: null,
-              project: undefined,
             })),
             chatsLeftOut: undefined,
           }

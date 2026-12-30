@@ -482,12 +482,6 @@ test("a task that takes every chat is submitted with each as the confirmation sh
             throughSeq: 20,
             messageCount: 4,
             title: "Fix delete",
-            project: {
-              remoteUrl: null,
-              branch: "main",
-              commits: [],
-              pullRequests: [{ url: "https://example.com/1", number: 1 }],
-            },
           },
         ])
         const renamed = yield* turnIn.status(selection, read(setup.gateway.current))
@@ -519,6 +513,30 @@ test("a task that takes every chat is submitted with each as the confirmation sh
   const written = await run("written")
   expect(confirmationOf(written.written)).not.toBe(confirmationOf(written.first))
   expect(written.handIns).toEqual([[{ partId: 42, chats: [{ attemptId: 2, throughSeq: 26 }] }]])
+})
+
+test("a new commit changes the project summary and requires a fresh turn-in confirmation", async () => {
+  const setup = fixture()
+  const project = { remoteUrl: null, branch: "main", commits: [], pullRequests: [] }
+  const chat = { attemptId: 2, throughSeq: 20, project }
+  setup.gateway.current = everyChat([chat])
+  const commit = {
+    sha: "a".repeat(40),
+    shortSha: "aaaaaaa",
+    subject: "Fix delete",
+    committedAt: "2026-10-22T09:00:00Z",
+    pushed: true,
+  }
+  const answer = await Effect.runPromise(
+    Effect.gen(function* () {
+      const turnIn = yield* setup.make
+      const shown = confirmationOf(yield* turnIn.status(selection, read(setup.gateway.current)))
+      setup.gateway.current = everyChat([{ ...chat, project: { ...project, commits: [commit] } }])
+      return yield* turnIn.reply({ ...selection, confirmationID: shown, decision: "confirm" })
+    }),
+  )
+  expect(answer.status).toBe("blocked")
+  expect(setup.gateway.sent).toBe(0)
 })
 
 test("another chat begun at a task that takes every chat asks the student to review the turn-in again", async () => {

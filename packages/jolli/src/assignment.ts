@@ -910,18 +910,20 @@ export function submitChatsLines(
  * ⚠ IT SAYS SO OF THE CHATS NEVER HANDED IN OR SHARED. The student approves all of them going to their teacher, a
  * classmate's too, each named with what it holds. Each of the student's own chats includes its project when available.
  */
-export function submitEveryChatLines(
-  preview: SubmitChatsPreview,
-  _part: Pick<StudentAssignmentAgentPart, "attempts">,
-  _sessionID: string,
-  locale?: string,
-): string[] {
+export function submitEveryChatLines(preview: SubmitChatsPreview, locale?: string): string[] {
   const lines = [
     headingLine(preview, locale),
     everyChatLine(preview.chats.length, preview.group !== undefined),
     ...preview.chats.flatMap((chat) => {
-      const project = !chat.othersSession && chat.project ? projectLine(chat.project) : ""
-      return [chatAsItStandsLine(chat, locale), ...(project ? [`- Its project: ${project}`] : [])]
+      const line = chatAsItStandsLine(chat, locale)
+      if (chat.othersSession || !chat.project) return [line]
+      const project = projectLine(chat.project)
+      if (!project) return [line]
+      return [
+        line,
+        `- Its project: ${project}`,
+        ...chat.project.commits.map((commit) => `${commit.shortSha}  ${commit.subject}`),
+      ]
     }),
     preview.includes.transcript
       ? "Your teacher can read each chat up to now."
@@ -1072,7 +1074,6 @@ export function turnInLines(
                 {
                   ...chat,
                   newerMessages: chat.newerMessages && chat.newerMessages - asking,
-                  // Only a classmate's own chat keeps its counts to itself.
                   ownerName: chat.byName,
                 },
                 isShared,
