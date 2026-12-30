@@ -16,6 +16,7 @@ import { Database } from "../../database/database.js"
 import { Flag } from "../../flag.js"
 import { Mcp } from "../../mcp/index.js"
 import { McpBuiltin } from "../../mcp/builtin.js"
+import { PermissionConstraints } from "../../permission/constraints.js"
 import { SessionAdmission } from "../../session/admission.js"
 import { SessionRequestContext } from "../../session/request-context.js"
 import { SessionStore } from "../../session/store.js"
@@ -436,19 +437,30 @@ export const layer = Layer.effect(
           ),
           Effect.orElseSucceed(() => false),
         )
-        const step = JolliCourseToolPolicy.of(yield* SessionRequestContext.ToolOrigin)
+        const envelope = yield* SessionRequestContext.ToolOrigin
+        const step = JolliCourseToolPolicy.of(envelope)
+        const directory = step?.connectors.has(action) ? step.key : undefined
         const result = yield* original(prepared.args, call).pipe(
           Effect.provideService(McpBuiltin.Invocation, {
             server: "jolliedu",
             action,
             sessionID: call.sessionID,
-            directory: step?.connectors.has(action) ? step.key : undefined,
+            directory,
             valid,
           }),
-          Effect.provideService(
-            JolliCourseToolPolicy.Current,
-            prepared.binding.type === "course" ? { action, sessionID: call.sessionID, valid } : undefined,
-          ),
+          // Permission.reply rechecks the pending execution outside the tool's request context.
+          directory
+            ? Effect.provideService(PermissionConstraints.Execution, {
+                type: "course-connector",
+                key: call.id,
+                action,
+                sessionID: call.sessionID,
+                valid: valid.pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope)),
+              })
+            : Effect.provideService(
+                JolliCourseToolPolicy.Current,
+                prepared.binding.type === "course" ? { action, sessionID: call.sessionID, valid } : undefined,
+              ),
         )
         if (!(yield* valid)) return yield* refused()
         return result

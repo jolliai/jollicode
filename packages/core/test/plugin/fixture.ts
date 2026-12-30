@@ -126,7 +126,7 @@ const permissionLayer = Layer.succeed(
 )
 
 export const makePluginTestLayer = (
-  permission = permissionLayer,
+  permission: typeof permissionLayer | "native" = permissionLayer,
   generate = generateLayer,
   replacements: LayerNode.Replacements = [],
 ) =>
@@ -211,7 +211,7 @@ export const makePluginTestLayer = (
       Isolation.node.replace(Isolation.testLayer()),
       Mcp.node.replace(emptyMcpLayer),
       Generate.node.replace(generate),
-      Permission.node.replace(permission),
+      ...(permission === "native" ? [] : [Permission.node.replace(permission)]),
       offlineModels,
       ...replacements,
     ],

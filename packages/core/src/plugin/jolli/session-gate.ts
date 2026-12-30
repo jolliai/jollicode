@@ -44,7 +44,7 @@ export function outlet(db: Database.Interface["db"], input: PermissionConstraint
   return Effect.gen(function* (): Effect.fn.Return<PermissionConstraints.Constraint> {
     if (localActions.has(input.action) && input.execution?.type !== "fetch") return { effect: "allow" }
     if (!(yield* JolliSessionBinding.isProtected(db, input.sessionID))) return { effect: "allow" }
-    const permit = yield* JolliCourseToolPolicy.Current
+    const permit = input.execution?.type === "course-connector" ? input.execution : yield* JolliCourseToolPolicy.Current
     if (
       (JolliCourseToolRules.COURSE_TOOL_IDS.has(input.action) ||
         JolliCourseToolRules.ACCOUNT_TOOL_IDS.has(input.action) ||
