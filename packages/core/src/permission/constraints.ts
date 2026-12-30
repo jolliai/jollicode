@@ -59,6 +59,13 @@ export type Execution =
       readonly codeModeParent?: string
     }
   | {
+      readonly type: "course-connector"
+      readonly key: string
+      readonly sessionID: Permission.Request["sessionID"]
+      readonly action: string
+      readonly valid: Effect.Effect<boolean>
+    }
+  | {
       readonly type: "model-switch" | "course-submit"
       readonly key: string
       readonly message: string
