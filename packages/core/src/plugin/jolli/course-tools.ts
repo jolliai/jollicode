@@ -492,8 +492,11 @@ export const Plugin = define({
     yield* ctx.permission.hook("evaluate", (event) =>
       Effect.gen(function* () {
         const permit = yield* JolliCourseToolPolicy.Current
+        // A connector permit opens the course outlet but leaves user approval to the native permission flow.
         if (
           event.effect === "ask" &&
+          (JolliCourseToolRules.COURSE_TOOL_IDS.has(event.action) ||
+            JolliCourseToolRules.ACCOUNT_TOOL_IDS.has(event.action)) &&
           permit?.sessionID === event.sessionID &&
           permit.action === event.action &&
           (yield* permit.valid)

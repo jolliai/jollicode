@@ -287,7 +287,7 @@ export function JolliSidebar(props: {
             />
           }
         >
-          <div class="flex max-h-[min(30vh,16rem)] flex-col gap-1 overflow-y-auto overscroll-contain">
+          <div class="flex max-h-[min(30vh,16rem)] flex-col gap-1 overflow-y-auto">
             <For each={assignments.latest}>
               {(assignment) => (
                 <Row

@@ -995,32 +995,65 @@ it.live("keeps image and resource-only results valid through after, truncation a
   ),
 )
 
+const registerHooks = Effect.fnUntraced(function* (service: JolliCourseTools.Interface) {
+  const hooks = yield* PluginHooks.Service
+  yield* JolliCourseTools.Plugin.effect(
+    host({
+      session: { hook: (name, hook) => hooks.register("session", name, hook) },
+      permission: { ...host().permission, hook: (name, hook) => hooks.register("permission", name, hook) },
+      tool: {
+        ...host().tool,
+        transform: () => Effect.succeed({ dispose: Effect.void }),
+        hook: (name, hook) => hooks.register("tool", name, hook),
+      },
+    }),
+  ).pipe(
+    Effect.provideService(JolliCourseTools.Service, service),
+    Effect.provideService(McpTool.Service, {
+      ready: Effect.void,
+      flush: Effect.void,
+      session: () => {
+        throw new Error("Unexpected session tool")
+      },
+    }),
+  )
+  return hooks
+})
+
+it.effect("a course outlet permit preserves connector permission prompts", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture()
+    const hooks = yield* registerHooks(f.service)
+    const database = yield* Database.Service
+    const sessionID = f.session.id
+    for (const [action, expected] of [
+      [JolliSources.MEMBERS_TOOL, "allow"],
+      ["jolliedu_list_user_attachments", "allow"],
+      ["jolliedu_google_gmail_read_message", "ask"],
+      ["jolliedu_google_drive_read_file", "ask"],
+      ["jolliedu_google_calendar_list_events", "ask"],
+    ] as const) {
+      const input = { sessionID, action, resources: ["*"] }
+      const permit = Effect.provideService(JolliCourseToolPolicy.Current, {
+        sessionID,
+        action,
+        valid: Effect.succeed(true),
+      })
+      expect((yield* JolliSessionGate.outlet(database.db, input).pipe(permit)).effect).toBe("allow")
+      for (const effect of ["ask", "deny", "allow"] as const) {
+        const result = yield* hooks.trigger("permission", "evaluate", { ...input, effect }).pipe(permit)
+        expect(result.effect).toBe(effect === "ask" ? expected : effect)
+      }
+    }
+  }),
+)
+
 it.effect(
   "authorizes ordinary account tools from admitted requests in direct and Code Mode without approving permissions",
   () =>
     Effect.gen(function* () {
       const f = yield* fixture()
-      const hooks = yield* PluginHooks.Service
-      yield* JolliCourseTools.Plugin.effect(
-        host({
-          session: { hook: (name, hook) => hooks.register("session", name, hook) },
-          permission: { ...host().permission, hook: (name, hook) => hooks.register("permission", name, hook) },
-          tool: {
-            ...host().tool,
-            transform: () => Effect.succeed({ dispose: Effect.void }),
-            hook: (name, hook) => hooks.register("tool", name, hook),
-          },
-        }),
-      ).pipe(
-        Effect.provideService(JolliCourseTools.Service, f.service),
-        Effect.provideService(McpTool.Service, {
-          ready: Effect.void,
-          flush: Effect.void,
-          session: () => {
-            throw new Error("Unexpected session tool")
-          },
-        }),
-      )
+      const hooks = yield* registerHooks(f.service)
       const session = yield* f.sessions.create({ location: f.session.location })
       const envelope = { ...f.envelope, session, assistantMessageID: SessionMessage.ID.create() }
       const action = "jolliedu_list_user_attachments"
