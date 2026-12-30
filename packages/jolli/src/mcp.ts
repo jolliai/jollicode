@@ -46,9 +46,9 @@ export interface JolliMcpCredential {
  * one credential is ever sent there, whatever case a config wrote the header name in. Elsewhere the
  * request is passed through as configured and carries no Jolli credential.
  *
- * A Jolli request replaces the entry's routing headers with the org supplied by `scope` when the
- * call starts. A handshake, listing or other unscoped request uses only the home tenant hint from
- * the active credential. The gateway remains responsible for authorizing the destination scope.
+ * Session-scoped connector listings and calls use the course org and session identifiers supplied
+ * by `scope`. Handshakes, shared listings and other unscoped requests use only the active credential's
+ * home tenant hint. The gateway remains responsible for authorizing the destination scope.
  *
  * ⚠ `scope` IS SYNCHRONOUS AND CANNOT FAIL. The caller names the org of the session it acts for —
  * read off a session it already holds — before the call starts, so there is no session read here

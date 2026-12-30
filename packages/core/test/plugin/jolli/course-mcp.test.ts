@@ -980,13 +980,16 @@ it.effect("expires a session directory, backs off retries and refreshes only the
     const b = Session.ID.make("ses_b")
     const requests: string[] = []
     let failed = false
-    f.server.intercept((request, body) => {
+    const release = Promise.withResolvers<void>()
+    yield* Effect.addFinalizer(() => Effect.sync(() => release.resolve()))
+    f.server.intercept(async (request, body) => {
       const id = request.headers.get("x-jolli-conversation-id")
       if (!id || !body) return
       if (body.method === "tools/call")
         return Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32020, message: "Header mismatch" } })
       if (body.method !== "tools/list") return
       requests.push(id)
+      if (requests.length === 4) await release.promise
       if (failed)
         return Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32603, message: "Directory unavailable" } })
       return Response.json({
@@ -1019,23 +1022,33 @@ it.effect("expires a session directory, backs off retries and refreshes only the
     const refreshed = yield* service.directory(a)
     expect(refreshed?.tools).not.toBe(first.tools)
     expect(requests).toEqual([a, b, a])
-    failed = true
     yield* TestClock.adjust("29 seconds")
     expect((yield* service.directory(a))?.tools).toBe(refreshed?.tools)
     expect(requests).toHaveLength(3)
     yield* TestClock.adjust("1 second")
     expect((yield* service.directory(a))?.tools).toBe(refreshed?.tools)
+    yield* until(
+      "background listing",
+      Effect.sync(() => requests.length),
+      (count) => count === 4,
+    )
+    expect((yield* service.directory(a))?.tools).toBe(refreshed?.tools)
+    release.resolve()
+    const updated = yield* until(
+      "refreshed directory",
+      service.directory(a),
+      (next) => next?.tools !== refreshed?.tools,
+    )
+    expect(updated?.tools[0].name).toBe(name)
     expect(requests).toHaveLength(4)
-    yield* TestClock.adjust("2999 millis")
-    yield* service.directory(a)
-    expect(requests).toHaveLength(4)
-    yield* TestClock.adjust("1 millis")
-    yield* service.directory(a)
-    expect(requests).toHaveLength(5)
-    yield* TestClock.adjust("87 seconds")
+    failed = true
+    yield* TestClock.adjust("120 seconds")
     expect(yield* service.directory(a)).toBeUndefined()
     failed = false
-    yield* TestClock.adjust("3 seconds")
+    yield* TestClock.adjust("2999 millis")
+    expect(yield* service.directory(a)).toBeUndefined()
+    expect(requests).toHaveLength(5)
+    yield* TestClock.adjust("1 millis")
     expect((yield* service.directory(a))?.tools[0].name).toBe(name)
     f.state.identity = undefined
     expect(yield* service.directory(a)).toBeUndefined()
