@@ -418,9 +418,7 @@ export const Plugin = define<
         return yield* new ToolFailure({ message: "Couldn't verify the preview's group. Open the assignment again." })
       yield* approve(
         SUBMIT_TASK_PERMISSION,
-        every
-          ? submitEveryChatLines(preview, before.part, call.sessionID)
-          : submitChatsLines(preview, before.part, call.sessionID),
+        every ? submitEveryChatLines(preview) : submitChatsLines(preview, before.part, call.sessionID),
         [payload, preview],
         preview.group
           ? "Check the chats yourself. Once submitted, this task counts for your group and takes no more chats unless your teacher reopens it."

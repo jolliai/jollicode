@@ -1764,10 +1764,7 @@ describe("a task that takes several chats", () => {
         reflectionPrompt: null,
         reflection: null,
       }
-      for (const lines of [
-        turnInLines(projected, true, "en-US"),
-        submitEveryChatLines(preview, { attempts }, "ses_a", "en-US"),
-      ]) {
+      for (const lines of [turnInLines(projected, true, "en-US"), submitEveryChatLines(preview, "en-US")]) {
         expect(
           lines.filter((line) => line.includes("Its project:")).map((line) => line.split("Its project: ")[1]),
         ).toEqual(["feature · PR #7", "other · PR #7"])
@@ -1795,15 +1792,16 @@ describe("a task that takes several chats", () => {
       const submit: SubmitChatsPreview = {
         ...heading,
         includes: { transcript: true, summary: true, reflection: true },
-        chats: [{ ...chat({ lastActivityAt }), project }, chat({ attemptId: 9, ...others })],
+        chats: [{ ...chat({ lastActivityAt }), project }, chat({ attemptId: 9, ...others, project })],
         reflectionPrompt: "What was the hardest bug?",
         reflection: "the empty list",
       }
 
-      expect(submitEveryChatLines(submit, { attempts }, "ses_a", "en-US").slice(1)).toEqual([
+      expect(submitEveryChatLines(submit, "en-US").slice(1)).toEqual([
         "Every chat you started from this task goes in as it stands now: 2 chats",
         "“Fix insert” · 42 messages · last active Oct 22",
         "- Its project: github.com/cs310/lab4 · main · 1 commit",
+        "aaaaaaa  Fix insert",
         "Ben's chat · 6 messages",
         "Your teacher can read each chat up to now.",
         "An AI summary of each chat is made after you submit.",
@@ -1813,8 +1811,6 @@ describe("a task that takes several chats", () => {
       const group = { id: 3, name: "Team 3", members: [{ id: 7, name: "Ben" }] }
       const lines = submitEveryChatLines(
         { ...submit, group, sharedSessions: [], notShared: [], reflection: null },
-        { attempts },
-        "ses_a",
         "en-US",
       )
       expect(lines[1]).toBe(
