@@ -124,6 +124,33 @@ story("Jolli sidebar keeps v1 assignment marks and actionable header icons", asy
   await host.evaluate((host: SidebarHost) => host.unmount())
 })
 
+story("wheeling over a short assignment list scrolls the sidebar", async ({ mount, page }) => {
+  await mount("ui-line-comment--editor")
+
+  const host = await page.evaluateHandle(async (modules) => {
+    const [{ mountJolliSidebar }, { mountPlugins }] = await Promise.all([import(modules.sidebar), import(modules.host)])
+
+    return mountJolliSidebar(mountPlugins)
+  }, modules)
+
+  const sidebar = page.getByTestId("jolli-sidebar")
+  const assignment = sidebar.getByRole("button", { name: "Binary trees Due Dec 13" })
+
+  await expect(assignment).toBeVisible()
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+  await sidebar.evaluate((element) => {
+    // Reproduce the titlebar's scrollable host in a window shorter than the sidebar content.
+    element.style.cssText = "min-height: 0; height: 200px; overflow-y: auto"
+  })
+  await assignment.hover()
+  const start = await sidebar.evaluate((element) => element.scrollTop)
+
+  expect(await sidebar.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(start)
+  await page.mouse.wheel(0, 100)
+  await expect.poll(() => sidebar.evaluate((element) => element.scrollTop)).toBeGreaterThan(start)
+  await host.evaluate((host: SidebarHost) => host.unmount())
+})
+
 story("a long assignment list scrolls without displacing recent sessions and projects", async ({ mount, page }) => {
   await mount("ui-line-comment--editor")
 
