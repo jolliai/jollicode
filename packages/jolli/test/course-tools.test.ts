@@ -203,6 +203,7 @@ describe("tool report", () => {
         call("declined", failed("aborted")),
         call("rule", failed("permission.rejected")),
         call("legacy-denied", failed("permission.denied")),
+        call("outlet", failed("tool.egress-refused")),
         call("imported-open", failed("tool.interrupted")),
         call("v1-rejected", failed("tool.execution", { rejected: true })),
         call("v1-interrupted", failed("tool.execution", { interrupted: true })),

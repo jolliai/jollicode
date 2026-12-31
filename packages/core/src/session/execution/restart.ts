@@ -129,7 +129,7 @@ export const layer = (options?: Options) =>
       })
 
       const restartMessage = (background: Job.Background, recovery: Exclude<Job.Recovery, { kind: "subagent" }>) => {
-        if (recovery.kind === "codemode") return CodeModeJob.notice(background)
+        if (recovery.kind === "codemode") return CodeModeJob.notice(background, recovery.assistantMessageID)
         const state = background.status === "running" ? "cancelled" : background.status
         if (recovery.kind === "shell") {
           const text =

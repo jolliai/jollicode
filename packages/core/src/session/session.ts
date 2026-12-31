@@ -241,7 +241,10 @@ export const make = Effect.fn("Session.make")(function* (
   ) {
     const session = yield* get(sessionID)
     if (yield* JolliSessionGate.protectedSession(store, sessionID))
-      return yield* new ShellStartError({ sessionID, message: "课程会话的 shell 功能尚未开放。" })
+      return yield* new ShellStartError({
+        sessionID,
+        message: "Shell commands are not available in course sessions yet.",
+      })
     // The server owns completion recording even if the submitting client disconnects.
     const running = yield* Effect.gen(function* () {
       const started = yield* SessionShell.start({ session, command: input.command }).pipe(

@@ -91,6 +91,8 @@ export class BlockedError extends Schema.TaggedError<BlockedError>()("Permission
   }
 }
 
+export class OutletBlockedError extends BlockedError {}
+
 export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Permission.NotFoundError", {
   requestID: ID,
 }) {}
@@ -430,7 +432,11 @@ const layer = Layer.effect(
         execution,
       })
       if (result.effect === "allow") return
-      return yield* new BlockedError({
+      const Denial =
+        result.key === "jolli-session-outlets-closed" || (execution.type === "fetch" && execution.codeModeHTTP)
+          ? BlockedError
+          : OutletBlockedError
+      return yield* new Denial({
         rules: [],
         permission: input.action,
         resources: input.resources,

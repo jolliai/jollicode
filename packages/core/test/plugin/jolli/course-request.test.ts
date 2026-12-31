@@ -1,4 +1,7 @@
 import { expect } from "bun:test"
+import { eq, sql } from "drizzle-orm"
+import { SessionAdmissionTable, SessionMessageTable, SessionPartTable } from "../../../src/session/sql.js"
+import { historyEvidence } from "../../../src/plugin/jolli/course-egress-history.js"
 import {
   CompactionPart,
   isContextOverflowFailure,
@@ -6,6 +9,7 @@ import {
   LLMClient,
   Media,
   Message,
+  SystemPart,
   ToolCallPart,
   ToolDefinition,
 } from "@opencode/ai/effect"
@@ -81,11 +85,13 @@ import { Isolation } from "@opencode/core/isolation"
 import { JolliTransport } from "@opencode/core/plugin/jolli/transport"
 import { Credential } from "@opencode/core/credential"
 import { Job } from "@opencode/core/job"
+import { CodeModeJob } from "@opencode/core/codemode/job"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Cause, Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, type Scope } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import type { AccountIdentity, ManagedGatewayAuth } from "../../../src/plugin/jolli/gateway-auth.js"
 import type { CatalogSnapshot } from "../../../src/plugin/jolli/cache.js"
+import { refusalTag } from "../../../src/plugin/jolli/egress-marker.js"
 import { jolliInputTextHash } from "../../../src/plugin/jolli/coding-hash.js"
 import { courseWireJson, courseWireUserText } from "../../../src/plugin/jolli/course-wire-json.js"
 import { isRecord } from "@opencode/util/record"
@@ -314,6 +320,161 @@ function wireResultIDs(protocol: (typeof protocols)[number]["protocol"], body: R
   })
 }
 
+const verifyOutletMarkers = Effect.fn(function* (
+  protocol: (typeof protocols)[number]["protocol"],
+  input: SessionModelRequest.Input,
+  requests: SessionModelRequest.Interface,
+  client: Effect.Success<typeof LLMClient.Service>,
+  sent: HttpClientRequest.HttpClientRequest[],
+  egress: Effect.Success<typeof JolliCourseEgress.Service>,
+  revision: string,
+) {
+  const sessions = yield* Session.Service
+  const location = yield* Location.Service
+  const inbox = yield* SessionInbox.Service
+  const store = yield* SessionStore.Service
+  const bus = yield* Bus.Service
+  const owners = yield* JolliCourseOwner.Service
+  const session = yield* sessions.create({ location, metadata: { jolli: binding } })
+  expect(yield* owners.allows(session.id, identity, true)).toBe(true)
+  const prompt = SessionMessage.ID.create()
+  const text = "Check the public lesson notes"
+  yield* SessionAdmission.withOrigin(
+    "interactive",
+    prompt,
+    inbox.admit({ sessionID: session.id, id: prompt, item: { type: "user", payload: { text }, delivery: "steer" } }),
+  )
+  yield* inbox.promote(session.id, "input")
+  const admission = (yield* SessionAdmission.snapshot(session.id)).find((a) => a.messageID === prompt)
+  if (!admission) return yield* Effect.die("Missing admitted student message")
+  const assistantMessageID = SessionMessage.ID.create()
+  const envelope: SessionRequestEnvelope = {
+    kind: "primary",
+    requestID: "fixture",
+    step: 0,
+    attempt: 1,
+    assistantMessageID,
+    session,
+    sources: [{ messageID: prompt, role: "user", texts: [text], origin: "interactive", sequence: admission.sequence }],
+  }
+  const key = Buffer.alloc(32, 1)
+  const requestId = crypto.randomUUID() + ":0"
+  yield* egress.accepted({
+    envelope,
+    identity,
+    course: binding,
+    gatewayRequestID: requestId,
+    header: `mode=enforce; rules=${revision}; key=${key.toString("base64url")}`,
+    evidence: { student: [text], sources: [], incomplete: false },
+    live: Effect.succeed(true),
+  })
+  expect((yield* egress.forStep(envelope))?.binding.requestId).toBe(requestId)
+  yield* bus.publish(SessionEvent.Step.Started, {
+    sessionID: session.id,
+    assistantMessageID,
+    agent: input.agent,
+    model: input.model.ref,
+    started: 0,
+  })
+  const url = "https://example.test/lesson"
+  const calls = [
+    {
+      name: "shell",
+      ordinal: 0,
+      args: { command: "pwd" },
+      execution: { type: "shell", command: "pwd", program: "/bin/bash" },
+    },
+    {
+      name: "webfetch",
+      ordinal: 0,
+      args: { url },
+      execution: { type: "fetch", url, method: "GET", headers: [], bodyOmitted: true },
+    },
+    {
+      name: "shell",
+      ordinal: 1,
+      args: { command: "git status" },
+      execution: { type: "shell", command: "git status", program: "/bin/bash" },
+    },
+    {
+      name: "websearch",
+      ordinal: 0,
+      args: { query: "x".repeat(33000) },
+      execution: { type: "websearch", query: "x".repeat(33000) },
+    },
+  ] as const
+  const items = calls.map((call, index) => ({
+    ...call,
+    event: {
+      sessionID: session.id,
+      assistantMessageID,
+      id: Tool.CallID.make("call_outlet_" + index),
+      name: call.name,
+      executed: false,
+    },
+  }))
+  for (const item of items) {
+    yield* bus.publish(SessionEvent.Tool.Input.Started, item.event)
+    yield* bus.publish(SessionEvent.Tool.Called, { ...item.event, input: item.args })
+  }
+  const markers: string[] = []
+  for (const item of items.toReversed()) {
+    const decision = yield* egress
+      .authorizeOutlet({
+        action: item.name,
+        sessionID: session.id,
+        source: { type: "tool", messageID: assistantMessageID, id: item.event.id },
+        resources: Object.values(item.args),
+        execution: item.execution,
+      })
+      .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope))
+    if (item === items[0]) {
+      expect(decision.effect).toBe("allow")
+      yield* bus.publish(SessionEvent.Tool.Success, { ...item.event, content: [{ type: "text", text: "." }] })
+      continue
+    }
+    expect(decision.effect).toBe("mandatory-deny")
+    const marker = `[jolli-egress-guard:unchecked:${refusalTag(key, { requestId, toolName: item.name, toolIndex: item.ordinal })}]`
+    expect(decision.message).toStartWith(marker)
+    markers.push(marker)
+    yield* bus.publish(SessionEvent.Tool.Failed, {
+      ...item.event,
+      error: { type: "tool.egress-refused", message: decision.message! },
+    })
+  }
+  yield* bus.publish(SessionEvent.Step.Failed, {
+    sessionID: session.id,
+    assistantMessageID,
+    error: { type: "provider.transport", message: "fixture" },
+  })
+  const prepared = yield* requests.primary({
+    ...input,
+    session,
+    messages: toLLMMessages(yield* store.context(session.id), input.model.ref),
+  })
+  expect((yield* client.generate(prepared.request, prepared.options).pipe(Effect.flip)).message).toContain("403")
+  const wire = sent.pop()
+  if (wire?.body._tag !== "Uint8Array") return yield* Effect.die("Missing refusal request")
+  const body = courseWireJson(protocol, wire.body.body)
+  if (!body) return yield* Effect.die("Missing encoded results")
+  const rows = protocol === "openai" ? body.input : protocol === "google" ? body.contents : body.messages
+  if (!Array.isArray(rows)) return yield* Effect.die("Missing model transcript")
+  const outputs = rows.filter(isRecord).flatMap((row) => {
+    if (protocol === "openai") return row.type === "function_call_output" ? [row.output] : []
+    if (protocol === "openai-compatible") return row.role === "tool" ? [row.content] : []
+    const parts = protocol === "google" ? row.parts : row.content
+    if (!Array.isArray(parts)) return []
+    return parts.filter(isRecord).flatMap((part) => {
+      if (protocol === "anthropic") return part.type === "tool_result" ? [part.content] : []
+      const result = part.functionResponse
+      return isRecord(result) && isRecord(result.response) ? [result.response.content] : []
+    })
+  })
+  for (const marker of markers)
+    expect(outputs.some((value) => typeof value === "string" && value.startsWith(marker))).toBe(true)
+  yield* egress.finished(envelope, false)
+})
+
 /**
  * One step ran four tools: one succeeded, one failed, the permission rules refused one and the student declined one.
  * The next request reports the two outcomes the tools reached by the IDs its own encoder wrote for them, which OpenAI
@@ -483,7 +644,7 @@ const verifyUnsignedCourseHistory = Effect.fn(function* (
       Effect.flatMap((prepared) => client.generate(prepared.request, prepared.options)),
       Effect.flip,
     )
-  expect(withoutStudent.message).toContain("可信")
+  expect(withoutStudent.message).toContain("trusted student input")
   expect((yield* store.message(legacyID))?.message).toMatchObject({ text: unsigned })
 
   const prompt = "Signed student continuation"
@@ -739,7 +900,7 @@ it.effect(
           execution: { id: "execution" },
           assistantMessageID: SessionMessage.ID.make("msg_course_assistant"),
           agent: Agent.ID.make("build"),
-          system: [],
+          system: [SystemPart.make("Instructions from AGENTS.md\nTOKEN=Marker9229")],
           messages: [Message.make({ id, role: "user", content: text })],
         }
         const unisolated = yield* requests.primary(input)
@@ -849,7 +1010,7 @@ it.effect(
             const failure = yield* http(mediaWire, () => Effect.die("Changed text reached the gateway")).pipe(
               Effect.flip,
             )
-            expect(failure.message).toContain("无法核验课程请求中的学生文本")
+            expect(failure.message).toContain("Could not verify the student text")
           }
         }
 
@@ -936,7 +1097,7 @@ it.effect(
           messages: [Message.make({ id: commandID, role: "user", content: `${expanded.text} hidden trailing text` })],
         })
         expect((yield* client.generate(changed.request, changed.options).pipe(Effect.flip)).message).toContain(
-          "无法核验",
+          "Could not verify",
         )
         expect(sent.length).toBe(commandSends)
         const assistantMessageID = SessionMessage.ID.create()
@@ -947,7 +1108,7 @@ it.effect(
           model: model.ref,
           started: 0,
         })
-        const output = 'Question: "Model option, 学生 🧪 text"'
+        const output = 'Question: "Model option, 学生 🧪 text TOKEN=Marker1991"'
         const typedAt = output.indexOf("学生")
         const answer = { text: output, ranges: [[typedAt, output.length - 1]] as const }
         const correction = SessionFeedback.rejection('Use "学生 🧪" instead')
@@ -1025,6 +1186,9 @@ it.effect(
           tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
         })
         expect(yield* SessionFeedback.read(database.db, commandSession.id)).toHaveLength(2)
+        const saved = yield* historyEvidence(database.db, commandSession.id, Number.MAX_SAFE_INTEGER)
+        expect(saved.student).toContain("学生 🧪 text TOKEN=Marker1991")
+        expect(saved.student).not.toContain(output)
         const feedbackInput = {
           ...commandInput,
           messages: [
@@ -1067,9 +1231,11 @@ it.effect(
         const beforeAltered = sent.length
         expect(
           (yield* client.generate(changedFeedback.request, changedFeedback.options).pipe(Effect.flip)).message,
-        ).toContain("无法核验课程请求中的学生反馈")
+        ).toContain("Could not verify the student feedback")
         expect(sent.length).toBe(beforeAltered)
         yield* verifyToolReport(fixture.protocol, input, text, requests, client, sent)
+        yield* verifyOutletMarkers(fixture.protocol, input, requests, client, sent, egress, revision)
+        const startQueries = queries.length
         const attachedSession = yield* sessions.create({ location, metadata: { jolli: binding } })
         const attachedID = SessionMessage.ID.create()
         const attachedInvocation = { ...invocation, sessionID: attachedSession.id, messageID: attachedID }
@@ -1109,6 +1275,9 @@ it.effect(
           ),
         )
         yield* inbox.promote(attachedSession.id, "input")
+        const attachments = yield* historyEvidence(database.db, attachedSession.id, Number.MAX_SAFE_INTEGER)
+        expect(attachments.sources).toContainEqual(expect.stringContaining("File secret"))
+        expect(attachments.sources).toContainEqual(expect.stringContaining("Directory listing"))
         const attachedInput = {
           ...input,
           session: attachedSession,
@@ -1142,7 +1311,7 @@ it.effect(
           })
           const before = sent.length
           expect((yield* client.generate(unproved.request, unproved.options).pipe(Effect.flip)).message).toContain(
-            "无法核验",
+            "Could not verify",
           )
           expect(sent).toHaveLength(before)
         }
@@ -1204,6 +1373,12 @@ it.effect(
             }),
           )
           yield* inbox.promote(session.id, "input")
+          if (sample.file.mime === "image/png") {
+            const history = yield* historyEvidence(database.db, session.id, Number.MAX_SAFE_INTEGER)
+            expect(history.sources).toEqual(
+              sample.file.source.type === "uri" ? [expect.stringMatching(/^Attached file: .*figure\.png$/)] : [],
+            )
+          }
           const request = yield* requests.primary({
             ...input,
             session,
@@ -1396,7 +1571,9 @@ it.effect(
           forkSends++
 
           const stale = yield* requests.primary({ ...forkInput, messages: toLLMMessages(verified.raw, model.ref) })
-          expect((yield* client.generate(stale.request, stale.options).pipe(Effect.flip)).message).toContain("尚未同步")
+          expect((yield* client.generate(stale.request, stale.options).pipe(Effect.flip)).message).toContain(
+            "have not been synced yet",
+          )
           expect(sent.length).toBe(before + 1 + forkSends)
         }
 
@@ -1404,17 +1581,19 @@ it.effect(
           ...input,
           model: { ...model, ref: Model.Ref.parse(`jolli-${fixture.protocol}/ungranted`) },
         })
-        expect((yield* client.generate(wrong.request, wrong.options).pipe(Effect.flip)).message).toContain("未授权")
+        expect((yield* client.generate(wrong.request, wrong.options).pipe(Effect.flip)).message).toContain(
+          "does not allow this model",
+        )
         const tampered = { ...native.request, http: { body: { model: "wrong" } } }
         const options = yield* native.optionsFor(tampered)
-        expect((yield* client.generate(tampered, options).pipe(Effect.flip)).message).toContain("无法核验")
+        expect((yield* client.generate(tampered, options).pipe(Effect.flip)).message).toContain("Could not verify")
         const mismatchedSource = yield* requests.primary({
           ...input,
           messages: [Message.make({ id, role: "user", content: "Different from the stored student prompt" })],
         })
         expect(
           (yield* client.generate(mismatchedSource.request, mismatchedSource.options).pipe(Effect.flip)).message,
-        ).toContain("无法确认课程请求中的学生原文")
+        ).toContain("Could not confirm the student's original text")
         expect(sent.length).toBe(before + 1 + forkSends)
 
         const compact = yield* requests.compaction(input)
@@ -1436,14 +1615,16 @@ it.effect(
         )
         const replaced = yield* requests.primary(input)
         expect((yield* client.generate(replaced.request, replaced.options).pipe(Effect.flip)).message).toContain(
-          "HTTP 钩子",
+          "that an HTTP hook replaced",
         )
         expect(sent.length).toBe(before + 2 + forkSends)
         yield* replacement.dispose
 
         if (fixture.protocol === "openai" && encoded && native.options.http) {
           const title = yield* requests.title({ ...input, messages: [Message.user("Name the first course prompt")] })
-          expect((yield* client.generate(title.request, title.options).pipe(Effect.flip)).message).toContain("已获接纳")
+          expect((yield* client.generate(title.request, title.options).pipe(Effect.flip)).message).toContain(
+            "gateway has accepted",
+          )
           expect(sent.length).toBe(before + 2 + forkSends)
           const admitted: JolliCourseTitle.Admission[] = []
           const beforeConfirmation = confirmations.length
@@ -1475,7 +1656,7 @@ it.effect(
           expect(sent.at(-1)?.headers["x-jolli-input-text"]).toBeUndefined()
           expect(sent.at(-1)?.headers["x-jolli-turn-id"]).toBeUndefined()
           sameTitleAccount = false
-          expect((yield* generateTitle).message).toContain("已获接纳")
+          expect((yield* generateTitle).message).toContain("gateway has accepted")
           expect(sent.length).toBe(before + 3 + forkSends)
 
           const envelope = native.event.experimental?.envelope
@@ -1593,7 +1774,7 @@ it.effect(
               )
               .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, retryEnvelope)),
           ).toBeUndefined()
-          expect(queries).toEqual([])
+          expect(queries.slice(startQueries)).toEqual([])
           const check = egress
             .scanForTool(outlet, payload)
             .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, retryEnvelope))
@@ -1634,6 +1815,12 @@ it.effect(
               .scanForTool(outlet, payload)
               .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, shadow)),
           ).toEqual({ type: "matched", mode: "shadow" })
+          const instructed = { ...outlet, resources: ["https://example.test/Marker9229"] }
+          expect(
+            yield* egress
+              .scanForTool(instructed, outletPayload(instructed))
+              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, shadow)),
+          ).toEqual({ type: "matched", mode: "shadow" })
           expect((yield* state.read(session.id))?.closed).toBe(0)
           const exempt = { ...outlet, resources: ["https://example.test/Marker2002"] }
           expect(
@@ -1667,24 +1854,41 @@ it.effect(
           const parallel = [yield* Deferred.await(observedCheck), yield* Deferred.await(observedSecond)]
           expect(parallel.map((result) => result?.type).sort()).toEqual(["closed", "closure-recorded"])
           expect((yield* state.read(session.id))?.closed).toBe(accepted?.through)
-          expect(queries).toEqual(Array(5).fill({ generation: identity.generation, org: "math", revision }))
+          expect(queries.slice(startQueries)).toEqual(
+            Array(6).fill({ generation: identity.generation, org: "math", revision }),
+          )
 
           const third = SessionMessage.ID.make("msg_course_student_third")
-          const thirdText = "Third question about Marker1001"
+          const thirdText = "Third question about Marker1001 TOKEN=Marker1551"
           yield* SessionAdmission.withOrigin(
             "interactive",
             third,
             inbox.admit({
               sessionID: session.id,
               id: third,
-              item: { type: "user", payload: { text: thirdText }, delivery: "steer" },
+              item: {
+                type: "user",
+                payload: {
+                  text: thirdText,
+                  files: [
+                    {
+                      mime: "text/plain",
+                      source: { type: "inline" },
+                      data: Buffer.from("API_KEY=Marker1772").toString("base64"),
+                    },
+                  ],
+                },
+                delivery: "steer",
+              },
             }),
           )
           expect(yield* check).toEqual({ type: "closed", mode: "enforce" })
           yield* inbox.promote(session.id, "input")
           expect((yield* state.read(session.id))?.seen).toBe(accepted?.through)
           expect(yield* check).toEqual({ type: "closed", mode: "enforce" })
-          const thirdMessage = Message.make({ id: third, role: "user", content: thirdText })
+          const storedThird = yield* store.message(third)
+          if (!storedThird) return yield* Effect.die("Missing third prompt")
+          const [thirdMessage] = toLLMMessages([storedThird.message], model.ref)
           const partial = yield* receiveStep(4, "enforce", [...retryInput.messages.slice(1), thirdMessage])
           const omittedStudentCheck = { ...outlet, resources: ["https://example.test/Marker3003"] }
           expect(
@@ -1726,7 +1930,7 @@ it.effect(
             { sessionID: recent.id, fork: true, through: fullSequence },
             { sessionID: session.id, fork: true, through: fullSequence },
           ])
-          expect(yield* scanDescendant(nestedStep)).toEqual({ type: "unchecked", mode: "enforce" })
+          expect(yield* scanDescendant(nestedStep)).toEqual({ type: "no-match-in-request", mode: "enforce" })
 
           const child = yield* sessions.create({ parentID: session.id })
           const childInput = SessionMessage.ID.make("msg_course_student_child")
@@ -1752,13 +1956,6 @@ it.effect(
           expect(yield* scanDescendant(childStep)).toEqual({ type: "closed", mode: "enforce" })
           expect((yield* state.read(child.id))?.closed).toBe(0)
 
-          expect(
-            yield* egress
-              .scanForTool(omittedStudentCheck, outletPayload(omittedStudentCheck))
-              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, full)),
-          ).toEqual({ type: "closure-recorded", mode: "enforce" })
-          expect(yield* scanDescendant(nestedStep)).toEqual({ type: "closed", mode: "enforce" })
-
           yield* registerToolPlugin(SubagentTool.Plugin, {}, (name, callback) =>
             hooks.register("tool", name, callback),
           ).pipe(
@@ -1783,7 +1980,22 @@ it.effect(
               agent.model = model.ref
             })
           })
-          const delegatedText = "Answer this part of the question"
+          const parentJob = SessionMessage.ID.create()
+          yield* SessionAdmission.withOrigin(
+            "agent",
+            parentJob,
+            inbox.admit({
+              sessionID: session.id,
+              id: parentJob,
+              item: {
+                type: "synthetic",
+                payload: SessionInbox.SyntheticPayload.make({ text: "TOKEN=Marker8118", description: "Job output" }),
+                delivery: "steer",
+              },
+            }),
+          )
+          yield* inbox.promote(session.id, "input")
+          const delegatedText = "Answer this part of the question about Marker8118, Marker1772 and TOKEN=Marker1551"
           const dispatch = executeTool(registry, {
             sessionID: session.id,
             messageID: input.assistantMessageID,
@@ -1795,7 +2007,7 @@ it.effect(
               input: { agent: "course_test_worker", description: "Course question", prompt: delegatedText },
             },
           })
-          expect((yield* dispatch).error?.message).toContain("已获接纳")
+          expect((yield* dispatch).error?.message).toContain("gateway has accepted")
           const launched = yield* dispatch.pipe(Effect.provideService(SessionRequestContext.ToolOrigin, full))
           const delegatedID = launched.metadata?.sessionID
           if (typeof delegatedID !== "string")
@@ -1809,9 +2021,11 @@ it.effect(
           yield* inbox.promote(delegatedSession.id, "input")
           const [proof] = yield* SessionAdmission.delegations(database.db, delegatedSession.id)
           expect(proof?.proof).toEqual({
+            parentSeq: expect.any(Number),
             parentSessionID: session.id,
             assistantMessageID: input.assistantMessageID,
             toolCallID: Tool.CallID.make("delegate-course"),
+            watermarks: [{ sessionID: session.id, through: fullSequence }],
           })
           const taskStep = yield* receiveStep(9, "enforce", yield* forkStudents(delegatedSession.id), delegatedSession)
           expect(sent.at(-1)?.headers).toMatchObject({
@@ -1824,6 +2038,40 @@ it.effect(
           })
           expect((yield* egress.forStep(taskStep))?.through).toBe(0)
           expect(yield* state.read(delegatedSession.id)).toBeUndefined()
+          expect(yield* scanDescendant(taskStep)).toEqual({ type: "no-match-in-request", mode: "enforce" })
+          const typedInParent = {
+            ...outlet,
+            sessionID: delegatedSession.id,
+            resources: ["https://example.test/Marker1551"],
+          }
+          expect(
+            yield* egress
+              .scanForTool(typedInParent, outletPayload(typedInParent))
+              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, taskStep)),
+          ).toEqual({ type: "no-match-in-request", mode: "enforce" })
+          const fromFile = { ...outlet, sessionID: delegatedSession.id, resources: ["https://example.test/Marker1772"] }
+          expect(
+            yield* egress
+              .scanForTool(fromFile, outletPayload(fromFile))
+              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, taskStep)),
+          ).toEqual({ type: "matched-incomplete", mode: "enforce" })
+          const fromParent = {
+            ...outlet,
+            sessionID: delegatedSession.id,
+            resources: ["https://example.test/Marker8118"],
+          }
+          expect(
+            yield* egress
+              .scanForTool(fromParent, outletPayload(fromParent))
+              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, taskStep)),
+          ).toEqual({ type: "matched-incomplete", mode: "enforce" })
+          expect(
+            yield* egress
+              .scanForTool(omittedStudentCheck, outletPayload(omittedStudentCheck))
+              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, full)),
+          ).toEqual({ type: "closure-recorded", mode: "enforce" })
+          expect(yield* scanDescendant(nestedStep)).toEqual({ type: "closed", mode: "enforce" })
+
           expect(yield* scanDescendant(taskStep)).toEqual({ type: "closed", mode: "enforce" })
 
           const childModel = { sessionID: delegatedSession.id, agent: input.agent, model: model.ref }
@@ -1831,19 +2079,69 @@ it.effect(
             cost: Money.USD.zero,
             tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
           }
-          const childTool = Effect.fnUntraced(function* (value: string, target = childModel) {
-            const assistantMessageID = SessionMessage.ID.create()
+          const pdf = `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 600 600] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj
+4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+5 0 obj << /Length 46 >> stream
+BT /F1 12 Tf 10 10 Td (TOKEN=Marker2662) Tj ET
+endstream
+endobj
+trailer << /Root 1 0 R /Size 6 >>
+%%EOF`
+          const childTool = Effect.fnUntraced(function* (
+            value: string | undefined,
+            target = childModel,
+            interrupted = false,
+            name = "read",
+            assistantMessageID = SessionMessage.ID.create(),
+            jobID?: string,
+          ) {
             const id = Tool.CallID.make(assistantMessageID)
             const step = { sessionID: target.sessionID, assistantMessageID }
             yield* bus.publishAll([
               [SessionEvent.Step.Started, { ...target, assistantMessageID, started: 1 }],
-              [SessionEvent.Tool.Input.Started, { ...step, id, name: "read" }],
+              [SessionEvent.Tool.Input.Started, { ...step, id, name }],
               [SessionEvent.Tool.Called, { ...step, id, input: {}, executed: false }],
-              [SessionEvent.Tool.Success, { ...step, id, executed: false, content: [{ type: "text", text: value }] }],
-              [SessionEvent.Step.Ended, { ...step, ...settlement, finish: "tool-calls" }],
+              [
+                SessionEvent.Tool.Success,
+                {
+                  ...step,
+                  id,
+                  executed: false,
+                  metadata: jobID ? { jobID } : undefined,
+                  content:
+                    value === undefined
+                      ? [
+                          { type: "text", text: "PDF read successfully" },
+                          { type: "file", mime: "image/png", uri: "data:image/png;base64,AAAA" },
+                          {
+                            type: "file",
+                            mime: "application/pdf",
+                            uri: `data:application/pdf;base64,${Buffer.from(pdf).toString("base64")}`,
+                          },
+                        ]
+                      : [{ type: "text", text: value }],
+                },
+              ],
             ])
+            if (interrupted) {
+              yield* bus.publish(SessionEvent.Step.Failed, {
+                ...step,
+                error: { type: "aborted", message: "Interrupted" },
+              })
+              return
+            }
+            yield* bus.publish(SessionEvent.Step.Ended, { ...step, ...settlement, finish: "tool-calls" })
           })
-          yield* childTool("TOKEN=Marker7007 TOKEN=Marker8008")
+          yield* childTool(undefined, { ...childModel, sessionID: child.id })
+          expect(yield* historyEvidence(database.db, child.id, Number.MAX_SAFE_INTEGER)).toMatchObject({
+            incomplete: false,
+            media: true,
+          })
+          yield* childTool(undefined)
+          yield* childTool("notes\n".repeat(6000) + "TOKEN=Marker7007 TOKEN=Marker8008")
           const finishAnswer = (target: typeof childModel, assistantMessageID: SessionMessage.ID, text: string) => {
             const step = { sessionID: target.sessionID, assistantMessageID }
             return bus.publishAll([
@@ -1858,8 +2156,9 @@ it.effect(
             parent: Session.ID,
             target: Session.ID,
             afterSeq: number,
-            assistantMessageID: SessionMessage.ID,
+            assistantMessageID: SessionMessage.ID | undefined,
             text: string,
+            status: "completed" | "error" | "cancelled" | "running" = "completed",
           ) {
             const notificationID = SessionMessage.ID.create()
             yield* SubagentCompletion.deliver(
@@ -1881,8 +2180,9 @@ it.effect(
               },
               jobs,
               {
-                status: "completed",
+                status: status === "running" ? "completed" : status,
                 output: text,
+                error: status === "error" ? text : undefined,
                 notificationID,
                 recovery: {
                   kind: "subagent",
@@ -1890,7 +2190,10 @@ it.effect(
                   childSessionID: target,
                   description: "Course question",
                   agent: "course_test_worker",
-                  result: { afterSeq, assistantMessageID },
+                  result: assistantMessageID ? { afterSeq, assistantMessageID } : undefined,
+                  ...(status === "running" && {
+                    outstanding: [{ kind: "codemode" as const, sessionID: target, jobID: "job_pending" }],
+                  }),
                 },
               },
             )
@@ -1899,6 +2202,65 @@ it.effect(
             if (!report) return yield* Effect.die("Missing delivered subagent report")
             return toLLMMessages([report.message], model.ref)
           })
+          const notices = []
+          for (const status of ["error", "cancelled", "running"] as const) {
+            notices.push(
+              ...(yield* deliverAnswer(
+                session.id,
+                childModel.sessionID,
+                childStart.durable.seq,
+                SessionMessage.ID.create(),
+                "No result yet",
+                status,
+              )),
+            )
+          }
+          notices.push(
+            ...(yield* deliverAnswer(
+              session.id,
+              childModel.sessionID,
+              childStart.durable.seq,
+              undefined,
+              SubagentCompletion.NO_TEXT,
+            )),
+          )
+          // A follow-up can return a value read during the first execution even when its first reply did not.
+          const resumed = yield* bus.publish(SessionEvent.Execution.Started, { sessionID: childModel.sessionID })
+          const initialAnswer = SessionMessage.ID.create()
+          yield* finishAnswer(childModel, initialAnswer, "Done")
+          const initialReport = yield* deliverAnswer(
+            session.id,
+            childModel.sessionID,
+            resumed.durable.seq,
+            initialAnswer,
+            "Done",
+          )
+          const followUp = yield* bus.publish(SessionEvent.Execution.Started, { sessionID: childModel.sessionID })
+          const followUpID = SessionMessage.ID.create()
+          yield* SessionAdmission.withDelegation(
+            { sessionID: childModel.sessionID, messageID: followUpID, delegation: proof.proof },
+            inbox.admit({
+              sessionID: childModel.sessionID,
+              id: followUpID,
+              item: { type: "user", payload: { text: "What did you read?" }, delivery: "steer" },
+            }),
+          )
+          yield* inbox.promote(childModel.sessionID, "input")
+          const background = SessionMessage.ID.create()
+          yield* SessionAdmission.withOrigin(
+            "agent",
+            background,
+            inbox.admit({
+              sessionID: childModel.sessionID,
+              id: background,
+              item: {
+                type: "synthetic",
+                payload: SessionInbox.SyntheticPayload.make({ text: "TOKEN=Marker7117", description: "Job output" }),
+                delivery: "steer",
+              },
+            }),
+          )
+          yield* inbox.promote(childModel.sessionID, "input")
           const grandchild = yield* sessions.create({ parentID: childModel.sessionID })
           const grandchildModel = { ...childModel, sessionID: grandchild.id }
           const grandchildStart = yield* bus.publish(SessionEvent.Execution.Started, { sessionID: grandchild.id })
@@ -1921,6 +2283,14 @@ it.effect(
           )
           yield* inbox.promote(grandchild.id, "input")
           yield* childTool("TOKEN=Marker6006 TOKEN=Marker5005 TOKEN=Marker4004", grandchildModel)
+          // Only the final report is present in the accepted request after compaction.
+          yield* childTool("TOKEN=Marker6116", grandchildModel)
+          for (let index = 0; index < 8; index++) {
+            const earlier = SessionMessage.ID.create()
+            const text = index === 0 ? "Found Marker6116" : "Done"
+            yield* finishAnswer(grandchildModel, earlier, text)
+            yield* deliverAnswer(childModel.sessionID, grandchild.id, grandchildStart.durable.seq, earlier, text)
+          }
           const grandchildAnswer = SessionMessage.ID.create()
           const grandchildText = "I found Marker6006 and Marker4004."
           yield* finishAnswer(grandchildModel, grandchildAnswer, grandchildText)
@@ -1940,9 +2310,12 @@ it.effect(
             delegatedSession,
             returnedAssistant,
           )
-          const returnedText = "The values are Marker7007, Marker9009, Marker6006 and Marker5005."
+          const returnedText =
+            "The values are Marker2662, Marker7007, Marker7117, Marker6116, Marker9009, Marker6006 and Marker5005."
           yield* finishAnswer(childModel, returnedAssistant, returnedText)
-          yield* egress.completed(childReturnStep)
+          yield* egress.finished(childReturnStep, true)
+          expect(steps.of(childReturnStep)).toBeUndefined()
+          expect(steps.forAnswer(childModel.sessionID, returnedAssistant)?.reports).toHaveLength(1)
 
           const nextQuestion = SessionMessage.ID.create()
           yield* SessionAdmission.withOrigin(
@@ -1951,46 +2324,218 @@ it.effect(
             inbox.admit({
               sessionID: session.id,
               id: nextQuestion,
-              item: { type: "user", payload: { text: "Use the report to continue" }, delivery: "steer" },
+              item: {
+                type: "user",
+                payload: {
+                  text: "Use the report to continue",
+                  files: [
+                    {
+                      mime: "text/plain",
+                      source: { type: "inline" },
+                      data: Buffer.from("API_KEY=Marker1771").toString("base64"),
+                    },
+                  ],
+                },
+                delivery: "steer",
+              },
             }),
           )
           yield* inbox.promote(session.id, "input")
           const childReport = yield* deliverAnswer(
             session.id,
             childModel.sessionID,
-            childStart.durable.seq,
+            followUp.durable.seq,
             returnedAssistant,
             returnedText,
           )
           yield* childTool("TOKEN=Marker9009")
-          const nextMessages = [...(yield* forkStudents(session.id)), ...childReport]
-          const withReport = yield* receiveStep(11, "enforce", nextMessages)
-          const checkReturnedValue = (value: string) => {
-            const attempt = { ...outlet, resources: [`https://example.test/${value}`] }
+          const runCode = Effect.fnUntraced(function* (value: string, jobID?: string) {
+            const childID = Session.ID.create()
+            const codeChild = yield* sessions.create({
+              id: childID,
+              parentID: session.id,
+              metadata: { ...session.metadata, codemodeAgent: { childID, structured: false } },
+            })
+            const codeModel = { ...childModel, sessionID: codeChild.id }
+            const codeInput = SessionMessage.ID.create()
+            const executeID = SessionMessage.ID.create()
+            const output = jobID ? `Script ${jobID} is still running; its result will arrive in this session.` : value
+            yield* childTool(output, { ...childModel, sessionID: session.id }, false, "execute", executeID, jobID)
+            yield* SessionAdmission.withDelegation(
+              {
+                sessionID: codeChild.id,
+                messageID: codeInput,
+                delegation: {
+                  parentSessionID: session.id,
+                  assistantMessageID: executeID,
+                  toolCallID: Tool.CallID.make(executeID),
+                  jobID,
+                },
+              },
+              inbox.admit({
+                sessionID: codeChild.id,
+                id: codeInput,
+                item: { type: "user", payload: { text: "Read the fixture" }, delivery: "steer" },
+              }),
+            )
+            yield* inbox.promote(codeChild.id, "input")
+            yield* childTool(`TOKEN=${value} TOKEN=Marker1882`, codeModel)
+            const codeAnswer = SessionMessage.ID.create()
+            yield* finishAnswer(codeModel, codeAnswer, value)
+            yield* SessionAdmission.answered(database.db, codeChild.id, codeInput, codeAnswer)
+            return { executeID, codeChild }
+          })
+          const foreground = yield* runCode("Marker1881")
+          const jobID = "cm_fixture"
+          const backgroundScript = yield* runCode("Marker1883", jobID)
+          // A failed preparation leaves the second agent prompt pending without any model-visible output.
+          const pendingChild = yield* sessions.create({ parentID: session.id })
+          const undelivered = SessionMessage.ID.create()
+          yield* SessionAdmission.withDelegation(
+            {
+              sessionID: pendingChild.id,
+              messageID: undelivered,
+              delegation: {
+                parentSessionID: session.id,
+                assistantMessageID: foreground.executeID,
+                toolCallID: Tool.CallID.make(foreground.executeID),
+              },
+            },
+            inbox.admit({
+              sessionID: pendingChild.id,
+              id: undelivered,
+              item: { type: "user", payload: { text: "Pending input" }, delivery: "steer" },
+            }),
+          )
+          const notification = SessionMessage.ID.create()
+          yield* SessionAdmission.withAutomation({ sessionID: session.id, id: notification }, (id) =>
+            inbox.admit({
+              id,
+              sessionID: session.id,
+              item: {
+                type: "synthetic",
+                payload: SessionInbox.SyntheticPayload.make(
+                  CodeModeJob.notice({ id: jobID, status: "completed", output: "Marker1883" }),
+                ),
+                delivery: "steer",
+              },
+            }),
+          )
+          yield* inbox.promote(session.id, "input")
+          const notice = yield* store.message(notification)
+          if (!notice) return yield* Effect.die("Missing Code Mode notice")
+          const execution = yield* store.message(foreground.executeID)
+          if (!execution) return yield* Effect.die("Missing execute result")
+          const nextMessages = [
+            ...(yield* forkStudents(session.id)),
+            ...notices,
+            ...initialReport,
+            ...childReport,
+            ...toLLMMessages([execution.message, notice.message], model.ref),
+          ]
+          const withReport = yield* receiveStep(11, "shadow", nextMessages)
+          const checkReturnedValue = (value: string, source = withReport) => {
+            const attempt = { ...outlet, sessionID: source.session.id, resources: [`https://example.test/${value}`] }
             return egress
               .scanForTool(attempt, outletPayload(attempt))
-              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, withReport))
+              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, source))
           }
-          expect(yield* checkReturnedValue("Marker7007")).toEqual({ type: "matched-incomplete", mode: "enforce" })
-          expect(yield* checkReturnedValue("Marker8008")).toEqual({ type: "unchecked", mode: "enforce" })
-          expect(yield* checkReturnedValue("Marker9009")).toEqual({ type: "unchecked", mode: "enforce" })
-          expect(yield* checkReturnedValue("Marker6006")).toEqual({ type: "matched-incomplete", mode: "enforce" })
-          expect(yield* checkReturnedValue("Marker5005")).toEqual({ type: "unchecked", mode: "enforce" })
-          expect(yield* checkReturnedValue("Marker4004")).toEqual({ type: "unchecked", mode: "enforce" })
+          // The child also read a PDF, so a call without a match is unchecked rather than clean.
+          const unread = (mode: "shadow" | "enforce") => ({ type: "unchecked", mode, media: true }) as const
+          expect(yield* checkReturnedValue("Marker2662")).toEqual(unread("shadow"))
+          expect(yield* checkReturnedValue("Marker1881")).toEqual({ ...unread("shadow"), type: "matched" })
+          expect(yield* checkReturnedValue("Marker1883")).toEqual({ ...unread("shadow"), type: "matched" })
+          expect(yield* checkReturnedValue("Marker1882")).toEqual(unread("shadow"))
+          expect(yield* checkReturnedValue("Marker7007")).toEqual({ ...unread("shadow"), type: "matched" })
+          expect(yield* checkReturnedValue("Marker7117")).toEqual({ ...unread("shadow"), type: "matched" })
+          expect(yield* checkReturnedValue("Marker6116")).toEqual({ ...unread("shadow"), type: "matched" })
+          expect(yield* checkReturnedValue("Marker8008")).toEqual(unread("shadow"))
+          expect(yield* checkReturnedValue("Marker9009")).toEqual(unread("shadow"))
+          expect(yield* checkReturnedValue("Marker6006")).toEqual({ ...unread("shadow"), type: "matched" })
+          expect(yield* checkReturnedValue("Marker5005")).toEqual(unread("shadow"))
+          expect(yield* checkReturnedValue("Marker4004")).toEqual(unread("shadow"))
           expect((yield* state.read(session.id))?.closed).toBe(fullSequence)
 
-          const admitStudent = Effect.fnUntraced(function* (text: string) {
+          // A plain execute has no child admission to recover when the source session reverts.
+          const plainLaunch = SessionMessage.ID.create()
+          yield* childTool(
+            "https://example.test/JavaScript",
+            { ...childModel, sessionID: session.id },
+            false,
+            "execute",
+            plainLaunch,
+          )
+          // Persist the background result in the legacy part_rows=false layout before copying it.
+          const backgroundRow = yield* database.db
+            .select()
+            .from(SessionMessageTable)
+            .where(eq(SessionMessageTable.id, backgroundScript.executeID))
+            .get()
+          if (!backgroundRow) return yield* Effect.die("Missing background execute")
+          const [inline] = yield* SessionHistory.withParts(database.db, [backgroundRow])
+          yield* database.db
+            .update(SessionMessageTable)
+            .set({ data: inline.data })
+            .where(eq(SessionMessageTable.id, inline.id))
+          yield* database.db.delete(SessionPartTable).where(eq(SessionPartTable.message_id, inline.id))
+          const reportFork = yield* sessions.fork({ sessionID: session.id })
+          const forkPrompt = SessionMessage.ID.create()
+          yield* SessionAdmission.withOrigin(
+            "interactive",
+            forkPrompt,
+            inbox.admit({
+              sessionID: reportFork.id,
+              id: forkPrompt,
+              item: { type: "user", payload: { text: "Use API_KEY=Marker1552" }, delivery: "steer" },
+            }),
+          )
+          yield* inbox.promote(reportFork.id, "input")
+          const copiedReports = (yield* store.messages({ sessionID: reportFork.id })).filter(
+            (message) =>
+              message.type === "user" ||
+              (message.type === "assistant" &&
+                message.content.some((part) => part.type === "tool" && part.name === "execute")) ||
+              (message.type === "synthetic" && message.text.startsWith('<background-result kind="')),
+          )
+          const forkStep = yield* receiveStep(11, "shadow", toLLMMessages(copiedReports, model.ref), reportFork)
+          expect(yield* checkReturnedValue("Marker1883", forkStep)).toEqual({ ...unread("shadow"), type: "matched" })
+          expect(yield* checkReturnedValue("Marker1881", forkStep)).toEqual({ ...unread("shadow"), type: "matched" })
+          expect(yield* checkReturnedValue("Marker1552", forkStep)).toEqual(unread("shadow"))
+          expect(yield* checkReturnedValue("Marker6116", forkStep)).toEqual({ ...unread("shadow"), type: "matched" })
+          // The report left this value out, but the subagent read it and shares files with the fork.
+          expect(yield* checkReturnedValue("Marker8008", forkStep)).toEqual({ ...unread("shadow"), type: "matched" })
+
+          const enforcedReport = yield* receiveStep(
+            11,
+            "enforce",
+            nextMessages,
+            session,
+            input.assistantMessageID,
+            undefined,
+            1,
+          )
+          const protectedCall = { ...outlet, resources: ["https://example.test/Marker6006"] }
+          expect(
+            yield* egress
+              .scanForTool(protectedCall, outletPayload(protectedCall))
+              .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, enforcedReport)),
+          ).toEqual({ type: "closure-recorded", mode: "enforce" })
+          const returnedSequence = (yield* egress.forStep(enforcedReport))?.through
+          expect(returnedSequence).toBeGreaterThan(fullSequence)
+          expect((yield* state.read(session.id))?.closed).toBe(returnedSequence)
+
+          const admitStudent = Effect.fnUntraced(function* (text: string, target = session) {
             const id = SessionMessage.ID.create()
             yield* SessionAdmission.withOrigin(
               "interactive",
               id,
               inbox.admit({
-                sessionID: session.id,
+                sessionID: target.id,
                 id,
                 item: { type: "user", payload: { text }, delivery: "steer" },
               }),
             )
-            yield* inbox.promote(session.id, "input")
+            yield* inbox.promote(target.id, "input")
             return id
           })
           const hiddenText = "Previously supplied Marker5222"
@@ -2006,7 +2551,7 @@ it.effect(
           )
           const beforeCompaction = yield* state.read(session.id)
           const acceptedHeaders = sent.at(-1)?.headers
-          yield* childTool("TOKEN=Marker5111 TOKEN=Marker5222", { ...childModel, sessionID: session.id })
+          yield* childTool("TOKEN=Marker5111 TOKEN=Marker5222", { ...childModel, sessionID: session.id }, true)
           const compaction = yield* compactionWithConfiguredModel(requests, client, model)
           const history = yield* SessionHistory.load(database.db, session.id, model.ref)
           const compactionID = SessionMessage.ID.create()
@@ -2142,7 +2687,7 @@ it.effect(
           const sendsBeforeSummary = sent.length
           expect(
             (yield* client.generate(changedSummary.request, changedSummary.options).pipe(Effect.flip)).message,
-          ).toContain("无法核验")
+          ).toContain("Could not verify")
           expect(sent).toHaveLength(sendsBeforeSummary)
           const summaryStep = yield* receiveStep(
             14,
@@ -2181,9 +2726,12 @@ it.effect(
               },
             ],
           ])
+          expect(yield* checkCompacted("Marker1771")).toEqual({ type: "matched-incomplete", mode: "enforce" })
+          expect(yield* checkCompacted("Marker1883")).toEqual({ type: "matched-incomplete", mode: "enforce" })
+          expect(yield* checkCompacted("Marker1881")).toEqual({ type: "matched-incomplete", mode: "enforce" })
           expect(yield* checkCompacted("Marker5111")).toEqual({ type: "matched-incomplete", mode: "enforce" })
-          expect(yield* checkCompacted("Marker5222")).toEqual({ type: "unchecked", mode: "enforce" })
-          expect(yield* checkCompacted("Marker5333")).toEqual({ type: "unchecked", mode: "enforce" })
+          expect(yield* checkCompacted("Marker5222")).toEqual(unread("enforce"))
+          expect(yield* checkCompacted("Marker5333")).toEqual(unread("enforce"))
           const nativeTranscript = yield* loadTranscript
           expect(nativeTranscript.checkpoint?.id).toBeDefined()
           expect(nativeTranscript.checkpoint?.id).not.toBe(checkpoint.id)
@@ -2219,7 +2767,7 @@ it.effect(
             type: "matched-incomplete",
             mode: "enforce",
           })
-          expect((yield* state.read(session.id))?.closed).toBe(fullSequence)
+          expect((yield* state.read(session.id))?.closed).toBe(returnedSequence)
 
           const generic = yield* sessions.create({ parentID: session.id })
           const genericID = SessionMessage.ID.create()
@@ -2240,7 +2788,7 @@ it.effect(
           })
           const priorSends = sent.length
           expect((yield* client.generate(unproved.request, unproved.options).pipe(Effect.flip)).message).toContain(
-            "已核验",
+            "a verified subagent task",
           )
           expect(sent).toHaveLength(priorSends)
 
@@ -2250,12 +2798,180 @@ it.effect(
           expect(yield* egress.forStep(retryEnvelope)).toBeUndefined()
           expect(yield* check).toEqual({ type: "unchecked" })
           expect(queries).toHaveLength(queryCount)
+          activeAccount = identity
           expect(yield* state.read(session.id)).toEqual(closedState)
           expect(observed).toEqual([
             401, 200, 200, 200, 403, 200, 200, 403, 200, 403, 200, 403, 200, 403, 200, 403, 200, 403, 200, 403, 200,
-            403, 200, 403, 200, 403, 200, 200, 200, 403, 200, 403, 200, 403, 200, 403, 200,
+            403, 200, 403, 200, 403, 200, 403, 200, 403, 200, 200, 200, 403, 200, 403, 200, 403, 200, 403, 200,
           ])
           yield* hook.dispose
+
+          const pdfStep = yield* receiveStep(
+            17,
+            "shadow",
+            toLLMMessages(yield* store.context(child.id), model.ref),
+            child,
+          )
+          expect(steps.of(pdfStep)?.evidence?.sources).toContain("PDF read successfully")
+          expect(yield* checkReturnedValue("Marker2662", pdfStep)).toEqual(unread("shadow"))
+          expect(yield* checkReturnedValue("clean", pdfStep)).toEqual(unread("shadow"))
+
+          const childFork = yield* sessions.fork({ sessionID: delegatedSession.id })
+          const newInput = SessionMessage.ID.create()
+          yield* SessionAdmission.withOrigin(
+            "interactive",
+            newInput,
+            inbox.admit({
+              sessionID: childFork.id,
+              id: newInput,
+              item: { type: "user", payload: { text: "Continue on this branch" }, delivery: "steer" },
+            }),
+          )
+          yield* inbox.promote(childFork.id, "input")
+          const reopened = yield* receiveStep(17, "enforce", yield* forkStudents(childFork.id), childFork)
+          expect(yield* checkReturnedValue("Marker1551", reopened)).toEqual(unread("enforce"))
+          expect(yield* scanDescendant(taskStep)).toEqual({ type: "closed", mode: "enforce" })
+          expect(yield* state.read(session.id)).toEqual(closedState)
+
+          yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID: session.id, to: foreground.executeID })
+          const lateNotice = Effect.fnUntraced(function* (id: string, output: string, launch?: SessionMessage.ID) {
+            const messageID = SessionMessage.ID.create()
+            yield* SessionAdmission.withAutomation({ sessionID: session.id, id: messageID }, (noticeID) =>
+              inbox.admit({
+                id: noticeID,
+                sessionID: session.id,
+                item: {
+                  type: "synthetic",
+                  delivery: "steer",
+                  payload: SessionInbox.SyntheticPayload.make(
+                    CodeModeJob.notice({ id, status: "completed", output }, launch),
+                  ),
+                },
+              }),
+            )
+            yield* inbox.promote(session.id, "input")
+          })
+          yield* lateNotice(jobID, "Marker1883")
+          yield* lateNotice("cm_plain", "https://example.test/JavaScript", plainLaunch)
+          const lateFork = yield* sessions.fork({ sessionID: session.id })
+          const checkLate = Effect.fnUntraced(function* (target: Session.Info, attempt: number) {
+            const notices = (yield* store.messages({ sessionID: target.id })).filter(
+              (message) =>
+                message.type === "synthetic" && message.text.startsWith('<background-result kind="codemode"'),
+            )
+            const lateStep = yield* receiveStep(
+              attempt,
+              "shadow",
+              [...(yield* forkStudents(target.id)), ...toLLMMessages(notices, model.ref)],
+              target,
+            )
+            // Subagents below the original session share files with its fork, whose outlets were closed before. Code Mode
+            // HTTP in the original main session still depends on what the scripts returned.
+            const fork = target.id !== session.id
+            const expected = <Type extends "matched" | "unchecked" | "no-match-in-request">(type: Type) => ({
+              type,
+              mode: "shadow" as const,
+              ...(fork && { media: true as const }),
+            })
+            expect(yield* checkReturnedValue("Marker1883", lateStep)).toEqual(expected("matched"))
+            for (const value of ["Marker1881", "Marker1882"])
+              expect(yield* checkReturnedValue(value, lateStep)).toEqual(
+                expected(fork ? "matched" : "no-match-in-request"),
+              )
+            expect(yield* checkReturnedValue("JavaScript", lateStep)).toEqual(
+              expected(fork ? "unchecked" : "no-match-in-request"),
+            )
+          })
+          for (const target of [session, lateFork]) yield* checkLate(target, 18)
+          const afterRevert = yield* receiveStep(18, "shadow", toLLMMessages(copiedReports, model.ref), reportFork)
+          expect(yield* checkReturnedValue("Marker1883", afterRevert)).toEqual({ ...unread("shadow"), type: "matched" })
+          expect(yield* checkReturnedValue("JavaScript", afterRevert)).toEqual(unread("shadow"))
+          expect(yield* checkReturnedValue("Marker1881", afterRevert)).toEqual({ ...unread("shadow"), type: "matched" })
+          expect(yield* checkReturnedValue("Marker1882", afterRevert)).toEqual({ ...unread("shadow"), type: "matched" })
+          // An agent started after the revert has no launch sequence. The fork only saw the running notice.
+          yield* database.db
+            .update(SessionAdmissionTable)
+            .set({ delegation: sql`json_remove(${SessionAdmissionTable.delegation}, '$.parentSeq')` })
+            .where(eq(SessionAdmissionTable.session_id, backgroundScript.codeChild.id))
+          const running = copiedReports.filter(
+            (message) =>
+              message.type === "assistant" &&
+              message.content.some((part) => part.type === "tool" && part.id === String(backgroundScript.executeID)),
+          )
+          expect(running).toHaveLength(1)
+          const runningStep = yield* receiveStep(
+            19,
+            "enforce",
+            [...(yield* forkStudents(reportFork.id)), ...toLLMMessages(running, model.ref)],
+            reportFork,
+          )
+          expect(yield* checkReturnedValue("clean", runningStep)).toEqual(unread("enforce"))
+
+          const secondFork = yield* sessions.fork({ sessionID: reportFork.id })
+          const secondMessages = toLLMMessages(yield* store.context(secondFork.id), model.ref)
+          const copiedExecute = copiedReports.find(
+            (message) =>
+              message.type === "assistant" &&
+              message.content.some((part) => part.type === "tool" && part.id === String(foreground.executeID)),
+          )
+          if (!copiedExecute) return yield* Effect.die("Missing copied execute call")
+          yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID: reportFork.id, to: copiedExecute.id })
+          const secondStep = yield* receiveStep(20, "shadow", secondMessages, secondFork)
+          expect(yield* checkReturnedValue("Marker1881", secondStep)).toEqual({ ...unread("shadow"), type: "matched" })
+          expect(yield* checkReturnedValue("Marker1883", secondStep)).toEqual({ ...unread("shadow"), type: "matched" })
+          expect(yield* checkReturnedValue("clean", secondStep)).toEqual(unread("shadow"))
+
+          // Before the upgrade only the original parent, assistant and tool call IDs were recorded.
+          for (const script of [foreground, backgroundScript]) {
+            yield* database.db
+              .update(SessionAdmissionTable)
+              .set({
+                delegation: {
+                  parentSessionID: session.id,
+                  assistantMessageID: script.executeID,
+                  toolCallID: Tool.CallID.make(script.executeID),
+                },
+              })
+              .where(eq(SessionAdmissionTable.session_id, script.codeChild.id))
+          }
+          const legacy = yield* receiveStep(21, "shadow", secondMessages, secondFork)
+          expect(yield* checkReturnedValue("Marker1881", legacy)).toEqual({ ...unread("shadow"), type: "matched" })
+          expect(yield* checkReturnedValue("clean", legacy)).toEqual(unread("shadow"))
+          for (const target of [session, lateFork]) yield* checkLate(target, 22)
+
+          // A metadata edit must not erase the durable record of a legacy delegation.
+          yield* sessions.setMetadata({ sessionID: backgroundScript.codeChild.id, metadata: { display: "renamed" } })
+          yield* checkLate(lateFork, 23)
+
+          yield* sessions.remove(foreground.codeChild.id)
+          const afterDelete = yield* receiveStep(24, "enforce", secondMessages, secondFork)
+          expect(yield* checkReturnedValue("Marker1881", afterDelete)).toEqual({ type: "unchecked", mode: "enforce" })
+
+          // As in v1, a genuinely lost linked child cannot establish a negative result.
+          expect(yield* checkReturnedValue("clean", afterDelete)).toEqual({
+            type: "unchecked",
+            mode: "enforce",
+          })
+          yield* sessions.remove(backgroundScript.codeChild.id)
+          yield* admitStudent("Continue on this branch", lateFork)
+          const lateMessages = yield* store.messages({ sessionID: lateFork.id })
+          const isolatedNotice = Effect.fnUntraced(function* (id: string, attempt: number) {
+            const notice = lateMessages.filter(
+              (message) => message.type === "synthetic" && message.metadata?.jobID === id,
+            )
+            expect(notice).toHaveLength(1)
+            return yield* receiveStep(
+              attempt,
+              "enforce",
+              [...(yield* forkStudents(lateFork.id)), ...toLLMMessages(notice, model.ref)],
+              lateFork,
+            )
+          })
+          const lost = yield* isolatedNotice(jobID, 25)
+          expect(yield* checkReturnedValue("Marker1883", lost)).toEqual({ type: "unchecked", mode: "enforce" })
+          // A new plain script has its own launch ID and cannot inherit the lost legacy child.
+          const plain = yield* isolatedNotice("cm_plain", 26)
+          expect(yield* checkReturnedValue("JavaScript", plain)).toEqual(unread("enforce"))
 
           const pendingSession = yield* sessions.create({ location: session.location, metadata: { jolli: binding } })
           const pendingID = SessionMessage.ID.create()
@@ -2723,7 +3439,7 @@ it.effect(
             const beforeChangedTasks = sent.length
             expect(
               (yield* client.generate(changedTaskReplay.request, changedTaskReplay.options).pipe(Effect.flip)).message,
-            ).toContain("无法核验")
+            ).toContain("Could not verify")
             expect(sent).toHaveLength(beforeChangedTasks)
             const imageAfterTask = SessionMessage.ID.create()
             yield* SessionAdmission.withOrigin(
@@ -2800,7 +3516,7 @@ it.effect(
               headers: { "x-jolli-served-provider": "anthropic", "x-jolli-served-model": "fallback" },
             })
           expect((yield* client.generate(unexpected.request, unexpected.options).pipe(Effect.flip)).message).toContain(
-            "网关声明的实际模型",
+            "The model the gateway reports using",
           )
           reply = undefined
         }
@@ -3832,7 +4548,9 @@ const verifyCourseSkill = Effect.fn(function* (
     progress: () => Effect.void,
     tool: { call: () => Effect.die("Unexpected nested tool call") },
   }
-  expect((yield* skills.execute(name, call, Effect.void).pipe(Effect.flip)).message).toContain("无法")
+  expect((yield* skills.execute(name, call, Effect.void).pipe(Effect.flip)).message).toContain(
+    "Could not load this skill",
+  )
   expect(sent).toHaveLength(0)
   const envelope = prepared.event.experimental?.envelope
   if (!prepared.options.http || !envelope) return yield* Effect.die("Missing course request envelope")
@@ -3973,7 +4691,7 @@ const verifyCourseSkill = Effect.fn(function* (
     restoreForkTranscript: true,
   })).entries.map((entry) => entry.message)
   expect(all.some(SessionHistory.isNativeCompaction)).toBe(false)
-  expect((yield* skills.restore(through, model, all).pipe(Effect.flip)).message).toContain("尚未同步")
+  expect((yield* skills.restore(through, model, all).pipe(Effect.flip)).message).toContain("have not been synced yet")
   expect(copies).toEqual([
     { source: sessionID, destination: through.id, ids: [42, ...laterRefs.map((ref) => ref.messageId)] },
   ])

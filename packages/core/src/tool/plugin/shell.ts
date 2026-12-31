@@ -319,13 +319,10 @@ export const Plugin = {
     const permission = yield* Permission.Service
     const flags = yield* Flag.Service
     // Only a shell it can start without its startup files, whose code could replace the command (see `ShellStartup`).
-    // An implicit zsh becomes Bash only for the course egress trial, whose check reads bash, sh and dash commands alone;
-    // the tool catalog reloads, renaming the shell, whenever a flag changes.
     const compatibleShell = Effect.suspend(() =>
       shellSelect.resolve({
         priority: "compat",
         startable: true,
-        preferBash: flags.current().jolli_course_egress.enabled,
       }),
     )
     // JOLLI: a managed service asks about every command, also one with nothing to match, and never saves a pattern.
@@ -353,6 +350,20 @@ export const Plugin = {
       invocation.cwd = target.absolute
       const timeout = invocation.timeout
       const codeModeParent = yield* CodeModeTool.Parent
+      const execution: PermissionConstraints.Execution = {
+        type: "shell",
+        environment: target.environment.id,
+        command: invocation.command,
+        program: invocation.shell,
+        // The egress check reads the model's own directory text, not the resolved default every command has.
+        ...(requested.workdir === undefined ? {} : { workdir: requested.workdir }),
+        ...(codeModeParent ? { codeModeParent } : {}),
+      }
+      const check = permission.assertOutlet(
+        { action: "shell", resources: [invocation.command], ...Permission.invocation(context) },
+        execution,
+      )
+      yield* check
       const requests = yield* ShellPermissions.requests(access, {
         command: invocation.command,
         program: invocation.shell,
@@ -368,17 +379,7 @@ export const Plugin = {
         requests,
         (request) => permission.assert({ ...request, ...Permission.invocation(context) }),
         { discard: true },
-      ).pipe(
-        Effect.provideService(PermissionConstraints.Execution, {
-          type: "shell",
-          environment: target.environment.id,
-          command: invocation.command,
-          program: invocation.shell,
-          // The egress check reads the model's own directory text, not the resolved default every command has.
-          ...(requested.workdir === undefined ? {} : { workdir: requested.workdir }),
-          ...(codeModeParent ? { codeModeParent } : {}),
-        }),
-      )
+      ).pipe(Effect.provideService(PermissionConstraints.Execution, execution))
       // Approval can outlive the directory, so validate immediately before spawning.
       const workdir = yield* Environment.typeFollowing(target.environment.files, target.absolute).pipe(
         Effect.catchTag("Environment.NotFound", () =>
@@ -393,6 +394,7 @@ export const Plugin = {
       )
       if (workdir !== "directory")
         return yield* Effect.fail(new Error(`Working directory is not a directory: ${target.absolute}`))
+      yield* check
       return timeout
     })
 
@@ -524,7 +526,10 @@ export const Plugin = {
                         invocation.env.OPENCODE_SESSION_ID = context.sessionID
                         // Asking for permission can take a while; a stop then ends the call before any command starts.
                         finalTimeout = yield* restore(
-                          Effect.raceFirst(prepare(invocation, context, { cwd, target, workdir: input.workdir }), stoppedBeforeStart),
+                          Effect.raceFirst(
+                            prepare(invocation, context, { cwd, target, workdir: input.workdir }),
+                            stoppedBeforeStart,
+                          ),
                         )
                         // A foreground timeout moves the command to the background instead of stopping it.
                         if (timeoutBackgrounds) invocation.timeout = 0

@@ -12,7 +12,8 @@ export const registry = {
     "Enable process-wide Jolli isolation safeguards. Decided at startup and cannot be disabled by project configuration; subprocess protection requires the sandbox implementation.",
   jolli_session:
     "Enable experimental Jolli course Session features. Off by default in every build; enabling it does not open course network outlets before their policies are ready.",
-  jolli_course_egress: "Enable the opt-in local Jolli Code Mode HTTP outlet trial with a compatible gateway.",
+  jolli_course_egress:
+    "Enable the local Jolli course trial for direct shell, webfetch, websearch and Code Mode HTTP with a compatible gateway.",
   jolli_login:
     "Enable experimental Jolli OAuth, gateway providers and model catalogs. Host credential protection remains active when this flag is disabled.",
   jolli_coaching: "Show opt-in Jolli coaching notes from local rules about completed course conversations.",

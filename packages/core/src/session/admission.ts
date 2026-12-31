@@ -1,6 +1,6 @@
 export * as SessionAdmission from "./admission.js"
 
-import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm"
 import { Context, Effect, Option } from "effect"
 import { Event } from "@opencode/schema/event"
 import type { TypedText } from "@opencode/jolli/typed-text"
@@ -20,12 +20,27 @@ import { SessionAdmissionTable, SessionMessageTable, SessionTable } from "./sql.
 export type Origin = "interactive" | "agent" | "automation" | "unknown" | "import"
 
 export interface Delegation {
+  /** A background script may finish after the parent execute row has been reverted. */
+  readonly jobID?: string
+  /** Forks preserve this sequence even when a revert removes the original assistant message. */
+  readonly parentSeq?: number
+  /** Exact end of a Code Mode agent() call, including structured answers. */
+  readonly answerID?: SessionMessage.ID
+  /** Only the parent request that issued this prompt can attest to the inputs it saw. */
+  readonly watermarks?: ReadonlyArray<{
+    readonly sessionID: Session.ID
+    readonly through: number
+    /** A fork can reopen its own outlets without seeing later student text in the delegated parent. */
+    readonly studentThrough?: number
+  }>
   readonly parentSessionID: Session.ID
   readonly assistantMessageID: SessionMessage.ID
   readonly toolCallID: Tool.CallID
 }
 
 export interface SubagentReport {
+  /** Child history visible when a notice without a final answer was admitted. */
+  readonly through?: number
   readonly childSessionID: Session.ID
   readonly result?: SubagentResult
 }
@@ -163,6 +178,27 @@ export const withDelegation = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ) => effect.pipe(Effect.provideService(Source, { ...input, origin: "agent" }))
 
+/** The Code Mode host records this boundary before returning a value to the program. */
+export const answered = (
+  db: Database.Interface["db"],
+  sessionID: Session.ID,
+  inputID: SessionMessage.ID,
+  answerID: SessionMessage.ID,
+) =>
+  db
+    .update(SessionAdmissionTable)
+    .set({ delegation: sql`json_set(${SessionAdmissionTable.delegation}, '$.answerID', ${answerID})` })
+    .where(
+      and(
+        eq(SessionAdmissionTable.session_id, sessionID),
+        eq(SessionAdmissionTable.message_id, inputID),
+        eq(SessionAdmissionTable.origin, "agent"),
+        isNotNull(SessionAdmissionTable.delegation),
+      ),
+    )
+    .run()
+    .pipe(Effect.orDie)
+
 export const withSubagentReport = <A, E, R>(
   input: { readonly sessionID: Session.ID; readonly messageID: SessionMessage.ID; readonly report: SubagentReport },
   effect: Effect.Effect<A, E, R>,
@@ -244,6 +280,20 @@ export const project = Effect.fn("SessionAdmission.project")(function* (
   // Native input identity may be reused after deletion/cancellation. Preserve its existing lifecycle
   // behavior, but never promote a resurrected ID into another trusted student admission.
   const local = projection?.eventID === input.eventID ? projection : undefined
+  const parent =
+    local?.delegation &&
+    (yield* db
+      .select({ seq: SessionMessageTable.seq })
+      .from(SessionMessageTable)
+      .where(
+        and(
+          eq(SessionMessageTable.session_id, local.delegation.parentSessionID),
+          eq(SessionMessageTable.id, local.delegation.assistantMessageID),
+          eq(SessionMessageTable.type, "assistant"),
+        ),
+      )
+      .get()
+      .pipe(Effect.orDie))
   const reportSource =
     local?.report &&
     (yield* db
@@ -258,14 +308,30 @@ export const project = Effect.fn("SessionAdmission.project")(function* (
       )
       .get()
       .pipe(Effect.orDie))
+  const last =
+    reportSource &&
+    !local?.report?.result &&
+    (yield* db
+      .select({ seq: SessionMessageTable.seq })
+      .from(SessionMessageTable)
+      .where(eq(SessionMessageTable.session_id, reportSource.id))
+      .orderBy(desc(SessionMessageTable.seq))
+      .limit(1)
+      .get()
+      .pipe(Effect.orDie))
   const row = yield* db
     .insert(SessionAdmissionTable)
     .values({
       message_id: input.messageID,
       session_id: input.sessionID,
       origin: local ? (previous || (local.report && !reportSource) ? "unknown" : local.origin) : "import",
-      delegation: previous ? undefined : local?.delegation,
-      report: !previous && reportSource ? local?.report : undefined,
+      delegation: !previous && local?.delegation ? { ...local.delegation, parentSeq: parent?.seq } : undefined,
+      report:
+        !previous && reportSource && local?.report
+          ? local.report.result
+            ? local.report
+            : { ...local.report, through: last ? last.seq : 0 }
+          : undefined,
       command: previous ? undefined : local?.command,
     })
     .returning({ sequence: SessionAdmissionTable.sequence })
@@ -278,7 +344,11 @@ export const project = Effect.fn("SessionAdmission.project")(function* (
 })
 
 /** Read only promoted delegations addressed to this child and still linked to their original parent. */
-export const delegations = Effect.fnUntraced(function* (db: Database.Interface["db"], sessionID: Session.ID) {
+export const delegations = Effect.fnUntraced(function* (
+  db: Database.Interface["db"],
+  sessionID: Session.ID,
+  before?: number,
+) {
   const rows = yield* db
     .select({
       messageID: SessionMessageTable.id,
@@ -296,6 +366,7 @@ export const delegations = Effect.fnUntraced(function* (db: Database.Interface["
         eq(SessionAdmissionTable.session_id, sessionID),
         eq(SessionAdmissionTable.origin, "agent"),
         eq(SessionTable.parent_id, SessionTable.source_session_id),
+        before === undefined ? undefined : lt(SessionMessageTable.seq, before),
         isNotNull(SessionAdmissionTable.delegation),
       ),
     )

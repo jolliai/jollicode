@@ -289,7 +289,7 @@ describe("ConfigCommandPlugin.Plugin", () => {
       const execute = (sessionID: Session.ID) =>
         command.execute({ name: "preview", invocation: { sessionID, prompt: { text: "" }, delivery: "steer" } })
       expect(yield* execute(course.id).pipe(Effect.flip)).toMatchObject({
-        message: "课程会话的命令模板不能执行 shell。",
+        message: "Command templates cannot run shell commands in a course session.",
       })
       expect(yield* sessions.inbox(course.id)).toEqual([])
       yield* execute(ordinary.id)
@@ -451,7 +451,7 @@ describe("ConfigCommandPlugin.Plugin", () => {
             .execute({ name, invocation: { sessionID: course.id, prompt: { text: "" }, delivery: "steer" } })
             .pipe(Effect.flip)
           expect(error).toBeInstanceOf(Command.UnstartedError)
-          expect(error.message).toBe("课程会话暂不支持子代理配置命令。")
+          expect(error.message).toBe("Commands that run a subagent are not available in course sessions yet.")
           expect(yield* store.list({ parentID: course.id })).toEqual([])
           expect(yield* sessions.inbox(course.id)).toEqual([])
         }),

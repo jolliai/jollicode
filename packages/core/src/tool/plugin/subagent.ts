@@ -100,7 +100,9 @@ export const Plugin = {
                 origin.assistantMessageID === context.messageID &&
                 JolliCourseRequest.accepted(origin) !== undefined
               if (!fromCourse && (yield* JolliSessionBinding.inputProtected(database.db, parent)))
-                return yield* new ToolFailure({ message: "课程子代理需要已获接纳的父请求。" })
+                return yield* new ToolFailure({
+                  message: "A course subagent needs a parent request that the gateway has accepted.",
+                })
               const limit = yield* SubagentDepth.reached(parent, sessions, config).pipe(
                 Effect.mapError(
                   (error) => new ToolFailure({ message: `Parent session not found: ${error.sessionID}`, error }),
@@ -197,6 +199,7 @@ export const Plugin = {
                           parentSessionID: parent.id,
                           assistantMessageID: context.messageID,
                           toolCallID: context.id,
+                          watermarks: JolliCourseRequest.watermarks(origin),
                         },
                       },
                       prompt,

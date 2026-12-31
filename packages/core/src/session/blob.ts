@@ -11,6 +11,7 @@ import type { Database } from "../database/database.js"
 import { Flag } from "../flag.js"
 import type { Instance } from "../instance/service.js"
 import type { SessionMessage } from "./message.js"
+import { SessionRemovedMedia } from "./removed-media.js"
 import type { SessionSchema } from "./schema.js"
 import { BlobRefTable, BlobTable, SessionInboxTable, SessionMessageTable } from "./sql.js"
 import { SessionStored } from "./stored.js"
@@ -44,21 +45,21 @@ function collect(data: Refs, hashes: Set<string>) {
     for (const item of toolItems(data)) if (isToolFileRef(item)) hashes.add(SessionStored.refHash(item.uri))
 }
 
-/** A ref whose blob is gone reads as this text, so clients and the model never see a bare ref. */
-const unavailable = (mime: string, name?: string) =>
-  `[media unavailable: ${name === undefined ? mime : `${name} (${mime})`}]`
-
 function unavailableFile(file: SessionStored.FileRef): FileAttachment {
   const { uri: _, ...rest } = file
-  return { ...rest, data: Buffer.from(unavailable(file.mime, file.name)).toString("base64"), mime: "text/plain" }
+  return {
+    ...rest,
+    data: Buffer.from(SessionRemovedMedia.unavailable(file.mime, file.name)).toString("base64"),
+    mime: "text/plain",
+  }
 }
 
 const unavailableToolItem = (item: Tool.Content & { readonly type: "file" }): Tool.Content => ({
   type: "text",
-  text: unavailable(item.mime, item.name),
+  text: SessionRemovedMedia.unavailable(item.mime, item.name),
 })
 
-function inlineFile(file: SessionStored.File, blobs: Blobs): SessionStored.File {
+function inlineFile(file: SessionStored.File, blobs: Blobs): FileAttachment {
   if (!isFileRef(file)) return file
   const data = blobs.get(SessionStored.refHash(file.uri))
   if (data === undefined) return unavailableFile(file)
@@ -119,6 +120,13 @@ const load = Effect.fnUntraced(function* (db: DatabaseService, hashes: ReadonlyS
 
 const view = (data: Uint8Array) =>
   Buffer.isBuffer(data) ? data : Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+
+/** Load only the selected attachments from messages decoded with refs. */
+export const hydrateFiles = Effect.fnUntraced(function* (db: DatabaseService, files: ReadonlyArray<Attachment>) {
+  const hashes = new Set(files.flatMap((file) => ("uri" in file ? [SessionStored.refHash(file.uri)] : [])))
+  const blobs = yield* load(db, hashes)
+  return files.map((file) => inlineFile(file, blobs))
+})
 
 /** Restores inline media for the refs in `session_message` rows. Rows without refs are returned untouched. */
 export const hydrate = Effect.fnUntraced(function* (db: DatabaseService, rows: ReadonlyArray<MessageRow>) {

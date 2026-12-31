@@ -485,7 +485,10 @@ const layer = Layer.effect(
               const resolved = yield* resolveTarget(served)
               if (!resolved)
                 return yield* new StepFailedError({
-                  error: { type: "jolli_course_model_unavailable", message: "网关实际使用的课程模型无法解析。" },
+                  error: {
+                    type: "jolli_course_model_unavailable",
+                    message: "The course model the gateway used is not available here.",
+                  },
                 })
               yield* saveTarget(served)
               responseModel = resolved
@@ -523,13 +526,20 @@ const layer = Layer.effect(
             Effect.provideService(Environment.CurrentWorkingDirectory, activeCwd),
             Effect.provideService(JolliCourseTitle.OnAccepted, startCourseTitle),
             // Its tool calls are done, so the step's signing key is too, even for a program left running.
-            Effect.ensuring(prepared.envelope ? courseEgress.finished(prepared.envelope) : Effect.void),
+            Effect.onExit((exit) =>
+              prepared.envelope
+                ? courseEgress.finished(
+                    prepared.envelope,
+                    Exit.isSuccess(exit) &&
+                      exit.value._tag === "Completed" &&
+                      JolliSessionBinding.marked(loaded.session.metadata),
+                  )
+                : Effect.void,
+            ),
           )
         if (outcome._tag !== "ModelSwitched") retryAttempt = undefined
         const completed = yield* SessionStep.Outcome.$match(outcome, {
           Completed: Effect.fnUntraced(function* (outcome) {
-            if (prepared.envelope && loaded.session.parentID && JolliSessionBinding.marked(loaded.session.metadata))
-              yield* courseEgress.completed(prepared.envelope)
             // The Session is about to go idle, which leaves the background summary time to finish.
             if (!outcome.needsContinuation) {
               // Step.Ended also covers steps that will continue. Only the runner knows the final decision.

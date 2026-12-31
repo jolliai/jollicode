@@ -631,7 +631,12 @@ export const previewHandIn = (request: GatewayRequest, input: HandInInput) =>
 export const handIn = (request: GatewayRequest, input: HandInInput, approved: HandInPreview) => {
   const path = `${partOf(input.courseId, input.assignmentId, input.partId)}/jolli-code/hand-in`
   if (!approved.previewToken)
-    return Effect.fail(new JolliApiError({ path, message: "当前课程服务不支持锁定预览范围，请在网页提交。" }))
+    return Effect.fail(
+      new JolliApiError({
+        path,
+        message: "This course service cannot lock what the preview covers. Hand in on the web instead.",
+      }),
+    )
   return send(
     request,
     "POST",

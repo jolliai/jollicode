@@ -76,18 +76,18 @@ function withoutInlineMedia(bytes: Buffer, media: ReadonlySet<string>) {
     }
     return -1
   }
-  const inline = (start: number, end: number) => {
+  const inlineDataStart = (start: number, end: number) => {
     let data = start
     if (bytes.compare(dataURL, 0, dataURL.length, start, start + dataURL.length) === 0) {
       const comma = bytes.indexOf(44, start)
-      if (comma < start || comma >= end || comma - start > 128) return false
-      if (!inlinePrefix.test(bytes.toString("utf8", start, comma + 1))) return false
+      if (comma < start || comma >= end || comma - start > 128) return undefined
+      if (!inlinePrefix.test(bytes.toString("utf8", start, comma + 1))) return undefined
       data = comma + 1
     }
     for (let offset = data; offset < end; offset++) {
-      if (base64[bytes[offset]] === 0) return false
+      if (base64[bytes[offset]] === 0) return undefined
     }
-    return true
+    return data
   }
   const visit = (path: string | undefined, depth: number): boolean => {
     if (depth > 64) return false
@@ -97,8 +97,14 @@ function withoutInlineMedia(bytes: Buffer, media: ReadonlySet<string>) {
       const start = cursor
       const end = endOfString(start)
       if (end < 0) return false
-      if (end - start >= minimumInlineBytes && path !== undefined && media.has(path) && inline(start, end)) {
-        pieces.push(bytes.toString("utf8", kept, start))
+      const data =
+        end - start >= minimumInlineBytes && path !== undefined && media.has(path)
+          ? inlineDataStart(start, end)
+          : undefined
+      if (data !== undefined) {
+        // Preserve MIME prefixes on tool media so the text check can still recognize the attachment.
+        const toolMedia = path === "input[].output[].image_url" || path?.endsWith(".file_data")
+        pieces.push(bytes.toString("utf8", kept, toolMedia ? data : start))
         kept = end
       }
       cursor = end + 1

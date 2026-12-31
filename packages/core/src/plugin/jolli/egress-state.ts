@@ -1,11 +1,12 @@
 export * as JolliEgressState from "./egress-state.js"
 
-import { and, eq, gte, inArray, sql } from "drizzle-orm"
+import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm"
 import { Context, Effect, Layer } from "effect"
 import type { Session } from "@opencode/schema/session"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Database } from "../../database/database.js"
-import { SessionTable } from "../../session/sql.js"
+import type { SessionAdmission } from "../../session/admission.js"
+import { SessionAdmissionTable, SessionMessageTable, SessionTable } from "../../session/sql.js"
 import { JolliSessionEgressTable } from "./sql.js"
 
 export interface Ancestor {
@@ -15,9 +16,63 @@ export interface Ancestor {
 
 export interface VisibleAncestor extends Ancestor {
   readonly through: number
+  readonly studentThrough?: number
 }
 
 const maxAncestors = 32
+
+/** A fork's own student input can reopen its outlets across a delegation. Only the copied
+ * delegated prompt can attest to which student text the parent had already seen. */
+export const visibleAncestors = Effect.fnUntraced(function* (
+  db: Database.Interface["db"],
+  sessionID: Session.ID,
+  lineage: readonly Ancestor[],
+  accepted: number | undefined,
+  delegated: SessionAdmission.Delegation["watermarks"],
+) {
+  const parent = lineage.findIndex((source) => !source.fork)
+  if (accepted === undefined || parent <= 0) {
+    const visible = new Map(delegated?.map((item) => [item.sessionID, item]))
+    return lineage.map(
+      (source): VisibleAncestor => ({
+        ...source,
+        through: parent === -1 ? (accepted ?? 0) : 0,
+        ...visible.get(source.sessionID),
+      }),
+    )
+  }
+
+  const child = lineage[parent - 1].sessionID
+  const copied = yield* db
+    .select({ proof: SessionAdmissionTable.delegation })
+    .from(SessionMessageTable)
+    .innerJoin(SessionAdmissionTable, eq(SessionMessageTable.admission_seq, SessionAdmissionTable.sequence))
+    .where(
+      and(
+        eq(SessionMessageTable.session_id, sessionID),
+        eq(SessionMessageTable.type, "user"),
+        eq(SessionAdmissionTable.session_id, child),
+        eq(SessionAdmissionTable.origin, "agent"),
+        isNotNull(SessionAdmissionTable.delegation),
+      ),
+    )
+    .orderBy(desc(SessionMessageTable.seq))
+    .get()
+  const original = yield* db
+    .select({ sessionID: SessionAdmissionTable.session_id })
+    .from(SessionAdmissionTable)
+    .where(eq(SessionAdmissionTable.sequence, accepted))
+    .get()
+  const inherited = copied?.proof?.parentSessionID === lineage[parent].sessionID ? copied.proof.watermarks : undefined
+  const visible = new Map(inherited?.map((item) => [item.sessionID, item]))
+  return lineage.map((source, index): VisibleAncestor => {
+    if (index < parent) return { ...source, through: accepted }
+    const watermark = visible.get(source.sessionID)
+    const through = original?.sessionID === child ? (watermark?.through ?? 0) : accepted
+    const studentThrough = watermark?.studentThrough ?? watermark?.through ?? 0
+    return { ...source, through, studentThrough }
+  })
+})
 
 /** Callers supply the native provenance snapshot accepted by a primary gateway response. */
 export function make(database: Database.Interface) {

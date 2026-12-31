@@ -11,13 +11,16 @@ import type { Session } from "../session.js"
 import type { Tool } from "../tool.js"
 import { ToolOutput } from "../tool-output.js"
 
-export function notice(job: Pick<Job.Info, "id" | "status" | "output" | "error">) {
+export function notice(
+  job: Pick<Job.Info, "id" | "status" | "output" | "error">,
+  assistantMessageID?: Tool.Context["messageID"],
+) {
   const state = job.status === "running" ? "cancelled" : job.status
   const body = job.status === "running" ? "Interrupted by server restart." : (job.output ?? job.error ?? state)
   return {
     description: "Script",
     text: BackgroundResult.render(`kind="codemode" id="${job.id}" state="${state}"`, body),
-    metadata: { source: "codemode", jobID: job.id, state },
+    metadata: { source: "codemode", jobID: job.id, state, ...(assistantMessageID && { assistantMessageID }) },
   }
 }
 
@@ -62,7 +65,7 @@ export const make = Effect.fnUntraced(function* (
           id,
           type: "codemode",
           title: "Code Mode script",
-          recovery: { kind: "codemode", sessionID, jobID: id },
+          recovery: { kind: "codemode", sessionID, jobID: id, assistantMessageID: context.messageID },
           run: Effect.gen(function* () {
             const exit = yield* execute({
               ...context,
@@ -127,6 +130,7 @@ export const make = Effect.fnUntraced(function* (
             paths.length
               ? { ...info, output: yield* truncate([info.output ?? info.error, ...paths].join("\n")) }
               : info,
+            context.messageID,
           )
           yield* SessionAdmission.withAutomation({ sessionID, id: notificationID }, (id) =>
             synthetic({ id, sessionID, ...message }),

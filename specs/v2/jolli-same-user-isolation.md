@@ -73,7 +73,7 @@ Windows 上隔离代码照常运行，但目前没有子进程沙箱，默认允
 
 仅对隔离中的不可信配置，`{env:VAR}` 屏蔽 `BrandEnv.isSensitive` 列出的应用敏感变量，替换为空并诊断。可信配置和普通 provider 密钥的替换不被名称模式一并禁掉。命令模板和 Claude Agent CLI 则始终使用过滤后的继承环境，同时保留 provider 明确提供的连接凭据。
 
-bash 工具的 shell 启动隔离（JOLLI-3423，`core/src/shell/startup.ts`）与此分工、不重复清理：`Shell.create` 对所有子进程移除 `BrandEnv.isSensitive` 列出的应用机密，与是否隔离无关；启动隔离只作用于 bash 工具调用（`Shell.create` 的 `startup: false`），在插件 hook 之后移除插件新增或改动的启动代码变量（`BASH_ENV`、`BASH_FUNC_*`、`PS4` 等），清理 `PATH` 等搜索列表中的相对条目和 agent 免确认可写目录内的新条目，并以 `zsh -f` 启动 zsh（开启本地试用 `jolli_course_egress` 时，未配置的默认 zsh 改用 Bash，见 [jolli-session.md](./jolli-session.md)）。它只保证出口 guard 判定的命令就是实际执行的命令，不是进程沙箱，不替代阶段 6–9；学生的 `!` 命令、服务端 shell 接口和自动化仍照常读取启动文件；唯一例外是 cmd，所有 cmd 调用都以 `/d` 启动，不运行注册表 AutoRun。
+bash 工具的 shell 启动隔离（JOLLI-3423，`core/src/shell/startup.ts`）与此分工、不重复清理：`Shell.create` 对所有子进程移除 `BrandEnv.isSensitive` 列出的应用机密，与是否隔离无关；启动隔离只作用于 bash 工具调用（`Shell.create` 的 `startup: false`），在插件 hook 之后移除插件新增或改动的启动代码变量（`BASH_ENV`、`BASH_FUNC_*`、`PS4` 等），清理 `PATH` 等搜索列表中的相对条目和 agent 免确认可写目录内的新条目，并以 `zsh -f` 启动 zsh（开启本地试用 `jolli_course_egress` 时也保留默认 zsh，见 [jolli-session.md](./jolli-session.md)）。它只保证出口 guard 判定的命令就是实际执行的命令，不是进程沙箱，不替代阶段 6–9；学生的 `!` 命令、服务端 shell 接口和自动化仍照常读取启动文件；唯一例外是 cmd，所有 cmd 调用都以 `/d` 启动，不运行注册表 AutoRun。
 
 ### TUI 与旧守护进程任务
 

@@ -185,7 +185,13 @@ export function mcpReport(names: readonly string[], servers: ReadonlyMap<string,
  * Outcomes that no tool reached: the user declined or cancelled the call, a rule or the user denied its permission, or
  * the step was cut off (or the call was still open when v1 history was imported).
  */
-const unreported = new Set(["aborted", "permission.rejected", "permission.denied", "tool.interrupted"])
+const unreported = new Set([
+  "aborted",
+  "permission.rejected",
+  "permission.denied",
+  "tool.egress-refused",
+  "tool.interrupted",
+])
 
 /**
  * The outcomes and elapsed times of the latest reply's tool calls, by the call IDs the request writes for them:

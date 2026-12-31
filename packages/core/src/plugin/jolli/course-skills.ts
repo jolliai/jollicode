@@ -38,7 +38,7 @@ const Account = Context.Reference<AccountIdentity | undefined>("@opencode/JolliC
   defaultValue: () => undefined,
 })
 
-const unavailable = () => new Tool.Error({ message: "无法为当前课程会话加载此技能。" })
+const unavailable = () => new Tool.Error({ message: "Could not load this skill in the current course session." })
 
 export const replayForkTranscript = (session: Session.Info, model: Model.Ref) =>
   session.fork !== undefined && isJolliProviderId(model.providerID) && JolliSessionBinding.marked(session.metadata)
@@ -172,7 +172,8 @@ export const layer = Layer.effect(
         const binding = yield* JolliSessionBinding.read(store, session.id)
         if (binding.type !== "course") return
         const identity = yield* auth.current().pipe(Effect.orElseSucceed(() => undefined))
-        const unavailable = () => new JolliCourseRequestError("无法授权此分叉同步课程技能快照。", true)
+        const unavailable = () =>
+          new JolliCourseRequestError("This fork is not allowed to sync its course skills.", true)
         if (!identity || !(yield* owners.allows(session.id, identity))) return yield* Effect.fail(unavailable())
         yield* JolliCourseRequest.grant(binding, model, { host, identity })
         const admissions = yield* SessionAdmission.snapshot(session.id).pipe(

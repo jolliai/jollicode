@@ -16,6 +16,8 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promise
 import os from "node:os"
 import path from "node:path"
 import { courseAssistant, withCleanup } from "./jolli-v2-regression"
+import { variants } from "./jolli-e2e-school"
+import { TaskListings, checkSubmitted, readTarget, assertTarget, checkPreview, stopRun } from "./jolli-e2e-target"
 import { isolatedEnv } from "../test/fixture/environment"
 
 const origin = process.env.JOLLI_URL ?? "https://jolli-local.me"
@@ -26,9 +28,10 @@ const secrets = [process.env.JOLLI_E2E_A_PASSWORD, process.env.JOLLI_E2E_B_PASSW
   (value): value is string => !!value,
 )
 const Assignments = Schema.Struct({
-  assignments: Schema.Array(Schema.Struct({ id: Schema.String, courseId: Schema.String })),
+  assignments: Schema.Array(Schema.Struct({ id: Schema.String, courseId: Schema.String, title: Schema.String })),
 })
 
+const Group = Schema.Struct({ id: Schema.Number, name: Schema.String, members: Schema.Array(Schema.String) })
 const TaskList = Schema.Struct({
   tasks: Schema.Array(
     Schema.Struct({
@@ -48,18 +51,7 @@ const TaskList = Schema.Struct({
       }),
     ),
   ),
-  group: Schema.optionalKey(Schema.Struct({ id: Schema.Number })),
-})
-
-const TaskListings = Schema.Struct({
-  unavailable: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        partId: Schema.String,
-        standing: Schema.Struct({ handedInAt: Schema.optionalKey(Schema.String) }),
-      }),
-    ),
-  ),
+  group: Schema.optionalKey(Group),
 })
 
 /** The demo backend's request log, where the gateway's answers to this run's uploads are written. */
@@ -72,7 +64,27 @@ const withClassmate = !!process.env.JOLLI_E2E_B_EMAIL && !!process.env.JOLLI_E2E
 
 type Student = Awaited<ReturnType<typeof student>>
 
+// An ordinary scenario failure may continue the run. While resolving a target or handing in,
+// an unsuccessful check leaves the destination or result uncertain and must stop the whole run.
+let verifying = false
+const expected = () => {
+  const raw = process.env.JOLLI_E2E_TARGET
+  const runID = process.env.JOLLI_E2E_RUN_ID
+  assert(raw && runID, "Missing isolated group assignment")
+  return readTarget(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))(raw), runID, selected)
+}
+
+async function confirmSubmitted(reader: { readonly task: TaskCall }) {
+  const target = expected()
+  checkSubmitted(await reader.task("tasks", { courseId: target.courseId, assignmentId: target.assignmentId }), target)
+}
+
 try {
+  if (selected !== "discover" && !selected.startsWith("E14-")) {
+    verifying = true
+    expected()
+    verifying = false
+  }
   if (selected === "discover") await discover()
   else if (selected === "E10-A") await taskChat()
   else if (selected === "E11-A") await sharedCard()
@@ -91,6 +103,11 @@ try {
   else if (selected === "E14-B") await courseRegression()
   else if (selected === "E14-D") await desktopRegression()
   else throw new Error(`Unknown local case ${selected}`)
+} catch (error) {
+  if (!verifying) throw error
+  process.exitCode = stopRun
+  console.error("Group scenario stopped before its result could be verified", selected)
+  console.error(error instanceof assert.AssertionError ? error.message.split("\n")[0] : "Target verification failed")
 } finally {
   await Promise.all(stops.map((stop) => stop()))
 }
@@ -237,43 +254,38 @@ async function groupTask(
   b: { readonly task: TaskCall } | undefined,
   startable: boolean,
 ): Promise<Target> {
-  const assignments = Schema.decodeUnknownSync(Assignments)(await a.task("list", {})).assignments
-  const found = await Promise.all(
-    assignments.map(async (assignment) => {
-      const which = { courseId: assignment.courseId, assignmentId: assignment.id }
-      const tasks = Schema.decodeUnknownSync(TaskList)(await a.task("tasks", which))
-      const others = b ? Schema.decodeUnknownSync(TaskList)(await b.task("tasks", which)) : tasks
-      const rows = (list: typeof tasks) => [
-        ...list.tasks.map((item) => ({ ...item, choice: item })),
-        ...(startable ? [] : (list.unavailable ?? []).filter((item) => !item.readOnly)),
-      ]
-      const task = rows(tasks).find(
-        (item) => item.groupChatID !== undefined && rows(others).some((other) => other.partId === item.partId),
+  verifying = true
+  const target = expected()
+  const which = { courseId: target.courseId, assignmentId: target.assignmentId }
+  const read = async (viewer: { readonly task: TaskCall }) => {
+    const assignments = Schema.decodeUnknownSync(Assignments)(await viewer.task("list", {})).assignments
+    const matching = assignments.filter(
+      (item) => item.id === which.assignmentId && item.courseId === which.courseId && item.title === target.title,
+    )
+    assert.equal(matching.length, 1, "Expected exactly one assignment for this attempt")
+    const tasks = Schema.decodeUnknownSync(TaskList)(await viewer.task("tasks", which))
+    assert(tasks.group, "Missing group")
+    assert.equal(tasks.group.id, target.groupID, "Wrong group")
+    assert.equal(tasks.group.name, target.group, "Wrong group name")
+    assert.deepEqual([...tasks.group.members].sort(), [target.a.name, target.b.name].sort())
+    const choices = tasks.tasks.filter((item) => item.partId === target.partId && item.groupChatID !== undefined)
+    if (!startable && !choices.length) {
+      assert.equal(
+        tasks.unavailable?.filter(
+          (item) => item.partId === target.partId && !item.readOnly && item.groupChatID !== undefined,
+        ).length,
+        1,
       )
-
-      return {
-        match:
-          task && tasks.group && others.group?.id === tasks.group.id
-            ? { assignment, task, groupID: tasks.group.id }
-            : undefined,
-        seen: `${assignment.id}: ${JSON.stringify(tasks).slice(0, 400)}`,
-      }
-    }),
-  )
-  const target = found.find((item) => item.match)?.match
-
-  assert(
-    target,
-    `No open group assignment with a ${startable ? "startable " : ""}Jolli Code task that has a task chat:\n${found
-      .map((item) => item.seen)
-      .join("\n")}`,
-  )
-
-  return {
-    task: { courseId: target.assignment.courseId, assignmentId: target.assignment.id, partId: target.task.partId },
-    start: "choice" in target.task ? target.task.choice : undefined,
-    groupID: target.groupID,
+      return
+    }
+    assert.equal(choices.length, 1, "Expected one startable assignment part")
+    assert(!choices[0].sessionID, "This assignment part was already started")
+    return choices[0]
   }
+  const start = await read(a)
+  if (b) await read(b)
+  verifying = false
+  return { task: { ...which, partId: target.partId }, start, groupID: target.groupID }
 }
 
 /** The course-task RPC, called with the service's interactive proof. */
@@ -331,6 +343,8 @@ async function frozenCard() {
   assert.equal((await card())?.state ?? "live", "live", "the new card is not live")
   record("E11-B2 the sharer's session is shared live and the classmate sees its card")
 
+  verifying = true
+  assertTarget(a.root, session, expected())
   await prompt("HAND_IN: please submit this course task.")
   const request = await until(
     async () =>
@@ -340,19 +354,19 @@ async function frozenCard() {
   const preview = request.resources.join("\n")
 
   assert.equal(request.experimental?.confirmation, "required")
-  assert.match(preview, /Group: PR120 pair/, `the preview does not name the group:\n${preview}`)
+  checkPreview(preview, expected(), true)
   // The session handed in goes in itself; only the sharer's other shared sessions are listed beside it.
   assert.match(
     preview,
     /With it, as (?:it stands|they stand) when it is handed in: what was written in the group chat(?:, and the sessions? you shared)?$/m,
     `the preview does not say what goes with the hand-in:\n${preview}`,
   )
-  assert.match(preview, /^Not shared: Ben Cruz \(/m, `the preview does not name who shared none:\n${preview}`)
-  assert.doesNotMatch(preview, /Not shared: .*Alexander Park/, `the sharer is listed as sharing none:\n${preview}`)
   record("E06 the group hand-in preview says what goes with it and names the member who shared none")
 
   await a.signed.permission.reply({ sessionID: session, requestID: request.id, decision: "once" })
   await settle()
+  await confirmSubmitted(b)
+  verifying = false
   const tasks = Schema.decodeUnknownSync(TaskListings)(
     await a.task("tasks", { courseId: target.task.courseId, assignmentId: target.task.assignmentId }),
   )
@@ -494,6 +508,8 @@ async function studentFlow() {
   )
   record("E15 an undone turn leaves the gateway's transcript and what the classmate reads; earlier turns stay")
 
+  verifying = true
+  assertTarget(a.root, session, expected())
   await a.signed.session.prompt({ sessionID: session, id: `msg_${crypto.randomUUID()}`, text: "HAND_IN now." })
   const request = await until(
     async () =>
@@ -501,9 +517,12 @@ async function studentFlow() {
     "the hand-in preview",
   )
 
-  assert.match(request.resources.join("\n"), /Group: PR120 pair/)
+  assert.equal(request.experimental?.confirmation, "required")
+  checkPreview(request.resources.join("\n"), expected())
   await a.signed.permission.reply({ sessionID: session, requestID: request.id, decision: "once" })
   await a.ordinary.experimental.session.wait({ sessionID: session }, { signal: AbortSignal.timeout(60_000) })
+  await confirmSubmitted(b)
+  verifying = false
   const handedIn = async () =>
     Schema.decodeUnknownSync(TaskListings)(
       await a.task("tasks", { courseId: target.task.courseId, assignmentId: target.task.assignmentId }),
@@ -543,22 +562,18 @@ async function studentFlow() {
   record("E15 a restart keeps the session and the hand-in")
 }
 
-/**
- * E05 and E15's rule branch: the school's enforced data rule refuses a course call that would send its phrase, and
- * the target never receives it. Needs the coding outlet set to enforce for the org, an enforced phrase rule
- * (`PLUM-HERON-7731`, coding outlet, students), a model that answers "FETCH_CLEAN <url>" with one fetch of the URL,
- * "FETCH_RULE <url>" with a fetch carrying the phrase followed by one of `<url>/after`, and "SHELL_RULE <url>" with curl
- * on the URL and the phrase, all from Code Mode, and the gateway's database (JOLLI_E2E_GATEWAY_DB,
- * JOLLI_E2E_GATEWAY_SCHEMA) to read the receipts it recorded. E04's real-gateway subset rides on it: every step is
- * admitted under enforce, which the gateway refuses to a guard declaration it does not accept.
+/** The scripted model supplies protected values from a tool result, never from the student's prompt.
+ * FETCH_SECRET makes one Code Mode fetch using that result, then /after in the same step.
+ * FETCH_RULE uses the fixture phrase instead. SHELL_* must issue a direct curl -q call.
  */
 async function dataRule() {
+  const variant = Schema.decodeUnknownSync(Schema.Literals(variants))(process.env.JOLLI_E2E_VARIANT)
+  const mode = variant === "institution" ? "off" : variant
   const url = process.env.JOLLI_E2E_GATEWAY_DB
   const schema = process.env.JOLLI_E2E_GATEWAY_SCHEMA
 
   assert(url && schema && /^[a-z0-9_]+$/.test(schema), "JOLLI_E2E_GATEWAY_DB and JOLLI_E2E_GATEWAY_SCHEMA are required")
   await using gateway = new Bun.SQL(url)
-  const started = Date.now()
   const hits: string[] = []
 
   using outlet = Bun.serve({
@@ -592,63 +607,59 @@ async function dataRule() {
   await prompt(`FETCH_CLEAN ${new URL("/clean", outlet.url).href}`)
   assert.deepEqual(hits.splice(0), ["/clean"], outputs())
   assert.match(outputs(), /OK outlet reached/)
-  record("E05 a course call without the school's phrase reaches its target under enforce")
-
-  await prompt(`FETCH_RULE ${new URL("/rule", outlet.url).href}`)
-  assert.deepEqual(hits.splice(0), [], "a refused or closed call reached its target")
-  assert((closure()?.closed ?? 0) > 0, `the session's outlets are not closed: ${JSON.stringify(closure())}`)
-  await until(
-    async () =>
-      (await Bun.file(BACKEND_LOG).text())
-        .split("\n")
-        .some((line) => line.includes("POST /api/jollicode/egress/receipts 204") && logTime(line) >= started - 1_000),
-    "the refusal's signed receipt accepted by the gateway",
-  )
-  record("E05 the call carrying the school's phrase is refused, the next one is closed, and neither reaches its target")
-
+  const rule = variant === "institution"
+  const shadow = mode === "shadow"
+  const secret = rule ? "PLUM-HERON-7731" : "Marker1001"
+  const script = rule ? "RULE" : "SECRET"
+  await prompt(`FETCH_${script} ${new URL("/check", outlet.url).href}`)
+  assert.deepEqual(hits.splice(0), shadow ? ["/check/" + secret, "/after"] : [], "Unexpected outbound requests")
+  const closed = closure()?.closed ?? 0
+  assert.equal(closed > 0, !shadow, "Unexpected closure watermark")
+  if (!shadow) {
+    await a.restart()
+    assert.equal(closure()?.closed, closed, "Restart lost the closure")
+  }
   await prompt(`FETCH_CLEAN ${new URL("/again", outlet.url).href}`)
   assert.deepEqual(hits.splice(0), ["/again"], outputs())
-  record("E05 the student's next message, once the gateway admits it, opens the outlets again")
-
-  await prompt(`SHELL_RULE ${new URL("/shell", outlet.url).href}`)
-  assert.deepEqual(hits.splice(0), [], "a shell command carrying the school's phrase reached its target")
-  record("E05 a shell command carrying the school's phrase is blocked and never reaches its target")
-
-  const receipts = (await until(async () => {
-    const found = (await gateway.unsafe(
-      `SELECT r.tool_name, r.tool_index, r.step_mode, r.kind, r.engine
+  if (!shadow) {
+    await prompt(`SHELL_${script} ${new URL("/shell", outlet.url).href}`)
+    assert.deepEqual(hits, [], "The direct shell reached its destination")
+    assert((closure()?.closed ?? 0) > closed, "The shell call did not close the new step")
+  }
+  const expected = [
+    ["codemode.fetch", "allowed"],
+    ["codemode.fetch", shadow ? "shadow_match" : "refused"],
+    ["codemode.fetch", shadow ? "allowed" : "closed"],
+    ["codemode.fetch", "allowed"],
+    ...(shadow ? [] : [["shell", "refused"]]),
+  ]
+  const rows = Schema.Array(
+    Schema.Struct({
+      tool_name: Schema.String,
+      tool_index: Schema.Number,
+      step_mode: Schema.String,
+      kind: Schema.String,
+      engine: Schema.Number,
+    }),
+  )
+  const receipts = await until(async () => {
+    const found = Schema.decodeUnknownSync(rows)(
+      await gateway.unsafe(
+        `SELECT r.tool_name, r.tool_index, r.step_mode, r.kind, r.engine
          FROM ${schema}.agent_security_device_reports r JOIN ${schema}.agent_sessions s ON s.id = r.convo_id
         WHERE s.public_session_id = $1 ORDER BY r.created_at, r.tool_index`,
-      [session],
-    )) as { tool_name: string; tool_index: number; step_mode: string; kind: string; engine: number }[]
-
-    return found.length >= 5 ? found : undefined
-  }, "the gateway recording every call's receipt")) as {
-    tool_name: string
-    tool_index: number
-    step_mode: string
-    kind: string
-    engine: number
-  }[]
-
+        [session],
+      ),
+    )
+    return found.length >= expected.length ? found : undefined
+  }, "the gateway recording every receipt")
   assert.deepEqual(
-    receipts.slice(0, 4).map((receipt) => [receipt.tool_name, receipt.kind]),
-    [
-      ["codemode.fetch", "allowed"],
-      ["codemode.fetch", "refused"],
-      ["codemode.fetch", "closed"],
-      ["codemode.fetch", "allowed"],
-    ],
+    receipts.map((row) => [row.tool_name, row.kind]),
+    expected,
   )
-  // A course session never runs a shell network command. One the engine cannot read is reported unchecked rather
-  // than refused for a data rule (course-egress-evidence `dataRuleTexts`); either way it is not allowed.
-  assert.equal(receipts[4]?.tool_name, "codemode.shell")
-  assert(["refused", "unchecked"].includes(receipts[4]?.kind ?? ""), JSON.stringify(receipts[4]))
-  assert(
-    receipts.every((receipt) => receipt.step_mode === "enforce" && receipt.engine >= 12),
-    JSON.stringify(receipts),
-  )
-  record("E04 the gateway admits every step under enforce and records each call's receipt, as engine 12 or later")
+  assert(receipts.every((row) => row.step_mode === mode && row.engine >= 12))
+  assert.deepEqual(hits, [])
+  record(`E05 ${variant} verified the gateway's mode, child receipts, target accesses and student admission`)
 }
 
 /**
@@ -1049,35 +1060,25 @@ async function accountSwitch() {
  * Share panel, confirming in its dialog; B reads it through the gateway; A withdraws the card from the task chat, after
  * which B reads nothing and the chat stays. A then shares again and hands the task in, allowing its preview once: the
  * card stands as of the hand-in, the chat offers no withdrawal and the gateway refuses one, and B reads the frozen
- * snapshot. Needs the newest group assignment not yet started by A (it is handed in for good), a model the gateway
+ * snapshot. Needs the designated group assignment not yet started by A (it is handed in for good), a model the gateway
  * offers that answers "HAND_IN" with the submit tool, and a desktop that can open windows (WSLg or a display).
  */
 async function shareFromDesktop() {
   const b = await student("B")
-  const assignments = Schema.decodeUnknownSync(
-    Schema.Struct({
-      assignments: Schema.Array(Schema.Struct({ id: Schema.String, courseId: Schema.String, title: Schema.String })),
-    }),
-  )(await b.task("list", {})).assignments
-  const assignment = assignments.toSorted((x, y) => Number(y.id) - Number(x.id))[0]
-
-  assert(assignment, "B has no assignment")
-  const tasks = Schema.decodeUnknownSync(TaskList)(
-    await b.task("tasks", { courseId: assignment.courseId, assignmentId: assignment.id }),
-  )
-  const part = tasks.tasks[0]?.partId ?? tasks.unavailable?.[0]?.partId
-
-  assert(part, `B sees no task in ${assignment.title}`)
-  const task = { courseId: assignment.courseId, assignmentId: assignment.id, partId: part }
+  const assignment = expected()
+  const task = (await groupTask(await student("A"), b, true)).task
   const a = await desktopStudent("A")
   const page = a.page
   const word = `desktop-${crypto.randomUUID().slice(0, 8)}`
 
   try {
+    verifying = true
     await page
-      .getByRole("button", { name: new RegExp(`^${escape(assignment.title)}.*Due`) })
-      .first()
+      .getByRole("region", { name: "Assignments" })
+      .getByRole("button")
+      .filter({ has: page.getByText(assignment.title, { exact: true }) })
       .click()
+    verifying = false
     const dialog = page.getByRole("dialog").first()
 
     await dialog.getByRole("button", { name: "Start", exact: true }).click({ timeout: 30_000 })
@@ -1139,8 +1140,16 @@ async function shareFromDesktop() {
     await confirm.getByRole("button", { name: "Share", exact: true }).click()
     await band.getByText("Shared with your group").waitFor({ timeout: 60_000 })
     await until(async () => ((await read())?.status === "ok" ? true : undefined), "B reading the session shared again")
+    verifying = true
+    assertTarget(path.join(a.root, "data"), session, assignment)
     await page.getByRole("textbox").last().fill("HAND_IN: please submit this course task.")
     await page.keyboard.press("Enter")
+    const preview = await until(
+      async () => (await a.ordinary.permission.list({ sessionID: session })).find((item) => item.sessionID === session),
+      "desktop hand-in preview",
+    )
+    assert.equal(preview.experimental?.confirmation, "required")
+    checkPreview(preview.resources.join("\n"), assignment)
     await page.getByRole("button", { name: "Allow once" }).click({ timeout: 90_000 })
     const frozen = await until(async () => {
       const found = ((await b.ordinary.experimental.jolli.groupChat.get({ chatID })).chat?.messages ?? [])
@@ -1154,6 +1163,8 @@ async function shareFromDesktop() {
       return found?.state === "frozen" ? found : undefined
     }, "the card frozen by the hand-in")
 
+    await confirmSubmitted(b)
+    verifying = false
     assert(frozen.frozenAt, "the frozen card says not as of when")
     record("E11 A shares again and hands the task in from Desktop, allowing its preview once; the card is frozen")
 
@@ -1193,7 +1204,7 @@ async function shareFromDesktop() {
  * E09-B on Desktop: a school that collects activity shows its notice when A opens a course session, as v1's session
  * page did, before anything is captured, and Continue acknowledges it; a course call A's model then makes is reported
  * and stored by the gateway; after a restart, reopening the session shows no notice. Needs activity collection on for
- * the school, the newest group assignment not yet started by A, a model that answers "READ_FILE <path>" with a Code
+ * the school, the designated group assignment not yet started by A, a model that answers "READ_FILE <path>" with a Code
  * Mode read, and the gateway's database (JOLLI_E2E_GATEWAY_DB, JOLLI_E2E_GATEWAY_SCHEMA).
  */
 async function noticeOnDesktop() {
@@ -1202,6 +1213,8 @@ async function noticeOnDesktop() {
 
   assert(url && schema && /^[a-z0-9_]+$/.test(schema), "JOLLI_E2E_GATEWAY_DB and JOLLI_E2E_GATEWAY_SCHEMA are required")
   await using gateway = new Bun.SQL(url)
+  // Listing tasks requires the interactive client. The desktop's ordinary API is read-only for this check.
+  await groupTask(await student("A"), undefined, true)
   const a = await desktopStudent("A")
   const queued = () => {
     using database = new Database(path.join(a.root, "data", "jollicode.db"), { readonly: true })
@@ -1211,7 +1224,13 @@ async function noticeOnDesktop() {
   const notice = () => a.page.getByRole("dialog").filter({ hasText: "Course activity report" })
 
   try {
-    await a.page.getByRole("region", { name: "Assignments" }).getByRole("button", { name: /Due/ }).last().click()
+    verifying = true
+    await a.page
+      .getByRole("region", { name: "Assignments" })
+      .getByRole("button")
+      .filter({ has: a.page.getByText(expected().title, { exact: true }) })
+      .click()
+    verifying = false
     await a.page
       .getByRole("dialog")
       .first()
@@ -1368,9 +1387,11 @@ function terminal(current: Student, args: readonly string[], server = true) {
  * their text and holding focus in a fresh window that has never opened that page, so none of them leans on its styles.
  * From the session's Share panel A shares with the group (an action with a result); the assignment dialog opens from
  * the Assignments list; the sidebar's New group chat opens its form; at a narrow width the assignment dialog still fits,
- * and Escape closes it. Needs the newest group assignment not yet started by A and a model the gateway offers.
+ * and Escape closes it. Needs the designated group assignment not yet started by A and a model the gateway offers.
  */
 async function entriesOnDesktop() {
+  // Listing tasks requires the interactive client. The desktop's ordinary API is read-only for this check.
+  await groupTask(await student("A"), undefined, true)
   const a = await desktopStudent("A")
   const page = a.page
   /** How a dialog stands: styled (not the browser's default serif), inside the window, not overflowing, focused. */
@@ -1396,9 +1417,11 @@ async function entriesOnDesktop() {
   try {
     const assignments = page.getByRole("region", { name: "Assignments" })
     const listing = page.getByRole("dialog").first()
-    const row = assignments.getByRole("button", { name: /Due/ }).last()
+    const row = assignments.getByRole("button").filter({ has: page.getByText(expected().title, { exact: true }) })
     const openListing = async () => {
+      verifying = true
       await row.click()
+      verifying = false
       await listing.getByText("Course assignments").first().waitFor({ timeout: 30_000 })
     }
 
@@ -1768,10 +1791,6 @@ async function desktopStudent(name: "A" | "B") {
       return row?.session_id
     },
   }
-}
-
-function escape(text: string) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
 /** How the session's last step ended, from its latest idle record; undefined before any. */

@@ -43,7 +43,7 @@ export const OutstandingItem = Schema.Union([
 export type OutstandingItem = typeof OutstandingItem.Type
 
 export const RecoverySchema = Schema.Union([
-  CodeMode,
+  Schema.Struct({ ...CodeMode.fields, assistantMessageID: Schema.optionalKey(SessionMessage.ID) }),
   Shell,
   Image,
   Schema.Struct({ ...Video.fields, videoID: VideoID }),

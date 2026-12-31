@@ -54,6 +54,7 @@ const fetch = (input: string | URL, given: Init = {}) =>
     // checking the original init would miss redirect method changes and stripped credentials.
     let signal = execution.signal
     let target = url
+    let redirectedFrom: string | undefined
     let request = init
     for (let redirects = 0; ; redirects++) {
       const wire = yield* Effect.try({
@@ -67,6 +68,7 @@ const fetch = (input: string | URL, given: Init = {}) =>
         ...(yield* snapshot(wire, capture)),
         file: request.body === undefined ? undefined : CodeModeBun.source(given.body),
         codeModeHTTP: true as const,
+        redirectedFrom,
       }
       const nextHop = {
         action: "webfetch",
@@ -112,6 +114,7 @@ const fetch = (input: string | URL, given: Init = {}) =>
         return yield* Effect.fail(new Error("fetch cannot follow a redirect with credentials in the URL."))
       next.hash = ""
       request = redirected(request, response.status, target, next)
+      redirectedFrom = target
       target = next.href
     }
   })

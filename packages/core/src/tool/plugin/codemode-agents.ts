@@ -11,6 +11,7 @@ import { CodeModeAgents } from "../../codemode/agents.js"
 import { Config } from "../../config.js"
 import { Database } from "../../database/database.js"
 import { Flag } from "../../flag.js"
+import { Job } from "../../job.js"
 import { Model } from "../../model.js"
 import { Permission } from "../../permission.js"
 import { JolliCourseRequest } from "../../plugin/jolli/course-request.js"
@@ -154,9 +155,15 @@ export const Plugin = {
         origin.assistantMessageID === execution.messageID &&
         JolliCourseRequest.accepted(origin) !== undefined
       if (!fromCourse && (yield* JolliSessionBinding.inputProtected(database.db, parent)))
-        return yield* fail("课程子代理需要已获接纳的父请求。")
+        return yield* fail("A course subagent needs a parent request that the gateway has accepted.")
       const delegation = fromCourse
-        ? { parentSessionID: parent.id, assistantMessageID: execution.messageID, toolCallID: execution.id }
+        ? {
+            parentSessionID: parent.id,
+            jobID: yield* Job.BlockingParent,
+            assistantMessageID: execution.messageID,
+            toolCallID: execution.id,
+            watermarks: JolliCourseRequest.watermarks(origin),
+          }
         : undefined
       const returns = fromCourse ? yield* JolliCourseToolReturns.Current : undefined
       const depth = yield* SubagentDepth.reached(parent, sessions, config)
@@ -196,21 +203,22 @@ export const Plugin = {
           : { permissions: [...(parent.permissions ?? []), { action: OUTPUT_TOOL, resource: "*", effect: "allow" }] }),
       })
       const inputID = SessionMessage.ID.create()
-      const remember = (answerID: SessionMessage.ID, value: unknown) => {
+      const remember = Effect.fnUntraced(function* (answerID: SessionMessage.ID, value: unknown) {
+        if (delegation) yield* SessionAdmission.answered(database.db, child.id, inputID, answerID)
         returns?.note({ childSessionID: child.id, inputID, answerID }, value)
         return value
-      }
+      })
       const initial = yield* drain(child.id, inputID, frame(input.prompt, output !== undefined), delegation)
       if (output === undefined) {
         const value = SubagentCompletion.text(initial)
         return initial?.type === "assistant" &&
           initial.time.completed !== undefined &&
           value !== SubagentCompletion.NO_TEXT
-          ? remember(initial.id, value)
+          ? yield* remember(initial.id, value)
           : value
       }
       const first = yield* recordedOutput(child.id, output)
-      if (first !== undefined) return remember(first.answerID, first.value)
+      if (first !== undefined) return yield* remember(first.answerID, first.value)
       // One reminder: a model that answered in text usually calls the tool when told.
       yield* drain(
         child.id,
@@ -223,7 +231,7 @@ export const Plugin = {
         return yield* fail(
           `The agent finished without returning a result that matches the schema (session ${child.id}).`,
         )
-      return remember(second.answerID, second.value)
+      return yield* remember(second.answerID, second.value)
     })
 
     const llm = Effect.fn("CodeModeAgents.llm")(function* (

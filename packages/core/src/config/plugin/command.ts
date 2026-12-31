@@ -94,7 +94,7 @@ export const Plugin = define({
                 if (runSubagent && (yield* JolliSessionGate.protectedSession(store, input.sessionID)))
                   return yield* new Command.UnstartedError({
                     command: name,
-                    message: "课程会话暂不支持子代理配置命令。",
+                    message: "Commands that run a subagent are not available in course sessions yet.",
                   })
                 const expanded = yield* evaluateTemplate(command.template, input.prompt.text, {
                   command: name,
@@ -114,7 +114,9 @@ export const Plugin = define({
                             : JolliSessionGate.protectedSession(store, input.sessionID),
                         ),
                         Effect.flatMap((protectedSession) =>
-                          protectedSession ? Effect.fail(new Error("课程会话的命令模板不能执行 shell。")) : Effect.void,
+                          protectedSession
+                            ? Effect.fail(new Error("Command templates cannot run shell commands in a course session."))
+                            : Effect.void,
                         ),
                       ),
                 })

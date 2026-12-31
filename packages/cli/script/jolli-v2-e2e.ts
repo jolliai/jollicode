@@ -3,8 +3,9 @@
 // (plans/jolli-v2-catchup.md §11.3 and §12.2; the plan is kept outside the repository).
 //
 //   bun script/jolli-v2-e2e.ts --mode=fixture [--cases=E01-F,E13-F] [--binary=<CLI>] [--out=<dir>]
+//   bun script/jolli-v2-e2e.ts --mode=local --prepare --cases=E05-A [--backend-repo=<jolliedu checkout>]
+//   bun script/jolli-v2-e2e.ts --mode=local --run-id=<id> --targets=<manifest.json> --cases=E10-A,E11-A [--binary=<CLI>] [--backend-repo=<jolliedu checkout>]
 //   bun script/jolli-v2-e2e.ts --mode=fixture --cases=E14  # fixed regression set, including shared cases
-//   bun script/jolli-v2-e2e.ts --mode=local --cases=E10-A,E11-A [--binary=<CLI>] [--backend-repo=<jolliedu checkout>]
 //   bun script/jolli-v2-e2e.ts --mode=local --cases=E14-D --desktop=<Linux packaged executable>
 //   Add --expect-sha=<full integration SHA> to require a clean matching checkout before and after the run, with no skips.
 //   With --expect-sha, use an output directory outside the checkout or ignored by Git.
@@ -12,10 +13,12 @@
 //
 // `fixture` runs the compiled-product smokes over this machine's TLS fixture gateway: deterministic, no account.
 // `local` runs the real-backend cases against a full Jolli backend at JOLLI_URL. Accounts come only from the
-// environment (JOLLI_E2E_A_EMAIL/PASSWORD, and the classmate's JOLLI_E2E_B_EMAIL/PASSWORD when there is one), never
-// from arguments, and no credential is written to the report or its logs. A check a case could not run is reported as
-// skipped, never as passed.
+// environment. --prepare creates disposable coursework. E11-B, E11-B2 and E15-A actually submit it.
+// Use a dedicated local school. E05-A temporarily changes institution-wide policy. See specs/v2/jolli-session.md.
 import { checkOutput } from "./jolli-v2-regression"
+import { openSchool, checkModes, type Variant } from "./jolli-e2e-school"
+import { runCases, manifest, readTarget, stopRun } from "./jolli-e2e-target"
+import { Option, Schema } from "effect"
 import { Brand } from "@opencode/util/brand"
 import { createHash } from "node:crypto"
 import { mkdir } from "node:fs/promises"
@@ -191,8 +194,7 @@ const CASES: readonly Case[] = [
   {
     id: "E05-A",
     mode: "local",
-    scenario:
-      "the school's enforced data rule refuses a fetch and blocks a shell call, closes the outlets until the next message; the gateway records each receipt",
+    scenario: "shadow, enforce and institutional rule checks with a separate assignment per mode",
     script: "jolli-v2-e2e-local.ts",
     args: ["--case=E05-A"],
   },
@@ -261,7 +263,10 @@ const root = path.resolve(import.meta.dir, "../../..")
 const expected = argument("expect-sha")
 const checkout = await revision()
 checkRevision(checkout)
-const runID = `${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}-${crypto.randomUUID().slice(0, 8)}`
+const runID =
+  (mode === "local" ? argument("run-id") : undefined) ??
+  `${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}-${crypto.randomUUID().slice(0, 8)}`
+if (!/^[a-z0-9_-]{1,100}$/i.test(runID)) throw new Error("Invalid test run ID")
 const out = path.resolve(argument("out") ?? path.join(os.tmpdir(), `jolli-v2-e2e-${runID}`))
 const cases = CASES.filter((item) => item.mode === mode && (!wanted || wanted.includes(item.id)))
 const unknown = (wanted ?? []).filter((id) => !CASES.some((item) => item.id === id && item.mode === mode))
@@ -308,14 +313,69 @@ if (bundled && binary !== bundled && (await digest(bundled)) !== identity.binary
 console.log(`run ${runID} (${mode}) on ${identity.client.slice(0, 10)}${identity.clientDirty ? " (dirty)" : ""}`)
 
 // One case at a time: each starts its own services and fixture gateway, and the smokes share the build snapshot.
-const results = []
-
-for (const item of cases) {
-  const started = performance.now()
-  const result = await run(["bun", path.join(import.meta.dir, item.script), `--binary=${binary}`, ...item.args], {
-    cwd: path.join(import.meta.dir, ".."),
-    env: caseEnvironment(),
-  })
+const file = argument("targets")
+const targets: Record<string, unknown> =
+  mode === "local" && file
+    ? Option.getOrElse(
+        Schema.decodeUnknownOption(manifest)(
+          await Bun.file(file)
+            .text()
+            .catch(() => ""),
+        ),
+        () => ({}),
+      )
+    : {}
+const prepare = mode === "local" && process.argv.includes("--prepare")
+if (prepare && file) throw new Error("Choose either --prepare or --targets")
+let school: Awaited<ReturnType<typeof openSchool>> | undefined
+const used = new Set<string>()
+const results = await runCases(cases, async (item) => {
+  const environment: NodeJS.ProcessEnv = caseEnvironment()
+  delete environment.JOLLI_E2E_TARGET
+  delete environment.JOLLI_E2E_VARIANT
+  for (const name of ["TEACHER", "ADMIN"]) {
+    delete environment["JOLLI_E2E_" + name + "_EMAIL"]
+    delete environment["JOLLI_E2E_" + name + "_PASSWORD"]
+  }
+  const execute = () =>
+    run(["bun", path.join(import.meta.dir, item.script), `--binary=${binary}`, ...item.args], {
+      cwd: path.join(import.meta.dir, ".."),
+      env: environment,
+    })
+  const attempt = async (variant?: Variant, index = 1) => {
+    const value = school ? await school.prepare(runID, item.id, index) : readTarget(targets[item.id], runID, item.id)
+    if (variant) environment.JOLLI_E2E_VARIANT = variant
+    const keys = [
+      ["assignment", value.courseId, value.assignmentId],
+      ["group", value.courseId, value.groupID],
+      ["set", value.courseId, value.groupSetId],
+    ].map((key) => JSON.stringify(key))
+    if (keys.some((key) => used.has(key))) throw new Error("Reused assignment, group or group set")
+    keys.forEach((key) => used.add(key))
+    environment.JOLLI_E2E_RUN_ID = runID
+    environment.JOLLI_E2E_TARGET = JSON.stringify(value)
+    return execute()
+  }
+  const result = await (async () => {
+    if (item.script !== "jolli-v2-e2e-local.ts" || item.id.startsWith("E14-")) return execute()
+    try {
+      if (prepare) school ??= await openSchool(cases.some((item) => item.id === "E05-A"))
+      if (item.id !== "E05-A") return await attempt()
+      if (!school?.admin) throw new Error("E05-A requires --prepare and the dedicated local school's administrator")
+      const runs = await checkModes(school.admin, runID, attempt)
+      return {
+        code: runs.some((run) => run.code === stopRun) ? stopRun : runs.some((run) => run.code !== 0) ? 1 : 0,
+        stdout: runs.map((run) => run.stdout).join("\n"),
+        stderr: runs.map((run) => run.stderr).join("\n"),
+      }
+    } catch (error) {
+      const reason =
+        error instanceof Error && error.name !== "SchemaError"
+          ? error.message.split("\n")[0]
+          : "Invalid assignment or school response"
+      return { code: stopRun, stdout: "", stderr: "Stopped while preparing or verifying " + item.id + ": " + reason }
+    }
+  })()
   const passed = result.code === 0
   const log = `${item.id}.log`
 
@@ -323,32 +383,51 @@ for (const item of cases) {
     path.join(out, log),
     redact(`$ ${item.script} ${item.args.join(" ")}\n\n${result.stdout}\n${result.stderr}`),
   )
-  results.push({
-    id: item.id,
-    scenario: item.scenario,
-    outcome: passed ? "passed" : "failed",
-    seconds: Math.round((performance.now() - started) / 100) / 10,
+  console.log(`${passed ? "PASS" : "FAIL"} ${item.id} ${item.scenario}`)
+  return {
+    code: result.code,
     checks: lines(redact(result.stdout), "PASS "),
     skipped: lines(redact(result.stdout), "SKIP "),
     failure: passed ? undefined : redact(lastError(result.stderr || result.stdout)),
     log,
-  })
-  console.log(`${passed ? "PASS" : "FAIL"} ${item.id} ${item.scenario}`)
-}
+  }
+})
 
 const end = await revision()
-const report = { ...identity, finishedAt: new Date().toISOString(), end, results, uncovered: UNCOVERED[mode] }
+const courses = school?.courses ?? []
+const report = {
+  ...identity,
+  end,
+  courses,
+  assignments: school?.attempts.map((item) => ({
+    scenario: item.scenario,
+    attempt: item.attempt,
+    courseId: item.courseId,
+    assignmentId: item.assignmentId,
+    partId: item.partId,
+    groupID: item.groupID,
+    groupSetId: item.groupSetId,
+  })),
+  finishedAt: new Date().toISOString(),
+  results,
+  uncovered: UNCOVERED[mode],
+}
 
 await Bun.write(path.join(out, "report.json"), JSON.stringify(report, null, 2))
 await Bun.write(path.join(out, "report.md"), markdown(report))
 console.log(`report: ${path.join(out, "report.md")}`)
 
-checkRevision(end)
-if (expected && results.some((result) => result.skipped.length)) {
-  console.error("Skipped checks block the integration run")
-  process.exitCode = 1
+try {
+  checkRevision(end)
+  if (expected && results.some((result) => result.skipped.length)) {
+    console.error("Skipped checks block the integration run")
+    process.exitCode = 1
+  }
+  if (results.some((result) => result.outcome !== "passed")) process.exitCode = 1
+  else if (school && results.every((result) => result.skipped.length === 0)) await school.cleanup()
+} finally {
+  await school?.close()
 }
-if (results.some((result) => result.outcome === "failed")) process.exitCode = 1
 
 function requireAccounts() {
   const missing = ["JOLLI_E2E_A_EMAIL", "JOLLI_E2E_A_PASSWORD"].filter((name) => !process.env[name])
@@ -371,7 +450,17 @@ function caseEnvironment() {
 
 /** Every account secret the environment carries, taken out of anything written to the report. */
 function redact(text: string) {
-  return ["JOLLI_E2E_A_PASSWORD", "JOLLI_E2E_B_PASSWORD"]
+  return [
+    "JOLLI_E2E_A_EMAIL",
+    "JOLLI_E2E_B_EMAIL",
+    "JOLLI_E2E_TEACHER_EMAIL",
+    "JOLLI_E2E_ADMIN_EMAIL",
+    "JOLLI_E2E_A_PASSWORD",
+    "JOLLI_E2E_B_PASSWORD",
+    "JOLLI_E2E_TEACHER_PASSWORD",
+    "JOLLI_E2E_ADMIN_PASSWORD",
+    "JOLLI_E2E_GATEWAY_DB",
+  ]
     .flatMap((name) => (process.env[name] ? [process.env[name] ?? ""] : []))
     .reduce((value, secret) => value.replaceAll(secret, "[redacted]"), text)
 }
@@ -436,6 +525,7 @@ function markdown(value: typeof report) {
     `# Jolli v2 E2E run ${value.runID}`,
     "",
     `- Mode: ${value.mode}`,
+    `- Courses created: ${value.courses.join(", ") || "none"}`,
     `- Client: ${value.client}${value.clientDirty ? " (uncommitted changes)" : ""}`,
     ...(value.expected ? [`- Required integration SHA: ${value.expected}`] : []),
     `- Client at finish: ${value.end.client}${value.end.clientDirty ? " (uncommitted changes)" : ""}`,

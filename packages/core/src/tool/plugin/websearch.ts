@@ -6,6 +6,8 @@ import { Effect, Schema, Semaphore } from "effect"
 import { HttpClientError } from "effect/http"
 import { Flag } from "../../flag.js"
 import { Form } from "../../form.js"
+import { CodeModeTool } from "../../codemode/tool.js"
+import { PermissionConstraints } from "../../permission/constraints.js"
 import { Permission } from "../../permission.js"
 import { WebSearch } from "../../websearch.js"
 import { WebSearchMcp } from "../../plugin/websearch/mcp.js"
@@ -53,20 +55,32 @@ export const Plugin = {
           output: Output,
           execute: (input, context) =>
             Effect.gen(function* () {
-              yield* permission.assert({
+              const request = {
                 action: name,
                 resources: [input.query],
                 save: ["*"],
                 metadata: input,
                 ...Permission.invocation(context),
-              })
+              }
+              const execution: PermissionConstraints.Execution = {
+                type: "websearch",
+                query: input.query,
+                codeModeParent: yield* CodeModeTool.Parent,
+              }
+              const check = permission.assertOutlet(request, execution)
+              yield* check
+              yield* permission.assert(request).pipe(Effect.provideService(PermissionConstraints.Execution, execution))
               const search = (providerID?: WebSearch.ID) =>
-                websearch.query(
-                  { ...input, providerID },
-                  {
-                    sessionID: context.sessionID,
-                    onProvider: (provider) => context.progress({ provider: provider.id }),
-                  },
+                check.pipe(
+                  Effect.andThen(() =>
+                    websearch.query(
+                      { ...input, providerID },
+                      {
+                        sessionID: context.sessionID,
+                        onProvider: (provider) => context.progress({ provider: provider.id }),
+                      },
+                    ),
+                  ),
                 )
               const result = yield* search().pipe(
                 Effect.catchTag("WebSearch.ProviderRequired", () => {

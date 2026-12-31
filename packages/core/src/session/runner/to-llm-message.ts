@@ -27,7 +27,7 @@ const media = (file: FileAttachment): MediaPart => ({
   filename: file.name,
 })
 
-const attachmentLocation = (file: FileAttachment) => {
+const attachmentLocation = (file: Pick<FileAttachment, "source">) => {
   if (file.source.type !== "uri") return undefined
   const url = URL.parse(file.source.uri)
   if (url?.protocol !== "file:") return undefined
@@ -62,17 +62,23 @@ const directoryAttachment = (file: FileAttachment): TextPart => ({
     .join("\n")}`,
 })
 
+export const userMediaCaption = (file: Pick<FileAttachment, "source" | "mime">) => {
+  if (!imageMimes.has(file.mime) && file.mime !== "application/pdf") return
+  const location = attachmentLocation(file)
+  if (location !== undefined) return Message.text(`Attached file: ${location}`)
+}
+
 const attachmentContent = (file: FileAttachment): Array<TextPart | MediaPart> => {
   if (file.mime === "text/plain") return [textAttachment(file)]
   if (file.mime === "application/x-directory") return [directoryAttachment(file)]
   if (imageMimes.has(file.mime) || file.mime === "application/pdf") {
-    const location = attachmentLocation(file)
-    return [...(location === undefined ? [] : [Message.text(`Attached file: ${location}`)]), media(file)]
+    const caption = userMediaCaption(file)
+    return caption ? [caption, media(file)] : [media(file)]
   }
   return []
 }
 
-const userAttachmentContent = (files: readonly FileAttachment[]) => {
+export const userAttachmentContent = (files: readonly FileAttachment[]) => {
   const eligible = files.filter(
     (file) => imageMimes.has(file.mime) && file.source.type === "inline" && file.mention?.text,
   )
@@ -133,7 +139,11 @@ const toolResult = (tool: SessionMessage.AssistantTool, providerMetadata: Provid
     return ToolResultPart.make({
       id: tool.id,
       name: tool.name,
-      result: { error: tool.state.error, content: tool.state.content ?? [] },
+      // The gateway checks the refusal marker at byte zero of the tool result.
+      result:
+        tool.state.error.type === "tool.egress-refused"
+          ? tool.state.error.message
+          : { error: tool.state.error, content: tool.state.content ?? [] },
       resultType: "error",
       providerExecuted: tool.executed,
       providerMetadata,

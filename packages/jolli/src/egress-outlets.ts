@@ -132,13 +132,7 @@ const CMD_BUILTINS = new Set(["cd", "echo"])
 
 /** How the device runs a shell command. The gateway cannot tell, and reads every command as a POSIX shell would. */
 export interface ShellOptions {
-  /**
-   * The command runs under cmd, so only cmd's own commands are read.
-   *
-   * ⚠ THE DEVICE DOES NOT PASS IT YET. Core's `outletPayload` leaves every cmd program unchecked (it reads only bash, sh
-   * and dash), so no cmd command reaches this classifier from the guard. It is kept as engine 12 has it, in the copy
-   * exported to the gateway too; only this package's vectors exercise it.
-   */
+  /** The device sets this for cmd.exe so the classifier only recognizes cmd built-ins. */
   readonly cmd?: boolean
 }
 

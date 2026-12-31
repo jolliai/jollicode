@@ -65,6 +65,7 @@ export interface Asks {
 
 interface Open {
   readonly connector: boolean
+  readonly step?: JolliEgressSteps.Step
   readonly executionId: string
   readonly capture: JolliToolActivity.Capture
   readonly sessionID: Session.ID
@@ -127,7 +128,8 @@ export function make(options: Options) {
       const message = yield* options.message(record.messageID)
       const assistant = message?.type === "assistant" ? message : undefined
       const servers = yield* options.mcpServers
-      const outcome = JolliToolActivityEvent.outcome("not_applicable", end)
+      const verdict = JolliEgressSteps.verdict(record.step, record.callID)
+      const outcome = JolliToolActivityEvent.outcome(verdict.guard, end)
       const ordinal = assistant?.content
         .filter((part) => part.type === "tool" && part.name === record.tool)
         .findIndex((part) => part.type === "tool" && part.id === record.callID)
@@ -141,12 +143,11 @@ export function make(options: Options) {
         ...JolliToolActivityEvent.catalog(record.tool, record.connector ? "jolliedu" : servers.get(record.tool), null),
         initiator: "agent",
         status: outcome.status,
-        executed: outcome.status === "denied" ? false : executed,
+        executed: verdict.sent || (outcome.status !== "denied" && executed),
         permission: JolliToolActivityEvent.permission(record.asks),
         deniedBy: outcome.deniedBy,
-        // v2's egress guard observes calls and never gates one, so no call has a guard verdict of its own.
-        guard: "not_applicable",
-        guardRefusal: null,
+        guard: verdict.guard,
+        guardRefusal: verdict.guardRefusal,
         startedAt: new Date(record.startedAt).toISOString(),
         endedAt: new Date(endedAt).toISOString(),
         providerId: assistant?.model.providerID ?? null,
@@ -171,9 +172,10 @@ export function make(options: Options) {
           if (org === false) return
           const captured = yield* options.activity.capture(org)
           if (!captured) return
-          const step = JolliCourseToolPolicy.of(yield* SessionRequestContext.ToolOrigin)
+          const step = yield* SessionRequestContext.ToolOrigin
           const record: Open = {
-            connector: step?.connectors.has(event.tool) ?? false,
+            connector: JolliCourseToolPolicy.of(step)?.connectors.has(event.tool) ?? false,
+            step,
             executionId: randomUUID(),
             capture: captured,
             sessionID: event.sessionID,
