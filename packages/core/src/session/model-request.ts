@@ -54,6 +54,7 @@ import { QuestionTool } from "../tool/plugin/question.js"
 import { Tool } from "../tool.js"
 import { SessionAffinity } from "./affinity.js"
 import { SessionModelTransport } from "./model-transport.js"
+import { SessionRemovedMedia } from "./removed-media.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
@@ -64,8 +65,6 @@ import type { SessionMessage } from "./message.js"
 
 const IMAGE_BYTES_TRIGGER = 25 * 1024 * 1024 // 25 MiB
 const IMAGE_BYTES_TARGET = 15 * 1024 * 1024 // 15 MiB
-const IMAGE_REMOVED =
-  "[This image was removed to reduce the request size and is no longer visible. Do not make claims about its contents from memory. If needed, retrieve it again with an available tool or ask the user to attach it again.]"
 // Used when the catalog has no output limit for the model.
 const OUTPUT_TOKEN_FALLBACK = 32_000
 // No reply needs more, however much the model allows.
@@ -204,7 +203,7 @@ const unsupportedMedia = (
       ? mime
       : undefined
   if (!unsupported) return
-  return `ERROR: Cannot read ${name ? `"${name}"` : modality} (this model does not support ${unsupported} input). Inform the user.`
+  return SessionRemovedMedia.unsupported(name ? `"${name}"` : modality, unsupported)
 }
 
 // The inline budget counts base64 characters, which are ASCII, so a string's length is its size without scanning it.
@@ -292,7 +291,7 @@ export const boundImages = (messages: LLMRequest["messages"]) => {
   let index = 0
   return replaceMedia(messages, (media) => {
     if (!isImage(media.mime)) return
-    return index++ < cut ? IMAGE_REMOVED : undefined
+    return index++ < cut ? SessionRemovedMedia.IMAGE_REMOVED : undefined
   })
 }
 
@@ -357,7 +356,7 @@ export const layer = Layer.effect(
           : { admissions: [], transportRequired: yield* JolliSessionBinding.isProtected(database.db, session.id) }
       if (!courseTransport && (JolliSessionBinding.marked(session.metadata) || origins.transportRequired))
         return yield* new StepFailedError({
-          error: { type: "jolli_course_transport_required", message: "课程会话需要使用 Jolli 课程模型。" },
+          error: { type: "jolli_course_transport_required", message: "A course session needs a Jolli course model." },
         })
       const normalizeMedia = (messages: LLMRequest["messages"]) =>
         boundImages(unsupportedParts(messages, model.capabilities, model.model.provider))
@@ -659,7 +658,9 @@ export const layer = Layer.effect(
                       binding.type === "course" ||
                       binding.type === "unavailable"
                     )
-                      return yield* Effect.fail(new Error("无法核验被 HTTP 钩子替换的课程请求。"))
+                      return yield* Effect.fail(
+                        new Error("Could not verify a course request that an HTTP hook replaced."),
+                      )
                   }
                   // A hook that kept the request object cannot have replaced its body, so the original body is sent as is.
                   // Reading it back would hold a second full copy of the request, screenshots included, for the whole call.

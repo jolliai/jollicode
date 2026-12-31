@@ -735,13 +735,14 @@ it.live("explains that a managed course blocks all shell commands without prompt
       .assert({ ...request, action: "shell", resources: ["ls"] })
       .pipe(Effect.flip)
     expect(failure._tag).toBe("Permission.BlockedError")
-    expect(failure.message).toContain("课程会话禁止执行所有 shell 命令")
-    expect(failure.message).toContain("与命令能否解析无关")
+    expect(failure.message).toContain(
+      "The network check for this course is off or not ready, so shell commands cannot run.",
+    )
     expect(yield* managed.permission.list()).toEqual([])
     const other = yield* managed.permission
       .assert({ ...request, action: "webfetch", resources: ["https://example.test"] })
       .pipe(Effect.flip)
-    expect(other.message).not.toContain("机构数据规则")
+    expect(other.message).toContain("Network access and submissions are not available in this course session yet.")
   }),
 )
 

@@ -457,7 +457,7 @@ it.effect("offers only the allowed direct course tools and fails closed with fla
   Effect.gen(function* () {
     const f = yield* fixture()
     const placement = yield* f.service.place(f.session.id, {
-      hidden: new Set<string>(["websearch"]),
+      hidden: new Set<string>(["websearch", "webfetch", "grep", "glob"]),
       direct: new Set<string>(),
     })
     expect(placement.direct?.has(JolliSources.MEMBERS_TOOL)).toBe(true)
@@ -465,6 +465,20 @@ it.effect("offers only the allowed direct course tools and fails closed with fla
     expect(placement.direct?.has("jolliedu_list_user_attachments")).toBe(true)
     expect(placement.hidden?.has("jolliedu_list_user_attachments")).toBe(false)
     expect(placement.hidden?.has("websearch")).toBe(true)
+    expect(placement.direct?.has("websearch")).toBe(false)
+    expect(placement.direct?.has("shell")).toBe(true)
+    expect(placement.direct?.has("webfetch")).toBe(true)
+    expect(placement.hidden?.has("webfetch")).toBe(false)
+    for (const full of [true, false]) {
+      const tools = yield* f.service.place(f.session.id, {
+        hidden: new Set(full ? ["webfetch", "grep", "glob"] : []),
+        direct: new Set(full ? [] : ["shell", "websearch", "webfetch"]),
+      })
+      for (const name of ["shell", "webfetch", "websearch", "grep", "glob"]) {
+        expect(tools.direct?.has(name)).toBe(true)
+        expect(tools.hidden?.has(name)).toBe(false)
+      }
+    }
     expect(f.state.assignmentReads).toBe(1)
     const ordinary = yield* f.sessions.create({ location: f.session.location })
     const hidden = yield* f.service.place(ordinary.id, { hidden: new Set<string>(), direct: new Set<string>() })

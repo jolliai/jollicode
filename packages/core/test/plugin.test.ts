@@ -642,7 +642,7 @@ for (const adapter of ["Effect", "Promise"] as const) {
         [id, undefined, courseID, courseID],
       ]) {
         const rejected = yield* runCourse().pipe(Effect.flip)
-        expect(rejected.message).toBe("课程会话需要通过可信客户端提交消息。")
+        expect(rejected.message).toBe("Messages in a course session must be sent from a trusted client.")
         expect(received).toEqual(expected)
       }
       expect(yield* sessions.inbox(course.id)).toEqual([])

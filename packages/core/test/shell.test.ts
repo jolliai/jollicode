@@ -78,13 +78,13 @@ describe("shell", () => {
   })
 
   if (process.platform !== "win32") {
-    test.skipIf(!which("bash"))("prefers Bash over the implicit zsh only for model shell commands", async () => {
+    test("keeps the same implicit zsh for model and interactive shell commands", async () => {
       await using directory = await tmpdir()
       const zsh = path.join(directory.path, "zsh")
       await fs.symlink("/bin/sh", zsh)
       await withShell(zsh, () => {
-        const model = { priority: "compat", startable: true, preferBash: true } as const
-        expect(ShellSelect.name(ShellSelect.resolve(model))).toBe("bash")
+        const model = { priority: "compat", startable: true } as const
+        expect(ShellSelect.resolve(model)).toBe(zsh)
         expect(ShellSelect.resolve({ priority: "compat" })).toBe(zsh)
         expect(ShellSelect.resolve(model, zsh)).toBe(zsh)
       })

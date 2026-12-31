@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { BuiltInMatch } from "@opencode/jolli/egress-data-rules"
+import { prepareRuleCheck, type BuiltInMatch } from "@opencode/jolli/egress-data-rules"
 import {
   blockedText,
   compileDeviceSet,
@@ -128,6 +128,11 @@ describe("data rules on the student's machine", () => {
 
   test("names the first rule matched in rule order, excusing what the student typed unless the rule counts it", () => {
     const set = compileDeviceSet(GATEWAY_REVISION, { schemaVersion: 1, rules: RULES, institution: "Northfield" })
+    const check = prepareRuleCheck(["my id is N4821930", "project falcon"])
+    expect(check(set, ["N4821930"])).toBeUndefined()
+    expect(check(set, ["N4821931"])?.id).toBe(7)
+    expect(check(set, ["project falcon"])?.id).toBe(9)
+    expect(check({ ...set, rules: [] }, ["project falcon"])).toBeUndefined()
     expect(firstHit(set, ruleTextsOf("https://example.test/?q=N4821930+project+falcon"), [])?.id).toBe(7)
     expect(firstHit(set, ruleTextsOf("https://example.test/?q=N4821930"), ["my id is N4821930"])).toBeUndefined()
     expect(firstHit(set, ["project falcon budget"], ["project falcon"])?.id).toBe(9)

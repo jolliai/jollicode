@@ -422,7 +422,10 @@ describe("SubagentTool", () => {
             }),
           ).toEqual({
             status: "error",
-            error: { type: "tool.execution", message: "课程子代理需要已获接纳的父请求。" },
+            error: {
+              type: "tool.execution",
+              message: "A course subagent needs a parent request that the gateway has accepted.",
+            },
           })
           expect((yield* sessions.list({ parentID: parent.id })).data).toHaveLength(0)
         }),

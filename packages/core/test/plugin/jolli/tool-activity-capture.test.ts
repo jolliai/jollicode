@@ -356,6 +356,47 @@ describe("capture from the tool execution lifecycle", () => {
     ),
   )
 
+  it.effect("records the first request as executed when a webfetch redirect is refused", () =>
+    at((database) =>
+      Effect.gen(function* () {
+        const fixture = yield* setup(database, {
+          calls: [
+            ["first", "webfetch"],
+            ["redirect", "webfetch"],
+            ["rule", "webfetch"],
+          ],
+        })
+        const envelope = {
+          kind: "primary" as const,
+          requestID: "request",
+          step: 0,
+          attempt: 0,
+          session: { id: SESSION, location: { directory: AbsolutePath.make(process.cwd()) } },
+          sources: [],
+        }
+        for (const id of ["first", "redirect", "rule"]) {
+          yield* fixture.capture
+            .before(before(id, "webfetch"))
+            .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope))
+          JolliEgressSteps.record(envelope, id, "not_outlet")
+          if (id !== "first") JolliEgressSteps.markSent(envelope, id)
+          if (id === "rule") {
+            const cause = new Permission.BlockedError({ rules: [], permission: "webfetch", resources: [] })
+            yield* fixture.capture.after(failed(new Tool.Error({ message: "denied", error: cause }), id, "webfetch"))
+            continue
+          }
+          JolliEgressSteps.record(envelope, id, "refused", "closed")
+          yield* fixture.capture.after(failed(new Tool.Error({ message: "refused" }), id, "webfetch"))
+        }
+        expect((yield* sent(fixture, 3)).map((event) => [event.status, event.deniedBy, event.executed])).toEqual([
+          ["denied", "guard", false],
+          ["denied", "guard", true],
+          ["denied", "rule", true],
+        ])
+      }),
+    ),
+  )
+
   it.effect("uses the step directory to attribute connectors even after execution leaves that step", () =>
     at((database) =>
       Effect.gen(function* () {

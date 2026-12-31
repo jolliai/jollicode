@@ -304,6 +304,15 @@ export const layer = Layer.effect(
       place: Effect.fn("JolliCourseTools.place")(function* (sessionID, placement, create) {
         const binding = yield* JolliSessionBinding.read(store, sessionID)
         const names = yield* allowed(sessionID)
+        if (binding.type === "course" && names.size && (yield* flags.enabled("jolli_course_egress"))) {
+          // Full Code Mode hides these for its programs' shell and `fetch`, which course sessions refuse or restrict.
+          for (const name of ["webfetch", "grep", "glob"]) {
+            placement.hidden.delete(name)
+            placement.direct.add(name)
+          }
+          placement.direct.add("shell")
+          if (!placement.hidden.has("websearch")) placement.direct.add("websearch")
+        }
         const session = new Map<string, Tool.Info>()
         const directory =
           binding.type === "course" && names.size

@@ -583,7 +583,7 @@ const layer = Layer.effect(
         )
           return yield* new Command.UnstartedError({
             command: input.command,
-            message: "课程会话需要通过可信客户端提交命令。",
+            message: "Commands in a course session must be sent from a trusted client.",
           })
         const execute = SessionCommand.execute({ ...input, session }).pipe(
           Effect.provideService(Instance.Service, instances),

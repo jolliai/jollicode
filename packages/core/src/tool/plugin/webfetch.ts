@@ -6,6 +6,10 @@ import { Duration, Effect, Schema } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Parser } from "htmlparser2"
 import { Mime } from "../../mime.js"
+import { JolliEgressSteps } from "../../plugin/jolli/egress-step.js"
+import { SessionRequestContext } from "../../session/request-context.js"
+import { CodeModeTool } from "../../codemode/tool.js"
+import { PermissionConstraints } from "../../permission/constraints.js"
 import { Permission } from "../../permission.js"
 import { convertHTMLToMarkdown, MAX_MARKDOWN_BYTES } from "../html-markdown.js"
 import { collectBoundedResponseBody } from "../http-body.js"
@@ -78,7 +82,7 @@ const redirectStatuses = new Set([301, 302, 303, 307, 308])
 // Follows redirects here instead of in fetch so each new URL is checked against the permission rules first.
 const execute = (
   http: HttpClient.HttpClient,
-  check: (url: string) => Effect.Effect<void, Error>,
+  check: (url: string, from: string) => Effect.Effect<void, Error>,
   url: string,
   format: Format,
   userAgent = openCodeUserAgent,
@@ -100,7 +104,7 @@ const execute = (
           },
           catch: (error) => (error instanceof Error ? error : new Error(String(error))),
         })
-        yield* check(next)
+        yield* check(next, url)
         return yield* execute(http, check, next, format, userAgent, redirects + 1)
       })
     }),
@@ -147,24 +151,52 @@ export const Plugin = {
                 catch: (error) => error,
               })
 
-              yield* permission.assert({
-                action: name,
-                resources: [url],
-                save: Permission.site(url),
-                metadata: input,
-                ...Permission.invocation(context),
-              })
+              const parent = yield* CodeModeTool.Parent
+              const hop = (next: string, redirectedFrom?: string) => {
+                const execution: PermissionConstraints.Execution = {
+                  type: "fetch",
+                  url: next,
+                  method: "GET",
+                  headers: [],
+                  redirectedFrom,
+                  codeModeParent: parent,
+                }
+                const request = {
+                  action: name,
+                  resources: [next],
+                  save: Permission.site(next),
+                  metadata: { ...input, url: next },
+                  ...Permission.invocation(context),
+                }
+                const check = permission.assertOutlet(request, execution)
+                return {
+                  check,
+                  ask: (redirect: boolean) =>
+                    (redirect ? permission.assertNotDenied(request) : permission.assert(request)).pipe(
+                      Effect.provideService(PermissionConstraints.Execution, execution),
+                    ),
+                }
+              }
+              const first = hop(url)
+              yield* first.check
+              yield* first.ask(false)
 
               const { body, contentType } = yield* Effect.gen(function* () {
-                const check = (next: string) =>
-                  permission.assertNotDenied({
-                    action: name,
-                    resources: [next],
-                    metadata: { ...input, url: next },
-                    ...Permission.invocation(context),
-                  })
-                const response = yield* execute(http, check, url, input.format).pipe(
-                  Effect.catchIf(isCloudflareChallenge, () => execute(http, check, url, input.format, "opencode")),
+                const origin = yield* SessionRequestContext.ToolOrigin
+                const check = Effect.fnUntraced(function* (next: string, from: string) {
+                  JolliEgressSteps.markSent(origin, context.id)
+                  const redirect = hop(next, from)
+                  yield* redirect.check
+                  yield* redirect.ask(true)
+                  yield* redirect.check
+                })
+                const send = (agent?: string) =>
+                  first.check.pipe(Effect.andThen(() => execute(http, check, url, input.format, agent)))
+                const response = yield* send().pipe(
+                  Effect.catchIf(isCloudflareChallenge, () => {
+                    JolliEgressSteps.markSent(origin, context.id)
+                    return send("opencode")
+                  }),
                 )
                 const contentType = response.headers["content-type"] || ""
                 const mime = mimeFrom(contentType)

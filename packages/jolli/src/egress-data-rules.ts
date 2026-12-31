@@ -662,9 +662,16 @@ export function firstHit(
   texts: ReadonlyArray<string>,
   askerTexts: ReadonlyArray<string>,
 ): DeviceRule | undefined {
-  const prepared = texts.map(prepare)
+  return prepareRuleCheck(askerTexts)(set, texts)
+}
+
+/** Reuse the student's normalized text across calls while checking each payload against its current rule set. */
+export function prepareRuleCheck(askerTexts: ReadonlyArray<string>) {
   const askers = askerTexts.map(prepare)
-  return set.rules.find((compiled) => valuesOf(compiled, prepared, askers).length > 0)?.rule
+  return (set: CompiledDeviceSet, texts: ReadonlyArray<string>) => {
+    const prepared = texts.map(prepare)
+    return set.rules.find((compiled) => valuesOf(compiled, prepared, askers).length > 0)?.rule
+  }
 }
 
 /** What a call refused for a data rule carries after its marker. */

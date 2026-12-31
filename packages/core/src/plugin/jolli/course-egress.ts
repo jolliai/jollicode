@@ -1,7 +1,9 @@
 export * as JolliCourseEgress from "./course-egress.js"
 
+import { reportOf, type RefusalKind } from "@opencode/jolli/egress-report"
+import { refusalTag, refusalText } from "./egress-marker.js"
 import type { CourseBinding } from "@opencode/jolli/binding"
-import { blockedText, firstHit } from "@opencode/jolli/egress-data-rules"
+import { blockedText, prepareRuleCheck } from "@opencode/jolli/egress-data-rules"
 import { bindingOf, egressOrg, parseEgressHeader, type EgressMode } from "@opencode/jolli/egress-step"
 import { ENGINE_VERSION } from "@opencode/jolli/egress-rules"
 import { parseCourseBinding } from "@opencode/jolli/org-scoped-id"
@@ -13,6 +15,7 @@ import { Database } from "../../database/database.js"
 import { Flag } from "../../flag.js"
 import { Location } from "../../location.js"
 import { PermissionConstraints } from "../../permission/constraints.js"
+import { SessionHistory } from "../../session/history.js"
 import { SessionAdmission } from "../../session/admission.js"
 import { SessionRequestContext } from "../../session/request-context.js"
 import { SessionStore } from "../../session/store.js"
@@ -23,12 +26,15 @@ import {
   isSubagentReport,
   outletPayload,
   scan,
+  scanDelegated,
+  scanSources,
   type Evidence,
   type Payload,
   type Scan,
 } from "./course-egress-evidence.js"
-import { compactedEvidence } from "./course-egress-history.js"
+import { delegatedEvidence, priorEvidence } from "./course-egress-history.js"
 import { returnedEvidence, type ReportInput } from "./course-egress-return.js"
+import { alreadyWritten } from "./course-egress-written.js"
 import { JolliCourseOwner } from "./course-owner.js"
 import { JolliEgressRuleStore } from "./egress-rule-store.js"
 import { JolliEgressState } from "./egress-state.js"
@@ -55,10 +61,9 @@ interface AcceptedResponse {
 }
 
 interface Interface {
-  readonly accepted: (response: AcceptedResponse) => Effect.Effect<void>
-  readonly completed: (envelope: SessionRequestEnvelope) => Effect.Effect<void>
-  /** Ends the step's signing key, whatever the outcome: a backgrounded program cannot act on the step's evidence. */
-  readonly finished: (envelope: SessionRequestEnvelope) => Effect.Effect<void>
+  readonly accepted: (response: AcceptedResponse) => Effect.Effect<SessionAdmission.Delegation["watermarks"]>
+  /** Keep report references for completed answers and retire the signing key on every exit. */
+  readonly finished: (envelope: SessionRequestEnvelope, completed: boolean) => Effect.Effect<void>
   readonly forStep: (
     envelope: SessionRequestEnvelope,
   ) => Effect.Effect<Pick<JolliEgressSteps.Receipt, "binding" | "through"> | undefined>
@@ -77,6 +82,7 @@ interface Interface {
 }
 
 type CheckInput = Pick<PermissionConstraints.Input, "action" | "sessionID" | "source"> & {
+  readonly direct?: boolean
   readonly executionType?: PermissionConstraints.Execution["type"]
 }
 
@@ -86,7 +92,9 @@ interface ScanResult {
   /** The refusal text of a call that carried a match for one of the institution's data rules. */
   readonly blocked?: string
   /** Why the step's data rules left the call unchecked: no grant, no device set, or one that is not the set named. */
-  readonly reason?: "data-rule-grant" | "data-rule-unavailable" | "data-rule-rejected"
+  readonly reason?: "data-rule-match" | "data-rule-grant" | "data-rule-unavailable" | "data-rule-rejected"
+  /** The call could carry something the model saw in a PDF or image a tool returned. */
+  readonly media?: true
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/JolliCourseEgress") {}
@@ -136,6 +144,14 @@ export const registerOutletChecks = Effect.fn("JolliCourseEgress.registerOutletC
         input.execution.codeModeHTTP &&
         egress.enabled &&
         (yield* egress.enabled)
+      )
+        return { effect: "allow" as const }
+      if (
+        egress.authorizeOutlet &&
+        egress.enabled &&
+        (yield* egress.enabled) &&
+        (outlets.has(input.action) || input.execution?.type === "shell") &&
+        !(input.execution && "codeModeParent" in input.execution && input.execution.codeModeParent)
       )
         return { effect: "allow" as const }
       if (!(yield* toolStep(check))) return { effect: "allow" as const }
@@ -264,7 +280,7 @@ export const layer = Layer.effect(
           Effect.gen(function* (): Effect.fn.Return<ScanResult["type"]> {
             if (!(yield* receipt.current) || steps.of(envelope) !== receipt) return "unchecked"
             if (yield* state.ancestorClosed(receipt.ancestors)) return "closed"
-            if (receipt.through === 0) return "unchecked"
+            if (receipt.through === 0) return (yield* refuse) ?? "unchecked"
             const watermarks = yield* state.read(envelope.session.id)
             if (!watermarks) return "unchecked"
             if (receipt.through <= watermarks.closed) return "closed"
@@ -298,25 +314,124 @@ export const layer = Layer.effect(
         ensured !== "unavailable" && ensured.revision === receipt.binding.rules
           ? ensured
           : JolliEgressRuleStore.bundled()
-      if (!rules) return { type: "unchecked", mode }
+      if (!rules) return { type: "unchecked", mode, reason: "data-rule-unavailable" }
       const texts = Result.try(() => dataRuleTexts(payload, rules))
-      if (Result.isFailure(texts)) return { type: "unchecked", mode }
+      if (Result.isFailure(texts)) return { type: "unchecked", mode, reason: "data-rule-unavailable" }
       // A shell command the engine cannot read is never refused for a data rule, as at the gateway, which records it.
-      // That leaves nothing out: the session gate refuses every shell command in a course session, readable or not.
       if (texts.success === "not-outlet" || texts.success === "unreadable") return
       if (yield* isClosed(envelope, receipt)) return { type: "closed", mode }
-      if (texts.success === "unchecked" || org === "unknown") return { type: "unchecked", mode }
+      if (texts.success === "unchecked" || org === "unknown")
+        return { type: "unchecked", mode, reason: "data-rule-unavailable" }
       if (org.grant === undefined || !receipt.deviceSet) return { type: "unchecked", mode, reason: "data-rule-grant" }
       const set = yield* wait(receipt.deviceSet(org.revision, org.grant), "unavailable")
       if (set === "unavailable") return { type: "unchecked", mode, reason: "data-rule-unavailable" }
       if (set === "rejected") return { type: "unchecked", mode, reason: "data-rule-rejected" }
       const matched = texts.success
-      const hit = Result.try(() => firstHit(set, matched, receipt.students ?? []))
-      if (Result.isFailure(hit)) return { type: "unchecked", mode }
+      const prior = receipt.history && (yield* receipt.history)
+      const hit = Result.try(() => {
+        const check =
+          ruleChecks.get(receipt) ?? prepareRuleCheck([...(receipt.students ?? []), ...(prior?.student ?? [])])
+        if (!receipt.history || prior) ruleChecks.set(receipt, check)
+        return check(set, matched)
+      })
+      if (Result.isFailure(hit)) return { type: "unchecked", mode, reason: "data-rule-unavailable" }
       if (!hit.success) return
       const type = yield* closeOutlets(envelope, receipt, Effect.succeed(undefined))
-      if (type !== "closure-recorded") return { type, mode }
+      if (type !== "closure-recorded") return { type, mode, reason: "data-rule-match" }
       return { type, mode, blocked: blockedText(set.institution, hit.success.title) }
+    })
+
+    // Cache only within this accepted step. Every payload still gets its own match and closure checks.
+    const ruleChecks = new WeakMap<JolliEgressSteps.Receipt, ReturnType<typeof prepareRuleCheck>>()
+    const scans = new WeakMap<JolliEgressSteps.Receipt, ReturnType<typeof scanSources>>()
+    const stepSources = Effect.fnUntraced(function* (
+      envelope: SessionRequestEnvelope,
+      receipt: JolliEgressSteps.Receipt,
+      rules: JolliEgressRuleStore.CurrentRules,
+    ) {
+      const evidence = receipt.evidence
+      if (!evidence) return
+      const cached = scans.get(receipt)
+      if (cached) {
+        if (
+          receipt.checkpointID &&
+          !(yield* SessionHistory.completedCheckpointSeq(database.db, envelope.session.id, receipt.checkpointID))
+        )
+          return
+        return cached
+      }
+      const prior = receipt.history && (yield* receipt.history)
+      const needsReturns =
+        evidence.sources.some(isSubagentReport) ||
+        evidence.executions?.length ||
+        prior?.reports.length ||
+        prior?.executions.length
+      const returned =
+        needsReturns && receipt.course
+          ? yield* returnedEvidence({
+              db: database.db,
+              store,
+              envelope,
+              steps,
+              course: receipt.course,
+              evidence,
+              history: prior?.reports,
+              executions: prior?.executions,
+            }).pipe(
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterruptsOnly(cause),
+                () => Effect.succeed(undefined),
+              ),
+              Effect.orDie,
+            )
+          : undefined
+      const checked = scanSources(
+        {
+          student: prior ? [...evidence.student, ...prior.student] : evidence.student,
+          sources: prior ? [...evidence.sources, ...prior.sources] : evidence.sources,
+          // Subagent reports without a verified return already count as incomplete.
+          untraced: evidence.untraced || (!!needsReturns && !returned),
+          media: evidence.media || prior?.media,
+          removedMedia: evidence.removedMedia,
+          web: prior ? [...(evidence.web ?? []), ...prior.web] : evidence.web,
+          incomplete:
+            evidence.incomplete ||
+            prior?.incomplete === true ||
+            (receipt.history !== undefined && !prior) ||
+            (evidence.checkpoint === true && !receipt.checkpointID),
+          returned,
+        },
+        rules,
+      )
+      if (!receipt.history || prior) scans.set(receipt, checked)
+      return checked
+    })
+
+    /** The step's sources with what sessions sharing the project's files have read so far, reported or not. */
+    const shared = new WeakMap<ReturnType<typeof scanSources>, ReturnType<typeof scanSources>>()
+    const sharedSources = Effect.fnUntraced(function* (
+      envelope: SessionRequestEnvelope,
+      receipt: JolliEgressSteps.Receipt,
+      rules: JolliEgressRuleStore.CurrentRules,
+      sources: ReturnType<typeof scanSources>,
+    ) {
+      const cached = shared.get(sources)
+      if (cached) return cached
+      const delegated = yield* delegatedEvidence(
+        database.db,
+        [envelope.session.id, ...receipt.ancestors.map((ancestor) => ancestor.sessionID)],
+        receipt.ancestors.flatMap((ancestor) => (ancestor.fork ? [ancestor.sessionID] : [])),
+      ).pipe(
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          () => Effect.succeed(undefined),
+        ),
+        Effect.orDie,
+      )
+      if (!delegated) return { ...sources, untraced: true }
+      const checked = scanDelegated(sources, delegated, rules)
+      shared.set(sources, checked)
+      return checked
     })
 
     /** The built-in check of a call against the step's student evidence; only `enforce` closes the outlets. */
@@ -326,6 +441,7 @@ export const layer = Layer.effect(
       payload: Payload | undefined,
       mode: EgressMode,
       ensureRules: JolliEgressSteps.Receipt["ensureRules"],
+      direct = false,
     ): Effect.fn.Return<ScanResult> {
       if (mode === "off") return { type: "off", mode }
       if (mode === "unknown" || !ensureRules) return { type: "unchecked" }
@@ -337,47 +453,33 @@ export const layer = Layer.effect(
         steps.of(envelope) !== receipt
       )
         return { type: "unchecked" }
-      const evidence = receipt.evidence
-      const returned =
-        evidence?.sources.some(isSubagentReport) &&
-        receipt.course &&
-        (yield* returnedEvidence({
-          db: database.db,
-          store,
-          envelope,
-          steps,
-          course: receipt.course,
-          evidence,
-        }).pipe(
-          Effect.catchCauseIf(
-            (cause) => !Cause.hasInterruptsOnly(cause),
-            () => Effect.succeed([]),
-          ),
-          Effect.orDie,
-        ))
-      const compacted =
-        evidence && payload && receipt.checkpointID
-          ? yield* compactedEvidence(database.db, envelope.session.id, receipt.checkpointID).pipe(
-              Effect.catchCauseIf(
-                (cause) => !Cause.hasInterruptsOnly(cause),
-                () => Effect.succeed(undefined),
-              ),
-              Effect.orDie,
-            )
-          : undefined
-      if ((returned || receipt.checkpointID) && (!(yield* receipt.current) || steps.of(envelope) !== receipt))
-        return { type: "unchecked" }
-      const type = scan(
-        evidence && {
-          student: compacted ? [...evidence.student, ...compacted.student] : evidence.student,
-          sources: compacted ? [...evidence.sources, ...compacted.sources] : evidence.sources,
-          incomplete: evidence.incomplete || receipt.checkpointID !== undefined,
-          returned: returned || undefined,
-        },
-        payload,
-        rules,
+      // Code Mode HTTP in a main session with neither a fork, a parent nor a checkpoint was open before this guard opened
+      // the direct tools. What the request does not show, such as a lost script's source or a file only a subagent
+      // read, must refuse the outlets that were closed, without closing this one.
+      const open = !direct && !receipt.ancestors.length && !receipt.checkpointID
+      const visible = payload && (yield* stepSources(envelope, receipt, rules))
+      const sources = visible && !open ? yield* sharedSources(envelope, receipt, rules, visible) : visible
+      if (
+        (!open ||
+          receipt.history ||
+          receipt.evidence?.executions?.length ||
+          receipt.evidence?.sources.some(isSubagentReport)) &&
+        (!(yield* receipt.current) || steps.of(envelope) !== receipt)
       )
-      if (mode !== "enforce" || type === "not-outlet") return { type, mode }
+        return { type: "unchecked" }
+      const found = scan(sources, payload, rules, open)
+      // No text can show what a PDF or image told the model, so finding nothing in a call that it wrote proves nothing.
+      const media =
+        (found === "no-match-in-request" ||
+          found === "matched" ||
+          // Making the command readable would not help: it is refused either way.
+          (found === "unchecked" && payload?.tool === "bash")) &&
+        !!payload &&
+        !!sources &&
+        (sources.media || (!open && sources.absentMedia)) &&
+        !alreadyWritten(payload, sources.written)
+      const type = media && found === "no-match-in-request" ? "unchecked" : found
+      if (mode !== "enforce" || type === "not-outlet") return { type, mode, ...(media && { media }) }
 
       const outcome = yield* closeOutlets(
         envelope,
@@ -389,7 +491,7 @@ export const layer = Layer.effect(
             return "matched-incomplete" as const
         }),
       )
-      return { type: outcome, mode }
+      return { type: outcome, mode, ...(media && outcome === "unchecked" && { media }) }
     })
 
     const service: Interface = {
@@ -496,28 +598,18 @@ export const layer = Layer.effect(
               if (!last && !delegated) return
               const lineage = yield* state.lineage(sessionID)
               if (!lineage) return
-              const ancestors: JolliEgressState.VisibleAncestor[] = []
-              const remaining = new Set(matched.map((item) => item.sequence))
-              for (const source of lineage) {
-                let through = 0
-                if (!source.fork) remaining.clear()
-                if (remaining.size > 0) {
-                  const copied = new Set(
-                    (yield* admissions(source.sessionID))
-                      .filter((item) => item.origin === "interactive")
-                      .map((item) => item.sequence),
-                  )
-                  for (const sequence of remaining) {
-                    if (copied.has(sequence)) {
-                      through = Math.max(through, sequence)
-                      continue
-                    }
-                    remaining.delete(sequence)
-                  }
-                }
-                // Only forked messages have native proof of copying. A parent link alone has no visible watermark.
-                ancestors.push({ ...source, through })
-              }
+              const delegation =
+                delegated &&
+                (yield* SessionAdmission.delegations(database.db, sessionID)).find(
+                  (item) => item.sequence === delegated.sequence && item.messageID === delegated.messageID,
+                )
+              const ancestors = yield* JolliEgressState.visibleAncestors(
+                database.db,
+                sessionID,
+                lineage,
+                last?.sequence,
+                delegation?.proof.watermarks,
+              )
               if (last && !anchor) {
                 const first = promoted.reduce((min, item) => Math.min(min, item.sequence), last.sequence)
                 yield* state.markSeen(sessionID, { first, through: last.sequence })
@@ -530,7 +622,27 @@ export const layer = Layer.effect(
         const last = accepted.last
         const receiptKey = policy.key
         const sendChildReceipt = host.sendChildReceipt
+        const reportRefusal = host.reportRefusal
+        const parents = accepted.ancestors
+          .filter((source) => !source.fork)
+          .map((source) => ({
+            sessionID: source.sessionID,
+            through: source.studentThrough ?? source.through,
+          }))
+        const history =
+          input.checkpointID || parents.length
+            ? yield* Effect.cached(
+                priorEvidence(database.db, sessionID, input.checkpointID, parents).pipe(
+                  Effect.catchCauseIf(
+                    (cause) => !Cause.hasInterruptsOnly(cause),
+                    () => Effect.succeed(undefined),
+                  ),
+                  Effect.orDie,
+                ),
+              )
+            : undefined
         steps.bind(input.envelope, {
+          history,
           binding: policy,
           through: last?.sequence ?? 0,
           ancestors: accepted.ancestors,
@@ -556,6 +668,7 @@ export const layer = Layer.effect(
           students: input.evidence?.student,
           deviceSet: (revision, grant) =>
             host.egressDeviceSet(input.identity, target.org, { session: orgSession, revision, grant }),
+          reportRefusal: reportRefusal ? (body) => reportRefusal(input.identity, target.org, body) : undefined,
           reportChild:
             input.childReceipts && sendChildReceipt && receiptKey
               ? (receipt) =>
@@ -592,14 +705,16 @@ export const layer = Layer.effect(
           mode: policy.mode,
           matchesBundledRules: policy.rules === JolliEgressRuleStore.bundled()?.revision,
         })
+        return [
+          { sessionID, through: last?.sequence ?? 0 },
+          ...accepted.ancestors.map(({ fork: _, ...watermark }) => watermark),
+        ]
       }),
-      completed: (envelope) =>
+      finished: (envelope, completed) =>
         Effect.sync(() => {
-          if (envelope.kind === "primary" && here(envelope.session)) steps.complete(envelope)
-        }),
-      finished: (envelope) =>
-        Effect.sync(() => {
-          if (here(envelope.session)) steps.close(envelope)
+          if (!here(envelope.session)) return
+          if (completed && envelope.kind === "primary" && envelope.session.parentID) steps.complete(envelope)
+          steps.close(envelope)
         }),
       forStep: Effect.fn("JolliCourseEgress.forStep")(function* (envelope) {
         const receipt = yield* currentReceipt(envelope)
@@ -613,9 +728,7 @@ export const layer = Layer.effect(
         // The session lookup and both rule downloads share the longest existing single lookup budget. Sharing it never
         // starves the built-in check of its table, so it keeps no floor of its own: a step with the header reads its
         // mode from the header, and its table resolves before any device set download; a step without the header has
-        // no table at all (`rules` is ""), so the built-in check is unchecked whatever the budget. An unchecked call
-        // still sends nothing: Code Mode HTTP is denied without a signed child receipt, and every other course outlet
-        // (shell, webfetch, websearch) is refused by the session gate whatever this check says.
+        // no table at all (`rules` is ""), so the built-in check is unchecked whatever the budget.
         const deadline = (yield* Clock.currentTimeNanos) + Duration.toNanosUnsafe(Duration.seconds(8))
         const wait: GatewayWait = (lookup, unavailable) =>
           Effect.flatMap(Clock.currentTimeNanos, (now) =>
@@ -632,10 +745,21 @@ export const layer = Layer.effect(
         const mode = yield* wait(egressMode(receipt.binding), "unknown")
         // Both checks read the step's table: one lookup, and its wait, serves them both.
         const ensureRules = receipt.ensureRules && (yield* Effect.cached(wait(receipt.ensureRules, "unavailable")))
+        if (input.direct) {
+          if (input.executionType === "shell") {
+            const ensured = ensureRules ? yield* ensureRules : "unavailable"
+            const rules =
+              ensured !== "unavailable" && ensured.revision === receipt.binding.rules
+                ? ensured
+                : JolliEgressRuleStore.bundled()
+            if (rules && dataRuleTexts(payload, rules) === "not-outlet") return { type: "not-outlet" }
+          }
+          if (yield* isClosed(envelope, receipt)) return { type: "closed" }
+        }
         // The institution's data rules apply under every mode, before the built-in check.
         const ruled = yield* dataRules(envelope, receipt, payload, mode, ensureRules, wait)
-        if (ruled && ruled.type !== "unchecked") return ruled
-        const checked = yield* builtIn(envelope, receipt, payload, mode, ensureRules)
+        if (ruled && (input.direct || ruled.type !== "unchecked" || ruled.reason === "data-rule-match")) return ruled
+        const checked = yield* builtIn(envelope, receipt, payload, mode, ensureRules, input.direct)
         if (!ruled) return checked
         // Data rules that could not be checked never skip the built-in check: a protected secret still closes the
         // outlets (or is refused). Short of that the call stays unchecked for the data rules' reason, so a Code Mode
@@ -645,10 +769,113 @@ export const layer = Layer.effect(
         return strict ? checked : ruled
       }),
       authorizeOutlet: Effect.fn("JolliCourseEgress.authorizeOutlet")(function* (input) {
-        const deny = { effect: "mandatory-deny" as const, message: "无法核验本次课程联网请求。" }
-        const closed = { effect: "mandatory-deny" as const, message: "课程联网已闭锁，等待新的学生输入获网关接纳。" }
+        const deny = {
+          effect: "mandatory-deny" as const,
+          message: "This call could not be checked for protected content, so it was not run.",
+        }
+        const unread =
+          "This session, or a related subagent or parent session, has read a PDF or image whose content cannot be checked."
+        const unreadFetch = `${unread} For now, only a GET without custom headers or a body may be sent, to an address that already appears in the student's messages or in web search results. To open another one, ask the student to write the full address, starting with http:// or https://, on its own line.`
+        const closed = {
+          effect: "mandatory-deny" as const,
+          message:
+            "Network access in this course session is closed until the student sends a new message and the gateway accepts it.",
+        }
         const execution = input.execution
-        if (execution?.type !== "fetch" || !execution.codeModeHTTP || input.source?.type !== "tool") return deny
+        if (!execution || input.source?.type !== "tool") return deny
+        if (
+          (execution.type === "shell" ||
+            execution.type === "websearch" ||
+            (execution.type === "fetch" && !execution.codeModeHTTP)) &&
+          outlets.has(input.action)
+        ) {
+          const source = input.source
+          const check = { ...input, executionType: execution.type, direct: true }
+          const envelope = yield* toolStep(check)
+          const receipt = envelope && (yield* currentReceipt(envelope))
+          const payload = outletPayload(input)
+          const refuse = Effect.fnUntraced(function* (kind: RefusalKind, body: string) {
+            const requestId = receipt?.binding.requestId
+            JolliEgressSteps.record(envelope, source.id, "refused", kind)
+            const found =
+              requestId && envelope?.assistantMessageID
+                ? yield* store.messageWithRefs(envelope.assistantMessageID)
+                : undefined
+            const index =
+              found?.sessionID === input.sessionID && found.message.type === "assistant"
+                ? found.message.content
+                    .filter((part) => part.type === "tool" && part.name === input.action)
+                    .findIndex((part) => part.type === "tool" && part.id === source.id)
+                : -1
+            const id = requestId && index >= 0 ? { requestId, toolName: input.action, toolIndex: index } : undefined
+            const tag = id && receipt?.binding.key ? refusalTag(receipt.binding.key, id) : undefined
+            if (id && receipt?.reportRefusal) {
+              const report = reportOf({
+                ...id,
+                kind,
+                conversationId: input.sessionID,
+                revision: receipt.binding.rules,
+                outboundLength: payload?.parts.join("").length,
+              })
+              if (report) yield* receipt.reportRefusal(report)
+            }
+            return { effect: "mandatory-deny" as const, message: refusalText(kind, tag, body) }
+          })
+          if (execution.codeModeParent) {
+            if (execution.type === "shell")
+              yield* service.reportBlockedShell(check, execution.codeModeParent, undefined)
+            return deny
+          }
+          if (!receipt || !envelope || receipt.binding.mode === "unknown") {
+            const rules = JolliEgressRuleStore.bundled()
+            if (execution.type === "shell" && rules && dataRuleTexts(payload, rules) === "not-outlet") {
+              JolliEgressSteps.record(envelope, source.id, "not_outlet")
+              return { effect: "allow" as const }
+            }
+            return yield* refuse("unchecked", deny.message)
+          }
+          const result = yield* service.scanForTool(check, payload)
+          if (!result || steps.of(envelope) !== receipt || !(yield* receipt.current))
+            return yield* refuse("unchecked", deny.message)
+          if (result.type === "not-outlet") {
+            JolliEgressSteps.record(envelope, source.id, "not_outlet")
+            return { effect: "allow" as const }
+          }
+          if (result.blocked || result.reason === "data-rule-match")
+            return yield* refuse("refused", result.blocked ?? "A course data protection rule refused this call.")
+          if (result.type === "closure-recorded")
+            return yield* refuse("refused", `This call carries protected content, so it was not run. ${closed.message}`)
+          if (result.type === "closed" || (yield* isClosed(envelope, receipt)))
+            return yield* refuse("closed", closed.message)
+          if (result.type === "unchecked" && (result.reason || receipt.binding.mode === "enforce"))
+            return yield* refuse(
+              "unchecked",
+              result.media
+                ? execution.type === "shell"
+                  ? `${unread} For now, most terminal commands are refused, such as ls, mkdir and date. Use read, grep or glob to read files, and webfetch to open an address.`
+                  : execution.type === "websearch"
+                    ? `${unread} For now, a search may only use text that already appears in the student's messages.`
+                    : unreadFetch
+                : execution.type === "shell"
+                  ? "This command could not be checked, so it was not run. Use a simple command and set its directory with workdir. If a simple command is refused too, do not retry it. Use read, grep or glob to read files."
+                  : deny.message,
+            )
+          if (receipt.binding.mode === "enforce" && (result.type === "matched-incomplete" || result.type === "matched"))
+            return yield* refuse("refused", "This call carries protected content, so it was not run.")
+          JolliEgressSteps.record(
+            envelope,
+            source.id,
+            result.type === "off"
+              ? "off"
+              : result.type === "unchecked"
+                ? "incomplete"
+                : result.type === "matched" || result.type === "matched-incomplete"
+                  ? "shadow"
+                  : "allowed",
+          )
+          return { effect: "allow" as const }
+        }
+        if (execution.type !== "fetch" || !execution.codeModeHTTP) return deny
         const target = URL.parse(execution.url)
         if (!target || (target.protocol !== "http:" && target.protocol !== "https:")) return deny
         const check = { ...input, executionType: execution.type }
@@ -656,14 +883,14 @@ export const layer = Layer.effect(
         const parentCallId = input.source.id
         if (!envelope || !parentCallId || !/^[!-~]{1,256}$/.test(parentCallId)) return deny
         const receipt = yield* currentReceipt(envelope)
-        if (!receipt?.reportChild) return deny
+        if (!receipt?.reportChild || receipt.binding.mode === "unknown") return deny
         const payload = outletPayload(input)
         const result = yield* service.scanForTool(check, payload)
         const mode = receipt.binding.mode
         const kind = yield* Effect.gen(function* (): Effect.fn.Return<ChildReceipt["kind"]> {
           if (result?.type === "closure-recorded") return "refused"
           if (result?.type === "closed" || (yield* isClosed(envelope, receipt))) return "closed"
-          if (!payload || payload.incomplete) return "unchecked"
+          if (!payload || payload.incomplete || result?.media) return "unchecked"
           if (mode === "shadow" && result?.type === "matched") return "shadow_match"
           if (result?.type === "no-match-in-request" || result?.type === "off") return "allowed"
           return "unchecked"
@@ -672,7 +899,7 @@ export const layer = Layer.effect(
         if (!sent || steps.of(envelope) !== receipt || !(yield* receipt.current)) return deny
         if (kind === "refused" && result?.blocked) return { effect: "mandatory-deny", message: result.blocked }
         if (kind === "closed" || kind === "refused") return closed
-        if (kind === "unchecked") return deny
+        if (kind === "unchecked") return result?.media ? { ...deny, message: unreadFetch } : deny
         if (yield* isClosed(envelope, receipt)) return closed
         return { effect: "allow" }
       }),

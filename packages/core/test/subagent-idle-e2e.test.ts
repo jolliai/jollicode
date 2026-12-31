@@ -380,7 +380,16 @@ describe("Code Mode session jobs", () => {
       yield* TestClock.adjust("2 minutes")
       yield* s.idle
       const [job] = yield* s.h.jobs.pendingBackground
-      expect(job).toMatchObject({ status: "running", recovery: { kind: "codemode", sessionID: s.h.parent.id } })
+      const assistant = (yield* s.h.sessions.context(s.h.parent.id)).find(
+        (message) =>
+          message.type === "assistant" &&
+          message.content.some((part) => part.type === "tool" && part.id === "call-execute"),
+      )
+      if (!assistant) return yield* Effect.die("Missing Code Mode launch")
+      expect(job).toMatchObject({
+        status: "running",
+        recovery: { kind: "codemode", sessionID: s.h.parent.id, assistantMessageID: assistant.id },
+      })
       expect(yield* s.state).toMatchObject({
         state: {
           status: "completed",
@@ -400,6 +409,11 @@ describe("Code Mode session jobs", () => {
       yield* Fiber.join(delivered)
       yield* s.idle
       expect(yield* s.h.jobs.pendingBackground).toEqual([])
+      expect(
+        (yield* s.h.sessions.context(s.h.parent.id)).find((message) => message.id === job.notificationID),
+      ).toMatchObject({
+        metadata: { jobID: job.id, assistantMessageID: assistant.id },
+      })
       const text = `<background-result kind="codemode" id="${job.id}" state="completed">\nresult: done\n</background-result>`
       expect((yield* s.h.llm.requests()).at(-1)?.messages).toContainEqual(
         expect.objectContaining({ content: expect.arrayContaining([expect.objectContaining({ type: "text", text })]) }),

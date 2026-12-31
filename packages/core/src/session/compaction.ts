@@ -658,7 +658,7 @@ export const layer = Layer.effect(
               : Effect.fail<Failure>({
                   error: {
                     type: "jolli_course_compaction_unverified_window",
-                    message: "无法核验原生压缩保留的学生消息。",
+                    message: "Could not verify the student messages kept by the provider's own compaction.",
                   },
                 }),
           ),
@@ -787,7 +787,8 @@ export const layer = Layer.effect(
             error: unverified
               ? {
                   type: "jolli_course_compaction_unverified_transcript",
-                  message: "无法核验课程会话中学生消息的来源，不能缩短后再压缩。",
+                  message:
+                    "Could not verify where the student messages in this course session came from, so the session cannot be shortened and compacted.",
                 }
               : {
                   type: "compaction.failed",

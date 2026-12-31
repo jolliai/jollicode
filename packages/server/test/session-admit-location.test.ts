@@ -156,13 +156,17 @@ it.live("admits synthetic messages and compaction requests without booting or re
     }
     const unsigned = yield* post(courseCommand, conflictingInput)
     expect(unsigned.status).toBe(500)
-    expect(yield* Effect.promise(() => unsigned.text())).toContain("课程会话需要通过可信客户端提交命令")
+    expect(yield* Effect.promise(() => unsigned.text())).toContain(
+      "Commands in a course session must be sent from a trusted client",
+    )
     const conflict = yield* post(courseCommand, conflictingInput, true)
     expect(conflict.status).toBe(500)
     expect(yield* Effect.promise(() => conflict.text())).toContain("conflicts with an existing durable record")
     const shell = yield* post(`/api/session/${course.id}/shell`, { command: "exit 0" })
     expect(shell.status).toBe(503)
-    expect(yield* Effect.promise(() => shell.text())).toContain("课程会话的 shell 功能尚未开放")
+    expect(yield* Effect.promise(() => shell.text())).toContain(
+      "Shell commands are not available in course sessions yet",
+    )
     expect(yield* sessions.inbox(course.id)).toEqual([])
 
     const preflightID = SessionMessage.ID.create()
@@ -179,7 +183,9 @@ it.live("admits synthetic messages and compaction requests without booting or re
     yield* Effect.forEach(yield* Effect.all([preflight(), preflight()], { concurrency: "unbounded" }), (response) =>
       Effect.gen(function* () {
         expect(response.status).toBe(500)
-        expect(yield* Effect.promise(() => response.text())).toContain("课程会话的命令模板不能执行 shell")
+        expect(yield* Effect.promise(() => response.text())).toContain(
+          "Command templates cannot run shell commands in a course session",
+        )
       }),
     )
     expect(yield* SessionCommandCompletion.get(db, preflightID)).toBeUndefined()

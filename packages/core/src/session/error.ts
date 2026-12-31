@@ -68,7 +68,7 @@ export class CourseInputError extends Schema.TaggedError<CourseInputError>()("Se
   sessionID: SessionSchema.ID,
 }) {
   override get message() {
-    return "课程会话需要通过可信客户端提交消息。"
+    return "Messages in a course session must be sent from a trusted client."
   }
 }
 

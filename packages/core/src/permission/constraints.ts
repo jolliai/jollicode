@@ -39,8 +39,16 @@ export type Execution =
       readonly file?: { readonly path: string; readonly offset?: number; readonly length?: number }
       /** Code Mode's HTTP extension checks the same Request again after ordinary permission, at send. */
       readonly codeModeHTTP?: true
+      /** The address whose response named this one; absent for the address the caller asked for. */
+      readonly redirectedFrom?: string
       /** Only the in-process opencode:// adapter supplies the calling workspace. */
       readonly apiWorkspace?: string
+      readonly codeModeParent?: string
+    }
+  | {
+      readonly type: "websearch"
+      readonly query: string
+      readonly codeModeParent?: string
     }
   | {
       readonly type: "file-write"
@@ -203,15 +211,25 @@ const layer = Layer.effect(
         for (const check of required) if (check === undefined || (yield* check(sessionID))) return true
         return false
       })
+    // Permission retries use the same private execution object. Only an explicit host check
+    // of this execution can relax the course baseline, and only while its checker is active.
+    const approved = new WeakMap<Execution, Outlet>()
     const codeModeHTTP = (input: Input) =>
       input.action === "webfetch" && input.execution?.type === "fetch" && input.execution.codeModeHTTP === true
     const authorizeOutlet: Interface["authorizeOutlet"] = Effect.fnUntraced(function* (input) {
       const baseline = yield* JolliSessionGate.outlet(database.db, input)
-      if (baseline.effect === "allow" || !codeModeHTTP(input)) return baseline
+      if (baseline.effect === "allow" || !input.execution) return baseline
+      const execution = input.execution
+      if (execution.type !== input.action && !(execution.type === "fetch" && input.action === "webfetch"))
+        return baseline
+      if (execution.type !== "shell" && execution.type !== "websearch" && execution.type !== "fetch") return baseline
+      approved.delete(execution)
       const outlet = yield* activeOutlet
       if (!outlet) return baseline
       const result = yield* outlet.authorize(input)
-      return outlets.has(outlet) && (yield* outlet.enabled) ? result : baseline
+      if (!outlets.has(outlet) || !(yield* outlet.enabled)) return baseline
+      if (result.effect === "allow" && !codeModeHTTP(input)) approved.set(execution, outlet)
+      return result
     })
     // JOLLI: an external directory request inside the session's writable roots, such as reading truncated tool output.
     const builtIn = (input: Input) => {
@@ -244,7 +262,12 @@ const layer = Layer.effect(
                           ? "Turning in an assignment needs you to check what goes in and confirm it yourself."
                           : "Submitting a task needs you to check the preview and confirm it yourself.",
                   }
-              : codeModeHTTP(input) && (yield* activeOutlet)
+              : (codeModeHTTP(input) && (yield* activeOutlet)) ||
+                  (input.execution &&
+                    approved.has(input.execution) &&
+                    approved.get(input.execution) === (yield* activeOutlet) &&
+                    (input.execution.type === input.action ||
+                      (input.execution.type === "fetch" && input.action === "webfetch")))
                 ? { effect: "allow" }
                 : yield* JolliSessionGate.outlet(database.db, input)
         // JOLLI: a managed service has the person confirm each shell command and outside directory themselves, every
@@ -379,7 +402,9 @@ const layer = Layer.effect(
                       ? { ...input.execution, content: Hash.sha256(Buffer.from(input.execution.content)) }
                       : input.execution && "key" in input.execution
                         ? { type: input.execution.type, key: input.execution.key }
-                        : input.execution && { ...input.execution, command: Hash.sha256(input.execution.command) },
+                        : input.execution?.type === "websearch"
+                          ? { ...input.execution, query: Hash.sha256(input.execution.query) }
+                          : input.execution && { ...input.execution, command: Hash.sha256(input.execution.command) },
               },
             ]),
           ),

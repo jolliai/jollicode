@@ -59,8 +59,8 @@ export function outlet(db: Database.Interface["db"], input: PermissionConstraint
       effect: "mandatory-deny",
       message:
         input.action === "shell"
-          ? "课程会话禁止执行所有 shell 命令，与命令能否解析无关。机构数据规则仅适用于设备可解析的命令。"
-          : "课程会话的联网和提交功能尚未开放。",
+          ? "The network check for this course is off or not ready, so shell commands cannot run."
+          : "Network access and submissions are not available in this course session yet.",
       key: "jolli-session-outlets-closed",
     }
   })
@@ -86,12 +86,12 @@ export const register = Effect.fn("JolliSessionGate.register")(function* (ctx: C
     if (binding.type !== "course")
       return yield* new SessionRequest.RejectedError({
         type: "jolli_course_binding_unavailable",
-        message: "无法确认此会话的课程绑定。",
+        message: "Could not confirm which course this session belongs to.",
       })
     if (!(yield* flags.enabled("jolli_session")))
       return yield* new SessionRequest.RejectedError({
         type: "jolli_session_disabled",
-        message: "课程会话功能尚未开放。",
+        message: "Course sessions are not available yet.",
       })
     if (!(yield* flags.enabled("same_user_isolation"))) {
       yield* Isolation.requireOnRestart(database.db)
@@ -113,7 +113,7 @@ export const register = Effect.fn("JolliSessionGate.register")(function* (ctx: C
       if (valid && (yield* valid)) return
       return yield* new SessionRequest.RejectedError({
         type: "jolli_course_helper_unavailable",
-        message: "课程会话的辅助请求需要仍有效的宿主授权。",
+        message: "A helper request in a course session needs permission from the app that is still valid.",
       })
     }
     if (
@@ -130,7 +130,7 @@ export const register = Effect.fn("JolliSessionGate.register")(function* (ctx: C
       if (continuation?.proof) return
       return yield* new SessionRequest.RejectedError({
         type: "jolli_student_input_required",
-        message: "课程请求需要已投递的可信学生输入。",
+        message: "A course request needs trusted student input that has been delivered.",
       })
     }
   })

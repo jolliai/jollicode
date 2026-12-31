@@ -87,7 +87,7 @@ it.live("rejects a public synthetic notice for a course session before admission
       { text: "unsigned course notice", metadata: { origin: "automation" } },
       400,
     )
-    expect(response).toMatchObject({ message: "课程会话需要通过可信客户端提交消息。" })
+    expect(response).toMatchObject({ message: "Messages in a course session must be sent from a trusted client." })
     expect(yield* request(`/api/session/${course.id}/inbox`, "GET")).toEqual({ data: [] })
   }).pipe(Effect.scoped),
 )

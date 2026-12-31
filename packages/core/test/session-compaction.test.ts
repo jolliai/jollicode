@@ -1790,6 +1790,18 @@ flagged.effect(
     }),
 )
 
+it.effect("compaction lists a running script without its launch message", () =>
+  Effect.gen(function* () {
+    const sessionID = Session.ID.make("ses_background_script")
+    const running = [
+      { kind: "codemode" as const, sessionID, jobID: "cm_running", assistantMessageID: SessionMessage.ID.create() },
+    ]
+    expect(
+      yield* SessionCompactionBackground.collect({ runningBackground: Effect.succeed(running) }, sessionID),
+    ).toEqual([{ kind: "codemode", sessionID, jobID: "cm_running" }])
+  }),
+)
+
 flagged.effect("compaction lists an automation run's child only while the parent continues it as a subagent", () =>
   Effect.gen(function* () {
     const parent = yield* insertSession(Session.ID.make("ses_subagents_automation"))

@@ -13,7 +13,7 @@ import path from "node:path"
 import { JolliAccountMemory } from "./account-memory.js"
 import { JolliAuth } from "./auth.js"
 import { JolliCatalog, type CatalogSnapshot } from "./cache.js"
-import { cancelCodingAttempt, fetchEgressMode, JolliApiError, sendChildEgressReceipt } from "./api.js"
+import { cancelCodingAttempt, fetchEgressMode, JolliApiError, sendChildEgressReceipt, sendEgressReport } from "./api.js"
 import type { ChildReceipt } from "./egress-child-receipt.js"
 import {
   JolliEgressRuleStore,
@@ -71,6 +71,11 @@ export class Service extends Context.Service<
       session: EgressSessionQuery,
     ) => Effect.Effect<SessionMode | undefined>
     readonly supportsChildReceipts?: (identity: AccountIdentity, org: OrgScope | undefined) => Effect.Effect<boolean>
+    readonly reportRefusal?: (
+      identity: AccountIdentity,
+      org: OrgScope | undefined,
+      body: Parameters<typeof sendEgressReport>[1],
+    ) => Effect.Effect<void>
     readonly sendChildReceipt?: (
       identity: AccountIdentity,
       org: OrgScope | undefined,
@@ -281,6 +286,12 @@ export function layer(options: JolliProviderConfig.Options = { mode: "cli" }) {
         heldEgressOrg,
         readEgressSession,
         supportsChildReceipts,
+        reportRefusal: (identity, org, body) =>
+          withAccount(identity, org, (request) => sendEgressReport(request, body)).pipe(
+            Effect.asVoid,
+            Effect.timeoutOption("3 seconds"),
+            Effect.asVoid,
+          ),
         sendChildReceipt,
         cancelAttempt,
       }

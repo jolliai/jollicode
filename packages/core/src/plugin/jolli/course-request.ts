@@ -68,7 +68,7 @@ const tooMuchToDeclare = Symbol("too much to declare")
 const declarationOverflow = () =>
   new AIError({
     reason: new InvalidRequestError({
-      message: "课程请求中的学生文本过多，需要先压缩会话。",
+      message: "The student text in this course request is too long. The session must be compacted first.",
       classification: "context-overflow",
     }),
   })
@@ -316,7 +316,11 @@ interface SourceTurn {
   readonly overflowAfter?: number
 }
 
-const acceptedPrimary = new WeakMap<SessionRequestEnvelope, { identity: AccountIdentity; sources?: SourceTurn }>()
+const acceptedPrimary = new WeakMap<
+  SessionRequestEnvelope,
+  { identity: AccountIdentity; sources?: SourceTurn; watermarks?: SessionAdmission.Delegation["watermarks"] }
+>()
+export const watermarks = (envelope: SessionRequestEnvelope) => acceptedPrimary.get(envelope)?.watermarks
 export const accepted = (envelope: SessionRequestEnvelope) => acceptedPrimary.get(envelope)?.identity
 export const acceptedForSources = (envelope: SessionRequestEnvelope) => {
   const result = acceptedPrimary.get(envelope)
@@ -345,7 +349,9 @@ export const grant = Effect.fn("JolliCourseRequest.grant")(function* (
     snapshot.identity.tenant !== options.identity.tenant ||
     snapshot.identity.deployment !== options.identity.deployment
   )
-    return yield* Effect.fail(new JolliCourseRequestError("无法确认当前账号的课程目录。", true))
+    return yield* Effect.fail(
+      new JolliCourseRequestError("Could not confirm the courses of the current account.", true),
+    )
   const now = new Date(yield* Clock.currentTimeMillis)
   const catalog = projectCatalog(raw, today(now))
   const course = courseById(catalog, binding.selection.courseId)
@@ -367,7 +373,7 @@ export const grant = Effect.fn("JolliCourseRequest.grant")(function* (
   )
     // Final, not transient: the catalog is the account's own and loaded (one not loaded failed transient above), so
     // a retry would read the same grant.
-    return yield* Effect.fail(new JolliCourseRequestError("当前课程或助手未授权使用此模型。"))
+    return yield* Effect.fail(new JolliCourseRequestError("This course or its assistant does not allow this model."))
 
   return { model, showCitations: assistant.guardrails.showCitations }
 })
@@ -418,17 +424,18 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
     return
   // Final, not transient: the binding is written with the session (`sessions.create` metadata), so one that is not a
   // course binding here is unreadable, looped or gone, never still being written.
-  if (binding.type !== "course") return yield* Effect.fail(new JolliCourseRequestError("无法确认此会话的课程绑定。"))
+  if (binding.type !== "course")
+    return yield* Effect.fail(new JolliCourseRequestError("Could not confirm which course this session belongs to."))
   // Final, not transient: flags are read locally from OPENCODE_FLAGS and config, not fetched, so a retry reads the same.
   if (!(yield* options.flags.enabled("jolli_session")))
-    return yield* Effect.fail(new JolliCourseRequestError("课程会话功能尚未开放。"))
+    return yield* Effect.fail(new JolliCourseRequestError("Course sessions are not available yet."))
   if (!(yield* options.flags.enabled("same_user_isolation"))) {
     yield* Isolation.requireOnRestart(options.database)
     return yield* Effect.fail(new JolliCourseRequestError(Isolation.restartMessage))
   }
   const selection = envelope.kind === "generate" ? yield* JolliSourceRequest.Current : undefined
   if (envelope.kind === "generate" && !selection)
-    return yield* Effect.fail(new JolliCourseRequestError("课程会话的辅助请求尚未开放。"))
+    return yield* Effect.fail(new JolliCourseRequestError("Helper requests are not available in course sessions yet."))
 
   const granted = yield* grant(binding, current.model, {
     ...options,
@@ -437,7 +444,7 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
   const model = granted.model
   // Final, not transient: the request names another model than the loaded catalog grants.
   if (current.request.model.id !== model.name)
-    return yield* Effect.fail(new JolliCourseRequestError("当前课程或助手未授权使用此模型。"))
+    return yield* Effect.fail(new JolliCourseRequestError("This course or its assistant does not allow this model."))
 
   const target = {
     providerID: current.model.providerID,
@@ -456,7 +463,11 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
       current.request.tools.length > 0 ||
       !(yield* selection.valid)
     )
-      return yield* Effect.fail(new JolliCourseRequestError("课程引用选择的答案或授权已失效。"))
+      return yield* Effect.fail(
+        new JolliCourseRequestError(
+          "The answer selected for its course sources, or the permission to read them, is no longer valid.",
+        ),
+      )
     return { scope: binding.target.org, headers: jolliCodingAgentHeaders({ ...target, requestKind: "course_sources" }) }
   }
   if (envelope.kind === "title") {
@@ -473,7 +484,9 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
       !isDeepStrictEqual(source.texts, wire?.userText) ||
       !(yield* admission.valid)
     )
-      return yield* Effect.fail(new JolliCourseRequestError("课程标题需要已获接纳的学生输入。"))
+      return yield* Effect.fail(
+        new JolliCourseRequestError("A course session title needs student input that the gateway has accepted."),
+      )
     return {
       scope: binding.target.org,
       headers: jolliCodingAgentHeaders({ ...target, requestKind: "title" }),
@@ -501,12 +514,18 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
       ? prior
       : undefined
   const turnID = hidden ? continued?.messageID : turn?.messageID
-  if (!turnID) return yield* Effect.fail(new JolliCourseRequestError("课程请求需要可信学生输入或已核验的子代理委派。"))
-  if (!wire) return yield* Effect.fail(new JolliCourseRequestError("无法核验课程请求中的学生文本。"))
+  if (!turnID)
+    return yield* Effect.fail(
+      new JolliCourseRequestError("A course request needs trusted student input or a verified subagent task."),
+    )
+  if (!wire)
+    return yield* Effect.fail(new JolliCourseRequestError("Could not verify the student text in this course request."))
   const trustedFeedback = SessionRequestContext.feedback(envelope, current.request.messages)
   const wireFeedback = new Set(feedbackBlocks(model.protocol, wire.body))
   if (!trustedFeedback || [...trustedFeedback.values()].some((block) => !wireFeedback.has(block.text)))
-    return yield* Effect.fail(new JolliCourseRequestError("无法核验课程请求中的学生反馈。"))
+    return yield* Effect.fail(
+      new JolliCourseRequestError("Could not verify the student feedback in this course request."),
+    )
   const feedback = [...trustedFeedback.values()]
   const declared =
     current.compactedText === undefined ? declarations(wire.userText, current, feedback, model.protocol) : undefined
@@ -518,11 +537,13 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
     return yield* Effect.fail(
       current.compactedText
         ? // Compaction already keeps only the newest exchange it can declare; compacting again cannot shorten it.
-          new JolliCourseRequestError("课程会话最新一轮的学生文本过多，无法在压缩请求中声明。")
+          new JolliCourseRequestError(
+            "The student text in the latest exchange is too long to declare in a compaction request.",
+          )
         : declarationOverflow(),
     )
   if (studentHeader === undefined)
-    return yield* Effect.fail(new JolliCourseRequestError("无法核验课程请求中的学生文本。"))
+    return yield* Effect.fail(new JolliCourseRequestError("Could not verify the student text in this course request."))
   // Only a stored prompt's plain text can serve as the student or delegation anchor.
   for (const source of inputs) {
     const persisted = source.messageID
@@ -535,7 +556,9 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
     )
       return yield* Effect.fail(
         new JolliCourseRequestError(
-          source.origin === "interactive" ? "无法确认课程请求中的学生原文。" : "无法确认课程请求中的委派原文。",
+          source.origin === "interactive"
+            ? "Could not confirm the student's original text in this course request."
+            : "Could not confirm the original subagent task in this course request.",
         ),
       )
   }
@@ -544,7 +567,11 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
     envelope.kind === "primary" ||
     (envelope.kind === "compaction" && student.some((source) => source.texts.some((text) => text.trim() !== "")))
   if (!(yield* options.owners.allows(envelope.session.id, options.identity, reserveOwner)))
-    return yield* Effect.fail(new JolliCourseRequestError("此课程会话属于其他账号或缺少可信的来源会话。"))
+    return yield* Effect.fail(
+      new JolliCourseRequestError(
+        "This course session belongs to another account, or the session it came from is not trusted.",
+      ),
+    )
   const fork = (yield* options.store.get(envelope.session.id))?.fork
   if (fork) {
     const sourceIDs = current.courseSkillForkSourceIDs
@@ -560,7 +587,9 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
     )
     const refs = [...(current.courseSkillReferences ?? []), ...toolReferences]
     if (refs.length > 0 && (!sourceIDs || refs.some((ref) => stale.has(ref.messageId))))
-      return yield* Effect.fail(new JolliCourseRequestError("此分叉的课程技能快照尚未同步。", true))
+      return yield* Effect.fail(
+        new JolliCourseRequestError("The course skills of this fork have not been synced yet.", true),
+      )
   }
   if (envelope.kind === "compaction")
     return {
@@ -571,9 +600,12 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
       },
     }
 
-  if (!declared) return yield* Effect.fail(new JolliCourseRequestError("无法核验课程请求中的学生文本。"))
+  if (!declared)
+    return yield* Effect.fail(new JolliCourseRequestError("Could not verify the student text in this course request."))
   if (!envelope.assistantMessageID || !execution)
-    return yield* Effect.fail(new JolliCourseRequestError("课程请求缺少会话执行身份。"))
+    return yield* Effect.fail(
+      new JolliCourseRequestError("This course request does not say which session run it belongs to."),
+    )
   const scheduleTitle = yield* JolliCourseTitle.OnAccepted
   const title = options.title
   const first = student[0]
@@ -643,7 +675,8 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
     command: command && command.length <= 160 ? command : undefined,
     revert,
   })
-  const evidence = egress && requestEvidence(model.protocol, wire.body, declared, !!(fork || envelope.session.parentID))
+  const evidence =
+    egress && requestEvidence(model.protocol, wire.body, declared, current.request.messages, current.request.system)
   const reports = egress && envelope.session.parentID ? reportInputs(envelope, declared.agent) : undefined
   const sourceTurn: SourceTurn | undefined = continued
     ? {
@@ -705,33 +738,37 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
         if (provider === undefined && served === undefined) return
         const model = servedModel(provider, served)
         if (!model || model.providerID !== current.model.providerID || !(yield* validates(model)))
-          return yield* Effect.fail(new JolliCourseRequestError("网关声明的实际模型不在当前课程授权范围内。"))
+          return yield* Effect.fail(
+            new JolliCourseRequestError("The model the gateway reports using is not allowed in this course."),
+          )
         if (model.id !== current.model.id) observeSuccess(envelope, model)
       }),
     accepted: (header: string | undefined) =>
       Effect.gen(function* () {
         const gatewayRequestID = headers["x-jolli-request-id"]
-        if (egress && gatewayRequestID)
-          yield* egress.service
-            .accepted({
-              envelope,
-              identity: options.identity,
-              course: binding.selection,
-              gatewayRequestID,
-              header,
-              evidence,
-              checkpointID: evidence ? current.checkpoint?.id : undefined,
-              continuation: continued && { messageID: continued.messageID, sequence: continued.sequence },
-              reports,
-              live: egress.current,
-              childReceipts: egressGuard !== undefined,
-            })
-            .pipe(
-              Effect.catchCauseIf(
-                (cause) => !Cause.hasInterruptsOnly(cause),
-                () => Effect.logDebug("Could not record Jolli course egress response"),
-              ),
-            )
+        const watermarks =
+          egress && gatewayRequestID
+            ? yield* egress.service
+                .accepted({
+                  envelope,
+                  identity: options.identity,
+                  course: binding.selection,
+                  gatewayRequestID,
+                  header,
+                  evidence,
+                  checkpointID: evidence ? current.checkpoint?.id : undefined,
+                  continuation: continued && { messageID: continued.messageID, sequence: continued.sequence },
+                  reports,
+                  live: egress.current,
+                  childReceipts: egressGuard !== undefined,
+                })
+                .pipe(
+                  Effect.catchCauseIf(
+                    (cause) => !Cause.hasInterruptsOnly(cause),
+                    () => Effect.logDebug("Could not record Jolli course egress response"),
+                  ),
+                )
+            : undefined
         const turn =
           continued ??
           (sourceTurn && {
@@ -745,6 +782,7 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
         acceptedPrimary.set(envelope, {
           identity: options.identity,
           sources: granted.showCitations ? sourceTurn : undefined,
+          watermarks: watermarks || undefined,
         })
         // In the background: the model's answer never waits for the activity queue's write.
         if (options.activity)

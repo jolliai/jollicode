@@ -2313,8 +2313,6 @@ describe("ShellTool", () => {
 })
 
 describe("ShellTool implicit zsh", () => {
-  // A zsh the environment names, never one configured: only that default may turn into Bash, and only for the local
-  // course egress trial (ShellSelect's own tests cover the switch itself).
   const implicitZsh = (dir: string) =>
     Effect.acquireRelease(
       Effect.promise(async () => {
@@ -2334,7 +2332,7 @@ describe("ShellTool implicit zsh", () => {
         }),
     )
   ;(isWindows || !Bun.which("bash") ? it.live.skip : it.live)(
-    "keeps an implicit zsh outside the course egress trial",
+    "retains the implicit zsh in the model tool description",
     () =>
       withTempDir((tmp) => {
         reset()

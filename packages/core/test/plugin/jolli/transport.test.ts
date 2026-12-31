@@ -62,14 +62,18 @@ describe("Jolli transport", () => {
           Effect.flip,
         )
       const final = yield* refused(
-        new JolliTransport.JolliCourseRequestError("此课程会话属于其他账号或缺少可信的来源会话。"),
+        new JolliTransport.JolliCourseRequestError(
+          "This course session belongs to another account, or the session it came from is not trusted.",
+        ),
       )
       expect(final.reason).toMatchObject({
         _tag: "InvalidRequest",
-        message: "此课程会话属于其他账号或缺少可信的来源会话。",
+        message: "This course session belongs to another account, or the session it came from is not trusted.",
       })
       expect(isRetryable(final)).toBe(false)
-      const waiting = yield* refused(new JolliTransport.JolliCourseRequestError("无法确认当前账号的课程目录。", true))
+      const waiting = yield* refused(
+        new JolliTransport.JolliCourseRequestError("Could not confirm the courses of the current account.", true),
+      )
       expect(waiting.reason._tag).toBe("Transport")
       expect(isRetryable(waiting)).toBe(true)
     }),

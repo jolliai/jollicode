@@ -236,7 +236,7 @@ describe("CommandPlugin.Plugin", () => {
         message: "MCP prompt docs:explain failed: Invalid topic",
       })
       expect(yield* run("files", courseSession).pipe(Effect.flip)).toMatchObject({
-        message: "课程会话的 MCP 命令尚未开放。",
+        message: "MCP commands are not available in course sessions yet.",
       })
       expect(requested).toEqual([{ topic: "files" }, { topic: "rejected" }])
     }),

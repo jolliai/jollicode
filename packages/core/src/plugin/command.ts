@@ -72,7 +72,10 @@ export const Plugin = define({
           execute: (input) =>
             Effect.gen(function* () {
               if (yield* JolliSessionGate.protectedSession(sessions, input.sessionID))
-                return yield* new Command.UnstartedError({ command: name, message: "课程会话的 MCP 命令尚未开放。" })
+                return yield* new Command.UnstartedError({
+                  command: name,
+                  message: "MCP commands are not available in course sessions yet.",
+                })
               const args = parseArguments(input.prompt.text)
               const missing = declared.filter((argument, index) => argument.required && args[index] === undefined)
               if (missing.length > 0)
