@@ -15,6 +15,7 @@ import { Database } from "../../database/database.js"
 import { SessionCommandCompletion } from "../command-completion.js"
 import { Bus } from "../../bus.js"
 import { Permission } from "../../permission.js"
+import { PromptAttempt } from "../../plugin/jolli/course-egress-prompt.js"
 import { JolliSessionBinding } from "../../plugin/jolli/session-binding.js"
 import { Snapshot } from "../../snapshot.js"
 import { Tool } from "../../tool.js"
@@ -148,6 +149,7 @@ export const make = Effect.gen(function* () {
     // A local execution starts only after its Tool.Called publication completes.
     // Read to the end, not just the finish event, so the next request can reuse this response.
     // The span covers only the provider stream, so model time separates from tools, which run in this consumer.
+    const prompt: PromptAttempt = {}
     const providerStream = llm.stream(input.prepared.request, input.prepared.options).pipe(
       Stream.withSpan("LLM.stream", { attributes: modelAttributes }),
       Stream.runForEach((event) =>
@@ -159,9 +161,15 @@ export const make = Effect.gen(function* () {
           if (publisher.record().providerFailed) return
           // Wait here, where cancellation still works, rather than inside the uninterruptible publish.
           if (!publisher.hasStarted()) yield* Fiber.join(pendingStartSnapshot)
-          yield* publisher.publish(event)
-          if (firstOutputAt === undefined && publisher.record().outputStarted)
-            firstOutputAt = yield* Clock.currentTimeMillis
+          // Cancelling between the two would keep a tool call whose prompt record never counts.
+          yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              yield* publisher.publish(event)
+              if (firstOutputAt !== undefined || !publisher.record().outputStarted) return
+              firstOutputAt = yield* Clock.currentTimeMillis
+              if (prompt.confirm) yield* prompt.confirm
+            }),
+          )
           if (event.type !== "tool-call" || event.providerExecuted) return
           const cancel = makeCancel()
           let feedback: TypedText.Info | undefined
@@ -238,6 +246,7 @@ export const make = Effect.gen(function* () {
           })
         }),
       ),
+      Effect.provideService(PromptAttempt, prompt),
       Effect.ensuring(publisher.flush()),
     )
 

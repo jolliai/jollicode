@@ -76,6 +76,15 @@ test("adopts the v1 project trust table and preserves its decisions across resta
   expect(await inspect()).toEqual(expected)
 })
 
+// Rebuilding a table drops its triggers without a warning, so a later migration that does so has to create them again.
+const trackedTriggers =
+  "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'jolli_session_tracked_%' ORDER BY name"
+const trackedTriggerNames = [
+  "jolli_session_tracked_child_delete",
+  "jolli_session_tracked_message_delete",
+  "jolli_session_tracked_part_delete",
+]
+
 test("the real upgrade chain preserves Jolli admission, pending commands and legacy history on restart", async () => {
   await using dir = await tmpdir()
   const filename = path.join(dir.path, "jollicode.db")
@@ -103,6 +112,8 @@ test("the real upgrade chain preserves Jolli admission, pending commands and leg
           currentTables: yield* database.db.all<{ name: string }>(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('session_v2', 'session_inbox') ORDER BY name",
           ),
+          tracked: yield* database.db.all("SELECT * FROM jolli_session_tracked"),
+          triggers: yield* database.db.all<{ name: string }>(trackedTriggers),
           projected: yield* database.db.all(
             "SELECT id, session_id, json_extract(data, '$.text') AS text FROM session_message",
           ),
@@ -126,6 +137,9 @@ test("the real upgrade chain preserves Jolli admission, pending commands and leg
     expect(observed.foreignKeyErrors).toEqual([])
     expect(observed.migrations.map((migration) => migration.id)).toEqual(expect.arrayContaining(legacy.migrations))
     expect(observed.currentTables.map((table) => table.name)).toEqual(["session_inbox", "session_v2"])
+    // The outlet checks cannot know what an earlier version removed from an imported session.
+    expect(observed.tracked).toEqual([])
+    expect(observed.triggers.map((trigger) => trigger.name)).toEqual(trackedTriggerNames)
     expect(observed.projected).toEqual([
       {
         id: "msg_jolli_legacy",
@@ -157,10 +171,15 @@ test("a fresh database initializes Jolli storage for the global read and cache s
         { name: "jolli_revert_pending" },
         { name: "jolli_revert_staged" },
         { name: "jolli_session_egress" },
+        { name: "jolli_session_prompt" },
+        { name: "jolli_session_reverted" },
+        { name: "jolli_session_tracked" },
         { name: "jolli_tool_activity_event" },
         { name: "jolli_tool_activity_scope" },
         { name: "jolli_tool_activity_session" },
       ])
+      const triggers = yield* database.db.all<{ name: string }>(trackedTriggers)
+      expect(triggers.map((trigger) => trigger.name)).toEqual(trackedTriggerNames)
     }).pipe(
       Effect.provide(
         LayerNode.compile(LayerNode.group([Database.node, JolliLegacyCredential.node, JolliGroupChatCache.node]), {

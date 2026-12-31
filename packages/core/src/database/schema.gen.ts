@@ -206,6 +206,32 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`jolli_session_prompt\` (
+          \`session_id\` text NOT NULL,
+          \`message_id\` text NOT NULL,
+          \`attempt_id\` text NOT NULL,
+          \`hash\` text NOT NULL,
+          \`confirmed\` integer DEFAULT false NOT NULL,
+          \`incomplete\` integer DEFAULT false NOT NULL,
+          CONSTRAINT \`jolli_session_prompt_pk\` PRIMARY KEY(\`message_id\`, \`attempt_id\`, \`hash\`),
+          CONSTRAINT \`fk_jolli_session_prompt_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`jolli_session_reverted\` (
+          \`id\` text PRIMARY KEY,
+          \`session_id\` text NOT NULL,
+          \`evidence\` text NOT NULL,
+          CONSTRAINT \`fk_jolli_session_reverted_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`jolli_session_tracked\` (
+          \`session_id\` text PRIMARY KEY,
+          CONSTRAINT \`fk_jolli_session_tracked_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`jolli_tool_activity_event\` (
           \`id\` integer PRIMARY KEY AUTOINCREMENT,
           \`account\` text NOT NULL,
@@ -493,6 +519,12 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
       yield* tx.run(`CREATE UNIQUE INDEX \`machine_key_idx\` ON \`machine\` (\`key\`);`)
       yield* tx.run(
         `CREATE UNIQUE INDEX \`permission_project_action_resource_idx\` ON \`permission\` (\`project_id\`,\`action\`,\`resource\`);`,
+      )
+      yield* tx.run(
+        `CREATE INDEX \`jolli_session_prompt_session_message_idx\` ON \`jolli_session_prompt\` (\`session_id\`,\`message_id\`,\`confirmed\`);`,
+      )
+      yield* tx.run(
+        `CREATE INDEX \`jolli_session_reverted_session_idx\` ON \`jolli_session_reverted\` (\`session_id\`);`,
       )
       yield* tx.run(
         `CREATE INDEX \`jolli_tool_activity_event_account_scope_idx\` ON \`jolli_tool_activity_event\` (\`account\`,\`scope\`,\`id\`);`,

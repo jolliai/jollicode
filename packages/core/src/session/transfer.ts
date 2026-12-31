@@ -14,6 +14,7 @@ import { Database } from "../database/database.js"
 import { DatabaseBatch } from "../database/batch.js"
 import { Instance } from "../instance/service.js"
 import { Location } from "../location.js"
+import { untrackSession } from "../plugin/jolli/course-egress-history.js"
 import { Project } from "../project.js"
 import { upsertProject } from "../project/sql.js"
 import { AbsolutePath, RelativePath } from "../schema.js"
@@ -145,6 +146,8 @@ const layer = Layer.effect(
                       )
                     yield* Bus.reserveSequence(db, sessionID, seq + messages.length)
                   }
+                  // A transcript does not show what its reverts removed.
+                  yield* untrackSession(db, sessionID)
                   yield* db
                     .update(SessionTable)
                     .set({

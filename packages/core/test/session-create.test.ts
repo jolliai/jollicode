@@ -38,6 +38,7 @@ import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionTable } from "@opencode/core/session/sql"
 import { JolliSessionBinding } from "@opencode/core/plugin/jolli/session-binding"
+import { JolliSessionTrackedTable } from "@opencode/core/plugin/jolli/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { Workspace } from "@opencode/core/workspace"
@@ -1608,6 +1609,8 @@ describe("SessionTransfer", () => {
         completedCompactionID,
       ])
       expect(yield* Bus.latestSequence(db, sessionID)).toBe(4)
+      // The transcript does not show what its reverts removed, so the course outlet checks do not rely on it.
+      expect(yield* db.select().from(JolliSessionTrackedTable).all()).toEqual([{ session_id: template.id }])
       expect((yield* transfer.export({ sessionID })).messages.at(-1)).toMatchObject({ model, native })
       expect((yield* transfer.export({ sessionID, sanitize: true })).messages.at(-1)).toMatchObject({
         model,

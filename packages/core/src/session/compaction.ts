@@ -2,6 +2,7 @@ export * as SessionCompaction from "./compaction.js"
 
 import { isJolliProviderId } from "@opencode/jolli/gateway-config"
 import { TypedText } from "@opencode/jolli/typed-text"
+import { PromptAttempt } from "../plugin/jolli/course-egress-prompt.js"
 import { JolliCourseSkillHistory } from "../plugin/jolli/course-skill-history.js"
 import { JolliCourseSkills } from "../plugin/jolli/course-skills.js"
 
@@ -130,6 +131,7 @@ type Precomputed = {
   /** Background summaries that failed since the last compaction, this one included once it has. */
   readonly failures: number
   readonly usage: SessionUsage.Recorded[]
+  readonly prompt: PromptAttempt
   readonly fiber: Fiber.Fiber<Result, Failure>
 }
 
@@ -357,11 +359,14 @@ export const layer = Layer.effect(
         : native
           ? compactNatively(selected, budget, settings.keep)
           : summarize(selected, budget, settings.keep)
+      // The requests note their course prompt record here, and publishing the summary confirms that record alone.
+      const prompt: PromptAttempt = swapped && held ? held.prompt : {}
       return yield* compaction.pipe(
         Effect.matchEffect({
           onSuccess: (result) => publish(selected, result),
           onFailure: (failure) => publish(selected, failure),
         }),
+        Effect.provideService(PromptAttempt, prompt),
       )
     })
 
@@ -422,6 +427,7 @@ export const layer = Layer.effect(
 
       const model = yield* selectModel(context, settings.buffer, false)
       const usage: SessionUsage.Recorded[] = []
+      const prompt: PromptAttempt = {}
       const fiber = yield* summarize({ reason: "auto", context: model.context }, model.cap, settings.keep, {
         messages: context.messages.slice(0, anchorIndex),
         usage: (recorded) => usage.push(recorded),
@@ -434,6 +440,7 @@ export const layer = Layer.effect(
         Effect.withSpan("SessionCompaction.background", {
           attributes: { "session.id": sessionID, "compaction.keep_id": anchor.id },
         }),
+        Effect.provideService(PromptAttempt, prompt),
         Effect.forkIn(scope),
       )
       precomputed.set(sessionID, {
@@ -442,6 +449,7 @@ export const layer = Layer.effect(
         tailLimit: tailLimit(model.cap),
         failures,
         usage,
+        prompt,
         fiber,
       })
     })

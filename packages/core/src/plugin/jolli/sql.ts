@@ -1,7 +1,7 @@
 import type { RevertAnchor } from "@opencode/jolli/reverted-from"
 import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { Timestamps } from "../../database/schema.sql.js"
-import { SessionTable } from "../../session/sql.js"
+import { type InstructionBlobTable, type SessionMessageTable, SessionTable } from "../../session/sql.js"
 
 /**
  * THE SIGNED-IN STUDENT'S JOLLI CREDENTIAL, IN THE DATABASE BOTH SURFACES ALREADY SHARE.
@@ -89,6 +89,67 @@ export const JolliSessionEgressTable = sqliteTable("jolli_session_egress", {
   first: integer().notNull(),
   seen: integer().notNull().default(0),
   closed: integer().notNull().default(0),
+})
+
+// Prepared before Step.Started, so the message may not exist until after the request leaves.
+export const JolliSessionPromptTable = sqliteTable(
+  "jolli_session_prompt",
+  {
+    session_id: text()
+      .$type<typeof SessionTable.$inferSelect.id>()
+      .notNull()
+      .references(() => SessionTable.id, { onDelete: "cascade" }),
+    message_id: text().$type<typeof SessionMessageTable.$inferSelect.id>().notNull(),
+    attempt_id: text().notNull(),
+    hash: text().$type<typeof InstructionBlobTable.$inferSelect.hash>().notNull(),
+    confirmed: integer({ mode: "boolean" }).notNull().default(false),
+    incomplete: integer({ mode: "boolean" }).notNull().default(false),
+  },
+  (table) => [
+    primaryKey({ columns: [table.message_id, table.attempt_id, table.hash] }),
+    index("jolli_session_prompt_session_message_idx").on(table.session_id, table.message_id, table.confirmed),
+  ],
+)
+
+/** Texts are kept whole and judged by the rules of the step that checks them. */
+export interface RevertedEvidence {
+  readonly student: ReadonlyArray<string>
+  readonly sources: ReadonlyArray<string>
+  readonly prompts: ReadonlyArray<string>
+  readonly media: boolean
+}
+
+/**
+ * What each committed undo of a guarded course Session removed, as the outlet checks read it: a file that the model
+ * wrote may still hold it. The model, the clients and search never see it, and it goes with the Session. An undo that
+ * leaves the evidence incomplete adds nothing here and takes the Session off `JolliSessionTrackedTable` instead.
+ */
+export const JolliSessionRevertedTable = sqliteTable(
+  "jolli_session_reverted",
+  {
+    id: text().primaryKey(),
+    session_id: text()
+      .$type<typeof SessionTable.$inferSelect.id>()
+      .notNull()
+      .references(() => SessionTable.id, { onDelete: "cascade" }),
+    evidence: text({ mode: "json" }).$type<RevertedEvidence>().notNull(),
+  },
+  (table) => [index("jolli_session_reverted_session_idx").on(table.session_id)],
+)
+
+/**
+ * Sessions whose evidence is all still there for the outlet checks, listed from their creation. One that is not listed
+ * stays unchecked, so evidence that goes missing in a way nobody thought of refuses a call instead of allowing it. That
+ * includes every Session from before this table, whose undone answers left no trace.
+ *
+ * Triggers take a Session off the list when one of its messages or child Sessions is deleted, whichever release of the
+ * program does it. An undo that kept what it removed lists the Session again.
+ */
+export const JolliSessionTrackedTable = sqliteTable("jolli_session_tracked", {
+  session_id: text()
+    .$type<typeof SessionTable.$inferSelect.id>()
+    .primaryKey()
+    .references(() => SessionTable.id, { onDelete: "cascade" }),
 })
 
 /**

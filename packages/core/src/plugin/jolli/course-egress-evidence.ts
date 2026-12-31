@@ -24,6 +24,8 @@ export function backgroundExecution(text: string) {
 }
 
 export interface Evidence {
+  /** Additional declarations for the outlets that need shared history. */
+  readonly prompt?: { readonly sources: readonly string[]; readonly incomplete: boolean }
   readonly executions?: readonly Execution[]
   readonly student: ReadonlyArray<string>
   readonly sources: ReadonlyArray<string>
@@ -133,6 +135,7 @@ export function requestEvidence(
   },
   prepared: LLMRequest["messages"] = [],
   system: LLMRequest["system"] = [],
+  prompt?: Evidence["prompt"],
 ): Evidence | undefined {
   if (body.previous_response_id || body.conversation) return
   const sources = captureText(false)
@@ -193,10 +196,6 @@ export function requestEvidence(
   }
   // The instructions a session starts with, such as the project's AGENTS.md. Some protocols send an update to them
   // under its own role instead of as text the agent declares.
-  //
-  // Known gap (JOLLI-3716): only this request's system prompt is read. The model may have repeated a secret from an
-  // earlier one in an answer. Once the agent or its prompt changes, or instructions that changed are folded in by a
-  // fork, a compaction or a revert, no source holds that secret, and a direct call can send its bare value.
   for (const part of system) sources.add(part.text)
   for (const message of prepared)
     if (message.role === "system") for (const part of message.content) if (part.type === "text") sources.add(part.text)
@@ -240,6 +239,7 @@ export function requestEvidence(
   }, undefined)
   return {
     executions,
+    ...(prompt && { prompt }),
     student: declared.student,
     sources: sources.parts,
     incomplete: sources.incomplete,

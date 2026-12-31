@@ -12,6 +12,8 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Model } from "@opencode/schema/model"
 import { SessionCommandCompletion } from "./command-completion.js"
 import { SessionCwdStore } from "./cwd-store.js"
+import { keepReverted, trackSession } from "../plugin/jolli/course-egress-history.js"
+import { copyPrompts, PromptAttempt } from "../plugin/jolli/course-egress-prompt.js"
 import { JolliSessionBinding } from "../plugin/jolli/session-binding.js"
 import { SessionFeedback } from "./feedback.js"
 import { SessionEvent } from "./event.js"
@@ -203,6 +205,7 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
     .get()
     .pipe(Effect.orDie)
   if (!stored) return yield* Effect.die(new SessionAlreadyProjected())
+  yield* trackSession(db, event.data.sessionID)
 
   if (event.data.instructionEntries)
     yield* InstructionEntry.initialize(db, event.data.sessionID, event.data.instructionEntries, event.created)
@@ -284,6 +287,7 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
       { discard: true },
     )
 
+    yield* copyPrompts(db, event.data.sessionID, new Map(rows.map((row) => [row.id, forkedID(row.seq)])))
     const assistantRows = rows.filter((row) => row.type === "assistant")
     if (assistantRows.length > 0) {
       const idMap = new Map(assistantRows.map((row) => [row.id, forkedID(row.seq)]))
@@ -929,6 +933,7 @@ const layer = Layer.effectDiscard(
           .get()
           .pipe(Effect.orDie)
         if (!stored) return yield* Effect.die(new SessionAlreadyProjected())
+        yield* trackSession(db, event.data.sessionID)
       }),
     )
     yield* bus.project(SessionEvent.Moved, (event) =>
@@ -1186,6 +1191,8 @@ const layer = Layer.effectDiscard(
     yield* bus.project(SessionEvent.Compaction.Ended, (event) =>
       Effect.gen(function* () {
         yield* run(db, event)
+        const prompt = yield* PromptAttempt
+        if (prompt?.confirm) yield* prompt.confirm
         yield* InstructionState.advanceEpoch(db, event.data.sessionID, event.durable.seq)
       }),
     )
@@ -1207,6 +1214,8 @@ const layer = Layer.effectDiscard(
           .get()
           .pipe(Effect.orDie)
         if (!boundary) return yield* Effect.die(new Error(`Revert boundary message not found: ${event.data.to}`))
+        // Files that the reverted answers wrote may remain, so the course prompt records stay too.
+        const kept = yield* keepReverted(db, event.data.sessionID, boundary.seq)
         yield* db
           .delete(SessionMessageTable)
           .where(
@@ -1214,6 +1223,8 @@ const layer = Layer.effectDiscard(
           )
           .run()
           .pipe(Effect.orDie)
+        // Deleting messages took the Session off the list.
+        if (kept) yield* trackSession(db, event.data.sessionID)
         yield* db
           .delete(SessionInboxTable)
           .where(
