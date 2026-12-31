@@ -30,6 +30,8 @@ import { SessionHistory } from "@opencode/core/session/history"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionModelRequest } from "@opencode/core/session/model-request"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
+import { pendingSummary, recordPrompt } from "@opencode/core/plugin/jolli/course-egress-prompt"
+import { JolliSessionPromptTable } from "@opencode/core/plugin/jolli/sql"
 import { Token } from "@opencode/core/util/token"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionRecentText } from "@opencode/core/session/recent-text"
@@ -1342,6 +1344,32 @@ it.effect("automatic compaction swaps in the background summary without another 
   }),
 )
 
+for (const background of [true, false]) {
+  it.effect(`a summary confirms only its own request's course prompt (background=${background})`, () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      const compaction = yield* SessionCompaction.Service
+      const session = yield* insertSession(Session.ID.create())
+      const history = precomputeHistory()
+      yield* storeMessages(session.id, history.due)
+      const record = (text: string) =>
+        recordPrompt(db, session.id, pendingSummary, [text], { definitions: [], incomplete: false })
+      // Left by a compaction that failed.
+      yield* record("stale")
+      // Stands in for the course request, which records its prompt before it is sent.
+      beforeResponse = record("own").pipe(Effect.asVoid)
+      if (background) yield* compaction.precompute(Effect.succeed(loaded(session, history.near)))
+      yield* compaction.compact({ reason: "auto", context: loaded(session, history.due) })
+      const [summary] = yield* (yield* SessionStore.Service).context(session.id)
+      const rows = yield* db.select().from(JolliSessionPromptTable).all()
+      expect(rows.map((row) => [row.hash, row.message_id, row.confirmed])).toEqual([
+        [Instructions.hash(["stale"]), pendingSummary, false],
+        [Instructions.hash(["own"]), summary.id, true],
+      ])
+    }).pipe(Effect.ensuring(Effect.sync(() => (beforeResponse = Effect.void)))),
+  )
+}
+
 it.effect("automatic compaction waits for a background summary still being written", () =>
   Effect.gen(function* () {
     requests = []
@@ -1706,7 +1734,13 @@ const runningShell = (sessionID: Session.ID, shellID: string, command = `run ${s
 
 /** Keeps a background subagent job for `childSessionID` running until the test ends. */
 const runningSubagent = (parentSessionID: Session.ID, childSessionID: Session.ID) =>
-  runningJob(childSessionID, { kind: "subagent", parentSessionID, childSessionID, agent: "explore", description: "Run" })
+  runningJob(childSessionID, {
+    kind: "subagent",
+    parentSessionID,
+    childSessionID,
+    agent: "explore",
+    description: "Run",
+  })
 
 const runningJob = (id: string, recovery: Job.Recovery) =>
   Effect.gen(function* () {

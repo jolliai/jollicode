@@ -1,15 +1,26 @@
+import { randomUUID } from "node:crypto"
 import { jolliInputTextHash } from "./coding-hash.js"
 import { Hash } from "@opencode/util/hash"
 import { SessionBlob } from "../../session/blob.js"
 import { userAttachmentContent, userMediaCaption } from "../../session/runner/to-llm-message.js"
 import { SessionFeedback } from "../../session/feedback.js"
-import { backgroundExecution, binaryMedia, isSubagentReport, type Execution } from "./course-egress-evidence.js"
+import { promptEvidence, unrecorded } from "./course-egress-prompt.js"
+import {
+  type Evidence,
+  backgroundExecution,
+  binaryMedia,
+  isSubagentReport,
+  type Execution,
+} from "./course-egress-evidence.js"
+import { JolliSessionPromptTable, JolliSessionRevertedTable, JolliSessionTrackedTable } from "./sql.js"
 import type { Session } from "@opencode/schema/session"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { TypedText } from "@opencode/jolli/typed-text"
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm"
-import { Effect } from "effect"
+import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm"
+import { Cause, Effect } from "effect"
+import { DatabaseBatch } from "../../database/batch.js"
 import type { Database } from "../../database/database.js"
+import { StorageFailure } from "../../database/storage-failure.js"
 import { SessionAdmission } from "../../session/admission.js"
 import { SessionHistory } from "../../session/history.js"
 import { SessionRemovedMedia } from "../../session/removed-media.js"
@@ -50,18 +61,20 @@ export const priorEvidence = Effect.fnUntraced(function* (
 })
 
 /**
- * What the subagents below these sessions have read so far, and what the sessions a fork came from have read since.
- * They share the project's files, so a value can reach another session through a file without a report.
+ * What the subagents below these sessions have read so far, what the sessions a fork came from have read since, and what
+ * reverts removed from any of them. They share the project's files, so a value can reach another session, or outlive its
+ * source, through a file without a report.
  */
 export const delegatedEvidence = Effect.fnUntraced(function* (
   db: Database.Interface["db"],
   sessions: ReadonlyArray<Session.ID>,
   forked: ReadonlyArray<Session.ID>,
+  current?: Evidence["prompt"],
 ) {
   return yield* db.transaction(() =>
     Effect.gen(function* () {
       const seen = new Set(sessions)
-      const found = yield* Effect.forEach(forked, (id) => historyEvidence(db, id, Number.MAX_SAFE_INTEGER))
+      const delegated = new Set(forked)
       let parents = sessions
       while (parents.length) {
         const children = yield* db
@@ -72,23 +85,137 @@ export const delegatedEvidence = Effect.fnUntraced(function* (
         parents = children.flatMap((child) => (seen.has(child.id) ? [] : [child.id]))
         for (const id of parents) {
           seen.add(id)
-          found.push(yield* historyEvidence(db, id, Number.MAX_SAFE_INTEGER))
+          delegated.add(id)
         }
       }
-      return found
+      const prompts = yield* promptEvidence(db, [...seen])
+      // The current session and non-fork parents already use the step's verified student
+      // snapshot. Only a fork source or descendant can add typing local to its own history.
+      const shared = new Set(current?.sources)
+      let incomplete = current?.incomplete ?? false
+      const found = []
+      const typed = new Map<Session.ID, ReadonlyArray<string>>()
+      for (const prompt of prompts) {
+        if (!delegated.has(prompt.sessionID)) {
+          for (const text of prompt.sources) shared.add(text)
+          if (prompt.incomplete) incomplete = true
+          continue
+        }
+        const history = yield* historyEvidence(db, prompt.sessionID, Number.MAX_SAFE_INTEGER)
+        typed.set(prompt.sessionID, history.student)
+        found.push({
+          ...history,
+          sources: [...history.sources, ...prompt.sources],
+          incomplete: history.incomplete || prompt.incomplete,
+        })
+      }
+      const reverted = yield* revertedEvidence(db, [...seen])
+      // One undo may have removed the student's typing and another the result that repeats it.
+      for (const row of reverted)
+        typed.set(row.sessionID, [...(typed.get(row.sessionID) ?? []), ...row.evidence.student])
+      return [
+        ...found,
+        ...reverted.map((row) => ({
+          ...row.evidence,
+          student: typed.get(row.sessionID) ?? [],
+          incomplete: false,
+        })),
+        { student: [], sources: [...shared], incomplete: incomplete || !(yield* isTracked(db, [...seen])) },
+      ]
     }),
   )
 })
 
+/** See `JolliSessionTrackedTable`. */
+export const trackSession = (db: Database.Interface["db"], sessionID: Session.ID) =>
+  db.insert(JolliSessionTrackedTable).values({ session_id: sessionID }).run().pipe(Effect.orDie)
+
+export const untrackSession = (db: Database.Interface["db"], sessionID: Session.ID) =>
+  db.delete(JolliSessionTrackedTable).where(eq(JolliSessionTrackedTable.session_id, sessionID)).run().pipe(Effect.orDie)
+
+const isTracked = Effect.fnUntraced(function* (db: Database.Interface["db"], sessions: ReadonlyArray<Session.ID>) {
+  let found = 0
+  for (const batch of DatabaseBatch.batches(sessions, 1))
+    found += (yield* db
+      .select()
+      .from(JolliSessionTrackedTable)
+      .where(inArray(JolliSessionTrackedTable.session_id, batch))
+      .all()).length
+  return found === sessions.length
+})
+
 /**
- * Include everything the messages before the boundary showed the model, including prior executions. The system prompts
- * of those steps are not stored, so their text is missing here (JOLLI-3716).
+ * Keeps what a revert removes from `from` on, before the messages are deleted. Returns whether the Session's evidence is
+ * still complete, and may be tracked again after the deletion. See `JolliSessionRevertedTable`.
  */
+export const keepReverted = Effect.fnUntraced(
+  function* (db: Database.Interface["db"], sessionID: Session.ID, from: number) {
+    if (!(yield* isTracked(db, [sessionID]))) return false
+    const missing = yield* db
+      .select({ id: SessionMessageTable.id })
+      .from(SessionMessageTable)
+      .where(and(eq(SessionMessageTable.session_id, sessionID), gte(SessionMessageTable.seq, from), unrecorded))
+      .limit(1)
+      .get()
+    if (missing) return false
+    const recorded = yield* db
+      .select({ hash: JolliSessionPromptTable.hash })
+      .from(JolliSessionPromptTable)
+      .where(and(eq(JolliSessionPromptTable.session_id, sessionID), eq(JolliSessionPromptTable.confirmed, true)))
+      .limit(1)
+      .get()
+    // No model has answered here, so nothing that it read is lost.
+    if (!recorded) return true
+    const history = yield* historyEvidence(db, sessionID, Number.MAX_SAFE_INTEGER, undefined, from)
+    if (history.incomplete) return false
+    yield* db
+      .insert(JolliSessionRevertedTable)
+      .values({
+        id: randomUUID(),
+        session_id: sessionID,
+        evidence: {
+          student: history.student,
+          sources: [...new Set(history.sources)],
+          prompts: history.prompts,
+          media: history.media,
+        },
+      })
+      .run()
+    return true
+  },
+  // Content that cannot be read, or is too large to store, must not block the revert. A full or failing disk must:
+  // SQLite may have ended the transaction itself, and the deletes that follow would then run outside it.
+  Effect.catchCauseIf(
+    (cause) => !Cause.hasInterruptsOnly(cause) && !StorageFailure.message(cause),
+    () => Effect.succeed(false),
+  ),
+  Effect.orDie,
+)
+
+/** What reverts removed from these sessions, checked as if it were still there. */
+const revertedEvidence = Effect.fnUntraced(function* (
+  db: Database.Interface["db"],
+  sessions: ReadonlyArray<Session.ID>,
+) {
+  const rows = []
+  for (const batch of DatabaseBatch.batches(sessions, 1))
+    rows.push(
+      ...(yield* db
+        .select({ sessionID: JolliSessionRevertedTable.session_id, evidence: JolliSessionRevertedTable.evidence })
+        .from(JolliSessionRevertedTable)
+        .where(inArray(JolliSessionRevertedTable.session_id, batch))
+        .all()),
+    )
+  return rows
+})
+
+/** Prompt snapshots are read separately for the outlets that require shared history. */
 export const historyEvidence = Effect.fnUntraced(function* (
   db: Database.Interface["db"],
   sessionID: Session.ID,
   before: number,
   through = Number.MAX_SAFE_INTEGER,
+  from = 0,
 ) {
   const feedback = new Map(
     (yield* SessionFeedback.read(db, sessionID)).map(
@@ -111,6 +238,7 @@ export const historyEvidence = Effect.fnUntraced(function* (
       .where(
         and(
           eq(SessionMessageTable.session_id, sessionID),
+          gte(SessionMessageTable.seq, from),
           lt(SessionMessageTable.seq, before),
           inArray(SessionMessageTable.type, ["user", "assistant", "synthetic", "system"]),
         ),

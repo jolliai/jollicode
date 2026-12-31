@@ -421,6 +421,7 @@ export const layer = Layer.effect(
         database.db,
         [envelope.session.id, ...receipt.ancestors.map((ancestor) => ancestor.sessionID)],
         receipt.ancestors.flatMap((ancestor) => (ancestor.fork ? [ancestor.sessionID] : [])),
+        receipt.evidence?.prompt,
       ).pipe(
         Effect.catchCauseIf(
           (cause) => !Cause.hasInterruptsOnly(cause),
@@ -428,7 +429,13 @@ export const layer = Layer.effect(
         ),
         Effect.orDie,
       )
-      if (!delegated) return { ...sources, untraced: true }
+      // A failed history read cannot invalidate a match in this request's own declarations.
+      if (!delegated)
+        return scanDelegated(
+          sources,
+          [{ student: [], sources: receipt.evidence?.prompt?.sources ?? [], incomplete: true }],
+          rules,
+        )
       const checked = scanDelegated(sources, delegated, rules)
       shared.set(sources, checked)
       return checked
@@ -773,6 +780,11 @@ export const layer = Layer.effect(
           effect: "mandatory-deny" as const,
           message: "This call could not be checked for protected content, so it was not run.",
         }
+        // A new session helps when this one's evidence is incomplete, not when the rules could not be loaded.
+        const restart = (result?: ScanResult) =>
+          result?.mode && !result.reason
+            ? " If simple calls keep being refused here, the student can continue in a new session."
+            : ""
         const unread =
           "This session, or a related subagent or parent session, has read a PDF or image whose content cannot be checked."
         const unreadFetch = `${unread} For now, only a GET without custom headers or a body may be sent, to an address that already appears in the student's messages or in web search results. To open another one, ask the student to write the full address, starting with http:// or https://, on its own line.`
@@ -856,9 +868,9 @@ export const layer = Layer.effect(
                   : execution.type === "websearch"
                     ? `${unread} For now, a search may only use text that already appears in the student's messages.`
                     : unreadFetch
-                : execution.type === "shell"
-                  ? "This command could not be checked, so it was not run. Use a simple command and set its directory with workdir. If a simple command is refused too, do not retry it. Use read, grep or glob to read files."
-                  : deny.message,
+                : (execution.type === "shell"
+                    ? "This command could not be checked, so it was not run. Use a simple command and set its directory with workdir. If a simple command is refused too, do not retry it. Use read, grep or glob to read files."
+                    : deny.message) + restart(result),
             )
           if (receipt.binding.mode === "enforce" && (result.type === "matched-incomplete" || result.type === "matched"))
             return yield* refuse("refused", "This call carries protected content, so it was not run.")
@@ -899,7 +911,8 @@ export const layer = Layer.effect(
         if (!sent || steps.of(envelope) !== receipt || !(yield* receipt.current)) return deny
         if (kind === "refused" && result?.blocked) return { effect: "mandatory-deny", message: result.blocked }
         if (kind === "closed" || kind === "refused") return closed
-        if (kind === "unchecked") return result?.media ? { ...deny, message: unreadFetch } : deny
+        if (kind === "unchecked")
+          return { ...deny, message: result?.media ? unreadFetch : deny.message + restart(result) }
         if (yield* isClosed(envelope, receipt)) return closed
         return { effect: "allow" }
       }),

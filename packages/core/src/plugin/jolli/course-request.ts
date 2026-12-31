@@ -33,6 +33,7 @@ import { SessionRequestContext } from "../../session/request-context.js"
 import type { SessionStore } from "../../session/store.js"
 import { hashedJolliInputTextHeader, jolliInputTextHash } from "./coding-hash.js"
 import { delegatedInputs } from "./course-delegation.js"
+import { pendingSummary, recordPrompt } from "./course-egress-prompt.js"
 import { requestEvidence } from "./course-egress-evidence.js"
 import { reportInputs } from "./course-egress-return.js"
 import type { JolliToolActivity } from "./tool-activity.js"
@@ -54,7 +55,7 @@ import { hiddenTurn, overflowReplay, remember } from "./course-turn.js"
 import { JolliSourceRequest } from "./source-request.js"
 import { JolliRevertQueue } from "./revert-queue.js"
 import type { JolliCodingAttempts } from "./coding-attempt-stop.js"
-import { courseWireJson, courseWireUserText } from "./course-wire-json.js"
+import { courseWireJson, courseWireTools, courseWireUserText } from "./course-wire-json.js"
 import { JolliCourseRequestError } from "./transport.js"
 
 const maxBodyBytes = 32 * 1024 * 1024
@@ -591,7 +592,24 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
         new JolliCourseRequestError("The course skills of this fork have not been synced yet.", true),
       )
   }
-  if (envelope.kind === "compaction")
+  const record = (messageID: SessionMessage.ID) =>
+    recordPrompt(
+      options.database,
+      envelope.session.id,
+      messageID,
+      [
+        ...current.request.system.map((part) => part.text),
+        // An instruction update is a message. A revert deletes it, and a model that cannot replay a native checkpoint
+        // is not sent it, while what the answer wrote to a file stays.
+        ...current.request.messages.flatMap((message) =>
+          message.role === "system" ? message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])) : [],
+        ),
+      ],
+      courseWireTools(model.protocol, wire.body),
+    )
+  if (envelope.kind === "compaction") {
+    // The summary may repeat what no answer has seen yet, such as the prompt of an agent selected just before.
+    if (options.egress && (yield* options.flags.enabled("jolli_course_egress"))) yield* record(pendingSummary)
     return {
       scope: binding.target.org,
       headers: {
@@ -599,6 +617,7 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
         [JOLLI_INPUT_TEXT_HEADER]: studentHeader,
       },
     }
+  }
 
   if (!declared)
     return yield* Effect.fail(new JolliCourseRequestError("Could not verify the student text in this course request."))
@@ -675,8 +694,13 @@ export const prepare = Effect.fn("JolliCourseRequest.prepare")(function* (
     command: command && command.length <= 160 ? command : undefined,
     revert,
   })
+  const prompt =
+    egress && (yield* options.flags.enabled("jolli_course_egress"))
+      ? yield* record(envelope.assistantMessageID)
+      : undefined
   const evidence =
-    egress && requestEvidence(model.protocol, wire.body, declared, current.request.messages, current.request.system)
+    egress &&
+    requestEvidence(model.protocol, wire.body, declared, current.request.messages, current.request.system, prompt)
   const reports = egress && envelope.session.parentID ? reportInputs(envelope, declared.agent) : undefined
   const sourceTurn: SourceTurn | undefined = continued
     ? {

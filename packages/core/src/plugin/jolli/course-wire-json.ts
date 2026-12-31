@@ -153,3 +153,69 @@ function withoutInlineMedia(bytes: Buffer, media: ReadonlySet<string>) {
 }
 
 const dataURL = Buffer.from("data:")
+
+/** Read only declarations the provider received. Protocol lowering can discard local output
+ * schemas, rewrite parameters, or move declarations into a message. */
+export function courseWireTools(protocol: SupportedProtocol, body: Readonly<Record<string, unknown>>) {
+  const definitions: string[][] = []
+  let incomplete = false
+  function list(value: unknown, visit: (item: unknown) => void) {
+    if (!Array.isArray(value)) {
+      incomplete = true
+      return
+    }
+    value.forEach(visit)
+  }
+  function namespace(value: Record<string, unknown>) {
+    const { tools, ...metadata } = value
+    list(tools, add)
+    return metadata
+  }
+  function add(value: unknown) {
+    if (!isRecord(value)) {
+      incomplete = true
+      return
+    }
+    const texts = new Set<string>()
+    function collect(item: unknown) {
+      if (typeof item === "string") texts.add(item)
+      if (Array.isArray(item)) item.forEach(collect)
+      if (isRecord(item)) {
+        for (const [key, child] of Object.entries(item)) {
+          texts.add(key)
+          collect(child)
+        }
+      }
+    }
+    // Assignment rules need adjacent keys and values in structured examples. Keep decoded
+    // strings too, since JSON escapes can change the text inside descriptions or grammars.
+    const declaration = protocol === "openai" && value.type === "namespace" ? namespace(value) : value
+    texts.add(JSON.stringify(declaration))
+    collect(declaration)
+    definitions.push([...texts])
+    if (typeof value.name !== "string" && !(protocol === "openai" && value.type === "image_generation"))
+      incomplete = true
+  }
+  if (body.tools !== undefined) {
+    list(body.tools, (tool) => {
+      if (protocol === "google") return list(isRecord(tool) ? tool.functionDeclarations : undefined, add)
+      if (protocol === "openai-compatible") return add(isRecord(tool) ? (tool.function ?? tool.custom) : undefined)
+      add(tool)
+    })
+  }
+  if (protocol === "openai" && Array.isArray(body.input)) {
+    for (const item of body.input) {
+      if (isRecord(item) && item.type === "additional_tools") list(item.tools, add)
+    }
+  }
+  if (protocol === "anthropic" && Array.isArray(body.messages)) {
+    for (const message of body.messages) {
+      if (!isRecord(message) || message.role !== "system" || !Array.isArray(message.content)) continue
+      for (const block of message.content) {
+        if (isRecord(block) && block.type === "tool_addition")
+          add(isRecord(block.tool) ? block.tool.definition : undefined)
+      }
+    }
+  }
+  return { definitions, incomplete }
+}

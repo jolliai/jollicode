@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "f2e2e640-b392-4f1b-927d-b15a52d00478",
-  "prevIds": ["9fae0964-43b5-4d69-b421-29a951ffb763"],
+  "id": "b8a3d1ec-eb15-488e-b17e-c06350feae6b",
+  "prevIds": ["9d0a460e-3925-4bd3-8c8c-f7ea1388c301"],
   "ddl": [
     {
       "name": "account_state",
@@ -74,6 +74,18 @@
     },
     {
       "name": "jolli_session_egress",
+      "entityType": "tables"
+    },
+    {
+      "name": "jolli_session_prompt",
+      "entityType": "tables"
+    },
+    {
+      "name": "jolli_session_reverted",
+      "entityType": "tables"
+    },
+    {
+      "name": "jolli_session_tracked",
       "entityType": "tables"
     },
     {
@@ -1329,6 +1341,106 @@
       "name": "closed",
       "entityType": "columns",
       "table": "jolli_session_egress"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "jolli_session_prompt"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "message_id",
+      "entityType": "columns",
+      "table": "jolli_session_prompt"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "attempt_id",
+      "entityType": "columns",
+      "table": "jolli_session_prompt"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "hash",
+      "entityType": "columns",
+      "table": "jolli_session_prompt"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "name": "confirmed",
+      "entityType": "columns",
+      "table": "jolli_session_prompt"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "name": "incomplete",
+      "entityType": "columns",
+      "table": "jolli_session_prompt"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "jolli_session_reverted"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "jolli_session_reverted"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "evidence",
+      "entityType": "columns",
+      "table": "jolli_session_reverted"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "jolli_session_tracked"
     },
     {
       "type": "integer",
@@ -3069,6 +3181,39 @@
       "table": "jolli_session_egress"
     },
     {
+      "columns": ["session_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_jolli_session_prompt_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "jolli_session_prompt"
+    },
+    {
+      "columns": ["session_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_jolli_session_reverted_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "jolli_session_reverted"
+    },
+    {
+      "columns": ["session_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_jolli_session_tracked_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "jolli_session_tracked"
+    },
+    {
       "columns": ["project_id"],
       "tableTo": "project",
       "columnsTo": ["id"],
@@ -3284,6 +3429,13 @@
       "table": "jolli_revert_pending"
     },
     {
+      "columns": ["message_id", "attempt_id", "hash"],
+      "nameExplicit": false,
+      "name": "jolli_session_prompt_pk",
+      "entityType": "pks",
+      "table": "jolli_session_prompt"
+    },
+    {
       "columns": ["account", "scope"],
       "nameExplicit": false,
       "name": "jolli_tool_activity_scope_pk",
@@ -3442,6 +3594,20 @@
       "nameExplicit": false,
       "name": "jolli_session_egress_pk",
       "table": "jolli_session_egress",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["id"],
+      "nameExplicit": false,
+      "name": "jolli_session_reverted_pk",
+      "table": "jolli_session_reverted",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["session_id"],
+      "nameExplicit": false,
+      "name": "jolli_session_tracked_pk",
+      "table": "jolli_session_tracked",
       "entityType": "pks"
     },
     {
@@ -3687,6 +3853,42 @@
       "name": "permission_project_action_resource_idx",
       "entityType": "indexes",
       "table": "permission"
+    },
+    {
+      "columns": [
+        {
+          "value": "session_id",
+          "isExpression": false
+        },
+        {
+          "value": "message_id",
+          "isExpression": false
+        },
+        {
+          "value": "confirmed",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "jolli_session_prompt_session_message_idx",
+      "entityType": "indexes",
+      "table": "jolli_session_prompt"
+    },
+    {
+      "columns": [
+        {
+          "value": "session_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "jolli_session_reverted_session_idx",
+      "entityType": "indexes",
+      "table": "jolli_session_reverted"
     },
     {
       "columns": [

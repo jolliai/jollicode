@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { courseWireJson } from "../../../src/plugin/jolli/course-wire-json.js"
+import { courseWireJson, courseWireTools } from "../../../src/plugin/jolli/course-wire-json.js"
 
 const data = "Z".repeat(256 * 1024)
 
@@ -43,4 +43,38 @@ test("never hides invalid JSON inside a media slot or discards its unrecognized 
   const url = `https://example.test/${data}`
   const unknown = { messages: [{ content: [{ image_url: { url } }] }] }
   expect(courseWireJson("openai-compatible", Buffer.from(JSON.stringify(unknown)))).toEqual(unknown)
+})
+
+test("reads only actual tool declarations, including provider-specific additions", () => {
+  const tool = {
+    name: "example",
+    description: "TOKEN=Marker1234",
+    parameters: { properties: { field: { description: "TOKEN=Marker2345" } }, examples: [{ token: "Marker3456" }] },
+  }
+  const addition = { type: "tool_addition", tool: { type: "tool_definition", definition: tool } }
+  for (const parsed of [
+    courseWireTools("openai", {
+      input: [{ type: "additional_tools", tools: [{ type: "namespace", name: "course", tools: [tool] }] }],
+    }),
+    courseWireTools("anthropic", { messages: [{ role: "system", content: [addition] }] }),
+    courseWireTools("openai-compatible", { tools: [{ type: "function", function: tool }] }),
+    courseWireTools("google", { tools: [{ functionDeclarations: [tool] }] }),
+  ]) {
+    expect(parsed.incomplete).toBe(false)
+    expect(parsed.definitions.flat()).toEqual(
+      expect.arrayContaining([JSON.stringify(tool), "TOKEN=Marker1234", "TOKEN=Marker2345"]),
+    )
+  }
+  expect(courseWireTools("anthropic", { messages: [{ role: "user", content: [addition] }] })).toEqual({
+    definitions: [],
+    incomplete: false,
+  })
+  expect(courseWireTools("google", { tools: [] })).toEqual({ definitions: [], incomplete: false })
+  expect(courseWireTools("openai", {})).toEqual({ definitions: [], incomplete: false })
+  const nested = courseWireTools("openai", { tools: [{ type: "namespace", name: "course", tools: [null, tool] }] })
+  expect(nested.incomplete).toBe(true)
+  expect(nested.definitions.flat()).toContain("TOKEN=Marker1234")
+  const partial = courseWireTools("openai-compatible", { tools: [{ function: tool }, {}] })
+  expect(partial.incomplete).toBe(true)
+  expect(partial.definitions.flat()).toContain("TOKEN=Marker1234")
 })

@@ -3,6 +3,7 @@ export * as V1Migration from "./v1-migration.bun.js"
 import { Cause, Effect, Fiber, Layer, Option, Schema, Semaphore } from "effect"
 import { Database } from "./database.js"
 import { storedAbsolutePath } from "./path.js"
+import { JolliSessionTrackedTable } from "../plugin/jolli/sql.js"
 import { SessionMessageTable, SessionTable } from "../session/sql.js"
 import { SessionV1 } from "@opencode/schema/session-v1"
 import { SessionMessage } from "../session/message.js"
@@ -790,6 +791,8 @@ export function run(
                 Effect.logWarning("Skipped V1 migration row", warning),
               )
               yield* tx.delete(SessionMessageTable).where(eq(SessionMessageTable.session_id, next.id)).run()
+              // A client may have opened this Session before the import reached it.
+              yield* tx.delete(JolliSessionTrackedTable).where(eq(JolliSessionTrackedTable.session_id, next.id)).run()
               yield* Effect.forEach(transformed.messages, (message) =>
                 tx
                   .insert(SessionMessageTable)

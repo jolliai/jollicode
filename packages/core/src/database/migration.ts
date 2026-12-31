@@ -8,6 +8,7 @@ import { EffectDrizzleSqlite } from "./drizzle.js"
 import { migrations } from "./migration.gen.js"
 import legacyCredentials from "./migration/20260805200742_import_legacy_credentials.js"
 import jolliLegacyStorage, { inspectLegacyJolliTables } from "./migration/20261202094440_jolli_legacy_storage.js"
+import jolliTrackedTriggers from "./migration/20261231151800_jolli_session_tracked_triggers.js"
 import schema from "./schema.gen.js"
 import { Global } from "@opencode/util/global"
 import { StorageFailure } from "./storage-failure.js"
@@ -58,6 +59,8 @@ export function apply(db: Database, options = { legacyCredentials: true }) {
 
             yield* Effect.logInfo("database schema bootstrap started", { migrations: migrations.length })
             yield* schema.up(tx)
+            // The generated schema holds tables and indexes only.
+            yield* jolliTrackedTriggers.up(tx)
             if (options.legacyCredentials) yield* legacyCredentials.up(tx)
             yield* tx.run(
               sql`CREATE TABLE ${sql.identifier("migration")} (id TEXT PRIMARY KEY, time_completed INTEGER NOT NULL)`,

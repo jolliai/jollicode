@@ -2,6 +2,7 @@ export * as InstructionState from "./instruction-state.js"
 
 import { and, eq, gte, inArray, sql } from "drizzle-orm"
 import { Effect, Option, Schema } from "effect"
+import { DatabaseBatch } from "../database/batch.js"
 import type { Database } from "../database/database.js"
 import type { Bus } from "../bus.js"
 import { Instructions } from "../instructions/index.js"
@@ -228,24 +229,33 @@ const find = Effect.fnUntraced(function* (db: DatabaseService, sessionID: Sessio
     .pipe(Effect.orDie)
 })
 
-const insertBlobs = Effect.fnUntraced(function* (db: DatabaseService, blobs: Readonly<Record<string, Schema.Json>>) {
+export const insertBlobs = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  blobs: Readonly<Record<string, Schema.Json>>,
+) {
   const rows = Object.entries(blobs).map(([hash, value]) => ({ hash: Instructions.Hash.make(hash), value }))
-  if (rows.length === 0) return
-  yield* db.insert(InstructionBlobTable).values(rows).onConflictDoNothing().run().pipe(Effect.orDie)
+  for (const batch of DatabaseBatch.insertBatches(InstructionBlobTable, rows)) {
+    yield* db.insert(InstructionBlobTable).values(batch).onConflictDoNothing().run().pipe(Effect.orDie)
+  }
 })
 
-const loadBlobs = Effect.fnUntraced(function* (db: DatabaseService, values: ReadonlyArray<Instructions.Hash>) {
-  const hashes = [...new Set(values)]
-  const batches = Array.from({ length: Math.ceil(hashes.length / 500) }, (_, index) =>
-    hashes.slice(index * 500, (index + 1) * 500),
-  )
+export const availableBlobs = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  hashes: ReadonlyArray<Instructions.Hash>,
+) {
+  const batches = DatabaseBatch.batches(hashes, 1)
   const rows = (yield* Effect.forEach(
     batches,
     (batch) =>
       db.select().from(InstructionBlobTable).where(inArray(InstructionBlobTable.hash, batch)).all().pipe(Effect.orDie),
     { concurrency: 4 },
   )).flat()
-  const blobs = new Map(rows.map((row) => [row.hash, row.value]))
+  return new Map(rows.map((row) => [row.hash, row.value]))
+})
+
+const loadBlobs = Effect.fnUntraced(function* (db: DatabaseService, values: ReadonlyArray<Instructions.Hash>) {
+  const hashes = [...new Set(values)]
+  const blobs = yield* availableBlobs(db, hashes)
   for (const hash of hashes) {
     if (!blobs.has(hash)) return yield* Effect.die(new Error(`Instruction blob not found: ${hash}`))
   }
