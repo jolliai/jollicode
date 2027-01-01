@@ -16,7 +16,7 @@ import { JolliSessionPromptTable, JolliSessionRevertedTable, JolliSessionTracked
 import type { Session } from "@opencode/schema/session"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { TypedText } from "@opencode/jolli/typed-text"
-import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm"
+import { and, desc, eq, gte, inArray, lt, ne, sql } from "drizzle-orm"
 import { Cause, Effect } from "effect"
 import { DatabaseBatch } from "../../database/batch.js"
 import type { Database } from "../../database/database.js"
@@ -31,12 +31,39 @@ export const projectedMessageBytes = sql<number>`length(cast(${SessionMessageTab
   from ${SessionPartTable} where ${SessionPartTable.message_id} = ${SessionMessageTable.id}
 )`
 
+// Old admissions may identify only the parent, assistant message and call. Check that
+// exact call in either storage layout without loading the launch's potentially large output.
+const delegation = SessionAdmissionTable.delegation
+const scriptAdmission = sql<number>`case
+  when ${delegation} is null then 0
+  when json_extract(${delegation}, '$.script') = 1
+    or json_extract(${delegation}, '$.jobID') is not null
+    or json_extract(${delegation}, '$.answerID') is not null then 1
+  else exists (
+    select 1 from ${SessionMessageTable} as launch
+    where launch.id = json_extract(${delegation}, '$.assistantMessageID')
+      and launch.session_id = json_extract(${delegation}, '$.parentSessionID')
+      and launch.type = 'assistant'
+      and (exists (
+        select 1 from ${SessionPartTable} as part
+        where part.message_id = launch.id and part.type = 'tool'
+          and part.call_id = json_extract(${delegation}, '$.toolCallID')
+          and json_extract(part.data, '$.name') = 'execute'
+      ) or exists (
+        select 1 from json_each(launch.data, '$.content') as part
+        where json_extract(part.value, '$.type') = 'tool'
+          and json_extract(part.value, '$.id') = json_extract(${delegation}, '$.toolCallID')
+          and json_extract(part.value, '$.name') = 'execute'
+      ))
+  )
+end`
+
 /** Recover sources and verified typing from the delegated prompt's lineage. */
 export const priorEvidence = Effect.fnUntraced(function* (
   db: Database.Interface["db"],
   sessionID: Session.ID,
   checkpointID: SessionMessage.ID | undefined,
-  parents: ReadonlyArray<{ sessionID: Session.ID; through: number }>,
+  parents: ReadonlyArray<{ sessionID: Session.ID; childID: Session.ID; through: number }>,
 ) {
   return yield* db.transaction(() =>
     Effect.gen(function* () {
@@ -44,7 +71,7 @@ export const priorEvidence = Effect.fnUntraced(function* (
       if (checkpointID && !checkpoint) return
       const compacted = checkpoint && (yield* historyEvidence(db, sessionID, checkpoint.seq))
       const inherited = yield* Effect.forEach(parents, (parent) =>
-        historyEvidence(db, parent.sessionID, Number.MAX_SAFE_INTEGER, parent.through),
+        historyEvidence(db, parent.sessionID, Number.MAX_SAFE_INTEGER, parent),
       )
       const history = compacted ? [compacted, ...inherited] : inherited
       return {
@@ -74,6 +101,25 @@ export const delegatedEvidence = Effect.fnUntraced(function* (
   return yield* db.transaction(() =>
     Effect.gen(function* () {
       const seen = new Set(sessions)
+      // A fork reuses the admission sequence but has its own message ID. Its original
+      // prompt may no longer exist. This join only restricts calls, never grants authority.
+      const copiedScript =
+        sessions.length > 1
+          ? yield* db
+              .select({ id: SessionMessageTable.id })
+              .from(SessionMessageTable)
+              .innerJoin(SessionAdmissionTable, eq(SessionMessageTable.admission_seq, SessionAdmissionTable.sequence))
+              .where(
+                and(
+                  inArray(SessionMessageTable.session_id, [...sessions]),
+                  ne(SessionMessageTable.session_id, SessionAdmissionTable.session_id),
+                  eq(SessionMessageTable.type, "user"),
+                  eq(SessionAdmissionTable.origin, "agent"),
+                  scriptAdmission,
+                ),
+              )
+              .get()
+          : undefined
       const delegated = new Set(forked)
       let parents = sessions
       while (parents.length) {
@@ -113,15 +159,18 @@ export const delegatedEvidence = Effect.fnUntraced(function* (
       // One undo may have removed the student's typing and another the result that repeats it.
       for (const row of reverted)
         typed.set(row.sessionID, [...(typed.get(row.sessionID) ?? []), ...row.evidence.student])
-      return [
-        ...found,
-        ...reverted.map((row) => ({
-          ...row.evidence,
-          student: typed.get(row.sessionID) ?? [],
-          incomplete: false,
-        })),
-        { student: [], sources: [...shared], incomplete: incomplete || !(yield* isTracked(db, [...seen])) },
-      ]
+      return {
+        children: [
+          ...found,
+          ...reverted.map((row) => ({
+            ...row.evidence,
+            student: typed.get(row.sessionID) ?? [],
+            incomplete: false,
+          })),
+          { student: [], sources: [...shared], incomplete: incomplete || !(yield* isTracked(db, [...seen])) },
+        ],
+        sharedScript: !!copiedScript || found.some((child) => child.script),
+      }
     }),
   )
 })
@@ -214,7 +263,7 @@ export const historyEvidence = Effect.fnUntraced(function* (
   db: Database.Interface["db"],
   sessionID: Session.ID,
   before: number,
-  through = Number.MAX_SAFE_INTEGER,
+  parent?: { childID: Session.ID; through: number },
   from = 0,
 ) {
   const feedback = new Map(
@@ -222,18 +271,28 @@ export const historyEvidence = Effect.fnUntraced(function* (
       (row) => [JSON.stringify([row.messageID, row.callID]), row.proof] as const,
     ),
   )
-  let incomplete = false
+  // An answer closes the call, but cannot reconstruct a script's internal reads. Check the
+  // child's admission even if the parent reverted the launch. Older rows can still identify
+  // a script by the Code Mode job, recorded answer or the original execute call below.
+  const delegated = parent ? yield* SessionAdmission.delegations(db, parent.childID) : []
+  let incomplete = delegated.some(({ proof }) => proof.script || proof.jobID || proof.answerID)
+  let script = false
   let media = false
   const student: string[] = []
   const sources: string[] = []
-  /** What a parent session wrote, which may hold values it made up as well as values a script read. */
+  /** What a parent model wrote itself, which may hold values it made up. A script's prompts count as sources. */
   const prompts: string[] = []
   const web: string[] = []
   const executions: (Execution & { sessionID: Session.ID })[] = []
   const reports: { sessionID: Session.ID; id: SessionMessage.ID; sequence: number; hash: string }[] = []
   for (;;) {
     const window = yield* db
-      .select({ id: SessionMessageTable.id, seq: SessionMessageTable.seq, bytes: projectedMessageBytes })
+      .select({
+        id: SessionMessageTable.id,
+        seq: SessionMessageTable.seq,
+        bytes: projectedMessageBytes,
+        missingText: SessionBlob.missingTextAttachment("keepRefs"),
+      })
       .from(SessionMessageTable)
       .where(
         and(
@@ -252,6 +311,7 @@ export const historyEvidence = Effect.fnUntraced(function* (
     const ids = []
     for (const row of window) {
       if (ids.length && row.bytes > remaining) break
+      if (row.missingText) incomplete = true
       remaining -= row.bytes
       ids.push(row.id)
       before = row.seq
@@ -260,6 +320,7 @@ export const historyEvidence = Effect.fnUntraced(function* (
       .select({
         id: SessionMessageTable.id,
         command: SessionAdmissionTable.command,
+        script: scriptAdmission,
         origin: SessionAdmissionTable.origin,
         sequence: SessionAdmissionTable.sequence,
       })
@@ -276,7 +337,6 @@ export const historyEvidence = Effect.fnUntraced(function* (
     const textFiles = files.filter((file) => file.mime === "text/plain" || file.mime === "application/x-directory")
     for (const part of userAttachmentContent(yield* SessionBlob.hydrateFiles(db, textFiles))) {
       if (part.type !== "text") continue
-      if (SessionRemovedMedia.isLostText(part.text)) incomplete = true
       sources.push(part.text)
     }
     for (const file of files) {
@@ -289,6 +349,11 @@ export const historyEvidence = Effect.fnUntraced(function* (
         for (const part of message.content) {
           if (part.type !== "tool") continue
           const state = part.state
+          if (!incomplete && part.name === "execute") {
+            incomplete = delegated.some(
+              ({ proof }) => proof.assistantMessageID === message.id && proof.toolCallID === part.id,
+            )
+          }
           if (state.status !== "completed" && state.status !== "error") continue
           const proof = feedback.get(JSON.stringify([message.id, part.id]))
           if (proof) {
@@ -326,7 +391,13 @@ export const historyEvidence = Effect.fnUntraced(function* (
       const admission = provenance.get(message.id)
       if (message.type === "synthetic" || admission?.origin !== "interactive") {
         const delegated = message.type === "user" && admission?.origin === "agent"
-        ;(delegated ? prompts : sources).push(message.text)
+        // A script can include unrecorded tool output, even just part of it.
+        if (delegated && !admission.script) {
+          prompts.push(message.text)
+          continue
+        }
+        if (delegated) script = true
+        sources.push(message.text)
         if (message.type !== "synthetic") continue
         const call = backgroundExecution(message.text)
         if (call) executions.push({ sessionID, ...call })
@@ -343,7 +414,7 @@ export const historyEvidence = Effect.fnUntraced(function* (
         })
         continue
       }
-      if (admission.sequence > through) continue
+      if (parent && admission.sequence > parent.through) continue
       if (!admission.command) {
         student.push(message.text)
         continue
@@ -357,5 +428,5 @@ export const historyEvidence = Effect.fnUntraced(function* (
       student.push(...ranges.map(([start, end]) => message.text.slice(start, end)))
     }
   }
-  return { student, sources, prompts, web, reports, executions, media, incomplete }
+  return { student, sources, prompts, web, reports, executions, media, incomplete, script }
 })

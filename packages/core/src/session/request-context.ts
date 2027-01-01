@@ -123,6 +123,7 @@ export interface Snapshot extends Provenance {
   readonly model: Model.Ref
   readonly courseSkillReferences?: ReadonlyArray<Jolli.CourseSkillReference>
   readonly courseSkillForkSourceIDs?: ReadonlyArray<number>
+  readonly lostAttachment?: boolean
   readonly compactedText?: ReadonlyArray<CompactionText>
   readonly request: LLMRequest
   /** A public HTTP hook supplied a different Request, so its body has no structural provenance. */

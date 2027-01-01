@@ -159,6 +159,7 @@ export const Plugin = {
       const delegation = fromCourse
         ? {
             parentSessionID: parent.id,
+            script: true as const,
             jobID: yield* Job.BlockingParent,
             assistantMessageID: execution.messageID,
             toolCallID: execution.id,

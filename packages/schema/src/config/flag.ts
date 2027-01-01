@@ -13,7 +13,7 @@ export const registry = {
   jolli_session:
     "Enable experimental Jolli course Session features. Off by default in every build; enabling it does not open course network outlets before their policies are ready.",
   jolli_course_egress:
-    "Enable the local Jolli course trial for direct shell, webfetch, websearch and Code Mode HTTP with a compatible gateway.",
+    "Enable guarded network tools in opted-in Jolli course sessions. Available only in local and dev builds.",
   jolli_login:
     "Enable experimental Jolli OAuth, gateway providers and model catalogs. Host credential protection remains active when this flag is disabled.",
   jolli_coaching: "Show opt-in Jolli coaching notes from local rules about completed course conversations.",
@@ -62,7 +62,6 @@ export const optInOnly: ReadonlySet<Key> = new Set([
   "same_user_isolation",
   "todo",
   "jolli_session",
-  "jolli_course_egress",
   "jolli_group_chat",
   "jolli_coaching",
 ])

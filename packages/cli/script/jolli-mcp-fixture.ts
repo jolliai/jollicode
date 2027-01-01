@@ -1,4 +1,5 @@
 import type { OpenCodeClient } from "@opencode/client"
+import type { ToolEvent } from "../../jolli/src/tool-activity-event"
 import { PtyTicket } from "@opencode/schema/pty-ticket"
 import {
   PTY_CONNECT_TICKET_QUERY,
@@ -332,6 +333,7 @@ export async function verifyMcp(input: {
   readonly signed: OpenCodeClient
   readonly create: (title?: string) => ReturnType<OpenCodeClient["session"]["create"]>
   readonly fixture: ReturnType<typeof makeMcpFixture>
+  readonly events: () => readonly ToolEvent[]
   readonly directory: string
   readonly relogin: () => Promise<void>
   readonly endpoint: { readonly baseUrl: string; readonly headers: Readonly<Record<string, string>> }
@@ -392,6 +394,17 @@ export async function verifyMcp(input: {
   }, "compiled answer source selection after truncated material")
   assert.equal(sources[0].materialId, "7")
   input.record("compiled MCP workflow, truncated material evidence and answer sources")
+  const activity = await input.until(
+    () => input.events().find((event) => event.sessionId === session.id && event.tool === connector),
+    "the calendar connector in the school's activity upload",
+  )
+  assert.equal(activity.kind, "mcp")
+  assert.equal(activity.mcpServer, "jolliedu")
+  assert.equal(activity.ref, "google_calendar_list_events")
+  assert.equal(activity.status, "completed")
+  assert.equal(activity.executed, true)
+  assert.equal(activity.guard, "not_applicable")
+  input.record("the school received the course connector's server and original tool name in the activity report")
   const accountSession = async (mode: "direct" | "codemode", hold = false) => {
     const session = await input.ordinary.session.create({
       location: { directory: input.directory },
@@ -471,6 +484,13 @@ export async function verifyMcp(input: {
   await input.relogin()
   await input.until(() => input.fixture.state.connections > connections, "same-account MCP reconnection")
   input.record("same-account OAuth reauthorization reconnects MCP")
+  // Reauthorization refreshes the model catalog independently of the MCP connection.
+  await input.until(async () => {
+    const models = await input.ordinary.model.list({ location: { directory: input.directory } })
+    return models.data.some(
+      (model) => model.enabled && model.providerID === "jolli-google" && model.id === "fixture-google",
+    )
+  }, "course model after same-account reauthorization")
   const old = await input.create("Held model response before account switch")
   input.fixture.register(old.id, true)
   await input.signed.session.prompt({

@@ -95,6 +95,8 @@ interface ScanResult {
   readonly reason?: "data-rule-match" | "data-rule-grant" | "data-rule-unavailable" | "data-rule-rejected"
   /** The call could carry something the model saw in a PDF or image a tool returned. */
   readonly media?: true
+  /** A retained script prompt prevents verification even if the student supplies the exact request. */
+  readonly sharedScript?: true
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/JolliCourseEgress") {}
@@ -217,7 +219,13 @@ export const layer = Layer.effect(
     const owners = yield* JolliCourseOwner.Service
     const steps = yield* JolliEgressSteps.Service
     const state = yield* JolliEgressState.Service
-    const enabled = flags.enabled("jolli_course_egress")
+    const enabled = Effect.gen(function* () {
+      return (
+        (yield* flags.enabled("jolli_login")) &&
+        (yield* flags.enabled("jolli_session")) &&
+        (yield* flags.enabled("jolli_course_egress"))
+      )
+    })
     const bundledVerified = yield* Effect.cached(JolliEgressRuleStore.verifyBundledVectors())
     const ordinals = new WeakMap<JolliEgressSteps.Receipt, number>()
     const here = (session: SessionRequestEnvelope["session"]) =>
@@ -436,7 +444,7 @@ export const layer = Layer.effect(
           [{ student: [], sources: receipt.evidence?.prompt?.sources ?? [], incomplete: true }],
           rules,
         )
-      const checked = scanDelegated(sources, delegated, rules)
+      const checked = { ...scanDelegated(sources, delegated.children, rules), sharedScript: delegated.sharedScript }
       shared.set(sources, checked)
       return checked
     })
@@ -485,8 +493,12 @@ export const layer = Layer.effect(
         !!sources &&
         (sources.media || (!open && sources.absentMedia)) &&
         !alreadyWritten(payload, sources.written)
-      const type = media && found === "no-match-in-request" ? "unchecked" : found
-      if (mode !== "enforce" || type === "not-outlet") return { type, mode, ...(media && { media }) }
+      // A match still counts. In shadow, media can independently refuse Code Mode HTTP, so retain
+      // the script reason for its message even when the text matched.
+      const sharedScript = (media || found === "no-match-in-request") && sources?.sharedScript
+      const type = (media || sharedScript) && found === "no-match-in-request" ? "unchecked" : found
+      const reason = { ...(media && { media }), ...(sharedScript && { sharedScript }) }
+      if (mode !== "enforce" || type === "not-outlet") return { type, mode, ...reason }
 
       const outcome = yield* closeOutlets(
         envelope,
@@ -498,7 +510,7 @@ export const layer = Layer.effect(
             return "matched-incomplete" as const
         }),
       )
-      return { type: outcome, mode, ...(media && outcome === "unchecked" && { media }) }
+      return { type: outcome, mode, ...(outcome === "unchecked" && reason) }
     })
 
     const service: Interface = {
@@ -525,9 +537,7 @@ export const layer = Layer.effect(
           return
         const target = parseCourseBinding(input.course)
         if (!target) return
-        // A step without the header was sent without this client's guard. Only the opt-in course egress trial looks up
-        // its mode and device set; otherwise every course tool call would cost gateway lookups and closure writes.
-        if (input.header === undefined && !(yield* enabled)) return
+        if (!(yield* enabled)) return
         // The gateway binds a step's data rule grant to its session, or a subagent's to its parent's.
         const orgSession = {
           session: input.envelope.session.parentID ?? input.envelope.session.id,
@@ -572,7 +582,7 @@ export const layer = Layer.effect(
         const account = JolliCourseOwner.fingerprint(input.identity)
         const generation = input.identity.generation
         const current = Effect.gen(function* () {
-          if (!(yield* input.live) || !(yield* flags.enabled("jolli_session"))) return false
+          if (!(yield* input.live) || !(yield* enabled)) return false
           const active = yield* auth.current()
           if (!active || active.generation !== generation || JolliCourseOwner.fingerprint(active) !== account)
             return false
@@ -601,7 +611,8 @@ export const layer = Layer.effect(
                     undefined,
                   )
               if (anchor && (!last || ((yield* state.read(sessionID))?.seen ?? 0) < anchor.sequence)) return
-              const delegated = last ? undefined : (yield* delegatedInputs(database.db, input.envelope)).at(-1)
+              // The child's own student input and the parent's delegation attest to different histories.
+              const delegated = (yield* delegatedInputs(database.db, input.envelope)).at(-1)
               if (!last && !delegated) return
               const lineage = yield* state.lineage(sessionID)
               if (!lineage) return
@@ -630,12 +641,17 @@ export const layer = Layer.effect(
         const receiptKey = policy.key
         const sendChildReceipt = host.sendChildReceipt
         const reportRefusal = host.reportRefusal
-        const parents = accepted.ancestors
-          .filter((source) => !source.fork)
-          .map((source) => ({
-            sessionID: source.sessionID,
-            through: source.studentThrough ?? source.through,
-          }))
+        const parents = accepted.ancestors.flatMap((source, index) =>
+          source.fork
+            ? []
+            : [
+                {
+                  sessionID: source.sessionID,
+                  childID: accepted.ancestors[index - 1]?.sessionID ?? sessionID,
+                  through: source.studentThrough ?? source.through,
+                },
+              ],
+        )
         const history =
           input.checkpointID || parents.length
             ? yield* Effect.cached(
@@ -697,11 +713,12 @@ export const layer = Layer.effect(
               )
             )
               return false
-            if (!last)
-              return (
-                accepted.delegated !== undefined &&
-                (yield* delegatedInputs(database.db, input.envelope)).includes(accepted.delegated)
-              )
+            if (
+              accepted.delegated &&
+              !(yield* delegatedInputs(database.db, input.envelope)).includes(accepted.delegated)
+            )
+              return false
+            if (!last) return true
             return (yield* admissions(sessionID)).some(
               (item) =>
                 item.origin === "interactive" && item.sequence === last.sequence && item.messageID === last.messageID,
@@ -785,6 +802,8 @@ export const layer = Layer.effect(
           result?.mode && !result.reason
             ? " If simple calls keep being refused here, the student can continue in a new session."
             : ""
+        const script =
+          "A related session keeps a task that a script gave to a subagent, and what the script read cannot be checked. Another address or search text will not lift this restriction."
         const unread =
           "This session, or a related subagent or parent session, has read a PDF or image whose content cannot be checked."
         const unreadFetch = `${unread} For now, only a GET without custom headers or a body may be sent, to an address that already appears in the student's messages or in web search results. To open another one, ask the student to write the full address, starting with http:// or https://, on its own line.`
@@ -859,6 +878,8 @@ export const layer = Layer.effect(
             return yield* refuse("refused", `This call carries protected content, so it was not run. ${closed.message}`)
           if (result.type === "closed" || (yield* isClosed(envelope, receipt)))
             return yield* refuse("closed", closed.message)
+          if (result.type === "unchecked" && receipt.binding.mode === "enforce" && result.sharedScript)
+            return yield* refuse("unchecked", script + restart(result))
           if (result.type === "unchecked" && (result.reason || receipt.binding.mode === "enforce"))
             return yield* refuse(
               "unchecked",
@@ -866,7 +887,7 @@ export const layer = Layer.effect(
                 ? execution.type === "shell"
                   ? `${unread} For now, most terminal commands are refused, such as ls, mkdir and date. Use read, grep or glob to read files, and webfetch to open an address.`
                   : execution.type === "websearch"
-                    ? `${unread} For now, a search may only use text that already appears in the student's messages.`
+                    ? `${unread} Ask the student to write the whole query on its own line, with at least two characters other than spaces. Search for it with the same capitalization and spacing.`
                     : unreadFetch
                 : (execution.type === "shell"
                     ? "This command could not be checked, so it was not run. Use a simple command and set its directory with workdir. If a simple command is refused too, do not retry it. Use read, grep or glob to read files."
@@ -911,6 +932,7 @@ export const layer = Layer.effect(
         if (!sent || steps.of(envelope) !== receipt || !(yield* receipt.current)) return deny
         if (kind === "refused" && result?.blocked) return { effect: "mandatory-deny", message: result.blocked }
         if (kind === "closed" || kind === "refused") return closed
+        if (kind === "unchecked" && result?.sharedScript) return { ...deny, message: script + restart(result) }
         if (kind === "unchecked")
           return { ...deny, message: result?.media ? unreadFetch : deny.message + restart(result) }
         if (yield* isClosed(envelope, receipt)) return closed

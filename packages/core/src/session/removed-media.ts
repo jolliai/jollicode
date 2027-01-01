@@ -16,13 +16,3 @@ export const isRemoved = (text: string) =>
   text === IMAGE_REMOVED ||
   /^\[media unavailable: .+\]$/s.test(text) ||
   /^ERROR: Cannot read .+ \(this model does not support .+ input\)\. Inform the user\.$/s.test(text)
-
-/**
- * Whether an attachment's text ends in the stand-in for a text file or directory listing, not for an image or PDF. What
- * a person typed does not start like an attachment, even when it quotes the stand-in.
- */
-export const isLostText = (text: string) =>
-  /^\n\nAttached (?:file|directory): /.test(text) &&
-  /^\[media unavailable: (?:.+ \()?(?:text\/plain|application\/x-directory)\)?\]$/s.test(
-    text.slice(Math.max(0, text.lastIndexOf("[media unavailable: "))),
-  )

@@ -3,6 +3,7 @@ import { ruleTextsOf } from "@opencode/jolli/egress-data-rules"
 import { outletOf } from "@opencode/jolli/egress-outlets"
 import type { CompiledRules } from "@opencode/jolli/egress-rules"
 import { matchSecrets, scanSecretSource } from "@opencode/jolli/egress-secrets"
+import { MAX_LITERAL_SHELL_CHARS } from "@opencode/jolli/egress-shell-literals"
 import type { SupportedProtocol } from "@opencode/jolli/gateway-config"
 import { isRecord } from "@opencode/util/record"
 import { Option } from "effect"
@@ -132,6 +133,7 @@ export function requestEvidence(
     readonly student: ReadonlyArray<string>
     readonly agent: ReadonlyArray<string>
     readonly template?: ReadonlyArray<string>
+    readonly lostAttachment?: boolean
   },
   prepared: LLMRequest["messages"] = [],
   system: LLMRequest["system"] = [],
@@ -200,13 +202,8 @@ export function requestEvidence(
   for (const message of prepared)
     if (message.role === "system") for (const part of message.content) if (part.type === "text") sources.add(part.text)
   const executions: Execution[] = []
-  // An earlier request may have shown an attachment whose data has since been lost. Some protocols join a message's
-  // texts, so this reads them before they are encoded.
-  let untraced = prepared.some(
-    (message) =>
-      message.role === "user" &&
-      message.content.some((part) => part.type === "text" && SessionRemovedMedia.isLostText(part.text)),
-  )
+  // An earlier request may have shown an attachment whose data has since been lost.
+  let untraced = declared.lostAttachment === true
   for (const text of declared.agent) {
     const call = backgroundExecution(text)
     if (call) executions.push(call)
@@ -253,20 +250,19 @@ export function requestEvidence(
 
 export function outletPayload(input: PermissionConstraints.Input): Payload | undefined {
   const data = input.execution
-  const text = captureText()
   if (data?.type === "shell") {
     if (!/(?:^|[\\/])(?:bash|sh|dash|zsh|ksh|pwsh|powershell|cmd)(?:\.exe)?$/i.test(data.program)) return
-    text.add(data.command)
-    // A partial command cannot establish whether it has an outlet.
-    if (text.incomplete) return
+    // Keep every literal the shell parser can classify, independently of the HTTP body budget.
+    if (data.command.length > MAX_LITERAL_SHELL_CHARS) return
     return {
       tool: "bash",
       cmd: /(?:^|[\\/])cmd(?:\.exe)?$/i.test(data.program),
-      parts: text.parts,
+      parts: [data.command],
       incomplete: false,
       ...(data.workdir === undefined ? {} : { workdir: data.workdir }),
     }
   }
+  const text = captureText()
   if (data?.type === "fetch") {
     if (data.bodyOmitted) text.omit()
     text.add(data.url)
@@ -333,6 +329,7 @@ export function scanSources(evidence: Evidence, rules: CompiledRules) {
     prompted: [] as typeof values,
     incomplete,
     untraced,
+    sharedScript: false,
     media: evidence.media === true || reports.some((report) => !report.execution && report.media),
     /** The request itself holds no such file: a script's child read it, or it was left out. Counts where `untraced` does. */
     absentMedia: evidence.removedMedia === true || reports.some((report) => report.execution && report.media),

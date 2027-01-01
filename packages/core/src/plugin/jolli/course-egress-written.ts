@@ -19,8 +19,10 @@ export interface Written {
  */
 export function alreadyWritten(payload: Payload, written: Written) {
   if (payload.query !== undefined) {
-    const query = fold(payload.query)
-    return written.student.some((text) => fold(text).includes(query))
+    const query = payload.query
+    // Only a whole student-supplied line can authorize a search, never a sequence of fragments.
+    if (!/\S.*\S/u.test(query)) return false
+    return written.student.some((text) => text.split(/\r\n?|\n|\u2028|\u2029/).includes(query))
   }
   if (!payload.address) return false
   const target = URL.parse(payload.address.url)
@@ -32,8 +34,6 @@ export function alreadyWritten(payload: Payload, written: Written) {
   const address = sent(target)
   return [...written.student, ...written.web].some((text) => names(text, address))
 }
-
-const fold = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim()
 
 const site = (url: URL) => url.hostname.replace(/^www\./, "")
 
@@ -76,11 +76,19 @@ function names(text: string, address: string) {
   for (let match = ADDRESS.exec(text); match; match = ADDRESS.exec(text)) {
     const end = closedAt(match[0], text[match.index - 1])
     const written = end === undefined ? match[0] : match[0].slice(0, end)
+    // A paired wrapper establishes the entire destination, including any final punctuation
+    // or balanced parentheses in the path. Only prose needs alternative endings.
+    if (end !== undefined) {
+      ADDRESS.lastIndex = match.index + end + 1
+      const url = URL.parse(written)
+      if (url && spellings(sent(url)).includes(address)) return true
+      continue
+    }
     const marks = [...written.matchAll(MARK).take(MAX_MARKS)].map((mark) => mark.index)
     // Another address may follow the first mark.
     ADDRESS.lastIndex = match.index + (marks[0] ?? written.length)
     const readings = marks.map((mark) => written.slice(0, mark))
-    if (end !== undefined || written.length <= MAX_ADDRESS) readings.push(written)
+    if (written.length <= MAX_ADDRESS) readings.push(written)
     if (
       readings.flatMap(endings).some((ending) => {
         const url = URL.parse(ending)
@@ -117,6 +125,6 @@ function closedAt(text: string, opening = "") {
 
 /** Punctuation at the very end may belong to the sentence or to the address. */
 function endings(address: string) {
-  const trailing = /[.,;:!?"'`)\]}|*_~]{0,8}$/.exec(address)?.[0].length ?? 0
+  const trailing = /[.,;:!?"'`|*_~]{0,8}$/.exec(address)?.[0].length ?? 0
   return Array.from({ length: trailing + 1 }, (_, cut) => address.slice(0, address.length - cut))
 }

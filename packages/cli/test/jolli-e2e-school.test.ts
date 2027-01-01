@@ -123,7 +123,8 @@ for (const outcome of ["complete", "stop", "throw"] as const) {
         return { rules, dataRulesWritable: true }
       },
       "local",
-      async (variant, attempt) => {
+      async (variant, attempt, ruleId) => {
+        expect(ruleId).toBe(variant === "institution" ? 2 : undefined)
         started.push(variant)
         expect(attempt).toBe(started.length)
         expect(settings.coding).toBe(variant === "institution" ? "off" : variant)

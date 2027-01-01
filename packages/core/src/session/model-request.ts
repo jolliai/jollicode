@@ -378,6 +378,11 @@ export const layer = Layer.effect(
               : { ...message, metadata: original.metadata }
           })
         : input.messages
+      const lostAttachment =
+        courseOrigins &&
+        history.some(
+          (message) => message.role === "user" && message.id !== undefined && courseOrigins.missingText.has(message.id),
+        )
       const commandInputs = new Map(
         origins.admissions.flatMap((item) =>
           "command" in item ? [[String(item.messageID), item.command] as const] : [],
@@ -686,6 +691,7 @@ export const layer = Layer.effect(
                           checkpoint: input.checkpoint,
                           courseSkillReferences: input.courseSkillReferences,
                           courseSkillForkSourceIDs: input.courseSkillForkSourceIDs,
+                          lostAttachment,
                           compactedText,
                           request: requestSnapshot,
                           bodyReplaced: replaced,

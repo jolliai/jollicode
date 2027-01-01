@@ -23,6 +23,21 @@ type Part = Extract<MessageRow["data"], { readonly content: unknown }>["content"
 /** Base64 bytes by blob hash. */
 type Blobs = ReadonlyMap<string, string>
 
+/** Project missing text files from the stored message, before their placeholders become
+ * indistinguishable from ordinary file content. Mirror load and loadMeta without reading bytes. */
+export function missingTextAttachment(mode: "hydrate" | "keepRefs") {
+  return sql<number>`case when ${SessionMessageTable.type} = 'user' then exists (
+    select 1 from json_each(${SessionMessageTable.data}, '$.files') as file
+    where json_extract(file.value, '$.mime') in ('text/plain', 'application/x-directory')
+      and json_extract(file.value, '$.uri') like 'media:%'
+      and not exists (
+        select 1 from ${BlobTable} as stored
+        where stored.hash = substr(json_extract(file.value, '$.uri'), 7)
+        ${mode === "keepRefs" ? sql`and exists (select 1 from ${BlobRefTable} as ref where ref.hash = stored.hash)` : sql``}
+      )
+  ) else 0 end`
+}
+
 const isFileRef = Schema.is(SessionStored.FileRef)
 const isToolFileRef = Schema.is(SessionStored.ToolFileRef)
 

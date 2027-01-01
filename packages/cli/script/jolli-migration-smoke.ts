@@ -15,8 +15,10 @@ import os from "node:os"
 import path from "node:path"
 import { stripVTControlCharacters } from "node:util"
 import { groupChatOwner } from "../../core/src/plugin/jolli/group-chat-cache"
+import { initRepo } from "../../core/test/fixture/git"
 import { createLegacyJolliDatabase } from "../../core/test/fixture/jolli-legacy"
 import { isolatedEnv } from "../test/fixture/environment"
+import { approveProject } from "./jolli-trust-terminal"
 
 process.env.NO_PROXY = [process.env.NO_PROXY, "localhost", "127.0.0.1", "::1", "jolli-local.me", ".jolli-local.me"]
   .filter(Boolean)
@@ -419,7 +421,30 @@ try {
     const executionId = `legacy-${checkpoint}-execution`
     const sent = () => activityPosts.filter((body) => body.includes(executionId)).length
     await mkdir(directory)
-    await createLegacyJolliDatabase(path.join(directory, "jollicode.db"), checkpoint)
+    const legacy = await createLegacyJolliDatabase(path.join(directory, "jollicode.db"), checkpoint)
+    const location = { directory: path.join(directory, "project") }
+    const trustRoot = path.join(location.directory, ".git")
+    const metadata = JSON.stringify({ jolli: { courseId: "school:math:1", assistantId: "school:math:1" } })
+    const config = JSON.stringify({ commands: { check: { template: "ok" } } })
+    // v1 hashed the sorted [path/type key, file digest] entries with this version header.
+    const entry = JSON.stringify([JSON.stringify(["jollicode.json", "file"]), Hash.sha256(config)])
+    const fingerprint = Hash.sha256(`jollicode-project-trust:1\n${entry}`)
+    if (checkpoint === "clock") {
+      // Give v1 and v2 the same trust root even if the host temp directory has its own Git marker.
+      await initRepo(location.directory)
+      await Bun.write(path.join(location.directory, "jollicode.json"), config)
+      using db = database(directory)
+      db.exec(`CREATE TABLE project_trust (
+        root text NOT NULL, fingerprint text NOT NULL, decision text NOT NULL, time_created integer NOT NULL,
+        CONSTRAINT project_trust_pk PRIMARY KEY (root, fingerprint)
+      )`)
+      db.run("INSERT INTO migration VALUES ('20261222060758_project_trust', 41)")
+      db.run("INSERT INTO project_trust VALUES (?, ?, 'trusted', 42)", [trustRoot, fingerprint])
+      db.run("UPDATE session SET metadata = ?, directory = ? WHERE id = 'ses_jolli_legacy'", [
+        metadata,
+        location.directory,
+      ])
+    }
     {
       using db = database(directory)
       const now = Date.now()
@@ -489,8 +514,40 @@ try {
       )
     }, `${checkpoint}: the v1 queue emptied once the gateway confirmed it`)
     record(`${checkpoint}: v1 activity queue, acknowledged notice and known session survive the takeover and send once`)
+    if (checkpoint === "clock") {
+      const report = (await running.client.experimental.projectTrust.get({ location })).data
+      assert.equal(report.active, "restricted")
+      assert.match(report.fingerprint ?? "", /^v2:/)
+      assert.match(await command(running, ["trust", location.directory, "--yes"], 1), /local interactive terminal/)
+      assertNoSecrets(await approveProject(binary, location.directory, running.environment))
+    }
     await running.stop()
     running = await start(directory, environment(directory))
+    if (checkpoint === "clock") {
+      const report = (await running.client.experimental.projectTrust.get({ location })).data
+      assert.equal(report.active, "trusted")
+      using db = database(directory)
+      const rows = db.query("SELECT fingerprint, decision FROM project_trust WHERE root = ? ORDER BY time_created")
+      assert.deepEqual(rows.all(trustRoot), [
+        { fingerprint, decision: "trusted" },
+        { fingerprint: report.fingerprint, decision: "trusted" },
+      ])
+      record("v1 trust remains on disk, requires fresh v2 approval and keeps both decisions after restart")
+      assert.deepEqual(db.query("SELECT metadata FROM session_v2 WHERE id = 'ses_jolli_legacy'").get(), { metadata })
+      // Legacy admission sequences are a different namespace. Preserve them without inventing native provenance.
+      assert.deepEqual(db.query("SELECT * FROM student_admission").all(), legacy.admissions)
+      assert.deepEqual(db.query("SELECT * FROM session_egress").all(), legacy.egress)
+      assert.deepEqual(
+        db
+          .query(
+            `SELECT id, admission_seq, json_extract(data, '$.text') AS text FROM session_message
+          WHERE session_id = 'ses_jolli_legacy'`,
+          )
+          .all(),
+        [{ id: "msg_jolli_legacy", admission_seq: null, text: "Student body preserved through upgrade" }],
+      )
+      record("course binding, message and legacy closure survive without granting the old input native approval")
+    }
     await running.client.experimental.jolli.toolActivity.notice.get({ courseId: "school:math:1" })
     // A flush runs every ten seconds; past one, a restart has sent nothing again.
     await Bun.sleep(12_000)
@@ -625,10 +682,11 @@ function launch(directory: string, environment: Record<string, string | undefine
 }
 
 async function command(running: Awaited<ReturnType<typeof start>>, args: string[], expected = 0) {
+  // Trust discovers the service registered in the fixture's isolated state directory.
   const result = await launch(
     running.directory,
-    { ...running.environment, JOLLICODE_PASSWORD: running.info.password },
-    [...args, "--server", running.info.url],
+    args[0] === "trust" ? running.environment : { ...running.environment, JOLLICODE_PASSWORD: running.info.password },
+    args[0] === "trust" ? args : [...args, "--server", running.info.url],
   ).result
   assert.equal(result.code, expected, sanitize(result.stderr))
   assertNoSecrets(result.stdout)

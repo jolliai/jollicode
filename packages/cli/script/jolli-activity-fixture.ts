@@ -6,6 +6,10 @@ import { Database } from "bun:sqlite"
 import assert from "node:assert/strict"
 import path from "node:path"
 import type { OpenCodeClient } from "@opencode/client"
+import { Schema } from "effect"
+import { ToolEvent } from "../../jolli/src/tool-activity-event"
+
+const upload = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ events: Schema.Array(ToolEvent) })))
 
 export function makeActivityFixture() {
   const state = {
@@ -13,7 +17,11 @@ export function makeActivityFixture() {
     uploads: "accept" as "accept" | "hold",
     since: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
     /** Every accepted upload, as the gateway read it. */
-    posts: new Array<{ readonly body: string; readonly sentAt: string | null }>(),
+    posts: new Array<{
+      readonly body: string
+      readonly sentAt: string | null
+      readonly events: readonly ToolEvent[]
+    }>(),
     /** Uploads held without an answer. */
     held: 0,
     settingsReads: 0,
@@ -21,6 +29,15 @@ export function makeActivityFixture() {
 
   return {
     state,
+    /** E05-F and E08-F observe successful uploads only. E09-C controls its own notice and gateway failures. */
+    async observe(client: OpenCodeClient, courseId: string) {
+      const activity = client.experimental.jolli.toolActivity.notice
+      const notice = await activity.get({ courseId })
+      assert(notice.pending && notice.signIn)
+      const result = await activity.acknowledge({ courseId, version: notice.version, signIn: notice.signIn })
+      assert.equal(result.acknowledged, true)
+      return () => state.posts.flatMap((post) => post.events)
+    },
     async route(request: Request, pathname: string) {
       if (pathname === "/api/jollicode/tool-events/settings") {
         state.settingsReads++
@@ -40,9 +57,9 @@ export function makeActivityFixture() {
       }
 
       const body = await request.text()
-      const events = (JSON.parse(body) as { events: unknown[] }).events
+      const events = upload(body).events
 
-      state.posts.push({ body, sentAt: request.headers.get("x-jolli-sent-at") })
+      state.posts.push({ body, sentAt: request.headers.get("x-jolli-sent-at"), events })
 
       return Response.json({ accepted: events.length, duplicates: 0, rejected: {}, since: state.since })
     },
