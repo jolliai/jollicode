@@ -13,6 +13,7 @@ import { Database } from "../database/database.js"
 import type { Bus } from "../bus.js"
 import { JolliSessionBinding } from "../plugin/jolli/session-binding.js"
 import type { SubagentResult } from "../job/recovery.js"
+import { SessionBlob } from "./blob.js"
 import { SessionCommandCompletion } from "./command-completion.js"
 import { SessionAdmissionTable, SessionMessageTable, SessionTable } from "./sql.js"
 
@@ -20,6 +21,8 @@ import { SessionAdmissionTable, SessionMessageTable, SessionTable } from "./sql.
 export type Origin = "interactive" | "agent" | "automation" | "unknown" | "import"
 
 export interface Delegation {
+  /** An agent() prompt may include results of tools without their own history rows. */
+  readonly script?: true
   /** A background script may finish after the parent execute row has been reverted. */
   readonly jobID?: string
   /** Forks preserve this sequence even when a revert removes the original assistant message. */
@@ -420,7 +423,11 @@ export const courseSnapshot = Effect.fn("SessionAdmission.courseSnapshot")(funct
     messageIDs.length === 0
       ? []
       : yield* db
-          .select({ ...snapshotColumns, type: SessionMessageTable.type })
+          .select({
+            ...snapshotColumns,
+            type: SessionMessageTable.type,
+            missingText: SessionBlob.missingTextAttachment("hydrate"),
+          })
           .from(SessionMessageTable)
           .leftJoin(SessionAdmissionTable, eq(SessionMessageTable.admission_seq, SessionAdmissionTable.sequence))
           .where(
@@ -439,6 +446,7 @@ export const courseSnapshot = Effect.fn("SessionAdmission.courseSnapshot")(funct
       const source = { messageID: row.messageID, sequence: row.sequence, origin: row.origin }
       return [row.command ? { ...source, command: row.command } : source]
     }),
+    missingText: new Set(rows.filter((row) => row.missingText).map((row) => String(row.messageID))),
     omitted: new Set(
       course
         ? rows

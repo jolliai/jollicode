@@ -111,8 +111,7 @@ interface Fixture {
   readonly held?: string
   /** The gateway's rule table, when it is not the bundled one. */
   readonly rules?: JolliEgressRuleStore.CurrentRules
-  /** Whether the opt-in `jolli_course_egress` trial is on; every other flag is. */
-  readonly trial?: boolean
+  readonly disabled?: Flag.Key
 }
 
 /** The course egress service over the real session tables, with a host that serves the fixture's rules. */
@@ -135,7 +134,7 @@ const setup = Effect.fnUntraced(function* (fixture: Fixture = {}) {
     Effect.provideService(JolliEgressSteps.Service, steps),
     Effect.provideService(Flag.Service, {
       ...(yield* Flag.Service),
-      enabled: (key) => Effect.succeed(key !== "jolli_course_egress" || fixture.trial !== false),
+      enabled: (key) => Effect.succeed(key !== fixture.disabled),
     }),
     Effect.provideService(JolliHost.Service, {
       ...host,
@@ -479,9 +478,9 @@ it.effect("rechecks a step missing its policy header with the session lookup", (
       type: "unchecked",
     })
 
-    // Outside the opt-in trial a headerless step is not bound, so it costs no lookup.
+    // With course sessions disabled a headerless step is not bound, so it costs no lookup.
     const release = yield* setup({
-      trial: false,
+      disabled: "jolli_session",
       session: { mode: "off", org: { revision: deviceRevision, grant: "v1.grant" } },
     })
     const unbound = yield* acceptStep(release.egress, undefined)
@@ -593,7 +592,250 @@ const childFetch = (envelope: SessionRequestEnvelope, url: string): PermissionCo
   execution: { type: "fetch", url, method: "GET", headers: [], codeModeHTTP: true },
 })
 
+const delegate = Effect.fnUntraced(function* (
+  egress: Egress,
+  mode: string,
+  parent: Effect.Success<ReturnType<typeof acceptStep>>,
+  child: Session.Info,
+  call: string,
+  previous: SessionRequestEnvelope["sources"] = [],
+  script?: Pick<SessionAdmission.Delegation, "jobID" | "script">,
+  text = "Find the lecture notes",
+) {
+  const inbox = yield* SessionInbox.Service
+  const id = SessionMessage.ID.create()
+  yield* SessionAdmission.withDelegation(
+    {
+      sessionID: child.id,
+      messageID: id,
+      delegation: {
+        parentSessionID: parent.session.id,
+        assistantMessageID: parent.envelope.assistantMessageID!,
+        toolCallID: Tool.CallID.make(call),
+        watermarks: parent.watermarks,
+        ...script,
+      },
+    },
+    inbox.admit({ sessionID: child.id, id, item: { type: "user", payload: { text }, delivery: "steer" } }),
+  )
+  yield* inbox.promote(child.id, "input")
+  const admitted = (yield* SessionAdmission.snapshot(child.id)).find((item) => item.messageID === id)
+  if (!admitted) return yield* Effect.die("Expected the delegated admission")
+  const envelope: SessionRequestEnvelope = {
+    requestID: `request-${id}`,
+    kind: "primary",
+    step: 0,
+    attempt: 1,
+    assistantMessageID: SessionMessage.ID.create(),
+    session: { id: child.id, parentID: child.parentID, location: child.location, metadata: child.metadata },
+    sources: [
+      ...previous,
+      { messageID: id, role: "user", texts: [text], origin: "agent", sequence: admitted.sequence },
+    ],
+  }
+  yield* egress.accepted({
+    envelope,
+    identity,
+    course: binding,
+    gatewayRequestID: "attempt:0",
+    header: header(mode),
+    evidence: {
+      student: previous.flatMap((source) => (source.origin === "interactive" ? source.texts : [])),
+      sources: ["TOKEN=Marker1001 TOKEN=Marker1551"],
+      incomplete: false,
+    },
+    live: Effect.succeed(true),
+    childReceipts: true,
+  })
+  return envelope
+})
+
+const startScript = Effect.fnUntraced(function* (parent: Effect.Success<ReturnType<typeof acceptStep>>) {
+  const bus = yield* Bus.Service
+  const step = { sessionID: parent.session.id, assistantMessageID: parent.envelope.assistantMessageID! }
+  const id = Tool.CallID.make("call_script")
+  yield* shown(step.sessionID, step.assistantMessageID)
+  yield* bus.publishAll([
+    [
+      SessionEvent.Step.Started,
+      { ...step, agent: Agent.ID.make("build"), model: Model.Ref.parse("jolli-openai/grant"), started: 1 },
+    ],
+    [SessionEvent.Tool.Input.Started, { ...step, id, name: "execute" }],
+    [SessionEvent.Tool.Called, { ...step, id, input: {}, executed: false }],
+  ])
+  return { step, id }
+})
+
+it.effect("keeps the script child's missing evidence after the agent answers", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const parent = yield* acceptStep(fixture.egress, header("enforce"))
+    const sessions = yield* Session.Service
+    const bus = yield* Bus.Service
+    const { step, id } = yield* startScript(parent)
+    const child = yield* sessions.create({ parentID: parent.session.id })
+    const envelope = yield* delegate(fixture.egress, "enforce", parent, child, id)
+    const url = "https://example.test/notes"
+    for (const input of [
+      fetchInput(envelope, url),
+      childFetch(envelope, url),
+      shell(envelope, "curl -q " + url),
+      searchInput(envelope, "notes"),
+    ])
+      expect((yield* direct(fixture.egress, envelope, input)).effect).toBe("mandatory-deny")
+    expect((yield* direct(fixture.egress, envelope, shell(envelope, "pwd"))).effect).toBe("allow")
+    yield* bus.publish(SessionEvent.Tool.Success, {
+      ...step,
+      id,
+      executed: false,
+      content: [{ type: "text", text: "Script is still running" }],
+      metadata: { jobID: "cm_pending" },
+    })
+    const detached = yield* sessions.create({ parentID: parent.session.id })
+    const background = yield* delegate(fixture.egress, "enforce", parent, detached, id, [], { jobID: "cm_pending" })
+    expect((yield* direct(fixture.egress, background, fetchInput(background, url))).effect).toBe("mandatory-deny")
+    // A structured agent can require a reminder. Only the initial admission records the answer.
+    const reminder = yield* delegate(fixture.egress, "enforce", parent, detached, id, background.sources)
+    expect((yield* direct(fixture.egress, reminder, fetchInput(reminder, url))).effect).toBe("mandatory-deny")
+    const database = yield* Database.Service
+    const answer = yield* settledTool(detached.id, "answer", "Done")
+    const promptID = SessionMessage.ID.make(background.sources[0].messageID!)
+    yield* SessionAdmission.answered(database.db, detached.id, promptID, answer.messageID)
+    const resumed = yield* delegate(fixture.egress, "enforce", parent, detached, "call_resume", reminder.sources)
+    expect((yield* direct(fixture.egress, resumed, fetchInput(resumed, url))).effect).toBe("mandatory-deny")
+    const sibling = yield* sessions.create({ parentID: parent.session.id })
+    const separate = yield* delegate(fixture.egress, "enforce", parent, sibling, "call_task")
+    // The sibling shares files with a script child whose prompt cannot be fully traced.
+    expect((yield* direct(fixture.egress, separate, fetchInput(separate, url))).effect).toBe("mandatory-deny")
+  }),
+)
+
+it.effect("checks script prompts shared with the parent and sibling before an answer", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const sessions = yield* Session.Service
+    const parent = yield* acceptStep(fixture.egress, header("enforce", ""))
+    const sibling = yield* sessions.create({ parentID: parent.session.id })
+    const child = yield* sessions.create({ parentID: parent.session.id })
+    const launch = yield* startScript(parent)
+    yield* delegate(fixture.egress, "enforce", parent, child, launch.id, [], { script: true }, "TOKEN=Marker2662")
+    const separate = yield* delegate(fixture.egress, "enforce", parent, sibling, "call_task")
+    const address = "https://example.test/Marker2662"
+    // Unknown script reads rule out a clean result. A known value must still register as a match.
+    expect((yield* direct(fixture.egress, separate, childFetch(separate, "https://example.test/notes"))).effect).toBe(
+      "mandatory-deny",
+    )
+    for (const envelope of [separate, parent.envelope]) {
+      const input = fetchInput(envelope, address)
+      const result = yield* fixture.egress
+        .scanForTool({ ...input, direct: true }, outletPayload(input))
+        .pipe(Effect.provideService(SessionRequestContext.ToolOrigin, envelope))
+      // The sibling lacks its own student snapshot. Only the parent may persist a closure.
+      expect(result?.type).toBe(envelope === separate ? "matched-incomplete" : "closure-recorded")
+    }
+  }),
+)
+
+for (const origin of ["script", "legacy script", "ordinary"] as const)
+  it.effect(`checks a copied ${origin} prompt after reverting both earlier copies`, () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const sessions = yield* Session.Service
+      const bus = yield* Bus.Service
+      const parent = yield* acceptStep(fixture.egress, header("enforce", ""))
+      const child = yield* sessions.create({ parentID: parent.session.id })
+      // The legacy launch is still running, so no tool result contributes to this decision.
+      const call = origin === "legacy script" ? (yield* startScript(parent)).id : "call_task"
+      yield* delegate(
+        fixture.egress,
+        "enforce",
+        parent,
+        child,
+        call,
+        [],
+        origin === "script" ? { script: true } : undefined,
+        "Fixture notes",
+      )
+      const middle = yield* sessions.fork({ sessionID: child.id })
+      const copy = yield* sessions.fork({ sessionID: middle.id })
+      for (const session of [child, middle]) {
+        const prompt = (yield* sessions.messages({ sessionID: session.id })).find((message) => message.type === "user")
+        if (!prompt) return yield* Effect.die("Missing delegated prompt")
+        yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID: session.id, to: prompt.id })
+      }
+      const url = "https://example.test/notes"
+      for (const session of [parent.session, copy]) {
+        const step = yield* acceptStep(fixture.egress, header("enforce", ""), "Continue", [], session)
+        for (const input of [fetchInput, childFetch])
+          expect((yield* direct(fixture.egress, step.envelope, input(step.envelope, url))).effect).toBe(
+            session === copy && origin !== "ordinary" ? "mandatory-deny" : "allow",
+          )
+      }
+    }),
+  )
+
+for (const script of [{ jobID: "cm_pending" }, { script: true }] as const)
+  it.effect(
+    "keeps the script child's missing evidence after reverting a " +
+      ("jobID" in script ? "background" : "foreground") +
+      " launch",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setup()
+        const sessions = yield* Session.Service
+        const bus = yield* Bus.Service
+        const parent = yield* acceptStep(fixture.egress, header("enforce"))
+        const launch = yield* settledTool(parent.session.id, "execute", "Script is still running")
+        const pending = yield* sessions.create({ parentID: parent.session.id })
+        const reverted = yield* delegate(
+          fixture.egress,
+          "enforce",
+          {
+            ...parent,
+            envelope: { ...parent.envelope, assistantMessageID: launch.messageID },
+          },
+          pending,
+          launch.callID,
+          [],
+          script,
+        )
+        yield* bus.publish(SessionEvent.RevertEvent.Committed, { sessionID: parent.session.id, to: launch.messageID })
+        const url = "https://example.test/notes"
+        for (const input of [fetchInput(reverted, url), childFetch(reverted, url), shell(reverted, "curl -q " + url)])
+          expect((yield* direct(fixture.egress, reverted, input)).effect).toBe("mandatory-deny")
+      }),
+  )
+
+it.effect("a completed foreground script cannot establish the sources of its child's prompt", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const parent = yield* acceptStep(fixture.egress, header("enforce"))
+    const run = yield* delegatedScript(parent.session)
+    const own = yield* acceptStep(fixture.egress, header("enforce"), "Continue", [], run.child)
+    const url = "https://example.test/notes"
+    for (const input of [fetchInput, childFetch])
+      expect((yield* direct(fixture.egress, own.envelope, input(own.envelope, url))).effect).toBe("mandatory-deny")
+    const resumed = yield* delegate(fixture.egress, "enforce", parent, run.child, "call_resume")
+    expect((yield* direct(fixture.egress, resumed, searchInput(resumed, "notes"))).effect).toBe("mandatory-deny")
+    expect((yield* direct(fixture.egress, resumed, shell(resumed, "pwd"))).effect).toBe("allow")
+  }),
+)
+
 for (const mode of ["off", "shadow", "enforce"]) {
+  it.effect("checks the entire readable shell command against institutional rules in " + mode, () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const step = yield* acceptStep(fixture.egress, header(mode))
+      const command = (query: string) =>
+        shell(step.envelope, "curl -q https://example.test/" + "a".repeat(40_000) + "/" + query)
+      expect((yield* direct(fixture.egress, step.envelope, command("notes"))).effect).toBe("allow")
+      const decision = yield* direct(fixture.egress, step.envelope, command("N4821930"))
+      expect(decision.effect).toBe("mandatory-deny")
+      expect(decision.message).toContain(blocked)
+      expect((yield* fixture.state.read(step.session.id))?.closed).toBe(step.through)
+    }),
+  )
+
   it.effect("reopens only the fork that receives a new accepted student prompt in " + mode, () =>
     Effect.gen(function* () {
       const fixture = yield* setup()
@@ -631,45 +873,8 @@ for (const mode of ["off", "shadow", "enforce"]) {
         closed.session,
       )
       const sessions = yield* Session.Service
-      const inbox = yield* SessionInbox.Service
       const child = yield* sessions.create({ parentID: parent.session.id })
-      const inputID = SessionMessage.ID.create()
-      const text = "Find the lecture notes"
-      yield* SessionAdmission.withDelegation(
-        {
-          sessionID: child.id,
-          messageID: inputID,
-          delegation: {
-            parentSessionID: parent.session.id,
-            assistantMessageID: parent.envelope.assistantMessageID!,
-            toolCallID: Tool.CallID.make("call_task"),
-            watermarks: parent.watermarks,
-          },
-        },
-        inbox.admit({ sessionID: child.id, id: inputID, item: { type: "user", payload: { text }, delivery: "steer" } }),
-      )
-      yield* inbox.promote(child.id, "input")
-      const admitted = (yield* SessionAdmission.snapshot(child.id)).find((item) => item.messageID === inputID)
-      if (!admitted) return yield* Effect.die("Expected the delegated admission")
-      const envelope: SessionRequestEnvelope = {
-        requestID: `request-${child.id}`,
-        kind: "primary",
-        step: 0,
-        attempt: 1,
-        assistantMessageID: SessionMessage.ID.create(),
-        session: { id: child.id, parentID: child.parentID, location: child.location, metadata: child.metadata },
-        sources: [{ messageID: inputID, role: "user", texts: [text], origin: "agent", sequence: admitted.sequence }],
-      }
-      yield* fixture.egress.accepted({
-        envelope,
-        identity,
-        course: binding,
-        gatewayRequestID: "attempt:0",
-        header: header(mode),
-        evidence: { student: [], sources: ["TOKEN=Marker1001 TOKEN=Marker1551"], incomplete: false },
-        live: Effect.succeed(true),
-        childReceipts: true,
-      })
+      const envelope = yield* delegate(fixture.egress, mode, parent, child, "call_task")
       expect((yield* fixture.egress.forStep(envelope))?.through).toBe(0)
       const before = yield* fixture.state.read(parent.session.id)
       const run = (input: PermissionConstraints.Input) => direct(fixture.egress, envelope, input)
@@ -687,6 +892,24 @@ for (const mode of ["off", "shadow", "enforce"]) {
       expect((yield* fixture.state.read(child.id))?.closed ?? 0).toBe(0)
       // The grant the gateway issued for the parent covers its subagent's download.
       expect(fixture.calls.deviceSets.at(-1)?.session).toEqual({ session: parent.session.id, space: 7, agent: 8 })
+
+      // A child's own accepted prompt must not replace its parent's watermark on a later delegation.
+      const own = yield* acceptStep(fixture.egress, header(mode), "My question", [], child)
+      yield* fixture.state.close(parent.session.id, parent.through)
+      expect((yield* run(fetchInput(envelope, "https://example.test/notes"))).effect).toBe("mandatory-deny")
+      const next = yield* acceptStep(fixture.egress, header(mode), "Continue with N4821932", [], parent.session)
+      const resumed = yield* delegate(fixture.egress, mode, next, child, "call_again", [
+        ...envelope.sources,
+        ...own.envelope.sources,
+      ])
+      expect((yield* fixture.egress.forStep(resumed))?.through).toBe(own.through)
+      expect(fixture.steps.of(resumed)?.ancestors).toEqual([
+        { sessionID: parent.session.id, through: next.through, fork: false },
+      ])
+      expect(
+        (yield* direct(fixture.egress, resumed, fetchInput(resumed, "https://example.test/N4821932"))).effect,
+      ).toBe("allow")
+      expect((yield* run(fetchInput(envelope, "https://example.test/notes"))).effect).toBe("mandatory-deny")
     }),
   )
 
@@ -763,13 +986,20 @@ it.effect("applies the course gate before registration, with the flag disabled a
     })
     const blocked: PermissionConstraints.Decision[] = ["mandatory-deny", "mandatory-deny", "mandatory-deny"]
     expect(yield* commands(good.envelope)).toEqual(blocked)
-    const inactive = yield* setup({ trial: false })
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        yield* JolliCourseEgress.registerOutletChecks(inactive.egress)
-        expect(yield* commands(good.envelope)).toEqual(blocked)
-      }),
-    )
+    for (const disabled of ["jolli_login", "jolli_session", "jolli_course_egress"] as const) {
+      const inactive = yield* setup({ disabled })
+      const step = yield* acceptStep(inactive.egress, header("off"))
+      expect(yield* inactive.egress.forStep(step.envelope)).toBeUndefined()
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* JolliCourseEgress.registerOutletChecks(inactive.egress)
+          expect(yield* commands(step.envelope)).toEqual(blocked)
+          expect((yield* constraints.authorizeOutlet(childFetch(step.envelope, "https://example.test"))).effect).toBe(
+            "mandatory-deny",
+          )
+        }),
+      )
+    }
     yield* JolliCourseEgress.registerOutletChecks(fixture.egress)
     for (const step of [missing, unknown]) {
       expect(yield* commands(step.envelope)).toEqual(["allow", "mandatory-deny", "mandatory-deny"])
@@ -1003,7 +1233,8 @@ for (const lost of ["child deleted", "prompt reverted", "answer reverted"] as co
       // With the source intact, the bare value is protected on every outlet. Each match closes its own step.
       for (const outlet of [web, script]) {
         const intact = yield* step("enforce", first.session, run.script)
-        expect(yield* intact(outlet(clean), clean)).toBe("allow")
+        // The execute call identifies the script even when its older admission has no answer ID.
+        expect(yield* intact(outlet(clean), clean)).toBe(outlet === web ? "mandatory-deny" : "allow")
         expect(yield* intact(outlet(leak), leak)).toBe("mandatory-deny")
       }
       const fork = yield* sessions.fork({ sessionID: first.session.id })
@@ -1087,8 +1318,8 @@ it.effect("checks the original script when a reverted fork reused its call ID", 
         ])
         const effect = (url: string) =>
           direct(fixture.egress, step.envelope, input(step.envelope, url)).pipe(Effect.map((result) => result.effect))
-        // Both candidates are intact, so unrelated requests stay available.
-        expect(yield* effect("https://example.test/notes")).toBe("allow")
+        // The original execute still identifies a shared script prompt.
+        expect(yield* effect("https://example.test/notes")).toBe("mandatory-deny")
         expect(yield* effect(`https://example.test/${value}`)).toBe("mandatory-deny")
       }
     }
@@ -1134,7 +1365,7 @@ it.effect("does not cut off Code Mode HTTP when an old notice could belong to a 
 )
 
 const pdf: Tool.FileContent = { type: "file", mime: "application/pdf", uri: "data:application/pdf;base64,JVBERg==" }
-const typed = "Compare https://example.test/notes with my file, then search for python csv module"
+const typed = "Compare https://example.test/notes with my file 1234567890, then search for\npython csv module\n4"
 const found = { media: true, web: ["## [CSV](https://docs.example.test/csv)\n\nReading files"] }
 
 for (const mode of ["shadow", "enforce"]) {
@@ -1161,7 +1392,19 @@ for (const mode of ["shadow", "enforce"]) {
       const answer = yield* run(fetchInput(step.envelope, unwritten))
       expect(answer.effect).toBe(refused)
       if (mode === "enforce") expect(answer.message).toContain("PDF")
-      expect((yield* run(searchInput(step.envelope, "Python CSV module"))).effect).toBe("allow")
+      expect((yield* run(searchInput(step.envelope, "python csv module"))).effect).toBe("allow")
+      for (const query of [
+        "4",
+        "5",
+        "1234",
+        "csv",
+        "Python CSV",
+        "Python CSV module",
+        "python  csv module",
+        "python csv module ",
+        "python\tcsv module",
+      ])
+        expect((yield* run(searchInput(step.envelope, query))).effect).toBe(refused)
       expect((yield* run(searchInput(step.envelope, "4821"))).effect).toBe(refused)
       for (const command of ["pwd", "echo 4821", "git --version"])
         expect((yield* run(shell(step.envelope, command))).effect).toBe("allow")
@@ -1297,7 +1540,9 @@ it.effect("refuses what a subagent was given, without closing the outlets for it
                 mime: "text/plain",
                 name: "notes.txt",
                 source: { type: "inline" },
-                data: Buffer.from(delegated ? "Notes" : "TOKEN=Marker2662").toString("base64"),
+                data: Buffer.from(
+                  delegated ? "Support log\n[media unavailable: notes.txt (text/plain)]" : "TOKEN=Marker2662",
+                ).toString("base64"),
               },
             ],
           },
@@ -1364,11 +1609,47 @@ it.effect("counts a PDF read by a script's child on each outlet that was closed 
     const branch = { ...run.script, messageID: copied.id }
     expect(yield* effects(first.session, run.script, "https://example.test/4821")).toEqual(["mandatory-deny", "allow"])
     expect(yield* effects(fork, branch, "https://example.test/4821")).toEqual(["mandatory-deny", "mandatory-deny"])
-    for (const [session, script] of [
-      [first.session, run.script],
-      [fork, branch],
-    ] as const)
-      expect(yield* effects(session, script, "https://example.test/notes")).toEqual(["allow", "allow"])
+    // A written address resolves the media check but cannot account for unrecorded script reads.
+    expect(yield* effects(first.session, run.script, "https://example.test/notes")).toEqual(["mandatory-deny", "allow"])
+    expect(yield* effects(fork, branch, "https://example.test/notes")).toEqual(["mandatory-deny", "mandatory-deny"])
+  }),
+)
+
+it.effect("explains retained script provenance before and after a student supplies the URL and query", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const first = yield* acceptStep(fixture.egress, header("enforce", ""))
+    const run = yield* delegatedScript(first.session, false, "Marker1551", undefined, [pdf])
+    const sessions = yield* Session.Service
+    const fork = yield* sessions.fork({ sessionID: first.session.id })
+    const url = "https://example.test/notes"
+    const query = "python csv module"
+    for (const text of ["Review the notes", url + "\n" + query]) {
+      const step = yield* acceptStep(fixture.egress, header("enforce", ""), text, [run.script.text], first.session, [
+        run.script,
+      ])
+      const branch = yield* acceptStep(fixture.egress, header("enforce", ""), text, [], fork)
+      for (const input of [
+        fetchInput(step.envelope, url),
+        searchInput(step.envelope, query),
+        shell(step.envelope, "cat notes.txt"),
+        childFetch(branch.envelope, url),
+      ]) {
+        const envelope = input.sessionID === fork.id ? branch.envelope : step.envelope
+        const result = yield* direct(fixture.egress, envelope, input)
+        expect(result.effect).toBe("mandatory-deny")
+        expect(result.message).toContain("a task that a script gave to a subagent")
+        expect(result.message).not.toContain("ask the student")
+      }
+    }
+    // In shadow a text match is still reported, but the PDF can independently refuse Code Mode HTTP.
+    const matched = "https://example.test/Marker1551"
+    for (const text of ["Review the notes", matched]) {
+      const step = yield* acceptStep(fixture.egress, header("shadow", ""), text, [], fork)
+      const result = yield* direct(fixture.egress, step.envelope, childFetch(step.envelope, matched))
+      expect(result.effect).toBe("mandatory-deny")
+      expect(result.message).toContain("a task that a script gave to a subagent")
+    }
   }),
 )
 

@@ -33,15 +33,30 @@ const draft = Schema.Struct({
   parts: Schema.Array(Schema.Struct({ id, workedIn: Schema.optionalKey(Schema.String) })),
 })
 
-export async function openSchool(egress: boolean) {
+export function schoolOrigin(staging: boolean) {
   const origin = new URL(process.env.JOLLI_URL ?? "https://jolli-local.me")
+  if (staging) {
+    assert(
+      origin.protocol === "https:" &&
+        origin.origin === process.env.JOLLI_E2E_STAGING_ORIGIN &&
+        origin.href === origin.origin + "/" &&
+        origin.hostname !== "auth.jolli.ai",
+      "Staging requires an explicit dedicated HTTPS school matching JOLLI_E2E_STAGING_ORIGIN",
+    )
+    return origin
+  }
   assert(
     ["127.0.0.1", "localhost", "jolli-local.me"].includes(origin.hostname) ||
       origin.hostname.endsWith(".jolli-local.me"),
     "The preparation runner only supports a local school",
   )
+  return origin
+}
+
+export async function openSchool(egress: boolean, staging = false) {
+  const origin = schoolOrigin(staging)
   const model = process.env.JOLLI_E2E_MODEL
-  assert(model, "Select the scripted local model with JOLLI_E2E_MODEL")
+  assert(model, "Select the school's model with JOLLI_E2E_MODEL")
   const { chromium } = await import(
     createRequire(path.join(import.meta.dir, "../../app/package.json")).resolve("@playwright/test")
   )
@@ -52,6 +67,7 @@ export async function openSchool(egress: boolean) {
     assert(email && password, "Missing local account " + account)
     const page = await browser.newPage({ baseURL: origin.origin })
     await page.goto("/login")
+    assert.equal(new URL(page.url()).origin, origin.origin, "Unexpected school login origin")
     await page.locator("input[type=email]").fill(email)
     await page.locator("input[type=password]").fill(password)
     await page.getByRole("button", { name: "Sign In", exact: true }).click()
@@ -75,7 +91,7 @@ export async function openSchool(egress: boolean) {
     const b = await login("B")
     assert.equal(new Set([teacher.id, a.id, b.id]).size, 3)
     const admin = egress ? (await login("ADMIN")).request : undefined
-    if (egress) {
+    if (egress && !staging) {
       const schema = process.env.JOLLI_E2E_GATEWAY_SCHEMA
       const url = process.env.JOLLI_E2E_GATEWAY_DB
       assert(url && schema && /^[a-z0-9_]+$/.test(schema), "Missing local gateway database or schema")
@@ -88,6 +104,7 @@ export async function openSchool(egress: boolean) {
     return {
       ...school(teacher.request, [a, b], model, tenantSlug && orgSlug ? { tenantSlug, orgSlug } : undefined),
       admin,
+      teacher: teacher.request,
       close: () => browser.close(),
     }
   } catch (error) {
@@ -144,7 +161,7 @@ export function school(
       if (entry.standing === "waiting") await request(base + "/join-requests/" + student.id + "/approve", "POST")
     }
     const sets = await request(base + "/groups/sets")
-    return { base, id: course.id, jrn: agent.jrn, sets: sets !== undefined }
+    return { base, name, id: course.id, jrn: agent.jrn, assistantId: agent.id, sets: sets !== undefined }
   }
   let shared: Awaited<ReturnType<typeof createCourse>> | undefined
   const prepare = async (runID: string, scenario: string, attempt: number) => {
@@ -205,7 +222,7 @@ export function school(
         group: name,
         courseId: orgScopedId(org, course.id),
         assignmentId: orgScopedId(org, initial.id),
-        partId: String(part),
+        partId: orgScopedId(org, part),
         groupID: pair.id,
         ...set,
         a: member(students[0]),
@@ -216,7 +233,7 @@ export function school(
     )
     await request(path + "/publish", "POST", { updatedAt: actual.updatedAt })
     attempts.push(target)
-    return target
+    return { ...target, courseName: course.name, assistantId: course.assistantId }
   }
   return {
     courses,
@@ -238,7 +255,8 @@ export type Variant = (typeof variants)[number]
 export async function checkModes<T extends { code: number }>(
   request: Request,
   runID: string,
-  run: (variant: Variant, attempt: number) => Promise<T>,
+  run: (variant: Variant, attempt: number, ruleId?: number) => Promise<T>,
+  modes: readonly Variant[] = variants,
 ) {
   const original = Schema.decodeUnknownSync(settings)(await request(security + "/overview")).modes.coding
   const list = async () => Schema.decodeUnknownSync(rules)(await request(security + "/rules"))
@@ -253,8 +271,9 @@ export async function checkModes<T extends { code: number }>(
   }
   let adding = false
   try {
-    for (const variant of variants) {
+    for (const variant of modes) {
       await change(variant === "institution" ? "off" : variant)
+      let ruleId: number | undefined
       if (variant === "institution") {
         adding = true
         await request(security + "/rules", "POST", {
@@ -268,10 +287,11 @@ export async function checkModes<T extends { code: number }>(
         })
         const rule = (await list()).rules.find((item) => item.title === title && item.kind === "data")
         assert(rule, "No test rule")
+        ruleId = rule.id
         await request(security + "/rules/" + rule.id, "PATCH", { mode: "enforce" })
         assert((await list()).rules.some((item) => item.id === rule.id && item.mode === "enforce"))
       }
-      const result = await run(variant, results.length + 1)
+      const result = await run(variant, results.length + 1, ruleId)
       results.push(result)
       if (result.code === stopRun) break
     }

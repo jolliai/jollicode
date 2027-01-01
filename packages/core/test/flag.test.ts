@@ -34,16 +34,16 @@ const document = (experimental?: ConstructorParameters<typeof ConfigExperimental
 // Opt-in-only flags stay off for build defaults and both wildcards.
 const every = (
   state: Flag.State,
-  opencode_api: Flag.State = { enabled: false, source: "default" },
+  localOnly: Flag.State = { enabled: false, source: "default" },
 ): Record<Flag.Key, Flag.State> => ({
   ...Record.map(ConfigFlag.registry, () => state),
   same_user_isolation: { enabled: false, source: "default" },
   todo: { enabled: false, source: "default" },
   jolli_session: { enabled: false, source: "default" },
-  jolli_course_egress: { enabled: false, source: "default" },
   jolli_group_chat: { enabled: false, source: "default" },
   jolli_coaching: { enabled: false, source: "default" },
-  opencode_api,
+  opencode_api: localOnly,
+  jolli_course_egress: localOnly,
 })
 
 describe("Flag.resolve", () => {
@@ -76,20 +76,18 @@ describe("Flag.resolve", () => {
     },
   )
 
-  test("opencode_api defaults to on in local and dev builds and stays unavailable in releases", () => {
-    const resolve = (channel: string, overrides?: string, experimental?: { opencode_api?: boolean }) =>
-      Flag.resolve({ entries: experimental ? [document(experimental)] : [], channel, overrides }).opencode_api
+  test.each(["opencode_api", "jolli_course_egress"] as const)("%s is available only in local and dev builds", (key) => {
+    const resolve = (channel: string, overrides?: string, configured?: boolean) =>
+      Flag.resolve({ entries: configured === undefined ? [] : [document({ [key]: configured })], channel, overrides })[
+        key
+      ]
     expect(resolve("local")).toEqual({ enabled: true, source: "default" })
     expect(resolve("dev")).toEqual({ enabled: true, source: "default" })
     expect(resolve("dev", "all")).toEqual({ enabled: true, source: "env" })
-    expect(resolve("dev", "-opencode_api")).toEqual({ enabled: false, source: "env" })
-    expect(resolve("dev", undefined, { opencode_api: false })).toEqual({ enabled: false, source: "config" })
+    expect(resolve("dev", "-" + key)).toEqual({ enabled: false, source: "env" })
+    expect(resolve("dev", undefined, false)).toEqual({ enabled: false, source: "config" })
     for (const channel of ["beta", "latest", "my-branch", "unknown"])
-      expect([
-        resolve(channel),
-        resolve(channel, "opencode_api"),
-        resolve(channel, undefined, { opencode_api: true }),
-      ]).toEqual([
+      expect([resolve(channel), resolve(channel, key), resolve(channel, undefined, true)]).toEqual([
         { enabled: false, source: "default" },
         { enabled: false, source: "default" },
         { enabled: false, source: "default" },

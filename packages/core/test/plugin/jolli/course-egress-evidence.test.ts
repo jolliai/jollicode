@@ -299,9 +299,16 @@ test("recognizes an address only as it was written, whatever surrounds it", () =
     ["https://example.test/a#part", "See https://example.test/a"],
     ["https://example.test/", "Open https://example.test"],
     ["https://example.test", "Open https://example.test/"],
+    ["https://example.test/?q=notes", "Open https://example.test?q=notes"],
+    ["https://Example.test:443/notes", "Open https://Example.test:443/notes"],
     ["https://example.test/排序", "Read https://example.test/排序"],
     ["https://example.test/%E6%8E%92%E5%BA%8F", "Read https://example.test/排序"],
     ["https://example.test/a_(b)", "[Page](https://example.test/a_(b))"],
+    ["https://example.test/排序算法", "https://example.test/排序算法"],
+    ["https://example.test/排序算法", "请看[课件](https://example.test/排序算法)！"],
+    ["https://example.test/a_(b)", "请看[课件](https://example.test/a_(b))？"],
+    ["https://example.test/notes", 'Read "https://example.test/notes"'],
+    ["https://example.test/notes", "请阅读[课件](https://example.test/notes)并总结。"],
     // Any spelling the student used stays available, as does the form a browser would send.
     ["https://例子.中国/a", "Open https://例子.中国/a"],
     ["https://xn--fsqu00a.xn--fiqs8s/a", "Open https://例子.中国/a"],
@@ -348,6 +355,14 @@ test("recognizes an address only as it was written, whatever surrounds it", () =
     ["https://example.test/a", "See https://example.test/a/4821"],
     ["https://example.test/a", "See https://example.test/a.4821"],
     ["https://example.test/a", "See https://example.test/a-4821"],
+    ["https://example.test/排", "https://example.test/排序算法"],
+    ["https://example.test/", "https://example.test/课程?id=9"],
+    ["https://example.test/A_(b", "https://example.test/A_(b)_c"],
+    ["https://example.test/A_(b", "https://example.test/A_(b)"],
+    ["https://example.test/A_(b", "[Page](https://example.test/A_(b))"],
+    ["https://example.test/A_(b", "请看[课件](https://example.test/A_(b)！)"],
+    ["https://example.test/a", "https://example.test/a|b"],
+    ["https://example.test/a", 'https://example.test/a"b'],
     ["https://example.test/", "See https://example.test/a"],
     ["http://example.test/a", "See https://example.test/a"],
     ["https://4821.example.test/", "See https://example.test/"],
@@ -376,22 +391,36 @@ test("recognizes an address only as it was written, whatever surrounds it", () =
   ])
     expect([url, text, known(url, text)]).toEqual([url, text, false])
   expect(known("https://example.test/a", "Search for it", ["## [A](https://example.test/a)\n\nText"])).toBe(true)
+  expect(known("https://example.test/排", "Search for it", ["## [A](https://example.test/排序算法)"])).toBe(false)
+  const original = "https://Example.test:443?q=notes"
+  const written = { student: [original], web: [] }
+  const request = (url: string) =>
+    outletPayload({
+      ...outlet,
+      resources: [original],
+      execution: { type: "fetch", method: "GET", url: new Request(url).url, headers: [], codeModeHTTP: true },
+    })!
+  expect(alreadyWritten(request(original), written)).toBe(true)
+  expect(alreadyWritten(request(original + "2"), written)).toBe(false)
 })
 
 test("remembers a tool's file that a request no longer sends", () => {
-  const file = (mime: string, size: number) =>
+  const file = (mime: string, size: number, name?: string) =>
     Message.tool({
       id: mime + size,
       name: "read",
-      result: { type: "content", value: [{ type: "file", mime, uri: `data:${mime};base64,${"A".repeat(size)}` }] },
+      result: {
+        type: "content",
+        value: [{ type: "file", mime, name, uri: `data:${mime};base64,${"A".repeat(size)}` }],
+      },
     })
   const capabilities = { tools: true, input: ["text", "image"], output: ["text"] }
-  const evidence = (messages: ReturnType<typeof file>[]) =>
+  const evidence = (messages: ReturnType<typeof file>[], input = capabilities.input) =>
     requestEvidence(
       "google",
       { contents: [] },
       declared,
-      SessionModelRequest.boundImages(SessionModelRequest.unsupportedParts(messages, capabilities)),
+      SessionModelRequest.boundImages(SessionModelRequest.unsupportedParts(messages, { ...capabilities, input })),
     )
   const megabytes = 1024 * 1024
   // The oldest image makes room for the newest one.
@@ -408,19 +437,17 @@ test("remembers a tool's file that a request no longer sends", () => {
   expect(evidence([missing])).toMatchObject({ media: false, removedMedia: true })
   // The session's model changed to one that cannot read PDFs.
   expect(evidence([file("application/pdf", 8)])).toMatchObject({ media: false, removedMedia: true })
+  for (const mime of ["application/pdf", "image/png"])
+    expect(evidence([file(mime, 8, "lecture\nnotes")], ["text"])).toMatchObject({ media: false, removedMedia: true })
 })
 
-test("cannot check what a lost text attachment said, unlike an attached image", () => {
-  // OpenAI-compatible requests join the prompt and its attachments into one text.
-  const lost = (mime: string) => SessionRemovedMedia.unavailable(mime, "notes")
-  const attached = (mime: string, typed = "Read my notes") =>
-    requestEvidence("openai-compatible", { messages: [] }, declared, [
-      Message.user([Message.text(typed), Message.text(`\n\nAttached file: notes\n\n${lost(mime)}`)]),
-    ])
-  expect(attached("text/plain")).toMatchObject({ untraced: true })
-  expect(attached("image/png")).toMatchObject({ untraced: false })
-  // Quoting the stand-in is no lost attachment.
-  expect(attached("image/png", `Why ${lost("text/plain")}`)).toMatchObject({ untraced: false })
+test("only native attachment loss, not identical log text, leaves a request untraced", () => {
+  const agent = [`Attached file: notes\n\n${SessionRemovedMedia.unavailable("text/plain", "notes")}`]
+  for (const lostAttachment of [false, true])
+    expect(requestEvidence("openai", { input: [] }, { ...declared, agent, lostAttachment })).toMatchObject({
+      untraced: lostAttachment,
+    })
+  expect(requestEvidence("openai", { input: [] }, { ...declared, agent })?.untraced).toBe(false)
 })
 
 test("reads an instructions update whatever role the protocol gives it", () => {

@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import path from "node:path"
 
 export const stopRun = 86
+export const unverified = 87
 const id = Schema.Int.check(Schema.isGreaterThan(0))
 const member = Schema.Struct({ id, name: Schema.NonEmptyString })
 const target = Schema.Struct({
@@ -133,7 +134,7 @@ export async function runCases<Item extends { id: string; scenario: string }>(
     stopped = result.code === stopRun
     results.push({
       ...info,
-      outcome: result.code === 0 ? "passed" : "failed",
+      outcome: result.code === 0 ? "passed" : result.code === unverified ? "unverified" : "failed",
       seconds: Math.round((performance.now() - started) / 100) / 10,
       checks: result.checks,
       skipped: result.skipped,

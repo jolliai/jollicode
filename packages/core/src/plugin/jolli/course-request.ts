@@ -34,7 +34,7 @@ import type { SessionStore } from "../../session/store.js"
 import { hashedJolliInputTextHeader, jolliInputTextHash } from "./coding-hash.js"
 import { delegatedInputs } from "./course-delegation.js"
 import { pendingSummary, recordPrompt } from "./course-egress-prompt.js"
-import { requestEvidence } from "./course-egress-evidence.js"
+import { isSubagentReport, requestEvidence } from "./course-egress-evidence.js"
 import { reportInputs } from "./course-egress-return.js"
 import type { JolliToolActivity } from "./tool-activity.js"
 import type { AccountIdentity } from "./gateway-auth.js"
@@ -158,7 +158,7 @@ function declarations(
 ) {
   const blocks: SessionRequestContext.CompactionText[] = []
   const studentBlocks = new Set<string>()
-  const agent: string[] = []
+  const agent: { text: string; parts?: string[] }[] = []
   const template: string[] = []
   const checkpoint = current.checkpoint
   const sources = SessionRequestContext.sources(current.envelope)
@@ -181,7 +181,7 @@ function declarations(
       if (media && wire[cursor] === "Attached media from tool result:") {
         const text = wire[cursor++]
         blocks.push({ text, student: [] })
-        agent.push(text)
+        agent.push({ text })
       }
       continue
     }
@@ -193,7 +193,7 @@ function declarations(
       if (wire[cursor] === wrapped) {
         cursor++
         blocks.push({ text: wrapped, student: [] })
-        agent.push(wrapped)
+        agent.push({ text: wrapped })
       }
       continue
     }
@@ -222,11 +222,9 @@ function declarations(
     const following = sources.slice(sourceIndex + 1)
     const end = following.findIndex((source) => source.role !== "system")
     const updates = following.slice(0, end < 0 ? following.length : end).filter((source) => source.texts.length > 0)
+    const instructions = updates.map((source) => systemUpdate(source.texts))
     const combined = TypedText.join(
-      [
-        TypedText.join(original.map((block) => ({ text: block.text, ranges: block.student }))),
-        ...updates.map((source) => systemUpdate(source.texts)),
-      ],
+      [TypedText.join(original.map((block) => ({ text: block.text, ranges: block.student }))), ...instructions],
       "\n",
     )
     const appended =
@@ -250,22 +248,27 @@ function declarations(
         template.push(block.text)
         continue
       }
-      agent.push(block.text)
+      // The header signs the encoded block. Verify the native report against its original text
+      // and scan each appended instruction separately, only after matching the entire wire block.
+      const report =
+        appended && source.origin === "agent" && source.texts.length === 1 && isSubagentReport(source.texts[0])
+      agent.push({ text: block.text, parts: report ? [source.texts[0], ...instructions] : undefined })
     }
   }
   // A hash common to both populations cannot safely declare the student's text as agent text.
-  if (cursor !== wire.length || agent.some((part) => studentBlocks.has(part))) return
+  if (cursor !== wire.length || agent.some((part) => studentBlocks.has(part.text))) return
   const studentHeader = inputDeclaration([...blocks, ...feedback])
   template.push(...feedback.flatMap((block) => TypedText.untyped({ text: block.text, ranges: block.student })))
-  const agentHeader = hashedJolliInputTextHeader(agent)
+  const agentHeader = hashedJolliInputTextHeader(agent.map((part) => part.text))
   if (studentHeader === tooMuchToDeclare || agentHeader.length > maxDeclarationLength) return tooMuchToDeclare
   if (!studentHeader) return
   return {
     student: [...blocks, ...feedback].flatMap((block) =>
       block.student.map(([start, end]) => block.text.slice(start, end)),
     ),
-    agent,
+    agent: agent.flatMap((part) => part.parts ?? part.text),
     template,
+    lostAttachment: current.lostAttachment,
     headers: { [JOLLI_INPUT_TEXT_HEADER]: studentHeader, [JOLLI_AGENT_TEXT_HEADER]: agentHeader },
   }
 }

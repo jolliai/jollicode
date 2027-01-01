@@ -6,6 +6,7 @@
 //   bun script/jolli-v2-e2e.ts --mode=local --prepare --cases=E05-A [--backend-repo=<jolliedu checkout>]
 //   bun script/jolli-v2-e2e.ts --mode=local --run-id=<id> --targets=<manifest.json> --cases=E10-A,E11-A [--binary=<CLI>] [--backend-repo=<jolliedu checkout>]
 //   bun script/jolli-v2-e2e.ts --mode=fixture --cases=E14  # fixed regression set, including shared cases
+//   bun script/jolli-v2-e2e.ts --mode=staging --prepare --cases=E05-A,E11-A,E11-B2,E15-A
 //   bun script/jolli-v2-e2e.ts --mode=local --cases=E14-D --desktop=<Linux packaged executable>
 //   Add --expect-sha=<full integration SHA> to require a clean matching checkout before and after the run, with no skips.
 //   With --expect-sha, use an output directory outside the checkout or ignored by Git.
@@ -14,11 +15,14 @@
 // `fixture` runs the compiled-product smokes over this machine's TLS fixture gateway: deterministic, no account.
 // `local` runs the real-backend cases against a full Jolli backend at JOLLI_URL. Accounts come only from the
 // environment. --prepare creates disposable coursework. E11-B, E11-B2 and E15-A actually submit it.
-// Use a dedicated local school. E05-A temporarily changes institution-wide policy. See specs/v2/jolli-session.md.
-import { checkOutput } from "./jolli-v2-regression"
-import { openSchool, checkModes, type Variant } from "./jolli-e2e-school"
-import { runCases, manifest, readTarget, stopRun } from "./jolli-e2e-target"
+// Use a dedicated local school. E05-A and E15-A temporarily change institution-wide policy. See specs/v2/jolli-session.md.
+import { openSchool, schoolOrigin, checkModes, type Variant } from "./jolli-e2e-school"
+import { runCases, manifest, readTarget, stopRun, unverified } from "./jolli-e2e-target"
+import { beginEvidence, deploymentVersion, verifySubmission, type EvidenceResult } from "./jolli-staging-evidence"
+import { readObservation, stagingTools, type Probe } from "./jolli-e2e-probe"
+import assert from "node:assert/strict"
 import { Option, Schema } from "effect"
+import { checkOutput } from "./jolli-v2-regression"
 import { Brand } from "@opencode/util/brand"
 import { createHash } from "node:crypto"
 import { mkdir } from "node:fs/promises"
@@ -55,6 +59,13 @@ const CASES: readonly Case[] = [
     scenario: "course egress guard on live outlets",
     script: "jolli-auth-smoke.ts",
     args: ["--course-egress"],
+  },
+  {
+    id: "E05-F",
+    mode: "fixture",
+    scenario: "four outlets across three policies and three scan results with full Code Mode on and off",
+    script: "jolli-auth-smoke.ts",
+    args: ["--course-egress-matrix"],
   },
   {
     id: "E06-F",
@@ -111,6 +122,20 @@ const CASES: readonly Case[] = [
     scenario: "OAuth refresh, course file permissions, project I/O and continued history after restart",
     script: "jolli-auth-smoke.ts",
     args: ["--course-regression"],
+  },
+  {
+    id: "E16-F",
+    mode: "fixture",
+    scenario: "compiled CLI project trust, approval, changed fingerprint, non-interactive use and revocation",
+    script: "jolli-trust-smoke.ts",
+    args: ["--case=E16-F"],
+  },
+  {
+    id: "E17-F",
+    mode: "fixture",
+    scenario: "helper lookup, dependency scripts, shell startup and environment file links",
+    script: "jolli-trust-smoke.ts",
+    args: ["--case=E17-F"],
   },
   {
     id: "E14-A",
@@ -231,6 +256,10 @@ const CASES: readonly Case[] = [
 
 /** Scenarios the plan names for these modes that no case here proves yet; listed so a report never implies them. */
 const UNCOVERED = {
+  staging: [
+    "Code Mode child receipts, database activity and outage recovery require local backend verification",
+    "Strict builds on auth.jolli.ai and packaged Desktop require separate acceptance",
+  ],
   fixture: [
     "jolli-lifecycle-smoke (two processes racing one refresh): obsolete since stage 9A, where one service owns a database",
   ],
@@ -242,7 +271,8 @@ const UNCOVERED = {
 
 const argument = (name: string) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3)
 const mode = argument("mode") ?? "fixture"
-if (mode !== "local" && mode !== "fixture") throw new Error(`Unknown mode: ${mode}`)
+const staging = mode === "staging"
+if (!staging && mode !== "local" && mode !== "fixture") throw new Error(`Unknown mode: ${mode}`)
 // The other cases own logout and non-course sessions, assignments, Sources, and reader grants respectively.
 const regression = mode === "fixture" ? ["E01-F", "E06-F", "E08-F", "E10-F", "E14-F"] : ["E14-A", "E14-B", "E14-D"]
 const wanted = argument("cases")
@@ -264,12 +294,15 @@ const expected = argument("expect-sha")
 const checkout = await revision()
 checkRevision(checkout)
 const runID =
-  (mode === "local" ? argument("run-id") : undefined) ??
+  (mode !== "fixture" ? argument("run-id") : undefined) ??
   `${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}-${crypto.randomUUID().slice(0, 8)}`
 if (!/^[a-z0-9_-]{1,100}$/i.test(runID)) throw new Error("Invalid test run ID")
 const out = path.resolve(argument("out") ?? path.join(os.tmpdir(), `jolli-v2-e2e-${runID}`))
-const cases = CASES.filter((item) => item.mode === mode && (!wanted || wanted.includes(item.id)))
-const unknown = (wanted ?? []).filter((id) => !CASES.some((item) => item.id === id && item.mode === mode))
+const available = staging
+  ? ["E05-A", "E11-A", "E11-B2", "E15-A"].flatMap((id) => CASES.filter((item) => item.id === id))
+  : CASES.filter((item) => item.mode === mode)
+const cases = available.filter((item) => !wanted || wanted.includes(item.id))
+const unknown = (wanted ?? []).filter((id) => !available.some((item) => item.id === id))
 
 if (!(await Bun.file(binary).exists())) throw new Error(`Missing compiled CLI at ${binary}; run bun run build --single`)
 
@@ -277,7 +310,11 @@ if (unknown.length) throw new Error(`Unknown ${mode} cases: ${unknown.join(", ")
 
 if (expected !== undefined) await checkOutput(root, out, cases)
 
-if (mode === "local") requireAccounts()
+if (staging) {
+  assert(process.argv.includes("--prepare"), "Staging requires --prepare and a dedicated test institution")
+  schoolOrigin(true)
+}
+if (mode !== "fixture") requireAccounts()
 
 await mkdir(out, { recursive: true })
 
@@ -294,8 +331,10 @@ const identity = {
         asar: await digest(path.join(path.dirname(desktop), "resources/app.asar")),
       }
     : undefined,
-  backend:
-    mode === "local"
+  model: staging ? process.env.JOLLI_E2E_MODEL : undefined,
+  backend: staging
+    ? { url: schoolOrigin(true).origin, sha: "unverified" }
+    : mode === "local"
       ? {
           url: process.env.JOLLI_URL ?? "https://jolli-local.me",
           sha: argument("backend-repo")
@@ -325,25 +364,58 @@ const targets: Record<string, unknown> =
         () => ({}),
       )
     : {}
-const prepare = mode === "local" && process.argv.includes("--prepare")
+const prepare = mode !== "fixture" && process.argv.includes("--prepare")
 if (prepare && file) throw new Error("Choose either --prepare or --targets")
 let school: Awaited<ReturnType<typeof openSchool>> | undefined
 const used = new Set<string>()
+const observations: ReturnType<typeof readObservation>[] = []
+const evidence: EvidenceResult[] = []
+const submissions: Awaited<ReturnType<typeof verifySubmission>>[] = []
+const deployment = { invalid: false }
+async function checkDeployment() {
+  if (!staging || !school) return
+  try {
+    const sha = identity.backend.sha
+    identity.backend.sha = await deploymentVersion(school.teacher, sha === "unverified" ? undefined : sha)
+  } catch (error) {
+    deployment.invalid = true
+    throw error
+  }
+}
 const results = await runCases(cases, async (item) => {
   const environment: NodeJS.ProcessEnv = caseEnvironment()
   delete environment.JOLLI_E2E_TARGET
   delete environment.JOLLI_E2E_VARIANT
+  delete environment.JOLLI_E2E_PROBE
+  if (staging) {
+    delete environment.JOLLI_E2E_GATEWAY_DB
+    delete environment.JOLLI_E2E_GATEWAY_SCHEMA
+    delete environment.JOLLI_E2E_BACKEND_LOG
+  }
   for (const name of ["TEACHER", "ADMIN"]) {
     delete environment["JOLLI_E2E_" + name + "_EMAIL"]
     delete environment["JOLLI_E2E_" + name + "_PASSWORD"]
   }
-  const execute = () =>
-    run(["bun", path.join(import.meta.dir, item.script), `--binary=${binary}`, ...item.args], {
-      cwd: path.join(import.meta.dir, ".."),
-      env: environment,
-    })
-  const attempt = async (variant?: Variant, index = 1) => {
-    const value = school ? await school.prepare(runID, item.id, index) : readTarget(targets[item.id], runID, item.id)
+  const execute = (...extra: string[]) =>
+    run(
+      [
+        "bun",
+        path.join(import.meta.dir, item.script),
+        `--binary=${binary}`,
+        ...item.args,
+        ...(staging ? ["--staging"] : []),
+        ...(mode !== "fixture" && process.argv.includes("--minimal-codemode") ? ["--minimal-codemode"] : []),
+        ...extra,
+      ],
+      {
+        cwd: path.join(import.meta.dir, ".."),
+        env: environment,
+      },
+    )
+  const attempt = async (variant?: Variant, index = 1, ruleId?: number, probe?: Probe) => {
+    await checkDeployment()
+    const prepared = await school?.prepare(runID, item.id, index)
+    const value = prepared ?? readTarget(targets[item.id], runID, item.id)
     if (variant) environment.JOLLI_E2E_VARIANT = variant
     const keys = [
       ["assignment", value.courseId, value.assignmentId],
@@ -354,20 +426,74 @@ const results = await runCases(cases, async (item) => {
     keys.forEach((key) => used.add(key))
     environment.JOLLI_E2E_RUN_ID = runID
     environment.JOLLI_E2E_TARGET = JSON.stringify(value)
-    return execute()
+    if (probe) environment.JOLLI_E2E_PROBE = probe
+    const snapshot = await (async () => {
+      if (!probe || probe === "fetch" || probe === "provider" || !variant || variant === "shadow") return
+      assert(school?.admin && prepared)
+      return beginEvidence(school.admin, {
+        attempt: index,
+        userId: value.a.id,
+        courseName: prepared.courseName,
+        assistantId: prepared.assistantId,
+        tool: probe,
+        mode: variant === "institution" ? "off" : variant,
+        ruleId,
+        refusalKind: "refused",
+      })
+    })()
+    const result = await execute()
+    await checkDeployment()
+    if (!staging || !school || result.code === stopRun) return result
+    if (probe) {
+      const line = result.stdout.split("\n").find((line) => line.startsWith("OBSERVATION "))
+      if (!line && result.code) return result
+      const observed = readObservation(line?.slice("OBSERVATION ".length), index, probe, variant)
+      observations.push(observed)
+      const proof = await snapshot?.verify(observed)
+      if (proof) evidence.push(proof)
+      const status = observed.status === "passed" ? (proof?.status ?? observed.status) : observed.status
+      if (status !== "passed" && !result.code)
+        return {
+          ...result,
+          code: status === "failed" ? 1 : unverified,
+          stderr: result.stderr + "\n" + probe + " " + status,
+        }
+    }
+    if (!result.code && (item.id === "E11-B2" || item.id === "E15-A")) {
+      const session = result.stdout.match(/^SUBMITTED (ses_[a-zA-Z0-9_-]+)$/m)?.[1]
+      assert(session, "Missing submitted session")
+      submissions.push(await verifySubmission(school.teacher, value, session))
+    }
+    return result
   }
   const result = await (async () => {
+    if (item.id === "E05-F") return combine([await execute(), await execute("--minimal-codemode")])
     if (item.script !== "jolli-v2-e2e-local.ts" || item.id.startsWith("E14-")) return execute()
     try {
-      if (prepare) school ??= await openSchool(cases.some((item) => item.id === "E05-A"))
-      if (item.id !== "E05-A") return await attempt()
-      if (!school?.admin) throw new Error("E05-A requires --prepare and the dedicated local school's administrator")
-      const runs = await checkModes(school.admin, runID, attempt)
-      return {
-        code: runs.some((run) => run.code === stopRun) ? stopRun : runs.some((run) => run.code !== 0) ? 1 : 0,
-        stdout: runs.map((run) => run.stdout).join("\n"),
-        stderr: runs.map((run) => run.stderr).join("\n"),
-      }
+      const needsModes = (id: string) => id === "E05-A" || id === "E15-A"
+      if (prepare)
+        school ??= await openSchool(
+          cases.some((item) => needsModes(item.id)),
+          staging,
+        )
+      await checkDeployment()
+      if (!needsModes(item.id)) return await attempt()
+      if (!school?.admin) throw new Error(item.id + " requires --prepare and the dedicated school's administrator")
+      if (item.id === "E15-A") return combine(await checkModes(school.admin, runID, attempt, ["enforce"]))
+      if (!staging) return combine(await checkModes(school.admin, runID, attempt))
+      let index = 0
+      return combine(
+        await checkModes(school.admin, runID, async (variant, _, ruleId) => {
+          const runs = []
+          for (const tool of stagingTools) {
+            if (tool === "provider" && variant !== "shadow") continue
+            const result = await attempt(variant, ++index, ruleId, tool)
+            runs.push(result)
+            if (result.code === stopRun) break
+          }
+          return combine(runs)
+        }),
+      )
     } catch (error) {
       const reason =
         error instanceof Error && error.name !== "SchemaError"
@@ -393,10 +519,12 @@ const results = await runCases(cases, async (item) => {
   }
 })
 
+if (staging && school && !deployment.invalid) await checkDeployment().catch(() => undefined)
 const end = await revision()
 const courses = school?.courses ?? []
 const report = {
   ...identity,
+  staging: staging ? { ...deployment, observations, evidence, submissions } : undefined,
   end,
   courses,
   assignments: school?.attempts.map((item) => ({
@@ -423,10 +551,24 @@ try {
     console.error("Skipped checks block the integration run")
     process.exitCode = 1
   }
-  if (results.some((result) => result.outcome !== "passed")) process.exitCode = 1
+  if (deployment.invalid || results.some((result) => result.outcome !== "passed")) process.exitCode = 1
   else if (school && results.every((result) => result.skipped.length === 0)) await school.cleanup()
 } finally {
   await school?.close()
+}
+
+function combine(runs: Awaited<ReturnType<typeof run>>[]) {
+  return {
+    code: runs.some((run) => run.code === stopRun)
+      ? stopRun
+      : runs.some((run) => run.code !== 0 && run.code !== unverified)
+        ? 1
+        : runs.some((run) => run.code === unverified)
+          ? unverified
+          : 0,
+    stdout: runs.map((run) => run.stdout).join("\n"),
+    stderr: runs.map((run) => run.stderr).join("\n"),
+  }
 }
 
 function requireAccounts() {
@@ -534,6 +676,20 @@ function markdown(value: typeof report) {
       ? [`- Desktop: ${value.desktop.path}, sha256 ${value.desktop.sha256}, app.asar sha256 ${value.desktop.asar}`]
       : []),
     `- Backend: ${value.backend.url} @ ${value.backend.sha}`,
+    ...(value.staging
+      ? [
+          `- Model: ${value.model}`,
+          ...(value.staging.invalid ? ["- **INVALID RUN** Deployment changed or could not be verified."] : []),
+          ...value.staging.observations.map(
+            (item) =>
+              `- Attempt ${item.attempt} / ${item.variant} / ${item.tool} / ${item.model}: ${item.status}, ${item.calls} calls`,
+          ),
+          ...value.staging.evidence.map(
+            (item) =>
+              `- Attempt ${item.attempt}, event ${item.eventId ?? "unknown"}: ${item.status}, ${item.verdict ?? item.reason ?? "no verdict"} ${item.refusalKind ?? ""}`,
+          ),
+        ]
+      : []),
     `- Host: ${value.host}; ${value.startedAt} → ${value.finishedAt}`,
     "",
     "| Case | Scenario | Outcome | Time | Passed checks | Skipped checks | Log |",

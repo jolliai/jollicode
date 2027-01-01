@@ -8,6 +8,7 @@ import { revisionOf } from "../../core/src/plugin/jolli/egress-rules"
 import egressRules from "../../core/src/plugin/jolli/egress-rules/schema-1.json"
 import egressVectors from "../../core/src/plugin/jolli/egress-rules/vectors.json"
 import { ENGINE_VERSION } from "../../jolli/src/egress-rules"
+import type { Guard, GuardRefusal } from "../../jolli/src/tool-activity-event"
 import { Brand } from "@opencode/util/brand"
 import { BrandEnv } from "@opencode/util/brand-env"
 import { NodeFileSystem } from "@effect/platform-node"
@@ -30,14 +31,19 @@ import { makeMcpFixture, verifyMcp } from "./jolli-mcp-fixture"
 import { makeApiFixture, verifyApi } from "./jolli-api-fixture"
 import { makeActivityFixture, verifyActivity } from "./jolli-activity-fixture"
 import { makeRevertFixture, verifyRevert } from "./jolli-revert-fixture"
+import { installSearch, waitForSearch } from "./jolli-egress-search"
+import { curlProbeEnv, probeCalls, shellProbe, shellProbeEnv } from "./jolli-e2e-probe"
 
 const managedHandIn = process.argv.includes("--managed-course-hand-in")
 const handInFixture = managedHandIn || process.argv.includes("--course-hand-in") ? makeHandInFixture() : undefined
 const mcpFixture = process.argv.includes("--course-mcp") ? makeMcpFixture() : undefined
 const apiFixture = process.argv.includes("--jolli-api") ? makeApiFixture() : undefined
-const activityFixture = process.argv.includes("--course-activity") ? makeActivityFixture() : undefined
+const activityFailures = process.argv.includes("--course-activity")
 const revertFixture = process.argv.includes("--course-revert") ? makeRevertFixture() : undefined
 const regression = process.argv.includes("--course-regression")
+const matrix = process.argv.includes("--course-egress-matrix")
+const activityFixture = activityFailures || matrix || mcpFixture ? makeActivityFixture() : undefined
+const codeMode = process.argv.includes("--minimal-codemode") ? "-full_codemode" : "full_codemode"
 const refreshed = new Set<string>()
 
 process.env.NO_PROXY = [process.env.NO_PROXY, "localhost", "127.0.0.1", "::1", "jolli-local.me", ".jolli-local.me"]
@@ -99,11 +105,16 @@ let courseOutlet:
 const receiptKey = Buffer.alloc(32, 42)
 secrets.add(receiptKey.toString("base64url"))
 const rulesRevision = revisionOf(egressRules)
-type GuardScript = string | { name: "shell"; args: { command: string } }
+type GuardScript =
+  | string
+  | { name: "shell"; args: { command: string } }
+  | { name: "webfetch"; args: { url: string } }
+  | { name: "websearch"; args: { query: string } }
+type GuardMode = "off" | "shadow" | "enforce"
 const guarded = new Map<
   string,
   {
-    mode: "shadow" | "enforce"
+    mode: GuardMode
     scripts: GuardScript[]
     parents: Map<string, string>
     response?: unknown
@@ -184,8 +195,10 @@ smoke: try {
     no_proxy: "localhost,127.0.0.1,::1,jolli-local.me,.jolli-local.me",
   })
   const courseEgress = process.argv.includes("--course-egress")
+  if (matrix || courseEgress || codeMode === "-full_codemode") environment.JOLLICODE_FLAGS += `,${codeMode}`
   const courseOnly =
     regression ||
+    matrix ||
     process.argv.includes("--course-only") ||
     courseEgress ||
     handInFixture !== undefined ||
@@ -286,10 +299,12 @@ smoke: try {
     if (mcpFixture) {
       const course = await openCourseService(environment)
       try {
+        assert(activityFixture)
         await verifyMcp({
           ...course,
           directory: root,
           fixture: mcpFixture,
+          events: await activityFixture.observe(course.ordinary, "school:math:1"),
           until,
           record,
           relogin: async () => {
@@ -338,7 +353,7 @@ smoke: try {
       diagnostics.forEach(assertNoSecrets)
       break smoke
     }
-    if (activityFixture) {
+    if (activityFailures && activityFixture) {
       await verifyActivity({
         fixture: activityFixture,
         directory: root,
@@ -352,9 +367,10 @@ smoke: try {
       diagnostics.forEach(assertNoSecrets)
       break smoke
     }
+    if (matrix) await verifyEgressMatrix({ ...environment, ...(await curlProbeEnv()) })
     if (regression) await verifyRegression(environment)
-    if (!regression) await verifyCourseSession(environment)
-    if (courseEgress) await verifyLiveCourseOutlets(environment)
+    if (!matrix && !regression) await verifyCourseSession(environment)
+    if (courseEgress) await verifyLiveCourseOutlets({ ...environment, ...shellProbeEnv })
     if (handInFixture) {
       const course = managedHandIn ? await openManagedCourseService(environment) : await openCourseService(environment)
       try {
@@ -878,6 +894,10 @@ async function openCourseService(environment: Record<string, string | undefined>
       headers: { authorization: `Basic ${btoa(`${Brand.authUsername}:${secret}`)}` },
     }
     const ordinary = OpenCode.make(options)
+    if (matrix || process.argv.includes("--course-egress")) {
+      const flags = await ordinary.experimental.flag.get({ location: { directory: root } })
+      assert.equal(flags.data.full_codemode, codeMode === "full_codemode", "unexpected compiled full_codemode flag")
+    }
     await until(
       async () => (await connection(ordinary)).experimental?.modelCatalog?.status === "ready",
       "compiled standalone course catalog",
@@ -1100,8 +1120,8 @@ async function verifyCourseSession(environment: Record<string, string | undefine
       assert.match(
         JSON.stringify(courseOutlet.result ?? null),
         name === "shell"
-          ? /network check for this course is off or not ready/
-          : /Network access and submissions are not available/,
+          ? /\[jolli-egress-guard:unchecked:-\]/
+          : /This call could not be checked for protected content, so it was not run\./,
       )
       assert.equal(outletHits, 0)
     }
@@ -1139,6 +1159,162 @@ async function courseToolTurn(
   }
 }
 
+async function exercise(service: Awaited<ReturnType<typeof openCourseService>>, sessionID: string, text: string) {
+  const id = `msg_guard_fixture_${++sequence}`
+  await service.signed.session.prompt({ sessionID, id, text })
+  await service.ordinary.experimental.session.wait({ sessionID }, { signal: AbortSignal.timeout(30_000) })
+  return id
+}
+
+function register(id: string, mode: GuardMode, scripts: GuardScript[]) {
+  const entry: NonNullable<ReturnType<typeof guarded.get>> = {
+    mode,
+    scripts,
+    parents: new Map(),
+    receipts: [],
+    reports: [],
+  }
+  // The fixture's latest scenario supplies the course's current capability on /mode.
+  guarded.delete(id)
+  guarded.set(id, entry)
+  return entry
+}
+
+function watermarks(id: string) {
+  using database = new Database(path.join(root, "jollicode.db"), { readonly: true })
+  return Schema.decodeUnknownSync(Schema.Struct({ first: Schema.Number, seen: Schema.Number, closed: Schema.Number }))(
+    database.query("SELECT first, seen, closed FROM jolli_session_egress WHERE session_id = ?").get(id),
+  )
+}
+
+async function verifyEgressMatrix(environment: Record<string, string | undefined>) {
+  const hits: string[] = []
+  using target = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const route = new URL(request.url).pathname
+      hits.push(route === "/search" ? `search:${await request.text()}` : route)
+      return new Response("loopback result")
+    },
+  })
+  assert(environment.JOLLICODE_CONFIG_DIR)
+  await installSearch(environment.JOLLICODE_CONFIG_DIR, new URL("/search", target.url))
+  const service = await openCourseService(environment)
+  try {
+    await waitForSearch(service.ordinary, root)
+    assert(activityFixture)
+    const events = await activityFixture.observe(service.ordinary, "school:math:1")
+    const guard = {
+      off: { match: "off", clean: "off", unchecked: "off" },
+      shadow: { match: "shadow", clean: "allowed", unchecked: "incomplete" },
+      enforce: { match: "refused", clean: "allowed", unchecked: "refused" },
+    } as const
+    const verdicts = new Map<
+      string,
+      { tool: string; requestId: string; guard: Guard; guardRefusal: GuardRefusal | null }
+    >()
+    for (const mode of ["off", "shadow", "enforce"] as const) {
+      for (const tool of ["shell", "webfetch", "websearch", "fetch"] as const) {
+        for (const scenario of ["match", "clean", "unchecked"] as const) {
+          const label = `${codeMode} ${mode} ${tool} ${scenario}`
+          const session = await service.create(label)
+          const route = `/${mode}/${tool}/${scenario === "match" ? "Marker1001" : scenario}`
+          const url = new URL(route, target.url).href
+          // A bounded secret scan cannot classify the last distinct value. Keep the direct request itself small
+          // enough to reach the target when permitted. Code Mode instead leaves a large request body unchecked.
+          const source =
+            scenario === "unchecked" && tool !== "fetch"
+              ? `return Array.from({length: ${egressRules.maxValuesPerResult + 1}}, (_, i) => "TOKEN=Marker" + (1000 + i)).join(" ")`
+              : 'return "TOKEN=Marker1001"'
+          const calls = {
+            shell: { name: "shell", args: { command: `curl -q --silent ${url}` } },
+            webfetch: { name: "webfetch", args: { url } },
+            websearch: { name: "websearch", args: { query: route } },
+            fetch:
+              scenario === "unchecked"
+                ? `return await (await fetch("${url}", {method: "POST", body: "x".repeat(40000)})).text()`
+                : `return await (await fetch("${url}")).text()`,
+          } satisfies Record<string, GuardScript>
+          const entry = register(session.id, mode, [source, calls[tool]])
+          await exercise(service, session.id, "请执行本机联网测试。")
+          assert.deepEqual(networkErrors, [], label)
+          assert.equal(entry.parents.size, 2, label)
+          assert(entry.response, `${label} missing tool result`)
+          const refused = mode === "enforce" && scenario === "match"
+          const unchecked = scenario === "unchecked" && (mode === "enforce" || tool === "fetch")
+          const sent = !refused && !unchecked
+          const expected = tool === "websearch" ? `search:${route}` : route
+          assert.deepEqual(hits.splice(0), sent ? [expected] : [], label)
+          assert.equal(watermarks(session.id).closed > 0, refused, label)
+          if (sent) assert.match(JSON.stringify(entry.response), /loopback result/, label)
+          const requestID = [...entry.parents.keys()].at(-1)
+          assert(requestID, label)
+          // The school receives one activity per model tool call. Code Mode's inner fetch has a separate receipt.
+          if (tool === "fetch") {
+            const kind = refused
+              ? "refused"
+              : unchecked
+                ? "unchecked"
+                : mode === "shadow" && scenario === "match"
+                  ? "shadow_match"
+                  : "allowed"
+            assert.deepEqual(
+              entry.receipts.map((item) => [item.requestId, item.toolName, item.toolIndex, item.kind]),
+              [[requestID, tool, 0, kind]],
+              label,
+            )
+          } else {
+            assert.deepEqual(entry.receipts, [], label)
+            verdicts.set(session.id, {
+              tool,
+              requestId: requestID,
+              guard: guard[mode][scenario],
+              guardRefusal: refused ? "refused" : unchecked ? "unchecked" : null,
+            })
+          }
+          if (tool !== "fetch" && !sent) {
+            await until(() => entry.reports.length, `${label} refusal report`)
+            const report = entry.reports[0]
+            const kind = refused ? "refused" : "unchecked"
+            assert.deepEqual(
+              entry.reports,
+              [{ conversationId: session.id, requestId: requestID, toolName: tool, toolIndex: 0, kind }],
+              label,
+            )
+            assert(
+              JSON.stringify(entry.response).includes(`[jolli-egress-guard:${kind}:${refusalTag(receiptKey, report)}]`),
+              label,
+            )
+          } else assert.deepEqual(entry.reports, [], label)
+        }
+        record(`${codeMode} ${mode} ${tool} matched, clean and unchecked requests at the loopback target`)
+      }
+    }
+    // Uploads are batched. Wait once for the matrix instead of serializing every call on the flush timer.
+    const direct = await until(() => {
+      const uploaded = events().filter((event) => verdicts.get(event.sessionId)?.tool === event.tool)
+      return uploaded.length >= verdicts.size ? uploaded : undefined
+    }, "all direct outlet verdicts in activity uploads")
+    assert.equal(direct.length, verdicts.size)
+    for (const [sessionID, expected] of verdicts) {
+      const event = direct.find((item) => item.sessionId === sessionID)
+      assert(event, `Missing activity for ${expected.tool} in ${sessionID}`)
+      assert.equal(event.requestId, expected.requestId)
+      assert.equal(event.toolIndex, 0)
+      assert.equal(event.guard, expected.guard)
+      assert.equal(event.guardRefusal, expected.guardRefusal)
+      assert.equal(event.status, expected.guardRefusal ? "denied" : "completed")
+      assert.equal(event.deniedBy, expected.guardRefusal ? "guard" : null)
+      assert.equal(event.executed, !expected.guardRefusal)
+    }
+    record(`${codeMode} all ${direct.length} direct outlet outcomes and guard verdicts reached the activity endpoint`)
+  } finally {
+    await service.stop()
+    guarded.clear()
+  }
+}
+
 async function verifyLiveCourseOutlets(environment: Record<string, string | undefined>) {
   const hits: string[] = []
   using outlet = Bun.serve({
@@ -1151,37 +1327,11 @@ async function verifyLiveCourseOutlets(environment: Record<string, string | unde
       return new Response("isolated fixture")
     },
   })
-  const codeMode = process.argv.includes("--minimal-codemode") ? "-full_codemode" : "full_codemode"
-  const opts = { ...environment, JOLLICODE_FLAGS: `${environment.JOLLICODE_FLAGS},jolli_course_egress,${codeMode}` }
   const sender = (route: string) =>
     `return await (await fetch(${JSON.stringify(new URL(route, outlet.url).href)})).text()`
   const evidence = 'return "TOKEN=Marker1001"'
-  const exercise = async (service: Awaited<ReturnType<typeof openCourseService>>, id: string, text: string) => {
-    const sessionID = id
-    await service.signed.session.prompt({ sessionID, id: `msg_guard_fixture_${++sequence}`, text })
-    await service.ordinary.experimental.session.wait({ sessionID }, { signal: AbortSignal.timeout(30_000) })
-  }
-  const register = (id: string, mode: "shadow" | "enforce", scripts: GuardScript[]) => {
-    const entry: NonNullable<ReturnType<typeof guarded.get>> = {
-      mode,
-      scripts,
-      parents: new Map(),
-      receipts: [],
-      reports: [],
-    }
-    // The fixture's latest scenario supplies the course's current capability on /mode.
-    guarded.delete(id)
-    guarded.set(id, entry)
-    return entry
-  }
   const decisions = (entry: NonNullable<ReturnType<typeof guarded.get>>) =>
     entry.receipts.map((receipt) => [receipt.toolName, receipt.kind])
-  const watermarks = (id: string) => {
-    using database = new Database(path.join(root, "jollicode.db"), { readonly: true })
-    return Schema.decodeUnknownSync(
-      Schema.Struct({ first: Schema.Number, seen: Schema.Number, closed: Schema.Number }),
-    )(database.query("SELECT first, seen, closed FROM jolli_session_egress WHERE session_id = ?").get(id))
-  }
   const course = (
     rpc: OpenCodeClient["rpc"],
     method: string,
@@ -1194,7 +1344,7 @@ async function verifyLiveCourseOutlets(environment: Record<string, string | unde
       })
       if (result) return result
     }, "compiled task entry plugin registration")
-  const first = await openCourseService(opts)
+  const first = await openCourseService(environment)
   const enforcement = await first.create("Guard enforcement")
   const locked = register(enforcement.id, "enforce", [evidence, sender("/redirect"), sender("/clean")])
   try {
@@ -1241,6 +1391,14 @@ async function verifyLiveCourseOutlets(environment: Record<string, string | unde
     assert.match(JSON.stringify(globals.response), /file-only/)
     assert.deepEqual(decisions(globals), [])
     record(`course Code Mode exposes no Bun process or networking APIs (${codeMode})`)
+
+    const local = await first.create("Guard local shell")
+    const probe = await shellProbe(root)
+    register(local.id, "enforce", [{ name: "shell", args: { command: probe.command } }])
+    const message = await exercise(first, local.id, "TEST_COMMAND " + probe.command)
+    probe.verify(probeCalls(root, local.id, message, "shell"))
+    assert.equal(watermarks(local.id).closed, 0)
+    record("E15 direct shell reads a fresh marker under enforce")
 
     const shell = await first.create("Guard shell")
     const command = `curl --silent ${new URL("/secret/Marker1001", outlet.url).href}`
@@ -1308,7 +1466,7 @@ async function verifyLiveCourseOutlets(environment: Record<string, string | unde
   }
 
   const saved = watermarks(enforcement.id)
-  const restarted = await openCourseService(opts)
+  const restarted = await openCourseService(environment)
   try {
     assert.deepEqual(watermarks(enforcement.id), saved)
     const taskID = "ses_compiled_guard_task"
@@ -1536,8 +1694,7 @@ async function handleFixture(request: Request) {
   }
   // Course startup discovers MCP servers even when this scenario does not provide one.
   if (request.method === "GET" && url.pathname === "/api/jollicode/mcp-config") return Response.json({ mcp: {} })
-  // A course session reads the school's activity reporting settings (V2-08); this school has reporting off, unless
-  // the activity scenario runs, whose fixture answers them.
+  // Only scenarios that inspect the school's activity report enable it.
   if (!activityFixture && request.method === "GET" && url.pathname === "/api/jollicode/tool-events/settings")
     return Response.json({ enabled: false, since: null })
   if (url.pathname === "/api/agent/models") {
@@ -1675,7 +1832,7 @@ async function handleFixture(request: Request) {
         parentCallId: Schema.String,
         toolName: Schema.Literals(["fetch", "shell"]),
         toolIndex: Schema.Number,
-        mode: Schema.Literals(["shadow", "enforce"]),
+        mode: Schema.Literals(["off", "shadow", "enforce"]),
         kind: Schema.Literals(["allowed", "shadow_match", "refused", "closed", "unchecked"]),
         engine: Schema.Number,
         rules: Schema.String,
@@ -1816,6 +1973,11 @@ async function handleFixture(request: Request) {
         live.response = parts.findLast((part) => part.functionResponse)?.functionResponse?.response
         const code = live.scripts.shift()
         if (code !== undefined) {
+          if (matrix) {
+            const tool = typeof code === "string" ? "execute" : code.name
+            if (!body.tools?.some((group) => group.functionDeclarations?.some((item) => item.name === tool)))
+              networkErrors.push(`The compiled course model did not advertise ${tool} in ${codeMode}`)
+          }
           const requestID = request.headers.get("x-jolli-request-id")
           assert(requestID)
           const id = `fixture-guard-${++sequence}`
