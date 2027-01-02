@@ -31,7 +31,7 @@ const post = Effect.fn("JolliOAuth.post")(function* (deployment: string, path: s
   const http = yield* HttpClient.HttpClient
   return yield* HttpClientRequest.post(new URL(path, tenant.origin).href).pipe(
     HttpClientRequest.setHeaders({
-      "user-agent": Brand.userAgent(),
+      "user-agent": yield* App.currentUserAgent,
       ...(tenant.tenantSlug ? { "x-tenant-slug": tenant.tenantSlug } : {}),
     }),
     HttpClientRequest.bodyJson(payload),
@@ -193,6 +193,7 @@ export const authorize = Effect.fn("JolliOAuth.authorize")(function* (app: App.I
       Effect.flatMap((value) =>
         Clock.currentTimeMillis.pipe(Effect.map((now) => JolliCredentialIdentity.fromExchange(value, deployment, now))),
       ),
+      Effect.provideService(App.Service, app),
       Effect.provideService(HttpClient.HttpClient, http),
       Effect.timeout("5 minutes"),
     ),

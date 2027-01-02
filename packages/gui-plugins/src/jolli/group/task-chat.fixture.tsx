@@ -37,7 +37,7 @@ type ChatState = {
  */
 export function mountTaskChat(
   mount: (input: { definitions: readonly Entry[] }) => { release(): void; unmount(): void },
-  options: { readonly groupChat: boolean },
+  options: { readonly groupChat: boolean; readonly member?: number },
 ) {
   const gets: Record<string, number> = {}
   const [calls, setCalls] = createStore({ openTask: 0, list: 0, gets, released: 0 })
@@ -48,10 +48,10 @@ export function mountTaskChat(
   let failNextOpen = false
   let update: (() => void) | undefined
 
-  const chat = (id: string, state: ChatState) => ({
+  const chat = async (id: string, state: ChatState) => ({
     id,
     title: state.title,
-    viewerId: 1,
+    viewerId: options.member ?? 1,
     courseId: "210",
     access: "participant",
     processing: false,
@@ -70,7 +70,8 @@ export function mountTaskChat(
         writeRefreshAfterMs: state.boundary ?? null,
       },
     },
-    messages: [],
+    // Two independent browser contexts can read the same history through a Playwright route.
+    messages: options.member ? await (await fetch(`/fixture/chats/${encodeURIComponent(id)}/messages`)).json() : [],
   })
 
   const answer = async (request: Request) => {
@@ -153,7 +154,7 @@ export function mountTaskChat(
       })
     }
 
-    const [, id, rest] = path.slice(groupChat.length).split("/").map(decodeURIComponent)
+    const [, id, rest, operation] = path.slice(groupChat.length).split("/").map(decodeURIComponent)
     const state = id ? chats.get(id) : undefined
 
     if (request.method === "GET" && state && rest === undefined) {
@@ -162,12 +163,15 @@ export function mountTaskChat(
       return Response.json(
         state.unreachable
           ? { status: "unreachable" }
-          : { status: "ok", source: "server", owner: OWNER, chat: chat(id, state) },
+          : { status: "ok", source: "server", owner: OWNER, chat: await chat(id, state) },
       )
     }
 
+    if (options.member && state && rest === "messages" && request.method === "POST")
+      return fetch(`/fixture/chats/${encodeURIComponent(id)}/messages`, { method: "POST", body: await request.text() })
+
     if (state && rest === "features")
-      return Response.json({ status: "ok", resource: { input: true, readAloud: false } })
+      return Response.json({ status: "ok", resource: { input: true, readAloud: !!options.member } })
 
     if (state && rest === "voice" && request.method === "DELETE") {
       setCalls("released", (count) => count + 1)
@@ -176,6 +180,13 @@ export function mountTaskChat(
     }
 
     if (state && rest === "voice" && request.method === "POST") {
+      if (options.member)
+        return fetch(`/fixture/chats/${encodeURIComponent(id)}/voice/${operation}`, {
+          method: request.method,
+          headers: request.headers,
+          body: await request.arrayBuffer(),
+          signal: request.signal,
+        })
       const reply = Promise.withResolvers<Response>()
       transcripts.push(reply)
 

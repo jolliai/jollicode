@@ -644,7 +644,7 @@ export const dict = {
   "desktop.menu.installCli": "Instalo CLI-në...",
   "desktop.cli.installed.title": "CLI-ja u instalua",
   "desktop.cli.installed.message":
-    "CLI-ja u instalua te {{path}}\n\nRinisni terminalin për të përdorur komandën 'opencode2'.",
+    "CLI-ja u instalua te {{path}}\n\nRinisni terminalin për të përdorur komandën 'jollicode'.",
   "desktop.cli.failed.title": "Instalimi dështoi",
   "desktop.cli.failed.message": "Instalimi i CLI-së dështoi: {{error}}",
   "command.project.copyID": "Kopjo ID-në e projektit",
@@ -714,7 +714,7 @@ export const dict = {
   "settings.about.firstPublished": "Botuar për herë të parë në Misuri, SHBA",
   "settings.about.firstIllustrated": "Ilustruar për herë të parë në Londër, Angli",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, agjenti kodues me burim të hapur",
+  "settings.about.description": "OpenCode, agjenti kodues me burim të hapur",
   "settings.about.trademark": "OpenCode është një markë e regjistruar e Anomaly Innovations, Inc.",
   "settings.about.typeset": "Llojet në Inter dhe OpenMono",
   "settings.about.tagline": "AI nuk mund të ndërtojë softuer të shkëlqyeshëm, pa ju",

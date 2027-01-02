@@ -667,7 +667,7 @@ export const dict = {
   "desktop.menu.installCli": "Nainštalovať CLI...",
   "desktop.cli.installed.title": "CLI je nainštalované",
   "desktop.cli.installed.message":
-    "CLI bolo nainštalované do {{path}}\n\nAk chcete používať príkaz 'opencode2', reštartujte terminál.",
+    "CLI bolo nainštalované do {{path}}\n\nAk chcete používať príkaz 'jollicode', reštartujte terminál.",
   "desktop.cli.failed.title": "Inštalácia zlyhala",
   "desktop.cli.failed.message": "CLI sa nepodarilo nainštalovať: {{error}}",
   "command.project.copyID": "Kopírovať ID projektu",
@@ -738,7 +738,7 @@ export const dict = {
   "settings.about.firstPublished": "Prvýkrát publikované v Missouri, USA",
   "settings.about.firstIllustrated": "Prvýkrát ilustrovaný v Londýne, Anglicko",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, kódovací agent s otvoreným zdrojovým kódom",
+  "settings.about.description": "OpenCode, kódovací agent s otvoreným zdrojovým kódom",
   "settings.about.trademark": "OpenCode je registrovaná ochranná známka spoločnosti Anomaly Innovations, Inc.",
   "settings.about.typeset": "typová súprava v Inter a OpenMono",
   "settings.about.tagline": "AI nedokáže vytvoriť skvelý softvér bez vás",

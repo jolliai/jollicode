@@ -3,6 +3,7 @@ import { createStore, unwrap, type SetStoreFunction } from "solid-js/store"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { ServerScope } from "@/runtime/server/scope"
 import type { Platform } from "@/runtime/platform/platform"
+import { createComposerHistory, type ComposerHistoryStore } from "./history/store"
 import { clonePrompt } from "./prompt-parts"
 import { uploads } from "./attachments/uploads"
 import { createQuoteCommentController, type QuoteCommentController } from "./quote-comment-machine"
@@ -92,6 +93,7 @@ function initialComposerStore(initial?: InitialPrompt): ComposerStore {
 
 // Named because `capture` returns the value itself: declaration emit cannot serialize the inferred cyclic type.
 export interface ComposerStateValue {
+  readonly history: ComposerHistoryStore
   readonly store: [Accessor<ComposerStore>, SetStoreFunction<ComposerStore>]
   readonly current: () => Prompt
   readonly cursor: () => ComposerStore["cursor"]
@@ -124,7 +126,11 @@ export interface ComposerStateValue {
   readonly capture: () => ComposerStateValue
 }
 
-function createComposerStateValue(store: ComposerStore, setStore: SetStoreFunction<ComposerStore>): ComposerStateValue {
+function createComposerStateValue(
+  store: ComposerStore,
+  setStore: SetStoreFunction<ComposerStore>,
+  history: ComposerHistoryStore,
+): ComposerStateValue {
   const actions = createComposerActions(setStore)
   // The quote whose comment editor is open, by key; a request made before the composer shows waits for it.
   const quoteComment = createQuoteCommentController()
@@ -143,6 +149,7 @@ function createComposerStateValue(store: ComposerStore, setStore: SetStoreFuncti
   const retainQuoteSources = () => quoteSource.retain(store.context.items.map((item) => item.key))
 
   const value = {
+    history,
     store: [() => store, setStore] satisfies [Accessor<ComposerStore>, SetStoreFunction<ComposerStore>],
     current: () => store.prompt,
     cursor: () => store.cursor,
@@ -235,7 +242,7 @@ function createPersistedComposer(
 ) {
   const [store, setStore, _, ready] = persisted(target, ComposerStore, initialComposerStore(initial), platform)
 
-  return { ready, ...createComposerStateValue(store, setStore) }
+  return { ready, ...createComposerStateValue(store, setStore, createComposerHistory(target, platform)) }
 }
 
 export function createComposerState(
@@ -266,6 +273,6 @@ export function createMemoryComposerState(initial?: InitialPrompt) {
 
   return {
     ready,
-    ...createComposerStateValue(store, setStore),
+    ...createComposerStateValue(store, setStore, createComposerHistory()),
   }
 }

@@ -1,4 +1,5 @@
-import { type SetStoreFunction, type Store } from "solid-js/store"
+import { createStore, type SetStoreFunction, type Store } from "solid-js/store"
+import type { Platform } from "@/runtime/platform/platform"
 import type { Prompt } from "@/composer/state"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import {
@@ -46,17 +47,25 @@ function createComposerHistoryStore(
   }
 }
 
-export function createComposerHistory() {
+export function createComposerHistory(target?: ReturnType<typeof Persist.prompt>, platform?: Platform) {
+  if (!target) {
+    const normal = createStore<PromptHistoryState>({ entries: [] })
+    const shell = createStore<PromptHistoryState>({ entries: [] })
+    return createComposerHistoryStore(...normal, ...shell)
+  }
+  // An old global list has no session attribution. Never replay it in a newly opened chat.
   const [normal, setNormal, normalInit] = persisted(
-    Persist.prompt(Persist.global("prompt-history")),
+    { ...target, key: target.key + ":history", previousKey: undefined },
     PromptHistoryState,
     { entries: [] },
+    platform,
   )
 
   const [shell, setShell, shellInit] = persisted(
-    Persist.prompt(Persist.global("prompt-history-shell")),
+    { ...target, key: target.key + ":history-shell", previousKey: undefined },
     PromptHistoryState,
     { entries: [] },
+    platform,
   )
 
   const history = createComposerHistoryStore(normal, setNormal, shell, setShell)

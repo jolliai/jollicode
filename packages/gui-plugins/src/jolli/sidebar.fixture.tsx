@@ -18,7 +18,12 @@ import { JolliSidebarFooter } from "./footer"
  */
 export function mountJolliSidebar(
   mount: (input: { definitions: readonly Entry[] }) => { release(): void; unmount(): void },
-  options: { readonly failingLists?: number; readonly holdLists?: boolean; readonly total?: number } = {},
+  options: {
+    readonly failingLists?: number
+    readonly holdLists?: boolean
+    readonly total?: number
+    readonly multipleOrgs?: boolean
+  } = {},
 ) {
   const listeners = new Set<(event: { name: EventSubscribeOutput["type"]; details: EventSubscribeOutput }) => void>()
   let failing = options.failingLists ?? 0
@@ -55,19 +60,17 @@ export function mountJolliSidebar(
               viewer: { name: "Dr. Flyer Li", email: "flyer@example.com" },
               modelTiers: {},
               assistants: [],
-              courses: [
-                {
-                  id: "210",
-                  code: "CS 210",
-                  title: "Computer Science",
-                  kind: "code",
-                  accent: 2,
-                  assistantIds: [],
-                  status: "published",
-                  entryState: "open",
-                  endsOn: null,
-                },
-              ],
+              courses: (options.multipleOrgs ? ["school:arts:210", "school:science:210"] : ["210"]).map((id) => ({
+                id,
+                code: "CS 210",
+                title: "Computer Science",
+                kind: "code",
+                accent: 2,
+                assistantIds: [],
+                status: "published",
+                entryState: "open",
+                endsOn: null,
+              })),
             })
 
           if (path === "/api/session" || path === "/api/experimental/jolli/session")

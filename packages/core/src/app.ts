@@ -1,7 +1,7 @@
 export * as App from "./app.js"
 
 import { Brand } from "@opencode/util/brand"
-import { Context, Layer } from "effect"
+import { Context, Effect, Layer, Option } from "effect"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 
 export interface Info {
@@ -23,6 +23,11 @@ export function make(input: Partial<Info> = {}): Info {
 export function useragent(app: Info) {
   return Brand.userAgent(app.channel, app.version, app.name)
 }
+
+// Standalone clients can call the gateway without an application layer.
+export const currentUserAgent = Effect.map(Effect.serviceOption(Service), (app) =>
+  Option.isSome(app) ? useragent(app.value) : Brand.userAgent(),
+)
 
 export const layer = (input?: Partial<Info>) => Layer.succeed(Service, make(input))
 

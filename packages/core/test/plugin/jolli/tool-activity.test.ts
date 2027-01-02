@@ -161,8 +161,8 @@ function credentials(initial: AccountIdentity | undefined) {
 // ── Harness ─────────────────────────────────────────────────────────────────────────────────────
 
 /** A device clock whose boot id is already read and that never changes, unless the test moves it. */
-function deviceClock(boot: string | undefined = "boot-test") {
-  const state = { boot, base: 1_765_000_000_000 }
+function deviceClock() {
+  const state: { boot: string | undefined; base: number } = { boot: "boot-test", base: 1_765_000_000_000 }
   const clock: JolliToolActivityClock.DeviceClock = {
     read: () => ({ boot: state.boot, base: state.base }),
     load: Effect.void,
@@ -544,6 +544,7 @@ describe("delivery", () => {
         yield* h.activity.flush()
         expect(h.gateway.state.posts.length).toBeGreaterThan(1)
         expect(h.gateway.state.posts.every((post) => post.bytes <= JolliToolActivity.MAX_BODY_BYTES)).toBe(true)
+        expect(h.gateway.state.posts.every((post) => post.sentAt === new Date(T0).toISOString())).toBe(true)
         expect(delivered(h)).toHaveLength(100)
       }),
     ),
@@ -597,6 +598,12 @@ describe("delivery", () => {
         expect(h.auth.state.refused).toBe(2)
         yield* TestClock.adjust("2 seconds")
         yield* h.activity.flush()
+        expect(h.gateway.state.posts.map((post) => post.sentAt)).toEqual([
+          new Date(T0).toISOString(),
+          new Date(T0).toISOString(),
+          new Date(T0).toISOString(),
+          new Date(T0 + 2_000).toISOString(),
+        ])
         expect(delivered(h)).toEqual(["e1", "e2"])
       }),
     ),
@@ -841,7 +848,8 @@ describe("device clock", () => {
     () =>
       at((database) =>
         Effect.gen(function* () {
-          const guest = deviceClock(undefined)
+          const guest = deviceClock()
+          guest.state.boot = undefined
           const h = yield* harness(database, { device: guest })
           yield* ready(h, ORG)
           yield* call(h, ORG, "guest")

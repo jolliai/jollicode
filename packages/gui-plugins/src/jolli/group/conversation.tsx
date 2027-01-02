@@ -76,6 +76,8 @@ export default function Conversation(props: {
   const pendingUploads = new Map<string, AbortController>()
   let retry: { readonly key: string; readonly id: string } | undefined
   let timeline: HTMLDivElement | undefined
+  let following = true
+  let lastTop = 0
   const [referenceTabs, setReferenceTabs] = createSignal<ReferenceTabs>({ tabs: [], generation: 0 })
   const [referenceWidth, setReferenceWidth] = createSignal(480)
   const [workspaceWidth, setWorkspaceWidth] = createSignal(800)
@@ -201,13 +203,6 @@ export default function Conversation(props: {
 
     return choices?.models.filter((item) => allowed?.includes(item.id)) ?? []
   }
-
-  createKeyed(
-    () => props.room()?.messages.length,
-    () => {
-      if (timeline) timeline.scrollTop = timeline.scrollHeight
-    },
-  )
 
   const activeReference = () => referenceTabs().tabs.find((tab) => tab.key === referenceTabs().active)
   const narrow = () => workspaceWidth() < 640
@@ -574,149 +569,170 @@ export default function Conversation(props: {
             accept={props.accept}
           />
         </Show>
-        <div ref={timeline} class="min-h-0 flex-1 overflow-y-auto p-4" role="log" aria-label={t("groupChat.messages")}>
-          <For
-            each={props.room()?.messages}
-            fallback={<p class="text-v2-text-text-muted">{t("groupChat.noMessages")}</p>}
+        <div
+          ref={timeline}
+          onScroll={(event) => {
+            const el = event.currentTarget
+            if (el.scrollTop < lastTop || !following) following = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+            lastTop = el.scrollTop
+          }}
+          class="min-h-0 flex-1 overflow-y-auto p-4"
+          role="log"
+          aria-label={t("groupChat.messages")}
+        >
+          <div
+            ref={(element) =>
+              createResizeObserver(element, () => {
+                // Streaming text, Markdown and voice controls can grow after the message arrives.
+                if (!following || !timeline) return
+                timeline.scrollTop = timeline.scrollHeight
+                lastTop = timeline.scrollTop
+              })
+            }
           >
-            {(message) => {
-              const files = () => messageResources(message)
-              const card = () => (message.role === "user" ? sessionCardOf(message) : undefined)
+            <For
+              each={props.room()?.messages}
+              fallback={<p class="text-v2-text-text-muted">{t("groupChat.noMessages")}</p>}
+            >
+              {(message) => {
+                const files = () => messageResources(message)
+                const card = () => (message.role === "user" ? sessionCardOf(message) : undefined)
 
-              return (
-                <article class="mx-auto mb-5 flex max-w-3xl flex-col gap-1">
-                  <h3 class="text-13-medium">
-                    {message.role === "assistant"
-                      ? t("groupChat.assistant")
-                      : message.authorId === undefined
-                        ? t("groupChat.unknownPerson")
-                        : (names().get(message.authorId) ?? t("groupChat.unknownPerson"))}
-                  </h3>
-                  <GroupMarkdown
-                    ctx={ctx}
-                    text={replaceAliases(message.content, props.room()?.group.aliases ?? [], names())}
-                  />
-                  <Show when={card()}>
-                    {(value) => (
-                      <SessionCardView
-                        ctx={ctx}
-                        card={value()}
-                        withdrawable={
-                          !!props.room() &&
-                          cardWithdrawable({
-                            own: message.authorId !== undefined && message.authorId === props.room()?.viewerId,
-                            card: value(),
-                            chat: props.room() ?? { access: "reader" },
-                            online: props.online(),
-                          })
-                        }
-                        withdrawing={withdrawing() === message.id}
-                        onOpen={() => openCard(value(), message.authorId)}
-                        onWithdraw={() => void withdraw(message.id, value().sessionID)}
-                      />
-                    )}
-                  </Show>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <For each={sources().get(message.id)}>
-                      {(source) => {
-                        const href = () =>
-                          externalReference(
-                            source.kind === "web"
-                              ? source.url
-                              : source.kind === "material" && !source.unavailable
-                                ? source.sourceUrl
-                                : undefined,
+                return (
+                  <article class="mx-auto mb-5 flex max-w-3xl flex-col gap-1">
+                    <h3 class="text-13-medium">
+                      {message.role === "assistant"
+                        ? t("groupChat.assistant")
+                        : message.authorId === undefined
+                          ? t("groupChat.unknownPerson")
+                          : (names().get(message.authorId) ?? t("groupChat.unknownPerson"))}
+                    </h3>
+                    <GroupMarkdown
+                      ctx={ctx}
+                      text={replaceAliases(message.content, props.room()?.group.aliases ?? [], names())}
+                    />
+                    <Show when={card()}>
+                      {(value) => (
+                        <SessionCardView
+                          ctx={ctx}
+                          card={value()}
+                          withdrawable={
+                            !!props.room() &&
+                            cardWithdrawable({
+                              own: message.authorId !== undefined && message.authorId === props.room()?.viewerId,
+                              card: value(),
+                              chat: props.room() ?? { access: "reader" },
+                              online: props.online(),
+                            })
+                          }
+                          withdrawing={withdrawing() === message.id}
+                          onOpen={() => openCard(value(), message.authorId)}
+                          onWithdraw={() => void withdraw(message.id, value().sessionID)}
+                        />
+                      )}
+                    </Show>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <For each={sources().get(message.id)}>
+                        {(source) => {
+                          const href = () =>
+                            externalReference(
+                              source.kind === "web"
+                                ? source.url
+                                : source.kind === "material" && !source.unavailable
+                                  ? source.sourceUrl
+                                  : undefined,
+                            )
+
+                          const ref = () => referenceSource(source, staff())
+
+                          return (
+                            <ctx.ui.Button
+                              size="small"
+                              variant="ghost-muted"
+                              disabled={!href() && (!ref() || !props.online())}
+                              onClick={() => {
+                                const url = href()
+                                const reference = ref()
+
+                                if (url) return void confirmExternal(ctx, url)
+
+                                if (reference) openReference(reference, source.title)
+                              }}
+                            >
+                              {source.title}
+                            </ctx.ui.Button>
                           )
-
-                        const ref = () => referenceSource(source, staff())
-
-                        return (
+                        }}
+                      </For>
+                      <For each={files().attachments}>
+                        {(file) => (
                           <ctx.ui.Button
                             size="small"
                             variant="ghost-muted"
-                            disabled={!href() && (!ref() || !props.online())}
-                            onClick={() => {
-                              const url = href()
-                              const reference = ref()
-
-                              if (url) return void confirmExternal(ctx, url)
-
-                              if (reference) openReference(reference, source.title)
-                            }}
+                            disabled={!props.online() || downloading() !== undefined}
+                            onClick={() => void download(file.attachmentId, file.filename, file.mimeType)}
                           >
-                            {source.title}
+                            {file.filename}
                           </ctx.ui.Button>
-                        )
-                      }}
-                    </For>
-                    <For each={files().attachments}>
-                      {(file) => (
-                        <ctx.ui.Button
-                          size="small"
-                          variant="ghost-muted"
-                          disabled={!props.online() || downloading() !== undefined}
-                          onClick={() => void download(file.attachmentId, file.filename, file.mimeType)}
-                        >
-                          {file.filename}
-                        </ctx.ui.Button>
-                      )}
-                    </For>
-                    <For each={files().materials}>
-                      {(item) => (
-                        <ctx.ui.Button
-                          size="small"
-                          variant="ghost-muted"
-                          disabled={!props.online()}
-                          onClick={() => openReference({ kind: "material", materialId: item.materialId }, item.title)}
-                        >
-                          {item.title}
-                        </ctx.ui.Button>
-                      )}
-                    </For>
-                    <Show when={files().artifact}>
-                      {(item) => (
-                        <ctx.ui.Button
-                          size="small"
-                          variant="ghost-muted"
-                          disabled={!props.online()}
-                          onClick={() =>
-                            openReference(
-                              { kind: "artifact", artifactId: item().id },
-                              item().title ?? t("groupChat.artifact"),
-                            )
-                          }
-                        >
-                          {item().title ?? t("groupChat.artifact")}
-                        </ctx.ui.Button>
-                      )}
-                    </Show>
-                    <Show
-                      when={
-                        props.online() &&
-                        features.latest?.readAloud &&
-                        message.role === "assistant" &&
-                        !message.incomplete &&
-                        message.content.trim()
-                      }
-                    >
-                      <ctx.ui.Button
-                        size="small"
-                        variant="ghost-muted"
-                        onClick={() => (voice.playing() === message.id ? voice.stop() : void voice.play(message.id))}
+                        )}
+                      </For>
+                      <For each={files().materials}>
+                        {(item) => (
+                          <ctx.ui.Button
+                            size="small"
+                            variant="ghost-muted"
+                            disabled={!props.online()}
+                            onClick={() => openReference({ kind: "material", materialId: item.materialId }, item.title)}
+                          >
+                            {item.title}
+                          </ctx.ui.Button>
+                        )}
+                      </For>
+                      <Show when={files().artifact}>
+                        {(item) => (
+                          <ctx.ui.Button
+                            size="small"
+                            variant="ghost-muted"
+                            disabled={!props.online()}
+                            onClick={() =>
+                              openReference(
+                                { kind: "artifact", artifactId: item().id },
+                                item().title ?? t("groupChat.artifact"),
+                              )
+                            }
+                          >
+                            {item().title ?? t("groupChat.artifact")}
+                          </ctx.ui.Button>
+                        )}
+                      </Show>
+                      <Show
+                        when={
+                          props.online() &&
+                          features.latest?.readAloud &&
+                          message.role === "assistant" &&
+                          !message.incomplete &&
+                          message.content.trim()
+                        }
                       >
-                        {t(voice.playing() === message.id ? "groupChat.stopAudio" : "groupChat.readAloud")}
-                      </ctx.ui.Button>
-                    </Show>
-                  </div>
-                </article>
-              )
-            }}
-          </For>
-          <Show when={props.room()?.processing}>
-            <p class="mx-auto max-w-3xl whitespace-pre-wrap break-words text-v2-text-text-muted">
-              {props.partial() || t("groupChat.answering")}
-            </p>
-          </Show>
+                        <ctx.ui.Button
+                          size="small"
+                          variant="ghost-muted"
+                          onClick={() => (voice.playing() === message.id ? voice.stop() : void voice.play(message.id))}
+                        >
+                          {t(voice.playing() === message.id ? "groupChat.stopAudio" : "groupChat.readAloud")}
+                        </ctx.ui.Button>
+                      </Show>
+                    </div>
+                  </article>
+                )
+              }}
+            </For>
+            <Show when={props.room()?.processing}>
+              <p class="mx-auto max-w-3xl whitespace-pre-wrap break-words text-v2-text-text-muted">
+                {props.partial() || t("groupChat.answering")}
+              </p>
+            </Show>
+          </div>
         </div>
         <Show when={failed()}>
           {(reason) => (

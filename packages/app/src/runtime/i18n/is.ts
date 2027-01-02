@@ -86,7 +86,7 @@ export const dict = {
   "desktop.menu.ariaLabel": "Jolli Code-valmynd",
   "desktop.cli.installed.title": "CLI uppsett",
   "desktop.cli.installed.message":
-    "CLI var sett upp í {{path}}\n\nEndurræstu skjáherminn til að nota 'opencode2' skipunina.",
+    "CLI var sett upp í {{path}}\n\nEndurræstu skjáherminn til að nota 'jollicode' skipunina.",
   "desktop.cli.failed.title": "Uppsetning mistókst",
   "desktop.cli.failed.message": "Ekki tókst að setja upp CLI: {{error}}",
   "desktop.recovery.action.relaunch": "Endurræsa forrit",
@@ -704,7 +704,7 @@ export const dict = {
   "settings.about.firstPublished": "Fyrst gefin út í Missouri í Bandaríkjunum",
   "settings.about.firstIllustrated": "Fyrst myndskreytt í London á Englandi",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, opinn kóðunaraðili",
+  "settings.about.description": "OpenCode, opinn kóðunaraðili",
   "settings.about.trademark": "OpenCode er skráð vörumerki Anomaly Innovations, Inc.",
   "settings.about.typeset": "Tegund í Inter og OpenMono",
   "settings.about.tagline": "AI getur ekki smíðað frábæran hugbúnað án þín",

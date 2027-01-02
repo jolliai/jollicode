@@ -1,3 +1,4 @@
+import { modulesPlugin } from "../script/src/bundle-modules"
 import { sentryVitePlugin } from "@sentry/vite-plugin"
 import { fileURLToPath } from "node:url"
 import { defineConfig, type Plugin, type UserConfig } from "vite"
@@ -46,12 +47,14 @@ const testFixtures = process.env.VITE_OPENCODE_TEST_FIXTURES === "1"
 if (testFixtures) build.rolldownOptions = { input: testFixtureInput }
 
 export default defineConfig({
-  resolve: testFixtures && process.env.VITE_OPENCODE_TEST_LAYOUTS === "1"
-    ? { alias: { "@opencode/util/brand": fileURLToPath(new URL("./e2e/utils/brand.ts", import.meta.url)) } }
-    : undefined,
+  resolve:
+    testFixtures && process.env.VITE_OPENCODE_TEST_LAYOUTS === "1"
+      ? { alias: { "@opencode/util/brand": fileURLToPath(new URL("./e2e/utils/brand.ts", import.meta.url)) } }
+      : undefined,
   // SAFETY: the plugins are typed against the different Vite versions their packages depend on, but all of them only
   // use hooks this Vite runs.
   plugins: [
+    ...(process.env.JOLLI_RECORD_MODULES === "1" ? [modulesPlugin()] : []),
     basePath,
     desktopPlugin,
     icons(channel),

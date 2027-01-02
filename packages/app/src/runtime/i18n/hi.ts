@@ -647,7 +647,7 @@ export const dict = {
   "desktop.menu.installCli": "CLI इंस्टॉल करें...",
   "desktop.cli.installed.title": "CLI इंस्टॉल हो गया",
   "desktop.cli.installed.message":
-    "CLI को {{path}} पर इंस्टॉल किया गया\n\n'opencode2' कमांड का उपयोग करने के लिए अपना टर्मिनल पुनः आरंभ करें।",
+    "CLI को {{path}} पर इंस्टॉल किया गया\n\n'jollicode' कमांड का उपयोग करने के लिए अपना टर्मिनल पुनः आरंभ करें।",
   "desktop.cli.failed.title": "इंस्टॉलेशन विफल",
   "desktop.cli.failed.message": "CLI इंस्टॉल नहीं हो सका: {{error}}",
   "command.project.copyID": "प्रोजेक्ट ID कॉपी करें",
@@ -718,7 +718,7 @@ export const dict = {
   "settings.about.firstPublished": "पहली बार मिसौरी, अमेरिका में प्रकाशित",
   "settings.about.firstIllustrated": "पहली बार लंदन, इंग्लैंड में चित्रित",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, ओपन-सोर्स कोडिंग एजेंट",
+  "settings.about.description": "OpenCode, ओपन-सोर्स कोडिंग एजेंट",
   "settings.about.trademark": "OpenCode, Anomaly Innovations, Inc. का पंजीकृत ट्रेडमार्क है।",
   "settings.about.typeset": "Inter और OpenMono में अक्षर-संयोजन",
   "settings.about.tagline": "आपके बिना AI बेहतरीन सॉफ़्टवेयर नहीं बना सकता",

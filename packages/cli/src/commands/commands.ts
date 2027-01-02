@@ -98,6 +98,10 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
     prompt: Flag.String("prompt").pipe(Flag.withDescription("Prompt to use"), Flag.optional),
   },
   commands: [
+    Spec.make("licenses", {
+      description: "Show license notices for bundled third-party software",
+      params: {},
+    }),
     Spec.make("upgrade", {
       description: `Upgrade ${Brand.name} to the latest or a specific version`,
       aliases: ["update"],
@@ -448,7 +452,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
       },
     }),
     Spec.make("run", {
-      description: `Run ${Brand.name} with a message`,
+      description: `Run ${Brand.name} with a message. For courses, use ${Brand.bin} mini --course <id-or-code>`,
       globalFlags: ServerFlags,
       params: {
         message: Argument.String("message").pipe(

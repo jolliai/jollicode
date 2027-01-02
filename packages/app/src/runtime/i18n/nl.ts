@@ -193,7 +193,7 @@ export const dict = {
   "settings.about.firstPublished": "Voor het eerst gepubliceerd in Missouri, VS",
   "settings.about.firstIllustrated": "Voor het eerst geïllustreerd in Londen, Engeland",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, de open-source programmeeragent",
+  "settings.about.description": "OpenCode, de open-source programmeeragent",
   "settings.about.trademark": "OpenCode is een geregistreerd handelsmerk van Anomaly Innovations, Inc.",
   "settings.about.typeset": "Opgemaakt in Inter en OpenMono",
   "settings.about.tagline": "AI kan geen geweldige software bouwen zonder jou",
@@ -852,7 +852,7 @@ export const dict = {
   "desktop.menu.installCli": "CLI installeren...",
   "desktop.cli.installed.title": "CLI geïnstalleerd",
   "desktop.cli.installed.message":
-    "CLI is geïnstalleerd in {{path}}.\n\nStart de terminal opnieuw om de opdracht 'opencode2' te gebruiken.",
+    "CLI is geïnstalleerd in {{path}}.\n\nStart de terminal opnieuw om de opdracht 'jollicode' te gebruiken.",
   "desktop.cli.failed.title": "Installatie mislukt",
   "desktop.cli.failed.message": "Kan CLI niet installeren: {{error}}",
   "command.project.copyID": "Project-ID kopiëren",

@@ -10,6 +10,7 @@ export async function buildAppArchive(channel: string, version: string, options?
   const root = path.resolve(import.meta.dirname, "../../app")
   await $`bun run build`.cwd(root).env({
     ...process.env,
+    JOLLI_RECORD_MODULES: "1",
     OPENCODE_CHANNEL: channel,
     VITE_OPENCODE_SERVER_MODE: "origin",
     VITE_OPENCODE_VERSION: version,
@@ -18,7 +19,7 @@ export async function buildAppArchive(channel: string, version: string, options?
     await Promise.all(
       (await collectFiles(path.join(root, "dist")))
         .map((key) => key.replaceAll(path.sep, "/"))
-        .filter((key) => !key.endsWith(".map"))
+        .filter((key) => !key.endsWith(".map") && key !== ".bundle-modules.json")
         .toSorted()
         .map(async (key) => {
           const body = Buffer.from(await Bun.file(path.join(root, "dist", key)).arrayBuffer())

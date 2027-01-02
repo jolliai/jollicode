@@ -34,12 +34,40 @@ function HeldStarts(props: { practice: boolean; preview?: boolean }) {
     tasksTotal: 1,
   }
 
-  const decodeStart = Schema.decodeUnknownSync(Schema.Struct({ sessionID: Session.ID }))
+  const selection = {
+    courseId: Schema.Literal(assignment.courseId),
+    assignmentId: Schema.Literal(assignment.id),
+  }
+  const decodeStart = Schema.decodeUnknownSync(
+    Schema.Struct({
+      ...selection,
+      sessionID: Session.ID,
+      assistantId: Schema.Literal("org:assistant:1"),
+      partId: Schema.Literal("org:part:1"),
+    }),
+  )
+  const decodeDecision = Schema.decodeUnknownSync(
+    Schema.Struct({
+      ...selection,
+      confirmationID: Schema.Literal("review"),
+      decision: Schema.Literals(["confirm", "reject"]),
+    }),
+  )
+  const [submissions, setSubmissions] = createSignal(0)
+  const receipt = { status: "submitted" as const, turnedInAt: "2030-01-01T12:00:00Z" }
 
   const call = (method: string, input: CourseTaskInput, signal: AbortSignal): Promise<CourseTaskOutput> => {
     if (method === "list") return Promise.resolve({ assignments: [assignment] })
 
+    if (method === "turnIn") {
+      if (decodeDecision(input).decision === "reject") return Promise.resolve({ status: "rejected" })
+      setSubmissions((count) => count + 1)
+      return Promise.resolve(receipt)
+    }
+
     if (method === "tasks") {
+      Schema.decodeUnknownSync(Schema.Struct(selection))(input)
+      if (submissions()) return Promise.resolve({ tasks: [], turnIn: receipt })
       const sessionID = listedSession()
 
       const task = {
@@ -118,6 +146,7 @@ function HeldStarts(props: { practice: boolean; preview?: boolean }) {
         <button onClick={() => setListedSession(undefined)}>Remove listed session</button>
         <button onClick={() => setListedSession(requests().at(-1)?.id)}>List pending session</button>
       </div>
+      <output aria-label="Confirmed submissions">{submissions()}</output>
       <output aria-label="Current page">{page()}</output>
       <output aria-label="Start requests">{requests().length}</output>
       <output aria-label="Assignment refreshes">{refreshes()}</output>

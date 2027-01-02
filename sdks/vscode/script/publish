@@ -1,21 +1,37 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Get the latest Git tag
-latest_tag=$(git tag --sort=committerdate | grep -E '^vscode-v[0-9]+\.[0-9]+\.[0-9]+$' | tail -1)
-if [ -z "$latest_tag" ]; then
-    echo "No tags found"
-    exit 1
+# Use the packaged changelog version supplied by the build job.
+: "${VERSION:?VERSION is required}"
+echo "Version: $VERSION"
+
+# A section that was never bumped still names the last release, so refuse it before publishing.
+latest_version=$(git tag --list 'vscode-v*' | grep -E '^vscode-v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^vscode-v//' | sort -V | tail -1 || true)
+if [ -n "$latest_version" ]; then
+    echo "Latest release: $latest_version"
+    if [ "$(printf '%s\n%s\n' "$latest_version" "$VERSION" | sort -V | tail -1)" != "$VERSION" ] || [ "$latest_version" = "$VERSION" ]; then
+        echo "sdks/vscode/CHANGELOG.md names $VERSION, which is not newer than the published $latest_version; add a section for the new release" >&2
+        exit 1
+    fi
 fi
-echo "Latest tag: $latest_tag"
-version=$(echo "$latest_tag" | sed 's/^vscode-v//')
-echo "Latest version: $version"
 
-# package-marketplace
-vsce package --no-git-tag-version --no-update-package-json --no-dependencies --skip-license -o dist/opencode.vsix "$version"
+mkdir -p dist
+# Publish the same VSIX that passed the package job.
+test -s dist/jollicode.vsix
+test "$(unzip -p dist/jollicode.vsix extension/package.json | jq -r .version)" = "$VERSION"
 
-# publish-marketplace
-vsce publish --packagePath dist/opencode.vsix
+# A rerun after one marketplace succeeded skips it instead of failing on the duplicate version. Both
+# tools only log the skip, so raise it as a warning: a skip on a fresh release means nothing was published.
+publish_to() {
+    local name=$1
+    shift
+    local log
+    log=$(mktemp)
+    "$@" 2>&1 | tee "$log"
+    if grep -q "is already published. Skipping publish." "$log"; then
+        echo "::warning::$name already has $VERSION, so this run did not publish it there"
+    fi
+}
 
-# publish-openvsx
-npx ovsx publish dist/opencode.vsix -p "$OPENVSX_TOKEN"
+publish_to "VS Code Marketplace" ./node_modules/.bin/vsce publish --skip-duplicate --packagePath dist/jollicode.vsix
+publish_to "Open VSX" npx --yes ovsx publish dist/jollicode.vsix --skip-duplicate -p "$OPENVSX_TOKEN"

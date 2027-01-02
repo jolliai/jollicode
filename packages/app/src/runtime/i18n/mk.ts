@@ -645,7 +645,7 @@ export const dict = {
   "desktop.menu.installCli": "Инсталирај CLI...",
   "desktop.cli.installed.title": "CLI е инсталиран",
   "desktop.cli.installed.message":
-    "CLI е инсталиран во {{path}}\n\nРестартирајте го терминалот за да ја користите наредбата 'opencode2'.",
+    "CLI е инсталиран во {{path}}\n\nРестартирајте го терминалот за да ја користите наредбата 'jollicode'.",
   "desktop.cli.failed.title": "Инсталацијата не успеа",
   "desktop.cli.failed.message": "CLI не може да се инсталира: {{error}}",
   "command.project.copyID": "Копирај ID на проектот",
@@ -716,7 +716,7 @@ export const dict = {
   "settings.about.firstPublished": "Прво објавено во Мисури, САД",
   "settings.about.firstIllustrated": "Прво илустрирано во Лондон, Англија",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, агент за кодирање со отворен код",
+  "settings.about.description": "OpenCode, агент за кодирање со отворен код",
   "settings.about.trademark": "OpenCode е регистрирана трговска марка на Anomaly Innovations, Inc.",
   "settings.about.typeset": "Типови во Inter и OpenMono",
   "settings.about.tagline": "AI не може да изгради одличен софтвер, без вас",

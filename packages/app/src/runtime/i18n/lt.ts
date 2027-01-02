@@ -87,7 +87,7 @@ export const dict = {
   "desktop.menu.ariaLabel": "Jolli Code meniu",
   "desktop.cli.installed.title": "CLI įdiegtas",
   "desktop.cli.installed.message":
-    "CLI įdiegtas į {{path}}\n\nPaleiskite terminalą iš naujo, kad galėtumėte naudoti komandą 'opencode2'.",
+    "CLI įdiegtas į {{path}}\n\nPaleiskite terminalą iš naujo, kad galėtumėte naudoti komandą 'jollicode'.",
   "desktop.cli.failed.title": "Įdiegti nepavyko",
   "desktop.cli.failed.message": "Nepavyko įdiegti CLI: {{error}}",
   "desktop.recovery.action.relaunch": "Paleisti iš naujo",
@@ -719,7 +719,7 @@ export const dict = {
   "settings.about.firstPublished": "Pirmą kartą išleista Misūrio valstijoje, JAV",
   "settings.about.firstIllustrated": "Pirmą kartą iliustruotas Londone, Anglijoje",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, atvirojo kodo kodavimo agentas",
+  "settings.about.description": "OpenCode, atvirojo kodo kodavimo agentas",
   "settings.about.trademark": "OpenCode yra registruotasis Anomaly Innovations, Inc. prekės ženklas.",
   "settings.about.typeset": "Rinkinys „Inter“ ir „OpenMono“.",
   "settings.about.tagline": "AI negali sukurti puikios programinės įrangos be jūsų",

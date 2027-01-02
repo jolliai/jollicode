@@ -13,6 +13,9 @@ export function makeApiFixture() {
   const state = {
     subject: "fixture-student",
     groupCalls: 0,
+    catalog: "normal" as "normal" | "legacy" | "offline" | "multiple",
+    lostReply: "",
+    promoted: new Set<string>(),
     opened: new Map<string, number>(),
     shares: [] as Array<{ subjectIsClass: false; subjectUserId: number; name: string; access: string }>,
     scoped: [] as string[],
@@ -108,6 +111,26 @@ export function makeApiFixture() {
         assert.equal(request.headers.get("authorization"), null)
         return new Response(state.uploaded)
       }
+      if (state.catalog !== "normal" && (route === "/api/me/courses" || route === "/api/courses")) {
+        assert(authenticated)
+        if (state.catalog === "offline") return new Response(null, { status: 503 })
+        const course = {
+          id: 1,
+          name: "Same course",
+          description: null,
+          code: "SAME",
+          status: "published",
+          requiresCoding: true,
+          endsOn: null,
+          viewerRole: "course-student",
+          isStaff: false,
+        }
+        if (route === "/api/courses") return Response.json([course])
+        return Response.json({
+          courses: [org, { ...org, orgSlug: "biology" }].map((org) => ({ ...course, org })),
+          ...(state.catalog === "multiple" ? { home: { ...org, orgSlug: "home" } } : {}),
+        })
+      }
       const owned =
         route === "/api/agent/convos" ||
         route.startsWith("/api/agent/convos/") ||
@@ -136,6 +159,8 @@ export function makeApiFixture() {
         if (state.closeAssistant)
           return Response.json({ code: "assistant_closed", error: "Closed for the fixture" }, { status: 400 })
         state.opened.set(body.publicSessionId, (state.opened.get(body.publicSessionId) ?? 0) + 1)
+        state.promoted.add(body.publicSessionId)
+        if (state.lostReply === body.publicSessionId) return new Response(null, { status: 503 })
         return Response.json({ config: { opener: { text: opener } } })
       }
       if (route === "/api/profile") return Response.json({ userId: 1 })
@@ -262,7 +287,8 @@ type Service = { readonly ordinary: OpenCodeClient; readonly endpoint: Endpoint;
 export async function verifyApi(input: {
   readonly fixture: ReturnType<typeof makeApiFixture>
   readonly directory: string
-  readonly restart: (groupChat?: boolean) => Promise<Service>
+  readonly disconnect: () => Promise<() => void>
+  readonly restart: (options?: { groupChat?: boolean; startup?: "ready" | "signedOut" | "offline" }) => Promise<Service>
   readonly relogin: (service: Service) => Promise<void>
   readonly until: <T>(read: () => T | Promise<T>, description: string) => Promise<NonNullable<T>>
   readonly record: (message: string) => void
@@ -283,6 +309,33 @@ export async function verifyApi(input: {
   assert(Object.keys(catalog.modelTiers).length > 0)
   input.record("compiled generated course catalog with viewer and model tiers")
 
+  fixture.state.catalog = "legacy"
+  const refresh = async () => (await current().course.list({ fresh: true })).courses.map((item) => item.id).sort()
+  assert.deepEqual(await refresh(), ["1"])
+  fixture.state.catalog = "offline"
+  assert.deepEqual(await refresh(), ["1"])
+  fixture.state.catalog = "multiple"
+  assert.deepEqual(await refresh(), ["school:biology:1", "school:math:1"])
+  fixture.state.catalog = "normal"
+  assert.deepEqual(await refresh(), ["school:math:1"])
+  input.record(
+    "compiled legacy home list survives a failed refresh, then separates identical courses across organizations",
+  )
+
+  const reconnect = await input.disconnect()
+  try {
+    service.current = await input.restart({ startup: "offline" })
+    const cold = await current().course.list({ fresh: true })
+    assert.deepEqual(
+      cold.courses.map((course) => course.id),
+      ["school:math:1"],
+    )
+    assert.equal(cold.account, catalog.account)
+  } finally {
+    reconnect()
+  }
+  assert.deepEqual(await refresh(), ["school:math:1"])
+  input.record("the owner retains their course through a cold start with the gateway socket closed, then refreshes")
   const id = Session.ID.create()
   const payload = {
     id,
@@ -291,6 +344,20 @@ export async function verifyApi(input: {
     assistantId: "school:math:1",
     model: { providerID: "jolli-google", id: "fixture-google" },
   }
+  const interrupted = { ...payload, id: Session.ID.create() }
+  fixture.state.lostReply = interrupted.id
+  assert.equal((await current().session.start(interrupted)).status, "unreachable")
+  assert(fixture.state.promoted.has(interrupted.id))
+  fixture.state.lostReply = ""
+  const resumed = await current().session.start(interrupted)
+  assert.equal(resumed.status, "started")
+  assert.deepEqual(await current().session.get({ sessionID: interrupted.id }), { opened: true, opener })
+  const attempts = fixture.state.opened.get(interrupted.id)
+  assert(attempts && attempts >= 2)
+  assert.equal((await current().session.start(interrupted)).status, "started")
+  assert.equal(fixture.state.opened.get(interrupted.id), attempts)
+  input.record("compiled start retries an unavailable reply with the same ID and retains one opener")
+
   const [first, retry] = await Promise.all([current().session.start(payload), current().session.start(payload)])
   assert.equal(first.status, "started")
   assert.equal(retry.status, "started")
@@ -502,16 +569,28 @@ export async function verifyApi(input: {
     )
     assert(one.received.some((event) => event.type === "jolli.groupChat.reset" && event.data.sameAccount === true))
     assert.equal((await current().session.start(payload)).status, "started")
+    const ownsSession = async () =>
+      (await current().session.list({ courseId: payload.courseId })).data.some((item) => item.id === id)
+    assert.equal(await ownsSession(), true)
+    fixture.state.catalog = "offline"
     fixture.state.subject = "another-fixture-student"
     await input.relogin(service.current)
     assert.equal((await current().session.start(payload)).status, "refused")
     assert.equal(fixture.state.opened.get(id), 1)
+    assert.equal(
+      await ownsSession(),
+      false,
+      "A different student still sees the previous course session in the course list",
+    )
+    assert.deepEqual(await current().session.get({ sessionID: id }), { opened: false })
+    input.record("compiled course list and opener follow the active student across reauthorization")
     input.record("compiled course start refuses an opener owned by another signed-in account")
+    assert.deepEqual(await refresh(), [])
     await service.current.ordinary.experimental.credential.logout({ integrationID: "jolli" })
     await input.until(() => fixture.active() === 0, "logout closing every upstream group lease")
     assert.equal((await current().course.list()).status, "unreachable")
-    fixture.state.subject = "fixture-student"
-    await input.relogin(service.current)
+    assert.equal(await ownsSession(), false)
+    assert.deepEqual(await current().session.get({ sessionID: id }), { opened: false })
     input.record("compiled reauthorization reset and logout close account-owned upstream streams")
   } finally {
     one.controller.abort()
@@ -519,6 +598,23 @@ export async function verifyApi(input: {
     await Promise.allSettled([one.done, two.done])
   }
   await input.until(() => fixture.active() === 0, "event stream close releasing Mercure leases")
+  service.current = await input.restart({ startup: "signedOut" })
+  assert.equal((await current().course.list()).status, "unreachable")
+  assert.deepEqual(await current().session.get({ sessionID: id }), { opened: false })
+  await input.relogin(service.current)
+  service.current = await input.restart({ startup: "offline" })
+  assert.deepEqual(await refresh(), [])
+  assert.deepEqual((await current().session.list({ courseId: payload.courseId })).data, [])
+  assert.deepEqual(await current().session.get({ sessionID: id }), { opened: false })
+  fixture.state.catalog = "normal"
+  fixture.state.subject = "fixture-student"
+  await input.relogin(service.current)
+  assert.deepEqual(await refresh(), [payload.courseId])
+  assert.deepEqual(await current().session.get({ sessionID: id }), { opened: true, opener })
+  assert((await current().session.list({ courseId: payload.courseId })).data.some((item) => item.id === id))
+  input.record(
+    "compiled offline catalog and course history stay separate through logout, restart and return to the owner",
+  )
   fixture.state.closeAssistant = true
   const closed = await current().session.start({ ...payload, id: Session.ID.create() })
   assert.equal(closed.status, "refused")
@@ -526,7 +622,7 @@ export async function verifyApi(input: {
   fixture.state.closeAssistant = false
   input.record("compiled assistant_closed refusal updates the course catalog")
 
-  service.current = await input.restart(false)
+  service.current = await input.restart({ groupChat: false })
   const before = fixture.state.groupCalls
   const disabled = await raw("/group-chat")
   assert.equal(disabled.status, 403)

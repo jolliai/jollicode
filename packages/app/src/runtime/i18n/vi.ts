@@ -651,7 +651,7 @@ export const dict = {
   "desktop.menu.installCli": "Cài đặt CLI...",
   "desktop.cli.installed.title": "Đã cài đặt CLI",
   "desktop.cli.installed.message":
-    "Đã cài đặt CLI vào {{path}}\n\nHãy khởi động lại terminal để sử dụng lệnh 'opencode2'.",
+    "Đã cài đặt CLI vào {{path}}\n\nHãy khởi động lại terminal để sử dụng lệnh 'jollicode'.",
   "desktop.cli.failed.title": "Cài đặt thất bại",
   "desktop.cli.failed.message": "Không thể cài đặt CLI: {{error}}",
   "command.project.copyID": "Sao chép ID dự án",
@@ -721,7 +721,7 @@ export const dict = {
   "settings.about.firstPublished": "Xuất bản lần đầu ở Missouri, Mỹ",
   "settings.about.firstIllustrated": "Minh họa đầu tiên ở London, Anh",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, tác nhân mã hóa nguồn mở",
+  "settings.about.description": "OpenCode, tác nhân mã hóa nguồn mở",
   "settings.about.trademark": "OpenCode là nhãn hiệu đã đăng ký của Anomaly Innovations, Inc.",
   "settings.about.typeset": "Bộ sắp chữ trong Inter và OpenMono",
   "settings.about.tagline": "AI không thể xây dựng phần mềm tuyệt vời nếu không có bạn",

@@ -203,3 +203,31 @@ story("turn-in review keeps every chat and its project readable in a long confir
   await expect(last).toBeInViewport({ ratio: 1 })
   await expect(dialog.getByRole("button", { name: "Turn in", exact: true })).toBeInViewport({ ratio: 1 })
 })
+
+story(
+  "start, reopen and turn in use the same course and assignment and refresh the receipt",
+  async ({ mount, page }) => {
+    const fixture = await mount("jolli-assignments--review")
+    const open = fixture.getByRole("button", { name: "Open assignments", exact: true })
+    const dialog = page.getByRole("dialog")
+    const submit = dialog.getByRole("button", { name: "Turn in", exact: true })
+    const submissions = fixture.getByLabel("Confirmed submissions")
+    await open.click()
+    await dialog.getByRole("button", { name: "Start", exact: true }).click()
+    await expect(fixture.getByLabel("Start requests", { exact: true })).toHaveText("1")
+    await fixture.getByRole("button", { name: "Complete start", exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    await open.click()
+    await expect(dialog.getByRole("button", { name: "Continue", exact: true })).toBeVisible()
+    await submit.click()
+    await expect(dialog.getByText(/^Chat number /)).toHaveCount(40)
+    await expect(submissions).toHaveText("0")
+    await submit.click()
+    await expect(dialog.getByRole("status")).toContainText("Turned in")
+    await dialog.getByRole("button", { name: "Close", exact: true }).click()
+    await open.click()
+    await expect(dialog.getByRole("status")).toContainText("Turned in")
+    await expect(submit).toHaveCount(0)
+    await expect(submissions).toHaveText("1")
+  },
+)

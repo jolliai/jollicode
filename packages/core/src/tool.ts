@@ -66,6 +66,8 @@ export interface Policy {
   readonly session?: ReadonlyMap<string, Tool.Info>
   readonly hidden?: Pick<ReadonlySet<string>, "has">
   readonly direct?: ReadonlySet<string>
+  /** Direct tools also available to programs, with a request-specific public schema. */
+  readonly alsoInCodeMode?: ReadonlyMap<string, Effect.Effect<Pick<Tool.Info, "description" | "input">>>
 }
 
 export interface SnapshotOptions {
@@ -378,8 +380,17 @@ const layer = Layer.effect(
             }
             direct.set(name, tool)
           }
+          const projected = options?.tools?.alsoInCodeMode
+          if (codeModeEnabled && projected) {
+            for (const [name, read] of projected) {
+              const tool = direct.get(name)
+              if (!tool || !defaultCodeMode(tool)) continue
+              const codemode = yield* read
+              codemodeEntries.push([name, { ...tool, options: { ...tool.options, codemode } }])
+            }
+          }
           // Every tool this request offers, directly or inside Code Mode, which a call's `tool.call` may reach.
-          const reachable = new Map([...direct, ...codemodeEntries])
+          const reachable = new Map([...codemodeEntries, ...direct])
           const codemode = !codeModeEnabled
             ? undefined
             : (() => {
@@ -387,7 +398,8 @@ const layer = Layer.effect(
                 // Discovery is immutable for a registry revision and visible tool set. Keep executors
                 // fresh, but share the inventory, whose prepared runtime and much larger rendered catalog
                 // are cached by identity, and the execute tool's definition across steps.
-                const cached = catalogs.get(key)
+                // Role-specific schemas and executors must never enter the location-wide cache.
+                const cached = projected ? undefined : catalogs.get(key)
                 if (cached) {
                   catalogs.delete(key)
                   catalogs.set(key, cached)
@@ -410,7 +422,7 @@ const layer = Layer.effect(
                   value: CodeModeTool.catalog(inventory),
                   definition: definition(tool),
                 }
-                if (!cached) {
+                if (!cached && !projected) {
                   if (catalogs.size >= CATALOG_CACHE_LIMIT) {
                     const oldest = catalogs.keys().next().value
                     if (oldest !== undefined) catalogs.delete(oldest)

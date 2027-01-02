@@ -1,0 +1,64 @@
+name: Publish Jolli Code for VS Code
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+        description: Publish this version to both marketplaces
+
+permissions:
+  contents: read
+
+concurrency: jolli-publish-vscode
+jobs:
+  package:
+    if: github.repository == 'jolliai/jollicode' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.entry.outputs.version }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: ./.github/actions/setup-bun
+      - id: entry
+        run: bun packages/script/src/changelog.ts sdks/vscode/CHANGELOG.md
+      - working-directory: sdks/vscode
+        env:
+          VERSION: ${{ steps.entry.outputs.version }}
+        run: |
+          bun install --frozen-lockfile
+          mkdir -p dist
+          bun run test:unit
+          bun x vsce package --no-git-tag-version --no-update-package-json --no-dependencies -o dist/jollicode.vsix "$VERSION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: extension
+          path: sdks/vscode/dist/jollicode.vsix
+          if-no-files-found: error
+
+  publish:
+    if: inputs.publish
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-bun
+      - run: bun install --frozen-lockfile
+        working-directory: sdks/vscode
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: extension
+          path: sdks/vscode/dist
+      - working-directory: sdks/vscode
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          OPENVSX_TOKEN: ${{ secrets.OPENVSX_TOKEN }}
+        run: |
+          bash ./script/publish
+          git tag "vscode-v$VERSION" "$GITHUB_SHA"
+          git push origin "refs/tags/vscode-v$VERSION"

@@ -184,7 +184,7 @@ export const dict = {
   "settings.about.firstPublished": "Julkaistu ensimmäisen kerran Missourissa, Yhdysvalloissa",
   "settings.about.firstIllustrated": "Kuvitettu ensimmäisen kerran Lontoossa, Englannissa",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, avoimen lähdekoodin koodausagentti",
+  "settings.about.description": "OpenCode, avoimen lähdekoodin koodausagentti",
   "settings.about.trademark": "OpenCode on Anomaly Innovations, Inc:n rekisteröity tavaramerkki.",
   "settings.about.typeset": "Kirjasinlajit Inter ja OpenMono",
   "settings.about.tagline": "Tekoäly ei voi rakentaa erinomaista ohjelmistoa ilman sinua",
@@ -842,7 +842,7 @@ export const dict = {
   "desktop.menu.installCli": "Asenna CLI...",
   "desktop.cli.installed.title": "CLI asennettu",
   "desktop.cli.installed.message":
-    "CLI asennettiin kohteeseen {{path}}.\n\nKäynnistä terminaali uudelleen, jotta voit käyttää 'opencode2'-komentoa.",
+    "CLI asennettiin kohteeseen {{path}}.\n\nKäynnistä terminaali uudelleen, jotta voit käyttää 'jollicode'-komentoa.",
   "desktop.cli.failed.title": "Asennus epäonnistui",
   "desktop.cli.failed.message": "CLI:n asennus epäonnistui: {{error}}",
   "command.project.copyID": "Kopioi projektin tunnus",

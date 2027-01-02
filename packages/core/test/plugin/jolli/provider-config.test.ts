@@ -31,6 +31,30 @@ const snapshot: CatalogSnapshot = {
 }
 
 describe("Jolli provider config", () => {
+  it.effect("uses the gateway vendor labels within each protocol without changing model routing", () =>
+    Effect.sync(() => {
+      const group = (...vendors: string[]) =>
+        JolliProviderConfig.providers(
+          {
+            ...snapshot,
+            models: vendors.map((vendor, index) => ({
+              ...snapshot.models[0],
+              protocol: "google",
+              id: "m" + index,
+              vendor,
+            })),
+          },
+          "https://school.jolli.ai",
+          { mode: "cli" },
+        )[0]
+      expect(group("Pine").info.name).toBe("Pine")
+      expect(group("Pine", "Elm", "Pine").info.name).toBe("Elm / Pine")
+      expect(group("Pine", "Elm", "Willow").info.name).toBe("Elm +2")
+      expect(group("").info.name).toBe("google")
+      expect(group("Pine").info.id).toBe(Provider.ID.make("jolli-google"))
+    }),
+  )
+
   it.effect("uses text for empty modality metadata and preserves explicit image support", () =>
     Effect.sync(() => {
       for (const inputModalities of [[], ["text", "image"]]) {

@@ -981,6 +981,66 @@ test("keeps a line added at the end of a scrolling prompt clear of the bottom fa
     .toBe(0)
 })
 
+test("arrow history stays with the chat that sent the prompt", async ({ page }) => {
+  const prompts: string[] = []
+  const view = await openSession(page, {
+    name: "ChatHistory",
+    sessions: [
+      { id: "ses_history_a", title: "First chat" },
+      { id: "ses_history_b", title: "Second chat" },
+    ],
+    onPrompt: (input) => void prompts.push(input.body.text ?? ""),
+  })
+  const switchTo = async (title: string) => {
+    await page.locator("[data-titlebar-tab-link]").filter({ hasText: title }).click()
+    await expect(page.locator('[data-titlebar-tab-slot][data-active="true"]')).toContainText(title)
+    await expect(view.editor).toBeEditable()
+  }
+
+  await view.editor.fill("First prompt")
+  await view.editor.press("Enter")
+  await expect.poll(() => prompts).toEqual(["First prompt"])
+  await switchTo("Second chat")
+  await view.editor.press("ArrowUp")
+  await expect(view.editor).toHaveText("")
+  await view.editor.fill("Second prompt")
+  await view.editor.press("Enter")
+  await expect.poll(() => prompts).toEqual(["First prompt", "Second prompt"])
+  await switchTo("First chat")
+  await view.editor.press("ArrowUp")
+  await expect(view.editor).toHaveText("First prompt")
+  await view.editor.press("ArrowDown")
+  await expect(view.editor).toHaveText("")
+  await switchTo("Second chat")
+  await view.editor.press("ArrowUp")
+  await expect(view.editor).toHaveText("Second prompt")
+})
+
+test("a Chinese IME candidate survives a resize and window switch before submission", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Uses Chromium's input method")
+  const prompts: string[] = []
+  const view = await openSession(page, {
+    name: "ComposerImeResize",
+    onPrompt: (input) => void prompts.push(input.body.text),
+  })
+  const input = await page.context().newCDPSession(page)
+  await view.editor.click()
+  await input.send("Input.imeSetComposition", { text: "zhong", selectionStart: 5, selectionEnd: 5 })
+  await expect(view.editor).toHaveText("zhong")
+  await page.setViewportSize({ width: 640, height: 780 })
+  const other = await page.context().newPage()
+  await other.bringToFront()
+  await page.bringToFront()
+  await other.close()
+  await expect(view.editor).toBeFocused()
+  await input.send("Input.insertText", { text: "中" })
+  await input.detach()
+  await expect(view.editor).toHaveText("中")
+  expect(prompts).toEqual([])
+  await view.editor.press("Enter")
+  await expect.poll(() => prompts).toEqual(["中"])
+})
+
 test("Enter that confirms an IME candidate never sends, even after Safari's early compositionend", async ({ page }) => {
   const prompts: Parameters<NonNullable<MockServerConfig["onPrompt"]>>[0]["body"][] = []
   const view = await openSession(page, { name: "ComposerImeEnter", onPrompt: (input) => void prompts.push(input.body) })
@@ -992,12 +1052,15 @@ test("Enter that confirms an IME candidate never sends, even after Safari's earl
       keyCode,
     )
 
-  await view.editor.fill("にほん")
+  await view.editor.click()
+  await page.keyboard.insertText("中文\u200B输入")
+  await view.editor.press("Shift+Enter")
+  await page.keyboard.insertText("にほん")
   // Safari delivers the confirming Enter after compositionend, so isComposing is false and only keyCode marks it.
   await enter(229)
-  await expect(view.editor).toHaveText("にほん")
+  await expect(view.editor).toHaveText("中文输入\nにほん")
   await enter(13)
-  await expect.poll(() => prompts.map((body) => body.text)).toEqual(["にほん"])
+  await expect.poll(() => prompts.map((body) => body.text)).toEqual(["中文输入\nにほん"])
 })
 
 test.describe("touch keyboard", () => {

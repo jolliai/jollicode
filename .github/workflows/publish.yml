@@ -1,0 +1,140 @@
+name: Publish Jolli Code CLI
+on:
+  workflow_dispatch:
+    inputs:
+      sign_windows:
+        description: Sign Windows executables and verify the signatures
+        type: boolean
+        default: true
+      publish:
+        description: Publish to npm and GitHub after building
+        type: boolean
+        default: false
+
+concurrency: jolli-publish-cli
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'jolliai/jollicode' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.entry.outputs.version }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: ./.github/actions/setup-bun
+        with:
+          install-flags: --os=* --cpu=* --libc=*
+      - id: entry
+        run: bun packages/script/src/changelog.ts packages/cli/CHANGELOG.md "$RUNNER_TEMP/cli-notes.md"
+      - run: bun run build --skip-install
+        working-directory: packages/cli
+        env:
+          OPENCODE_VERSION: ${{ steps.entry.outputs.version }}
+          OPENCODE_CHANNEL: latest
+          JOLLI_PUBLISH: ${{ inputs.publish }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cli-build
+          path: packages/cli/dist/cli-*/**
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    if: inputs.sign_windows
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          sparse-checkout: script/sign-windows.ps1
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: cli-build
+          path: artifacts
+      - uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign all Windows CLI variants
+        env:
+          AZURE_KEY_VAULT_URL: ${{ secrets.AZURE_KEY_VAULT_URL }}
+          AZURE_KEY_VAULT_CERTIFICATE: ${{ secrets.AZURE_KEY_VAULT_CERTIFICATE }}
+        run: |
+          $files = @(Get-Item artifacts/cli-windows-*/bin/jollicode.exe)
+          if ($files.Count -ne 3) { throw "Expected three Windows builds" }
+          $paths = $files.FullName
+          ./script/sign-windows.ps1 @paths
+      - name: Verify Windows signatures
+        run: |
+          Get-Item artifacts/cli-windows-*/bin/jollicode.exe | ForEach-Object {
+            if ((Get-AuthenticodeSignature $_.FullName).Status -ne 'Valid') { throw "Invalid signature on $_" }
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cli-signed
+          path: artifacts/cli-windows-*/**
+          if-no-files-found: error
+
+  pack:
+    needs: [build, sign]
+    if: always() && needs.build.result == 'success' && !cancelled() && (needs.sign.result == 'success' || !inputs.sign_windows)
+    runs-on: ubuntu-latest
+    env:
+      OPENCODE_VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: ./.github/actions/setup-bun
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: cli-build
+          path: packages/cli/dist
+      - if: inputs.sign_windows
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: cli-signed
+          path: packages/cli/dist
+      - run: bun script/pack.ts
+        working-directory: packages/cli
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cli-release
+          path: dist
+          if-no-files-found: error
+
+  publish:
+    needs: [build, pack]
+    if: always() && !cancelled() && inputs.publish && needs.pack.result == 'success' && github.repository == 'jolliai/jollicode' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: cli-v${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: ./.github/actions/setup-bun
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: cli-release
+          path: dist
+      - run: bun packages/script/src/jolli-release.ts cli --draft
+      - name: Publish platform packages before the wrapper
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          for file in dist/npm/jolli.ai-jollicode-{linux,darwin,windows}-*.tgz "dist/npm/jolli.ai-jollicode-$VERSION.tgz"; do
+            name=$(tar -xOf "$file" package/package.json | jq -er .name)
+            if npm view "$name@$VERSION" version | grep -Fxq "$VERSION"; then continue; fi
+            npm publish "$file" --access public --tag latest --ignore-scripts
+          done
+      - run: |
+          gh release upload "$TAG" dist/archives/* --clobber
+          gh release edit "$TAG" --draft=false --latest=false

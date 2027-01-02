@@ -78,6 +78,7 @@ test.each(["matching", "wrong-package", "wrong-binary"] as const)(
 
     try {
       await mkdir(path.join(pkg, "bin"), { recursive: true })
+      await Bun.write(path.join(pkg, "bin", "THIRD-PARTY-LICENSES"), "CLI inventory")
       await mkdir(path.dirname(dest))
       await Bun.write(
         path.join(pkg, "package.json"),
@@ -89,6 +90,9 @@ test.each(["matching", "wrong-package", "wrong-binary"] as const)(
       if (kind === "matching") {
         await copyBuiltCliToResources(root, dest)
         expect(await Bun.file(versionFile(dest)).text()).toBe(Bun.version)
+        expect(await Bun.file(path.join(path.dirname(dest), "jollicode-cli-THIRD-PARTY-LICENSES.txt")).text()).toBe(
+          "CLI inventory",
+        )
         expect(path.basename(versionFile(dest))).toBe("jollicode-cli.version")
         expect(await Bun.file(dest).exists()).toBe(true)
 
@@ -137,6 +141,7 @@ test("bundles only a CLI built with the Desktop build's own gateway pin, and ref
 
   try {
     await mkdir(path.join(pkg, "bin"), { recursive: true })
+    await Bun.write(path.join(pkg, "bin", "THIRD-PARTY-LICENSES"), "CLI inventory")
     await mkdir(path.dirname(dest))
     await copyFile(process.execPath, path.join(pkg, "bin", windowsify(Brand.bin)))
 
@@ -199,6 +204,7 @@ test.skipIf(process.platform === "win32")(
 
     try {
       await mkdir(path.join(root, "package", "bin"), { recursive: true })
+      await Bun.write(path.join(root, "package", "bin", "THIRD-PARTY-LICENSES"), "CLI inventory")
       // A failing postinstall must never execute when downloading a platform executable.
       await Bun.write(path.join(root, "package", "bin", Brand.bin), "#!/bin/sh\necho 'jollicode v0.0.6'\n")
 

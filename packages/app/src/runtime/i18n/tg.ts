@@ -646,7 +646,7 @@ export const dict = {
   "desktop.menu.installCli": "Насб кардани CLI...",
   "desktop.cli.installed.title": "CLI насб шуд",
   "desktop.cli.installed.message":
-    "CLI дар {{path}} насб шуд\n\nБарои истифодаи фармони 'opencode2' терминалро аз нав оғоз кунед.",
+    "CLI дар {{path}} насб шуд\n\nБарои истифодаи фармони 'jollicode' терминалро аз нав оғоз кунед.",
   "desktop.cli.failed.title": "Насбкунӣ ноком шуд",
   "desktop.cli.failed.message": "Насб кардани CLI муяссар нашуд: {{error}}",
   "command.project.copyID": "Нусхабардории ID-и лоиҳа",
@@ -717,7 +717,7 @@ export const dict = {
   "settings.about.firstPublished": "Бори аввал дар Миссури, ИМА нашр шудааст",
   "settings.about.firstIllustrated": "Бори аввал дар Лондон, Англия мусаввар шудааст",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, агенти рамзнависии манбаи кушода",
+  "settings.about.description": "OpenCode, агенти рамзнависии манбаи кушода",
   "settings.about.trademark": "OpenCode тамғаи тиҷории бақайдгирифтаи Anomaly Innovations, Inc. мебошад.",
   "settings.about.typeset": "Бо Inter ва OpenMono ҳуруфчинӣ шудааст",
   "settings.about.tagline": "AI бе шумо нармафзори олӣ сохта наметавонад",

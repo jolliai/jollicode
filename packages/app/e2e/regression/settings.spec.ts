@@ -127,6 +127,22 @@ async function pickArabic(page: Page) {
   return settings
 }
 
+test("Jolli support stays available when switching languages", async ({ page }) => {
+  const { settings } = await open(page)
+  const help = settings.locator('[data-action="settings-help-feedback"]')
+  for (const locale of [
+    { name: "简体中文", lang: "zh-Hans", help: "帮助与反馈" },
+    { name: "Español", lang: "es", help: "Ayuda y comentarios" },
+    { name: "English", lang: "en", help: "Help & feedback" },
+  ]) {
+    await settings.locator('[data-action="settings-language"]').click()
+    await page.getByRole("listbox").getByRole("option", { name: locale.name, exact: true }).click()
+    await expect(page.locator("html")).toHaveAttribute("lang", locale.lang)
+    await expect(help).toHaveAttribute("href", `mailto:${Brand.supportEmail}`)
+    await expect(help).toHaveText(locale.help)
+  }
+})
+
 test("a language switch keeps settings on screen and flips direction only with the new strings", async ({ page }) => {
   const chunks = await holdRoute(page, arabic)
   const html = page.locator("html")
@@ -1392,7 +1408,10 @@ test.describe("pages open before slow data", () => {
       const requested = page.waitForRequest(contributors)
       await settings.getByRole("tab", { name: "About", exact: true }).click()
       await requested
-      await expect(settings.getByText("Released under the MIT License", { exact: true })).toBeVisible()
+      await expect(settings.getByText("Jolli Code is proprietary software of Jolli, Inc.", { exact: true })).toBeVisible()
+      const credits = settings.locator(".settings-about-credits")
+      await expect(credits.getByText("OpenCode, the open source coding agent", { exact: true })).toBeVisible()
+      await expect(credits.getByText("Released under the MIT License", { exact: true })).toBeVisible()
       await expect(settings.getByRole("link", { name: "935 others", exact: true })).toBeVisible()
       await expect(settings.getByRole("button", { name: "Back to app" })).toBeVisible()
 

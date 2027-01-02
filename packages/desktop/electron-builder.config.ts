@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
 import { copyFile, readFile, readdir, stat } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -59,7 +61,7 @@ const getBase = (channel: Channel) => {
   return {
     appId,
     productName: identity.appName,
-    artifactName: "opencode-desktop-${os}-${arch}.${ext}",
+    artifactName: "jollicode-desktop-${os}-${arch}.${ext}",
     directories: {
       output: "dist",
       buildResources: "resources",
@@ -67,7 +69,10 @@ const getBase = (channel: Channel) => {
     extraMetadata: version ? { ...extraMetadata, version } : extraMetadata,
     files: [
       "out/**/*",
+      "!out/licenses/**/*",
+      "!out/**/.bundle-modules.json",
       "resources/**/*",
+      "!resources/jollicode-cli-THIRD-PARTY-LICENSES.txt",
       "!resources/opencode-cli*",
       "!resources/jollicode-cli.version",
       `!**/node_modules/@yuuang/ffi-rs-!(${binding}){,/**/*}`,
@@ -92,12 +97,14 @@ const getBase = (channel: Channel) => {
     ],
     asarUnpack: ["**/node_modules/ffi-rs/**/*", `**/node_modules/@yuuang/ffi-rs-${binding}/**/*`],
     extraResources: [
+      { from: "out/licenses", to: "licenses" },
       {
         from: "resources/",
         to: "",
         filter: [
           target.os === "win32" ? "opencode-cli.exe" : "opencode-cli",
           "jollicode-cli.version",
+          "jollicode-cli-THIRD-PARTY-LICENSES.txt",
           ...(target.os === "win32" ? ["icons/icon.ico"] : []),
         ],
       },
@@ -195,6 +202,20 @@ const getBase = (channel: Channel) => {
       schemes: [Brand.protocol],
     },
     win: {
+      ...(process.env.JOLLI_SIGN_WINDOWS === "true" && process.env.GITHUB_ACTIONS === "true"
+        ? {
+            signtoolOptions: {
+              sign: async (file: { path: string }) => {
+                await promisify(execFile)("pwsh", [
+                  "-NoProfile",
+                  "-File",
+                  path.resolve(packageDir, "../../script/sign-windows.ps1"),
+                  file.path,
+                ])
+              },
+            },
+          }
+        : {}),
       icon: `resources/icons/icon.ico`,
       target: ["nsis"],
       verifyUpdateCodeSignature: false,

@@ -724,7 +724,7 @@ export const dict = {
   "desktop.menu.installCli": "Інсталювати CLI...",
   "desktop.cli.installed.title": "CLI інстальовано",
   "desktop.cli.installed.message":
-    "CLI інстальовано в {{path}}\n\nПерезапустіть термінал, щоб використовувати команду «opencode2».",
+    "CLI інстальовано в {{path}}\n\nПерезапустіть термінал, щоб використовувати команду «jollicode».",
   "desktop.cli.failed.title": "Не вдалося інсталювати",
   "desktop.cli.failed.message": "Не вдалося інсталювати CLI: {{error}}",
   "command.project.copyID": "Копіювати ідентифікатор проєкту",
@@ -794,7 +794,7 @@ export const dict = {
   "settings.about.firstPublished": "Уперше видано в Міссурі, США",
   "settings.about.firstIllustrated": "Уперше проілюстровано в Лондоні, Англія",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, агент кодування з відкритим кодом",
+  "settings.about.description": "OpenCode, агент кодування з відкритим кодом",
   "settings.about.trademark": "OpenCode є зареєстрованою торговою маркою Anomaly Innovations, Inc.",
   "settings.about.typeset": "Набрано шрифтами Inter та OpenMono",
   "settings.about.tagline": "AI не може створити чудове програмне забезпечення без вас",

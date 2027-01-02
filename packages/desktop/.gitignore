@@ -26,5 +26,6 @@ out/
 
 resources/opencode-cli*
 resources/jollicode-cli.version
+resources/jollicode-cli-THIRD-PARTY-LICENSES.txt
 resources/icons
 resources/*.metainfo.xml

@@ -1734,6 +1734,8 @@ export interface UiIconProps {
 
 /** Props of `Ui.Button`. */
 export interface UiButtonProps {
+  /** Accessible name for repeated actions whose visible label omits the target. */
+  readonly "aria-label"?: string
   /** The button's text. */
   readonly children: JSX.Element
   /** Runs when the user clicks the button, or presses Enter or Space on it. Not called while it is disabled or busy. */

@@ -19,7 +19,7 @@ import { WindowsInteraction } from "@opencode/util/windows-interaction"
 import { Database } from "bun:sqlite"
 import assert from "node:assert/strict"
 import { lookup } from "node:dns/promises"
-import { cp, mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { crc32 } from "node:zlib"
@@ -37,6 +37,8 @@ const mcpFixture = process.argv.includes("--course-mcp") ? makeMcpFixture() : un
 const apiFixture = process.argv.includes("--jolli-api") ? makeApiFixture() : undefined
 const activityFixture = process.argv.includes("--course-activity") ? makeActivityFixture() : undefined
 const revertFixture = process.argv.includes("--course-revert") ? makeRevertFixture() : undefined
+const switchModels = process.argv.includes("--course-only")
+const switches: { sessionID?: string; models: string[] } = { models: [] }
 const regression = process.argv.includes("--course-regression")
 const refreshed = new Set<string>()
 
@@ -69,7 +71,11 @@ const directory = {
   mode: "ready" as "ready" | "granted" | "revoked" | "empty" | "failed" | "loading",
 }
 const protocols = ["openai-compatible", "anthropic", "openai", "google"] as const
+const userAgents = new Set<string | null>()
+const compatibleResults: string[] = []
+const compatiblePrompt = "Read the fixture guide and report the missing file."
 const modelRequests: { authorization: boolean; tenant: string | null; model: unknown; path: string }[] = []
+const toolReports: { sessionID: string; toolErrors: string | null; complete: string | null }[] = []
 const courseTraffic: Array<{
   sessionID: string
   kind: string
@@ -159,30 +165,36 @@ smoke: try {
   const certificateError = await new Response(openssl.stderr).text()
   assert.equal(await openssl.exited, 0, `openssl is required to create the isolated HTTPS fixture: ${certificateError}`)
   const ca = await Bun.file(certificate).text()
-  fixture = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    // Slow course requests exercise the product's deadlines, rather than Bun's default idle timeout.
-    idleTimeout: 0,
-    tls: { key: Bun.file(key), cert: Bun.file(certificate) },
-    fetch: handleFixture,
-  })
+  const listen = (port = 0) =>
+    Bun.serve({
+      hostname: "127.0.0.1",
+      port,
+      // Slow course requests exercise the product's deadlines, rather than Bun's default idle timeout.
+      idleTimeout: 0,
+      tls: { key: Bun.file(key), cert: Bun.file(certificate) },
+      fetch: handleFixture,
+    })
+  fixture = listen()
   const origin = `https://jolli-local.me:${fixture.port}`
-  const environment = Object.fromEntries(
-    Object.entries(isolatedEnv(root)).filter(([name]) => !BrandEnv.isSensitive(name)),
-  )
-  Object.assign(environment, {
-    JOLLI_URL: origin,
-    JOLLICODE_FLAGS: apiFixture
-      ? "jolli_login,jolli_session,jolli_group_chat,-home_memory,-sqlite_fts"
-      : "jolli_login,-home_memory,-sqlite_fts",
-    JOLLICODE_CONFIG_CONTENT: "{}",
-    JOLLICODE_DISABLE_MODELS_FETCH: "true",
-    NODE_EXTRA_CA_CERTS: certificate,
-    SSL_CERT_FILE: certificate,
-    NO_PROXY: "localhost,127.0.0.1,::1,jolli-local.me,.jolli-local.me",
-    no_proxy: "localhost,127.0.0.1,::1,jolli-local.me,.jolli-local.me",
-  })
+  const home = (root: string) => {
+    const environment = Object.fromEntries(
+      Object.entries(isolatedEnv(root)).filter(([name]) => !BrandEnv.isSensitive(name)),
+    )
+    Object.assign(environment, {
+      JOLLI_URL: origin,
+      JOLLICODE_FLAGS: apiFixture
+        ? "jolli_login,jolli_session,jolli_group_chat,-home_memory,-sqlite_fts"
+        : "jolli_login,-home_memory,-sqlite_fts",
+      JOLLICODE_CONFIG_CONTENT: "{}",
+      JOLLICODE_DISABLE_MODELS_FETCH: "true",
+      NODE_EXTRA_CA_CERTS: certificate,
+      SSL_CERT_FILE: certificate,
+      NO_PROXY: "localhost,127.0.0.1,::1,jolli-local.me,.jolli-local.me",
+      no_proxy: "localhost,127.0.0.1,::1,jolli-local.me,.jolli-local.me",
+    })
+    return environment
+  }
+  const environment = home(root)
   const courseEgress = process.argv.includes("--course-egress")
   const courseOnly =
     regression ||
@@ -217,21 +229,25 @@ smoke: try {
 
   // Course smoke runs start with the plugin loaded so a cold directory cannot mask their fixture results.
   if (courseOnly) await connection(client)
-  const login = launch(["auth", "login", "jolli", "--method", "oauth", "--server", serverURL], environment)
-  const url = await until(() => {
-    const match = login
-      .stdout()
-      .replace(/\x1b\[[0-9;]*m/g, "")
-      .match(/https:\/\/jolli-local\.me:\d+\/login\?[^\s│]+/)
-    if (match) return match[0]
-    assert.equal(login.process.exitCode, null, "auth login exited before publishing its authorization URL")
-  }, "local CLI authorization URL")
-  const browser = await fetch(url, { redirect: "manual", tls: { ca } })
-  const localRedirect = browser.headers.get("location")
-  assert(localRedirect, "fixture login did not return its loopback redirect")
-  assert.equal(new URL(localRedirect).hostname, "127.0.0.1")
-  assert((await fetch(localRedirect)).ok, "local callback was rejected")
-  assert.equal((await login.result).code, 0, "compiled auth login failed")
+  const authorize = async (serverURL: string, environment: Record<string, string | undefined>) => {
+    const login = launch(["auth", "login", "jolli", "--method", "oauth", "--server", serverURL], environment)
+    const url = await until(() => {
+      const match = login
+        .stdout()
+        .replace(/\x1b\[[0-9;]*m/g, "")
+        .match(/https:\/\/jolli-local\.me:\d+\/login\?[^\s│]+/)
+      if (match) return match[0]
+      assert.equal(login.process.exitCode, null, "auth login exited before publishing its authorization URL")
+    }, "local CLI authorization URL")
+    const browser = await fetch(url, { redirect: "manual", tls: { ca } })
+    const localRedirect = browser.headers.get("location")
+    assert(localRedirect, "fixture login did not return its loopback redirect")
+    assert.equal(new URL(localRedirect).hostname, "127.0.0.1")
+    assert((await fetch(localRedirect)).ok, "local callback was rejected")
+    assert.equal((await login.result).code, 0, "compiled auth login failed")
+    return url
+  }
+  const url = await authorize(serverURL, environment)
   assert.equal((await connection(client)).connections.length, 1)
   record("new-store compiled auth login through loopback OAuth")
 
@@ -242,38 +258,30 @@ smoke: try {
       try {
         await verifyApi({
           fixture: apiFixture,
+          disconnect: async () => {
+            assert(fixture?.port)
+            const port = fixture.port
+            await fixture.stop(true)
+            return () => {
+              fixture = listen(port)
+            }
+          },
           directory: root,
           until,
           record,
-          restart: async (groupChat = true) => {
+          restart: async ({ groupChat = true, startup = "ready" } = {}) => {
             await active.course?.stop()
-            active.course = await openCourseService({
-              ...environment,
-              JOLLICODE_FLAGS: `${environment.JOLLICODE_FLAGS},${groupChat ? "jolli_group_chat" : "-jolli_group_chat"}`,
-            })
+            active.course = await openCourseService(
+              {
+                ...environment,
+                JOLLICODE_FLAGS: `${environment.JOLLICODE_FLAGS},${groupChat ? "jolli_group_chat" : "-jolli_group_chat"}`,
+              },
+              startup,
+            )
             return active.course
           },
           relogin: async (service) => {
-            const login = launch(
-              ["auth", "login", "jolli", "--method", "oauth", "--server", service.endpoint.baseUrl],
-              {
-                ...environment,
-                JOLLICODE_PASSWORD: service.password,
-              },
-            )
-            const url = await until(() => {
-              const match = login
-                .stdout()
-                .replace(/\x1b\[[0-9;]*m/g, "")
-                .match(/https:\/\/jolli-local\.me:\d+\/login\?[^\s│]+/)
-              if (match) return match[0]
-              assert.equal(login.process.exitCode, null, "API reauthorization exited before publishing its URL")
-            }, "compiled API reauthorization URL")
-            const browser = await fetch(url, { redirect: "manual", tls: { ca } })
-            const callback = browser.headers.get("location")
-            assert(callback)
-            assert((await fetch(callback)).ok)
-            assert.equal((await login.result).code, 0)
+            await authorize(service.endpoint.baseUrl, { ...environment, JOLLICODE_PASSWORD: service.password })
           },
         })
       } finally {
@@ -293,23 +301,11 @@ smoke: try {
           until,
           record,
           relogin: async () => {
-            const login = launch(["auth", "login", "jolli", "--method", "oauth", "--server", course.endpoint.baseUrl], {
-              ...environment,
-              JOLLICODE_PASSWORD: course.password,
-            })
-            const url = await until(() => {
-              const match = login
-                .stdout()
-                .replace(/\x1b\[[0-9;]*m/g, "")
-                .match(/https:\/\/jolli-local\.me:\d+\/login\?[^\s│]+/)
-              if (match) return match[0]
-              assert.equal(login.process.exitCode, null, "Reauthorization exited before publishing its URL")
-            }, "compiled MCP reauthorization URL")
-            const browser = await fetch(url, { redirect: "manual", tls: { ca } })
-            const callback = browser.headers.get("location")
-            assert(callback)
-            assert((await fetch(callback)).ok)
-            assert.equal((await login.result).code, 0)
+            await authorize(course.endpoint.baseUrl, { ...environment, JOLLICODE_PASSWORD: course.password })
+            await until(
+              async () => (await connection(course.ordinary)).experimental?.modelCatalog?.status === "ready",
+              "reauthorized course models",
+            )
           },
         })
       } finally {
@@ -358,7 +354,59 @@ smoke: try {
     if (handInFixture) {
       const course = managedHandIn ? await openManagedCourseService(environment) : await openCourseService(environment)
       try {
-        await verifyHandIn({ ...course, directory: root, tasks: handInFixture, until, record })
+        if (managedHandIn) {
+          await Bun.write(path.join(root, "managed.txt"), "managed-readable")
+          for (const file of ["managed.txt", "missing.txt"]) {
+            const session = await course.ordinary.session.create({
+              location: { directory: root },
+              title: "Managed read " + file,
+              model: { providerID: "jolli-google", id: "fixture-google" },
+              metadata: { jolli: { courseId: "school:math:1", assistantId: "school:math:1" } },
+            })
+            const result = await courseToolTurn(course, session.id, "Read " + file, file)
+            const requests = toolReports.filter((event) => event.sessionID === session.id)
+            assert.equal(requests.length, 2)
+            assert.equal(requests[0].toolErrors, null)
+            assert.equal(requests[1].complete, "1")
+            if (file === "managed.txt") {
+              assert.match(JSON.stringify(result), /managed-readable/)
+              assert.equal(requests[1].toolErrors, "none")
+              continue
+            }
+            assert.match(JSON.stringify(result), /not found|does not exist|ENOENT/i)
+            assert(requests[1].toolErrors && requests[1].toolErrors !== "none")
+          }
+          record("managed course tool reports arrive only with results, distinguishing success and failure")
+        }
+        const peerRoot = path.join(root, "peer")
+        await mkdir(peerRoot)
+        const peerEnv = home(peerRoot)
+        const peer = await openCourseService(peerEnv, "signedOut")
+        try {
+          await authorize(peer.endpoint.baseUrl, { ...peerEnv, JOLLICODE_PASSWORD: peer.password })
+          await until(
+            async () => (await connection(peer.ordinary)).experimental?.modelCatalog?.status === "ready",
+            "classmate catalog",
+          )
+          await verifyHandIn({
+            ...course,
+            peer: peer.signed,
+            directory: root,
+            tasks: handInFixture,
+            until,
+            record,
+            withdraw: async () => {
+              const response = await fetch(origin + "/api/courses/1/assignments/9/ready", {
+                method: "DELETE",
+                tls: { ca },
+                headers: { authorization: "Bearer " + [...issued][0], "x-tenant-slug": "school", "x-org-slug": "math" },
+              })
+              assert.equal(response.status, 204)
+            },
+          })
+        } finally {
+          await peer.stop()
+        }
       } finally {
         await course.stop()
       }
@@ -422,7 +470,31 @@ smoke: try {
       (request) => request.path === "/api/v1/chat/completions" && request.model === "fixture-upstream",
     ),
   )
-  record("compiled run and native SDK streaming with Bearer and tenant scope")
+  const version = new URL(url).searchParams.get("client_version")
+  assert(version)
+  assert.equal(userAgents.size, 1, "OAuth, catalog and model requests should identify the same client")
+  const agent = [...userAgents][0]
+  assert(agent?.startsWith("jollicode/") && agent.split("/").includes(version))
+  record("compiled run and native SDK streaming with Bearer, tenant scope and versioned User-Agent")
+
+  await Bun.write(path.join(root, "guide.txt"), "fixture-guide-3726")
+  const tools = await command(
+    [
+      "run",
+      "--server",
+      serverURL,
+      "--model",
+      "jolli-openai-compatible/fixture-model",
+      "--format",
+      "json",
+      compatiblePrompt,
+    ],
+    environment,
+  )
+  assert.equal(tools.code, 0)
+  assert.deepEqual(compatibleResults, ["read-guide", "read-missing"])
+  assert(tools.stdout.includes("Jolli fixture response."))
+  record("compiled OpenAI-compatible stream returns successful and failed tool results on the same route")
 
   for (const protocol of protocols.filter((protocol) => protocol !== "openai-compatible")) {
     const reply = await command(
@@ -450,10 +522,13 @@ smoke: try {
     record(`compiled ${protocol} native SDK streaming with Bearer and tenant scope`)
   }
 
+  const providers = (await client.provider.list({ location: { directory: root } })).data
+  for (const protocol of protocols)
+    assert.equal(providers.find((provider) => provider.id === `jolli-${protocol}`)?.name, "Vendor " + protocol)
   const publicViews = JSON.stringify([
     await client.credential.list(),
     (await client.integration.list({ location: { directory: root } })).data,
-    (await client.provider.list({ location: { directory: root } })).data,
+    providers,
     await client.config.get({ location: { directory: root } }),
   ])
   assertNoSecrets(publicViews)
@@ -751,7 +826,11 @@ function sdk() {
 }
 
 async function openManagedCourseService(environment: Record<string, string | undefined>) {
-  const info = await startServer({ ...environment, JOLLICODE_FLAGS: `${environment.JOLLICODE_FLAGS},jolli_session` })
+  const info = await startServer({
+    ...environment,
+    JOLLICODE_MANAGED_CLI: "1",
+    JOLLICODE_FLAGS: `${environment.JOLLICODE_FLAGS},jolli_session`,
+  })
   const socket = info.interactionSocket
   const windows = info.interactionWindows
   if (process.platform === "win32") {
@@ -836,7 +915,10 @@ async function openManagedCourseService(environment: Record<string, string | und
   return { ordinary, signed, forged, stop: stopServer }
 }
 
-async function openCourseService(environment: Record<string, string | undefined>) {
+async function openCourseService(
+  environment: Record<string, string | undefined>,
+  startup: "ready" | "signedOut" | "offline" = "ready",
+) {
   const secret = crypto.randomUUID()
   secrets.add(secret)
   const child = Bun.spawn([binary, "serve", "--stdio", "--port", "0"], {
@@ -878,10 +960,12 @@ async function openCourseService(environment: Record<string, string | undefined>
       headers: { authorization: `Basic ${btoa(`${Brand.authUsername}:${secret}`)}` },
     }
     const ordinary = OpenCode.make(options)
-    await until(
-      async () => (await connection(ordinary)).experimental?.modelCatalog?.status === "ready",
-      "compiled standalone course catalog",
-    )
+    await until(async () => {
+      const integration = await connection(ordinary)
+      if (startup === "signedOut") return integration.connections.length === 0
+      if (startup === "offline") return integration.connections.length === 1
+      return integration.experimental?.modelCatalog?.status === "ready"
+    }, `compiled standalone course service (${startup})`)
     const signed = OpenCode.make({
       ...options,
       fetch: Object.assign(
@@ -902,12 +986,20 @@ async function openCourseService(environment: Record<string, string | undefined>
         { preconnect: fetch.preconnect },
       ),
     })
-    const create = (title?: string) =>
+    const create = (title?: string, org = "math") =>
       ordinary.session.create({
         location: { directory: root },
         title,
+        ...(mcpFixture
+          ? {
+              permissions: [
+                { action: "execute", resource: "*", effect: "allow" as const },
+                { action: "skill", resource: "course:quiz", effect: "allow" as const },
+              ],
+            }
+          : {}),
         model: { providerID: "jolli-google", id: "fixture-google" },
-        metadata: { jolli: { courseId: "school:math:1", assistantId: "school:math:1" } },
+        metadata: { jolli: { courseId: `school:${org}:1`, assistantId: `school:${org}:1` } },
       })
     return { ordinary, signed, create, stop, endpoint: options, password: secret }
   } catch (error) {
@@ -929,6 +1021,55 @@ async function verifyRegression(environment: Record<string, string | undefined>)
     assert(JSON.stringify(read).includes(contents))
     assert.equal((await history()).length, 3)
     record("course history survives restart and the continued session reads the same project file")
+    for (const channel of ["prompt", "attachment"] as const) {
+      const session = await second.create("Project read via " + channel)
+      await second.ordinary.session.update({
+        sessionID: session.id,
+        permissions: [{ action: "read", resource: "*", effect: "ask" }],
+      })
+      const text = "Read " + project
+      for (const decision of ["reject", "once"] as const) {
+        const result = await courseToolTurn(
+          second,
+          session.id,
+          channel === "prompt" ? text : "Follow the attached note.",
+          project,
+          async () => {
+            const request = await until(
+              async () =>
+                (await second.ordinary.permission.list({ sessionID: session.id })).find(
+                  (item) => item.action === "read",
+                ),
+              "read approval for " + channel,
+            )
+            assert(request.resources.some((resource) => resource.endsWith(project)))
+            const channelClient = request.experimental?.confirmation === "required" ? second.signed : second.ordinary
+            await channelClient.permission.reply({ sessionID: session.id, requestID: request.id, decision })
+          },
+          { note: channel === "attachment" ? text : undefined, decision },
+        )
+        assert.equal(JSON.stringify(result ?? null).includes(contents), decision === "once")
+        if (decision === "reject") {
+          const messages = (await second.ordinary.message.list({ sessionID: session.id, type: "assistant" })).data
+          assert(
+            messages.some(
+              (m) =>
+                m.type === "assistant" &&
+                m.content.some((c) => c.type === "tool" && c.name === "read" && c.state.status === "error"),
+            ),
+          )
+          assert(
+            !courseTraffic.some(
+              (item) => item.sessionID === session.id && item.text.some((part) => part.includes(contents)),
+            ),
+          )
+        }
+      }
+      assert(
+        courseTraffic.some((item) => item.sessionID === session.id && item.text.some((part) => part.includes(text))),
+      )
+      record(channel + " references require read consent before the model sees the project file")
+    }
     assert.equal(refreshed.size, 1)
     record("a rejected access token refreshes once and the renewed credential survives restart")
   } finally {
@@ -1062,6 +1203,35 @@ async function verifyCourseSession(environment: Record<string, string | undefine
     )
     assert.equal((await ordinary.session.get({ sessionID: next.id })).title, "Jolli fixture response.")
 
+    if (switchModels) {
+      const fallback = await create("Course backup model")
+      const sessionID = fallback.id
+      switches.sessionID = sessionID
+      const text = "Use the course backup model once."
+      await signed.session.prompt({ sessionID, id: "msg_compiled_switch", text })
+      const approval = await until(
+        async () =>
+          (await ordinary.permission.list({ sessionID })).find((item) => item.action === "jolli.model-switch"),
+        "the backup model confirmation",
+      )
+      assert.match(JSON.stringify(approval), /fixture-anthropic/)
+      assert.deepEqual(switches.models, ["fixture-google"])
+      await signed.permission.reply({ sessionID, requestID: approval.id, decision: "once" })
+      await ordinary.experimental.session.wait({ sessionID }, { signal: AbortSignal.timeout(30_000) })
+      assert.deepEqual(switches.models, ["fixture-google", "fixture-anthropic"])
+      const history = (await ordinary.message.list({ sessionID, order: "asc", limit: 100 })).data
+      assert.equal(history.filter((message) => message.type === "user" && message.text === text).length, 1)
+      assert(
+        history.some(
+          (message) =>
+            message.type === "assistant" &&
+            message.content.some((part) => part.type === "text" && part.text.includes("Jolli fixture response.")),
+        ),
+      )
+      assert.equal((await ordinary.session.get({ sessionID })).model?.id, "fixture-anthropic")
+      record("compiled 409 course switch waits for approval, changes protocol and keeps one user message")
+    }
+
     let outletHits = 0
     using outlet = Bun.serve({
       hostname: "127.0.0.1",
@@ -1116,22 +1286,34 @@ async function verifyCourseSession(environment: Record<string, string | undefine
 
 /** One signed course turn whose model calls the read tool on `file`; returns once the session has settled. */
 async function courseToolTurn(
-  service: Awaited<ReturnType<typeof openCourseService>>,
+  service: Pick<Awaited<ReturnType<typeof openCourseService>>, "signed" | "ordinary">,
   sessionID: string,
   text: string,
   file: string,
   during?: () => Promise<void>,
+  reference?: { note?: string; decision: "reject" | "once" },
 ) {
   courseOutlet = { sessionID, name: "read", args: { path: file }, sent: false }
   const outlet = courseOutlet
   try {
-    await service.signed.session.prompt({ sessionID, id: `msg_activity_fixture_${++sequence}`, text })
+    await service.signed.session.prompt({
+      sessionID,
+      id: `msg_activity_fixture_${++sequence}`,
+      text,
+      ...(reference?.note && {
+        files: [
+          { name: "instructions.txt", uri: "data:text/plain;base64," + Buffer.from(reference.note).toString("base64") },
+        ],
+      }),
+    })
     if (during) {
       await until(() => outlet.sent, "the course model calling the read tool")
       await during()
     }
     await service.ordinary.experimental.session.wait({ sessionID }, { signal: AbortSignal.timeout(30_000) })
     assert.equal(courseOutlet.sent, true, "the course model never called the read tool")
+    // A declined read may stop the step without another model request.
+    if (reference?.decision === "reject") return courseOutlet.result ?? null
     assert(courseOutlet.result !== undefined, "the read tool's result never reached the course model")
     return courseOutlet.result
   } finally {
@@ -1484,6 +1666,7 @@ function parentSession() {
 
 async function handleFixture(request: Request) {
   const url = new URL(request.url)
+  if (url.pathname.startsWith("/api/")) userAgents.add(request.headers.get("user-agent"))
   if (url.pathname === "/login") {
     const redirect = new URL(url.searchParams.get("cli_callback") ?? "")
     assert.equal(redirect.hostname, "127.0.0.1")
@@ -1506,7 +1689,10 @@ async function handleFixture(request: Request) {
       access_token: token,
       refresh_token: refresh,
       expires_in: 3_600,
-      sub: apiFixture?.state.subject ?? mcpFixture?.state.subject ?? "fixture-student",
+      sub:
+        apiFixture?.state.subject ??
+        mcpFixture?.state.subject ??
+        (handInFixture && issued.size > 1 ? "fixture-classmate" : "fixture-student"),
       email: "fixture@example.invalid",
       baseUrl: `${url.origin}/school`,
     })
@@ -1548,7 +1734,7 @@ async function handleFixture(request: Request) {
     return Response.json([
       ...protocols.map((protocol) => ({
         id: `fixture-${protocol}`,
-        name: "Fixture",
+        name: "Vendor " + protocol,
         protocol,
         isActive: true,
         models: [
@@ -1585,17 +1771,17 @@ async function handleFixture(request: Request) {
   if (url.pathname === "/api/me/courses")
     return Response.json({
       courses: ["granted", "revoked", "loading"].includes(directory.mode)
-        ? Array.from({ length: directory.mode === "loading" ? 7 : 1 }, (_, index) => ({
-            id: index + 1,
-            name: `Slow course ${index + 1}`,
+        ? Array.from({ length: directory.mode === "loading" ? 7 : mcpFixture ? 2 : 1 }, (_, index) => ({
+            id: mcpFixture ? 1 : index + 1,
+            name: mcpFixture ? "Shared title" : `Slow course ${index + 1}`,
             description: null,
-            code: `SLOW${index + 1}`,
+            code: mcpFixture ? "COMMON" : `SLOW${index + 1}`,
             status: "published",
             requiresCoding: true,
             endsOn: null,
             viewerRole: "course-student",
             isStaff: false,
-            org: { tenantSlug: "school", orgSlug: "math" },
+            org: { tenantSlug: "school", orgSlug: mcpFixture && index === 1 ? "biology" : "math" },
           }))
         : [],
       home: { tenantSlug: "school", orgSlug: "home" },
@@ -1613,8 +1799,11 @@ async function handleFixture(request: Request) {
           worksThroughProblems: false,
           answersFromMaterialsOnly: false,
           showCitations: mcpFixture !== undefined,
+          includeAssignments: !!mcpFixture && request.headers.get("x-org-slug") === "math",
           modelId: "fixture-google",
-          allowedModelIds: [directory.mode === "granted" ? "fixture-google" : "missing-model"],
+          allowedModelIds: switchModels
+            ? ["fixture-google", "fixture-anthropic"]
+            : [directory.mode === "granted" ? "fixture-google" : "missing-model"],
         },
       ])
     await releaseAssistants.promise
@@ -1622,13 +1811,31 @@ async function handleFixture(request: Request) {
   }
   if (/^\/api\/agent\/convos\/[^/]+\/skills$/.test(url.pathname)) {
     if (regression && !refreshed.has(token)) return Response.json({ error: "expired" }, { status: 401 })
-    return Response.json([])
+    return Response.json(
+      mcpFixture ? [{ id: 8, name: "Quiz", command: "quiz", description: "Check this lesson." }] : [],
+    )
+  }
+  if (mcpFixture && /^\/api\/agent\/convos\/[^/]+\/skills\/8\/invocations$/.test(url.pathname)) {
+    assert.equal(request.method, "POST")
+    const invocation = Schema.decodeUnknownSync(
+      Schema.Struct({ name: Schema.Literal("course:quiz"), toolCallId: Schema.String }),
+    )(await request.json())
+    return Response.json({
+      privateInstructions: "fixture-only-private-instructions",
+      type: "course_skill_ref",
+      name: invocation.name,
+      skillId: 8,
+      command: "quiz",
+      messageId: 42,
+      toolCallId: "google:quiz:42",
+      clientToolCallId: invocation.toolCallId,
+    })
   }
   const revertResponse = await revertFixture?.route(request, url.pathname)
   if (revertResponse) return revertResponse
   const activityResponse = await activityFixture?.route(request, url.pathname)
   if (activityResponse) return activityResponse
-  const handInResponse = await handInFixture?.route(request, url.pathname)
+  const handInResponse = await handInFixture?.route(request, url.pathname, token === [...issued][0] ? 201 : 202)
   if (handInResponse) return handInResponse
   if (url.pathname === "/api/courses/1/assignments/1/parts/1/jolli-code/sessions") {
     assert.equal(request.method, "POST")
@@ -1708,9 +1915,19 @@ async function handleFixture(request: Request) {
     return Response.json({})
   }
   if (url.pathname === "/api/v1/chat/completions") {
-    const body = Schema.decodeUnknownSync(Schema.Struct({ model: Schema.String, stream: Schema.Boolean }))(
-      await request.json(),
-    )
+    const body = Schema.decodeUnknownSync(
+      Schema.Struct({
+        model: Schema.String,
+        stream: Schema.Boolean,
+        messages: Schema.Array(
+          Schema.Struct({
+            role: Schema.String,
+            content: Schema.Unknown,
+            tool_call_id: Schema.optionalKey(Schema.String),
+          }),
+        ),
+      }),
+    )(await request.json())
     modelRequests.push({
       authorization: issued.has(token),
       tenant: request.headers.get("x-tenant-slug"),
@@ -1726,6 +1943,37 @@ async function handleFixture(request: Request) {
         model: "fixture-upstream",
         choices: [{ index: 0, delta, finish_reason }],
       })
+    if (body.messages.some((item) => item.role === "user" && JSON.stringify(item.content).includes(compatiblePrompt))) {
+      assert(issued.has(token))
+      assert.equal(body.model, "fixture-upstream")
+      assert.equal(request.headers.get("x-tenant-slug"), "school")
+      const results = body.messages.filter((item) => item.role === "tool")
+      const latest = results.at(-1)
+      if (latest) {
+        const id = latest.tool_call_id
+        assert(id)
+        assert.equal(id, results.length === 1 ? "read-guide" : "read-missing")
+        assert.match(
+          JSON.stringify(latest.content),
+          results.length === 1 ? /fixture-guide-3726/ : /not found|does not exist|ENOENT/i,
+        )
+        compatibleResults.push(id)
+      }
+      if (results.length < 2) {
+        const id = results.length === 0 ? "read-guide" : "read-missing"
+        const file = results.length === 0 ? "guide.txt" : "missing.txt"
+        const call = {
+          index: 0,
+          id,
+          type: "function",
+          function: { name: "read", arguments: JSON.stringify({ path: file }) },
+        }
+        return new Response(
+          `data: ${chunk({ role: "assistant", tool_calls: [call] })}\n\ndata: ${chunk({}, "tool_calls")}\n\ndata: [DONE]\n\n`,
+          { headers: { "content-type": "text/event-stream" } },
+        )
+      }
+    }
     return new Response(
       new ReadableStream({
         start(controller) {
@@ -1779,6 +2027,16 @@ async function handleFixture(request: Request) {
     if (courseSession) {
       const parts = body.contents?.flatMap((entry) => (entry.role === "user" ? entry.parts : [])) ?? []
       const kind = request.headers.get("x-jolli-request-kind") ?? "primary"
+      if (courseSession === switches.sessionID && kind === "primary") {
+        assert.equal(request.headers.get("x-org-slug"), "math")
+        switches.models.push(request.headers.get("x-jolli-model-id") ?? "")
+        if (switches.models.length === 1)
+          return Response.json(
+            { code: "jolli_model_switch", provider: "anthropic", model: "fixture-anthropic" },
+            { status: 409 },
+          )
+        assert.equal(url.pathname, "/api/v1/messages")
+      }
       await revertFixture?.observe(courseSession, kind, request.headers, responseHeaders)
       const image = parts.find((part) => part.inlineData)?.inlineData
       if (handInFixture && kind === "primary" && url.pathname.includes("fixture-upstream-google")) {
@@ -1848,6 +2106,11 @@ async function handleFixture(request: Request) {
         url.pathname.includes("fixture-upstream-google")
       ) {
         const outlet = courseOutlet
+        toolReports.push({
+          sessionID: courseSession,
+          toolErrors: request.headers.get("x-jolli-tool-errors"),
+          complete: request.headers.get("x-jolli-tool-errors-complete"),
+        })
         if (!outlet.sent) {
           outlet.sent = true
           const frame = {
@@ -1862,7 +2125,9 @@ async function handleFixture(request: Request) {
             headers: { "content-type": "text/event-stream" },
           })
         }
-        outlet.result = parts.find((part) => part.functionResponse?.name === outlet.name)?.functionResponse?.response
+        outlet.result = parts.findLast(
+          (part) => part.functionResponse?.name === outlet.name,
+        )?.functionResponse?.response
       }
       courseTraffic.push({
         sessionID: courseSession,

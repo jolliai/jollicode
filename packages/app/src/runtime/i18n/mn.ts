@@ -646,7 +646,7 @@ export const dict = {
   "desktop.menu.installCli": "CLI суулгах...",
   "desktop.cli.installed.title": "CLI суулгагдлаа",
   "desktop.cli.installed.message":
-    "CLI-г {{path}} замд суулгалаа\n\n'opencode2' командыг ашиглахын тулд терминалаа дахин эхлүүлнэ үү.",
+    "CLI-г {{path}} замд суулгалаа\n\n'jollicode' командыг ашиглахын тулд терминалаа дахин эхлүүлнэ үү.",
   "desktop.cli.failed.title": "Суулгалт амжилтгүй боллоо",
   "desktop.cli.failed.message": "CLI-г суулгаж чадсангүй: {{error}}",
   "command.project.copyID": "Төслийн ID-г хуулах",
@@ -716,7 +716,7 @@ export const dict = {
   "settings.about.firstPublished": "Анх АНУ-ын Миссури мужид хэвлэгдсэн",
   "settings.about.firstIllustrated": "Анх Английн Лондон хотод зурагласан",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, нээлттэй эхийн кодчиллын агент",
+  "settings.about.description": "OpenCode, нээлттэй эхийн кодчиллын агент",
   "settings.about.trademark": "OpenCode нь Anomaly Innovations, Inc.-ийн бүртгэлтэй барааны тэмдэг юм.",
   "settings.about.typeset": "Inter болон OpenMono үсгийн хэвээр өрсөн",
   "settings.about.tagline": "Тангүйгээр AI гайхалтай програм хангамж бүтээж чадахгүй",

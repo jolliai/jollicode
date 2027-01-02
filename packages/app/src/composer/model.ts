@@ -32,7 +32,6 @@ import type { ComposerAdapter, ComposerControls, ComposerQueue } from "./adapter
 import { isAttachment } from "./prompt-parts"
 import { isCommentItem } from "./state"
 import type { PromptHistoryComment } from "./history/entry"
-import { createComposerHistory } from "./history/store"
 import { createComposerSubmit } from "./submit"
 import { composerSubmitView } from "./machine"
 import { isComposerPopoverOpen } from "./suggestions/machine"
@@ -87,7 +86,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
   })
 
   const mode = () => prompt.mode.current()
-  const history = createComposerHistory()
+  const history = prompt.history
 
   const recent = createMemo(() => {
     const all = plugins.files.opened()
@@ -348,8 +347,9 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
     commands: () => data.location.command.list({ directory: sdk().directory }),
     editor: () => editor,
     queueScroll: () => requestAnimationFrame(() => editor?.scrollIntoView({ block: "nearest" })),
-    addToHistory: (value, mode) => controller.addHistory(value, mode),
-    removeFromHistory: (value, mode, comments) => history.remove(value, mode, mode === "shell" ? [] : comments),
+    addToHistory: (value, mode, comments, target) => target.history.add(value, mode, mode === "shell" ? [] : comments),
+    removeFromHistory: (value, mode, comments, target) =>
+      target.history.remove(value, mode, mode === "shell" ? [] : comments),
     resetHistory: () => controller.resetHistory(),
     closePopover: () => controller.dispatch({ type: "popover.close" }),
     delivery: (alternate) => {

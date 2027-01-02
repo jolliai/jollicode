@@ -46,6 +46,9 @@ const make = Effect.fnUntraced(function* (updates: Stream.Stream<unknown>) {
     flags.same_user_isolation = { enabled: isolation.active(), source }
     // JOLLI: release builds and managed services always offer Jolli sign-in; `jolli_login` only switches local/dev.
     if (Isolation.locked(isolation)) flags.jolli_login = { enabled: true, source: "default" }
+    for (const key of ConfigFlag.loginDefaults) {
+      if (flags[key].source === "default") flags[key] = { enabled: flags.jolli_login.enabled, source: "default" }
+    }
     if (isolation.active()) {
       flags.opencode_api = { enabled: false, source }
       flags.machines = { enabled: false, source }

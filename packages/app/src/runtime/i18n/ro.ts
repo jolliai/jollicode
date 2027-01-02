@@ -647,7 +647,7 @@ export const dict = {
   "desktop.menu.installCli": "Instalează CLI...",
   "desktop.cli.installed.title": "CLI instalat",
   "desktop.cli.installed.message":
-    "CLI a fost instalat în {{path}}\n\nReporniți terminalul pentru a utiliza comanda 'opencode2'.",
+    "CLI a fost instalat în {{path}}\n\nReporniți terminalul pentru a utiliza comanda 'jollicode'.",
   "desktop.cli.failed.title": "Instalarea a eșuat",
   "desktop.cli.failed.message": "CLI nu a putut fi instalat: {{error}}",
   "command.project.copyID": "Copiază ID-ul proiectului",
@@ -719,7 +719,7 @@ export const dict = {
   "settings.about.firstPublished": "Prima dată publicată în Missouri, SUA",
   "settings.about.firstIllustrated": "Ilustrat pentru prima dată la Londra, Anglia",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, agentul de codare open source",
+  "settings.about.description": "OpenCode, agentul de codare open source",
   "settings.about.trademark": "OpenCode este o marcă înregistrată a Anomaly Innovations, Inc.",
   "settings.about.typeset": "Compoziție în Inter și OpenMono",
   "settings.about.tagline": "AI nu poate construi un software grozav fără tine",

@@ -4,7 +4,8 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "test": "bun test"
+    "test": "bun test",
+    "update-bun-license": "bun src/update-bun-license.ts"
   },
   "dependencies": {
     "semver": "^7.6.3"
@@ -16,6 +17,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./highlights": "./src/highlights.ts",
+    "./licenses": "./src/licenses.ts",
     "./pack": "./src/pack.ts"
   }
 }

@@ -147,13 +147,15 @@ export function SettingsAbout(props: { active: boolean }) {
             </button>
           </Tooltip>
         </div>
-        <p>{language.t("settings.about.license")}</p>
+        <p>{language.t("settings.about.jolliLicense")}</p>
       </div>
 
       {/* JOLLI: the Jolli logo in place of upstream's animated wordmark, whose letters spell its name. */}
       <Logo class="h-8 w-auto shrink-0 text-v2-text-text-base" />
 
       <div class="settings-about-credits">
+        <p>{language.t("settings.about.description")}</p>
+        <p>{language.t("settings.about.license")}</p>
         <p>{language.rich("settings.about.writtenByNames", { names: language.list(writerCredits()) })}</p>
         <p>
           {language.rich("settings.about.illustratedByNames", {
@@ -175,7 +177,6 @@ export function SettingsAbout(props: { active: boolean }) {
       </p>
 
       <div class="settings-about-details">
-        <p>{language.t("settings.about.description")}</p>
         <p>{language.t("settings.about.trademark")}</p>
         <p>{language.t("settings.about.typeset")}</p>
         <p>

@@ -1,0 +1,143 @@
+name: Publish Jolli Code Desktop
+on:
+  workflow_dispatch:
+    inputs:
+      cli_version:
+        type: string
+        required: true
+        description: Exact published Jolli CLI version to bundle
+      sign_windows:
+        type: boolean
+        default: true
+        description: Sign Windows apps and installers
+      publish:
+        type: boolean
+        default: false
+        description: Publish the completed desktop release
+
+concurrency: jolli-publish-desktop
+permissions:
+  contents: read
+
+jobs:
+  version:
+    if: github.repository == 'jolliai/jollicode' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.entry.outputs.version }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: ./.github/actions/setup-bun
+      - id: entry
+        run: bun packages/script/src/changelog.ts packages/desktop/CHANGELOG.md
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { host: ubuntu-latest, target: linux-x64, args: "--linux --x64" }
+          - { host: ubuntu-24.04-arm, target: linux-arm64, args: "--linux --arm64" }
+          - { host: macos-26, target: darwin-arm64, args: "--mac --arm64" }
+          - { host: macos-15-intel, target: darwin-x64, args: "--mac --x64" }
+          - { host: windows-2025, target: windows-x64, args: "--win --x64" }
+          - { host: windows-2025, target: windows-arm64, args: "--win --arm64" }
+    runs-on: ${{ matrix.host }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      OPENCODE_VERSION: ${{ needs.version.outputs.version }}
+      OPENCODE_TARGET: ${{ matrix.target }}
+      OPENCODE_CHANNEL: latest
+      JOLLI_PUBLISH: ${{ inputs.publish }}
+      JOLLICODE_CLI_VERSION: ${{ inputs.cli_version }}
+    defaults:
+      run:
+        working-directory: packages/desktop
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: ./.github/actions/setup-bun
+        with:
+          install-flags: --cpu=*
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - run: bun run build --download-cli
+      - if: runner.os == 'Windows' && inputs.sign_windows
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - if: runner.os == 'macOS'
+        uses: apple-actions/import-codesign-certs@8f3fb608891dd2244cdab3d69cd68c0d37a7fe93
+        with:
+          keychain: build
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      - if: runner.os == 'macOS'
+        env:
+          KEY: ${{ secrets.APPLE_API_KEY_PATH }}
+        run: printf '%s' "$KEY" > "$RUNNER_TEMP/apple-api-key.p8"
+      - name: Build installers and updater manifests
+        run: bun x electron-builder ${{ matrix.args }} --publish never --config electron-builder.config.ts
+        env:
+          JOLLI_SIGN_WINDOWS: ${{ inputs.sign_windows }}
+          AZURE_KEY_VAULT_URL: ${{ runner.os == 'Windows' && inputs.sign_windows && secrets.AZURE_KEY_VAULT_URL || '' }}
+          AZURE_KEY_VAULT_CERTIFICATE: ${{ runner.os == 'Windows' && inputs.sign_windows && secrets.AZURE_KEY_VAULT_CERTIFICATE || '' }}
+          APPLE_API_KEY: ${{ runner.os == 'macOS' && format('{0}/apple-api-key.p8', runner.temp) || '' }}
+          APPLE_API_KEY_ID: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY || '' }}
+          APPLE_API_ISSUER: ${{ runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
+      - if: runner.os == 'Windows' && inputs.sign_windows
+        run: |
+          $files = @(Get-Item dist/*.exe)
+          if (!$files.Count) { throw "Missing installer" }
+          foreach ($file in $files) {
+            if ((Get-AuthenticodeSignature $file.FullName).Status -ne 'Valid') { throw "Invalid signature on $file" }
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-${{ matrix.target }}
+          if-no-files-found: error
+          path: |
+            packages/desktop/dist/*.exe
+            packages/desktop/dist/*.blockmap
+            packages/desktop/dist/*.AppImage
+            packages/desktop/dist/*.deb
+            packages/desktop/dist/*.rpm
+            packages/desktop/dist/*.dmg
+            packages/desktop/dist/*.zip
+            packages/desktop/dist/latest*.yml
+
+  publish:
+    needs: [version, build]
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: jolliai/jollicode-releases
+      RELEASE_TAG: desktop-v${{ needs.version.outputs.version }}
+      LATEST_YML_DIR: artifacts
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: ./.github/actions/setup-bun
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: desktop-*
+          path: artifacts
+      - run: bun packages/desktop/script/finalize-latest-yml.ts
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        id: publisher
+        with:
+          app-id: ${{ vars.JOLLICODE_APP_ID }}
+          private-key: ${{ secrets.JOLLICODE_APP_SECRET }}
+          owner: jolliai
+          repositories: jollicode-releases
+      - env:
+          GH_TOKEN: ${{ steps.publisher.outputs.token }}
+        run: |
+          bun packages/script/src/jolli-release.ts desktop --draft
+          shopt -s nullglob
+          files=(artifacts/*/*.{exe,blockmap,AppImage,deb,rpm,dmg,zip})
+          gh release upload "$RELEASE_TAG" "${files[@]}" artifacts/latest*.yml --clobber
+          gh release edit "$RELEASE_TAG" --draft=false --latest

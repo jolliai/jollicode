@@ -621,7 +621,7 @@ export const dict = {
   "desktop.menu.installCli": "התקנת CLI...",
   "desktop.cli.installed.title": "CLI הותקן",
   "desktop.cli.installed.message":
-    "CLI הותקן ב-\u2068{{path}}\u2069\n\nיש להפעיל מחדש את המסוף כדי להשתמש בפקודה 'opencode2'.",
+    "CLI הותקן ב-\u2068{{path}}\u2069\n\nיש להפעיל מחדש את המסוף כדי להשתמש בפקודה 'jollicode'.",
   "desktop.cli.failed.title": "ההתקנה נכשלה",
   "desktop.cli.failed.message": "התקנת CLI נכשלה: \u2068{{error}}\u2069",
   "dialog.server.menu.hide": "הסתר מרשימת הפרויקטים",
@@ -684,7 +684,7 @@ export const dict = {
   "settings.about.firstPublished": "פורסם לראשונה ב-\u2068Missouri, USA\u2069",
   "settings.about.firstIllustrated": "אויר לראשונה ב-\u2068London, England\u2069",
   "settings.about.website": "\u2068jolli.ai\u2069",
-  "settings.about.description": "\u2068Jolli Code\u2069, סוכן הקוד בקוד פתוח",
+  "settings.about.description": "\u2068OpenCode\u2069, סוכן הקוד בקוד פתוח",
   "settings.about.trademark": "\u2068OpenCode\u2069 הוא סימן מסחרי רשום של \u2068Anomaly Innovations, Inc.\u2069",
   "settings.about.typeset": "סודר בגופנים \u2068Inter\u2069 ו-\u2068OpenMono\u2069",
   "settings.about.tagline": "בינה מלאכותית לא יכולה לבנות תוכנה מעולה בלעדיך",

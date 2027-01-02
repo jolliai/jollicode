@@ -720,7 +720,7 @@ function parseComposerEditor(editor: HTMLDivElement) {
 
   const visit = (node: Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      buffer += node.textContent ?? ""
+      buffer += (node.textContent ?? "").replaceAll("\u200B", "")
 
       return
     }
