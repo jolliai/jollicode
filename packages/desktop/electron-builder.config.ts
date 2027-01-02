@@ -14,6 +14,8 @@ import { resolveIdentity } from "./src/main/identity"
 
 const packageDir = path.dirname(fileURLToPath(import.meta.url))
 
+const entitlements = path.resolve(packageDir, "../../.github/release/entitlements/desktop.plist")
+
 // rpmbuild adds /usr/lib/.build-id links for every ELF file. The bundled Electron
 // binaries are byte-identical across apps on the same Electron version, so those
 // links collide with other Electron RPMs (Slack, Unity Hub, ...) and rpm/zypper
@@ -199,6 +201,9 @@ const getBase = (channel: Channel) => {
       )
     },
     mac: {
+      hardenedRuntime: true,
+      entitlements,
+      entitlementsInherit: entitlements,
       category: "public.app-category.developer-tools",
       icon: `resources/icons/icon.icns`,
       extendInfo: {

@@ -169,12 +169,21 @@ test.each([
   })
 })
 
-test.each(channels)("macOS bundle for $channel", ({ channel }) => {
+test.each(channels)("macOS bundle for $channel", async ({ channel }) => {
   const config = load(channel)
   expect(config.mac?.icon).toBe(channel === "prod" ? "resources/icons/icon.icon" : "resources/icons/icon.icns")
   expect(config.dmg?.icon).toBe(channel === "prod" ? "resources/icons/icon.icns" : undefined)
   // The prod override must keep the rest of the shared macOS settings.
   expect(config.mac?.target).toEqual(["dmg", "zip"])
+  expect(config.mac?.hardenedRuntime).toBe(true)
+  const entitlements = config.mac?.entitlements
+
+  if (!entitlements) throw new Error("Missing macOS entitlements")
+  expect(config.mac?.entitlementsInherit).toBe(entitlements)
+  const plist = await Bun.file(entitlements).text()
+
+  for (const key of ["cs.allow-jit", "device.audio-input", "device.camera"])
+    expect(plist.replace(/\s/g, "")).toContain(`<key>com.apple.security.${key}</key><true/>`)
 
   for (const key of [
     "NSMicrophoneUsageDescription",

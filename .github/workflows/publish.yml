@@ -124,17 +124,20 @@ jobs:
         with:
           name: cli-release
           path: dist
-      - run: bun packages/script/src/jolli-release.ts cli --draft
-      - name: Publish platform packages before the wrapper
+      - name: Verify all package sources before changing the release
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
+          bun packages/script/src/jolli-npm.ts \
+            dist/npm/jolli.ai-jollicode-{linux,darwin,windows}-*.tgz \
+            "dist/npm/jolli.ai-jollicode-$VERSION.tgz" > "$RUNNER_TEMP/pending"
+      - run: bun packages/script/src/jolli-release.ts cli --draft
+      - name: Publish platform packages before the wrapper
+        run: |
           set -euo pipefail
-          for file in dist/npm/jolli.ai-jollicode-{linux,darwin,windows}-*.tgz "dist/npm/jolli.ai-jollicode-$VERSION.tgz"; do
-            name=$(tar -xOf "$file" package/package.json | jq -er .name)
-            if npm view "$name@$VERSION" version | grep -Fxq "$VERSION"; then continue; fi
+          while IFS= read -r file; do
             npm publish "$file" --access public --tag latest --ignore-scripts
-          done
+          done < "$RUNNER_TEMP/pending"
       - run: |
           gh release upload "$TAG" dist/archives/* --clobber
           gh release edit "$TAG" --draft=false --latest=false

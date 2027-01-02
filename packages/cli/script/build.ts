@@ -81,6 +81,7 @@ if (!targets.length) throw new Error(`Unknown build target: ${requestedTarget}`)
 // Bun 1.4.4 skips native packages for the other libc by default, but the musl targets need them.
 if (!skipInstall)
   await $`bun install --os="*" --cpu="*" --libc="*" @opentui/core@${pkg.dependencies["@opentui/core"]} @opencode/pty@${pkg.dependencies["@opencode/pty"]}`
+const runtime = await Licenses.bunRuntime()
 const appArchive = path.join(dir, ".cache", "bun-app-archive.bin")
 await Bun.write(appArchive, await buildAppArchive(Script.channel, Script.version, { skipBuild: skipWebUi }))
 const webModules = skipWebUi ? [] : await Licenses.recordedModules(path.resolve(dir, "../app/dist"))
@@ -261,7 +262,7 @@ for (const item of targets) {
     Licenses.packageRoots([...modules, ...webModules]),
     process.env.JOLLI_PUBLISH === "true" ? "release" : "preview",
   )
-  const notices = Licenses.render([await Licenses.bunRuntime(), ...dependencies], { product: `${Brand.name} CLI` })
+  const notices = Licenses.render([runtime, ...dependencies], { product: `${Brand.name} CLI` })
   const notice = await Bun.file(Licenses.NOTICE_PATH).text()
   const result = await Bun.build({
     ...options,
@@ -305,6 +306,7 @@ for (const item of targets) {
       {
         name: `${Brand.npm}-${name.slice("cli-".length)}`,
         version: Script.version,
+        jolliSourceCommit: process.env.GITHUB_SHA,
         license: pkg.license,
         repository: { type: "git", url: `git+https://github.com/${Brand.org}/${Brand.bin}.git` },
         os: [item.os],

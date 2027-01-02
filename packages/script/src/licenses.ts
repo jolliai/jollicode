@@ -131,7 +131,7 @@ export async function manifest(roots: Iterable<string>, mode: "release" | "previ
   const unique = [...new Map(packages.map((pkg) => [`${pkg.name}@${pkg.version}`, pkg])).values()].sort(
     (a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version),
   )
-  const rejected = unique.filter((pkg) => !allowed(pkg.license))
+  const rejected = packages.filter((pkg) => !approved(pkg))
   if (rejected.length > 0) {
     const review = [
       "Third-party packages with a missing or disallowed license:",
@@ -146,24 +146,30 @@ export async function manifest(roots: Iterable<string>, mode: "release" | "previ
 
 export const BUN_LICENSE_DIR = path.resolve(import.meta.dir, "../vendor")
 
-/**
- * The Bun runtime that `bun build --compile` embeds in every binary, with Bun's notices for the
- * libraries it statically links (JavaScriptCore/WebKit under LGPL-2, BoringSSL, zlib-ng, ...). npm
- * ships no copy of that file, so it is vendored per Bun version: the Bun running the build is the
- * runtime a compile embeds for every target, and builds stay offline and reproducible.
- */
-export async function bunRuntime(): Promise<Package> {
-  const file = Bun.file(path.join(BUN_LICENSE_DIR, `bun-${Bun.version}-LICENSE.md`))
-  if (!(await file.exists()))
-    throw new Error(
-      `No vendored license notices for Bun ${Bun.version}. Run \`bun run update-bun-license\` in packages/script.`,
-    )
+// The compiler may be pinned separately from the Bun running the build.
+export async function bunRuntime(
+  version = process.env.BUN_COMPILE_RELEASE?.replace(/^bun-v/, "") ?? Bun.version,
+): Promise<Package> {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`Expected a Bun release version, got ${version}`)
+  const file = Bun.file(path.join(BUN_LICENSE_DIR, `bun-${version}-LICENSE.md`))
+  const content = (await file.exists()) ? await file.text() : await downloadBunLicense(version)
   return {
     name: "bun",
-    version: Bun.version,
+    version,
     license: "MIT",
-    texts: [{ file: "LICENSE.md", content: await file.text() }],
+    texts: [{ file: "LICENSE.md", content }],
   }
+}
+
+// Keep known builds offline. For newer Bun releases use only the matching upstream tag.
+export async function downloadBunLicense(version: string) {
+  const url = `https://raw.githubusercontent.com/oven-sh/bun/bun-v${version}/LICENSE.md`
+  const response = await fetch(url, { signal: AbortSignal.timeout(30_000) })
+  if (!response.ok) throw new Error(`Could not fetch ${url}: HTTP ${response.status}`)
+  const text = await response.text()
+  if (!text.includes("Bun itself is MIT-licensed") || !text.includes("JavaScriptCore"))
+    throw new Error(`Unexpected Bun license at ${url}`)
+  return text
 }
 
 export function render(packages: Package[], input: { product: string; preamble?: string[] }) {
@@ -210,6 +216,31 @@ const ALLOWED = new Set([
   "mit",
   "python-2.0",
 ])
+
+// JOLLI-3726 approved only these locked distributions. Hash the sorted filenames and full
+// contents together, including the SDK's README. Check each copy before deduplication.
+function approved(pkg: Package) {
+  const matches = (version: string, license: string, digest: string) =>
+    pkg.version === version &&
+    pkg.license === license &&
+    Bun.CryptoHasher.hash("sha256", JSON.stringify(pkg.texts), "hex") === digest
+
+  if (pkg.name === "@anthropic-ai/claude-agent-sdk")
+    return matches(
+      "0.3.301",
+      "SEE LICENSE IN README.md",
+      "9185f1e7d13cd9b371065dfbc2638cd51b60d43c3c25f8f531e1deedd89acdc7",
+    )
+  if (/^@opentui\/core-(?:linux-(?:arm64|x64)(?:-musl)?|(?:darwin|win32)-(?:arm64|x64))$/.test(pkg.name))
+    return matches(
+      "0.9.9",
+      "MIT AND LGPL-2.1-or-later",
+      "90d3e5f4dad477f204ba64df8a143ad7c0a7058765fdf85f4f40efe6a7eab31c",
+    )
+  if (pkg.name === "axe-core")
+    return matches("4.13.0", "MPL-2.0", "855cb50d0835eed580ded5e517188edb8dbd2a03cbbb388fe2a3ace5ba74e09d")
+  return allowed(pkg.license)
+}
 
 // `expression` is the SPDX expression from package.json, e.g. "MIT", "(MIT OR Apache-2.0)",
 // "MIT AND Zlib", "Apache-2.0 WITH LLVM-exception", or "" when the package declares none.

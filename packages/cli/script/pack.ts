@@ -84,6 +84,7 @@ async function packDistribution(input: {
         ...(input.command !== input.binary ? { opencodeSourceBinary: input.binary } : {}),
         scripts: { postinstall: "node ./postinstall.mjs" },
         version,
+        jolliSourceCommit: process.env.GITHUB_SHA,
         license: pkg.license,
         repository: { type: "git", url: `git+https://github.com/${Brand.org}/${Brand.bin}.git` },
         os: ["darwin", "linux", "win32"],

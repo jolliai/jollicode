@@ -161,6 +161,19 @@ describe("manifest", () => {
     )
   })
 
+  test.each([
+    ["@anthropic-ai/claude-agent-sdk", "0.3.301", "SEE LICENSE IN README.md"],
+    ["@opentui/core-linux-x64", "0.9.9", "MIT AND LGPL-2.1-or-later"],
+    ["axe-core", "4.13.0", "MPL-2.0"],
+  ])("requires the reviewed notice files and declaration for %s", async (name, version, license) => {
+    const pkg = { name, version }
+    const { store } = await fixture([{ ...pkg, manifest: { license }, files: { LICENSE: "changed" } }])
+    const root = store(pkg)
+    await expect(Licenses.manifest([root])).rejects.toThrow(name)
+    await Bun.write(path.join(root, "package.json"), JSON.stringify({ ...pkg, license: "MIT" }))
+    await expect(Licenses.manifest([root])).rejects.toThrow(name)
+  })
+
   describe("license policy", () => {
     const check = async (license: string) => {
       const { store } = await fixture([{ name: "pkg", version: "1.0.0", manifest: { license } }])
@@ -282,9 +295,12 @@ describe("recorded modules", () => {
 })
 
 describe("bunRuntime", () => {
-  test("has license notices vendored for the Bun running the build", async () => {
-    const bun = await Licenses.bunRuntime()
-    expect(bun).toMatchObject({ name: "bun", version: Bun.version, license: "MIT" })
+  test.each(["1.4.4", "1.4.5", "1.5.0"])("uses the exact compiler notices for Bun %s", async (version) => {
+    const bun = await Licenses.bunRuntime(version)
+    expect(bun).toMatchObject({ name: "bun", version, license: "MIT" })
+    expect(bun.texts[0].content).toBe(
+      await Bun.file(path.join(Licenses.BUN_LICENSE_DIR, `bun-${version}-LICENSE.md`)).text(),
+    )
     expect(bun.texts[0].content).toContain("JavaScriptCore")
   })
 })

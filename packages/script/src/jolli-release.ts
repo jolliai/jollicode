@@ -2,9 +2,9 @@ import { $ } from "bun"
 import { releaseEntry } from "./changelog"
 import { gt, valid } from "semver"
 
-type Release = { id: number; tag_name: string; draft: boolean }
+type Release = { id: number; tag_name: string; draft: boolean; target_commitish?: string }
 
-export function plan(product: "cli" | "desktop", changelog: string, releases: Release[]) {
+export function plan(product: "cli" | "desktop", changelog: string, releases: Release[], sha?: string) {
   const entry = releaseEntry(changelog)
   const prefix = product + "-v"
   const tag = prefix + entry.version
@@ -15,7 +15,10 @@ export function plan(product: "cli" | "desktop", changelog: string, releases: Re
   }
   const existing = releases.filter((release) => release.tag_name === tag && release.draft)
   if (existing.length > 1) throw new Error(`Multiple drafts for ${tag}`)
-  return { ...entry, tag, draft: existing.at(0)?.id }
+  const draft = existing.at(0)
+  if (product === "cli" && draft && (!sha || draft.target_commitish !== sha))
+    throw new Error(`Cannot reuse ${tag} from another or unknown commit. Retry the original run or bump the version.`)
+  return { ...entry, tag, draft: draft?.id }
 }
 
 if (import.meta.main) {
@@ -38,7 +41,7 @@ if (import.meta.main) {
   )
     throw new Error("Drafts require a manual Jolli dev release")
   const pages: Release[][] = await $`gh api ${path} --paginate --slurp`.json()
-  const entry = plan(product, changelog, pages.flat())
+  const entry = plan(product, changelog, pages.flat(), sha)
   const target = product === "cli" ? { target_commitish: sha } : {}
   const payload = {
     tag_name: entry.tag,
@@ -56,7 +59,12 @@ if (import.meta.main) {
   })
   if (result.exitCode !== 0) throw new Error(`Failed to save draft ${entry.tag}`)
   const release: Release = JSON.parse(result.stdout.toString())
-  if (!release.draft || release.tag_name !== entry.tag || (entry.draft && release.id !== entry.draft))
+  if (
+    !release.draft ||
+    release.tag_name !== entry.tag ||
+    (entry.draft && release.id !== entry.draft) ||
+    (product === "cli" && release.target_commitish !== sha)
+  )
     throw new Error(`Unexpected draft for ${entry.tag}`)
   console.log(`Created or refreshed ${entry.tag} (${release.id})`)
 }
