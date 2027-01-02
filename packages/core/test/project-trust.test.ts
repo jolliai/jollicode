@@ -10,6 +10,7 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Database } from "@opencode/core/database/database"
 import { Isolation } from "@opencode/core/isolation"
 import { Location } from "@opencode/core/location"
+import { ProjectTrustTable } from "@opencode/core/project/sql"
 import { ProjectTrust } from "@opencode/core/project/trust"
 import { AbsolutePath } from "@opencode/core/schema"
 import { git, initGit } from "./fixture/git"
@@ -41,8 +42,109 @@ const fixture = Effect.fnUntraced(function* () {
         Global.node.replace(Global.layerWith({ home: tmp.path, config: path.join(tmp.path, "config") })),
       ]),
     ).pipe(Effect.map((context) => Context.get(context, ProjectTrust.Service)))
-  return { open, write, directory, events, parent: path.join(tmp.path, "jollicode.json") }
+  return { db: db.db, open, write, directory, events, parent: path.join(tmp.path, "jollicode.json") }
 })
+
+// Fixed fingerprints from the v1 ProjectTrustContent reader at 584faa86d1, independent of v2's encoder.
+const commands = '{"commands":{"check":{"template":"ok"}}}'
+const legacy = "d7a66921caba6a1c815a9a7dcc19609f8a3e2ece3bc19cda8ffab5250fe88576"
+
+it.live("an unchanged v1 approval survives restart but cannot override a pin, a v2 decline or revocation", () =>
+  Effect.gen(function* () {
+    const project = yield* fixture()
+    yield* project.write(commands)
+    const first = yield* project.open()
+    const root = yield* first.root
+    yield* project.db.insert(ProjectTrustTable).values({ root, fingerprint: legacy, decision: "trusted" }).run()
+    const saved = yield* first.inspect
+    expect(saved.active).toBe("trusted")
+    expect(saved.fingerprint).toStartWith("v2:")
+    if (!saved.fingerprint) throw new Error("missing fingerprint")
+    const pinned = yield* project.open()
+    yield* pinned.load(
+      { direct: [], project: [], claude: [], agents: [] },
+      {
+        projectApproval: { directory: project.directory, fingerprint: legacy },
+      },
+    )
+    expect((yield* pinned.inspect).state).toBe("restricted")
+    const managed = yield* project.open(true)
+    expect((yield* managed.inspect).active).toBe("restricted")
+    const next = yield* project.open()
+    expect((yield* next.inspect).active).toBe("trusted")
+    yield* next.decide(saved.fingerprint, "declined")
+    expect(yield* first.inspect).toMatchObject({ active: "restricted", declined: true })
+    yield* next.revoke
+    const reopened = yield* project.open()
+    expect(yield* reopened.inspect).toMatchObject({ active: "restricted", declined: false })
+  }),
+)
+
+it.live("a v1 single-file plugin approval stays scoped to its root and does not write a second grant", () =>
+  Effect.gen(function* () {
+    const project = yield* fixture()
+    yield* Effect.promise(() => fs.unlink(path.join(project.directory, "jollicode.json")))
+    const plugin = path.join(project.directory, ".jollicode/plugins/a.ts")
+    yield* Effect.promise(() => Bun.write(plugin, "export default async () => ({})"))
+    const first = yield* project.open()
+    const root = yield* first.root
+    const other = AbsolutePath.make(path.dirname(root))
+    const fingerprint = "24a9c12b3350fc4af21b3b158eff9f528e2457f752fb74451116191a33e9a029"
+    const approve = (root: AbsolutePath) =>
+      project.db.insert(ProjectTrustTable).values({ root, fingerprint, decision: "trusted" }).run()
+    yield* approve(other)
+    expect((yield* first.inspect).state).toBe("restricted")
+    yield* approve(root)
+    const next = yield* project.open()
+    expect((yield* next.inspect).active).toBe("trusted")
+    const rows = yield* project.db.select().from(ProjectTrustTable).all()
+    expect(rows.filter((row) => row.root === root).map((row) => row.fingerprint)).toEqual([fingerprint])
+    yield* Effect.promise(() => Bun.write(plugin, "export default async () => ({ changed: true })"))
+    expect((yield* next.inspect).active).toBe("restricted")
+  }),
+)
+
+it.live("a v1 dismissal applies to exactly its reviewed content and can be replaced in v2", () =>
+  Effect.gen(function* () {
+    const project = yield* fixture()
+    yield* project.write(commands)
+    const trust = yield* project.open()
+    const root = yield* trust.root
+    yield* project.db.insert(ProjectTrustTable).values({ root, fingerprint: legacy, decision: "declined" }).run()
+    const report = yield* trust.inspect
+    expect(report).toMatchObject({ active: "restricted", declined: true })
+    yield* project.write(commands + " ")
+    expect(yield* trust.inspect).toMatchObject({ state: "restricted", declined: false })
+    yield* project.write(commands)
+    if (!report.fingerprint) throw new Error("missing fingerprint")
+    yield* trust.decide(report.fingerprint, "trusted")
+    const reopened = yield* project.open()
+    expect(yield* reopened.inspect).toMatchObject({ active: "trusted", declined: false })
+  }),
+)
+
+it.live("v1 never authorized a new plugin directory entry point or an unreviewed import", () =>
+  Effect.gen(function* () {
+    const project = yield* fixture()
+    const trust = yield* project.open()
+    const root = yield* trust.root
+    const save = (fingerprint: string) =>
+      project.db.insert(ProjectTrustTable).values({ root, fingerprint, decision: "trusted" }).run()
+    const nested = path.join(project.directory, ".jollicode/plugins/sample/index.ts")
+    yield* project.write(commands)
+    yield* Effect.promise(() => Bun.write(nested, "export default async () => ({})"))
+    yield* save("c50551615a5e8252b5ca2f089d1ce5849b2fd2248b55e738ab99d09a272d6853")
+    const expanded = yield* trust.inspect
+    expect(expanded.items.some((item) => item.kind === "plugin")).toBe(true)
+    expect(expanded.state).toBe("restricted")
+    yield* Effect.promise(() => fs.unlink(nested))
+    yield* project.write('{"plugins":["./entry.ts"]}')
+    yield* Effect.promise(() => Bun.write(path.join(project.directory, "entry.ts"), 'import "./extra.ts"'))
+    yield* Effect.promise(() => Bun.write(path.join(project.directory, "extra.ts"), "export {}"))
+    yield* save("5a648eca0b69b2f933c43d4761d15cd27824be5bbe96b0e01c04f3c59b5a1ef1")
+    expect((yield* trust.inspect).state).toBe("restricted")
+  }),
+)
 
 it.live("new content needs a decision, stale decisions fail and revoked instances stop running project code", () =>
   Effect.gen(function* () {
