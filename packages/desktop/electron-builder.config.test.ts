@@ -209,20 +209,25 @@ test("shared packaging defaults", async () => {
   expect(config.files).toContain("!resources/opencode-cli*")
 })
 
-test.each(["windows-x64", "darwin-arm64", "linux-x64"])("ships only the CLI for %s", (target) => {
-  const windows = target === "windows-x64"
-  expect(load("dev", target).extraResources).toEqual([
-    {
-      from: "resources/",
-      to: "",
-      filter: [
-        windows ? "opencode-cli.exe" : "opencode-cli",
-        "jollicode-cli.version",
-        ...(windows ? ["icons/icon.ico"] : []),
-      ],
-    },
-  ])
-})
+test.each(["windows-x64", "darwin-arm64", "linux-x64"])(
+  "ships the target CLI and both sets of license notices for %s",
+  (target) => {
+    const windows = target === "windows-x64"
+    expect(load("dev", target).extraResources).toEqual([
+      { from: "out/licenses", to: "licenses" },
+      {
+        from: "resources/",
+        to: "",
+        filter: [
+          windows ? "opencode-cli.exe" : "opencode-cli",
+          "jollicode-cli.version",
+          "jollicode-cli-THIRD-PARTY-LICENSES.txt",
+          ...(windows ? ["icons/icon.ico"] : []),
+        ],
+      },
+    ])
+  },
+)
 
 test.each(channels)("ships the Jolli Windows window icon for $channel", ({ channel }) => {
   const config = load(channel, "windows-x64")
