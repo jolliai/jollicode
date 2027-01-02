@@ -52,6 +52,7 @@ export function mountShareToGroup(
     segments: new Array<number>(),
     stopped: 0,
   })
+
   const [sidebar, setSidebar] = createSignal(false)
   const [page, setPage] = createSignal<string>()
   const [toasts, setToasts] = createSignal<readonly ToastOptions[]>([])
@@ -121,6 +122,7 @@ export function mountShareToGroup(
     const groupChat = "/api/experimental/jolli/group-chat"
 
     if (path === "/api/session" || path === "/api/experimental/jolli/session") return Response.json({ data: [] })
+
     if (path === "/api/integration")
       return Response.json({
         location: { directory: "/workspace" },
@@ -291,17 +293,22 @@ export function mountShareToGroup(
 
     if (rest === "voice" && item === "read-aloud") {
       const body = await request.json()
+
       if (body.messageId !== 999 + gateway.replies || (body.segment === 1 && body.narrationVersion !== "sample"))
         return new Response(null, { status: 400 })
       setCalls("segments", (segments) => [...segments, body.segment])
+
       return new Response(voiceWav([new Float32Array(4800)], 16000), {
         headers: { "X-Voice-Narration-Version": "sample", "X-Voice-Segment-Count": "2" },
       })
     }
+
     if (rest === "voice" && item === "session" && request.method === "DELETE") {
       setCalls("stopped", (count) => count + 1)
+
       return new Response(null, { status: 204 })
     }
+
     if (rest === "features")
       return Response.json({ status: "ok", resource: { input: true, readAloud: gateway.replies > 0 } })
 
@@ -413,6 +420,7 @@ export function mountShareToGroup(
     const groups = createGroupChats({ server, courses, feed: createGroupFeedQueue() })
 
     const scope = createCourseScope({ ctx, server: () => server, courses })
+
     const navigation = createSidebarNavigation({
       ctx,
       server: () => server,
@@ -420,6 +428,7 @@ export function mountShareToGroup(
       groups: () => groups,
       openGroup: setPage,
     })
+
     const groupShares = createGroupShares({
       ...ctx.storage,
       store: (key, options) => {

@@ -10,6 +10,7 @@ export function mountSources(
 ) {
   const setup: Plugin.Setup<typeof definition> = (ctx) => {
     const worksheet = new URL("/learn/1/assignments/5", location.origin).href
+
     const evidence: JolliSources.Evidence[] = [
       {
         kind: "material",
@@ -42,16 +43,19 @@ export function mountSources(
         url: worksheet + "#feedback-9",
       },
     ]
+
     const sources = JolliSources.selectedSources(
       ["s1", "s2", "s3", "s1", "unavailable"],
       evidence.map((item, index) => ({ ref: "s" + (index + 1), evidence: item })),
     )
+
     const messages = [
       { type: "user", text: "Explain the feedback" },
       { type: "assistant", id: "answer" },
       { type: "user", text: "Earlier work" },
       { type: "assistant", id: "old" },
     ]
+
     // SAFETY: the Sources tab uses only the connected state, session messages, event listener and answers RPC.
     // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- see SAFETY above
     const session = {
@@ -72,6 +76,7 @@ export function mountSources(
               input: { messageIDs: string[] }
             }) => {
               if (rpcID !== "jolli.course-sources" || method !== "answers") throw new Error("Unexpected source request")
+
               return {
                 output: input.messageIDs.map((messageID) => ({
                   messageID,
@@ -83,6 +88,7 @@ export function mountSources(
         },
       },
     } as unknown as MountedSession
+
     const context = {
       ...ctx,
       system: {
@@ -92,6 +98,7 @@ export function mountSources(
         },
       },
     }
+
     ctx.add(BuiltinSlot, {
       at: "window.bottom",
       render: () => (
@@ -101,9 +108,12 @@ export function mountSources(
       ),
     })
   }
+
   const host = mount({
     definitions: [{ ...definition, id: "jolli-sources-fixture", windowEntry: async () => ({ default: setup }) }],
   })
+
   host.release()
+
   return host
 }

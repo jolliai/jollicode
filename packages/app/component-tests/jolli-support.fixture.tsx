@@ -5,14 +5,17 @@ import { ErrorPage } from "../src/shell/errors/error"
 
 export function mountSupport() {
   const opened: string[] = []
+
   const platform: Platform = {
     platform: "web",
     openExternal: (url) => void opened.push(url),
     restart: async () => undefined,
     notify: async () => undefined,
   }
+
   const container = document.createElement("div")
   document.body.appendChild(container)
+
   const dispose = render(
     () => (
       <PlatformProvider value={platform}>
@@ -23,6 +26,7 @@ export function mountSupport() {
     ),
     container,
   )
+
   return {
     opened,
     unmount() {

@@ -38,6 +38,7 @@ function HeldStarts(props: { practice: boolean; preview?: boolean }) {
     courseId: Schema.Literal(assignment.courseId),
     assignmentId: Schema.Literal(assignment.id),
   }
+
   const decodeStart = Schema.decodeUnknownSync(
     Schema.Struct({
       ...selection,
@@ -46,6 +47,7 @@ function HeldStarts(props: { practice: boolean; preview?: boolean }) {
       partId: Schema.Literal("org:part:1"),
     }),
   )
+
   const decodeDecision = Schema.decodeUnknownSync(
     Schema.Struct({
       ...selection,
@@ -53,6 +55,7 @@ function HeldStarts(props: { practice: boolean; preview?: boolean }) {
       decision: Schema.Literals(["confirm", "reject"]),
     }),
   )
+
   const [submissions, setSubmissions] = createSignal(0)
   const receipt = { status: "submitted" as const, turnedInAt: "2030-01-01T12:00:00Z" }
 
@@ -62,11 +65,13 @@ function HeldStarts(props: { practice: boolean; preview?: boolean }) {
     if (method === "turnIn") {
       if (decodeDecision(input).decision === "reject") return Promise.resolve({ status: "rejected" })
       setSubmissions((count) => count + 1)
+
       return Promise.resolve(receipt)
     }
 
     if (method === "tasks") {
       Schema.decodeUnknownSync(Schema.Struct(selection))(input)
+
       if (submissions()) return Promise.resolve({ tasks: [], turnIn: receipt })
       const sessionID = listedSession()
 

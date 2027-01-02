@@ -573,6 +573,7 @@ export default function Conversation(props: {
           ref={timeline}
           onScroll={(event) => {
             const el = event.currentTarget
+
             if (el.scrollTop < lastTop || !following) following = el.scrollHeight - el.scrollTop - el.clientHeight < 48
             lastTop = el.scrollTop
           }}

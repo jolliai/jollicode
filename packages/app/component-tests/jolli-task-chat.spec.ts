@@ -173,6 +173,7 @@ story(
     await mount("ui-line-comment--editor")
 
     const microphones = await toneMicrophone(page)
+
     const ended = () =>
       microphones.evaluate((streams) =>
         streams.map((stream) => stream.getTracks().every((track) => track.readyState === "ended")),
@@ -245,6 +246,7 @@ story(
   "two members exchange a recorded draft, reconnect and read a long chat aloud without losing their positions",
   async ({ mount, page, browser, context }) => {
     const peer = await browser.newPage()
+
     const messages: {
       id: number
       seq: number
@@ -255,6 +257,7 @@ story(
       content: string
       authorId: number
     }[] = []
+
     try {
       await context.grantPermissions(["microphone"])
       await mount("ui-line-comment--editor")
@@ -264,19 +267,27 @@ story(
       const text = "My recorded proof"
       const audio: Buffer[] = []
       const segments: number[][] = [[], []]
+
       const join = async (window: Page, member: number) => {
         await window.route(`**/fixture/chats/${encodeURIComponent(EXISTING)}/voice/*`, async (route) => {
           const request = route.request()
+
           if (request.url().endsWith("/transcription")) {
             const wav = request.postDataBuffer()
+
             if (!wav || wav.toString("ascii", 0, 4) !== "RIFF" || wav.length <= 44) return route.abort()
             audio.push(wav)
+
             return route.fulfill({ json: { text } })
           }
+
           const body = request.postDataJSON()
+
           if (!request.url().endsWith("/read-aloud") || body.messageId !== messages.length) return route.abort()
+
           if (body.segment === 1 && body.narrationVersion !== "proof") return route.abort()
           segments[member - 1].push(body.segment)
+
           return route.fulfill({
             body: audio[0],
             contentType: "audio/wav",
@@ -297,13 +308,16 @@ story(
             content: body.message,
             authorId: member,
           })
+
           return route.fulfill({ json: { status: "ok" } })
         })
         const host = await mountTaskChat(window, true, member)
         await host.evaluate((host, id) => host.open(id), EXISTING)
         await expect(window.getByRole("heading", { name: "Proof group · Second proof" })).toBeVisible()
+
         return host
       }
+
       const a = await join(page, 1)
       const b = await join(peer, 2)
       const draft = page.getByRole("textbox", { name: "Message the group" })
@@ -336,6 +350,7 @@ story(
       await a.evaluate((host, id) => host.configure(id, { unreachable: false }), EXISTING)
       await expect(history.getByText("I agree", { exact: true })).toBeVisible()
       expect(messages.map((m) => m.authorId)).toEqual([1, 2])
+
       const reply = () => {
         const id = messages.length + 1
         const content = "Explanation " + id
@@ -349,8 +364,10 @@ story(
           content,
           authorId: 0,
         })
+
         return content
       }
+
       const newest = Array.from({ length: 24 }, reply).at(-1)!
       await a.evaluate((host) => host.leave())
       await expect(draft).toHaveCount(0)
@@ -358,11 +375,13 @@ story(
       await expect(history.getByText(text, { exact: true })).toBeVisible()
       await expect(history.getByText("I agree", { exact: true })).toBeVisible()
       await b.evaluate((host) => host.update())
+
       for (const log of [history, received]) {
         await expect(log.getByText(newest, { exact: true })).toBeInViewport()
         await expect(log.getByText(text, { exact: true })).not.toBeInViewport()
         await log.getByRole("button", { name: "Read aloud" }).last().click()
       }
+
       await expect
         .poll(() => segments)
         .toEqual([
@@ -390,10 +409,12 @@ story(
       await expect(received.getByText(next, { exact: true })).toBeInViewport()
       const last = reply()
       await Promise.all([a, b].map((host) => host.evaluate((h) => h.update())))
+
       for (const log of [history, received]) {
         await expect(log.getByText(last, { exact: true })).toBeInViewport()
         await expect(log.getByText(/^Explanation /)).toHaveText(messages.slice(2).map((m) => m.content))
       }
+
       expect(segments[1]).toEqual([0, 1, 0])
       await a.evaluate((host) => host.unmount())
       await b.evaluate((host) => host.unmount())

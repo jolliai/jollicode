@@ -65,10 +65,13 @@ for (const recovery of ["a plugin loads", "the courses are refreshed"] as const)
 
 story("the session filter distinguishes identical course codes in different organizations", async ({ mount, page }) => {
   await mount("ui-line-comment--editor")
+
   const host = await page.evaluateHandle(async (modules) => {
     const [{ mountJolliSidebar }, { mountPlugins }] = await Promise.all([import(modules.sidebar), import(modules.host)])
+
     return mountJolliSidebar(mountPlugins, { multipleOrgs: true })
   }, modules)
+
   const sidebar = page.getByTestId("jolli-sidebar")
   const filter = sidebar.getByRole("button", { name: "Filter sessions" })
   await expect(sidebar.getByText("school/science", { exact: true })).toBeVisible()

@@ -130,6 +130,7 @@ async function pickArabic(page: Page) {
 test("Jolli support stays available when switching languages", async ({ page }) => {
   const { settings } = await open(page)
   const help = settings.locator('[data-action="settings-help-feedback"]')
+
   for (const locale of [
     { name: "简体中文", lang: "zh-Hans", help: "帮助与反馈" },
     { name: "Español", lang: "es", help: "Ayuda y comentarios" },

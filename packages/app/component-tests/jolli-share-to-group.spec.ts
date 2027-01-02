@@ -305,12 +305,14 @@ story(
     await mount("ui-line-comment--editor")
     const host = await mountShare(page)
     await share(page)
+
     for (const entry of ["share", "sidebar"]) {
       if (entry === "share")
         await page
           .getByRole("region", { name: "Share with group" })
           .getByRole("button", { name: "Open group chat" })
           .click()
+
       if (entry === "sidebar") {
         await host.evaluate((host) => host.sidebar())
         await page
@@ -319,10 +321,12 @@ story(
           .first()
           .click()
       }
+
       const card = page.getByRole("region", { name: "Coding session" })
       await card.getByRole("button", { name: "Open", exact: true }).click()
       const dialog = page.getByRole("dialog")
       await expect(dialog).toContainText("Start from a single vertex.")
+
       for (const width of [1280, 420]) {
         await page.setViewportSize({ width, height: 680 })
         await expect(dialog).toBeInViewport({ ratio: 0.99 })
@@ -330,10 +334,12 @@ story(
           .poll(() => dialog.evaluate((el) => el.contains(document.activeElement) && el.scrollWidth <= el.clientWidth))
           .toBe(true)
       }
+
       await page.keyboard.press("Escape")
       await expect(dialog).toHaveCount(0)
       await page.setViewportSize({ width: 1280, height: 760 })
     }
+
     await host.evaluate((host) => host.unmount())
   },
 )

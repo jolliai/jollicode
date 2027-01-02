@@ -51,8 +51,10 @@ export function createComposerHistory(target?: ReturnType<typeof Persist.prompt>
   if (!target) {
     const normal = createStore<PromptHistoryState>({ entries: [] })
     const shell = createStore<PromptHistoryState>({ entries: [] })
+
     return createComposerHistoryStore(...normal, ...shell)
   }
+
   // An old global list has no session attribution. Never replay it in a newly opened chat.
   const [normal, setNormal, normalInit] = persisted(
     { ...target, key: target.key + ":history", previousKey: undefined },

@@ -15,6 +15,7 @@ story("the todo list stays above the editor as the session narrows", async ({ mo
     .poll(async () => {
       const list = await panel.boundingBox()
       const input = await editor.boundingBox()
+
       return !!list && !!input && list.y + list.height <= input.y
     })
     .toBe(true)

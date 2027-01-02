@@ -48,6 +48,25 @@ const getBase = (channel: Channel) => {
   const target = getCurrentCli()
   const binding = previewBinding(target.os, target.cpu)
 
+  const win: NonNullable<Configuration["win"]> = {
+    icon: "resources/icons/icon.ico",
+    target: ["nsis"],
+    verifyUpdateCodeSignature: false,
+  }
+
+  if (process.env.JOLLI_SIGN_WINDOWS === "true" && process.env.GITHUB_ACTIONS === "true") {
+    win.signtoolOptions = {
+      sign: async (file) => {
+        await promisify(execFile)("pwsh", [
+          "-NoProfile",
+          "-File",
+          path.resolve(packageDir, "../../script/sign-windows.ps1"),
+          file.path,
+        ])
+      },
+    }
+  }
+
   // Linux launchers are .desktop files, so this is the desktop file name,
   // not just the app id. For prod, app id "ai.jolli.desktop" becomes
   // "ai.jolli.desktop.desktop".
@@ -201,25 +220,7 @@ const getBase = (channel: Channel) => {
       name: identity.appName,
       schemes: [Brand.protocol],
     },
-    win: {
-      ...(process.env.JOLLI_SIGN_WINDOWS === "true" && process.env.GITHUB_ACTIONS === "true"
-        ? {
-            signtoolOptions: {
-              sign: async (file: { path: string }) => {
-                await promisify(execFile)("pwsh", [
-                  "-NoProfile",
-                  "-File",
-                  path.resolve(packageDir, "../../script/sign-windows.ps1"),
-                  file.path,
-                ])
-              },
-            },
-          }
-        : {}),
-      icon: `resources/icons/icon.ico`,
-      target: ["nsis"],
-      verifyUpdateCodeSignature: false,
-    },
+    win,
     nsis: {
       include: path.join(packageDir, "resources", "windows", "installer.nsh"),
       oneClick: true,

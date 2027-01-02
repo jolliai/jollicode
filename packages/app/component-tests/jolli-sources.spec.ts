@@ -9,10 +9,13 @@ story(
   "a worksheet, submission and feedback open at the selected task, with no duplicate or stale links",
   async ({ mount, page }) => {
     await mount("ui-line-comment--editor")
+
     const host = await page.evaluateHandle(async (modules) => {
       const [{ mountSources }, { mountPlugins }] = await Promise.all([import(modules.sources), import(modules.host)])
+
       return mountSources(mountPlugins)
     }, modules)
+
     const panel = page.getByTestId("answer-sources")
     const current = panel.locator("section").filter({ hasText: "Explain the feedback" })
     await expect(current.getByRole("link")).toHaveCount(3)
@@ -24,6 +27,7 @@ story(
         body: '<h1>Pointers lab</h1><p id="task-9">My solution</p><p id="feedback-9">Review notes</p>',
       }),
     )
+
     for (const [name, hash] of [
       ["Pointers lab", ""],
       ["My solution", "#task-9"],
@@ -36,6 +40,7 @@ story(
       await expect(target.locator(hash || "h1")).toHaveText(name)
       await target.close()
     }
+
     await host.evaluate((host: { unmount(): void }) => host.unmount())
   },
 )

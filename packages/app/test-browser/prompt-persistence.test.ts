@@ -9,10 +9,8 @@ import { createDraftStore, resolveBlobUrl } from "@/runtime/persistence/drafts"
 import { flushPersisted } from "@/runtime/persistence/persist"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 
-let read: ((value: string | null) => void) | undefined
-
 const storage: AsyncStorage = {
-  getItem: () => new Promise((resolve) => (read = resolve)),
+  getItem: async () => null,
   setItem: async () => undefined,
   removeItem: async () => undefined,
   clear: async () => undefined,
@@ -21,7 +19,7 @@ const storage: AsyncStorage = {
   length: Promise.resolve(0),
 }
 
-const platform: Platform = {
+const platform = {
   platform: "web",
   openExternal: () => undefined,
   restart: async () => undefined,
@@ -32,7 +30,7 @@ const platform: Platform = {
       throw new Error("putBlob is not used by this test")
     },
   },
-}
+} satisfies Platform
 
 describe("prompt persistence", () => {
   test.each([null, "null", '"invalid"', "not json"])(
@@ -145,13 +143,24 @@ describe("prompt persistence", () => {
   test("waits for an async draft to hydrate before reporting ready", async () => {
     await new Promise<void>((resolve, reject) => {
       createRoot((dispose) => {
-        const session = createComposerState(ServerScope.local, { draftID: "draft-async" }, undefined, platform)
+        const draftID = "draft-async"
+        const target = Persist.draft(draftID, "prompt")
+        const loading = Promise.withResolvers<string>()
+
+        const session = createComposerState(ServerScope.local, { draftID }, undefined, {
+          ...platform,
+          draftStore: {
+            ...platform.draftStore,
+            getItem: (key) => (key === `${target.storage}:${target.key}` ? loading.promise : Promise.resolve(null)),
+          },
+        })
+
         const ready = createComposerReady(() => session)
 
         expect(ready()).toBe(false)
         expect(session.current()[0]).toMatchObject({ type: "text", content: "" })
 
-        read?.(
+        loading.resolve(
           JSON.stringify({
             prompt: [{ type: "text", content: "persisted draft", start: 0, end: 15 }],
             cursor: 15,

@@ -983,6 +983,7 @@ test("keeps a line added at the end of a scrolling prompt clear of the bottom fa
 
 test("arrow history stays with the chat that sent the prompt", async ({ page }) => {
   const prompts: string[] = []
+
   const view = await openSession(page, {
     name: "ChatHistory",
     sessions: [
@@ -991,6 +992,7 @@ test("arrow history stays with the chat that sent the prompt", async ({ page }) 
     ],
     onPrompt: (input) => void prompts.push(input.body.text ?? ""),
   })
+
   const switchTo = async (title: string) => {
     await page.locator("[data-titlebar-tab-link]").filter({ hasText: title }).click()
     await expect(page.locator('[data-titlebar-tab-slot][data-active="true"]')).toContainText(title)
@@ -1019,10 +1021,12 @@ test("arrow history stays with the chat that sent the prompt", async ({ page }) 
 test("a Chinese IME candidate survives a resize and window switch before submission", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "Uses Chromium's input method")
   const prompts: string[] = []
+
   const view = await openSession(page, {
     name: "ComposerImeResize",
     onPrompt: (input) => void prompts.push(input.body.text),
   })
+
   const input = await page.context().newCDPSession(page)
   await view.editor.click()
   await input.send("Input.imeSetComposition", { text: "zhong", selectionStart: 5, selectionEnd: 5 })
