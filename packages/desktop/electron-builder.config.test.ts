@@ -6,7 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { Arch, type Configuration } from "electron-builder"
-import { getConfig } from "./electron-builder.config"
+import { getConfig, macSigningOptions } from "./electron-builder.config"
 import { CLI_BINARIES, nodePtyPackage } from "./script/utils"
 import { verifyPreviewBinding } from "./script/preview-binding"
 
@@ -87,7 +87,9 @@ const channels = [
   { channel: "prod", appId: "ai.jolli.desktop", feed: "latest", name: "Jolli Code", packageName: "jollicode-desktop" },
 ] as const
 
-function load(channel: string, target?: string): Configuration {
+function load(channel: string, target?: string, signMac = false): Configuration {
+  const signing = process.env.JOLLI_SIGN_MACOS
+  process.env.JOLLI_SIGN_MACOS = String(signMac)
   const previous = process.env.OPENCODE_CHANNEL
   const previousTarget = process.env.OPENCODE_TARGET
   process.env.OPENCODE_CHANNEL = channel
@@ -98,6 +100,8 @@ function load(channel: string, target?: string): Configuration {
   try {
     return getConfig()
   } finally {
+    if (signing === undefined) delete process.env.JOLLI_SIGN_MACOS
+    else process.env.JOLLI_SIGN_MACOS = signing
     delete process.env.OPENCODE_CHANNEL
     delete process.env.OPENCODE_TARGET
 
@@ -170,7 +174,7 @@ test.each([
 })
 
 test.each(channels)("macOS bundle for $channel", async ({ channel }) => {
-  const config = load(channel)
+  const config = load(channel, "darwin-arm64", true)
   expect(config.mac?.icon).toBe(channel === "prod" ? "resources/icons/icon.icon" : "resources/icons/icon.icns")
   expect(config.dmg?.icon).toBe(channel === "prod" ? "resources/icons/icon.icns" : undefined)
   // The prod override must keep the rest of the shared macOS settings.
@@ -180,10 +184,29 @@ test.each(channels)("macOS bundle for $channel", async ({ channel }) => {
 
   if (!entitlements) throw new Error("Missing macOS entitlements")
   expect(config.mac?.entitlementsInherit).toBe(entitlements)
-  const plist = await Bun.file(entitlements).text()
+  const plist = createRequire(import.meta.resolve("app-builder-lib"))("plist")
+  expect(config.mac?.sign).toBeFunction()
+  const app = path.resolve("Jolli Code.app")
+  const options = macSigningOptions({ app, optionsForFile: () => ({ entitlements, hardenedRuntime: true }) })
 
-  for (const key of ["cs.allow-jit", "device.audio-input", "device.camera"])
-    expect(plist.replace(/\s/g, "")).toContain(`<key>com.apple.security.${key}</key><true/>`)
+  for (const file of [app, path.join(app, "Contents/Frameworks/Helper.app")]) {
+    expect(options.optionsForFile(file)).toMatchObject({ entitlements, hardenedRuntime: true })
+  }
+
+  const rights = plist.parse(await Bun.file(entitlements).text())
+  expect(rights["com.apple.security.cs.allow-jit"]).toBe(true)
+  expect(rights["com.apple.security.cs.disable-library-validation"]).toBeUndefined()
+  expect(rights["com.apple.security.device.audio-input"]).toBe(true)
+  expect(rights["com.apple.security.device.camera"]).toBe(true)
+  const cli = path.join(path.dirname(entitlements), "desktop-cli.plist")
+  expect(options.optionsForFile(path.join(app, "Contents/Resources/opencode-cli"))).toMatchObject({
+    entitlements: cli,
+    hardenedRuntime: true,
+  })
+  expect(plist.parse(await Bun.file(cli).text())).toMatchObject({
+    "com.apple.security.cs.allow-jit": true,
+    "com.apple.security.cs.disable-library-validation": true,
+  })
 
   for (const key of [
     "NSMicrophoneUsageDescription",

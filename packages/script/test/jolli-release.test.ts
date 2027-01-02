@@ -35,4 +35,8 @@ test("a retry may skip only the exact package built from this commit", () => {
   expect(() => verifySource(pkg, pkg.name, pkg.version, "abc")).not.toThrow()
   expect(() => verifySource(pkg, "another", pkg.version, "abc")).toThrow()
   expect(() => verifySource(pkg, pkg.name, "0.2.0", "abc")).toThrow()
+  const published = { ...pkg, dist: { integrity: "sha512-original" } }
+  expect(() => verifySource(published, pkg.name, pkg.version, "abc", "sha512-original")).not.toThrow()
+  expect(() => verifySource(published, pkg.name, pkg.version, "abc", "sha512-resigned")).toThrow("Different package")
+  expect(() => verifySource(pkg, pkg.name, pkg.version, "abc", "sha512-original")).toThrow("Different package")
 })

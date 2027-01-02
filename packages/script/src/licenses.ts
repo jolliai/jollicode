@@ -217,6 +217,9 @@ const ALLOWED = new Set([
   "python-2.0",
 ])
 
+const OPENTUI = /^@opentui\/core-(?:linux-(?:arm64|x64)(?:-musl)?|(?:darwin|win32)-(?:arm64|x64))$/
+const OPENTUI_NOTICES = new Set(["AUTHORS-LIBWEBP", "PATENTS-LIBWEBP", "FFMPEG-SOURCE.md"])
+
 // JOLLI-3726 approved only these locked distributions. Hash the sorted filenames and full
 // contents together, including the SDK's README. Check each copy before deduplication.
 function approved(pkg: Package) {
@@ -231,11 +234,11 @@ function approved(pkg: Package) {
       "SEE LICENSE IN README.md",
       "9185f1e7d13cd9b371065dfbc2638cd51b60d43c3c25f8f531e1deedd89acdc7",
     )
-  if (/^@opentui\/core-(?:linux-(?:arm64|x64)(?:-musl)?|(?:darwin|win32)-(?:arm64|x64))$/.test(pkg.name))
+  if (OPENTUI.test(pkg.name))
     return matches(
       "0.9.9",
       "MIT AND LGPL-2.1-or-later",
-      "90d3e5f4dad477f204ba64df8a143ad7c0a7058765fdf85f4f40efe6a7eab31c",
+      "53142bcefad92f270960fb0967fb299d71c5f663fdd21f05f8ef20c884492fec",
     )
   if (pkg.name === "axe-core")
     return matches("4.13.0", "MPL-2.0", "855cb50d0835eed580ded5e517188edb8dbd2a03cbbb388fe2a3ace5ba74e09d")
@@ -263,7 +266,13 @@ async function read(root: string): Promise<Package> {
   const pkg = await Bun.file(path.join(root, "package.json")).json()
   const override = OVERRIDES[pkg.name]
   const files = (await fs.readdir(root, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && (isLicenseFile(entry.name) || pkg.license === `SEE LICENSE IN ${entry.name}`))
+    .filter(
+      (entry) =>
+        entry.isFile() &&
+        (isLicenseFile(entry.name) ||
+          pkg.license === `SEE LICENSE IN ${entry.name}` ||
+          (OPENTUI.test(pkg.name) && OPENTUI_NOTICES.has(entry.name))),
+    )
     .map((entry) => entry.name)
     .sort()
   const texts = await Promise.all(

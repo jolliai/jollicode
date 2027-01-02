@@ -83,6 +83,7 @@ jobs:
       - name: Build installers and updater manifests
         run: bun x electron-builder ${{ matrix.args }} --publish never --config electron-builder.config.ts
         env:
+          JOLLI_SIGN_MACOS: ${{ runner.os == 'macOS' }}
           JOLLI_SIGN_WINDOWS: ${{ inputs.sign_windows }}
           AZURE_KEY_VAULT_URL: ${{ runner.os == 'Windows' && inputs.sign_windows && secrets.AZURE_KEY_VAULT_URL || '' }}
           AZURE_KEY_VAULT_CERTIFICATE: ${{ runner.os == 'Windows' && inputs.sign_windows && secrets.AZURE_KEY_VAULT_CERTIFICATE || '' }}

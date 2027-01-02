@@ -5,6 +5,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { Arch, type Configuration } from "electron-builder"
+import type { CustomMacSignOptions } from "app-builder-lib/out/macPackager"
 import { Brand } from "@opencode/util/brand"
 import { NativeArch } from "../../script/native-arch"
 import { DESKTOP_NATIVE_ENGLISH } from "@opencode/app/i18n/desktop-native"
@@ -15,6 +16,23 @@ import { resolveIdentity } from "./src/main/identity"
 const packageDir = path.dirname(fileURLToPath(import.meta.url))
 
 const entitlements = path.resolve(packageDir, "../../.github/release/entitlements/desktop.plist")
+
+// The embedded Bun CLI loads native libraries outside the signed app bundle. Match
+// sign-desktop-macos.sh without giving Electron or its helpers the CLI exception.
+export function macSigningOptions(options: CustomMacSignOptions) {
+  const cli = path.resolve(options.app, "Contents/Resources/opencode-cli")
+
+  return {
+    ...options,
+    optionsForFile(file: string) {
+      const base = options.optionsForFile?.(file) ?? {}
+
+      if (path.resolve(file) !== cli) return base
+
+      return { ...base, entitlements: path.join(path.dirname(entitlements), "desktop-cli.plist") }
+    },
+  }
+}
 
 // rpmbuild adds /usr/lib/.build-id links for every ELF file. The bundled Electron
 // binaries are byte-identical across apps on the same Electron version, so those
@@ -201,9 +219,15 @@ const getBase = (channel: Channel) => {
       )
     },
     mac: {
-      hardenedRuntime: true,
-      entitlements,
-      entitlementsInherit: entitlements,
+      ...(process.env.JOLLI_SIGN_MACOS === "true" && {
+        hardenedRuntime: true,
+        entitlements,
+        entitlementsInherit: entitlements,
+        sign: async (options: CustomMacSignOptions) => {
+          const { sign } = await import("app-builder-lib/out/codeSign/macCodeSign.js")
+          await sign(macSigningOptions(options))
+        },
+      }),
       category: "public.app-category.developer-tools",
       icon: `resources/icons/icon.icns`,
       extendInfo: {
