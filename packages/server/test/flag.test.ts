@@ -43,8 +43,8 @@ it.live("reports full_codemode on by default in dev builds", () =>
       data: {
         full_codemode: true,
         jolli_login: true,
-        jolli_session: false,
-        jolli_group_chat: false,
+        jolli_session: true,
+        jolli_group_chat: true,
         jolli_coaching: false,
         same_user_isolation: true,
       },
@@ -81,8 +81,8 @@ it.live("follows the project's jollicode.json", () =>
     expect(off.body.data).toEqual({
       full_codemode: false,
       jolli_login: true,
-      jolli_session: false,
-      jolli_group_chat: false,
+      jolli_session: true,
+      jolli_group_chat: true,
       jolli_coaching: false,
       same_user_isolation: true,
     })
@@ -108,8 +108,8 @@ it.live("lets OPENCODE_FLAGS override config", () =>
     expect(off.body.data).toEqual({
       full_codemode: false,
       jolli_login: true,
-      jolli_session: false,
-      jolli_group_chat: false,
+      jolli_session: true,
+      jolli_group_chat: true,
       jolli_coaching: false,
       same_user_isolation: true,
     })
@@ -127,27 +127,34 @@ it.live("only reports allowlisted flags", () =>
       "jolli_coaching",
       "same_user_isolation",
     ])
-    expect(result.body.data.jolli_session).toBe(false)
-    expect(result.body.data.jolli_group_chat).toBe(false)
+    expect(result.body.data.jolli_session).toBe(true)
+    expect(result.body.data.jolli_group_chat).toBe(true)
     expect(result.body.data.jolli_coaching).toBe(false)
   }),
 )
 
-it.live("reports an explicitly enabled Jolli login independently of other flags", () =>
+it.live("defaults courses and group chat to the effective login setting", () =>
   Effect.gen(function* () {
     const result = yield* request({ channel: "latest", project: { experimental: { jolli_login: true } } })
     expect(result.body.data).toEqual({
       full_codemode: false,
       jolli_login: true,
-      jolli_session: false,
-      jolli_group_chat: false,
+      jolli_session: true,
+      jolli_group_chat: true,
       jolli_coaching: false,
       same_user_isolation: false,
     })
   }),
 )
 
-it.live("reports Jolli opt-in flags only after explicit opt-in and follows an explicit opt-out", () =>
+it.live("keeps course and chat defaults off with development sign-in disabled", () =>
+  Effect.gen(function* () {
+    const result = yield* request({ channel: "dev", overrides: "-jolli_login" })
+    expect(result.body.data).toMatchObject({ jolli_login: false, jolli_session: false, jolli_group_chat: false })
+  }),
+)
+
+it.live("honors explicit Jolli feature overrides", () =>
   Effect.forEach(
     ["jolli_session", "jolli_group_chat", "jolli_coaching"] as const,
     (key) =>

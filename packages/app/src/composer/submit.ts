@@ -92,8 +92,18 @@ type ComposerSubmitInput = {
   commands: Accessor<readonly { name: string }[] | undefined>
   editor: () => HTMLDivElement | undefined
   queueScroll: () => void
-  addToHistory: (prompt: Prompt, mode: "normal" | "shell") => void
-  removeFromHistory: (prompt: Prompt, mode: "normal" | "shell", comments: PromptHistoryComment[]) => void
+  addToHistory: (
+    prompt: Prompt,
+    mode: "normal" | "shell",
+    comments: PromptHistoryComment[],
+    target: CapturedDraft["target"],
+  ) => void
+  removeFromHistory: (
+    prompt: Prompt,
+    mode: "normal" | "shell",
+    comments: PromptHistoryComment[],
+    target: CapturedDraft["target"],
+  ) => void
   resetHistory: () => void
   closePopover: () => void
   delivery?: (alternate: boolean) => ComposerDelivery
@@ -209,7 +219,12 @@ export function createComposerSubmit(input: ComposerSubmitInput) {
           images: effect.snapshot.draft.prompt.filter((part): part is ImageAttachmentPart => part.type === "image"),
         }),
       })
-      input.addToHistory(effect.snapshot.draft.prompt, effect.snapshot.mode)
+      input.addToHistory(
+        effect.snapshot.draft.prompt,
+        effect.snapshot.mode,
+        effect.snapshot.comments,
+        effect.snapshot.draft.target,
+      )
       input.resetHistory()
 
       return dispatch({
@@ -314,7 +329,7 @@ export function createComposerSubmit(input: ComposerSubmitInput) {
     }
 
     if (effect.type === "history.record") {
-      input.addToHistory(effect.prompt, effect.mode)
+      input.addToHistory(effect.draft.prompt, effect.mode, effect.comments, effect.draft.target)
       input.resetHistory()
 
       return
@@ -763,7 +778,7 @@ function restoreDraft(
   const kept = back.edited ? input.comments.capture() : []
   const prompt = following ? appendPrompt(submission.draft.prompt, following) : submission.draft.prompt
   // The prompt is back in the composer; its history entry would only keep attachments referenced.
-  input.removeFromHistory(submission.draft.prompt, submission.mode, submission.comments)
+  input.removeFromHistory(submission.draft.prompt, submission.mode, submission.comments, target)
   target.set(prompt, promptLength(prompt))
   target.mode.set(submission.mode)
   const sent = new Set(submission.draft.context.map((item) => item.key))

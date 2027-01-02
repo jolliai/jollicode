@@ -17,9 +17,9 @@ const localeFiles = (directory: string) =>
     .sort()
     .map((file) => `${directory}/${file}`)
 // A locale dictionary's string values, but for the keys that keep upstream names on purpose: the OpenCode provider's
-// own name, its Console sign-in (unreachable while the Jolli policy locks providers) and the trademark notice.
+// own name, its Console sign-in (unreachable while the Jolli policy locks providers) and the upstream credits.
 const localeValues =
-  /(?<=["'](?!(?:provider\.connect\.opencode\.name|provider\.connect\.console\.[\w.]+|settings\.about\.trademark)["'])[\w.-]+["']\s*:\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/g
+  /(?<=["'](?!(?:provider\.connect\.opencode\.name|provider\.connect\.console\.[\w.]+|settings\.about\.(?:description|trademark))["'])[\w.-]+["']\s*:\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/g
 const rules = [
   {
     file: "sdks/vscode/package.json",
@@ -173,7 +173,7 @@ const rules = [
     forbidden: [/AnimatedWordmark/],
   },
   // JOLLI: every user-visible string of the app and its built-ins names the product as Brand.name. A value keeps an
-  // upstream provider's product names (unreachable while the Jolli policy locks providers) and the trademark notice.
+  // upstream provider's product names (unreachable while the Jolli policy locks providers) and the upstream credits.
   ...[
     ...localeFiles("packages/app/src/runtime/i18n").filter(
       (file) => !/\.test\.ts$|\/(?:machine|language)\.ts$/.test(file),
@@ -189,7 +189,7 @@ const rules = [
       { from: /(?:(?<=\\u2068)|\b)OpenCode(?! (?:Go|Console|Zen|Free)\b)/g, to: Brand.name },
       { from: /\bopencode\.json\b/g, to: `${Brand.bin}.json` },
       { from: /www\.opencode\.ai\b/g, to: new URL(Brand.url).host },
-      { from: /\bopencode\b(?![.:])/g, to: Brand.bin },
+      { from: /\bopencode(?:2)?\b(?![.:])/g, to: Brand.bin },
     ],
     allowed: [/(?:(?<=\\u2068)|\b)OpenCode (?:Go|Console|Zen|Free)\b/g],
     exceptions: [],

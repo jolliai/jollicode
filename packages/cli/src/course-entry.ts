@@ -30,7 +30,7 @@ export const COURSE_WITH_RESUME_MESSAGE =
 export const NO_CHANNEL_MESSAGE = `Course chats need the ${Brand.name} terminal on this computer, which can vouch for your typing. Run \`${Brand.bin} mini\` in a terminal without --server.`
 export const COURSES_OFF_MESSAGE = `--course and --assistant need course sessions, which are not turned on for this folder.`
 const ELSEWHERE = `Open course chats in \`${Brand.bin}\`, \`${Brand.bin} mini\` or the ${Brand.name} desktop app.`
-export const RUN_COURSE_MESSAGE = `\`${Brand.bin} run\` does not open or continue course sessions: it cannot tell your own typing from another program's. ${ELSEWHERE}`
+export const RUN_COURSE_MESSAGE = `\`${Brand.bin} run\` does not open or continue course sessions. Run \`${Brand.bin} mini --course <id-or-code>\` in a terminal, then type your message. To resume, use \`${Brand.bin} mini --continue\`. Course prompts require interactive input.`
 export const ACP_COURSE_MESSAGE = `Course sessions are not available to editor (ACP) clients. ${ELSEWHERE}`
 
 /** Its message is shown to the student as is; `code` is a refusal code the message leaves out, for the log. */

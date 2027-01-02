@@ -666,7 +666,7 @@ export const dict = {
   "desktop.menu.installCli": "نصب CLI...",
   "desktop.cli.installed.title": "CLI نصب شد",
   "desktop.cli.installed.message":
-    "CLI در \u2068{{path}}\u2069 نصب شد\n\nبرای استفاده از دستور 'opencode2'، ترمینال را دوباره راه‌اندازی کنید.",
+    "CLI در \u2068{{path}}\u2069 نصب شد\n\nبرای استفاده از دستور 'jollicode'، ترمینال را دوباره راه‌اندازی کنید.",
   "desktop.cli.failed.title": "نصب ناموفق بود",
   "desktop.cli.failed.message": "نصب CLI ناموفق بود: \u2068{{error}}\u2069",
   "dialog.server.menu.hide": "پنهان کردن از فهرست پروژه‌ها",
@@ -726,7 +726,7 @@ export const dict = {
   "settings.about.firstPublished": "نخستین انتشار در \u2068Missouri, USA\u2069",
   "settings.about.firstIllustrated": "نخستین تصویرسازی در \u2068London, England\u2069",
   "settings.about.website": "\u2068jolli.ai\u2069",
-  "settings.about.description": "\u2068Jolli Code\u2069، عامل کدنویسی متن‌باز",
+  "settings.about.description": "\u2068OpenCode\u2069، عامل کدنویسی متن‌باز",
   "settings.about.trademark": "\u2068OpenCode\u2069 علامت تجاری ثبت‌شدهٔ \u2068Anomaly Innovations, Inc.\u2069 است",
   "settings.about.typeset": "حروف‌چینی با \u2068Inter\u2069 و \u2068OpenMono\u2069",
   "settings.about.tagline": "هوش مصنوعی بدون شما نمی‌تواند نرم‌افزار عالی بسازد",

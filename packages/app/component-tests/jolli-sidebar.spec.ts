@@ -63,6 +63,30 @@ for (const recovery of ["a plugin loads", "the courses are refreshed"] as const)
   })
 }
 
+story("the session filter distinguishes identical course codes in different organizations", async ({ mount, page }) => {
+  await mount("ui-line-comment--editor")
+
+  const host = await page.evaluateHandle(async (modules) => {
+    const [{ mountJolliSidebar }, { mountPlugins }] = await Promise.all([import(modules.sidebar), import(modules.host)])
+
+    return mountJolliSidebar(mountPlugins, { multipleOrgs: true })
+  }, modules)
+
+  const sidebar = page.getByTestId("jolli-sidebar")
+  const filter = sidebar.getByRole("button", { name: "Filter sessions" })
+  await expect(sidebar.getByText("school/science", { exact: true })).toBeVisible()
+  await filter.click()
+  const arts = page.getByRole("menuitemradio", { name: "CS 210 · school/arts", exact: true })
+  const science = page.getByRole("menuitemradio", { name: "CS 210 · school/science", exact: true })
+  await expect(arts).toBeVisible()
+  await science.click()
+  await page.keyboard.press("Escape")
+  await filter.click()
+  await expect(science).toHaveAttribute("aria-checked", "true")
+  await expect(arts).toHaveAttribute("aria-checked", "false")
+  await host.evaluate((host: SidebarHost) => host.unmount())
+})
+
 story("Jolli sidebar keeps v1 assignment marks and actionable header icons", async ({ mount, page }, testInfo) => {
   await mount("ui-line-comment--editor")
 

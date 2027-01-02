@@ -134,7 +134,7 @@ export const layer = Layer.effect(
         return yield* refused()
       const binding = yield* JolliSessionBinding.read(store, call.sessionID)
       if (binding.type !== "course" && binding.type !== "ordinary") return yield* refused()
-      if (binding.type === "course" && call.codemode) return yield* refused()
+      if (binding.type === "course" && call.codemode && action !== JolliSources.MEMBERS_TOOL) return yield* refused()
       const identity =
         binding.type === "course" ? JolliCourseRequest.accepted(envelope) : admittedAccounts.get(envelope)
       if (!identity || (binding.type === "course" && !(yield* owners.allows(call.sessionID, identity))))
@@ -184,7 +184,9 @@ export const layer = Layer.effect(
       failedAt?: number
     }
     const members = new Map<Session.ID, MemberRead>()
-    const memberDefinition = Effect.fn("JolliCourseTools.memberDefinition")(function* (event: SessionHooks["context"]) {
+    const memberDefinition = Effect.fn("JolliCourseTools.memberDefinition")(function* (
+      event: Pick<SessionHooks["context"], "sessionID" | "experimental">,
+    ) {
       const envelope = event.experimental?.envelope
       const current = yield* auth.current().pipe(Effect.orElseSucceed(() => undefined))
       if (!current) {
@@ -341,6 +343,23 @@ export const layer = Layer.effect(
         const policy: Tool.Policy = {
           session,
           direct: placement.direct,
+          ...(names.has(JolliSources.MEMBERS_TOOL) && {
+            alsoInCodeMode: new Map([
+              [
+                JolliSources.MEMBERS_TOOL,
+                memberDefinition({ sessionID }).pipe(
+                  Effect.map((result) => {
+                    const definition = result ?? JolliCourseToolRules.SUMMARY_MEMBER_DEFINITION
+                    return JolliCourseToolRules.projectDefinition(
+                      JolliSources.MEMBERS_TOOL,
+                      definition.description,
+                      definition.parameters,
+                    )
+                  }),
+                ),
+              ],
+            ]),
+          }),
           // Match the snapshot's actual tools, including tools attached or relisted after preparation.
           hidden: {
             has: (name) =>
@@ -399,7 +418,8 @@ export const layer = Layer.effect(
       before: Effect.fn("JolliCourseTools.before")(function* (event) {
         if (!event.tool.startsWith(JolliSources.COURSE_TOOL_PREFIX)) return
         const prepared = yield* prepare(event.tool, event.input, event, event.info?.input)
-        event.input = prepared.args
+        // A program validates the public member schema first. The captured executor injects the binding afterwards.
+        if (!event.codemode || event.tool !== JolliSources.MEMBERS_TOOL) event.input = prepared.args
         const binding = prepared.binding
         if (binding.type === "course" && JolliSources.isEvidenceTool(event.tool)) {
           const account = JolliCredentialLifecycle.key(prepared.identity)

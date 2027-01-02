@@ -643,7 +643,7 @@ export const dict = {
   "desktop.menu.installCli": "ដំឡើង CLI...",
   "desktop.cli.installed.title": "បានដំឡើង CLI",
   "desktop.cli.installed.message":
-    "បានដំឡើង CLI ទៅ {{path}}\n\nចាប់ផ្ដើមស្ថានីយរបស់អ្នកឡើងវិញ ដើម្បីប្រើពាក្យបញ្ជា 'opencode2'។",
+    "បានដំឡើង CLI ទៅ {{path}}\n\nចាប់ផ្ដើមស្ថានីយរបស់អ្នកឡើងវិញ ដើម្បីប្រើពាក្យបញ្ជា 'jollicode'។",
   "desktop.cli.failed.title": "ការដំឡើងបានបរាជ័យ",
   "desktop.cli.failed.message": "មិនអាចដំឡើង CLI បានទេ៖ {{error}}",
   "command.project.copyID": "ចម្លង ID គម្រោង",
@@ -713,7 +713,7 @@ export const dict = {
   "settings.about.firstPublished": "បោះពុម្ព​លើក​ដំបូង​នៅ​រដ្ឋ Missouri សហរដ្ឋ​អាមេរិក",
   "settings.about.firstIllustrated": "គូរដំបូងនៅទីក្រុងឡុង ប្រទេសអង់គ្លេស",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code ដែលជាភ្នាក់ងារសរសេរកូដប្រភពបើកចំហ",
+  "settings.about.description": "OpenCode ដែលជាភ្នាក់ងារសរសេរកូដប្រភពបើកចំហ",
   "settings.about.trademark": "OpenCode គឺជាពាណិជ្ជសញ្ញាដែលបានចុះបញ្ជីរបស់ Anomaly Innovations, Inc.",
   "settings.about.typeset": "Typeset នៅក្នុង Inter និង OpenMono",
   "settings.about.tagline": "AI មិនអាចបង្កើតកម្មវិធីដ៏អស្ចារ្យបានទេ បើគ្មានអ្នក",

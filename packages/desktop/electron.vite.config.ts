@@ -1,3 +1,4 @@
+import { modulesPlugin } from "../script/src/bundle-modules"
 import { defineConfig } from "electron-vite"
 import type { Plugin } from "vite"
 import { pickerPlugin } from "./script/picker"
@@ -57,6 +58,7 @@ export default defineConfig(({ command }) => {
         },
       },
       plugins: [
+        modulesPlugin(),
         {
           name: "opencode:node-pty-narrower",
           enforce: "pre",
@@ -80,6 +82,7 @@ export default defineConfig(({ command }) => {
       ],
     },
     preload: {
+      plugins: [modulesPlugin()],
       build: {
         minify: command === "build",
         rolldownOptions: {
@@ -105,7 +108,7 @@ export default defineConfig(({ command }) => {
           command === "serve" && process.env.OPENCODE_TEST_ONBOARDING === "1",
         ),
       },
-      plugins: [pickerPlugin(), appPlugin, initialChunk],
+      plugins: [modulesPlugin(), pickerPlugin(), appPlugin, initialChunk],
       publicDir: "../../../app/public",
       root: "src/renderer",
       build: {

@@ -9,7 +9,7 @@ import { chmod, mkdir, rm, utimes } from "node:fs/promises"
 import path from "node:path"
 
 // Packs the built CLI (dist/) into npm tarballs in dist/npm and standalone archives in dist/archives at
-// the repository root. The release workflow signs the macOS and Windows packages and archives afterwards.
+// the repository root. Release signing precedes packaging so archives and npm carry the same binaries.
 const dir = path.resolve(import.meta.dir, "..")
 const root = path.join(dir, "dist")
 process.chdir(dir)
@@ -18,13 +18,12 @@ await mkdir(archiveDir, { recursive: true })
 
 await packDistribution({
   root,
-  name: pkg.name,
+  name: Brand.npm,
   command: Brand.bin,
-  legacyCommand: "opencode2",
   binary: Brand.bin,
-  packagePrefix: "@opencode/cli-",
-  archivePrefix: "opencode",
-  archive: (target) => target.startsWith("linux-"),
+  packagePrefix: `${Brand.npm}-`,
+  folderPrefix: "cli-",
+  archivePrefix: Brand.bin,
 })
 if (existsSync(path.join(root, "node"))) {
   await packDistribution({
@@ -33,8 +32,8 @@ if (existsSync(path.join(root, "node"))) {
     command: "opencode2-node",
     binary: "opencode2-node",
     packagePrefix: "@opencode/cli-node-",
+    folderPrefix: "cli-node-",
     archivePrefix: "opencode2-node",
-    archive: () => true,
   })
 }
 
@@ -42,11 +41,10 @@ async function packDistribution(input: {
   root: string
   name: string
   command: string
-  legacyCommand?: string
   binary: string
+  folderPrefix: string
   packagePrefix: string
   archivePrefix: string
-  archive: (target: string) => boolean
 }) {
   const binaries: Record<string, string> = {}
   for (const filepath of new Bun.Glob("*/package.json").scanSync({ cwd: input.root })) {
@@ -63,6 +61,9 @@ async function packDistribution(input: {
 
   await $`mkdir -p ${input.root}/${input.name}/bin`
   await $`cp ./script/postinstall.mjs ./script/platform.cjs ${input.root}/${input.name}/`
+  if (input.name === Brand.npm) {
+    await $`cp ../../LICENSE ../../NOTICE ./README.md ${input.root}/${input.name}/`
+  }
   await Bun.file(`${input.root}/${input.name}/bin/${input.command}.exe`).write(
     [
       `echo "Error: ${input.name}'s postinstall script was not run." >&2`,
@@ -79,13 +80,13 @@ async function packDistribution(input: {
         name: input.name,
         bin: {
           [input.command]: `./bin/${input.command}.exe`,
-          ...(input.legacyCommand ? { [input.legacyCommand]: `./bin/${input.command}.exe` } : {}),
         },
         ...(input.command !== input.binary ? { opencodeSourceBinary: input.binary } : {}),
         scripts: { postinstall: "node ./postinstall.mjs" },
         version,
+        jolliSourceCommit: process.env.GITHUB_SHA,
         license: pkg.license,
-        repository: { type: "git", url: "git+https://github.com/anomalyco/opencode.git" },
+        repository: { type: "git", url: `git+https://github.com/${Brand.org}/${Brand.bin}.git` },
         os: ["darwin", "linux", "win32"],
         cpu: ["arm64", "x64"],
         optionalDependencies: binaries,
@@ -95,15 +96,18 @@ async function packDistribution(input: {
     ),
   )
 
-  await Promise.all(Object.keys(binaries).map((name) => pack(`${input.root}/${name.replace("@opencode/", "")}`)))
+  await Promise.all(
+    Object.keys(binaries).map((name) =>
+      pack(`${input.root}/${input.folderPrefix + name.slice(input.packagePrefix.length)}`),
+    ),
+  )
   await pack(`${input.root}/${input.name}`)
   await Promise.all(
     Object.keys(binaries)
       .map((name) => name.slice(input.packagePrefix.length))
-      .filter(input.archive)
       .map((target) =>
         archive(
-          path.join(input.root, `${input.packagePrefix.replace("@opencode/", "")}${target}`, "bin"),
+          path.join(input.root, `${input.folderPrefix}${target}`, "bin"),
           target,
           input.binary,
           input.archivePrefix,
@@ -127,9 +131,10 @@ async function archive(bin: string, target: string, binary: string, prefix: stri
   const extension = target.startsWith("linux-") ? "tar.gz" : "zip"
   const output = path.join(archiveDir, `${prefix}-${target}.${extension}`)
   await rm(output, { force: true })
+  const files = binary === Brand.bin ? [executable, "LICENSE", "NOTICE", "THIRD-PARTY-LICENSES"] : [executable]
   if (extension === "tar.gz") {
-    await $`tar --mtime=@0 --owner=0 --group=0 --numeric-owner -czf ${output} -C ${bin} ${executable}`
+    await $`tar --mtime=@0 --owner=0 --group=0 --numeric-owner -czf ${output} -C ${bin} ${files}`
   }
-  if (extension === "zip") await $`zip -X -q ${output} ${executable}`.cwd(bin)
+  if (extension === "zip") await $`zip -X -q ${output} ${files}`.cwd(bin)
   return output
 }

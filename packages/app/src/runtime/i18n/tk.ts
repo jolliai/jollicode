@@ -640,7 +640,7 @@ export const dict = {
   "desktop.menu.installCli": "CLI gurmak...",
   "desktop.cli.installed.title": "CLI guruldy",
   "desktop.cli.installed.message":
-    "CLI {{path}} ýoluna guruldy\n\n'opencode2' buýrugyny ulanmak üçin terminaly täzeden açyň.",
+    "CLI {{path}} ýoluna guruldy\n\n'jollicode' buýrugyny ulanmak üçin terminaly täzeden açyň.",
   "desktop.cli.failed.title": "Gurmak başa barmady",
   "desktop.cli.failed.message": "CLI gurup bolmady: {{error}}",
   "command.project.copyID": "Taslama ID-sini nusgala",
@@ -710,7 +710,7 @@ export const dict = {
   "settings.about.firstPublished": "Ilkinji gezek Missuri, ABŞ-da neşir edildi",
   "settings.about.firstIllustrated": "Ilkinji gezek London, Angliýada suratlandyryldy",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, açyk çeşmeli kodlaşdyrma agenti",
+  "settings.about.description": "OpenCode, açyk çeşmeli kodlaşdyrma agenti",
   "settings.about.trademark": "OpenCode Anomaly Innovations, Inc. kompaniýasynyň bellige alnan söwda nyşanydyr.",
   "settings.about.typeset": "Inter we OpenMono bilen düzüldi",
   "settings.about.tagline": "AI sizsiz ajaýyp programma üpjünçiligini döredip bilmez",

@@ -6,6 +6,7 @@ import { $ } from "bun"
 import { createHash } from "node:crypto"
 import { mkdir, rm } from "fs/promises"
 import path from "path"
+import { Licenses } from "@opencode/script/licenses"
 import { Script } from "@opencode/script"
 import { embed } from "@opencode/script/highlights"
 import { createSolidTransformPlugin } from "@opentui/solid/bun-plugin"
@@ -80,8 +81,10 @@ if (!targets.length) throw new Error(`Unknown build target: ${requestedTarget}`)
 // Bun 1.4.4 skips native packages for the other libc by default, but the musl targets need them.
 if (!skipInstall)
   await $`bun install --os="*" --cpu="*" --libc="*" @opentui/core@${pkg.dependencies["@opentui/core"]} @opencode/pty@${pkg.dependencies["@opencode/pty"]}`
+const runtime = await Licenses.bunRuntime()
 const appArchive = path.join(dir, ".cache", "bun-app-archive.bin")
 await Bun.write(appArchive, await buildAppArchive(Script.channel, Script.version, { skipBuild: skipWebUi }))
+const webModules = skipWebUi ? [] : await Licenses.recordedModules(path.resolve(dir, "../app/dist"))
 const appAssetsPlugin: BunPlugin = {
   name: "opencode-app-assets",
   setup(build) {
@@ -201,7 +204,8 @@ for (const item of targets) {
   const name = target.replace(binary, "cli")
   const executablePath = await compileExecutable(item)
   console.log(`building ${name}`)
-  const result = await Bun.build({
+  const options = {
+    metafile: true,
     entrypoints: [
       "./src/index.ts",
       "./src/photon-worker.ts",
@@ -224,9 +228,46 @@ for (const item of targets) {
     external: ["node-gyp"],
     format: "esm",
     minify: true,
-    bytecode: true,
     sourcemap: Script.channel === "dev" || Script.channel === "local" ? "inline" : "none",
     splitting: true,
+    define: {
+      OPENCODE_VERSION: `'${Script.version}'`,
+      OPENCODE_CLI_NAME: JSON.stringify(Brand.bin),
+      OPENCODE_CHANNEL: `'${Script.channel}'`,
+      OPENCODE_ARTIFACT: `'cli'`,
+      // JOLLI: a pinned Desktop build compiles its CLI with the same variable; only that pin is accepted at runtime.
+      JOLLICODE_GATEWAY_PIN: JSON.stringify(gatewayPin ?? ""),
+      ...(highlights ? { OPENCODE_RELEASE_HIGHLIGHTS: JSON.stringify(highlights) } : {}),
+      OPENCODE_LIBC: item.os === "linux" ? `'${item.abi ?? "glibc"}'` : "undefined",
+      // FFF_LIBC selects the fff native lib variant: "musl" or "gnu".
+      FFF_LIBC: item.os === "linux" ? `'${item.abi ?? "gnu"}'` : "undefined",
+      ...(item.os === "linux" ? { "process.env.OPENTUI_LIBC": JSON.stringify(item.abi ?? "glibc") } : {}),
+    },
+  } satisfies Bun.BuildConfig
+  // Collect the target's notices before embedding them. Native dependencies depend on
+  // Bun's compile-time platform and architecture folding.
+  const bundle = await Bun.build({
+    ...options,
+    target: "bun",
+    sourcemap: "none",
+    define: {
+      ...options.define,
+      "process.platform": JSON.stringify(item.os),
+      "process.arch": JSON.stringify(item.arch),
+    },
+  })
+  const modules = Licenses.metafileModules(bundle.metafile)
+  const bundled = Licenses.packageRoots(modules)
+  const dependencies = await Licenses.manifest(
+    Licenses.packageRoots([...modules, ...webModules]),
+    process.env.JOLLI_PUBLISH === "true" ? "release" : "preview",
+  )
+  const notices = Licenses.render([runtime, ...dependencies], { product: `${Brand.name} CLI` })
+  const notice = await Bun.file(Licenses.NOTICE_PATH).text()
+  const result = await Bun.build({
+    ...options,
+    bytecode: true,
+    define: { ...options.define, OPENCODE_LICENSES: JSON.stringify(`${notice}\n${notices}`) },
     compile: {
       autoloadBunfig: false,
       autoloadDotenv: false,
@@ -244,19 +285,6 @@ for (const item of targets) {
       ],
       windows: {},
     },
-    define: {
-      OPENCODE_VERSION: `'${Script.version}'`,
-      OPENCODE_CLI_NAME: JSON.stringify(Brand.bin),
-      OPENCODE_CHANNEL: `'${Script.channel}'`,
-      OPENCODE_ARTIFACT: `'cli'`,
-      // JOLLI: a pinned Desktop build compiles its CLI with the same variable; only that pin is accepted at runtime.
-      JOLLICODE_GATEWAY_PIN: JSON.stringify(gatewayPin ?? ""),
-      ...(highlights ? { OPENCODE_RELEASE_HIGHLIGHTS: JSON.stringify(highlights) } : {}),
-      OPENCODE_LIBC: item.os === "linux" ? `'${item.abi ?? "glibc"}'` : "undefined",
-      // FFF_LIBC selects the fff native lib variant: "musl" or "gnu".
-      FFF_LIBC: item.os === "linux" ? `'${item.abi ?? "gnu"}'` : "undefined",
-      ...(item.os === "linux" ? { "process.env.OPENTUI_LIBC": JSON.stringify(item.abi ?? "glibc") } : {}),
-    },
   })
 
   if (!result.success) {
@@ -268,14 +296,19 @@ for (const item of targets) {
   // JOLLI: an executable without the embedded OpenTUI library builds but cannot start the TUI.
   await verifyOpenTuiNative(path.join(outdir, name, "bin", item.os === "win32" ? `${binary}.exe` : binary), item.os)
 
+  const compiled = Licenses.packageRoots(Licenses.metafileModules(result.metafile))
+  if (compiled.size !== bundled.size || [...compiled].some((root) => !bundled.has(root)))
+    throw new Error(`The embedded license inventory does not match the compiled dependencies of ${name}`)
+  await Licenses.write(path.join(outdir, name, "bin"), notices)
   await Bun.write(
     path.join(outdir, name, "package.json"),
     JSON.stringify(
       {
-        name: `@opencode/${name}`,
+        name: `${Brand.npm}-${name.slice("cli-".length)}`,
         version: Script.version,
-        license: "MIT",
-        repository: { type: "git", url: "git+https://github.com/anomalyco/opencode.git" },
+        jolliSourceCommit: process.env.GITHUB_SHA,
+        license: pkg.license,
+        repository: { type: "git", url: `git+https://github.com/${Brand.org}/${Brand.bin}.git` },
         os: [item.os],
         cpu: [item.arch],
         // JOLLI: read back by the Desktop build, which refuses a CLI built with another pin than its own.

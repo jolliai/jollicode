@@ -648,7 +648,7 @@ export const dict = {
   "desktop.menu.installCli": "Pasang CLI...",
   "desktop.cli.installed.title": "CLI Dipasang",
   "desktop.cli.installed.message":
-    "CLI dipasang ke {{path}}\n\nMulakan semula terminal anda untuk menggunakan perintah 'opencode2'.",
+    "CLI dipasang ke {{path}}\n\nMulakan semula terminal anda untuk menggunakan perintah 'jollicode'.",
   "desktop.cli.failed.title": "Pemasangan Gagal",
   "desktop.cli.failed.message": "Gagal memasang CLI: {{error}}",
   "command.project.copyID": "Salin ID Projek",
@@ -718,7 +718,7 @@ export const dict = {
   "settings.about.firstPublished": "Pertama kali diterbitkan di Missouri, Amerika Syarikat",
   "settings.about.firstIllustrated": "Pertama digambarkan di London, England",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, ejen pengekodan sumber terbuka",
+  "settings.about.description": "OpenCode, ejen pengekodan sumber terbuka",
   "settings.about.trademark": "OpenCode ialah tanda dagangan berdaftar Anomaly Innovations, Inc.",
   "settings.about.typeset": "Set taip dalam Inter dan OpenMono",
   "settings.about.tagline": "AI tidak boleh membina perisian yang hebat, tanpa anda",

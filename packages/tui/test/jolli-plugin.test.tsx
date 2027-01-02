@@ -147,6 +147,37 @@ test("a signed-in student is asked for a course and cannot start a chat without 
   await setup.waitForFrame((frame) => !frame.includes("Select course") && /CS 101 ·(?:[^\n]*\n)?\s+Tutor/.test(frame))
 })
 
+test("the course picker separates matching course codes by organization and binds the selected assistant", async () => {
+  const server = jolliServer({ flags: { jolli_login: true, jolli_session: true }, signedIn: true })
+  const arts = "school:arts:210"
+  const science = "school:science:210"
+  await using setup = await createAppFixture({
+    width: 100,
+    height: 30,
+    interactivePrompt: () => Promise.reject(new Error("selecting a course should not send a prompt")),
+    fetch: (url) => {
+      if (url.pathname !== "/api/experimental/jolli/course") return server.fetch(url)
+      return json({
+        status: "ok",
+        courses: [course(arts, "CS 210", [arts]), course(science, "CS 210", [science])],
+        assistants: [assistant(arts, arts, "Studio"), assistant(science, science, "Tutor")],
+        modelTiers: {},
+        account: "student-a",
+      })
+    },
+  })
+  await setup.ready
+  await setup.waitForFrame(
+    (frame) =>
+      frame.includes("school/arts") &&
+      frame.includes("school/science") &&
+      setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+  )
+  setup.mockInput.pressArrow("down")
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => !frame.includes("Select course") && frame.includes("CS 210 · Tutor"))
+})
+
 test("the Jolli plugin stays out of the way while its flags are off", async () => {
   const server = jolliServer({ flags: {}, signedIn: false })
   await using setup = await createAppFixture({ width: 100, height: 30, fetch: (url) => server.fetch(url) })

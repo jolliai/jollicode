@@ -654,7 +654,7 @@ export const dict = {
   "desktop.menu.installCli": "CLI 설치...",
   "desktop.cli.installed.title": "CLI 설치됨",
   "desktop.cli.installed.message":
-    "CLI가 {{path}}에 설치되었습니다\n\n'opencode2' 명령을 사용하려면 터미널을 다시 시작하세요.",
+    "CLI가 {{path}}에 설치되었습니다\n\n'jollicode' 명령을 사용하려면 터미널을 다시 시작하세요.",
   "desktop.cli.failed.title": "설치 실패",
   "desktop.cli.failed.message": "CLI 설치 실패: {{error}}",
   "command.project.copyID": "프로젝트 ID 복사",
@@ -724,7 +724,7 @@ export const dict = {
   "settings.about.firstPublished": "미국 미주리 주에서 처음 출판됨",
   "settings.about.firstIllustrated": "영국 런던에서 처음으로 그림이 그려졌습니다.",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "오픈소스 코딩 에이전트 Jolli Code",
+  "settings.about.description": "오픈소스 코딩 에이전트 OpenCode",
   "settings.about.trademark": "OpenCode는 Anomaly Innovations, Inc.의 등록 상표입니다.",
   "settings.about.typeset": "Inter 및 OpenMono의 조판",
   "settings.about.tagline": "AI는 당신 없이는 훌륭한 소프트웨어를 만들 수 없습니다",

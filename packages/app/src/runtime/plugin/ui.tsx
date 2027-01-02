@@ -29,6 +29,7 @@ export const ui: Ui = {
       size={props.size}
       icon={props.busy ? undefined : props.icon}
       disabled={props.disabled || props.busy}
+      aria-label={props["aria-label"]}
       aria-busy={props.busy || undefined}
       autofocus={props.autofocus}
       class={props.class}

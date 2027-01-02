@@ -12,7 +12,7 @@ const directory = path.dirname(fileURLToPath(import.meta.url))
 const require = createRequire(import.meta.url)
 const packageJson = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"))
 const command = Object.keys(packageJson.bin ?? {})[0]
-if (!command) throw new Error("OpenCode package does not declare a binary")
+if (!command) throw new Error("Jolli Code package does not declare a binary")
 const sourceCommand = packageJson.opencodeSourceBinary ?? command
 
 const platform = { darwin: "darwin", linux: "linux", win32: "windows" }[os.platform()] ?? os.platform()
@@ -27,8 +27,11 @@ const npm = process.env.npm_execpath?.endsWith("npm-cli.js") ? [process.execPath
 const sourceBinary = platform === "windows" ? `${sourceCommand}.exe` : sourceCommand
 const targetBinary = path.resolve(directory, packageJson.bin[command])
 const dependencies = packageJson.optionalDependencies ?? {}
-const base = Object.keys(dependencies).find((name) => name.endsWith(`-${platform}-${arch}`))
-if (!base) throw new Error(`OpenCode does not provide a binary for ${platform}-${arch}`)
+// A single-platform build may contain only the baseline or musl variant.
+const base = Object.keys(dependencies)
+  .map((name) => name.replace(/(?:-baseline)?-musl$|-baseline$/, ""))
+  .find((name) => name.endsWith(`-${platform}-${arch}`))
+if (!base) throw new Error(`Jolli Code does not provide a binary for ${platform}-${arch}`)
 
 function candidates() {
   const names = packageNames(platform, arch, base)
@@ -111,7 +114,7 @@ function main() {
   }
 
   throw new Error(
-    `Failed to install OpenCode. Try manually installing ${names.map((name) => JSON.stringify(name)).join(" or ")}.`,
+    `Failed to install Jolli Code. Try manually installing ${names.map((name) => JSON.stringify(name)).join(" or ")}.`,
   )
 }
 

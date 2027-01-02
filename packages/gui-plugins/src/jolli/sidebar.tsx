@@ -254,6 +254,7 @@ export function JolliSidebar(props: {
                       courses={courses}
                       scope={props.scope}
                       course={course}
+                      courseLabel={courseLabel(course, group.label)}
                       open={!closed[course.id]}
                       toggle={() => setClosed(course.id, !closed[course.id])}
                       reveal={() => setClosed(course.id, false)}
@@ -366,8 +367,14 @@ export function JolliSidebar(props: {
                       onChange={(value) => (value ? props.scope.select(value) : props.scope.clear())}
                     >
                       <Menu.RadioItem value="">{ctx.t("sidebar.filter.all")}</Menu.RadioItem>
-                      <For each={courses.listedGroups().flatMap((group) => group.rows)}>
-                        {(course) => <Menu.RadioItem value={course.id}>{course.code}</Menu.RadioItem>}
+                      <For each={courses.listedGroups()}>
+                        {(group) => (
+                          <For each={group.rows}>
+                            {(course) => (
+                              <Menu.RadioItem value={course.id}>{courseLabel(course, group.label)}</Menu.RadioItem>
+                            )}
+                          </For>
+                        )}
                       </For>
                     </Menu.RadioGroup>
                   </Menu.Group>
@@ -428,6 +435,10 @@ export function JolliSidebar(props: {
   )
 }
 
+function courseLabel(course: Jolli.Course, org?: string) {
+  return org ? `${course.code} · ${org}` : course.code
+}
+
 /** One course in the tree: its colour, its code, and when open, its latest sessions. */
 function CourseFolder(props: {
   readonly ctx: Ctx
@@ -438,6 +449,7 @@ function CourseFolder(props: {
   readonly openGroup: (id: string) => void
   readonly startGroup: (courseID?: string) => void
   readonly course: Jolli.Course
+  readonly courseLabel: string
   readonly open: boolean
   readonly toggle: () => void
   readonly reveal: () => void
@@ -476,7 +488,7 @@ function CourseFolder(props: {
         <button
           type="button"
           aria-expanded={props.open}
-          aria-label={props.course.code}
+          aria-label={props.courseLabel}
           class="flex size-5 shrink-0 items-center justify-center rounded-[4px] text-v2-icon-icon-muted hover:bg-v2-overlay-simple-overlay-hover"
           onClick={props.toggle}
         >
@@ -490,6 +502,7 @@ function CourseFolder(props: {
         <button
           type="button"
           aria-pressed={selected()}
+          aria-label={props.courseLabel}
           title={`${props.course.code} · ${props.course.title}`}
           class="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-start hover:bg-v2-overlay-simple-overlay-hover"
           classList={{ "bg-v2-overlay-simple-overlay-hover": selected() }}
@@ -511,7 +524,7 @@ function CourseFolder(props: {
           <ctx.ui.IconButton
             icon="bubble-5"
             size="small"
-            label={ctx.t("groupChat.createInCourse", { course: props.course.code })}
+            label={ctx.t("groupChat.createInCourse", { course: props.courseLabel })}
             onClick={() => props.startGroup(props.course.id)}
           />
         </Show>
@@ -523,7 +536,7 @@ function CourseFolder(props: {
           <ctx.ui.IconButton
             icon="plus"
             size="small"
-            label={ctx.t("sidebar.newSession", { code: props.course.code })}
+            label={ctx.t("sidebar.newSession", { code: props.courseLabel })}
             onClick={() => props.newDraft(props.course.id)}
           />
         </Show>

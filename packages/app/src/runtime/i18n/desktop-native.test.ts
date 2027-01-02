@@ -33,6 +33,15 @@ describe("desktop native translations", () => {
     },
   )
 
+  test.each([...DESKTOP_NATIVE_LOCALES])("names the installed command in %s", async (locale) => {
+    const { dict } = await import(`./${locale}`)
+    const bundle = createDesktopNativeBundle(locale, (key) => dict[key] ?? DESKTOP_NATIVE_ENGLISH[key])
+    const message = formatDesktopNativeMessage(bundle.messages["desktop.cli.installed.message"], { path: "/tmp/bin" })
+    expect(message).toContain("/tmp/bin")
+    expect(message).toContain("jollicode")
+    expect(message).not.toContain("opencode")
+  })
+
   test("accepts the exact typed bundle", () => {
     const bundle = createDesktopNativeBundle("en", (key) => DESKTOP_NATIVE_ENGLISH[key])
     expect(parseDesktopNativeBundle(bundle)).toEqual(bundle)

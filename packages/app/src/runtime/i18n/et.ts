@@ -639,7 +639,7 @@ export const dict = {
   "desktop.menu.installCli": "Paigalda CLI...",
   "desktop.cli.installed.title": "CLI on paigaldatud",
   "desktop.cli.installed.message":
-    "CLI paigaldati asukohta {{path}}\n\nKäsu 'opencode2' kasutamiseks taaskäivita terminal.",
+    "CLI paigaldati asukohta {{path}}\n\nKäsu 'jollicode' kasutamiseks taaskäivita terminal.",
   "desktop.cli.failed.title": "Paigaldamine ebaõnnestus",
   "desktop.cli.failed.message": "CLI paigaldamine ebaõnnestus: {{error}}",
   "command.project.copyID": "Kopeeri projekti ID",
@@ -709,7 +709,7 @@ export const dict = {
   "settings.about.firstPublished": "Esmakordselt avaldati USA-s Missouris",
   "settings.about.firstIllustrated": "Esmakordselt illustreeritud Londonis, Inglismaal",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, avatud lähtekoodiga kodeerimisagent",
+  "settings.about.description": "OpenCode, avatud lähtekoodiga kodeerimisagent",
   "settings.about.trademark": "OpenCode on ettevõtte Anomaly Innovations, Inc. registreeritud kaubamärk.",
   "settings.about.typeset": "Sisestatud Inter ja OpenMono",
   "settings.about.tagline": "AI ei saa ilma sinuta suurepärast tarkvara luua",

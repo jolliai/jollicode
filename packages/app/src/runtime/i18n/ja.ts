@@ -656,7 +656,7 @@ export const dict = {
   "desktop.menu.installCli": "CLI をインストール...",
   "desktop.cli.installed.title": "CLI をインストールしました",
   "desktop.cli.installed.message":
-    "CLI を {{path}} にインストールしました\n\n「opencode2」コマンドを使用するには、ターミナルを再起動してください。",
+    "CLI を {{path}} にインストールしました\n\n「jollicode」コマンドを使用するには、ターミナルを再起動してください。",
   "desktop.cli.failed.title": "インストールに失敗しました",
   "desktop.cli.failed.message": "CLI をインストールできませんでした: {{error}}",
   "command.project.copyID": "プロジェクト ID をコピー",
@@ -727,7 +727,7 @@ export const dict = {
   "settings.about.firstPublished": "米国ミズーリ州で初公開",
   "settings.about.firstIllustrated": "イングランド、ロンドンで最初のイラスト",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "オープンソースのコーディングエージェントであるJolli Code",
+  "settings.about.description": "オープンソースのコーディングエージェントであるOpenCode",
   "settings.about.trademark": "OpenCodeはAnomaly Innovations, Inc.の登録商標です。",
   "settings.about.typeset": "InterおよびOpenMonoのタイプセット",
   "settings.about.tagline": "AIはあなたなしで素晴らしいソフトウェアを構築することはできません",

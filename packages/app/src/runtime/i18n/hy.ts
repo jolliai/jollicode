@@ -642,7 +642,7 @@ export const dict = {
   "desktop.menu.installCli": "Տեղադրել CLI-ն...",
   "desktop.cli.installed.title": "CLI-ն տեղադրված է",
   "desktop.cli.installed.message":
-    "CLI-ն տեղադրվել է {{path}} ուղում\n\nՎերագործարկեք տերմինալը՝ 'opencode2' հրամանն օգտագործելու համար։",
+    "CLI-ն տեղադրվել է {{path}} ուղում\n\nՎերագործարկեք տերմինալը՝ 'jollicode' հրամանն օգտագործելու համար։",
   "desktop.cli.failed.title": "Տեղադրումը ձախողվեց",
   "desktop.cli.failed.message": "Չհաջողվեց տեղադրել CLI-ն՝ {{error}}",
   "command.project.copyID": "Պատճենել նախագծի ID-ն",
@@ -712,7 +712,7 @@ export const dict = {
   "settings.about.firstPublished": "Առաջին անգամ հրատարակվել է Միսուրիում, ԱՄՆ",
   "settings.about.firstIllustrated": "Առաջին անգամ նկարազարդվել է Լոնդոնում, Անգլիա",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code՝ բաց կոդով կոդավորման գործակալ",
+  "settings.about.description": "OpenCode՝ բաց կոդով կոդավորման գործակալ",
   "settings.about.trademark": "OpenCode-ը Anomaly Innovations, Inc.-ի գրանցված ապրանքային նշանն է։",
   "settings.about.typeset": "Շարված է Inter և OpenMono տառատեսակներով",
   "settings.about.tagline": "AI-ը չի կարող հիանալի ծրագրակազմ ստեղծել առանց ձեզ",

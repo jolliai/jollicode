@@ -1,6 +1,6 @@
 import { Duration, Effect, Schedule, Schema } from "effect"
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
-import { Brand } from "@opencode/util/brand"
+import { App } from "../../app.js"
 import { AIError, isRetryable } from "@opencode/ai/effect"
 import { orgScopeHeaders } from "@opencode/jolli/org-scoped-id"
 import { isJolliOriginAllowed, parseJolliUrl } from "@opencode/jolli/origin"
@@ -145,7 +145,7 @@ const get = Effect.fn("Jolli.get")(function* <A, I>(
   )
   return yield* HttpClientRequest.get(new URL(path, request.origin).toString()).pipe(
     HttpClientRequest.bearerToken(request.token),
-    HttpClientRequest.setHeader("User-Agent", Brand.userAgent()),
+    HttpClientRequest.setHeader("User-Agent", yield* App.currentUserAgent),
     // The API is mounted on the origin, so a path-addressed tenant names itself in a header.
     request.tenantSlug ? HttpClientRequest.setHeader("x-tenant-slug", request.tenantSlug) : (r) => r,
     // After the home tenant's header, so the scope's tenant wins rather than being appended to it.
@@ -232,7 +232,7 @@ const send = Effect.fn("Jolli.send")(function* <A, I>(
   return yield* Effect.gen(function* () {
     const response = yield* HttpClientRequest.make(method)(url).pipe(
       HttpClientRequest.bearerToken(request.token),
-      HttpClientRequest.setHeader("User-Agent", Brand.userAgent()),
+      HttpClientRequest.setHeader("User-Agent", yield* App.currentUserAgent),
       request.tenantSlug ? HttpClientRequest.setHeader("x-tenant-slug", request.tenantSlug) : (r) => r,
       // After the home tenant's header, so the scope's tenant wins rather than being appended to it.
       HttpClientRequest.setHeaders(orgScopeHeaders(request.scope)),

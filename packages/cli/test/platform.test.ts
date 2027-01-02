@@ -31,12 +31,12 @@ test("the shared installer and launcher probes use fixed system paths", () => {
   })
 })
 
-test.skipIf(process.platform === "win32")(
-  "the packaged postinstall runs with only a local binary and no PATH",
-  async () => {
+test.skipIf(process.platform === "win32").each(process.arch === "x64" ? ["", "-baseline"] : [""])(
+  "the packaged postinstall runs with only a local binary%s and no PATH",
+  async (suffix) => {
     const root = await mkdtemp(join(tmpdir(), "cli-install-"))
     try {
-      const name = "cli-" + process.platform + "-" + process.arch
+      const name = "cli-" + process.platform + "-" + process.arch + suffix
       const pkg = join(root, "node_modules", name)
       await mkdir(join(pkg, "bin"), { recursive: true })
       await Promise.all(

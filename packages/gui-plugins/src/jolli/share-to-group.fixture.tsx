@@ -8,8 +8,11 @@ import { createStore } from "solid-js/store"
 import { createCourseStore } from "./course-store"
 import { createGroupChats } from "./group/chats"
 import { createGroupFeedQueue } from "./group/feed"
+import { voiceWav } from "./group/voice-wav"
 import GroupWorkspace from "./group/workspace"
 import definition from "./index"
+import { createCourseScope } from "./scope"
+import { createSidebarNavigation, JolliSidebar } from "./sidebar"
 import { createShares } from "./share"
 import SharePanel from "./share-panel"
 import { createGroupShares } from "./share-to-group"
@@ -25,7 +28,13 @@ const SESSION = "ses_fixture1"
 export const LONG_TITLE =
   "Proof by induction that every tree with n vertices has n-1 edges, https://school.jolli.ai/t/school/o/math/assignments/group-proofs/tasks/first-proof/notes"
 
-type Card = { messageId: number; request: string; state: "live" | "frozen" | "withdrawn"; frozenAt?: string }
+type Card = {
+  messageId: number
+  request: string
+  state: "live" | "frozen" | "withdrawn"
+  messageCount: number
+  frozenAt?: string
+}
 
 /**
  * The shipping Share panel and group chat page over an in-page Jolli server, as the plugin wires them: the session's
@@ -35,7 +44,16 @@ type Card = { messageId: number; request: string; state: "live" | "frozen" | "wi
 export function mountShareToGroup(
   mount: (input: { definitions: readonly Entry[] }) => { release(): void; unmount(): void },
 ) {
-  const [calls, setCalls] = createStore({ openTask: 0, reads: 0, posts: new Array<string>(), withdrawals: 0 })
+  const [calls, setCalls] = createStore({
+    openTask: 0,
+    reads: 0,
+    posts: new Array<string>(),
+    withdrawals: 0,
+    segments: new Array<number>(),
+    stopped: 0,
+  })
+
+  const [sidebar, setSidebar] = createSignal(false)
   const [page, setPage] = createSignal<string>()
   const [toasts, setToasts] = createSignal<readonly ToastOptions[]>([])
   // The window's kept request ids read as still loading until released, as a store still reading over IPC does.
@@ -44,6 +62,7 @@ export function mountShareToGroup(
 
   const gateway = {
     chat: false,
+    replies: 0,
     /** Task reads name no chat, as for a course in the student's own org, whose id carries no org to name it in. */
     unnamed: false,
     handedIn: false,
@@ -76,7 +95,7 @@ export function mountShareToGroup(
               ownerId: 1,
               title: LONG_TITLE,
               state: card.state,
-              messageCount: 4,
+              messageCount: card.messageCount,
               // An undefined time drops out of the JSON answer.
               frozenAt: card.frozenAt,
             },
@@ -89,13 +108,20 @@ export function mountShareToGroup(
     assistantName: "Proof tutor",
     messages: [
       { id: 1, role: "user", content: "Where do I start the induction?", timestamp: "2026-12-19T07:00:00.000Z" },
-      { id: 2, role: "assistant", content: "Start from a single vertex.", timestamp: "2026-12-19T07:01:00.000Z" },
+      {
+        id: 2,
+        role: "assistant",
+        content: "Start from a single vertex. " + "长消息".repeat(120),
+        timestamp: "2026-12-19T07:01:00.000Z",
+      },
     ],
   })
 
   const answer = async (request: Request) => {
     const path = new URL(request.url).pathname
     const groupChat = "/api/experimental/jolli/group-chat"
+
+    if (path === "/api/session" || path === "/api/experimental/jolli/session") return Response.json({ data: [] })
 
     if (path === "/api/integration")
       return Response.json({
@@ -205,7 +231,18 @@ export function mountShareToGroup(
             aliases: [],
             assignmentChat: { kind: "task", writeRefusal: null, writeRefreshAfterMs: null },
           },
-          messages: cards.map(message),
+          messages: [
+            ...cards.map(message),
+            ...Array.from({ length: gateway.replies }, (_, index) => ({
+              kind: "message",
+              id: 1000 + index,
+              seq: 1000 + index,
+              turnId: 1000 + index,
+              role: "assistant",
+              content: "Proof step " + (index + 1) + ".",
+              timestamp: "2026-12-19T08:01:00.000Z",
+            })),
+          ],
         },
       })
 
@@ -216,7 +253,7 @@ export function mountShareToGroup(
 
       // The gateway answers a request it has seen with the card it wrote then, never a second.
       if (body.sharedSessionId === SESSION && !cards.some((card) => card.request === body.clientRequestId))
-        cards.push({ messageId: cards.length + 1, request: body.clientRequestId, state: "live" })
+        cards.push({ messageId: cards.length + 1, request: body.clientRequestId, state: "live", messageCount: 4 })
 
       if (gateway.dropNextPost) {
         gateway.dropNextPost = false
@@ -254,7 +291,26 @@ export function mountShareToGroup(
       return Response.json({ status: "ok" })
     }
 
-    if (rest === "features") return Response.json({ status: "ok", resource: { input: true, readAloud: false } })
+    if (rest === "voice" && item === "read-aloud") {
+      const body = await request.json()
+
+      if (body.messageId !== 999 + gateway.replies || (body.segment === 1 && body.narrationVersion !== "sample"))
+        return new Response(null, { status: 400 })
+      setCalls("segments", (segments) => [...segments, body.segment])
+
+      return new Response(voiceWav([new Float32Array(4800)], 16000), {
+        headers: { "X-Voice-Narration-Version": "sample", "X-Voice-Segment-Count": "2" },
+      })
+    }
+
+    if (rest === "voice" && item === "session" && request.method === "DELETE") {
+      setCalls("stopped", (count) => count + 1)
+
+      return new Response(null, { status: 204 })
+    }
+
+    if (rest === "features")
+      return Response.json({ status: "ok", resource: { input: true, readAloud: gateway.replies > 0 } })
 
     return Response.json({ status: "ok" })
   }
@@ -343,6 +399,8 @@ export function mountShareToGroup(
     // Toasts are kept on the page, where the test reads them and runs their actions.
     const context = {
       ...ctx,
+      serverFetch: (_server: string, path: string, init?: RequestInit) =>
+        answer(new Request(new URL(path, server.url), init)),
       toast: {
         show: (options: ToastOptions) => {
           setToasts((shown) => [...shown, options])
@@ -360,6 +418,16 @@ export function mountShareToGroup(
     })
 
     const groups = createGroupChats({ server, courses, feed: createGroupFeedQueue() })
+
+    const scope = createCourseScope({ ctx, server: () => server, courses })
+
+    const navigation = createSidebarNavigation({
+      ctx,
+      server: () => server,
+      scope,
+      groups: () => groups,
+      openGroup: setPage,
+    })
 
     const groupShares = createGroupShares({
       ...ctx.storage,
@@ -418,6 +486,27 @@ export function mountShareToGroup(
                 )}
               </For>
             </ul>
+            <Show when={sidebar()}>
+              <div data-testid="group-sidebar">
+                <JolliSidebar
+                  ctx={ctx}
+                  navigation={navigation}
+                  courses={courses}
+                  scope={scope}
+                  groups={groups}
+                  server={server}
+                  openGroup={setPage}
+                  startGroup={() => {}}
+                  assignmentList={undefined}
+                  newDraft={() => {}}
+                  newSession={() => {}}
+                  search={() => {}}
+                  label={(session) => session.title ?? session.id}
+                  assignmentsVersion={() => 0}
+                  assignments={() => {}}
+                />
+              </div>
+            </Show>
             <SharePanel
               ctx={context}
               session={session}
@@ -462,7 +551,7 @@ export function mountShareToGroup(
 
   return {
     ...host,
-    calls: () => ({ ...calls, posts: [...calls.posts] }),
+    calls: () => ({ ...calls, posts: [...calls.posts], segments: [...calls.segments] }),
     cards: () => cards.map((card) => card.state),
     /** The next post's card goes through, but its answer never arrives. */
     dropNextPost: () => {
@@ -484,6 +573,13 @@ export function mountShareToGroup(
     holdStorage: () => setStorageHeld(true),
     releaseStorage: () => setStorageHeld(false),
     /** Task reads wait until released, as a slow gateway's would. */
+    reply: (count: number) => {
+      gateway.replies += count
+      update?.()
+    },
+    appendMessage: () => {
+      for (const card of cards) if (card.state === "live") card.messageCount++
+    },
     holdReads: () => {
       gateway.heldReads = Promise.withResolvers<void>()
     },
@@ -505,6 +601,11 @@ export function mountShareToGroup(
     /** Reads the task and the chat again, as the plugin does when the session goes idle or a live change comes. */
     refresh: () => {
       refresh?.()
+      update?.()
+    },
+    sidebar: () => {
+      setPage(undefined)
+      setSidebar(true)
       update?.()
     },
     open: (id: string) => setPage(id),

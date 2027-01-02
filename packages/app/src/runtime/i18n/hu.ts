@@ -87,7 +87,7 @@ export const dict = {
   "desktop.menu.ariaLabel": "Jolli Code menü",
   "desktop.cli.installed.title": "CLI telepítve",
   "desktop.cli.installed.message":
-    "A CLI telepítve ide: {{path}}\n\nIndítsa újra a terminált az 'opencode2' parancs használatához.",
+    "A CLI telepítve ide: {{path}}\n\nIndítsa újra a terminált az 'jollicode' parancs használatához.",
   "desktop.cli.failed.title": "A telepítés nem sikerült",
   "desktop.cli.failed.message": "Nem sikerült telepíteni a CLI-t: {{error}}",
   "desktop.recovery.action.relaunch": "Újraindítás",
@@ -713,7 +713,7 @@ export const dict = {
   "settings.about.firstPublished": "Először az Egyesült Államokban, Missouriban jelent meg",
   "settings.about.firstIllustrated": "Először Londonban, Angliában illusztrálták",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, a nyílt forráskódú kódoló ügynök",
+  "settings.about.description": "OpenCode, a nyílt forráskódú kódoló ügynök",
   "settings.about.trademark": "A OpenCode a Anomaly Innovations, Inc. bejegyzett védjegye.",
   "settings.about.typeset": "Betűkészlet Inter és OpenMono nyelven",
   "settings.about.tagline": "Az AI nem tud nagyszerű szoftvert készíteni nélküled",

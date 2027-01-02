@@ -3,7 +3,7 @@
   "name": "@opencode/cli",
   "version": "2.4.3",
   "type": "module",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "bin": {
     "jollicode": "./bin/opencode.cjs",
     "opencode2": "./bin/opencode2.cjs"

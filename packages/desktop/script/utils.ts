@@ -183,6 +183,10 @@ async function copyCliToResources(pkg: string, dest: string, expected = cliVersi
       throw new Error(`Bundled CLI binary version does not match package version ${manifest.version}`)
   }
 
+  await copyFile(
+    join(pkg, "bin", "THIRD-PARTY-LICENSES"),
+    join(dirname(dest), "jollicode-cli-THIRD-PARTY-LICENSES.txt"),
+  )
   await Bun.write(versionFile(dest), manifest.version)
 }
 

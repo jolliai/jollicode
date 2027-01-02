@@ -39,9 +39,7 @@ const every = (
   ...Record.map(ConfigFlag.registry, () => state),
   same_user_isolation: { enabled: false, source: "default" },
   todo: { enabled: false, source: "default" },
-  jolli_session: { enabled: false, source: "default" },
   jolli_course_egress: { enabled: false, source: "default" },
-  jolli_group_chat: { enabled: false, source: "default" },
   jolli_coaching: { enabled: false, source: "default" },
   opencode_api,
 })
@@ -58,7 +56,7 @@ describe("Flag.resolve", () => {
     )
   })
 
-  test.each(["same_user_isolation", "todo", "jolli_session", "jolli_group_chat", "jolli_coaching"] as const)(
+  test.each(["same_user_isolation", "todo", "jolli_coaching"] as const)(
     "%s is opt-in only: on only when named in OPENCODE_FLAGS or experimental.%s",
     (key) => {
       expect(Flag.resolve({ entries: [], channel: "dev", overrides: "all" })[key]).toEqual({
@@ -331,7 +329,14 @@ for (const reason of ["release-build", "managed-launcher"]) {
       const config = yield* Config.Test
       yield* config.setEntries([document({ jolli_login: false })])
       expect(yield* Flag.enabled("jolli_login")).toBe(true)
-      expect((yield* Flag.Service).current().jolli_login.enabled).toBe(true)
+      const flags = yield* Flag.Service
+      expect(flags.current().jolli_login.enabled).toBe(true)
+      expect(yield* flags.enabled("jolli_session")).toBe(true)
+      expect(yield* flags.enabled("jolli_group_chat")).toBe(true)
+      expect(yield* flags.enabled("jolli_course_egress")).toBe(false)
+      yield* config.setEntries([document({ jolli_session: false, jolli_group_chat: false })])
+      expect(yield* flags.enabled("jolli_session")).toBe(false)
+      expect(yield* flags.enabled("jolli_group_chat")).toBe(false)
     }),
   )
 }

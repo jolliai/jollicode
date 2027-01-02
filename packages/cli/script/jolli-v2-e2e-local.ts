@@ -23,6 +23,12 @@ import { isolatedEnv } from "../test/fixture/environment"
 const origin = process.env.JOLLI_URL ?? "https://jolli-local.me"
 const selected = process.argv.find((arg) => arg.startsWith("--case="))?.slice("--case=".length) ?? "discover"
 const binary = path.resolve(process.argv.find((arg) => arg.startsWith("--binary="))?.slice("--binary=".length) ?? "")
+const checkWeb = selected === "E10-A" && process.env.JOLLI_E2E_CHAT_WEB === "1"
+const chatActions = ["open", "reload", "hard reload", "reopen"] as const
+const chatPages = new Map<
+  string,
+  (address: URL, marker: string, action: (typeof chatActions)[number]) => Promise<void>
+>()
 const keep = process.argv.includes("--keep")
 const secrets = [process.env.JOLLI_E2E_A_PASSWORD, process.env.JOLLI_E2E_B_PASSWORD].filter(
   (value): value is string => !!value,
@@ -144,6 +150,7 @@ async function taskChat() {
   assert.equal(first.status, "ok", JSON.stringify(first))
   assert(first.createdId)
   assert.equal(again.createdId, first.createdId, "reopening the task chat made another chat")
+  assert.equal(again.createdUrl, first.createdUrl, "reopening the task chat changed the web address")
   // Built from the signed-in gateway origin, which is the tenant's host under the backend's domain.
   const address = new URL(first.createdUrl ?? "about:blank")
   const domain = new URL(origin).hostname
@@ -173,6 +180,15 @@ async function taskChat() {
   }, "the message read back")
 
   assert.equal(read.role, "user")
+
+  if (checkWeb) {
+    assert.equal(chatPages.size, b ? 2 : 1)
+    // Keep the classmates in lockstep so both cold reloads hit the same frontend together.
+    // The initial four loads can all succeed before the next reload exhausts Chromium.
+    for (const action of [...chatActions, ...chatActions.slice(1), "hard reload"] as const) {
+      await Promise.all(Array.from(chatPages.values(), (check) => check(address, marker, action)))
+    }
+  }
 
   if (b) return record("E10-A a member's message reaches the classmate through the gateway")
   record("E10-A a member's message is kept by the gateway and read back")
@@ -1071,20 +1087,21 @@ async function shareFromDesktop() {
   const page = a.page
   const word = `desktop-${crypto.randomUUID().slice(0, 8)}`
 
+  const prompt = `Hello from the desktop (${word}). Reply only with the words "Fixture reply" followed by a period.`
+  const row = page
+    .getByRole("region", { name: "Assignments" })
+    .getByRole("button")
+    .filter({ has: page.getByText(assignment.title, { exact: true }) })
+  const dialog = page.getByRole("dialog").filter({ has: page.getByText("Course assignments", { exact: true }) })
+
   try {
     verifying = true
-    await page
-      .getByRole("region", { name: "Assignments" })
-      .getByRole("button")
-      .filter({ has: page.getByText(assignment.title, { exact: true }) })
-      .click()
+    await row.click()
     verifying = false
-    const dialog = page.getByRole("dialog").first()
-
     await dialog.getByRole("button", { name: "Start", exact: true }).click({ timeout: 30_000 })
-    await page.getByRole("textbox").last().fill(`Hello from the desktop (${word}).`)
+    await page.getByRole("textbox").last().fill(prompt)
     await page.keyboard.press("Enter")
-    await page.getByText("Fixture reply.").first().waitFor({ timeout: 90_000 })
+    await page.getByText("Fixture reply.", { exact: true }).waitFor({ timeout: 90_000 })
     record("E11 A starts the group task on Desktop and is answered")
 
     const session = await until(() => a.sessionWith(word), "A's course session in the desktop's database")
@@ -1113,7 +1130,9 @@ async function shareFromDesktop() {
     record("E11 B reads the shared session through the gateway")
 
     await band.getByRole("button", { name: "Open group chat" }).click()
-    const card = page.getByRole("region", { name: "Coding session" }).last()
+    const card = page
+      .getByRole("region", { name: "Coding session" })
+      .filter({ has: page.getByText("Live", { exact: true }) })
 
     await card.getByRole("button", { name: "Withdraw" }).click({ timeout: 60_000 })
     const withdraw = page.getByRole("dialog")
@@ -1128,12 +1147,14 @@ async function shareFromDesktop() {
     )
     record("E11 A withdraws the card from the task chat; B reads nothing through it, and the chat stays")
 
-    // E11-B2: shared again, then frozen by the hand-in. Back from the task chat to the session and its Share panel.
-    // The desktop routes in place, so the session is opened again from its course's list.
-    await page
-      .getByRole("button", { name: /· Fixture reply\.$/ })
-      .first()
-      .click()
+    // The title is generated independently of the reply. Resume the verified assignment and check
+    // the original unique prompt before sharing again, even if other sessions have identical titles.
+    verifying = true
+    await row.click()
+    await dialog.getByRole("button", { name: /^Continue( practicing)?$/ }).click()
+    await page.getByText(prompt, { exact: true }).waitFor()
+    assertTarget(path.join(a.root, "data"), session, assignment)
+    verifying = false
     await page.getByRole("button", { name: "Share", exact: true }).first().waitFor({ timeout: 60_000 })
     if (!(await band.isVisible())) await page.getByRole("button", { name: "Share", exact: true }).first().click()
     await band.getByRole("button", { name: /^Share( again)?$/ }).click({ timeout: 60_000 })
@@ -1169,7 +1190,7 @@ async function shareFromDesktop() {
     record("E11 A shares again and hands the task in from Desktop, allowing its preview once; the card is frozen")
 
     await band.getByRole("button", { name: "Open group chat" }).click()
-    const standing = page.getByRole("region", { name: "Coding session" }).last()
+    const standing = page.getByRole("region", { name: "Coding session" }).filter({ has: page.getByText(/^As of /) })
 
     await standing.getByText(/^As of /).waitFor({ timeout: 60_000 })
     assert.equal(await standing.getByRole("button", { name: "Withdraw" }).count(), 0, "a frozen card offers Withdraw")
@@ -1416,7 +1437,7 @@ async function entriesOnDesktop() {
 
   try {
     const assignments = page.getByRole("region", { name: "Assignments" })
-    const listing = page.getByRole("dialog").first()
+    const listing = page.getByRole("dialog").filter({ has: page.getByText("Course assignments", { exact: true }) })
     const row = assignments.getByRole("button").filter({ has: page.getByText(expected().title, { exact: true }) })
     const openListing = async () => {
       verifying = true
@@ -1459,9 +1480,12 @@ async function entriesOnDesktop() {
 
     await openListing()
     await listing.getByRole("button", { name: "Start", exact: true }).click()
-    await page.getByRole("textbox").last().fill("Hello from E12.")
+    await page
+      .getByRole("textbox")
+      .last()
+      .fill('Hello from E12. Reply only with the words "Fixture reply" followed by a period.')
     await page.keyboard.press("Enter")
-    await page.getByText("Fixture reply.").first().waitFor({ timeout: 90_000 })
+    await page.getByText("Fixture reply.", { exact: true }).waitFor({ timeout: 90_000 })
     await page.getByRole("button", { name: "Share", exact: true }).first().click()
     const band = page.getByRole("region", { name: "Share with group" })
 
@@ -1627,7 +1651,8 @@ async function desktopStudent(name: "A" | "B") {
     JOLLICODE_CONFIG_DIR: path.join(root, "config"),
     JOLLICODE_DB: path.join(root, "data", "jollicode.db"),
     OPENCODE_TEST_HOME: path.join(root, "home"),
-    ...(packaged ? { HOME: path.join(root, "home") } : {}),
+    HOME: path.join(root, "home"),
+    ELECTRON_CACHE: process.env.ELECTRON_CACHE ?? path.join(os.homedir(), ".cache", "electron"),
     OPENCODE_TEST_ONBOARDING: "0",
     OPENCODE_DESKTOP_TEST_ROOT: root,
     OPENCODE_DESKTOP_REMOTE_DEBUGGING_PORT: String(port),
@@ -1700,7 +1725,12 @@ async function desktopStudent(name: "A" | "B") {
     // Playwright is loaded untyped from the app package, so its pages are walked rather than mapped.
     return until(() => {
       for (const context of browser.contexts())
-        for (const item of context.pages()) if (!item.url().startsWith("devtools:")) return item
+        for (const item of context.pages())
+          if (
+            /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(item.url()) ||
+            (packaged && item.url().startsWith("oc://renderer/"))
+          )
+            return item
 
       return undefined
     }, `${name}'s desktop page`)
@@ -1760,7 +1790,11 @@ async function desktopStudent(name: "A" | "B") {
     email,
     password,
   )
-  if (!serviceOnly) await shown(window.page.getByRole("button", { name: "Courses", exact: true }), 120_000)
+  if (!serviceOnly) {
+    await shown(window.page.getByRole("button", { name: "Courses", exact: true }), 120_000)
+    const restricted = window.page.getByRole("button", { name: "Don't run, open anyway", exact: true })
+    if (await restricted.isVisible()) await restricted.click()
+  }
 
   return {
     root,
@@ -2086,7 +2120,10 @@ async function signIn(
     await page.locator("input[type=password]").fill(password)
     await page.getByRole("button", { name: "Sign In", exact: true }).click()
     // A consent page asks before the code goes to the CLI; an account already consented goes straight on.
-    const authorize = page.getByRole("button", { name: /^(Authorize|Allow|Continue)$/ })
+    const authorize = page
+      .getByTestId("cli-authorize-submit")
+      .or(page.getByRole("button", { name: /^(Authorize|Allow|Continue)$/ }))
+      .first()
 
     await until(
       async () => {
@@ -2115,8 +2152,35 @@ async function signIn(
 
       throw new Error(`${current.name}'s sign-in stopped at ${page.url()}: ${sanitize(text.slice(0, 300))}`, { cause })
     })
+    if (checkWeb) {
+      // Reuse this student's authenticated context. A successful HTTP response can still render an empty page.
+      const cdp = await page.context().newCDPSession(page)
+      let exhausted = false
+      let pageError = false
+      page.on("pageerror", () => {
+        pageError = true
+      })
+      page.on("requestfailed", (request: { failure(): { errorText: string } | null }) => {
+        if (request.failure()?.errorText === "net::ERR_INSUFFICIENT_RESOURCES") exhausted = true
+      })
+      chatPages.set(current.name, async (address, marker, action) => {
+        const target = address.pathname.slice(address.pathname.lastIndexOf("/chat/"))
+        assert(target.startsWith("/chat/") && target.length > 6)
+        await cdp.send("Network.setCacheDisabled", { cacheDisabled: action === "hard reload" })
+        const options = { waitUntil: "domcontentloaded", timeout: 60_000 }
+        if (action === "open" || action === "reopen") await page.goto(address.href, options)
+        else await page.reload(options)
+        const message = page.locator("[data-message-id]").filter({ hasText: marker })
+        await message.waitFor({ state: "visible", timeout: 60_000 })
+        assert(new URL(page.url()).pathname.endsWith(target), "Wrong chat after navigation")
+        assert(!exhausted, "Chromium ran out of resources loading the chat")
+        assert(!pageError, "Uncaught browser error loading the chat")
+        record(`E10-A ${current.name} ${action} restored the task chat and its message`)
+      })
+      stops.push(() => browser.close())
+    }
   } finally {
-    await browser.close()
+    if (!chatPages.has(current.name)) await browser.close()
   }
 
   assert.equal(await login.exited, 0, `${current.name}'s login failed: ${sanitize(await stderr)}`)

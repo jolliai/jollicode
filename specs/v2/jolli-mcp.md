@@ -2,7 +2,7 @@
 
 本阶段基于上游 v2.4.3 与远程 `opencode-v2` 的第四阶段 `ae85da3ff1`（原开发基线为 `f37a928c03`），旧版行为对照点为 `ad2f687848`。实施依据为第五阶段计划的 `c0e8d2fb` 修订版。状态：本地实施与验证通过，依赖 PR 的 CI 与产品验收待完成。
 
-课程工具沿用 `jolli_login` 和 `jolli_session`。后者是每种构建均需显式启用的 opt-in 开关。群聊在本阶段仅提供全局 Core 服务；公开路由、EventFeed 注册、界面和引用预览由阶段 6–8 接入。
+课程工具沿用 `jolli_login` 和 `jolli_session`。后者默认跟随登录开关。群聊在本阶段仅提供全局 Core 服务；公开路由、EventFeed 注册、界面和引用预览由阶段 6–8 接入。
 
 ## 连接与宿主边界
 
@@ -83,7 +83,7 @@ Mercure 与普通读取使用同一账号绑定 transport，响应头等待最�
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 鉴权查询开销 | 分块与逐帧检查会多次读取凭据存储；尚未建立性能基线，不在本轮删除安全检查。                                                                                  |
 | 队列背压     | 第六阶段已接有界 relay、批量凭据核验、溢出 changed/reset 补读与 EventFeed 断流。PubSub 仅供非阻塞的扩展转发消费；见 jolli-api.md。                          |
-| 全局服务开关 | 第六阶段 node 首次使用时惰性构建并归服务器 scope；按服务端基础配置读取 opt-in jolli_group_chat；Extension 只登记，显式 subscribe 建立租约，stream 关闭即释放。全局 feed 不注入 Location-scoped Flag。 |
+| 全局服务开关 | 第六阶段 node 首次使用时惰性构建并归服务器 scope；按服务端基础配置读取 jolli_group_chat；Extension 只登记，显式 subscribe 建立租约，stream 关闭即释放。全局 feed 不注入 Location-scoped Flag。 |
 
 ## 上游接缝与兼容
 

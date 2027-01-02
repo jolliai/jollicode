@@ -144,9 +144,13 @@ export const layer = Layer.effect(
         const session = yield* store.get(id)
         if (!session) return { opened: false }
         const record = yield* JolliSessionOpen.read(kv, session)
-        return record === undefined
-          ? { opened: false }
-          : { opened: true, ...(record.text === undefined ? {} : { opener: record.text }) }
+        if (record === undefined) return { opened: false }
+        const owner = yield* kv.get(JolliCourseOwner.key(id))
+        if (owner !== undefined) {
+          const identity = yield* auth.current()
+          if (!identity || owner !== JolliCourseOwner.fingerprint(identity)) return { opened: false }
+        }
+        return { opened: true, ...(record.text === undefined ? {} : { opener: record.text }) }
       }),
       start: Effect.fn("JolliApi.start")(function* (input) {
         if (!isolation.active()) {
@@ -312,7 +316,19 @@ export const layer = Layer.effect(
           return answered(visibility, projectMembers(roster, current?.viewer?.email), classSizeOf(roster))
         }).pipe(Effect.orElseSucceed(() => shareAnswer("unreachable")))
       }),
-      sessions: (input) => JolliCourseSessions.list(database.db, input),
+      sessions: Effect.fn("JolliApi.sessions")(function* (input) {
+        const identity = yield* auth.current()
+        const result = yield* JolliCourseSessions.list(
+          database.db,
+          input,
+          identity && JolliCourseOwner.fingerprint(identity),
+        )
+        if (!identity) return result
+        return yield* auth.assertCurrent(identity).pipe(
+          Effect.as(result),
+          Effect.orElseSucceed(() => ({ data: [], next: undefined })),
+        )
+      }),
     })
   }),
 )

@@ -654,7 +654,7 @@ export const dict = {
   "desktop.menu.installCli": "CLI انسٹال کرو...",
   "desktop.cli.installed.title": "CLI انسٹال ہو گئی",
   "desktop.cli.installed.message":
-    "CLI \u2068{{path}}\u2069 تے انسٹال ہو گئی\n\n'opencode2' کمانڈ ورتن لئی اپنا ٹرمینل دوبارہ شروع کرو۔",
+    "CLI \u2068{{path}}\u2069 تے انسٹال ہو گئی\n\n'jollicode' کمانڈ ورتن لئی اپنا ٹرمینل دوبارہ شروع کرو۔",
   "desktop.cli.failed.title": "انسٹالیشن ناکام ہو گئی",
   "desktop.cli.failed.message": "CLI انسٹال نئیں ہو سکی: \u2068{{error}}\u2069",
   "command.project.copyID": "پروجیکٹ ID کاپی کرو",
@@ -725,7 +725,7 @@ export const dict = {
   "settings.about.firstPublished": "پہلی واری میزوری، امریکہ وچ شائع ہویا",
   "settings.about.firstIllustrated": "پہلی واری لندن، انگلینڈ وچ تصویراں بݨیاں",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code، اوپن سورس کوڈنگ ایجنٹ",
+  "settings.about.description": "OpenCode، اوپن سورس کوڈنگ ایجنٹ",
   "settings.about.trademark": "OpenCode، Anomaly Innovations, Inc. دا رجسٹرڈ ٹریڈ مارک اے۔",
   "settings.about.typeset": "Inter تے OpenMono وچ ٹائپ سیٹ",
   "settings.about.tagline": "تہاڈے بغیر AI ودھیا سافٹ ویئر نئیں بݨا سکدا",

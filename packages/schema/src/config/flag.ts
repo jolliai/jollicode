@@ -11,14 +11,14 @@ export const registry = {
   same_user_isolation:
     "Enable process-wide Jolli isolation safeguards. Decided at startup and cannot be disabled by project configuration; subprocess protection requires the sandbox implementation.",
   jolli_session:
-    "Enable experimental Jolli course Session features. Off by default in every build; enabling it does not open course network outlets before their policies are ready.",
+    "Enable Jolli course sessions and assignments. Defaults to the Jolli sign-in setting. Course network policy applies independently.",
   jolli_course_egress:
     "Enable the local Jolli course trial for direct shell, webfetch, websearch and Code Mode HTTP with a compatible gateway.",
   jolli_login:
     "Enable experimental Jolli OAuth, gateway providers and model catalogs. Host credential protection remains active when this flag is disabled.",
   jolli_coaching: "Show opt-in Jolli coaching notes from local rules about completed course conversations.",
   jolli_group_chat:
-    "Enable experimental Jolli group chats, attachments, voice and event subscriptions. Off by default in every build until explicitly enabled.",
+    "Enable Jolli group chats, attachments, voice and event subscriptions. Defaults to the Jolli sign-in setting.",
   todo: "Enable the experimental todowrite tool. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=todo or experimental.todo: true.",
   media_blob: "Store new session media once in a deduplicated blob table instead of inline in every message row.",
   artifacts: "Enable experimental artifacts backed by pluggable providers.",
@@ -58,12 +58,13 @@ export const ui: readonly Key[] = [
   "same_user_isolation",
 ]
 
+/** The service resolves these defaults after applying the managed sign-in policy. */
+export const loginDefaults = ["jolli_session", "jolli_group_chat"] as const satisfies readonly Key[]
+
 export const optInOnly: ReadonlySet<Key> = new Set([
   "same_user_isolation",
   "todo",
-  "jolli_session",
   "jolli_course_egress",
-  "jolli_group_chat",
   "jolli_coaching",
 ])
 

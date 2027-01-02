@@ -200,7 +200,9 @@ describe("mini command", () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toMatch(/^  mini[ \t]+Start the minimal interactive interface\r?$/m)
-    expect(result.stdout.match(/^  run[ \t]+(.+)\r?$/m)?.[1]).toBe(`Run ${Brand.name} with a message`)
+    expect(result.stdout.match(/^  run[ \t]+(.+)\r?$/m)?.[1]).toBe(
+      `Run ${Brand.name} with a message. For courses, use ${Brand.bin} mini --course <id-or-code>`,
+    )
   })
 
   test("offers course and assistant options on mini only", async () => {
@@ -209,9 +211,9 @@ describe("mini command", () => {
     expect(mini.exitCode).toBe(0)
     expect(mini.stdout).toContain("--course string")
     expect(mini.stdout).toContain("--assistant string")
-    // `run` accepts them only to refuse them with a reason, so its help does not offer them.
-    expect(run.stdout).not.toContain("--course")
-    expect(run.stdout).not.toContain("--assistant")
+    expect(run.exitCode).toBe(0)
+    // The description points to `mini --course`, but neither option belongs in the run flag list.
+    expect(run.stdout).not.toMatch(/^[ \t]+--(?:course|assistant)\b/m)
   })
 
   test("exposes run without legacy interactive, attach, or command modes", async () => {

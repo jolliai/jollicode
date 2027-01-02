@@ -4,7 +4,7 @@ import type { ProjectTrustSchema } from "@opencode/schema/project-trust"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
-import { and, eq } from "drizzle-orm"
+import { and, desc, eq, inArray } from "drizzle-orm"
 import { Context, Effect, Layer, Schema, Semaphore } from "effect"
 import { LocationEvent } from "@opencode/schema/location-event"
 import { Bus } from "../bus.js"
@@ -120,16 +120,26 @@ const layer = Layer.effect(
                 directory: location.directory,
                 fingerprint,
               })
+            // Read both candidates together. A v2 decision always wins, including an explicit decline.
+            const lookup = current.items.length && pin !== fingerprint
+            const legacy = lookup && ProjectTrustContent.legacyFingerprint(current.content)
+            const exact = eq(ProjectTrustTable.fingerprint, fingerprint)
+            const decision = lookup
+              ? yield* database.db
+                  .select({ decision: ProjectTrustTable.decision })
+                  .from(ProjectTrustTable)
+                  .where(
+                    and(
+                      eq(ProjectTrustTable.root, current.key),
+                      legacy ? inArray(ProjectTrustTable.fingerprint, [fingerprint, legacy]) : exact,
+                    ),
+                  )
+                  .orderBy(desc(exact))
+                  .limit(1)
+                  .get()
+                  .pipe(Effect.mapError(() => new Unavailable()))
+              : undefined
             // A mismatched pin blocks saved approvals, but still honors a dismissal for these bytes.
-            const decision =
-              current.items.length && pin !== fingerprint
-                ? yield* database.db
-                    .select({ decision: ProjectTrustTable.decision })
-                    .from(ProjectTrustTable)
-                    .where(and(eq(ProjectTrustTable.root, current.key), eq(ProjectTrustTable.fingerprint, fingerprint)))
-                    .get()
-                    .pipe(Effect.mapError(() => new Unavailable()))
-                : undefined
             const approved = pin === undefined ? decision?.decision === "trusted" : pin === fingerprint
             const state: State = !current.items.length ? "plain" : approved ? "trusted" : "restricted"
             return {

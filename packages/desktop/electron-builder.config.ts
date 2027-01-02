@@ -1,8 +1,11 @@
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
 import { copyFile, readFile, readdir, stat } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { Arch, type Configuration } from "electron-builder"
+import type { CustomMacSignOptions } from "app-builder-lib/out/macPackager"
 import { Brand } from "@opencode/util/brand"
 import { NativeArch } from "../../script/native-arch"
 import { DESKTOP_NATIVE_ENGLISH } from "@opencode/app/i18n/desktop-native"
@@ -11,6 +14,25 @@ import { previewBinding, verifyPreviewBinding } from "./script/preview-binding"
 import { resolveIdentity } from "./src/main/identity"
 
 const packageDir = path.dirname(fileURLToPath(import.meta.url))
+
+const entitlements = path.resolve(packageDir, "../../.github/release/entitlements/desktop.plist")
+
+// The embedded Bun CLI loads native libraries outside the signed app bundle. Match
+// sign-desktop-macos.sh without giving Electron or its helpers the CLI exception.
+export function macSigningOptions(options: CustomMacSignOptions) {
+  const cli = path.resolve(options.app, "Contents/Resources/opencode-cli")
+
+  return {
+    ...options,
+    optionsForFile(file: string) {
+      const base = options.optionsForFile?.(file) ?? {}
+
+      if (path.resolve(file) !== cli) return base
+
+      return { ...base, entitlements: path.join(path.dirname(entitlements), "desktop-cli.plist") }
+    },
+  }
+}
 
 // rpmbuild adds /usr/lib/.build-id links for every ELF file. The bundled Electron
 // binaries are byte-identical across apps on the same Electron version, so those
@@ -46,6 +68,25 @@ const getBase = (channel: Channel) => {
   const target = getCurrentCli()
   const binding = previewBinding(target.os, target.cpu)
 
+  const win: NonNullable<Configuration["win"]> = {
+    icon: "resources/icons/icon.ico",
+    target: ["nsis"],
+    verifyUpdateCodeSignature: false,
+  }
+
+  if (process.env.JOLLI_SIGN_WINDOWS === "true" && process.env.GITHUB_ACTIONS === "true") {
+    win.signtoolOptions = {
+      sign: async (file) => {
+        await promisify(execFile)("pwsh", [
+          "-NoProfile",
+          "-File",
+          path.resolve(packageDir, "../../script/sign-windows.ps1"),
+          file.path,
+        ])
+      },
+    }
+  }
+
   // Linux launchers are .desktop files, so this is the desktop file name,
   // not just the app id. For prod, app id "ai.jolli.desktop" becomes
   // "ai.jolli.desktop.desktop".
@@ -59,7 +100,7 @@ const getBase = (channel: Channel) => {
   return {
     appId,
     productName: identity.appName,
-    artifactName: "opencode-desktop-${os}-${arch}.${ext}",
+    artifactName: "jollicode-desktop-${os}-${arch}.${ext}",
     directories: {
       output: "dist",
       buildResources: "resources",
@@ -67,7 +108,10 @@ const getBase = (channel: Channel) => {
     extraMetadata: version ? { ...extraMetadata, version } : extraMetadata,
     files: [
       "out/**/*",
+      "!out/licenses/**/*",
+      "!out/**/.bundle-modules.json",
       "resources/**/*",
+      "!resources/jollicode-cli-THIRD-PARTY-LICENSES.txt",
       "!resources/opencode-cli*",
       "!resources/jollicode-cli.version",
       `!**/node_modules/@yuuang/ffi-rs-!(${binding}){,/**/*}`,
@@ -92,12 +136,14 @@ const getBase = (channel: Channel) => {
     ],
     asarUnpack: ["**/node_modules/ffi-rs/**/*", `**/node_modules/@yuuang/ffi-rs-${binding}/**/*`],
     extraResources: [
+      { from: "out/licenses", to: "licenses" },
       {
         from: "resources/",
         to: "",
         filter: [
           target.os === "win32" ? "opencode-cli.exe" : "opencode-cli",
           "jollicode-cli.version",
+          "jollicode-cli-THIRD-PARTY-LICENSES.txt",
           ...(target.os === "win32" ? ["icons/icon.ico"] : []),
         ],
       },
@@ -173,6 +219,15 @@ const getBase = (channel: Channel) => {
       )
     },
     mac: {
+      ...(process.env.JOLLI_SIGN_MACOS === "true" && {
+        hardenedRuntime: true,
+        entitlements,
+        entitlementsInherit: entitlements,
+        sign: async (options: CustomMacSignOptions) => {
+          const { sign } = await import("app-builder-lib/out/codeSign/macCodeSign.js")
+          await sign(macSigningOptions(options))
+        },
+      }),
       category: "public.app-category.developer-tools",
       icon: `resources/icons/icon.icns`,
       extendInfo: {
@@ -194,11 +249,7 @@ const getBase = (channel: Channel) => {
       name: identity.appName,
       schemes: [Brand.protocol],
     },
-    win: {
-      icon: `resources/icons/icon.ico`,
-      target: ["nsis"],
-      verifyUpdateCodeSignature: false,
-    },
+    win,
     nsis: {
       include: path.join(packageDir, "resources", "windows", "installer.nsh"),
       oneClick: true,

@@ -47,6 +47,8 @@ if (!download) {
   await copyBuiltCliToResources(cli)
 }
 
-await $`bunx electron-vite build`
+await $`bun x electron-vite build`
 
 await verifyBundles(path.join(dir, "out"))
+
+await $`bun ./script/licenses.ts`

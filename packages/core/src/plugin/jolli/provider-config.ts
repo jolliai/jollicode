@@ -122,11 +122,15 @@ export function providers(snapshot: CatalogSnapshot, tenant: string | undefined,
   return SUPPORTED_PROTOCOLS.flatMap((protocol) => {
     const selected = models[protocol]
     if (!selected?.length) return []
+    // Only granted models contribute labels. The protocol still selects the route, even for a shared vendor group.
+    const vendors = Array.from(new Set(selected.map((model) => model.vendor || protocol))).toSorted((a, b) =>
+      a.localeCompare(b),
+    )
     const providerID = Provider.ID.make(providerIdFor(protocol))
     const info: Provider.Info = {
       id: providerID,
       integrationID: Integration.ID.make("jolli"),
-      name: `Jolli ${protocol}`,
+      name: vendors.length <= 2 ? vendors.join(" / ") : `${vendors[0]} +${vendors.length - 1}`,
       activation: "auto",
       package: packages[protocol],
       settings: { baseURL: `${endpoint.baseURL}/${protocol === "google" ? "v1beta" : "v1"}` },

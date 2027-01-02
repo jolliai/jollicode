@@ -3,6 +3,8 @@ import { sql } from "drizzle-orm"
 import { Effect } from "effect"
 import { Database } from "@opencode/core/database/database"
 import { JolliCourseSessions } from "@opencode/core/plugin/jolli/course-sessions"
+import { JolliCourseOwner } from "@opencode/core/plugin/jolli/course-owner"
+import { KVTable } from "@opencode/core/kv/sql"
 import { SessionTable } from "@opencode/core/session/sql"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { Project } from "@opencode/schema/project"
@@ -67,6 +69,46 @@ describe("course session list", () => {
     )
 
     expect(ids).toEqual(["ses_b_old"])
+  })
+
+  test("filters other accounts and their forks before filling a page, keeping legacy sessions", async () => {
+    const pages = await run((db) =>
+      Effect.gen(function* () {
+        const first = row({ id: "ses_first", course: "c", updated: 3 })
+        const second = row({ id: "ses_second", course: "c", updated: 2 })
+        const fork = row({ id: "ses_fork", course: "c", updated: 4 })
+        yield* db
+          .insert(SessionTable)
+          .values([
+            row({ id: "ses_legacy", course: "c", updated: 1 }),
+            first,
+            second,
+            { ...fork, fork_session_id: first.id, source_session_id: first.id },
+            {
+              ...row({ id: "ses_nested", course: "c", updated: 5 }),
+              fork_session_id: fork.id,
+              source_session_id: fork.id,
+            },
+          ])
+          .run()
+          .pipe(Effect.orDie)
+        yield* db
+          .insert(KVTable)
+          .values([
+            { key: JolliCourseOwner.key(first.id), value: "first" },
+            { key: JolliCourseOwner.key(second.id), value: "second" },
+          ])
+          .run()
+          .pipe(Effect.orDie)
+        return yield* Effect.forEach(["first", "second", undefined], (owner) =>
+          JolliCourseSessions.list(db, { courseId: "c", limit: 2 }, owner).pipe(
+            Effect.map((page) => page.data.map((session) => String(session.id))),
+          ),
+        )
+      }),
+    )
+
+    expect(pages).toEqual([["ses_nested", "ses_fork"], ["ses_second", "ses_legacy"], ["ses_legacy"]])
   })
 
   test("pages newest first without gaps or repeats, skipping children, other courses and the other archive state", async () => {

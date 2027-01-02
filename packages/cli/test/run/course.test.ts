@@ -75,9 +75,12 @@ test("run refuses course sessions before anything is created, forked or sent", a
       run(["--continue"], "explain recursion"),
       run(["--session", "ses_child", "--format", "json", "explain recursion"]),
       run(["--session", "ses_course", "--fork", "explain recursion"]),
+      run(["--course", "CS 101"], "explain recursion"),
     ])
     for (const result of results) {
       expect(result.output).toContain("does not open or continue course sessions")
+      expect(result.output).toContain("jollicode mini --course")
+      expect(result.output).toContain("jollicode mini --continue")
       expect(result.code).toBe(1)
     }
     expect(results[2]?.output).toContain('"type":"error"')

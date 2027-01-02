@@ -641,7 +641,7 @@ export const dict = {
   "desktop.menu.installCli": "CLI ස්ථාපනය කරන්න...",
   "desktop.cli.installed.title": "CLI ස්ථාපනය කරන ලදී",
   "desktop.cli.installed.message":
-    "CLI {{path}} වෙත ස්ථාපනය කරන ලදී\n\n'opencode2' විධානය භාවිත කිරීමට ටර්මිනලය නැවත අරඹන්න.",
+    "CLI {{path}} වෙත ස්ථාපනය කරන ලදී\n\n'jollicode' විධානය භාවිත කිරීමට ටර්මිනලය නැවත අරඹන්න.",
   "desktop.cli.failed.title": "ස්ථාපනය අසාර්ථක විය",
   "desktop.cli.failed.message": "CLI ස්ථාපනය කිරීමට අසමත් විය: {{error}}",
   "command.project.copyID": "ව්‍යාපෘති ID පිටපත් කරන්න",
@@ -712,7 +712,7 @@ export const dict = {
   "settings.about.firstPublished": "මුලින්ම ඇමරිකා එක්සත් ජනපදයේ මිසූරිහි ප්‍රකාශයට පත් කරන ලදී",
   "settings.about.firstIllustrated": "මුලින්ම එංගලන්තයේ ලන්ඩන්හි රූප සටහන් කරන ලදී",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, විවෘත මූලාශ්‍ර කේතකරණ නියෝජිතයා",
+  "settings.about.description": "OpenCode, විවෘත මූලාශ්‍ර කේතකරණ නියෝජිතයා",
   "settings.about.trademark": "OpenCode යනු Anomaly Innovations, Inc. හි ලියාපදිංචි වෙළඳ ලකුණකි.",
   "settings.about.typeset": "Inter සහ OpenMono අකුරුවලින් සකසා ඇත",
   "settings.about.tagline": "ඔබ නොමැතිව AI හට විශිෂ්ට මෘදුකාංග තැනිය නොහැක",

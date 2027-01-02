@@ -609,7 +609,11 @@ it.live("applies prepared course placement to tools attached and relisted before
           ? [JolliSources.MEMBERS_TOOL, ...JolliCourseToolRules.ACCOUNT_TOOLS]
           : [JolliSources.MEMBERS_TOOL, JolliSources.MATERIAL_TOOLS[1], ...JolliCourseToolRules.ACCOUNT_TOOLS],
       )
-      expect(snapshot.codeModeCatalog?.tools.some((tool) => tool.name === "jolliedu")).toBe(false)
+      const catalog = JSON.stringify(snapshot.codeModeCatalog)
+      expect(catalog).toContain("get_course_members")
+      expect(catalog).not.toContain("describeOnly")
+      expect(catalog).not.toContain("get_remote_material_content")
+      expect(catalog).not.toContain("list_user_attachments")
       const ordinary = yield* place.tools.snapshot(Permission.Policy.empty, { tools: hidden })
       expect(ordinary.definitions.some((tool) => tool.name.startsWith("jolliedu_"))).toBe(false)
       expect(ordinary.codeModeCatalog?.tools.some((tool) => tool.name === "jolliedu")).toBe(true)

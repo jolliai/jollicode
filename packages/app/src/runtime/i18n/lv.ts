@@ -648,7 +648,7 @@ export const dict = {
   "desktop.menu.installCli": "Instalēt CLI...",
   "desktop.cli.installed.title": "CLI ir instalēta",
   "desktop.cli.installed.message":
-    "CLI ir instalēta vietā {{path}}\n\nRestartējiet termināli, lai izmantotu komandu 'opencode2'.",
+    "CLI ir instalēta vietā {{path}}\n\nRestartējiet termināli, lai izmantotu komandu 'jollicode'.",
   "desktop.cli.failed.title": "Instalēšana neizdevās",
   "desktop.cli.failed.message": "Neizdevās instalēt CLI: {{error}}",
   "command.project.copyID": "Kopēt projekta ID",
@@ -720,7 +720,7 @@ export const dict = {
   "settings.about.firstPublished": "Pirmo reizi publicēts Misūri štatā, ASV",
   "settings.about.firstIllustrated": "Pirmo reizi ilustrēts Londonā, Anglijā",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, atvērtā koda kodēšanas aģents",
+  "settings.about.description": "OpenCode, atvērtā koda kodēšanas aģents",
   "settings.about.trademark": "OpenCode ir Anomaly Innovations, Inc. reģistrēta preču zīme.",
   "settings.about.typeset": "Salikums Inter un OpenMono",
   "settings.about.tagline": "AI nevar izveidot lielisku programmatūru bez jums",

@@ -4,13 +4,16 @@ import { SessionMessage } from "@opencode/schema/session-message"
 import { ServerScope } from "@/runtime/server/scope"
 import { createComposerState, type ComposerStore } from "@/composer/state"
 import { createComposerEditorActions } from "@/composer/editor/actions"
+import { Persist } from "@/runtime/persistence/storage"
 import { flushPersisted } from "@/runtime/persistence/persist"
 
 function setup(read: () => string | null | Promise<string | null> = () => null) {
   return createRoot((dispose) => {
     const writes: ComposerStore[] = []
+    const draftID = "composer-write-batch-test"
+    const prompt = Persist.draft(draftID, "prompt")
 
-    const state = createComposerState(ServerScope.local, { draftID: "composer-write-batch-test" }, undefined, {
+    const state = createComposerState(ServerScope.local, { draftID }, undefined, {
       platform: "desktop",
       os: "windows",
       windowID: "composer-write-batch-test",
@@ -18,7 +21,7 @@ function setup(read: () => string | null | Promise<string | null> = () => null) 
       restart: async () => {},
       notify: async () => {},
       storage: () => ({
-        getItem: read,
+        getItem: (key) => (key === prompt.key ? read() : null),
         setItem: (_key, value) => {
           writes.push(JSON.parse(value))
         },

@@ -1163,6 +1163,9 @@ test("a new session's first prompt stays once its missed admission echo resyncs 
   ])
   await expect(page.locator('[data-slot="session-timeline-notice"]')).toHaveText([/^Agent changed\s*Build → Plan$/])
   await expect(prompt).toHaveText([text])
+  await expect(view.editor).toBeEmpty()
+  await view.editor.press("ArrowUp")
+  await expect(view.editor).toHaveText(text)
 })
 
 test("restores the draft after closing and revisiting a pending session that fails", async ({ page }) => {

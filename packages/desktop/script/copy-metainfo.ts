@@ -15,7 +15,7 @@ const xml = `<?xml version="1.0" encoding="UTF-8"?>
   <id>${identity.appID}</id>
 
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>MIT</project_license>
+  <project_license>LicenseRef-proprietary</project_license>
 
   <name>${identity.appName}</name>
   <summary>${summary}</summary>
@@ -37,12 +37,6 @@ const xml = `<?xml version="1.0" encoding="UTF-8"?>
   <url type="bugtracker">https://github.com/${Brand.org}/${Brand.bin}/issues</url>
   <url type="homepage">${Brand.url}</url>
   <url type="vcs-browser">https://github.com/${Brand.org}/${Brand.bin}</url>
-
-  <screenshots>
-    <screenshot type="default">
-      <image>https://raw.githubusercontent.com/anomalyco/opencode/b75d4d1c5ec449585d515c756fc81f080a157a9a/packages/web/src/assets/lander/screenshot.png</image>
-    </screenshot>
-  </screenshots>
 </component>
 `
 

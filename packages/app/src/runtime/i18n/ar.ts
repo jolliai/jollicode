@@ -685,7 +685,7 @@ export const dict = {
   "desktop.menu.installCli": "تثبيت CLI...",
   "desktop.cli.installed.title": "تم تثبيت CLI",
   "desktop.cli.installed.message":
-    "تم تثبيت CLI في \u2068{{path}}\u2069\n\nأعد تشغيل المحطة الطرفية لاستخدام الأمر 'opencode2'.",
+    "تم تثبيت CLI في \u2068{{path}}\u2069\n\nأعد تشغيل المحطة الطرفية لاستخدام الأمر 'jollicode'.",
   "desktop.cli.failed.title": "فشل التثبيت",
   "desktop.cli.failed.message": "فشل تثبيت CLI: \u2068{{error}}\u2069",
   "dialog.server.menu.hide": "إخفاء من قائمة المشاريع",
@@ -761,7 +761,7 @@ export const dict = {
   "settings.about.firstPublished": "نُشر أول مرة في \u2068Missouri, USA\u2069",
   "settings.about.firstIllustrated": "رُسم أول مرة في \u2068London, England\u2069",
   "settings.about.website": "\u2068jolli.ai\u2069",
-  "settings.about.description": "\u2068Jolli Code\u2069، وكيل البرمجة مفتوح المصدر",
+  "settings.about.description": "\u2068OpenCode\u2069، وكيل البرمجة مفتوح المصدر",
   "settings.about.trademark": "\u2068OpenCode\u2069 علامة تجارية مسجلة لشركة \u2068Anomaly Innovations, Inc.\u2069",
   "settings.about.typeset": "منضّد بخطي \u2068Inter\u2069 و\u2068OpenMono\u2069",
   "settings.about.tagline": "لا يستطيع الذكاء الاصطناعي بناء برمجيات رائعة من دونك",

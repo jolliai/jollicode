@@ -10,6 +10,16 @@ ORANGE='\033[38;5;214m'
 NC='\033[0m' # No Color
 
 usage() {
+    if [[ "$jolli" == true ]]; then
+        cat <<EOF
+Jolli Code Installer
+
+Usage: ./install --jolli --binary /path/to/jollicode [--no-modify-path]
+
+Installs jollicode from a local binary. Use --no-modify-path to leave shell configuration unchanged.
+EOF
+        return
+    fi
     cat <<EOF
 OpenCode Installer
 
@@ -33,12 +43,13 @@ requested_version=${VERSION:-}
 no_modify_path=false
 binary_path=""
 jolli=false
+help=false
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -h|--help)
-            usage
-            exit 0
+            help=true
+            shift
             ;;
         -v|--version)
             if [[ -n "${2:-}" ]]; then
@@ -72,6 +83,11 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+if [[ "$help" == true ]]; then
+    usage
+    exit 0
+fi
 
 if [[ "$jolli" == true ]]; then
     if [[ -z "$binary_path" ]]; then
@@ -522,14 +538,18 @@ if [ -n "${GITHUB_ACTIONS-}" ] && [ "${GITHUB_ACTIONS}" == "true" ]; then
     print_message info "Added $INSTALL_DIR to \$GITHUB_PATH"
 fi
 
-echo -e ""
-echo -e "${MUTED}                    ${NC}             ▄     "
-echo -e "${MUTED}█▀▀█ █▀▀█ █▀▀█ █▀▀▄ ${NC}█▀▀▀ █▀▀█ █▀▀█ █▀▀█"
-echo -e "${MUTED}█░░█ █░░█ █▀▀▀ █░░█ ${NC}█░░░ █░░█ █░░█ █▀▀▀"
-echo -e "${MUTED}▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀  ▀ ${NC}▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀"
-echo -e ""
-echo -e ""
-echo -e "${MUTED}OpenCode includes free models, to start:${NC}"
+if [[ "$jolli" == true ]]; then
+    echo -e "\nJolli Code installed. To start:"
+else
+    echo -e ""
+    echo -e "${MUTED}                    ${NC}             ▄     "
+    echo -e "${MUTED}█▀▀█ █▀▀█ █▀▀█ █▀▀▄ ${NC}█▀▀▀ █▀▀█ █▀▀█ █▀▀█"
+    echo -e "${MUTED}█░░█ █░░█ █▀▀▀ █░░█ ${NC}█░░░ █░░█ █░░█ █▀▀▀"
+    echo -e "${MUTED}▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀  ▀ ${NC}▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀"
+    echo -e ""
+    echo -e ""
+    echo -e "${MUTED}OpenCode includes free models, to start:${NC}"
+fi
 echo -e ""
 if [[ $path_added == "true" ]]; then
     echo -e "exec \$SHELL   ${MUTED}# Reload PATH (or open a new terminal)${NC}"

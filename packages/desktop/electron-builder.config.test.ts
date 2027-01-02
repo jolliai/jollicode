@@ -6,7 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { Arch, type Configuration } from "electron-builder"
-import { getConfig } from "./electron-builder.config"
+import { getConfig, macSigningOptions } from "./electron-builder.config"
 import { CLI_BINARIES, nodePtyPackage } from "./script/utils"
 import { verifyPreviewBinding } from "./script/preview-binding"
 
@@ -87,7 +87,9 @@ const channels = [
   { channel: "prod", appId: "ai.jolli.desktop", feed: "latest", name: "Jolli Code", packageName: "jollicode-desktop" },
 ] as const
 
-function load(channel: string, target?: string): Configuration {
+function load(channel: string, target?: string, signMac = false): Configuration {
+  const signing = process.env.JOLLI_SIGN_MACOS
+  process.env.JOLLI_SIGN_MACOS = String(signMac)
   const previous = process.env.OPENCODE_CHANNEL
   const previousTarget = process.env.OPENCODE_TARGET
   process.env.OPENCODE_CHANNEL = channel
@@ -98,6 +100,8 @@ function load(channel: string, target?: string): Configuration {
   try {
     return getConfig()
   } finally {
+    if (signing === undefined) delete process.env.JOLLI_SIGN_MACOS
+    else process.env.JOLLI_SIGN_MACOS = signing
     delete process.env.OPENCODE_CHANNEL
     delete process.env.OPENCODE_TARGET
 
@@ -169,12 +173,40 @@ test.each([
   })
 })
 
-test.each(channels)("macOS bundle for $channel", ({ channel }) => {
-  const config = load(channel)
+test.each(channels)("macOS bundle for $channel", async ({ channel }) => {
+  const config = load(channel, "darwin-arm64", true)
   expect(config.mac?.icon).toBe(channel === "prod" ? "resources/icons/icon.icon" : "resources/icons/icon.icns")
   expect(config.dmg?.icon).toBe(channel === "prod" ? "resources/icons/icon.icns" : undefined)
   // The prod override must keep the rest of the shared macOS settings.
   expect(config.mac?.target).toEqual(["dmg", "zip"])
+  expect(config.mac?.hardenedRuntime).toBe(true)
+  const entitlements = config.mac?.entitlements
+
+  if (!entitlements) throw new Error("Missing macOS entitlements")
+  expect(config.mac?.entitlementsInherit).toBe(entitlements)
+  const plist = createRequire(import.meta.resolve("app-builder-lib"))("plist")
+  expect(config.mac?.sign).toBeFunction()
+  const app = path.resolve("Jolli Code.app")
+  const options = macSigningOptions({ app, optionsForFile: () => ({ entitlements, hardenedRuntime: true }) })
+
+  for (const file of [app, path.join(app, "Contents/Frameworks/Helper.app")]) {
+    expect(options.optionsForFile(file)).toMatchObject({ entitlements, hardenedRuntime: true })
+  }
+
+  const rights = plist.parse(await Bun.file(entitlements).text())
+  expect(rights["com.apple.security.cs.allow-jit"]).toBe(true)
+  expect(rights["com.apple.security.cs.disable-library-validation"]).toBeUndefined()
+  expect(rights["com.apple.security.device.audio-input"]).toBe(true)
+  expect(rights["com.apple.security.device.camera"]).toBe(true)
+  const cli = path.join(path.dirname(entitlements), "desktop-cli.plist")
+  expect(options.optionsForFile(path.join(app, "Contents/Resources/opencode-cli"))).toMatchObject({
+    entitlements: cli,
+    hardenedRuntime: true,
+  })
+  expect(plist.parse(await Bun.file(cli).text())).toMatchObject({
+    "com.apple.security.cs.allow-jit": true,
+    "com.apple.security.cs.disable-library-validation": true,
+  })
 
   for (const key of [
     "NSMicrophoneUsageDescription",
@@ -209,20 +241,25 @@ test("shared packaging defaults", async () => {
   expect(config.files).toContain("!resources/opencode-cli*")
 })
 
-test.each(["windows-x64", "darwin-arm64", "linux-x64"])("ships only the CLI for %s", (target) => {
-  const windows = target === "windows-x64"
-  expect(load("dev", target).extraResources).toEqual([
-    {
-      from: "resources/",
-      to: "",
-      filter: [
-        windows ? "opencode-cli.exe" : "opencode-cli",
-        "jollicode-cli.version",
-        ...(windows ? ["icons/icon.ico"] : []),
-      ],
-    },
-  ])
-})
+test.each(["windows-x64", "darwin-arm64", "linux-x64"])(
+  "ships the target CLI and both sets of license notices for %s",
+  (target) => {
+    const windows = target === "windows-x64"
+    expect(load("dev", target).extraResources).toEqual([
+      { from: "out/licenses", to: "licenses" },
+      {
+        from: "resources/",
+        to: "",
+        filter: [
+          windows ? "opencode-cli.exe" : "opencode-cli",
+          "jollicode-cli.version",
+          "jollicode-cli-THIRD-PARTY-LICENSES.txt",
+          ...(windows ? ["icons/icon.ico"] : []),
+        ],
+      },
+    ])
+  },
+)
 
 test.each(channels)("ships the Jolli Windows window icon for $channel", ({ channel }) => {
   const config = load(channel, "windows-x64")

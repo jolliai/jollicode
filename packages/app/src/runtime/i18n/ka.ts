@@ -641,7 +641,7 @@ export const dict = {
   "desktop.menu.installCli": "CLI-ის დაყენება...",
   "desktop.cli.installed.title": "CLI დაყენებულია",
   "desktop.cli.installed.message":
-    "CLI დაყენდა მისამართზე {{path}}\n\n'opencode2' ბრძანების გამოსაყენებლად გადატვირთეთ ტერმინალი.",
+    "CLI დაყენდა მისამართზე {{path}}\n\n'jollicode' ბრძანების გამოსაყენებლად გადატვირთეთ ტერმინალი.",
   "desktop.cli.failed.title": "დაყენება ვერ მოხერხდა",
   "desktop.cli.failed.message": "CLI-ის დაყენება ვერ მოხერხდა: {{error}}",
   "command.project.copyID": "პროექტის ID-ის კოპირება",
@@ -711,7 +711,7 @@ export const dict = {
   "settings.about.firstPublished": "პირველად გამოქვეყნდა მისურიში, აშშ",
   "settings.about.firstIllustrated": "პირველად ილუსტრირდა ლონდონში, ინგლისი",
   "settings.about.website": "jolli.ai",
-  "settings.about.description": "Jolli Code, ღია კოდის მქონე კოდირების აგენტი",
+  "settings.about.description": "OpenCode, ღია კოდის მქონე კოდირების აგენტი",
   "settings.about.trademark": "OpenCode არის Anomaly Innovations, Inc.-ის რეგისტრირებული სავაჭრო ნიშანი.",
   "settings.about.typeset": "აწყობილია Inter და OpenMono შრიფტებით",
   "settings.about.tagline": "AI ვერ შექმნის შესანიშნავ პროგრამულ უზრუნველყოფას თქვენ გარეშე",

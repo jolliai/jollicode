@@ -378,12 +378,45 @@ function entrypoints(directory: string) {
 }
 
 export function fingerprint(lines: Entries) {
-  return (
-    VERSION +
-    ":" +
-    Hash.sha256(
-      [VERSION, ...[...lines].toSorted((a, b) => compare(a[0], b[0])).map((line) => JSON.stringify(line))].join("\n"),
+  return VERSION + ":" + digest(VERSION, lines)
+}
+
+// A v1 decision is only a lookup candidate. Never project out new inputs to make an old decision match.
+// Some files already counted as bytes in v1 but were not listed as executable (notably plugin packages).
+export function legacyFingerprint(content: Content) {
+  if (
+    content.entries.size !== content.files.length ||
+    content.plugins?.length ||
+    content.loops?.length ||
+    content.partial?.length ||
+    content.limited?.length ||
+    content.unparsed?.length ||
+    !content.files.every(reviewedInV1)
+  )
+    return
+  return digest("jollicode-project-trust:1", content.entries)
+}
+
+function reviewedInV1(file: File) {
+  if (file.relative.startsWith("../") || /[\r\n\u2028\u2029]/.test(file.relative)) return false
+  if (file.role === "directory") {
+    // Directory entry points gained new meanings in v2. Only the original single-file layouts carry over.
+    return /(?:^|\/)\.jollicode\/(?:(?:plugins?|tools?)\/[^/]+\.(?:ts|js)|(?:agents?|commands?|skills?)\/.+\.md|modes?\/[^/]+\.md)$/.test(
+      file.relative,
     )
+  }
+  if (file.role === "plugin" || file.role === "skill") return true
+  if (file.role !== "config" || /\{(?:env|file):/.test(file.text)) return false
+  const document = json(file.text)
+  // Changed command/environment and path expansion rules require a fresh review.
+  return isRecord(document) && Object.keys(document).every((key) => V1_FIELDS.has(key))
+}
+
+const V1_FIELDS = new Set(["$schema", "model", "small_model", "commands", "agents", "permissions", "plugins"])
+
+function digest(version: string, lines: Entries) {
+  return Hash.sha256(
+    [version, ...[...lines].toSorted((a, b) => compare(a[0], b[0])).map((line) => JSON.stringify(line))].join("\n"),
   )
 }
 

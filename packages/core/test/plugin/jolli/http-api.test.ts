@@ -376,8 +376,12 @@ it.live("opens once across retries, persists opener and owner, and refuses cross
     data.state.identity = { ...identity, cacheIdentity: "account-b", generation: "generation-b" }
     expect(yield* data.api.start(input)).toEqual({ status: "refused" })
     expect(yield* owners.allows(input.id, data.state.identity, true)).toBe(false)
+    expect((yield* data.api.sessions({ courseId: binding.courseId })).data).toHaveLength(0)
+    expect(yield* data.api.state(input.id)).toEqual({ opened: false })
     expect(data.requests).toHaveLength(1)
     data.state.identity = identity
+    expect((yield* data.api.sessions({ courseId: binding.courseId })).data.map((item) => item.id)).toEqual([input.id])
+    expect(yield* data.api.state(input.id)).toEqual({ opened: true, opener: "Hello, student A" })
     expect((yield* data.api.start(input)).status).toBe("started")
     expect(yield* data.api.start({ ...input, assistantId: "shared:math:9" }).pipe(Effect.flip)).toBeInstanceOf(
       JolliApi.InvalidRequest,
